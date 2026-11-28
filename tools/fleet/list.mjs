@@ -44,6 +44,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // отказ провайдера на негодный PDF воспроизводится на Claude: у этой проверки свой ключ и модель
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
+  // методы SDK вне публичных типов: при обновлении SDK метод может пропасть — отказ словом
+  ["методы SDK", "live-sdk.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["смена модели", "live-switch.mjs", [fleet, device, machine, ...pairs], {}, "коробка флот", QUIET],
   // память проекта — папка кусочка из git: замок записи по модели, след, кусочки родителя у дочерней; модели — аккаунты Claude.
   // Пишет в репозиторий кусочков вместе со «сценариями: вторая машина» — в одной очереди с ней
