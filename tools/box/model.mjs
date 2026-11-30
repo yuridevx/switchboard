@@ -175,7 +175,8 @@ export function serve(port, log = () => {}) {
         // «ок» — сценария не нашлось или он сделан: строка называет, что модель видела последним от человека, — по ней видно, куда делся сценарий
         const last = a.type === "text" && a.text === "ок" ? (body.messages ?? []).filter((m) => m.role === "user").at(-1) : undefined;
         const tail = (body.messages ?? []).slice(-4).map((m) => `${m.role}[${blocks(m).map((b) => (b.type === "text" ? `text:${JSON.stringify(b.text.slice(0, 24))}` : b.type)).join(",")}]`).join(" ");
-        const seen = last ? ` · последнее от человека: [${blocks(last).map((b) => b.type).join(",")}] ${JSON.stringify(textOf(last).slice(0, 160))} · хвост: ${tail}` : "";
+        const full = last && textOf(last).includes("Выполни шаги") ? ` · текст целиком: ${JSON.stringify(last.content)} · разбор: ${JSON.stringify(parse(textOf(last)))}` : "";
+        const seen = last ? ` · последнее от человека: [${blocks(last).map((b) => b.type).join(",")}] ${JSON.stringify(textOf(last).slice(0, 160))} · хвост: ${tail}${full}` : "";
         log(`${body.model} · сообщений ${body.messages?.length} · инструментов ${body.tools?.length ?? 0} → ${a.type === "text" ? a.text.slice(0, 60) : `${a.name} ${JSON.stringify(a.input).slice(0, 80)}`}${seen}`);
         return reply(res, body, account);
       }
