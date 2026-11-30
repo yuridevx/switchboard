@@ -43,8 +43,8 @@ const ORCA = [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window
 type Channel = "fable" | "other";
 type Mode = "off" | "auto" | "first" | "burn";
 /** Запись аккаунта: неделя и окно Fable с часом сброса через hours часов; mode — режим обоих каналов, fableMode и otherMode — одного;
- *  pull — «все сюда» канала: час нажатия, мс. */
-type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>> };
+ *  pull — «все сюда» канала: час нажатия, мс; strategy — окно стратегии подписок: его называет только список ключей. */
+type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>>; strategy?: { from: number; to: number } };
 const channels = (p: Preset): NonNullable<Account["channels"]> => ({
   fable: { mode: p.fableMode ?? p.mode ?? "auto", ...(p.pull?.fable ? { pull: p.pull.fable } : {}) },
   other: { mode: p.otherMode ?? p.mode ?? "auto", ...(p.pull?.other ? { pull: p.pull.other } : {}) },
@@ -119,7 +119,7 @@ async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) 
   /** limits — окна аккаунта, которые знает флот (служба ключей); order — ручной порядок траты; routes — подключения проектов */
   const names: { list: string[]; limits: Record<string, Array<{ name: string; used: number; resets?: number; at: number }>>; order?: string[]; routes?: Route[] } = { list: Object.keys(all), limits: {}, ...(o.order ? { order: o.order } : {}), ...(o.routes ? { routes: o.routes } : {}) };
   st.services.handlers["keys.list"] = () => ({
-    keys: [...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })), { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" }],
+    keys: [...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(all[n]?.strategy ? { strategy: all[n]!.strategy } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })), { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" }],
     ...(names.order ? { order: names.order } : {}), ...(names.routes ? { routes: names.routes } : {}),
   });
   st.services.handlers["keys.value"] = (f: any) => (f.name === "orca" ? { value: "sk-orca", protocol: "anthropic", base: api.url } : { value: `tok-${f.name}`, protocol: "claude", base: api.url });
@@ -154,10 +154,10 @@ const liveCli = () => {
   };
 };
 /** Запись машины в хранилище: аккаунты, порядок и подключения проектов, как их записал модуль. */
-const machine = () => JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine as { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, string[]> };
+const machine = () => JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine as { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, { accounts: string[]; strategy?: boolean }> };
 const stored = () => machine().accounts;
 /** Подключение проекта к аккаунтам в ответе keys.list. */
-type Route = { project: string; accounts: string[] };
+type Route = { project: string; accounts: string[]; strategy?: boolean };
 /** Ключи изменились во «Флоте»: кадр «ключи изменились», машина перечитала список ключей — пока не сбудется done. */
 const rekey = async (done: () => unknown, what: string) => {
   st!.link.deliver({ type: "changed", what: "keys" });
@@ -913,7 +913,7 @@ describe("каналы, контроллер и подключения прое�
     const going = await call(s.rec.sessionId, OPUS);
     hold = false;
     api.names.routes = [{ project: "site", accounts: [A] }];
-    await rekey(() => machine().routes?.site?.[0] === A, "проект подключён к A");
+    await rekey(() => machine().routes?.site?.accounts[0] === A, "проект подключён к A");
     expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
     release();
     expect(await going.text()).toContain("message_stop");
@@ -971,6 +971,34 @@ describe("каналы, контроллер и подключения прое�
     for (const r of rows) expect(r).toMatchObject({ due: T0 + 100 * HOUR, pace: expect.closeTo(1 - 100 / (1.3 * 168), 3) });
     expect(rows.find((a) => a.name === A)!.behind).toBe(true);
     expect(rows.find((a) => a.name === B)!.behind).toBeUndefined();
+  });
+});
+
+describe("стратегия подписок на машине", () => {
+  // слово пользователя 1 дек. — «в режиме по плану он сам будет переключать режимы»: окно аккаунта называет стратегия
+  it("строка списка ключей с окном стратегии — account.list называет due концом этого окна, а не часом сброса недели", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 100, strategy: { from: T0 - 10 * HOUR, to: T0 + 30 * HOUR } }, [B]: { week: 0.1, hours: 100 } });
+    const rows = (await listed()) as Array<{ name: string; due?: number }>;
+    expect(rows.find((a) => a.name === A)!.due).toBe(T0 + 30 * HOUR);
+    expect(rows.find((a) => a.name === B)!.due).toBe(T0 + 100 * HOUR);
+  });
+
+  // слово пользователя 1 дек. — «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
+  it("проект подключён к плану — сессия проекта берёт аккаунт под стратегией, хотя аккаунт вне плана стоит «первым»", async () => {
+    await fleet({ [A]: { week: 0.4, hours: 72, strategy: { from: T0 - 10 * HOUR, to: T0 + 72 * HOUR } }, [B]: { week: 0.1, hours: 20, mode: "first" } }, () => ({}), { routes: [{ project: "site", accounts: [], strategy: true }] });
+    const { s } = await st!.open("site", { ...claude(OPUS), project: "site" });
+    expect(await routed(s.rec.sessionId)).toBe(A);
+    expect(journal("route").at(-1).candidates.map((c: any) => c.account)).toEqual([A]);
+  });
+
+  // слово пользователя 1 дек. — «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
+  it("проект подключён к названным аккаунтам — аккаунт под стратегией ему не достаётся, даже если назван", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 20, strategy: { from: T0 - 10 * HOUR, to: T0 + 20 * HOUR } }, [B]: { week: 0.4, hours: 72 } }, () => ({}), { routes: [{ project: "site", accounts: [A, B] }] });
+    // без подключения сессия взяла бы A: он под стратегией и отстаёт сильнее
+    const { s: free } = await st!.open("free", claude(OPUS));
+    expect(await routed(free.rec.sessionId)).toBe(A);
+    const { s } = await st!.open("site", { ...claude(OPUS), project: "site" });
+    expect(await routed(s.rec.sessionId)).toBe(B);
   });
 });
 

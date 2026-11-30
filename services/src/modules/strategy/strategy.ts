@@ -38,9 +38,10 @@ type Seen = { accounts: ClaudeAccount[]; led: Map<string, Led>; last: Map<string
 
 const short = (name: string) => name.split("@")[0];
 const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`);
-/** Период счёта для модели. В счёте названы дни, часа нет: апгрейд считается с начала своего дня, а откат — концом дня оплаты (UTC):
- *  час апгрейда после отката план не назовёт раньше, чем откат на самом деле сработал. Счёт 5x выписан в день отката — его период начинается концом этого дня. */
-const periodOf = (b: BillRow): Period => (b.tier === "10x" ? { tier: b.tier, start: dayMs(b.since), end: dayMs(b.until) + DAY } : { tier: b.tier, start: dayMs(b.since) + DAY, end: dayMs(b.until) });
+/** Период счёта для модели. В счёте названы дни, часа нет. Счёт 10x: апгрейд считается с начала своего дня, а откат — концом дня оплаты (UTC):
+ *  час апгрейда после отката план не назовёт раньше, чем откат на самом деле сработал. Счёт 5x выписан самим откатом: откат уже был,
+ *  дни на 5x идут с начала его дня — у аккаунта есть идущее окно и в день загрузки счёта. */
+const periodOf = (b: BillRow): Period => ({ tier: b.tier, start: dayMs(b.since), end: dayMs(b.until) + (b.tier === "10x" ? DAY : 0) });
 /** Идёт оплаченный период 10x. */
 const on10 = (b: BillRow, now: number) => b.tier === "10x" && periodOf(b).end > now;
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
