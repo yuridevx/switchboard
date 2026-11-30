@@ -41,6 +41,8 @@ export function serve(port, log = () => {}) {
   };
   const server = http.createServer((req, res) => {
     let raw = "";
+    // поток — текстом: буква на стыке кусков тела не рвётся
+    req.setEncoding("utf8");
     req.on("data", (d) => (raw += d));
     req.on("end", async () => {
       const url = new URL(req.url, "http://telegram.box");

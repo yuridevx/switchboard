@@ -100,6 +100,18 @@ jobs:
           name: steps-box-linux-${{ strategy.job-index }}
           path: ${{ runner.temp }}/steps.jsonl
           if-no-files-found: ignore
+      # красная коробка: журналы её частей целиком — причина находится по ним, а не повтором; ключи в коробке поддельные
+      - uses: actions/upload-artifact@v4
+        if: ${{ !success() }}
+        with:
+          name: logs-box-linux-${{ strategy.job-index }}
+          # журналы частей и разговоры сессий: без сборок и клонов, которые лежат там же
+          path: |
+            dist/box/*/*.log
+            dist/box/*/m*/journal
+            dist/box/*/m*/host/data/claude/projects
+          retention-days: 3
+          if-no-files-found: ignore
 
   # тот же список на Windows: пути, процессы, оболочки. Контейнеров Linux на раннере Windows нет — шаги с историей флота там не идут
   # Идёт после слияния, на push в main: с подготовкой раннера Windows доля занимает 3,5–5 минут и слияние не держит (путь до слияния — не дольше 5 минут).
