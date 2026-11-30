@@ -105,7 +105,11 @@ jobs:
         if: ${{ !success() }}
         with:
           name: logs-box-linux-${{ strategy.job-index }}
-          path: dist/box
+          # журналы частей и разговоры сессий: без сборок и клонов, которые лежат там же
+          path: |
+            dist/box/*/*.log
+            dist/box/*/m*/journal
+            dist/box/*/m*/host/data/claude/projects
           retention-days: 3
           if-no-files-found: ignore
 

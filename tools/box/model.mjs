@@ -172,7 +172,10 @@ export function serve(port, log = () => {}) {
       }
       if (req.method === "POST" && url.pathname === "/v1/messages") {
         const a = answer(body).content[0];
-        log(`${body.model} · сообщений ${body.messages?.length} · инструментов ${body.tools?.length ?? 0} → ${a.type === "text" ? a.text.slice(0, 60) : `${a.name} ${JSON.stringify(a.input).slice(0, 80)}`}`);
+        // «ок» — сценария не нашлось или он сделан: строка называет, что модель видела последним от человека, — по ней видно, куда делся сценарий
+        const last = a.type === "text" && a.text === "ок" ? (body.messages ?? []).filter((m) => m.role === "user").at(-1) : undefined;
+        const seen = last ? ` · последнее от человека: [${blocks(last).map((b) => b.type).join(",")}] ${JSON.stringify(textOf(last).slice(0, 160))}` : "";
+        log(`${body.model} · сообщений ${body.messages?.length} · инструментов ${body.tools?.length ?? 0} → ${a.type === "text" ? a.text.slice(0, 60) : `${a.name} ${JSON.stringify(a.input).slice(0, 80)}`}${seen}`);
         return reply(res, body, account);
       }
       log(`нет такого: ${req.method} ${url.pathname}`);
