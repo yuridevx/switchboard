@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  accountList, consent, createApi, fleetList, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsCalls, pointsDelete, pointsHistory, pointsList,
+  consent, createApi, fleetList, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsCalls, pointsDelete, pointsHistory, pointsList,
   pointsRaise, profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rulesTest, sessionStop, sessionUpdate, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
@@ -242,17 +242,18 @@ describe("«Работа»", () => {
 
 describe("аккаунты и провайдеры", () => {
   const acc = (name: string, o: Partial<Account> = {}): Account => ({ name, ok: true, limits: [], ...o });
-  const key = (name: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol: CLAUDE, at: 1, tail: "…", keep: true, ...o });
+  const key = (name: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol: CLAUDE, at: 1, tail: "…", ...o });
   it("аккаунт — один столбец с числами флота; негодный токен виден", () => {
     const cols = columns([key("a@x.io"), key("b@x.io")], [acc("a@x.io", { limits: [{ name: "seven_day", used: 0.6, resets: 5 }] }), acc("b@x.io", { ok: false, why: "токен отозван" })]);
     expect(cols.map((c) => c.name)).toEqual(["a@x.io", "b@x.io"]);
     expect(cols[0]!.limits).toEqual([{ name: "seven_day", used: 0.6, resets: 5 }]);
     expect(cols[1]).toMatchObject({ ok: false, why: "токен отозван" });
   });
-  it("страница показывает два числа Claude — неделю и Fable; остаток до сброса коротко", () => {
-    const limits = [{ name: "five_hour", used: 0.4 }, { name: "seven_day", used: 0.47, fable: 0.37, hold: 0.13, resets: 9 }, { name: "seven_day_overage_included", used: 0.74, resets: 9 }];
-    expect(meterOf(limits)).toEqual({ week: limits[1], fable: limits[2] });
-    expect(meterOf([{ name: "five_hour", used: 1 }])).toEqual({ week: undefined, fable: undefined });
+  it("страница берёт окна Claude — неделю, Fable и пять часов; окна нет — пусто; остаток до сброса коротко", () => {
+    const limits = [{ name: "five_hour", used: 0.4 }, { name: "seven_day", used: 0.47, fable: 0.37, resets: 9 }, { name: "seven_day_overage_included", used: 0.74, resets: 9 }];
+    expect(meterOf(limits)).toEqual({ week: limits[1], fable: limits[2], five: limits[0] });
+    expect(meterOf([{ name: "five_hour", used: 1 }])).toEqual({ week: undefined, fable: undefined, five: { name: "five_hour", used: 1 } });
+    expect(meterOf(limits.slice(1)).five).toBeUndefined();
     const now = new Date(2026, 0, 1, 8, 0).getTime();
     expect([3 * 86_400_000 + 4 * 3_600_000, 7 * 3_600_000 + 12 * 60_000, 12 * 60_000].map((d) => leftWord(now + d, now))).toEqual(["3д 4ч", "7ч 12м", "12м"]);
   });
@@ -263,21 +264,20 @@ describe("аккаунты и провайдеры", () => {
     expect(resetWord(new Date(2026, 0, 20, 14, 0).getTime(), now)).toBe("20 янв.");
     expect(["five_hour", "seven_day", "seven_day_overage_included", "seven_day_opus"].map(limitName)).toEqual(["5 ч", "неделя", "неделя Fable", "неделя opus"]);
   });
-  it("мок в форме договора: аккаунт — ключ с протоколом claude; флаг запаса снимает штрих недели; каталог Claude — 15 моделей; история — новые первыми", async () => {
+  it("мок в форме договора: аккаунт — ключ с протоколом claude; режим одного канала не трогает второй; каталог Claude — 15 моделей; история — новые первыми", async () => {
     const api = ask(quiet());
-    const hold = async () => (await api.call(accountList, { to: "@laptop" })).accounts.find((a) => a.name === "yuri@example.com")!.limits.find((l) => l.name === "seven_day")!.hold;
-    expect(await hold()).toBeGreaterThan(0);
-    await api.call(keysSet, { name: "yuri@example.com", protocol: CLAUDE, keep: false });
-    expect(await hold()).toBeUndefined();
-    expect((await api.call(keysList, {})).keys.find((k) => k.name === "yuri@example.com")).toMatchObject({ protocol: CLAUDE, keep: false });
-    const claude = (await api.call(keysModels, { name: CLAUDE })).models;
-    expect(claude).toHaveLength(15);
-    expect(new Set(claude.map((m) => m.family))).toEqual(new Set(["Fable", "Opus", "Sonnet", "Haiku"]));
-    await expect(api.call(keysModels, { name: "nobody" })).rejects.toMatchObject({ word: "not_found" });
     const lines = (await api.call(logQuery, { msg: "account.", limit: 3 })).lines;
     expect(lines.map((l) => l.msg)).toEqual(["account.moved", "account.use", "account.moved"]);
     expect(lines[0]!.at).toBeGreaterThan(lines[2]!.at);
     expect((await api.call(logQuery, { msg: "account.", account: "team@example.com" })).lines.map((l) => l.msg)).toEqual(["account.token"]);
+    const channels = async () => (await api.call(keysList, {})).keys.find((k) => k.name === "yuri@example.com")!.channels;
+    expect(await channels()).toEqual({ fable: { mode: "auto" }, other: { mode: "auto" } });
+    await api.call(keysSet, { name: "yuri@example.com", protocol: CLAUDE, channels: { fable: { mode: "off" } } });
+    expect(await channels()).toEqual({ fable: { mode: "off" }, other: { mode: "auto" } });
+    const claude = (await api.call(keysModels, { name: CLAUDE })).models;
+    expect(claude).toHaveLength(15);
+    expect(new Set(claude.map((m) => m.family))).toEqual(new Set(["Fable", "Opus", "Sonnet", "Haiku"]));
+    await expect(api.call(keysModels, { name: "nobody" })).rejects.toMatchObject({ word: "not_found" });
   });
   it("модель сессии проверяется по каталогу провайдера: нет в списке — отказ словом, документ прежний; провайдер и модель меняются вместе", async () => {
     // источник: слово пользователя 15 нояб. — «не могу выбрать нужную или выбранная не точно работает»
@@ -442,9 +442,9 @@ describe("настройки", () => {
     const { people } = await ask(m).call(peopleList, {});
     const machines = Object.values(m.state.machines);
     const of = (name: string) => reachOf(people.find((p) => p.name === name)!, people, machines).sort();
-    expect(of("Аня")).toEqual(["anya-pc", "base2", "laptop", "server"]);
-    expect(of("Олег")).toEqual(["base2", "laptop", "server"]);
-    expect(of("Юра").length).toBe(4);
+    expect(of("Аня")).toEqual(["anya-pc", "base2", "hub", "laptop", "server"]);
+    expect(of("Олег")).toEqual(["base2", "hub", "laptop", "server"]);
+    expect(of("Юра").length).toBe(5);
   });
   it("люди: устройства с «на связи» и «ждёт входа»; приглашение уже известного человека — отказ exists", async () => {
     const api = ask(quiet());
@@ -509,7 +509,7 @@ describe("наблюдение и журнал", () => {
   it("сводка здоровья одним ответом; ошибка страницы видна в сводке и строкой запросов", async () => {
     const api = ask(quiet());
     const h = await api.call(obsHealth, {});
-    expect(h.machines).toMatchObject({ total: 4, online: 3, offline: [{ name: "base2" }] });
+    expect(h.machines).toMatchObject({ total: 5, online: 4, offline: [{ name: "base2" }] });
     expect(h.sessions.failed).toEqual(["hotfix@laptop"]);
     expect(h.requests.rate).toBeGreaterThan(0);
     expect(h.slow[0]!.p95).toBeGreaterThanOrEqual(h.slow.at(-1)!.p95);

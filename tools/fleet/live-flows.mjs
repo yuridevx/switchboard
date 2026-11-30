@@ -80,16 +80,17 @@ await check(async (t) => {
       await page.goBack(); await closed();
     });
     await rest("аккаунты и провайдеры — формы на месте: токен аккаунта и ключ провайдера; очередей нет", async () => {
-      await open("/fleet/accounts", page.locator("[data-card=claude]"));
+      await open("/fleet/claude", page.locator("[data-card=claude]"));
       // форма — страница шага со своим адресом: на экран с кнопками возвращает «Назад» браузера
       await page.getByRole("button", { name: "Добавить аккаунт" }).first().click();
       await at(/do=account/); await page.getByLabel("Почта аккаунта").waitFor(); await page.getByLabel("Токен", { exact: true }).waitFor(); await shot("account-new");
       await page.goBack(); await closed();
+      await open("/fleet/providers", page.locator("[data-card=providers]"));
       await page.getByRole("button", { name: "Добавить провайдера" }).first().click();
       await at(/do=key/); await page.getByLabel("Протокол").first().waitFor(); await shot("provider-new");
       await page.goBack(); await closed();
       if (await page.getByRole("button", { name: "+ очередь" }).count()) throw new Error("на экране осталась кнопка очереди");
-      if (!page.url().endsWith("#/fleet/accounts")) throw new Error("адрес экрана: " + page.url());
+      if (!page.url().endsWith("#/fleet/providers")) throw new Error("адрес экрана: " + page.url());
     });
     await rest("пригласить устройство — форма, затем ссылка", async () => {
       const name = `flowtest${w}${t.tag}`;

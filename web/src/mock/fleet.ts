@@ -47,15 +47,16 @@ export function createMock(o: MockOptions = {}) {
     laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
     server: { name: "server", owner: ME, online: true, since: T - 6 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
     "anya-pc": { name: "anya-pc", owner: ANYA, online: true, since: T - 2 * HOUR, build: 411, sdk: "0.3.321", os: "Windows 11", keeper: true },
+    hub: { name: "hub", owner: ME, online: true, since: T - 9 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
     base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "Ubuntu 22.04", keeper: false },
   };
 
   /** Аккаунт Claude для новой сессии машины: первый с принятым токеном. */
-  /** Выбор аккаунта новой сессии: выключенный не берётся, «первым» — раньше остальных. */
+  /** Выбор аккаунта новой сессии обычной модели: выключенный канал не берётся, «выжечь» и «первым» — раньше остальных. */
   const pickAccount = (m: string): string | undefined => {
-    const use = (name: string) => keys.find((k) => k.name === name)?.use ?? "auto";
-    const fit = (accounts[m] ?? []).filter((a) => a.ok && use(a.name) !== "off");
-    return (fit.find((a) => use(a.name) === "first") ?? fit[0])?.name;
+    const mode = (name: string) => keys.find((k) => k.name === name)?.channels?.other?.mode ?? "auto";
+    const fit = (accounts[m] ?? []).filter((a) => a.ok && mode(a.name) !== "off");
+    return (fit.find((a) => mode(a.name) === "burn") ?? fit.find((a) => mode(a.name) === "first") ?? fit[0])?.name;
   };
 
   /* ===== Сессии ===== */
@@ -207,16 +208,19 @@ export function createMock(o: MockOptions = {}) {
   // числа как у Claude: неделя целиком и окно Fable; у недели — доля Fable в ней и запас для него (у аккаунта с флагом «беречь Fable»).
   // fable и other — сколько недели потратили Fable и остальные модели.
   const CAP = 0.5;
-  const lim = (fable: number, other: number, days = 3.2, keep = true): Account["limits"] => {
-    const week = Math.min(1, fable + other), hold = keep ? Math.max(0, Math.min(CAP - fable, 1 - week)) : 0;
-    return [{ name: "seven_day", used: week, fable, ...(hold ? { hold } : {}), resets: T + days * DAY, at: T - 2 * MIN }, { name: "seven_day_overage_included", used: Math.min(1, fable / CAP), resets: T + days * DAY, at: T - 2 * MIN }];
+  const lim = (fable: number, other: number, days = 3.2): Account["limits"] => {
+    const week = Math.min(1, fable + other);
+    return [{ name: "seven_day", used: week, fable, resets: T + days * DAY, at: T - 2 * MIN }, { name: "seven_day_overage_included", used: Math.min(1, fable / CAP), resets: T + days * DAY, at: T - 2 * MIN }];
   };
+  const MORE = ["lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "crm", "ext", "sup"];
   const acct = (name: string, fable: number, other: number, days: number, more: Partial<Account> = {}): Account => ({ name, ok: true, limits: lim(fable, other, days), ...more });
   /** Аккаунты Claude глазами машин: числа — из ответов Claude каждой машине; один аккаунт у двух машин — одни и те же числа. */
   const accounts: Record<string, Account[]> = {
     laptop: [acct("yuri@example.com", 0.37, 0.1, 3.2), acct("work@example.com", 0.495, 0.43, 5.4), acct("team@example.com", 0.36, 0.64, 1.9, { ok: false, why: "Claude не принял токен" })],
     server: [acct("yuri@example.com", 0.37, 0.1, 3.2), acct("ops@example.com", 0.23, 0.49, 0.9), acct("night@example.com", 0.04, 0.11, 5), acct("team@example.com", 0.36, 0.64, 1.9, { ok: false, why: "Claude не принял токен" })],
     "anya-pc": [acct("anya@example.com", 0.2, 0.49, 0.3)],
+    // ещё четырнадцать аккаунтов флота: числа разные, чтобы доска была как на живом флоте в двадцать аккаунтов
+    hub: MORE.map((n, k) => acct(`${n}@example.com`, ((k * 37) % 45) / 100, ((k * 53) % 50) / 100, 0.4 + ((k * 29) % 62) / 10)),
     base2: [],
   };
   /** Каталоги провайдеров: служба ключей спрашивает провайдера на каждый запрос списка и копии не держит. */
@@ -293,10 +297,10 @@ export function createMock(o: MockOptions = {}) {
     { id: "d2", kind: "telegram", person: ME, label: "Telegram: Switchboard", at: T - 20 * DAY },
   ];
   const YEAR = 365 * DAY;
-  const claudeKey = (name: string, daysAgo: number, keep = true, use: KeyRow["use"] = "auto"): KeyRow => ({ name, protocol: CLAUDE, at: T - daysAgo * DAY, tail: "…" + name.slice(0, 2) + "AA", keep, use, expires: T - daysAgo * DAY + YEAR });
+  const claudeKey = (name: string, daysAgo: number, mode: "auto" | "first" | "burn" = "auto"): KeyRow => ({ name, protocol: CLAUDE, at: T - daysAgo * DAY, tail: "…" + name.slice(0, 2) + "AA", channels: { fable: { mode }, other: { mode } }, expires: T - daysAgo * DAY + YEAR });
   /** Ключи флота: аккаунты Claude (годовые токены) и провайдеры. */
   const keys: KeyRow[] = [
-    claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3, true, "first"), claudeKey("anya@example.com", 200),
+    claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3, "burn"), claudeKey("anya@example.com", 200), ...MORE.map((n, k) => claudeKey(`${n}@example.com`, 5 + k * 9)),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
     { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
@@ -310,8 +314,8 @@ export function createMock(o: MockOptions = {}) {
     ["account.closed", "laptop", 3 * HOUR + 10 * MIN, undefined, "work@example.com", "work: окно Fable закрыто до сброса"],
     ["account.token", "server", 2 * DAY, undefined, "team@example.com", "team: Claude не принял токен"],
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
-  // рычаг аккаунта повернул человек: строка службы ключей, значок — новое положение
-  moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "night@example.com", kind: "first", text: `night: первым · ${ME}` });
+  // режим канала сменил человек: строка службы ключей, значок — новый режим
+  moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "night@example.com", kind: "burn", text: `night · обычные: выжечь · ${ME}` });
   const prefs: Record<"me" | "fleet", Record<string, unknown>> = {
     me: { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] },
     fleet: {
@@ -743,10 +747,21 @@ export function createMock(o: MockOptions = {}) {
             if (!was) limits.push({ ...l });
             else if ((l.at ?? 0) > (was.at ?? 0) || ((l.at ?? 0) === (was.at ?? 0) && l.used > was.used)) Object.assign(was, l);
           }
-          // настройки аккаунта называет только список ключей: в ответе машины их нет, запас недели под Fable — уже числом в окне
-          const keep = k.keep !== false;
-          return { ...mine, limits: limits.map((l) => (l.name === "seven_day" ? { ...l, hold: keep ? l.hold : undefined } : l)) };
-        }),
+          // пятичасовое окно: при выжигании упирается первым — night на 62%, у yuri выбрано до сброса
+          const five = ({ "night@example.com": [0.62, 130], "yuri@example.com": [1, 100], "ops@example.com": [0.18, 240], "anya@example.com": [0.4, 45] } as Record<string, [number, number]>)[k.name];
+          if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
+          // темп — итог правила машины: окно — неделя до сброса; отстаёт — потрачено меньше, чем должно быть к этому часу
+          const week = limits.find((l) => l.name === "seven_day"), due = week?.resets ?? T + 7 * DAY;
+          const pace = Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3), behind = (week?.used ?? 0) < pace;
+          return { ...mine, limits, due, pace, ...(behind ? { behind } : {}) };
+        })
+          // строки — в порядке траты: ручной порядок, иначе «выжечь», «первым», отстающие — по тому, сколько им не хватает до темпа
+          .sort((x, y) => {
+            const rank = (n: string) => { const i = spend.order?.indexOf(n) ?? -1; return i < 0 ? 1e9 : i; };
+            const tier = (n: string) => ({ off: -1, auto: 0, first: 1, burn: 2 })[keys.find((k) => k.name === n)?.channels?.other?.mode ?? "auto"];
+            const gap = (a: typeof x) => (a.pace ?? 0) - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0);
+            return spend.order ? rank(x.name) - rank(y.name) : tier(y.name) - tier(x.name) || Number(!!y.behind) - Number(!!x.behind) || gap(y) - gap(x);
+          }),
       };
     },
     "key.check": (f) => (mach(f), { ok: true, word: "glm-abliterated ответила за 1,4 с" }),
@@ -841,7 +856,9 @@ export function createMock(o: MockOptions = {}) {
   };
 
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
-  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs, archPoints, journal, talk, talks, need, mach, sess, delta, setRow, row };
+  /** ручной порядок траты аккаунтов: одна запись у службы ключей; машина по ней ставит строки ответа */
+  const spend: { order: string[] | null } = { order: null };
+  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs, archPoints, journal, talk, talks, need, mach, sess, delta, setRow, row };
   Object.assign(H, screenHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));

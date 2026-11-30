@@ -78,15 +78,21 @@ describe("инструменты: одна таблица для страниц�
     for (const gone of ["account.login", "account.code", "account.remove", "slot.set", "slot.swap"]) expect(contract.request(gone)).toBeUndefined();
     const call = contract.request("session.call")!;
     for (const method of ["models", "usage"]) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(false);
-    // аккаунт глазами машины: имя, окна из ответов Claude; очередей и настроек аккаунта в ответе нет — флаг запаса и рычаг называет список ключей
-    const account = { name: "a@b.c", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1 }] };
-    expect(accountList.output.parse({ accounts: [{ ...account, kind: "claude", keep: true, use: "first" }], slots: [] })).toEqual({ accounts: [account] });
-    const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", keep: true, use: "first" };
-    expect(keysList.output.parse({ keys: [key] })).toEqual({ keys: [key] });
-    expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", use: "off" }).success).toBe(true);
-    expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", use: "last" }).success).toBe(false);
+    // аккаунт глазами машины: имя, окна из ответов Claude, темп траты; очередей и настроек аккаунта в ответе нет — режимы каналов называет список ключей
+    const account = { name: "a@b.c", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1 }], due: 2, pace: 0.5, behind: true };
+    expect(accountList.output.parse({ accounts: [{ ...account, kind: "claude", channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
+    // у окна лимита запаса недели больше нет
+    expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
+    const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "burn", pull: 5 }, other: { mode: "auto" } } };
+    expect(keysList.output.parse({ keys: [{ ...key, keep: true, use: "first" }], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"] }] }))
+      .toEqual({ keys: [key], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"] }] });
+    expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { fable: { mode: "off" } } }).success).toBe(true);
+    expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { other: { pull: true } } }).success).toBe(true);
+    expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { fable: { mode: "last" } } }).success).toBe(false);
+    // час «все сюда» ставит служба: страница его не называет
+    expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { other: { pull: 5 } } }).success).toBe(false);
     // ответ с токеном несёт токен, а не настройки аккаунта
-    expect(keysValue.output.parse({ value: "v", protocol: "claude", keep: true, use: "off" })).toEqual({ value: "v", protocol: "claude" });
+    expect(keysValue.output.parse({ value: "v", protocol: "claude", channels: { fable: { mode: "off" } } })).toEqual({ value: "v", protocol: "claude" });
     expect(contract.tools().map((d) => d.name)).toEqual(expect.arrayContaining(["keys.models", "log.query", "account.list"]));
     expect(contract.request("log.write")!.machineOnly).toBe(true);
   });

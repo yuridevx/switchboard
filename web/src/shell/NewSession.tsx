@@ -215,7 +215,7 @@ export function NewForm() {
         <Switch label="Сохранять точки в архив" checked={backup} onChange={(e) => setBackup(e.currentTarget.checked)} />
         <Switch label="Номер к имени" checked={number} onChange={(e) => setNumber(e.currentTarget.checked)} />
       </Group>
-      {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Аккаунты».</Text>}
+      {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Claude» или «Флот → Провайдеры».</Text>}
       <Group justify="space-between">
         <Text size="sm" className="mono muted">{finalName}{number ? "-N" : ""}@{machine}</Text>
         <Button loading={busy} disabled={!machine || !cwd || !model} onClick={start}>{missing ? "Создать папку и открыть" : resume ? "Продолжить разговор" : prompt.trim() ? "Открыть и отправить" : "Открыть сессию"}</Button>

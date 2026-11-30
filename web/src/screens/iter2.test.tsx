@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
 // архив (сводка, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
-import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, pointsCalls, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
+import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, keysList, pointsCalls, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { byReset, columns } from "../lib/accounts.ts";
+import { columns } from "../lib/accounts.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { archiveSummary, branches } from "./Archive.tsx";
@@ -113,22 +113,29 @@ describe("профили", () => {
 });
 
 describe("аккаунты", () => {
-  const key = (name: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol: CLAUDE, at: T, tail: "…", keep: true, ...o });
-  it("столбцы стоят по сбросу недели: раньше сброс — левее; без замера — за ними; негодный токен — в конце", () => {
+  const key = (name: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol: CLAUDE, at: T, tail: "…", ...o });
+  it("строки стоят в порядке ответа машины, а не ключей; ключ без ответа — за ними; негодный токен — в конце", () => {
+    // источник: слово пользователя 30 нояб. — сверху вниз в порядке траты; порядок считает машина
     const week = (resets: number) => [{ name: "seven_day", used: 0.3, resets }];
-    const cols = columns([key("a@b.c"), key("b@b.c"), key("c@b.c"), key("d@b.c")], [acc("a@b.c", { limits: week(T + 5000) }), acc("b@b.c", { limits: week(T + 1000) }), acc("c@b.c", { ok: false, why: "Claude не принял токен", limits: week(T + 10) })]);
-    expect(byReset(cols).map((c) => c.name)).toEqual(["b@b.c", "a@b.c", "d@b.c", "c@b.c"]);
+    const cols = columns([key("a@b.c"), key("b@b.c"), key("c@b.c"), key("d@b.c")], [acc("c@b.c", { ok: false, why: "Claude не принял токен", limits: week(T + 10) }), acc("b@b.c", { limits: week(T + 5000) }), acc("a@b.c", { limits: week(T + 1000) })]);
+    expect(cols.map((c) => c.name)).toEqual(["b@b.c", "a@b.c", "d@b.c", "c@b.c"]);
   });
-  it("аккаунт — ключ флота: в столбцы идут только ключи с протоколом claude; флаг запаса и «полон» видны", () => {
-    const cols = columns([key("a@b.c", { keep: false }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true }), acc("gone@b.c")]);
-    expect(cols).toEqual([{ name: "a@b.c", ok: true, keep: false, use: "auto", full: true, limits: [] }]);
+  it("аккаунт — ключ флота: в строки идут только ключи с протоколом claude; режимы каналов — из ключа, канал не назван — по счёту; темп и «полон» — от машины", () => {
+    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, due: T + 5000, pace: 0.4, behind: true }), acc("gone@b.c")]);
+    expect(cols).toEqual([{ name: "a@b.c", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, due: T + 5000, pace: 0.4, behind: true, full: true, limits: [] }]);
   });
-  it("мок отдаёт через машину аккаунты флота с окнами недели и Fable и временем замера", async () => {
-    const r = await ask(quiet()).call(accountList, { to: "@laptop" });
+  it("мок отдаёт через машину все аккаунты флота в порядке траты: «выжечь» первым; у каждого — конец окна и темп; окна недели и Fable со временем замера", async () => {
+    // чьё: код — правило порядка мока
+    const api = ask(quiet());
+    const r = await api.call(accountList, { to: "@laptop" });
     // аккаунты — ключи флота: машина знает все, а не только те, на которых у неё шли сессии
-    expect(r.accounts.map((a) => a.name)).toEqual(["yuri@example.com", "work@example.com", "team@example.com", "ops@example.com", "night@example.com", "anya@example.com"]);
-    expect(r.accounts[0]!.limits.map((l) => l.name)).toEqual(["seven_day", "seven_day_overage_included"]);
-    expect(r.accounts[0]!.limits[0]!.at).toBeLessThan(T);
+    expect(r.accounts.map((a) => a.name).sort()).toEqual((await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE).map((k) => k.name).sort());
+    expect(r.accounts).toHaveLength(20);
+    expect(r.accounts[0]!.name).toBe("night@example.com");
+    for (const a of r.accounts) expect(a).toMatchObject({ due: expect.any(Number), pace: expect.any(Number) });
+    const yuri = r.accounts.find((a) => a.name === "yuri@example.com")!;
+    expect(yuri.limits.map((l) => l.name)).toEqual(["seven_day", "seven_day_overage_included", "five_hour"]);
+    expect(yuri.limits[0]!.at).toBeLessThan(T);
   });
 });
 

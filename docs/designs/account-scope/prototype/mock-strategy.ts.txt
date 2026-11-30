@@ -1,0 +1,28 @@
+    "strategy.get": () => {
+      const list = keys.filter((k) => k.protocol === CLAUDE).map((k) => c.planOf(k.name));
+      return { accounts: list, goal: goal.now, facts: [
+        { id: "down", text: "откат обнуляет счётчик", state: "yes" as const, seen: 1 },
+        { id: "up", text: "апгрейд обнуляет счётчик", state: "unknown" as const, seen: 0 },
+        { id: "anchor", text: "апгрейд не двигает сброс недели", state: "unknown" as const, seen: 0 },
+      ] };
+    },
+    // аккаунт в плане: режимы каналов ставит стратегия — сейчас же, по идущему окну; вне плана — режимы остаются как стояли
+    "strategy.goal": (f) => ((goal.now = f.goal), {}),
+    "strategy.set": (f) => {
+      if (f.on && !c.cycles[f.account]) throw new Refusal("no_bill", `${f.account.split("@")[0]}: счёта нет — загрузите счёт, и аккаунт встанет в план`);
+      c.planOn[f.account] = f.on;
+      const k = keys.find((x) => x.name === f.account);
+      const win = c.planOf(f.account).windows.find((w) => w.from <= now() && w.to > now());
+      if (k && f.on && win) { const short = win.to - win.from < 3 * DAY; k.channels = { fable: short ? { mode: "burn", until: win.to } : { mode: "auto" }, other: short ? { mode: "burn", until: win.to } : { mode: "auto" } }; }
+      moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "auto", text: `${f.account.split("@")[0]}: ${f.on ? "в плане" : "вне плана"} · ${c.ME}` } as LogRow);
+      return {};
+    },
+    // счёт: мок распознаёт только номер из первой строки текста и кладёт счёт аккаунту work
+    "strategy.bill": (f) => {
+      const invoice = /[A-Z0-9]{8}-\d{4}/.exec(f.text)?.[0];
+      if (!invoice) throw new Refusal("bad_bill", "счёт не распознан — не найдено: номер, аккаунт, период, план");
+      c.cycles["work@example.com"] = { up: now() + 2 * DAY, on: true };
+      c.planOn["work@example.com"] = true;
+      return { bill: { account: "work@example.com", invoice, tier: "10x" as const, start: "2026-12-02", end: "2027-01-02", amount: 200, currency: "USD" } };
+    },
+    "keys.set": (f) => {

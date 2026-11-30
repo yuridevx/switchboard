@@ -1,0 +1,46 @@
+  /** Стратегия подписок. Цикл аккаунта: апгрейд на 10x за 40 часов до сброса недели, пять сбросов, откат в день оплаты, четыре дня на 5x.
+   *  up — час апгрейда этого цикла; on — аккаунт в плане. night только что поднят (окно 40 часов), у yuri идёт последнее окно (32 часа),
+   *  ops ждёт на 5x, anya в середине цикла, work — вне плана: обычные недели. */
+  const CYCLES: Record<string, { up: number; on: boolean }> = {
+    "night@example.com": { up: T - 8 * HOUR, on: true }, "yuri@example.com": { up: T + 20 * HOUR - 31 * DAY, on: true },
+    "ops@example.com": { up: T + 3 * DAY + 5 * HOUR, on: true }, "anya@example.com": { up: T + 7 * HOUR - 40 * HOUR - 14 * DAY, on: true },
+  };
+  // одиннадцать из новых — в плане, каждый в своей точке цикла; три — вне плана и без счёта
+  MORE.slice(0, 11).forEach((n, k) => { CYCLES[`${n}@example.com`] = { up: T - ((k * 61 + 20) % 700) * HOUR, on: true }; });
+  const planOn: Record<string, boolean> = Object.fromEntries(Object.entries(CYCLES).map(([n, c]) => [n, c.on]));
+  const DONE = [1, 0.97, 1, 0.86, 1, 0.74, 1];
+  const planOf = (name: string) => {
+    const week = Object.values(accounts).flat().find((a) => a.name === name)?.limits.find((l) => l.name === "seven_day");
+    const cyc = CYCLES[name];
+    const t = now();
+    let spans: Array<{ from: number; to: number; tier: "5x" | "10x" }> = [];
+    if (cyc && planOn[name]) {
+      // два цикла подряд: 5x перед апгрейдом, шесть окон 10x, 5x, шесть окон следующего
+      for (let k = 0, up = cyc.up; k < 2; k++, up += 35 * DAY) {
+        const r = up + 40 * HOUR, end = up + 31 * DAY;
+        spans.push({ from: up - 4 * DAY, to: up, tier: "5x" }, { from: up, to: r, tier: "10x" });
+        for (let i = 0; i < 4; i++) spans.push({ from: r + i * 7 * DAY, to: r + (i + 1) * 7 * DAY, tier: "10x" });
+        spans.push({ from: r + 28 * DAY, to: end, tier: "10x" });
+      }
+    } else {
+      const to = week?.resets ?? T + 3 * DAY;
+      for (let i = -2; i < 6; i++) spans.push({ from: to + (i - 1) * 7 * DAY, to: to + i * 7 * DAY, tier: "10x" });
+    }
+    spans = spans.filter((w) => w.to > T - 9 * DAY && w.from < T + 36 * DAY);
+    const windows = spans.map((w, i) => ({ ...w, ...(w.to <= t ? { used: DONE[(i + name.length) % DONE.length] } : w.from <= t ? { used: week?.used ?? 0 } : {}) }));
+    const cur = windows.find((w) => w.from <= t && w.to > t);
+    const need = cur ? Math.max(0, 1 - (cur.used ?? 0)) / Math.max(1, (cur.to - t) / HOUR) : 0;
+    const steps: Array<{ at: number; by: "fleet" | "you"; kind: "up" | "down" | "burn" | "reset"; text: string }> = [];
+    if (cyc && planOn[name]) for (const w of windows.filter((x) => x.to > t)) {
+      const next = windows[windows.indexOf(w) + 1];
+      if (w.tier === "10x" && next?.tier === "5x") steps.push({ at: w.to, by: "fleet", kind: "down", text: "день оплаты: откат на 5x, проверить обнуление счётчика" });
+      if (w.tier === "5x") steps.push({ at: w.to, by: "you", kind: "up", text: "нажать апгрейд на 10x, поставить откат, загрузить счёт" });
+      if (w.to - w.from < 3 * DAY && w.tier === "10x" && w.from > t) steps.push({ at: w.from, by: "fleet", kind: "burn", text: "выжечь окно: оба канала" });
+      else if (w.tier === "10x" && next?.tier === "10x") steps.push({ at: w.to, by: "fleet", kind: "reset", text: "сброс недели" });
+    }
+    steps.sort((a, b) => a.at - b.at);
+    const check = name === "night@example.com" ? { ok: true, text: "после апгрейда счётчик обнулён, сброс недели на месте" } : undefined;
+    const bill = !cyc ? ("missing" as const) : name === "ops@example.com" ? ("stale" as const) : ("ok" as const);
+    return { account: name, on: !!planOn[name], bill, need, windows, steps, ...(check ? { check } : {}) };
+  };
+  const screenCtx = { planOf, planOn, cycles: CYCLES, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs, archPoints, journal, talk, talks, need, mach, sess, delta, setRow, row };

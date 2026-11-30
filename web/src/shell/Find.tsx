@@ -49,7 +49,7 @@ export function Find() {
       ...Object.values(picture.machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${labels.of("@" + m.name) ?? m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
       ...NAV.map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: [], run: to(path) })),
       { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
-      { id: "a:accounts", label: "Войти в аккаунт Claude на машине", words: [], run: to("/fleet/accounts") },
+      { id: "a:accounts", label: "Войти в аккаунт Claude на машине", words: [], run: to("/fleet/claude") },
       { id: "a:people", label: "Люди и проекты: дать доступ", words: [], run: to("/settings/people") },
       { id: "a:passes", label: "Пропуска: отозвать устройство", words: [], run: to("/settings/passes") },
       { id: "a:alerts", label: "Уведомления на этом устройстве", words: [], run: to("/settings/alerts") },

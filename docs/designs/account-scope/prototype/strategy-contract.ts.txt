@@ -1,0 +1,39 @@
+/** Окно аккаунта Claude — отрезок между двумя обнулениями счётчика недели (сброс недели, откат в день оплаты, апгрейд). tier — план в этом окне;
+ *  used — сколько окна потрачено: у прошедшего — итог, у идущего — сейчас, у будущего не названо. */
+export const PlanWindow = z.object({ from: z.number(), to: z.number(), tier: z.enum(["5x", "10x"]), used: z.number().optional() });
+export type PlanWindow = z.infer<typeof PlanWindow>;
+/** Шаг плана. by — кто делает: fleet — флот сам (режимы каналов, проверка счётчика), you — человек в биллинге Claude (поставить откат, нажать апгрейд, загрузить счёт). */
+export const PlanStep = z.object({ at: z.number(), by: z.enum(["fleet", "you"]), /** up — апгрейд, down — откат в день оплаты, burn — начало окна, которое надо выжечь, reset — сброс недели */ kind: z.enum(["up", "down", "burn", "reset"]), text: z.string() });
+export type PlanStep = z.infer<typeof PlanStep>;
+/** План аккаунта. on — аккаунт в плане: режимы его каналов ставит стратегия; выключен — режимы ставит человек.
+ *  need — нужный темп идущего окна, доля окна в час: по нему стоит порядок траты «по стратегии». check — итог последней проверки шага. */
+export const PlanAccount = z.object({ account: z.string(), on: z.boolean(), /** счёт аккаунта: ok — свежий; stale — после него был апгрейд или день оплаты, даты неточны; missing — счёта нет, в план не поставить */ bill: z.enum(["ok", "stale", "missing"]), need: z.number(), windows: z.array(PlanWindow), steps: z.array(PlanStep), check: z.object({ ok: z.boolean(), text: z.string() }).optional() });
+export type PlanAccount = z.infer<typeof PlanAccount>;
+/** Что о подписке Claude уже проверено: yes и no — проверка была, unknown — ещё нет; seen — сколько раз наблюдали. От этих фактов зависит ветка расписания. */
+export const PlanFact = z.object({ id: z.string(), text: z.string(), state: z.enum(["yes", "no", "unknown"]), seen: z.number() });
+export type PlanFact = z.infer<typeof PlanFact>;
+/** Счёт подписки аккаунта — только метаданные; сам файл счёта нигде не хранится. */
+export const Bill = z.object({ account: z.string(), invoice: z.string(), tier: z.enum(["5x", "10x"]), start: z.string(), end: z.string(), amount: z.number(), currency: z.string(), tax: z.string().optional(), credit: z.boolean().optional() });
+export type Bill = z.infer<typeof Bill>;
+/** Выход стратегии: по каждому аккаунту — окна цикла, шаги с датами и итог проверки. Считается на каждый запрос из счетов и окон аккаунтов. */
+export const strategyGet = request("strategy.get", {
+  owner: "strategy", target: "service", tool: "Стратегия подписок аккаунтов Claude: по каждому аккаунту — в плане ли он, окна цикла с датами и расходом, шаги (кто и когда: флот или человек), нужный темп, итог последней проверки.", example: {}, reads: true,
+  /** goal — цель модели: dollar — больше единиц на доллар, day — больше единиц в день; facts — что о подписке уже проверено */
+  input: Empty, output: z.object({ accounts: z.array(PlanAccount), goal: z.enum(["dollar", "day"]), facts: z.array(PlanFact) }),
+});
+/** Цель модели плана: от неё зависит час апгрейда у всех аккаунтов в плане. */
+export const strategyGoal = request("strategy.goal", {
+  owner: "strategy", target: "service", admin: true, tool: "Цель плана подписок: dollar — больше единиц лимита на доллар (ждать на 5x лучшего часа), day — больше единиц в день (апгрейд почти сразу).", example: {"goal":"dollar"},
+  input: z.object({ goal: z.enum(["dollar", "day"]) }), output: Done,
+});
+/** Держать аккаунт в плане или вести его руками. */
+export const strategySet = request("strategy.set", {
+  owner: "strategy", target: "service", admin: true, tool: "Аккаунт Claude в плане (on: true — режимы каналов ставит стратегия) или вне плана (режимы ставит человек).", example: {"account":"a@b.c","on":true},
+  input: z.object({ account: z.string(), on: z.boolean() }), output: Done,
+});
+/** Счёт: текст, вынутый из PDF, распознаётся один раз; остаются поля счёта. Тот же номер счёта заменяет запись; текст не распознан — отказ с названиями ненайденных полей. */
+export const strategyBill = request("strategy.bill", {
+  owner: "strategy", target: "service", admin: true, tool: "Загрузить счёт подписки аккаунта Claude: text — текст счёта из PDF. Стратегия распознаёт номер, аккаунт, план, период, сумму и налог и пересчитывает план; файл и текст не хранятся.", example: {"text":"Invoice number ABCD-0001 …"},
+  input: z.object({ text: z.string() }), output: z.object({ bill: Bill }),
+});
+/** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; family — семейство (группа в списке); window — окно контекста, токены;

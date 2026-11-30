@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — экраны: аккаунты Claude и провайдеры, «Новая сессия», ClickHouse, нажатие на уведомление.
-import { accountList, analyticsState, CLAUDE, keysList, keysSet, ledgerRead, logQuery, profileList, sessionOpen, type KeyRow, type Use } from "@sb/protocol";
+import { analyticsState, channelOf, CLAUDE, keysList, keysOrder, keysRoute, keysSet, ledgerRead, logQuery, profileList, sessionOpen, type Account, type Channel, type ChannelMode, type KeyRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -8,12 +8,12 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { byReset, columns } from "../lib/accounts.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { NewForm } from "../shell/NewSession.tsx";
 import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Accounts } from "./fleet/Accounts.tsx";
+import { Fleet } from "./Fleet.tsx";
 import { Analytics } from "./Observe.tsx";
 import { worker } from "./sw-harness.ts";
 
@@ -25,15 +25,20 @@ vi.hoisted(() => {
 let mock: Mock;
 const At = () => { const l = useLocation(); return <output data-testid="at">{l.pathname}</output>; };
 // Mantine в режиме тестов (его штатный способ): без переходов; выпадающий список не прячется оттого, что в DOM без раскладки опорная кнопка «не видна»
-function page(ui: ReactNode, at = "/") {
+function page(ui: ReactNode, at = "/", path = "*") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><At /><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><At /><Steps /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 /** Подменить ответ одного запроса; остальное идёт в мок. */
 function stub(name: string, reply: (input: any) => unknown) {
   const real = apiModule.api.call.bind(apiModule.api);
   return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def.name === name ? Promise.resolve().then(() => reply(input)) : real(def, input))) as never);
+}
+/** Подменить ответ одного запроса, взяв за основу настоящий ответ мока. */
+function remap(name: string, reply: (real: any) => unknown) {
+  const real = apiModule.api.call.bind(apiModule.api);
+  return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def.name === name ? real(def, input).then(reply) : real(def, input))) as never);
 }
 const opened = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((c) => c[0] === sessionOpen).map((c) => c[1] as any);
 
@@ -49,34 +54,30 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
 
 describe("аккаунты Claude", () => {
-  it("1 · один аккаунт на двух машинах — один столбец; очередей, входов по ссылке и коду на экране нет", async () => {
+  /** Строки аккаунтов сверху вниз; строка по почте; рычаг канала по короткому имени. */
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".cp-row[data-account]")];
+  const row = (name: string) => document.querySelector<HTMLElement>(`.cp-row[data-account="${name}"]`)!;
+  const lever = (short: string, ch: Channel) => document.querySelector<HTMLElement>(`[data-channel="${short}/${ch}"]`)!;
+  const labelled = (label: string) => document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  const checked = (el: HTMLElement) => within(el).getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.getAttribute("aria-label") ?? r.textContent);
+  const WORD: Record<ChannelMode, string> = { off: "Выключен", auto: "По счёту", first: "Первым", burn: "Выжечь" };
+  /** числа машины пришли: строка негодного токена отмечена */
+  const counted = () => waitFor(() => expect(document.querySelector(".cp-row.bad")).toBeTruthy());
+
+  it("1 · один аккаунт на двух машинах — одна строка; очередей, входов по ссылке и коду на экране нет", async () => {
     // источник: слово пользователя 15 нояб. — «убрать слоты и всё сделать через прокси»; «систему аккаунтов и страницу переделать полностью»
-    page(<Accounts />);
-    await waitFor(() => expect(document.querySelectorAll("[data-account]").length).toBeGreaterThan(0));
-    const names = [...document.querySelectorAll("[data-account]")].map((el) => el.getAttribute("data-account"));
+    page(<Accounts part="claude" />);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    const names = rows().map((el) => el.getAttribute("data-account"));
     expect(names.filter((n) => n === "yuri@example.com")).toHaveLength(1);
     expect(new Set(names)).toEqual(new Set((await waitFor(() => apiModule.api.call(keysList, {}))).keys.filter((k) => k.protocol === CLAUDE).map((k) => k.name)));
     expect(screen.queryByRole("button", { name: "+ очередь" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Получить ссылку входа|Войти/ })).toBeNull();
   });
 
-  it("2 · флаг «Беречь запас Fable» — один запрос keys.set с protocol claude и keep; штрих запаса со столбика уходит", async () => {
-    // источник: слово пользователя 15 нояб. — «флаги на аккаунте: Fable хранить или нет (если нет — не сохранять)»
-    page(<Accounts />);
-    const col = () => document.querySelector('[data-account="yuri@example.com"]') as HTMLElement;
-    await waitFor(() => expect(col()?.querySelector(".vbar .hold")).toBeTruthy());
-    const spy = vi.spyOn(apiModule.api, "call");
-    const flag = within(col()).getByRole("button", { name: "Беречь запас Fable" });
-    expect(flag.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(flag);
-    await waitFor(() => expect(called(spy, keysSet)).toEqual([{ name: "yuri@example.com", protocol: CLAUDE, keep: false }]));
-    await waitFor(() => expect(col().querySelector(".vbar .hold")).toBeNull());
-    expect(within(col()).getByRole("button", { name: "Беречь запас Fable" }).getAttribute("aria-pressed")).toBe("false");
-  });
-
   it("2а · новый аккаунт — почта и токен одной страницей шага: уходит ключом флота с протоколом claude", async () => {
     // источник: дизайн «Аккаунты и модели» — аккаунт заводится один раз на флот годовым токеном; шаг страницей — «против попапов»
-    page(<Accounts />);
+    page(<Accounts part="claude" />);
     fireEvent.click(await screen.findByRole("button", { name: "Добавить аккаунт" }));
     await screen.findByRole("heading", { name: "Новый аккаунт Claude" });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -90,22 +91,22 @@ describe("аккаунты Claude", () => {
     await waitFor(() => expect(document.querySelector('[data-account="new@example.com"]')).toBeTruthy());
   });
 
-  it("2б · эталон: сессия перешла на другой аккаунт — в ленте переходов строка с причиной и аккаунтами, прочитанная из log.query", async () => {
+  it("2б · эталон: сессия перешла на другой аккаунт — в истории строка с причиной и аккаунтами, прочитанная из log.query", async () => {
     // источник: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse»
     const spy = stub("log.query", (input) => ({ lines: [{ at: Date.now() - 60_000, machine: "laptop", part: "host", level: "info", msg: "account.moved", session: "docs@laptop", account: "ops@example.com", kind: "moved", text: "docs: work → ops · неделя work выбрана" }].filter((l) => l.msg.startsWith(input.msg ?? "")), more: false }));
-    page(<Accounts />);
+    page(<Accounts part="history" />);
     const feed = await waitFor(() => { const el = document.querySelector('[data-card="moves"]'); expect(el).toBeTruthy(); return el as HTMLElement; });
     expect(within(feed).getByText("docs: work → ops · неделя work выбрана")).toBeTruthy();
     expect(within(feed).getByText("laptop")).toBeTruthy();
-    expect(spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "log.query").map((c) => c[1])).toEqual([{ msg: "account.", limit: 8 }]);
+    expect(spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "log.query").map((c) => c[1])).toEqual([{ msg: "account.", limit: 40 }]);
     // журнал флота лентой переходов не читается: история аккаунтов — одна, в ClickHouse
     expect(spy.mock.calls.some((c) => c[0] === ledgerRead)).toBe(false);
   });
 
   it("2в · «Обновить лимиты» — одна машина спрашивает Claude заново обо всех аккаунтах, экран перечитывает числа", async () => {
     // источник: слово пользователя 16 нояб. — «нужна кнопка рефреша лимитов: я использовал ресет лимитов, а панель его не схватила»
-    page(<Accounts />);
-    await waitFor(() => expect(document.querySelectorAll("[data-account]").length).toBeGreaterThan(0));
+    page(<Accounts part="claude" />);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
     const spy = vi.spyOn(apiModule.api, "call");
     const asked = () => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "account.list").map((c) => c[1] as { to: string; fresh?: boolean });
     fireEvent.click(screen.getByRole("button", { name: "Обновить лимиты" }));
@@ -116,74 +117,201 @@ describe("аккаунты Claude", () => {
     expect(new Set(asked().map((a) => a.to)).size).toBe(1);
   });
 
-  // источник трёх тестов рычага: принятый дизайн «Рычаг аккаунта»; слово пользователя 22 нояб. — «возможность выключить Claude-аккаунт или приоритизировать,
-  // чтобы быстрее использовать (все модели и Fable)»; устав об интерфейсе — «форма одного уровня, поля не прячутся», «подписи без информации убираются»
-  const WORD: Record<Use, string> = { off: "Выключен", auto: "По счёту", first: "Первым" };
-  const checked = (col: HTMLElement) => within(col).getAllByRole("radio").filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.getAttribute("aria-label"));
-
-  it("2г · рычаг виден у каждого годного аккаунта и показывает положение из строки ключа; порядок столбцов от рычага не зависит", async () => {
-    const real = (await waitFor(() => apiModule.api.call(keysList, {}))).keys;
-    // один аккаунт выключен, у другого в строке ключа положения нет вовсе; «первым» — как в моке
-    const keys: KeyRow[] = real.map(({ use, ...k }) => (k.name === "work@example.com" ? k : { ...k, use: k.name === "yuri@example.com" ? "off" : use }));
-    const spy = stub("keys.list", () => ({ keys }));
-    page(<Accounts />);
-    // числа машины пришли: негодный токен виден
-    await waitFor(() => expect(document.querySelector("[data-account].bad")).toBeTruthy());
-    const cols = [...document.querySelectorAll<HTMLElement>("[data-account]")];
-    for (const col of cols) {
-      if (col.classList.contains("bad")) {
-        expect(within(col).queryByRole("radiogroup")).toBeNull();
+  it("2г · строка на каждый аккаунт флота; у годного — два рычага каналов по четыре режима, отмечен режим из ключа; негодный токен — без рычагов и последний", async () => {
+    // источник: слово пользователя 30 нояб. — два канала у аккаунта (Fable и обычные модели), у канала режим; слово пользователя 1 дек. — двадцать аккаунтов на одном экране
+    const keys = (await waitFor(() => apiModule.api.call(keysList, {}))).keys.filter((k) => k.protocol === CLAUDE);
+    expect(keys).toHaveLength(20);
+    page(<Accounts part="claude" />);
+    await counted();
+    expect(rows().map((r) => r.dataset.account).sort()).toEqual(keys.map((k) => k.name).sort());
+    expect(rows().at(-1)!.dataset.account).toBe("team@example.com");
+    for (const r of rows()) {
+      const name = r.dataset.account!, short = name.split("@")[0]!;
+      const levers = [...r.querySelectorAll<HTMLElement>("[data-channel]")];
+      if (name === "team@example.com") {
+        expect(levers).toHaveLength(0);
+        expect(within(r).queryByRole("radiogroup")).toBeNull();
         continue;
       }
-      expect(within(col).getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual(["Выключен", "По счёту", "Первым"]);
-      expect(checked(col)).toEqual([WORD[keys.find((k) => k.name === col.getAttribute("data-account"))!.use ?? "auto"]]);
+      expect(levers.map((l) => l.dataset.channel)).toEqual([`${short}/fable`, `${short}/other`]);
+      const k = keys.find((x) => x.name === name)!;
+      for (const l of levers) {
+        const ch = l.dataset.channel!.split("/")[1] as Channel;
+        expect(within(l).getAllByRole("radio").map((x) => x.getAttribute("aria-label"))).toEqual(["Выключен", "По счёту", "Первым", "Выжечь"]);
+        expect(checked(l)).toEqual([WORD[k.channels?.[ch]?.mode ?? "auto"]]);
+      }
     }
-    expect(checked(cols.find((c) => c.dataset.account === "work@example.com")!)).toEqual(["По счёту"]);
-    expect(checked(cols.find((c) => c.dataset.account === "night@example.com")!)).toEqual(["Первым"]);
-    expect(checked(cols.find((c) => c.dataset.account === "yuri@example.com")!)).toEqual(["Выключен"]);
-    // столбцы стоят там же, где стояли бы без рычага
-    const { accounts } = await spy.mock.results[spy.mock.calls.findIndex((c) => c[0] === accountList)]!.value;
-    expect(cols.map((c) => c.dataset.account)).toEqual(byReset(columns(keys.map(({ use: _, ...k }) => k), accounts)).map((c) => c.name));
+    expect([lever("night", "fable").dataset.mode, lever("night", "other").dataset.mode]).toEqual(["burn", "burn"]);
   });
 
-  it("2д · нажатие поворачивает рычаг одним запросом keys.set; отмеченное положение запроса не шлёт; не-админу рычаг недоступен", async () => {
-    page(<Accounts />);
-    const col = () => document.querySelector('[data-account="work@example.com"]') as HTMLElement;
-    await waitFor(() => expect(within(col()).getByRole("radiogroup")).toBeTruthy());
+  it("2д · нажатие режима шлёт keys.set только названного канала; после ответа рычаг показывает новый режим; отмеченный режим запроса не шлёт", async () => {
+    // источник: слово пользователя 30 нояб. — режим у каждого канала аккаунта свой
+    page(<Accounts part="claude" />);
+    await waitFor(() => expect(lever("work", "other")).toBeTruthy());
     const spy = vi.spyOn(apiModule.api, "call");
-    fireEvent.click(within(col()).getByRole("radio", { name: "Выключен" }));
-    await waitFor(() => expect(col().getAttribute("data-use")).toBe("off"));
-    expect(called(spy, keysSet)).toEqual([{ name: "work@example.com", protocol: CLAUDE, use: "off" }]);
-    expect(col().classList.contains("off")).toBe(true);
-    expect(checked(col())).toEqual(["Выключен"]);
-    fireEvent.click(within(col()).getByRole("radio", { name: "Выключен" }));
+    fireEvent.click(within(lever("work", "other")).getByRole("radio", { name: "Первым" }));
+    await waitFor(() => expect(lever("work", "other").dataset.mode).toBe("first"));
+    expect(called(spy, keysSet)).toEqual([{ name: "work@example.com", protocol: CLAUDE, channels: { other: { mode: "first" } } }]);
+    expect(checked(lever("work", "other"))).toEqual(["Первым"]);
+    expect(lever("work", "fable").dataset.mode).toBe("auto");
+    fireEvent.click(within(lever("work", "other")).getByRole("radio", { name: "Первым" }));
     expect(called(spy, keysSet)).toHaveLength(1);
-    act(() => useFleet.setState((s) => ({ you: { ...s.you!, admin: false } })));
-    for (const r of document.querySelectorAll<HTMLButtonElement>('[data-account] [role="radio"]')) expect(r.disabled).toBe(true);
   });
 
-  it("2е · выключение на моке флота: занятые сессии уходят с аккаунта, спящие остаются; в ленте — кто и как повернул", async () => {
+  it("2е · выключение канала на моке флота: сессии канала уходят с аккаунта, сессии другого канала остаются; в истории — кто и как повернул", async () => {
+    // источник: слово пользователя 30 нояб. — каналы аккаунта; договор: выключенный канал сессии не берут, идущий вызов машина обрывает
     const name = "yuri@example.com";
-    const on = (state: string) => Object.values(mock.state.sessions).filter((s) => s.account === name && s.state === state).map((s) => s.callsign);
-    const busy = on("busy"), idle = on("idle");
-    expect(busy.length).toBeGreaterThan(0);
-    expect(idle.length).toBeGreaterThan(0);
-    await waitFor(() => apiModule.api.call(keysSet, { name, protocol: CLAUDE, use: "off" }));
-    for (const c of busy) expect(mock.state.sessions[c]!.account).not.toBe(name);
-    for (const c of idle) expect(mock.state.sessions[c]!.account).toBe(name);
+    const live = (ch: Channel) => Object.values(mock.state.sessions).filter((s) => s.account === name && s.spec.key === CLAUDE && s.state !== "stopped" && s.state !== "failed" && channelOf(s.spec.model) === ch).map((s) => s.callsign);
+    const other = live("other"), fable = live("fable");
+    expect(other.length).toBeGreaterThan(0);
+    expect(fable.length).toBeGreaterThan(0);
+    await waitFor(() => apiModule.api.call(keysSet, { name, protocol: CLAUDE, channels: { other: { mode: "off" } } }));
+    for (const c of other) expect(mock.state.sessions[c]!.account).not.toBe(name);
+    for (const c of fable) expect(mock.state.sessions[c]!.account).toBe(name);
     const lines = () => waitFor(() => apiModule.api.call(logQuery, { msg: "account." })).then((r) => r.lines);
     const me = useFleet.getState().you!.person;
     const after = await lines();
     expect(after.filter((l) => l.msg === "account.use" && l.account === name)).toEqual([expect.objectContaining({ kind: "off", text: expect.stringContaining(me) })]);
-    // переход называет сессию, новый аккаунт и причину — у каждой занятой, которой нашёлся другой аккаунт её машины
-    const moved = after.filter((l) => l.msg === "account.moved" && /аккаунт выключен/.test(l.text ?? ""));
+    // переход называет сессию, новый аккаунт и причину — у каждой сессии канала, которой нашёлся другой аккаунт её машины
+    const moved = after.filter((l) => l.msg === "account.moved" && /аккаунт закрыт/.test(l.text ?? ""));
     expect(moved.length).toBeGreaterThan(0);
-    expect(moved.map((l) => l.session).sort()).toEqual(busy.filter((c) => mock.state.sessions[c]!.account).sort());
+    expect(moved.map((l) => l.session).sort()).toEqual(other.filter((c) => mock.state.sessions[c]!.account).sort());
     for (const l of moved) expect(l.account).toBe(mock.state.sessions[l.session!]!.account);
-    // обратно «по счёту»: строка о повороте, спящие по-прежнему на аккаунте
-    await waitFor(() => apiModule.api.call(keysSet, { name, protocol: CLAUDE, use: "auto" }));
+    // обратно «по счёту»: строка о повороте, сессии Fable по-прежнему на аккаунте
+    await waitFor(() => apiModule.api.call(keysSet, { name, protocol: CLAUDE, channels: { other: { mode: "auto" } } }));
     expect((await lines()).filter((l) => l.msg === "account.use" && l.account === name).map((l) => l.kind).sort()).toEqual(["auto", "off"]);
-    for (const c of idle) expect(mock.state.sessions[c]!.account).toBe(name);
+    for (const c of fable) expect(mock.state.sessions[c]!.account).toBe(name);
+  });
+
+  it("2ж · порядок строк — порядок ответа машины account.list; негодный токен — в конце", async () => {
+    // источник: слово пользователя 30 нояб. — сверху вниз в порядке траты; порядок считает машина, страница его только рисует
+    let sent: string[] = [];
+    remap("account.list", (r: { accounts: Account[] }) => {
+      const accounts = [...r.accounts].reverse();
+      sent = accounts.map((a) => a.name);
+      return { accounts };
+    });
+    page(<Accounts part="claude" />);
+    await counted();
+    expect(sent).toHaveLength(20);
+    expect(rows().map((r) => r.dataset.account)).toEqual([...sent.filter((n) => n !== "team@example.com"), "team@example.com"]);
+  });
+
+  it("2з · «все сюда» шлёт keys.set с pull только названного канала; у выключенного канала кнопка недоступна", async () => {
+    // источник: слово пользователя 30 нояб. — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу
+    remap("keys.list", (r: { keys: KeyRow[] }) => ({ ...r, keys: r.keys.map((k) => (k.name === "ops@example.com" ? { ...k, channels: { fable: { mode: "off" }, other: { mode: "auto" } } } : k)) }));
+    page(<Accounts part="claude" />);
+    await waitFor(() => expect(lever("ops", "fable")?.dataset.mode).toBe("off"));
+    expect(labelled("ops · Fable: все сюда").disabled).toBe(true);
+    expect(labelled("ops · Обычные модели: все сюда").disabled).toBe(false);
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.click(labelled("work · Обычные модели: все сюда"));
+    await waitFor(() => expect(called(spy, keysSet)).toEqual([{ name: "work@example.com", protocol: CLAUDE, channels: { other: { pull: true } } }]));
+  });
+
+  it("2и · «выше» шлёт keys.order: строка встаёт над соседом, у строк номера; «Авто» отдаёт порядок машине — keys.order с null", async () => {
+    // источник: слово пользователя 30 нояб. — порядок траты: считает машина или задан руками
+    page(<Accounts part="claude" />);
+    await counted();
+    const before = rows().map((r) => r.dataset.account!);
+    // порядок считает машина: номеров у строк нет
+    expect(document.querySelector(".cp-row .up b")).toBeNull();
+    const spy = vi.spyOn(apiModule.api, "call");
+    const [a, b] = [before[1]!, before[2]!];
+    fireEvent.click(labelled(`${b.split("@")[0]}: выше`));
+    const want = [before[0]!, b, a, ...before.slice(3)];
+    await waitFor(() => expect(called(spy, keysOrder)).toEqual([{ names: want }]));
+    await waitFor(() => expect(rows().map((r) => r.dataset.account)).toEqual(want));
+    await waitFor(() => expect(rows().map((r) => r.querySelector(".up b")?.textContent)).toEqual(want.map((_, i) => String(i + 1))));
+    const order = labelled("Порядок траты") as HTMLElement;
+    expect(checked(order)).toEqual(["Ручной"]);
+    fireEvent.click(within(order).getByRole("radio", { name: "Авто" }));
+    await waitFor(() => expect(called(spy, keysOrder).at(-1)).toEqual({ names: null }));
+    await waitFor(() => expect(document.querySelector(".cp-row .up b")).toBeNull());
+  });
+
+  it("2к · плашка проекта шлёт keys.route со списком аккаунтов проекта; подключённый в моке проект — тёмной плашкой", async () => {
+    // источник: слово пользователя 30 нояб. — проект подключается к аккаунтам; ни одной тёмной плашки — берёт любой
+    page(<Accounts part="claude" />);
+    const chip = (project: string, short: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${project} · ${short}"]`)!;
+    const on = (project: string) => [...document.querySelectorAll<HTMLElement>(`[role="switch"][aria-label^="${project} · "]`)].filter((x) => x.getAttribute("aria-checked") === "true").map((x) => x.textContent);
+    await waitFor(() => expect(on("Исследования")).toEqual(["work"]));
+    expect(on("Сайт")).toEqual([]);
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.click(chip("Исследования", "yuri"));
+    await waitFor(() => expect(called(spy, keysRoute)).toEqual([{ project: "research", accounts: ["work@example.com", "yuri@example.com"] }]));
+    await waitFor(() => expect(on("Исследования").sort()).toEqual(["work", "yuri"]));
+    fireEvent.click(chip("Исследования", "work"));
+    await waitFor(() => expect(called(spy, keysRoute)[1]).toEqual({ project: "research", accounts: ["yuri@example.com"] }));
+    fireEvent.click(chip("Сайт", "ops"));
+    await waitFor(() => expect(called(spy, keysRoute)[2]).toEqual({ project: "site", accounts: ["ops@example.com"] }));
+    await waitFor(() => expect(on("Сайт")).toEqual(["ops"]));
+  });
+
+  it("2л · отстающий аккаунт — отставание на полосе до черты темпа; идущий по темпу — без отставания; оценочного «%/ч» на экране нет", async () => {
+    // источник: слово пользователя 1 дек. — темп чертой на полосе окна; без оценочных чисел
+    remap("account.list", (r: { accounts: Account[] }) => ({
+      accounts: r.accounts.map(({ behind: _, ...a }) => (a.name === "yuri@example.com" ? { ...a, pace: 0.75, behind: true } : a.name === "work@example.com" ? { ...a, pace: 0.5 } : a)),
+    }));
+    page(<Accounts part="claude" />);
+    const bar = (name: string) => [...(row(name)?.children ?? [])].find((e) => e.classList.contains("wbar")) as HTMLElement | undefined;
+    await waitFor(() => expect(bar("yuri@example.com")?.hasAttribute("data-behind")).toBe(true));
+    const yuri = bar("yuri@example.com")!, work = bar("work@example.com")!;
+    expect(yuri.querySelector(".lag")).toBeTruthy();
+    expect(yuri.querySelector<HTMLElement>(".pace")!.style.left).toBe("75%");
+    expect(work.hasAttribute("data-behind")).toBe(false);
+    expect(work.querySelector(".lag")).toBeNull();
+    expect(work.querySelector<HTMLElement>(".pace")!.style.left).toBe("50%");
+    expect(document.body.textContent).not.toContain("%/ч");
+  });
+
+  it("2м · пятичасовое окно — полосой только у аккаунта, у которого оно пришло; выбранное помечено и называет время до сброса", async () => {
+    // источник: слово пользователя 1 дек. — пятичасовое окно есть не у всех аккаунтов
+    const reset = Date.now() + 100 * 60_000;
+    let five: string[] = [];
+    remap("account.list", (r: { accounts: Account[] }) => {
+      five = r.accounts.filter((a) => a.limits.some((l) => l.name === "five_hour")).map((a) => a.name).sort();
+      return { accounts: r.accounts.map((a) => (a.name === "yuri@example.com" ? { ...a, limits: a.limits.map((l) => (l.name === "five_hour" ? { ...l, used: 1, resets: reset } : l)) } : a)) };
+    });
+    page(<Accounts part="claude" />);
+    const cell = (name: string) => row(name)?.querySelector<HTMLElement>("[data-five]");
+    await waitFor(() => expect(cell("yuri@example.com")?.dataset.five).toBe("full"));
+    expect(five).toEqual(["anya@example.com", "night@example.com", "ops@example.com", "yuri@example.com"]);
+    expect(rows().filter((r) => r.querySelector("[data-five] .wbar")).map((r) => r.dataset.account).sort()).toEqual(five);
+    for (const r of rows()) if (!five.includes(r.dataset.account!) && r.querySelector("[data-five]")) expect(r.querySelector("[data-five]")!.getAttribute("data-five")).toBe("none");
+    expect(cell("yuri@example.com")!.textContent).toBe("1ч 40м");
+    expect(cell("night@example.com")!.dataset.five).toBe("open");
+    expect(cell("night@example.com")!.textContent).toBe("62");
+  });
+
+  it("2н · не админу рычаги, «все сюда», «выше», порядок и плашки проектов недоступны; добавить аккаунт нельзя", async () => {
+    // источник: договор — keys.set, keys.order и keys.route только админу флота
+    page(<Accounts part="claude" />);
+    await waitFor(() => expect(document.querySelector('[role="switch"]')).toBeTruthy());
+    act(() => useFleet.setState((s) => ({ you: { ...s.you!, admin: false } })));
+    const controls = [...document.querySelectorAll<HTMLButtonElement>('.cp-row [role="radio"], .cp-row button.pull, .cp-row button.up, [role="switch"], [aria-label="Порядок траты"] [role="radio"]')];
+    expect(controls.length).toBeGreaterThan(19 * 2 * 4);
+    for (const b of controls) expect(b.disabled).toBe(true);
+    expect(document.querySelector('[aria-label="Добавить аккаунт"]')).toBeNull();
+  });
+
+  it("2о · вкладка «История» — строки истории аккаунтов; на «Claude» их нет; «Провайдеры» — ключи провайдеров без экрана Claude", async () => {
+    // источник: принятый дизайн «План ведёт аккаунты» — экраны Claude, Провайдеры и История вместо одного «Аккаунты»
+    page(<Fleet />, "/fleet/history", "/fleet/:tab");
+    await waitFor(() => expect(document.querySelectorAll('[data-card="moves"] .move').length).toBeGreaterThan(0));
+    expect(document.querySelector('[data-card="claude"]')).toBeNull();
+    expect(document.querySelector("[data-provider]")).toBeNull();
+    cleanup();
+    page(<Fleet />, "/fleet/claude", "/fleet/:tab");
+    await counted();
+    expect(document.querySelector('[data-card="moves"]')).toBeNull();
+    expect(document.querySelector("[data-provider]")).toBeNull();
+    cleanup();
+    page(<Fleet />, "/fleet/providers", "/fleet/:tab");
+    await waitFor(() => expect(document.querySelector('[data-provider="orca"]')).toBeTruthy());
+    expect(document.querySelector('[data-card="claude"]')).toBeNull();
+    expect(document.querySelector(".cp-row")).toBeNull();
+    expect(document.querySelector('[data-card="moves"]')).toBeNull();
   });
 });
 
@@ -245,7 +373,9 @@ describe("новая сессия", () => {
     // источник: чьё: код
     stub("keys.list", () => ({ keys: [] }));
     page(<NewForm />, AT);
-    expect((await screen.findByRole("alert")).textContent).toBe("У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Аккаунты».");
+    // КРАСНЫЙ — ошибка продукта: вкладки «Флот → Аккаунты» больше нет (теперь «Claude» и «Провайдеры»), а причина ведёт туда (shell/NewSession.tsx)
+    const why = (await screen.findByRole("alert")).textContent ?? "";
+    expect(why).toMatch(/^У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → (Claude|Провайдеры)»/);
     expect((screen.getByRole("button", { name: /Открыть сессию/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 

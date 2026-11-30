@@ -1,0 +1,209 @@
+// Снимки и жесты дизайна «План ведёт аккаунты»: node docs/designs/account-scope/shots.mjs [папка=shots] [адрес=http://localhost:4893]
+// Настоящие экраны раздела «Флот» на моке флота в двадцать аккаунтов (из web/: npx vite --port 4893 --strictPort):
+// «Claude» — два пула плотными строками и подключение проектов; «План» — календарь на две недели с ключевыми точками; «История» и «Провайдеры» — отдельно.
+// На 1280 — мышью, на 390 — пальцем; светлая и тёмная тема.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { launchBrowser } from "../../../tools/fleet/harness.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const out = path.join(here, process.argv[2] ?? "shots");
+const base = process.argv[3] ?? "http://localhost:4893";
+fs.rmSync(out, { recursive: true, force: true });
+fs.mkdirSync(out, { recursive: true });
+
+const browser = await launchBrowser();
+let bad = 0, total = 0;
+for (const [w, h] of [[1280, 1500], [390, 844]]) for (const theme of ["light", "dark"]) {
+  const wide = w > 860;
+  const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: theme, locale: "ru-RU", hasTouch: !wide });
+  page.setDefaultTimeout(9000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e.message).split("\n")[0]));
+  await page.addInitScript((t) => localStorage.setItem("mantine-color-scheme-value", t), theme);
+  const claude = page.locator('[data-card="claude"]'), plan = page.locator('[data-card="plan"]');
+  const acc = (name) => claude.locator(`.cp-row[data-account="${name}@example.com"]`);
+  const chan = (name, ch) => claude.locator(`[data-channel="${name}/${ch}"]`);
+  const cal = (name) => plan.locator(`.cal-row[data-account="${name}@example.com"]`);
+  const off = (name) => plan.locator(`.cal-off-item[data-account="${name}@example.com"]`);
+  const press = (loc) => (wide ? loc.click() : loc.tap());
+  const go = (hash) => page.evaluate((x) => (location.hash = x), hash);
+  const pool = (p) => claude.locator(`.cp-row[data-pool="${p}"]`).evaluateAll((els) => els.map((e) => e.getAttribute("data-account").split("@")[0]));
+  const n = async (name, ch) => Number((await chan(name, ch).locator(".chan-n").textContent()) || 0);
+  const shot = async (card, name) => {
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    await page.mouse.move(0, 0);
+    await page.locator(".mantine-Tooltip-tooltip").waitFor({ state: "detached" });
+    await card.screenshot({ path: path.join(out, `${name}-${w}-${theme}.png`) });
+  };
+  const step = async (label, fn) => {
+    total++;
+    try {
+      await fn();
+      if (errors.length) throw new Error("ошибка страницы: " + errors.splice(0).join(" | "));
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (over > 0) throw new Error(`горизонтальная прокрутка ${over}px`);
+      console.log(`✓ ${w} ${theme} · ${label}`);
+    } catch (e) {
+      bad++;
+      errors.length = 0;
+      await page.screenshot({ path: path.join(out, `fail-${w}-${theme}.png`) });
+      console.log(`✗ ${w} ${theme} · ${label} · ${String(e.message).split("\n")[0]}`);
+    }
+  };
+
+  await step("Claude: двадцать аккаунтов двумя пулами; в плане — без рычагов, вне плана — с рычагами; на широком экране всё на одном экране", async () => {
+    await page.goto(`${base}/?mock&still#/fleet/claude`);
+    await page.reload();
+    await chan("work", "fable").waitFor();
+    const led = await pool("plan"), own = await pool("manual");
+    if (led.length !== 15 || own.length !== 5) throw new Error(`в плане ${led.length}, вне плана ${own.length}; нужно 15 и 5`);
+    if (await claude.locator('.cp-row[data-pool="plan"]').getByRole("radio").count()) throw new Error("у аккаунта в плане есть рычаг");
+    if ((await acc("work").getByRole("radiogroup").count()) !== 2 || (await chan("work", "fable").getByRole("radio").count()) !== 4) throw new Error("у work не два рычага по четыре режима");
+    if ((await claude.locator(".lamp").count()) || (await page.locator('[data-card="history"], [data-card="providers"], [data-card="plan"]').count())) throw new Error("на экране Claude лишнее");
+    if ((await acc("yuri").locator("[data-five]").getAttribute("data-five")) !== "full" || (await acc("lab").locator("[data-five]").getAttribute("data-five")) !== "none") throw new Error("пятичасовое окно: у yuri должно быть выбрано, у lab его нет");
+    if ((await acc("night").locator('.cp-mode.fable').getAttribute("data-mode")) !== "burn") throw new Error("у night не виден режим «выжечь»");
+    if (wide) { const box = await claude.boundingBox(); if (box.height > 1100) throw new Error(`доска на 20 аккаунтов высотой ${Math.round(box.height)}px — не на одном экране`); }
+    await shot(claude, "claude");
+  });
+
+  await step("Claude, вне плана: «Выключен» у work · Fable — сессии Fable ушли, обычные остались; «Все сюда» у work · обычные — их стало больше", async () => {
+    const o = await n("work", "other");
+    await press(chan("work", "fable").getByRole("radio", { name: "Выключен" }));
+    await claude.locator('[data-channel="work/fable"][data-mode="off"]').waitFor();
+    if (await n("work", "fable")) throw new Error("на выключенном канале остались сессии");
+    if ((await n("work", "other")) !== o) throw new Error("обычные сессии сдвинулись");
+    await press(chan("work", "other").getByRole("button", { name: /все сюда/ }));
+    await chan("work", "other").locator(".chan-n").filter({ hasNotText: new RegExp(`^${o}$`) }).waitFor();
+    if ((await n("work", "other")) <= o) throw new Error("«все сюда» не добавило сессий");
+  });
+
+  await step("Claude, вне плана: «выше» у sup — порядок ручной, sup первый; «Авто» возвращает", async () => {
+    const was = await pool("manual");
+    await press(acc("sup").getByRole("button", { name: "sup: выше" }));
+    await claude.getByRole("radio", { name: "Ручной", checked: true }).waitFor();
+    const now = await pool("manual");
+    if (now[0] !== "sup") throw new Error(`порядок ${now.join(" ")}`);
+    await press(claude.getByRole("radio", { name: "Авто" }));
+    await claude.getByRole("radio", { name: "Авто", checked: true }).waitFor();
+    if (JSON.stringify(await pool("manual")) !== JSON.stringify(was)) throw new Error("порядок «Авто» не вернулся");
+  });
+
+  await step("Claude, проекты: «Сайт» подключён к плану; нажали crm — подключён к crm, план снят; нажали «План» — обратно", async () => {
+    const toPlan = claude.getByRole("switch", { name: "Сайт · план" }), toCrm = claude.getByRole("switch", { name: "Сайт · crm" });
+    if ((await toPlan.getAttribute("aria-checked")) !== "true") throw new Error("«Сайт» не подключён к плану");
+    await press(toCrm);
+    await claude.getByRole("switch", { name: "Сайт · crm", checked: true }).waitFor();
+    if ((await toPlan.getAttribute("aria-checked")) !== "false") throw new Error("план не снят");
+    await press(toPlan);
+    await claude.getByRole("switch", { name: "Сайт · план", checked: true }).waitFor();
+    if ((await toCrm.getAttribute("aria-checked")) !== "false") throw new Error("crm не снят");
+  });
+
+  await step("План: календарь на 14 дней, 15 аккаунтов; точки на строках — ваш апгрейд, откат; отрезки «выжечь» и 5x; списка шагов текстом и оценок нет", async () => {
+    await go("#/fleet/plan");
+    await cal("night").waitFor();
+    if ((await plan.locator(".cal-day").count()) !== 14) throw new Error("в календаре не 14 дней");
+    if ((await plan.locator(".cal-row[data-account]").count()) !== 15) throw new Error("в календаре не 15 аккаунтов");
+    if ((await plan.locator(".aline").count()) || (await plan.getByText("к чистому 10x").count())) throw new Error("на странице плана остался список шагов или оценка");
+    if (!(await cal("ops").locator('.cal-point.k-up.you').count())) throw new Error("у ops на календаре нет вашего апгрейда");
+    if (!(await cal("yuri").locator('.cal-point.k-down').count())) throw new Error("у yuri на календаре нет отката");
+    if (!(await cal("night").locator('[data-span="burn"]').count()) || !(await cal("ops").locator('[data-span="5x"]').count())) throw new Error("нет блоков «выжечь» у night или 5x у ops");
+    // у каждого аккаунта лента без дыр: блоки покрывают весь календарь
+    const holes = await plan.evaluate((root) => [...root.querySelectorAll(".cal-row[data-account]")].filter((row) => {
+      const lane = row.querySelector(".cal-lane").getBoundingClientRect();
+      const r = [...row.querySelectorAll(".gl-win")].map((e) => e.getBoundingClientRect()).sort((p, q) => p.left - q.left);
+      let at = lane.left;
+      for (const w of r) { if (w.left > at + 2) return true; at = Math.max(at, w.right); }
+      return at < lane.right - 2;
+    }).map((row) => row.getAttribute("data-account").split("@")[0]));
+    if (holes.length) throw new Error(`лента с дырами: ${holes.join(", ")}`);
+    // точка стоит в столбце своего дня: число в заголовке столбца — то же, что в дате точки
+    const days = await plan.locator(".cal-day b").allTextContents();
+    const at = await cal("yuri").evaluate((el) => { const lane = el.querySelector(".cal-lane").getBoundingClientRect(), p = el.querySelector(".cal-point.k-down"), b = p.getBoundingClientRect(); return { col: Math.floor(((b.left + 1 - lane.left) / lane.width) * 14), day: /, (\d+) /.exec(p.getAttribute("title"))[1] }; });
+    if (days[at.col] !== at.day) throw new Error(`откат yuri ${at.day}-го стоит в столбце ${days[at.col]}-го`);
+    if (await plan.getByRole("radio").count()) throw new Error("на странице плана остались переключатели");
+    if ((await cal("ops").locator("[data-needbill]").getAttribute("data-needbill")) !== "stale" || (await off("work").locator("[data-needbill]").getAttribute("data-needbill")) !== "missing") throw new Error("нет пометок счёта у ops и work");
+    await shot(plan, "plan");
+  });
+
+  await step("План, график: подписи не накрывают друг друга; наведение ведёт линию со временем; нажатие на откат даёт пояснение, на пустое место — снимает", async () => {
+    // подписи в одной строке не пересекаются
+    const clash = await plan.evaluate((root) => [...root.querySelectorAll(".cal-row[data-account]")].filter((row) => {
+      const r = [...row.querySelectorAll(".cal-point")].map((e) => e.getBoundingClientRect());
+      return r.some((p, i) => r.some((q, j) => i < j && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom));
+    }).map((row) => row.getAttribute("data-account").split("@")[0]));
+    if (clash.length) throw new Error(`подписи накрывают друг друга: ${clash.join(", ")}`);
+    const over = await plan.evaluate((root) => { const lane = root.querySelector(".cal-row.head .cal-lane").getBoundingClientRect(); return [...root.querySelectorAll(".cal-point")].filter((e) => { const r = e.getBoundingClientRect(); return r.left < lane.left - 1 || r.right > lane.right + 1; }).length; });
+    if (over) throw new Error(`подписей за краем календаря: ${over}`);
+    // шапка дней прилипает: после прокрутки к последней строке она на экране, у верха области прокрутки
+    await plan.locator(".cal-row[data-account]").last().scrollIntoViewIfNeeded();
+    const stuck = await plan.evaluate((root) => { const head = root.querySelector(".cal-row.head").getBoundingClientRect(), box = root.closest(".scroll"); return { top: head.top, boxTop: box.getBoundingClientRect().top, scrolled: box.scrollTop }; });
+    if (stuck.scrolled > 0 && Math.abs(stuck.top - stuck.boxTop) > 2) throw new Error("после прокрутки шапка дней ушла: " + Math.round(stuck.top - stuck.boxTop) + "px от верха");
+    if (!wide && !stuck.scrolled) throw new Error("на телефоне календарь не прокрутился — проверка шапки не сработала");
+    await plan.evaluate((root) => (root.closest(".scroll").scrollTop = 0));
+    const down = cal("yuri").locator(".cal-point.k-down");
+    if (wide) {
+      const box = await cal("pay").locator(".cal-lane").boundingBox();
+      await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2);
+      await plan.locator("[data-cross]").waitFor();
+      if ((await plan.locator(".cal-cross").count()) !== 15) throw new Error("линия наведения идёт не через все строки");
+      if (!/\d\d:\d\d/.test(await plan.locator("[data-cross]").textContent())) throw new Error("у линии наведения нет времени");
+      // на флажке линия называет событие
+      await cal("pay").locator(".cal-point.k-down").hover();
+      await plan.locator("[data-cross]", { hasText: "pay · откат" }).waitFor();
+      // низкое окно, прокрутка вниз: подпись всё равно рядом с указателем и на экране
+      await page.setViewportSize({ width: 1280, height: 620 });
+      await plan.locator(".cal-row[data-account]").last().scrollIntoViewIfNeeded();
+      const low = await plan.locator(".cal-row[data-account]").last().locator(".cal-lane").boundingBox();
+      await page.mouse.move(low.x + low.width * 0.6, low.y + low.height / 2);
+      const tip = await plan.locator("[data-cross]").boundingBox();
+      if (!tip || tip.y < 0 || tip.y + tip.height > 620 || Math.abs(tip.y - (low.y + low.height / 2)) > 60) throw new Error("подпись наведения не рядом с указателем: " + JSON.stringify(tip));
+      await page.setViewportSize({ width: 1280, height: 1500 });
+      await plan.evaluate((root) => (root.closest(".scroll").scrollTop = 0));
+    }
+    await press(down);
+    await plan.locator('[data-card="info"]').getByText("yuri · откат").waitFor();
+    await plan.locator('[data-card="info"]').getByText("День оплаты").waitFor();
+    await shot(plan, "plan-pick");
+    await press(cal("anya").locator('[data-span="week"]').last());
+    await plan.locator('[data-card="info"]').getByText("anya · неделя 10x").waitFor();
+    await press(plan.locator(".cal-row.head .cal-day").nth(10));
+    await plan.locator('[data-card="info"]').getByText("ваш апгрейд").waitFor();
+    await shot(plan, "plan");
+  });
+
+  await step("План: yuri из плана — строка ушла из календаря в «Без плана»; обратно — вернулась", async () => {
+    await press(cal("yuri").locator(".mantine-Switch-track"));
+    await off("yuri").waitFor();
+    if (await cal("yuri").count()) throw new Error("yuri остался в календаре");
+    await press(off("yuri").locator(".mantine-Switch-track"));
+    await cal("yuri").waitFor();
+  });
+
+  await step("План: work без счёта в план не встаёт; файл без счёта — отказ словом; счёт распознан — work в календаре со своими точками", async () => {
+    await press(off("work").locator(".mantine-Switch-track"));
+    await page.getByText("счёта нет").first().waitFor();
+    const input = off("work").locator("[data-needbill] input");
+    await input.setInputFiles({ name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") });
+    await page.getByText("счёт не распознан").first().waitFor();
+    await input.setInputFiles({ name: "Invoice-ABCD1234-0007.pdf", mimeType: "application/pdf", buffer: Buffer.from("x") });
+    await page.getByText("Счёт ABCD1234-0007").waitFor();
+    await cal("work").locator(".cal-point.k-up").waitFor();
+    await shot(plan, "plan-bill");
+  });
+
+  await step("История и провайдеры — на своих экранах", async () => {
+    await go("#/fleet/history");
+    await page.locator('[data-card="history"]').getByText("все сюда").first().waitFor();
+    await go("#/fleet/providers");
+    await page.locator('[data-card="providers"]').waitFor();
+    if (await page.locator('[data-card="claude"], [data-card="plan"]').count()) throw new Error("на экране провайдеров есть Claude или план");
+  });
+
+  await page.close();
+}
+await browser.close();
+console.log(`\n${total - bad} из ${total}`);
+process.exit(bad ? 1 : 0);

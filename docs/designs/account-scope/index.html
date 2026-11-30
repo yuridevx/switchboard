@@ -1,0 +1,528 @@
+<title>План ведёт аккаунты</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Раскладка: одна колонка 760 px; сверху — кто что делает, ниже цикл аккаунта, экран, разбор логики плана, договор, эталоны, развилки, гейт, порядок. */
+:root {
+  --bg: #f3f5f4; --panel: #ffffff; --ink: #17201d; --mute: #5e6b66; --line: #dce2df; --soft: #eaeeec;
+  --act: #2f6fe4; --ok: #2e8b63; --warn: #c97800; --bad: #c8372d; --hl: #fff3b0;
+  --sans: "Segoe UI", system-ui, -apple-system, sans-serif; --mono: ui-monospace, Consolas, "SF Mono", monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1413; --panel: #161d1b; --ink: #e3e9e6; --mute: #94a29c; --line: #26302d; --soft: #1d2624;
+  --act: #6f9bf2; --ok: #5ecb9c; --warn: #e8b35c; --bad: #ef7f76; --hl: #4a4420; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0f1413; --panel: #161d1b; --ink: #e3e9e6; --mute: #94a29c; --line: #26302d; --soft: #1d2624;
+  --act: #6f9bf2; --ok: #5ecb9c; --warn: #e8b35c; --bad: #ef7f76; --hl: #4a4420; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.45;
+  padding-block: 24px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)) }
+main { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px }
+h1 { font-size: 26px; font-weight: 600; margin: 0; text-wrap: balance }
+h2 { font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); margin: 0 }
+.lead { margin: 6px 0 0; color: var(--mute) }
+section { position: relative; display: flex; flex-direction: column; gap: 10px }
+section.read::after { content: "прочитал"; position: absolute; top: 0; right: 0; font: 11px var(--mono); color: var(--ok) }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px }
+.scroll { overflow-x: auto } .wide svg { min-width: 700px }
+svg { display: block; width: 100%; height: auto; font-family: var(--sans) }
+svg text { fill: var(--ink); font-size: 12.5px } svg .m { fill: var(--mute); font-size: 11.5px }
+svg .box { fill: var(--panel); stroke: var(--ink); stroke-width: 1.2 }
+svg .you { stroke: var(--warn) } svg .arr { stroke: var(--ink); stroke-width: 1.4; fill: none }
+svg .hit { fill: transparent }
+svg [data-tip] { cursor: pointer }
+svg [data-tip]:hover .box, svg .sel .box { stroke: var(--act); stroke-width: 2.4 }
+svg [data-tip]:hover .arr, svg .sel .arr { stroke: var(--act); stroke-width: 2.6 }
+svg [data-tip]:hover .w, svg .sel .w { stroke: var(--act); stroke-width: 2.4 }
+svg .w { stroke: var(--panel); stroke-width: 1 }
+.tip { min-height: 44px; border-left: 3px solid var(--act); padding: 6px 10px; background: var(--panel); font-size: 14px }
+.tip:empty::before { content: "Клик по элементу — пояснение"; color: var(--mute) }
+.tip pre { margin: 6px 0 0; font: 12px var(--mono); white-space: pre-wrap; color: var(--mute) }
+.shots { display: grid; grid-template-columns: minmax(0, 3.4fr) minmax(0, 1fr); gap: 10px; align-items: start }
+.shots img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px }
+.views { display: flex; flex-direction: column; gap: 14px }
+.views figure { margin: 0; display: flex; flex-direction: column; gap: 6px }
+.views figcaption { font-size: 13px; font-weight: 600 }
+.views img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px }
+.keys { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--mute) }
+.keys i { display: inline-block; width: 22px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; background: var(--soft) }
+.keys i.f { background: var(--act) } .keys i.o { background: var(--ok) } .keys i.l { background: repeating-linear-gradient(135deg, var(--bad) 0 2px, transparent 2px 5px) }
+.keys i.s { height: 6px }
+.keys a { color: var(--act); font-family: var(--mono) }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 13px; display: flex; flex-direction: column; gap: 4px; min-width: 0 }
+.card b { font-weight: 600 } .card .fix { color: var(--ok) } .card .src { font: 11px var(--mono); color: var(--mute) }
+.card.risk { border-left: 3px solid var(--bad) } .card.gap { border-left: 3px solid var(--warn) }
+.lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.lanes > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--panel); font-size: 13px; min-width: 0 }
+.lanes h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600 }
+.lanes .me h3 { color: var(--warn) } .lanes p { margin: 3px 0 }
+.tools { display: flex; flex-wrap: wrap; gap: 6px }
+.tools button { font: 500 12.5px var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 5px 9px; cursor: pointer }
+.tools button:hover, .tools button:focus-visible, .tools button[aria-pressed="true"] { border-color: var(--act); outline: none }
+.fork { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.fork > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; min-width: 0; background: var(--panel) }
+.fork .q { grid-column: 1 / -1; border: 0; background: transparent; padding: 4px 0 0; font-weight: 600 }
+.fork .rec { border: 2px solid var(--ok) }
+.fork .rec::before { content: "рекомендую · в дизайне"; display: block; font: 11px var(--mono); color: var(--ok) }
+.gate { font: 13px var(--mono); display: grid; grid-template-columns: 1fr auto; gap: 4px 16px }
+.gate b { font-weight: 500; white-space: nowrap } .gate .z { color: var(--ok) }
+.steps { display: flex; flex-direction: column; gap: 10px }
+.step { display: grid; grid-template-columns: 28px 1fr; gap: 2px 8px }
+.step .n { font: 500 18px var(--mono); color: var(--act); grid-row: span 2 }
+.step .done { font: 12px var(--mono); color: var(--mute) }
+.chg { background: var(--hl) }
+@media (max-width: 560px) { .shots, .fork, .lanes { grid-template-columns: 1fr } }
+</style>
+
+<main>
+<header>
+  <h1>План ведёт аккаунты</h1>
+  <p class="lead">Вы загружаете счета и нажимаете апгрейд в биллинге Claude. Остальное флот делает сам: считает даты, переключает режимы каналов аккаунта, переводит сессии на аккаунт, которому грозит сгореть, проверяет, что счётчик обнулился, и отдаёт план по MCP.</p>
+  <p class="lead chg" data-chg="scale">рассчитано на флот до двадцати аккаунтов</p>
+  <p class="lead">работа: большая — новая служба стратегии, новая запись аккаунта, разговор прокси с выбором аккаунта</p>
+</header>
+
+<section id="b-who" data-block>
+  <h2>Кто что делает</h2>
+  <div class="panel scroll wide">
+    <svg id="who" viewBox="0 0 760 250" role="img" aria-label="Схема: человек, стратегия, ключи, машины, MCP">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker></defs>
+      <g data-tip="you"><rect class="box you" x="8" y="20" width="150" height="50" rx="5"/><text x="83" y="42" text-anchor="middle">Вы</text><text class="m" x="83" y="58" text-anchor="middle">счёт · апгрейд · откат</text></g>
+      <g data-tip="a-bill"><rect class="hit" x="158" y="26" width="112" height="38"/><text class="m" x="214" y="36" text-anchor="middle">текст счёта</text><path class="arr" d="M160 45 H266" marker-end="url(#ah)"/></g>
+      <g data-tip="strategy"><rect class="box" x="270" y="20" width="170" height="50" rx="5"/><text x="355" y="42" text-anchor="middle">Стратегия</text><text class="m" x="355" y="58" text-anchor="middle">счета → окна → шаги</text></g>
+      <g data-tip="a-push"><rect class="hit" x="150" y="72" width="150" height="40"/><text class="m" x="168" y="104">«пора нажать апгрейд»</text><path class="arr" d="M300 72 L130 88 L110 72" marker-end="url(#ah)"/></g>
+      <g data-tip="a-mode"><rect class="hit" x="440" y="26" width="116" height="38"/><text class="m" x="498" y="36" text-anchor="middle">режимы на шаге</text><path class="arr" d="M442 45 H552" marker-end="url(#ah)"/></g>
+      <g data-tip="keys"><rect class="box" x="556" y="20" width="196" height="50" rx="5"/><text x="654" y="42" text-anchor="middle">Запись аккаунта</text><text class="m" x="654" y="58" text-anchor="middle">два канала · проекты · порядок</text></g>
+      <g data-tip="a-read"><rect class="hit" x="440" y="74" width="116" height="30"/><text class="m" x="498" y="98" text-anchor="middle">окна и счётчик</text><path class="arr" d="M552 62 Q498 96 444 62" marker-end="url(#ah)"/></g>
+      <g data-tip="a-frame"><rect class="hit" x="600" y="72" width="120" height="78"/><text class="m" x="664" y="116">«изменилось»</text><path class="arr" d="M654 72 V146" marker-end="url(#ah)"/></g>
+      <g data-tip="pick"><rect class="box" x="556" y="150" width="196" height="50" rx="5"/><text x="654" y="172" text-anchor="middle">Машины: выбор аккаунта</text><text class="m" x="654" y="188" text-anchor="middle">режим → порядок → счёт</text></g>
+      <g data-tip="a-cut"><rect class="hit" x="440" y="156" width="116" height="38"/><text class="m" x="498" y="166" text-anchor="middle">обрыв</text><path class="arr" d="M552 175 H444" marker-end="url(#ah)"/></g>
+      <g data-tip="proxy"><rect class="box" x="270" y="150" width="170" height="50" rx="5"/><text x="355" y="172" text-anchor="middle">Прокси машины</text><text class="m" x="355" y="188" text-anchor="middle">рвёт вызов, сессия повторяет</text></g>
+      <g data-tip="mcp"><rect class="box" x="8" y="150" width="150" height="50" rx="5"/><text x="83" y="172" text-anchor="middle">MCP флота</text><text class="m" x="83" y="188" text-anchor="middle">сессии и внешние</text></g>
+      <g data-tip="a-mcp"><rect class="hit" x="120" y="88" width="170" height="62"/><text class="m" x="190" y="138">план и даты</text><path class="arr" d="M300 72 L100 146" marker-end="url(#ah)"/></g>
+    </svg>
+  </div>
+  <div class="tip" id="tip-who"></div>
+</section>
+
+<section id="b-cycle" data-block>
+  <h2>Цикл одного аккаунта — 35 дней</h2>
+  <div class="panel scroll wide">
+    <svg id="cycle" viewBox="0 0 760 150" role="img" aria-label="Цикл: четыре дня на 5x, апгрейд, шесть окон 10x, откат">
+      <line x1="10" x2="750" y1="96" y2="96" stroke="var(--line)"/>
+      <g data-tip="c-5x"><rect class="w" x="10" y="72" width="84" height="24" fill="var(--warn)" opacity=".8"/><text x="52" y="66" text-anchor="middle" class="m">5x · 4 дня</text></g>
+      <g data-tip="c-up"><rect class="hit" x="84" y="20" width="22" height="110"/><line x1="94" x2="94" y1="30" y2="112" stroke="var(--warn)" stroke-width="2"/><text x="98" y="26" style="fill:var(--warn);font-weight:600">▲ вы</text></g>
+      <g data-tip="c-w1"><rect class="w" x="96" y="48" width="34" height="48" fill="var(--bad)" opacity=".8"/><text x="113" y="124" text-anchor="middle" class="m">40 ч</text></g>
+      <g data-tip="c-wk"><rect class="w" x="132" y="48" width="146" height="48" fill="var(--act)" opacity=".7"/><rect class="w" x="280" y="48" width="146" height="48" fill="var(--act)" opacity=".7"/><rect class="w" x="428" y="48" width="146" height="48" fill="var(--act)" opacity=".7"/><rect class="w" x="576" y="48" width="146" height="48" fill="var(--act)" opacity=".7"/><text x="427" y="124" text-anchor="middle" class="m">4 полные недели</text></g>
+      <g data-tip="c-w6"><rect class="w" x="724" y="48" width="26" height="48" fill="var(--bad)" opacity=".8"/><text x="737" y="124" text-anchor="middle" class="m">32 ч</text></g>
+      <g data-tip="c-down"><rect class="hit" x="736" y="20" width="24" height="110"/><line x1="750" x2="750" y1="30" y2="112" stroke="var(--ink)" stroke-width="2"/><text x="746" y="26" text-anchor="end" style="font-weight:600">◆ флот проверяет</text></g>
+      <text x="10" y="144" class="m">высота — план · красные окна — неделя лимита за сутки-двое</text>
+    </svg>
+  </div>
+  <div class="tip" id="tip-cycle"></div>
+</section>
+
+<section id="b-screen" data-block>
+  <h2 class="chg" data-chg="screens">Четыре экрана</h2>
+  <div class="panel scroll wide chg" data-chg="screens-map">
+    <svg id="screens" viewBox="0 0 760 84" role="img" aria-label="Экраны раздела «Флот»">
+      <g data-tip="s-claude"><rect class="box" x="8" y="14" width="200" height="56" rx="5"/><text x="108" y="38" text-anchor="middle" style="font-weight:600">Claude</text><text class="m" x="108" y="56" text-anchor="middle">два пула · проекты</text></g>
+      <g data-tip="s-plan"><rect class="box" x="222" y="14" width="200" height="56" rx="5"/><text x="322" y="38" text-anchor="middle" style="font-weight:600">План</text><text class="m" x="322" y="56" text-anchor="middle">календарь на две недели</text></g>
+      <g data-tip="s-prov"><rect class="box" x="436" y="14" width="152" height="56" rx="5"/><text x="512" y="38" text-anchor="middle" style="font-weight:600">Провайдеры</text><text class="m" x="512" y="56" text-anchor="middle">остальные ключи</text></g>
+      <g data-tip="s-hist"><rect class="box" x="602" y="14" width="150" height="56" rx="5"/><text x="677" y="38" text-anchor="middle" style="font-weight:600">История</text><text class="m" x="677" y="56" text-anchor="middle">переходы и нажатия</text></g>
+    </svg>
+  </div>
+  <div class="tip" id="tip-screens"></div>
+  <div class="views chg" data-chg="views">
+    <figure><figcaption class="chg" data-chg="cap-claude">Claude — три секции: «В плане» только показывает, «Вне плана» — с рычагами, «Проекты» — куда подключён каждый проект: к плану целиком или к аккаунтам вне плана</figcaption><img src="claude-1280-light.png" alt="Экран Claude: пятнадцать аккаунтов в плане и пять вне плана строками, под ними таблица подключения проектов к плану или к аккаунтам вне плана"></figure>
+    <figure><figcaption class="chg" data-chg="cap-plan">Вторая половина · План — календарь на 14 дней. Строка — сплошная лента окон аккаунта с чёткими границами: неделя 10x (у идущей залито потраченное), низкий блок — дни на 5x, красный — окно, которое флот выжигает. Флажки на границах — ▲ апгрейд и ◆ откат со временем. Наведение — линия через все строки с подписью, нажатие — пояснение</figcaption><img src="plan-1280-light.png" alt="Экран плана: календарь на 14 дней, строка на аккаунт, на строках апгрейды, откаты, сбросы и отрезки выжигания; под календарём аккаунты без плана"></figure>
+  </div>
+  <div class="keys">
+    <span><i class="f"></i>Fable</span><span><i class="o"></i>обычные модели</span><span><i class="l"></i>отстаёт или сгорело</span><span><i class="s"></i>5x</span><span>▲ ваш шаг · ◆ откат</span>
+    <span>прототип: <a href="http://localhost:4893/?mock#/fleet/claude">Claude</a> · <a href="http://localhost:4893/?mock#/fleet/plan">План</a></span>
+  </div>
+</section>
+
+<section id="b-lanes" data-block>
+  <h2>Две группы аккаунтов</h2>
+  <div class="lanes">
+    <div><h3>В плане — ведёт флот</h3>
+      <p>считает окна и час апгрейда моделью; новый счёт или аккаунт — пересчёт сразу</p>
+      <p>перед коротким окном ставит обоим каналам «выжечь», после — «по счёту»</p>
+      <p>в день оплаты и после апгрейда проверяет счётчик и час сброса недели</p>
+      <p>по итогу проверки сам выбирает ветку расписания</p>
+      <p>проверка не сошлась — аккаунт уходит в «Без плана», событие в ленту</p>
+    </div>
+    <div class="me"><h3>Вы</h3>
+      <p>загрузить счёт — пометка «нужен счёт» стоит у аккаунта, которому он нужен</p>
+      <p>нажать апгрейд в названный час и сразу поставить откат</p>
+      <p>переключателем переносить аккаунт между группами — шаги и календарь пересчитываются</p>
+      <p>без плана — рычаги каналов ваши; без счёта в план не поставить</p>
+      <p class="chg" data-chg="lane-route">проект подключить к плану целиком или к аккаунтам вне плана</p>
+    </div>
+  </div>
+</section>
+
+<section id="b-logic" data-block>
+  <h2>Модель: когда нажимать апгрейд</h2>
+  <div class="panel scroll wide">
+    <svg id="model" viewBox="0 0 760 236" role="img" aria-label="Прирост единиц на доллар против чистого 10x по трём веткам и четырём правилам"></svg>
+  </div>
+  <div class="keys">
+    <span><i style="background:var(--mute)"></i>всегда за 40 ч до сброса</span><span><i style="background:var(--warn)"></i>сразу после 5x</span>
+    <span><i class="o"></i>оптимум: единицы на доллар</span><span><i class="f"></i>оптимум: единицы в день</span>
+  </div>
+  <div class="tip" id="tip-model"></div>
+  <div class="cards">
+    <div class="card"><b>Что это</b><span>один шаг модели — час апгрейда; она перебирает его по календарю на год вперёд и берёт лучший по цели</span><span class="src">опыт: год календаря, шаг 2 ч, 53 с</span></div>
+    <div class="card"><b>Что в неё входит само</b><span>длина месяца, час сброса недели, итог проверок (обнуляет ли апгрейд, сдвигает ли сброс), время выжигания</span><span class="src">счёт · окна аккаунта · проверки</span></div>
+    <div class="card gap"><b>Пятичасовой лимит</b><span>при выжигании упирается первым: корзина горит не за 10, а за 30 часов — минус 2–4 пункта, оптимум сам сдвигает час</span><span class="fix chg" data-chg="five-per-account">он есть не у всех аккаунтов: время выжигания — своё у каждого, меряется на его первом упоре в 5 ч; без упора аккаунт считается быстрым, и час апгрейда у него свой</span></div>
+    <div class="card risk"><b>Если апгрейд сдвигает сброс недели</b><span>правило «40 часов» становится худшим: +19% против +26,5%</span><span class="fix">проверка 2 дек 21:00; план выберет ветку сам</span></div>
+  </div>
+</section>
+
+<section id="b-ctl" data-block class="chg" data-chg="controller">
+  <h2>Контроллер: кому отдать сессии прямо сейчас</h2>
+  <div class="panel scroll wide">
+    <svg id="ctl" viewBox="0 0 760 150" role="img" aria-label="Правило контроллера: нужный темп аккаунта против идущего">
+      <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker></defs>
+      <g data-tip="k-need"><rect class="box" x="8" y="20" width="200" height="56" rx="5"/><text x="108" y="44" text-anchor="middle" style="font-weight:600">Темп</text><text class="m" x="108" y="62" text-anchor="middle">сколько должно быть потрачено</text></g>
+      <g data-tip="k-cap"><rect class="box" x="8" y="88" width="200" height="50" rx="5"/><text x="108" y="110" text-anchor="middle">Потолок 5 ч</text><text class="m" x="108" y="126" text-anchor="middle">есть не у всех аккаунтов</text></g>
+      <g data-tip="k-lack"><rect class="hit" x="208" y="30" width="80" height="40"/><path class="arr" d="M210 48 H284" marker-end="url(#ah3)"/></g>
+      <g data-tip="k-gap"><rect class="box" x="288" y="20" width="190" height="56" rx="5"/><text x="383" y="44" text-anchor="middle" style="font-weight:600">Отстаёт?</text><text class="m" x="383" y="62" text-anchor="middle">счётчик Claude ниже темпа</text></g>
+      <g data-tip="k-move"><rect class="hit" x="478" y="30" width="74" height="40"/><path class="arr" d="M480 48 H548" marker-end="url(#ah3)"/></g>
+      <g data-tip="k-take"><rect class="box" x="552" y="20" width="200" height="56" rx="5"/><text x="652" y="44" text-anchor="middle" style="font-weight:600">Забрать сессии</text><text class="m" x="652" y="62" text-anchor="middle">у стоящих ниже по лестнице</text></g>
+      <g data-tip="k-open"><rect class="hit" x="208" y="92" width="344" height="40"/><text class="m" x="250" y="106">окно 5 ч открылось или закрылось — пересчёт сразу</text><path class="arr" d="M210 114 H520 V80" marker-end="url(#ah3)"/></g>
+    </svg>
+  </div>
+  <div class="tip" id="tip-ctl"></div>
+  <div class="panel scroll wide"><svg id="ctlres" viewBox="0 0 760 250" role="img" aria-label="Итоги модели контроллера: сгоревший лимит и полезная работа по четырём правилам"></svg></div>
+  <div class="keys">
+    <span><i style="background:var(--mute)"></i>без переноса</span><span><i style="background:var(--bad)"></i>всех на верхний аккаунт</span><span><i class="o"></i>контроллер</span><span>полоса — сгорело лимитов, число справа — полезная работа к «без переноса»</span>
+  </div>
+  <div class="tip" id="tip-ctlres"></div>
+  <div class="cards">
+    <div class="card"><b>Где контроллер нужен</b><span>сессии работают часами и не остывают: сгорает 7,9% лимитов вместо 15,0% при той же полезной работе; при избытке работы — на 1,3% больше полезной работы</span><span class="src">модель на настоящем правиле: 40 сессий, 7 аккаунтов, 14 дней, 4 потока</span></div>
+    <div class="card"><b>Расход вне флота</b><span>аккаунт тратят вне флота вдвое быстрее темпа — сессий флота на нём в 6,5 раза меньше, полезная работа флота та же</span><span class="src">та же модель</span></div>
+    <div class="card risk"><b>«Всех на верхний аккаунт»</b><span>сгорает меньше всего, но при избытке работы полезной работы на 8–10% меньше: лимиты уходят на перезапись кэша</span><span class="fix">контроллер переводит только на отстающий аккаунт и только пока тот выгоднее в полтора раза</span></div>
+    <div class="card gap"><b>Где контроллер стоит дороже</b><span>работы в полтора раза больше лимитов, а сессии часто остывают: полезной работы на 2,1% меньше — переносы на только что сброшенные аккаунты</span><span class="fix">цена переноса в модели — допущение (0,1% недели); настоящую покажет история лимитов через месяц</span></div>
+  </div>
+</section>
+
+<section id="b-ladder" data-block class="chg" data-chg="ladder">
+  <h2>Лестница: какой аккаунт получает сессию</h2>
+  <div class="panel scroll wide">
+    <svg id="ladder" viewBox="0 0 760 120" role="img" aria-label="Лестница приоритета аккаунтов">
+      <defs><marker id="ah4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker></defs>
+      <g data-tip="l-open"><rect class="box" x="8" y="34" width="132" height="52" rx="5"/><text x="74" y="56" text-anchor="middle" style="font-weight:600">Открыт сессии</text><text class="m" x="74" y="73" text-anchor="middle">канал · проект · лимиты</text></g>
+      <path class="arr" d="M142 60 H160" marker-end="url(#ah4)"/>
+      <g data-tip="l-mode"><rect class="box" x="162" y="34" width="132" height="52" rx="5"/><text x="228" y="56" text-anchor="middle" style="font-weight:600">1 · Режим</text><text class="m" x="228" y="73" text-anchor="middle">выжечь › первым › по счёту</text></g>
+      <path class="arr" d="M296 60 H314" marker-end="url(#ah4)"/>
+      <g data-tip="l-lag"><rect class="box" x="316" y="34" width="132" height="52" rx="5"/><text x="382" y="56" text-anchor="middle" style="font-weight:600">2 · Отстаёт</text><text class="m" x="382" y="73" text-anchor="middle">ниже темпа — раньше</text></g>
+      <path class="arr" d="M450 60 H468" marker-end="url(#ah4)"/>
+      <g data-tip="l-plan"><rect class="box" x="470" y="34" width="132" height="52" rx="5"/><text x="536" y="56" text-anchor="middle" style="font-weight:600">3 · План</text><text class="m" x="536" y="73" text-anchor="middle">раньше остальных</text></g>
+      <path class="arr" d="M604 60 H622" marker-end="url(#ah4)"/>
+      <g data-tip="l-in"><rect class="box" x="624" y="34" width="128" height="52" rx="5"/><text x="688" y="56" text-anchor="middle" style="font-weight:600">4 · Внутри ступени</text><text class="m" x="688" y="73" text-anchor="middle">ваш порядок | отставание</text></g>
+    </svg>
+  </div>
+  <div class="tip" id="tip-ladder"></div>
+</section>
+
+<section id="b-tests" data-block class="chg" data-chg="tests">
+  <h2>Тест-план контроллера</h2>
+  <div class="tools" id="tgroups">
+    <button type="button" data-g="a" aria-pressed="true">А · лестница — 8</button>
+    <button type="button" data-g="b">Б · саморегуляция — 6</button>
+    <button type="button" data-g="c">В · расход вне флота — 5</button>
+    <button type="button" data-g="d">Г · перенос и обрыв — 10</button>
+    <button type="button" data-g="e">Д · живой флот в коробке — 3</button>
+  </div>
+  <div class="cards" id="tcards"></div>
+  <div class="keys">
+    <span><b>правило</b> — чистая функция на своём входе</span><span><b>модель</b> — 40 сессий, 7 аккаунтов, 14 дней, 4 потока работы, решения принимает настоящий код</span><span><b>стенд</b> — машина на поддельных SDK и часах теста</span><span><b>коробка</b> — весь флот на одном компьютере</span>
+  </div>
+</section>
+
+<section id="b-contract" data-block>
+  <h2>Договор — инструменты MCP</h2>
+  <div class="tools" id="tools">
+    <button type="button" data-tool="get">strategy_get</button>
+    <button type="button" data-tool="set">strategy_set</button>
+    <button type="button" data-tool="goal">strategy_goal</button>
+    <button type="button" data-tool="bill">strategy_bill</button>
+    <button type="button" data-tool="keys">keys_set</button>
+    <button type="button" data-tool="order">keys_order</button>
+    <button type="button" data-tool="route">keys_route</button>
+  </div>
+  <div class="tip" id="tip-tools"></div>
+</section>
+
+<section id="b-etalon" data-block>
+  <h2>Эталоны</h2>
+  <div class="cards">
+    <div class="card"><b>Счёт: 8 счетов × 10 полей</b><span>80 из 80; не счёт — отказ с названиями полей</span><span class="src">опыт · слово пользователя</span></div>
+    <div class="card"><b>Модель: три ветки × две цели</b><span>час апгрейда и прирост совпадают с опытом; ветку выбирает итог проверки</span><span class="src">опыт · слово пользователя</span></div>
+    <div class="card"><b>Перенос между группами</b><span>в план — режимы ставит флот; из плана — режимы остаются, рычаги ваши; шаги пересчитаны; без счёта — отказ словом</span><span class="src">слово пользователя</span></div>
+    <div class="card"><b>Нужен счёт</b><span>после апгрейда или дня оплаты у аккаунта пометка, пока не загружен свежий счёт</span><span class="src">слово пользователя</span></div>
+    <div class="card"><b>Пятичасовое окно выбрано</b><span>аккаунт не кандидат до сброса окна; сессии уходят на соседний<span class="chg" data-chg="five-etalon">; у аккаунта без такого окна полосы «5 ч» на доске нет</span></span><span class="src">чьё: код</span></div>
+    <div class="card"><b>Аккаунт в плане, началось короткое окно</b><span>оба канала «выжечь» до конца окна; после — «по счёту»</span><span class="src">слово пользователя</span></div>
+    <div class="card"><b>День оплаты</b><span>счётчик 0% — проверка сошлась; не 0% — аккаунт вне плана, событие</span><span class="src">слово пользователя</span></div>
+    <div class="card"><b>Канал выключен</b><span>сессии этой модели аккаунт не берут; идущий вызов оборван и повторён на другом</span><span class="src">слово пользователя · опыт: повтор через 0,2–0,8 с</span></div>
+    <div class="card"><b>«Выжечь»</b><span>новые и остывшие сессии — сюда; тёплые остаются на своём</span><span class="src">слово пользователя</span></div>
+    <div class="card"><b>«Все сюда»</b><span>все сессии канала по флоту — сюда сразу; оборванному ходу — «Продолжай»</span><span class="src">слово пользователя</span></div>
+    <div class="card"><b>Порядок</b><span>ручной — одна запись, первым тратится верхний; по стратегии — выше тот, кому нужен больший темп</span><span class="src">слово пользователя</span></div>
+    <div class="card chg" data-chg="et-route"><b>Проект подключён к плану</b><span>его сессии выбирают только аккаунты плана; подключён к аккаунтам вне плана — только их; записи нет — план</span><span class="src">слово пользователя</span></div>
+    <div class="card chg" data-chg="et-20"><b>Двадцать аккаунтов</b><span>экран Claude показывает все без прокрутки вбок; на 1280 — на одном экране</span><span class="src">слово пользователя · снимок: высота доски до 1100 px</span></div>
+    <div class="card chg" data-chg="et-hover"><b>График: наведение и нажатие</b><span>наведение ведёт линию через все строки: над ней время, а на блоке или флажке — что это; нажатие даёт пояснение под календарём, у апгрейда — с загрузкой счёта; нажатие мимо снимает</span><span class="src">правило пользователя о наведении и нажатии</span></div>
+    <div class="card chg" data-chg="et-cal"><b>Календарь</b><span>лента каждого аккаунта без дыр — блоки покрывают все 14 дней; флажок стоит в столбце своего дня; подписи не накрывают друг друга и не выходят за край; списка шагов текстом нет</span><span class="src">слово пользователя</span></div>
+    <div class="card"><b>Контроллер: срочному не хватает темпа</b><span>тёплая сессия с несрочного аккаунта, у которого избыток, уходит на срочный; у аккаунта без избытка — остаётся</span><span class="src">модель · слово пользователя</span></div>
+    <div class="card"><b>Контроллер: окно 5 ч</b><span>закрылось — сессии уходят сразу; открылось на срочном — возвращаются сразу; потолок не превышен ни разу</span><span class="src">модель: 0 нарушений на 32 прогонах</span></div>
+    <div class="card"><b>Флот в коробке, два аккаунта</b><span>канал выключен посреди хода → ход успешен, следующий вызов — на втором</span><span class="src">живая проверка</span></div>
+  </div>
+</section>
+
+<section id="b-forks" data-block>
+  <h2>Развилки</h2>
+  <div class="fork">
+    <div class="q chg" data-chg="fork-ctl">Насколько агрессивен контроллер</div>
+    <div class="rec">переносит и тёплые сессии, но ровно столько, сколько не хватает срочному аккаунту; запас — треть</div>
+    <div>всех на самый срочный каждый шаг: минус 10–13% полезной работы на перезапись кэша</div>
+    <div class="q">Цель модели</div>
+    <div class="rec">единицы на доллар: ждать на 5x до лучшего часа, около 4 дней<span class="chg" data-chg="goal-mcp">; ставится один раз через MCP, переключателя на экране нет</span></div>
+    <div>единицы в день: апгрейд почти сразу, на 3 пункта дороже за единицу</div>
+    <div class="q">Рычаг аккаунта, который в плане</div>
+    <div class="rec">заперт и показывает режим; вести руками — перенести в «Без плана»</div>
+    <div>ручной режим держится до следующего шага плана</div>
+    <div class="q">Ваш шаг — апгрейд в названный час</div>
+    <div class="rec">пуш на телефон за час и в час шага</div>
+    <div>только строка на экране</div>
+  </div>
+</section>
+
+<section id="b-gate" data-block>
+  <h2>Гейт</h2>
+  <div class="panel gate">
+    <span>работа</span><b>большая</b>
+    <span>дубликат смысла: рычаг аккаунта, флаг «беречь под Fable» и «закрыт модели» — один режим канала</span><b>3 → <span class="z">1</span></b>
+    <span>дубликат состояния: место в порядке у каждого аккаунта — одна запись порядка</span><b>N → <span class="z">1</span></b>
+    <span>дубликат логики: расчёт плана в скрипте и на странице — одна служба; экран только рисует</span><b>2 → <span class="z">1</span></b>
+    <span>дубликат логики: правило распознавания счёта — только в службе; экран шлёт текст</span><b>0 → <span class="z">0</span></b>
+    <span>лишние коммуникации: режимы идут прежним кадром; обрыв — сигналом в маршруте; план читают одним запросом</span><b>0 → <span class="z">0</span></b>
+    <span>циклы: стратегия → ключи → машины; обратно никто не зовёт</span><b>0 → <span class="z">0</span></b>
+    <span>модули</span><b>+1 служба</b>
+    <span>запросы: план, «в плане», цель, счёт, порядок, подключение проекта</span><b>+6</b>
+    <span>поля аккаунта: каналы, час сгорания (рычаг и флаг ушли)</span><b>+2 −2</b>
+    <span class="chg" data-chg="gate-route">дубликат смысла: «проект закрыт аккаунту» у каждого аккаунта — одна запись «куда подключён проект»</span><b>N → <span class="z">1</span></b>
+    <span class="chg" data-chg="gate-name">дубликат смысла: «по счёту» — и режим канала, и порядок траты; порядок назван «Авто»</span><b>1 → <span class="z">0</span></b>
+    <span>контроллер — правило в прежнем выборе аккаунта, своей службы и своего цикла у него нет</span><b>+0 модулей</b>
+    <span>хранилища: счета, «в плане», итоги проверок</span><b>+1</b>
+    <span>слепой архитектор по этой версии: «делай», 11 правок — 9 приняты (один путь записи плана, темп считает одна сторона, одна величина отставания, обрыв — две причины, история лимитов — один писатель), 2 — во вторую половину</span><b>1 дек.</b>
+    <span>шаг контроллера «раз в 3 минуты» снят: модель на настоящем правиле показала, что занятость в счёте его заменяет</span><b>константы 3 → 2</b>
+    <span>механизм сверх слов: потолка выжигания и замера темпа нет — слово пользователя</span><b>−1 шаг</b>
+  </div>
+</section>
+
+<section id="b-order" data-block>
+  <h2>Порядок реализации — две половины</h2>
+  <div class="panel steps">
+    <div class="step"><span class="n">А</span><span><b>Каналы и контроллер</b> — запись аккаунта (два канала, порядок, подключение проектов), выбор и контроллер на машине, обрыв вызовов и «все сюда», история лимитов, экраны Claude, Провайдеры, История</span><span class="done">Готово: эталоны контроллера 0 → 25 · эталоны машины 47 → 57 · служба ключей 38 → 43 · снимки и жесты экрана 24 из 24 · живая проверка в коробке: режим «выжечь», канал выключен, «все сюда»</span></div>
+    <div class="step"><span class="n">Б</span><span><b>Стратегия</b> — служба плана: счёт из текста PDF (и через MCP из чата), модель часа апгрейда, окна и шаги, ведёт режимы аккаунтов в плане, проверки счётчика, пуш о вашем шаге; страница «План»; секция «В плане» на экране Claude</span><span class="done">Готово: 80/80 полей на восьми счетах · модель — 3 ветки × 2 цели · 4 ветки ведения на часах теста · счёт через MCP меняет даты плана · снимки календаря</span></div>
+  </div>
+</section>
+</main>
+
+<script>
+function bindTips(svg, tipEl, dict) {
+  svg.addEventListener('click', (ev) => {
+    const g = ev.target.closest('[data-tip]'); if (!g) return;
+    svg.querySelectorAll('.sel').forEach((n) => n.classList.remove('sel')); g.classList.add('sel');
+    const [text, code] = dict[g.dataset.tip];
+    tipEl.textContent = text;
+    if (code) { const pre = document.createElement('pre'); pre.textContent = code; tipEl.append(pre); }
+  });
+}
+bindTips(document.getElementById('who'), document.getElementById('tip-who'), {
+  'you': ['Ваши три дела: бросить PDF счёта на экран, нажать апгрейд в названный час, поставить откат на конец цикла. В биллинг Claude флот войти не может.'],
+  'a-bill': ['Экран вынимает из PDF текст и шлёт его стратегии. Файл нигде не сохраняется; остаются поля счёта.'],
+  'strategy': ['Новая служба флота. Хранит поля счетов, отметку «в плане» и итоги проверок. Час апгрейда, окна и шаги считает моделью на каждый запрос — добавили аккаунт или счёт, план уже другой.'],
+  'a-push': ['За час до шага человека и в час шага — пуш на телефон прежним способом.'],
+  'a-mode': ['В час шага стратегия пишет режимы каналов аккаунта тем же запросом, что и рычаг на экране.'],
+  'keys': ['Одна запись на аккаунт: режим канала Fable, режим канала обычных моделей, закрытые проекты. Порядок траты — одна запись на флот.'],
+  'a-read': ['Стратегия читает окна аккаунта: сколько потрачено и когда сброс. Так она проверяет, что после отката и апгрейда счётчик обнулился.'],
+  'a-frame': ['Прежний кадр «ключи изменились» всем машинам. Новых кадров нет.'],
+  'pick': ['Новая и остывшая сессия выбирает аккаунт: сначала каналы «выжечь», потом «первым», потом остальные; внутри — ручной порядок или счёт. Выключенный канал и закрытый проект — не кандидаты.'],
+  'a-cut': ['Канал выключили, проект закрыли или нажали «все сюда» — выбор подаёт сигнал обрыва идущим вызовам этих сессий.'],
+  'proxy': ['Рвёт соединение с Claude. Процесс сессии повторяет вызов сам — опыт: через 0,2 с до заголовков и 0,8 с посреди потока, ход успешен. Повтор уходит на новый аккаунт.'],
+  'mcp': ['Общий сервер MCP флота: им пользуются сессии внутри флота и внешний клиент. Инструменты — ниже, в «Договоре».'],
+  'a-mcp': ['Выход стратегии одним запросом: по каждому аккаунту окна с датами, шаги и кто их делает, нужный темп, итог проверки.'],
+});
+bindTips(document.getElementById('cycle'), document.getElementById('tip-cycle'), {
+  'c-5x': ['После отката аккаунт четыре дня на 5x. Счётчик обнулён, сессии тратят 5 единиц. День на 5x стоит около $3,3.'],
+  'c-up': ['Ваш шаг: апгрейд на 10x в час, который назвала модель, — около 40–60 часов до сброса недели. Stripe начинает новый месяц с этого часа и засчитывает остаток 5x. Сразу поставить откат.'],
+  'c-w1': ['Первое окно: 40 часов до сброса недели. Флот ставит обоим каналам «выжечь». Если апгрейд обнуляет счётчик — 10 единиц, если нет — 5.'],
+  'c-wk': ['Четыре обычные недели. Каналы «по счёту».'],
+  'c-w6': ['Шестое окно: 32 часа от пятого сброса до дня оплаты. Флот снова ставит «выжечь»: всё, что не потрачено к откату, сгорает.'],
+  'c-down': ['День оплаты: срабатывает откат на 5x. Флот проверяет, что счётчик стал 0%, и запоминает час — в счёте часа нет.'],
+});
+// Итоги модели: прирост единиц на доллар против чистого 10x, %. Опыт: год календаря, 7 фаз недели, шаг 2 часа.
+const MODEL = [
+  ['апгрейд обнуляет счётчик, сброс недели на месте', [37.2, 32.6, 38.9, 35.7], [33.5, 29.1, 36.9, 35.3], [28.6, 32.1, 31.5, 34.8]],
+  ['не обнуляет, сброс на месте', [26.5, 21.6, 28.1, 24.2], [22.8, 19.7, 27.8, 24.7], [18.6, 21.2, 21.3, 23.4]],
+  ['апгрейд сдвигает сброс недели на свой час', [19.0, 24.2, 26.5, 24.5], [18.8, 23.4, 25.6, 23.6], [13.8, 23.8, 20.3, 24.0]],
+];
+const RULE = ['всегда за 40 часов до сброса', 'сразу после выжигания 5x', 'оптимум модели: единицы на доллар', 'оптимум модели: единицы в день'];
+const FILL = ['var(--mute)', 'var(--warn)', 'var(--ok)', 'var(--act)'];
+const MTIPS = {};
+(() => {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('model');
+  const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+  const X = (v) => 250 + v * 11;
+  for (const v of [0, 10, 20, 30, 40]) { svg.append(el('line', { x1: X(v), x2: X(v), y1: 6, y2: 216, stroke: 'var(--line)' })); svg.append(el('text', { x: X(v), y: 232, 'text-anchor': 'middle', class: 'm' }, '+' + v + '%')); }
+  MODEL.forEach(([name, fast, slow, day], g) => {
+    const y0 = 10 + g * 70;
+    svg.append(el('text', { x: 0, y: y0 + 26 }, name.split(',')[0]));
+    svg.append(el('text', { x: 0, y: y0 + 42, class: 'm' }, name.split(',')[1] ?? ''));
+    fast.forEach((v, i) => {
+      const key = 'm' + g + i, grp = el('g', { 'data-tip': key });
+      MTIPS[key] = [RULE[i] + ' · ' + name + ': +' + String(v).replace('.', ',') + '% единиц на доллар; при выжигании корзины за 30 часов (пятичасовой лимит) — +' + String(slow[i]).replace('.', ',') + '%; единиц в день — +' + String(day[i]).replace('.', ',') + '%.'];
+      grp.append(el('rect', { class: 'w', x: X(0), y: y0 + i * 14, width: X(v) - X(0), height: 12, fill: FILL[i], opacity: .85 }));
+      grp.append(el('rect', { x: X(slow[i]) - 1, y: y0 + i * 14 - 1, width: 2, height: 14, fill: 'var(--ink)' }));
+      grp.append(el('text', { x: X(v) + 6, y: y0 + i * 14 + 10, class: 'm' }, '+' + String(v).replace('.', ',')));
+      svg.append(grp);
+    });
+  });
+  bindTips(svg, document.getElementById('tip-model'), MTIPS);
+})();
+bindTips(document.getElementById('screens'), document.getElementById('tip-screens'), {
+  's-claude': ['Строка на аккаунт, до двадцати на экран. «В плане»: окно аккаунта по двум каналам с отставанием, сколько осталось и нужный темп, пятичасовое окно, режимы каналов — только показ, ведёт стратегия. «Вне плана»: те же числа и рычаги каналов с «все сюда», порядок траты. Секций три. «Проекты»: строка на проект, слева клетка «План», за чертой — аккаунты вне плана; одно исключает другое, справа — сколько сессий проекта идёт сейчас.'],
+  's-plan': ['Календарь на две недели: столбец — день, строка — аккаунт в плане. На строке — ближайшие ключевые точки: ▲ ваш апгрейд с часом, ◆ откат в день оплаты, сброс недели; красный отрезок — окно, которое флот выжигает, бледный — дни на 5x. Дальше двух недель план не рисуется. Под календарём — аккаунты без плана: поставить в план, загрузить счёт. Переключателя цели и пометок о проверках на странице нет: цель ставится один раз через MCP, несошедшаяся проверка приходит событием.'],
+  's-prov': ['Ключи остальных провайдеров — прежняя карточка без изменений, на своём экране.'],
+  's-hist': ['Лента переходов сессий и нажатий рычагов.'],
+});
+bindTips(document.getElementById('ctl'), document.getElementById('tip-ctl'), {
+  'k-need': ['Темп — сколько должно быть потрачено к этому часу. Аккаунт отстаёт, пока его остаток больше трёх четвертей оставшейся доли окна: то есть он должен идти на треть быстрее ровной траты. Окно — от последнего обнуления счётчика до ближайшего.'],
+  'k-cap': ['У части аккаунтов за пять часов можно потратить только долю недели. Закрылось окно — аккаунт выбывает до его сброса; открылось — он снова отстаёт от темпа и набирает сессии первым.'],
+  'k-lack': ['Сравнивается счётчик из ответа Claude, а не свой учёт флота. Поэтому расход вне флота уже учтён: чужая работа подняла счётчик — аккаунт идёт по темпу, флоту на него спешить незачем.'],
+  'k-gap': ['Отстаёт — аккаунт поднимается на ступень выше тех, кто идёт по темпу. Обратной связи достаточно одной: потратили — счётчик вырос — ступень снята. Оценки скорости нет: счётчик Claude меняется шагом в процент, по нему скорость за минуты не измерить.'],
+  'k-move': ['Тёплая сессия уходит на аккаунт выше по лестнице со следующего вызова, без обрыва идущего. Толпой на один аккаунт сессии не уйдут: каждая перенесённая занимает его в счёте, и следующей он уже не так выгоден. Отдельной паузы между переносами нет — модель показала, что она не нужна.'],
+  'k-take': ['На аккаунт с режимом выше — без условий. При том же режиме — только на отстающий от темпа, чей счёт больше в полтора раза: на аккаунт, который идёт по темпу, сессию не переводят — его лимит не сгорит и так, а перенос стоит перезаписи кэша.'],
+  'k-open': ['Упор в потолок 5 ч и открытие нового окна — события: по ним выбор пересчитывается сразу, без ожидания, пока сессии остынут.'],
+});
+// Итоги модели контроллера: [случай, сгорело %, полезная работа к «как сейчас» %] по правилам: как сейчас, срочный новым, всех на срочный, контроллер
+const CTL = [
+  ['сессии часто остывают', 'работы 90% от лимитов', [7.5, 4.5, 6.4], [0, 0, 0]],
+  ['сессии часто остывают', 'работы 150%', [0.3, 0.2, 0.9], [0, -10.3, -2.1]],
+  ['сессии работают часами', 'работы 90%', [15.0, 5.0, 7.9], [0, 0, 0]],
+  ['сессии работают часами', 'работы 150%', [4.9, 0.2, 3.6], [0, -8.1, 1.3]],
+];
+const CRULE = ['без переноса: тёплая сессия аккаунт не меняет', 'всех на верхний аккаунт каждый вызов', 'контроллер'];
+const CFILL = ['var(--mute)', 'var(--bad)', 'var(--ok)'];
+(() => {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('ctlres'), tips = {};
+  const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+  const X = (v) => 240 + v * 24;
+  CTL.forEach(([a, b, lost, work], g) => {
+    const y0 = 8 + g * 60;
+    svg.append(el('text', { x: 0, y: y0 + 22 }, a)); svg.append(el('text', { x: 0, y: y0 + 38, class: 'm' }, b));
+    lost.forEach((v, i) => {
+      const key = 'c' + g + i, grp = el('g', { 'data-tip': key }), w = String(work[i]).replace('.', ',').replace('-', '−');
+      tips[key] = [CRULE[i] + ' · ' + a + ', ' + b + ': сгорело ' + String(v).replace('.', ',') + '% лимитов, полезной работы ' + (work[i] > 0 ? '+' : '') + w + '% к «как сейчас».'];
+      grp.append(el('rect', { class: 'hit', x: 240, y: y0 + i * 13, width: 520, height: 13 }));
+      grp.append(el('rect', { class: 'w', x: X(0), y: y0 + i * 13 + 1, width: Math.max(2, X(v) - X(0)), height: 11, fill: CFILL[i], opacity: .85 }));
+      grp.append(el('text', { x: X(v) + 6, y: y0 + i * 13 + 11, class: 'm' }, String(v).replace('.', ',') + '%'));
+      grp.append(el('text', { x: 752, y: y0 + i * 13 + 11, 'text-anchor': 'end', class: 'm', style: work[i] < -1 ? 'fill:var(--bad)' : work[i] > 1 ? 'fill:var(--ok)' : '' }, (work[i] > 0 ? '+' : '') + w + '%'));
+      svg.append(grp);
+    });
+  });
+  bindTips(svg, document.getElementById('tip-ctlres'), tips);
+})();
+bindTips(document.getElementById('ladder'), document.getElementById('tip-ladder'), {
+  'l-open': ['В выборе участвуют только аккаунты, открытые этой сессии: её канал (Fable или обычные) на аккаунте не выключен, проект подключён к этому аккаунту или к его пулу, неделя и пять часов не выбраны. Проект без подключения и сессия без проекта берут любой аккаунт.'],
+  'l-mode': ['Режим канала ставите вы (вне плана) или стратегия (в плане). «Выжечь» выше «первым», «первым» выше «по счёту» — без оговорок.'],
+  'l-lag': ['Внутри одного режима аккаунт, который отстаёт от темпа, стоит выше идущего по темпу. Это и есть саморегуляция: счётчик догнал темп — ступень снята сама.'],
+  'l-plan': ['При прочих равных аккаунт в плане раньше аккаунта вне плана: у плана даты жёстче.'],
+  'l-in': ['Вне плана в ручном порядке — как вы поставили. Иначе — кто отстаёт сильнее: остаток, делённый на оставшуюся долю окна. Новая сессия ещё учитывает, сколько тёплых сессий машины уже сидит на аккаунте.'],
+});
+// Тест-план контроллера: [что дано → что ждём, уровень]
+const TESTS = {
+  a: [
+    ['Режимы', '«выжечь» на одном аккаунте, «первым» на втором, «по счёту» на третьем → сессия берёт первый; он закрылся — второй', 'правило'],
+    ['Отстающий раньше', 'два аккаунта «по счёту», один ниже темпа → сессия берёт его, даже если у второго остаток больше', 'правило'],
+    ['План раньше', 'оба отстают, один в плане → сессия без проекта берёт плановый', 'правило'],
+    ['Ручной порядок', 'три аккаунта вне плана в вашем порядке → верхний; он выбран — следующий', 'правило'],
+    ['Проект → план', 'проект подключён к плану → аккаунт вне плана не берётся, даже если он один свободен: отказ «открытых аккаунтов нет»', 'правило'],
+    ['Проект → аккаунты', 'проект подключён к двум аккаунтам вне плана → выбор только между ними', 'правило'],
+    ['Канал выключен', 'Fable выключен, обычные включены → сессия Fable аккаунт не берёт, сессия Opus берёт', 'правило'],
+    ['Потолок Fable', 'окно Fable выбрано, неделя свободна → сессия Fable не берёт, остальным открыт', 'правило'],
+  ],
+  b: [
+    ['Догнал — отпустил', 'аккаунт ниже темпа → набирает сессии ступенями; счётчик догнал темп → новых переносов на него нет', 'модель'],
+    ['Без качелей', 'работы меньше лимитов, отстают все → переносов втрое меньше, чем при переносе всех на верхний аккаунт', 'модель'],
+    ['Перегруз', 'работы в полтора раза больше лимитов, сессии работают часами → полезной работы не меньше, чем без переноса', 'модель'],
+    ['Сессии часами + 5 ч', 'сессии не остывают, у аккаунта потолок 5 ч и близкий срок → сгоревшее на таких аккаунтах меньше, чем без переноса', 'модель'],
+    ['Лимит не нарушен', 'любой поток работы → ни одного вызова на аккаунт с выбранным окном: 0 на всех прогонах', 'модель'],
+    ['Срок сдвинули', 'аккаунту посреди прогона поставили срок через сутки → его доля сессий растёт, к сроку сгорает меньше, чем без контроллера', 'модель'],
+  ],
+  c: [
+    ['Чужой расход', 'вне флота аккаунт тратят вдвое быстрее темпа → сессий флота на нём вдвое меньше, чем без чужого расхода; полезная работа флота та же', 'модель'],
+    ['Срок назвали посреди работы', 'аккаунту назвали окно в сутки → контроллер переводит на него сессии, к сроку сгорает меньше, чем без переноса', 'модель'],
+    ['Чужой выбрал 5 ч', 'окно закрылось не от флота → сессии уходят за один вызов; после сброса аккаунт набирает их снова', 'стенд'],
+    ['Чужой выбрал неделю', 'неделя кончилась не от флота → аккаунт выбыл до сброса, остальные делят его сессии по лестнице', 'стенд'],
+    ['Тихий аккаунт', 'на аккаунте нет сессий флота, а его тратят вне флота → числа обновляет обход раз в 10 минут, выбор идёт по свежим', 'стенд'],
+  ],
+  d: [
+    ['Перенос вверх', 'тёплая сессия, выше по лестнице появился отстающий аккаунт → её следующий вызов уходит на него; в истории — причина', 'стенд'],
+    ['Порог', 'ступень та же, отставание больше меньше чем в полтора раза → сессия остаётся', 'правило'],
+    ['Не толпой', 'отстающий аккаунт уже занят тремя тёплыми сессиями машины → четвёртая на него не уходит', 'правило'],
+    ['Канал выключили', 'идёт ответ, канал сессии выключили → поток оборван, повтор ушёл на другой аккаунт, ход закончен', 'стенд'],
+    ['Проект переподключили', 'проект перевели на другой аккаунт → сессии переходят со следующего вызова, идущий вызов не обрывается', 'стенд'],
+    ['После «все сюда»', 'сессию перевёл человек → контроллер её не уводит, пока кэш тёплый; остыл — выбирает заново', 'стенд'],
+    ['Ключи перечитываются', 'идёт чтение ключей, токен аккаунта сессии ещё не прочитан → вызов ждёт, сессия остаётся на своём аккаунте', 'стенд'],
+    ['Все сюда', 'нажали у канала → сессии канала этой машины на аккаунте, чужие каналы не тронуты; идущие вызовы оборваны и повторены', 'стенд'],
+    ['Ход оборвался совсем', 'после обрыва сессия не возобновила вызов → получает «Продолжай»', 'стенд'],
+    ['История лимитов', 'число окна изменилось → строка истории с аккаунтом, окном и новым значением: по ним через месяц строится расход', 'стенд'],
+  ],
+  e: [
+    ['Канал выключен', 'два аккаунта, сессия на первом → её канал там выключен → следующий ход успешен на втором, причина «канал выключен», выключенным каналом вызовов нет', 'коробка'],
+    ['Режим «выжечь»', 'тёплая сессия на первом аккаунте; второму поставили «выжечь» → следующий вызов сессии на втором, причина — контроллер; новая сессия идёт туда же', 'коробка'],
+    ['Все сюда', 'сессия на первом; «все сюда» у второго → строка перехода со словом «все сюда», ход успешен', 'коробка'],
+  ],
+};
+const tcards = document.getElementById('tcards');
+const showTests = (g) => { tcards.textContent = ''; for (const [name, text, level] of TESTS[g]) { const d = document.createElement('div'); d.className = 'card'; const b = document.createElement('b'); b.textContent = name; const t = document.createElement('span'); t.textContent = text; const l = document.createElement('span'); l.className = 'src'; l.textContent = level; d.append(b, t, l); tcards.append(d); } };
+document.getElementById('tgroups').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; document.querySelectorAll('#tgroups button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); showTests(b.dataset.g); });
+showTests('a');
+const TOOLS = {
+  get: ['План по всем аккаунтам. Читают сессии флота и внешний клиент.', 'strategy_get {}\n\n{"accounts":[{"account":"night@…","on":true,"bill":"ok","need":0.027,\n  "windows":[{"from":"30 ноя 14:00","to":"2 дек 06:00","tier":"10x","used":0.15}, …],\n  "steps":[{"at":"30 дек 06:00","by":"fleet","text":"выжечь окно: оба канала"},\n           {"at":"3 янв 14:00","by":"you","text":"нажать апгрейд на 10x"}],\n  "check":{"ok":true,"text":"после апгрейда счётчик обнулён"}}]]}'],
+  set: ['Держать аккаунт в плане или вести руками.', 'strategy_set {"account":"work@…","on":true}'],
+  goal: ['Цель модели плана: от неё зависит час апгрейда у всех аккаунтов в плане.', 'strategy_goal {"goal":"dollar"}   // или "day"'],
+  bill: ['Счёт: текст из PDF. Распознаётся один раз, остаются поля; не распознан — отказ с названиями ненайденных полей.', 'strategy_bill {"text":"Invoice number WCIX89PU-0003 …"}\n\n{"bill":{"account":"…","invoice":"WCIX89PU-0003","tier":"10x",\n  "start":"2026-11-18","end":"2026-12-18","amount":100.08,"currency":"USD","credit":true}}\n\nотказ: «счёт не распознан — не найдено: период, план»'],
+  keys: ['Режимы каналов аккаунта. pull: true — «все сюда»: сессии канала всего флота переходят на аккаунт сразу и держатся на нём, пока кэш тёплый.', 'keys_set {"name":"night@…","protocol":"claude",\n  "channels":{"fable":{"mode":"burn"},"other":{"mode":"off"}}}\nkeys_set {"name":"night@…","protocol":"claude","channels":{"other":{"pull":true}}}\n\nрежимы: off · auto · first · burn'],
+  route: ['Куда подключён проект: к плану целиком или к названным аккаунтам вне плана. Сессии проекта выбирают аккаунт только там.', 'keys_route {"project":"research","accounts":["work@…"]}\nkeys_route {"project":"research","accounts":[]}   // снять подключение: любой аккаунт'],
+  order: ['Порядок траты аккаунтов вне плана одной записью. null — порядок считает стратегия.', 'keys_order {"names":["night@…","yuri@…","ops@…"]}\nkeys_order {"names":null}'],
+};
+const tipTools = document.getElementById('tip-tools');
+document.getElementById('tools').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#tools button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  const [text, code] = TOOLS[b.dataset.tool];
+  tipTools.textContent = text; const pre = document.createElement('pre'); pre.textContent = code; tipTools.append(pre);
+});
+</script>
+
+<script>
+// Метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = 'read-blocks-2'; let over = null, read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+  const blocks = [...document.querySelectorAll('[data-block]')];
+  blocks.forEach((b) => { if (read.includes(b.id)) b.classList.add('read');
+    b.addEventListener('mouseenter', () => { over = b; }); b.addEventListener('mouseleave', () => { if (over === b) over = null; }); });
+  document.addEventListener('keydown', (e) => {
+    if (!over || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code !== 'KeyA' && !['a', 'A', 'а', 'А'].includes(e.key)) return;
+    over.classList.toggle('read');
+    try { localStorage.setItem(KEY, JSON.stringify(blocks.filter((b) => b.classList.contains('read')).map((b) => b.id))); } catch (err) {}
+  });
+})();
+</script>

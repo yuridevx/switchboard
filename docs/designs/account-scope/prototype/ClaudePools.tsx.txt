@@ -1,0 +1,142 @@
+// Аккаунты Claude двумя пулами, плотной строкой на аккаунт — до двадцати на экран. «В плане»: ведёт стратегия, строка только показывает —
+// окно аккаунта по двум каналам, пятичасовое окно, режимы каналов. «Вне плана»: ведёт человек — те же числа, рычаги каналов, «все сюда», порядок траты.
+// Третья секция — проекты: строка на проект; слева — подключён ли к плану целиком, справа — к каким аккаунтам вне плана; число — его сессии сейчас.
+import { CHANNELS, CLAUDE, MODE_WORD, type Channel, type ChannelMode, type PlanAccount, type Project, type ProjectRoute } from "@sb/protocol";
+import { ActionIcon, Menu, Tooltip } from "@mantine/core";
+import { IconArrowUp, IconCalendarWeek, IconChevronsUp, IconDots, IconFlame, IconKeyOff, IconPower, IconScale, IconSparkles, IconUsers } from "@tabler/icons-react";
+import { limitTone, meterOf, type Column } from "../../lib/accounts.ts";
+import { leftWord } from "../../lib/time.ts";
+import { useFleet } from "../../store/fleet.ts";
+import { ChannelLever, type Patch } from "./AccountBoard.tsx";
+
+const pct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
+const short = (name: string) => name.slice(0, name.indexOf("@"));
+const MODE_ICON: Record<ChannelMode, React.ReactNode> = { off: <IconPower size={12} />, auto: <IconScale size={12} />, first: <IconChevronsUp size={12} />, burn: <IconFlame size={12} /> };
+const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles size={12} />, other: <IconCalendarWeek size={12} /> };
+const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "Обычные модели" };
+const channelOf = (model?: string): Channel => (/fable/i.test(model ?? "") ? "fable" : "other");
+
+/** Числа аккаунта одной строкой: окно по двум каналам с отставанием, процент, сколько до сгорания и нужный темп, пятичасовое окно. */
+function Status({ c, plan, now }: { c: Column; plan?: PlanAccount; now: number }) {
+  const { week, five } = meterOf(c.limits);
+  const cur = plan?.windows.find((w) => w.from <= now && w.to > now);
+  const used = week?.used ?? 0, f = Math.min(used, week?.fable ?? 0);
+  const pace = cur ? (now - cur.from) / (cur.to - cur.from) : undefined;
+  const lag = pace !== undefined ? Math.max(0, pace - used) : 0;
+  const full = !!five && five.used >= 1;
+  return (
+    <>
+      <span className="wbar" role="img" aria-label={week ? `Окно: потрачено ${Math.round(used * 100)}% — Fable ${Math.round(f * 100)}%, обычные ${Math.round((used - f) * 100)}%` : "Окно: замера нет"}>
+        <i className={`seg fable${c.channels.fable.mode === "off" ? " off" : ""}`} style={{ width: pct(f) }} />
+        <i className={`seg other${c.channels.other.mode === "off" ? " off" : ""}`} style={{ width: pct(used - f) }} />
+        {lag > 0.005 && <i className="lag" style={{ width: pct(lag) }} />}
+        {pace !== undefined && <i className="pace" style={{ left: pct(pace) }} />}
+      </span>
+      <b className={`cp-num ${week ? limitTone(used) : ""}`}>{week ? Math.round(used * 100) : "—"}</b>
+      <span className="cp-left">{cur ? <>{leftWord(cur.to, now)}{plan && plan.need > 0 ? <> · <b>{(plan.need * 100).toFixed(1).replace(".", ",")}</b> %/ч</> : null}</> : ""}</span>
+      <span className={`cp-five${full ? " full" : ""}`} data-five={five ? (full ? "full" : "open") : "none"}>
+        {five && <><span className="wbar thin"><i className="seg five" style={{ width: pct(five.used) }} /></span><b>{full && five.resets ? leftWord(five.resets, now) : Math.round(five.used * 100)}</b></>}
+      </span>
+    </>
+  );
+}
+
+function RowMenu({ c, onToken, onRemove }: { c: Column; onToken: () => void; onRemove: () => void }) {
+  return (
+    <Menu withinPortal position="bottom-end">
+      <Menu.Target><ActionIcon variant="subtle" size="sm" aria-label={`Действия: ${c.name}`}><IconDots size={16} /></ActionIcon></Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{c.name}{c.expires !== undefined ? ` · токен до ${new Date(c.expires).toLocaleDateString("ru")}` : ""}</Menu.Label>
+        <Menu.Item onClick={onToken}>Заменить токен</Menu.Item>
+        <Menu.Item color="red" onClick={onRemove}>Удалить…</Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+export function ClaudePools({ cols, plans, projects, routes, admin, manual, planActions, ownActions, onSave, onUp, onOrder, onRoute, onToken, onRemove }: {
+  cols: Column[]; plans: PlanAccount[]; projects: Project[]; routes: ProjectRoute[]; admin: boolean;
+  /** кнопки в заголовках секций */ planActions?: React.ReactNode; ownActions?: React.ReactNode;
+  /** порядок траты аккаунтов вне плана задан руками */ manual: boolean;
+  onSave: (c: Column, patch: Patch) => void;
+  /** поднять аккаунт вне плана выше соседа */ onUp: (c: Column, above: Column) => void;
+  /** порядок аккаунтов вне плана: по стратегии или как стоят */ onOrder: (on: boolean) => void;
+  /** куда подключён проект: к плану целиком или к аккаунтам вне плана */ onRoute: (route: ProjectRoute) => void;
+  onToken: (c: Column) => void; onRemove: (c: Column) => void;
+}) {
+  const sessions = useFleet((f) => f.sessions);
+  const live = Object.values(sessions).filter((s) => s.account && s.spec.key === CLAUDE && s.state !== "stopped" && s.state !== "failed");
+  const now = Date.now();
+  const planOf = (c: Column) => plans.find((p) => p.account === c.name);
+  const led = (c: Column) => c.ok && !!planOf(c)?.on;
+  // план — сверху тот, кому нужен больший темп; вне плана — в порядке траты
+  const inPlan = cols.filter(led).sort((a, b) => (planOf(b)?.need ?? 0) - (planOf(a)?.need ?? 0) || a.name.localeCompare(b.name));
+  const out = cols.filter((c) => !led(c));
+  const count = (name: string, ch?: Channel) => live.filter((s) => s.account === name && (!ch || channelOf(s.spec.model) === ch)).length;
+  const routeOf = (p: Project): ProjectRoute => routes.find((r) => r.project === p.id) ?? { project: p.id, plan: true, accounts: [] };
+  const outOk = out.filter((c) => c.ok);
+  return (
+    <div className="cp" data-card="claude">
+      <div className="card" data-section="plan">
+      <div className="cp-head" data-pool="plan"><b>В плане</b>{planActions}</div>
+      {inPlan.map((c) => (
+        <div key={c.name} className="cp-row led" data-account={c.name} data-pool="plan">
+          <b className="cp-name trunc" title={c.name}>{short(c.name)}{c.full && <IconUsers size={12} className="acol-full" aria-label="Аккаунт полон" />}</b>
+          <Status c={c} plan={planOf(c)} now={now} />
+          <span className="cp-modes">
+            {CHANNELS.map((ch) => <span key={ch} className={`cp-mode ${ch} m-${c.channels[ch].mode}`} title={`${CHANNEL_WORD[ch]}: ${MODE_WORD[c.channels[ch].mode]}`} data-mode={c.channels[ch].mode}>{CHANNEL_ICON[ch]}{MODE_ICON[c.channels[ch].mode]}<b>{count(c.name, ch) || ""}</b></span>)}
+          </span>
+          {admin ? <RowMenu c={c} onToken={() => onToken(c)} onRemove={() => onRemove(c)} /> : <span />}
+        </div>
+      ))}
+      </div>
+      <div className="card" data-section="own">
+      <div className="cp-head" data-pool="manual">
+        <b>Вне плана</b>
+        <span className="cp-acts">
+        <span className="uselever order" role="radiogroup" aria-label="Порядок траты вне плана">
+          <button type="button" role="radio" aria-checked={!manual} disabled={!admin} onClick={() => manual && onOrder(false)}>Авто</button>
+          <button type="button" role="radio" aria-checked={manual} disabled={!admin} onClick={() => !manual && onOrder(true)}>Ручной</button>
+        </span>
+        {ownActions}
+        </span>
+      </div>
+      {out.map((c, i) => (
+        <div key={c.name} className={`cp-row own${c.ok ? "" : " bad"}`} data-account={c.name} data-pool="manual">
+          <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !out[i - 1]?.ok} onClick={() => onUp(c, out[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>
+          <b className="cp-name trunc" title={c.name}>{short(c.name)}{c.full && <IconUsers size={12} className="acol-full" aria-label="Аккаунт полон" />}</b>
+          {c.ok ? <Status c={c} plan={planOf(c)} now={now} /> : <span className="abad cp-bad"><Tooltip label="Заменить токен"><ActionIcon variant="light" color="red" size="sm" aria-label="Заменить токен" disabled={!admin} onClick={() => onToken(c)}><IconKeyOff size={15} /></ActionIcon></Tooltip>{c.why ?? "Claude не принял токен"}</span>}
+          {c.ok && <span className="cp-levers">{CHANNELS.map((ch) => <ChannelLever key={ch} c={c} ch={ch} n={count(c.name, ch)} admin={admin} led={false} onMode={(mode) => onSave(c, { channels: { [ch]: { mode } } })} onPull={() => onSave(c, { channels: { [ch]: { ...c.channels[ch], pull: Date.now() } } })} />)}</span>}
+          {admin ? <RowMenu c={c} onToken={() => onToken(c)} onRemove={() => onRemove(c)} /> : <span />}
+        </div>
+      ))}
+      </div>
+      {projects.length > 0 && (
+        <div className="card" data-section="projects">
+          <div className="cp-head"><b>Проекты</b></div>
+          <div className="cp-routes" data-card="routes" style={{ gridTemplateColumns: `minmax(120px, max-content) max-content 1px repeat(${outOk.length}, max-content) minmax(0, 1fr)` }}>
+            <span />
+            <span className="cp-col">План</span>
+            <span className="cp-split" style={{ gridColumn: 3, gridRow: `1 / span ${projects.length + 1}` }} />
+            {outOk.map((c) => <span key={c.name} className="cp-col">{short(c.name)}</span>)}
+            <span />
+            {projects.flatMap((p) => {
+              const r = routeOf(p);
+              const all = live.filter((x) => x.spec.project === p.id);
+              return [
+                <span key={p.id} className="cp-proj">{p.name}</span>,
+                <button key={`${p.id}/plan`} type="button" role="switch" aria-checked={r.plan} aria-label={`${p.name} · план`} className="pcell wide" disabled={!admin} onClick={() => !r.plan && onRoute({ project: p.id, plan: true, accounts: [] })}>{r.plan ? "в плане" : ""}</button>,
+                ...outOk.map((c) => {
+                  const on = !r.plan && r.accounts.includes(c.name);
+                  return <button key={`${p.id}/${c.name}`} type="button" role="switch" aria-checked={on} aria-label={`${p.name} · ${short(c.name)}`} className="pcell" disabled={!admin}
+                    onClick={() => { const list = on ? r.accounts.filter((x) => x !== c.name) : [...(r.plan ? [] : r.accounts), c.name]; onRoute(list.length ? { project: p.id, plan: false, accounts: list } : { project: p.id, plan: true, accounts: [] }); }}>{on ? short(c.name) : ""}</button>;
+                }),
+                <span key={`${p.id}/n`} className="cp-live">{all.length > 0 ? all.length : ""}</span>,
+              ];
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
