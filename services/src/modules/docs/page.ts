@@ -113,10 +113,14 @@ export function notesOf(p: Page, o: { must: Array<{ name: string; title: string 
   for (const w of p.widths) if (w > WIDTH) notes.push({ sign: "ширина", text: `рисунок шириной ${w} при колонке ${WIDTH}` });
   for (const src of new Set(p.outside)) notes.push({ sign: "скрипт", text: `страница тянет чужой файл: ${cut(src)}` });
   const lines = p.body.split("\n").filter((l) => !l.startsWith(MARK));
-  const texts: Array<{ text: string; part?: string }> = [...lines.map((text) => ({ text })), ...p.work.split("\n").map((text) => ({ text })), ...p.parts.map((x) => ({ text: x.words, part: x.id }))];
+  // признак называется у каждой части, где он есть: человек видит его у предложения, которое закрепляет; в остальном
+  // тексте страницы и в рабочем тексте — один раз, по первому месту. Слова частей стоят и в тексте страницы: там их не считаем
+  const own = new Set(p.parts.map((x) => flat(x.words)));
+  const rest = [...lines, ...p.work.split("\n")].filter((l) => !own.has(flat(l)));
   for (const [sign, re, say] of SIGNS) {
-    const hit = texts.find((t) => re.test(t.text));
-    if (hit) notes.push({ sign, text: `«${cut(hit.text.trim())}» — ${say}`, ...(hit.part ? { part: hit.part } : {}) });
+    for (const x of p.parts) if (re.test(x.words)) notes.push({ sign, text: `«${cut(x.words.trim())}» — ${say}`, part: x.id });
+    const hit = rest.find((l) => re.test(l));
+    if (hit) notes.push({ sign, text: `«${cut(hit.trim())}» — ${say}` });
   }
   // три запрета подряд: строки списка или абзацы, которые начинаются с отрицания
   const ban = (l: string) => /^(?:[-*·]\s*)?(?:не|нельзя|никогда|запрещено)(?![\p{L}])/iu.test(l.trim());

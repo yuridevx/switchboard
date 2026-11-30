@@ -223,11 +223,15 @@ async function pageAt(env: Env, fleet: string, hash: string): Promise<Page | nul
 /** Задание проверяющему по документу: его версия и части — слова, место, состояние и закреплённое, которое действует на часть
  *  (своего места и мест выше, кроме неё самой). Документа нет — null. */
 export async function taskOf(env: Env, fleet: string, project: string, doc: string): Promise<{ rev: number; parts: Array<{ id: string; text: string; place: string; state: string; above: string[] }> } | null> {
-  const b = await book(db(env, fleet, project)), r = b.docs.find((x) => x.id === doc);
+  const d = db(env, fleet, project), b = await book(d), r = b.docs.find((x) => x.id === doc);
   if (!r) return null;
   const placeOf = (p: PartRow) => b.docs.find((x) => x.id === p.doc)?.place ?? "";
   const acting = b.parts.filter((p) => fixed(p) && !p.whole && under(placeOf(p), r.place));
-  return { rev: r.rev, parts: b.parts.filter((p) => p.doc === doc && !p.whole).map((p) => ({ id: p.id, text: p.text, place: r.place, state: p.state, above: acting.filter((a) => a.id !== p.id).map((a) => a.text) })) };
+  // спрашивают о словах, которые принесла последняя правка слов: на прежние слова ответы уже даны
+  const asked = new Set((await d.all<{ part: string }>(
+    "SELECT part FROM log WHERE doc = ?1 AND part IS NOT NULL AND what IN ('offer', 'yes') AND rev = (SELECT MAX(rev) FROM log WHERE doc = ?1 AND part IS NOT NULL AND what IN ('offer', 'yes') AND rev IS NOT NULL)", doc,
+  )).map((x) => x.part));
+  return { rev: r.rev, parts: b.parts.filter((p) => p.doc === doc && !p.whole && asked.has(p.id)).map((p) => ({ id: p.id, text: p.text, place: r.place, state: p.state, above: acting.filter((a) => a.id !== p.id).map((a) => a.text) })) };
 }
 
 type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string } };
@@ -335,7 +339,10 @@ export const docs: Module = {
       const ops: Op[] = [], fix: Array<{ id: string; doc: string; text: string; held?: Held | null }> = [];
       // предложения, которых на странице больше нет, сняты
       for (const x of mine.filter((m) => m.state === "ask" && !onPage.has(m.id))) ops.push(["DELETE FROM parts WHERE id = ?", x.id]);
+      // предложение с новыми словами — снова строка журнала: её читают подписчики и по ней задаются вопросы проверки
+      const reworded = again.filter((x) => !same(x.words, mine.find((m) => m.id === x.id)!.text));
       for (const x of again) ops.push(["UPDATE parts SET text = ?, held = ?, instead = ? WHERE id = ?", x.words, x.held ?? null, x.instead ?? null, x.id]);
+      for (const x of reworded) ops.push(line(now, { doc: i.doc, part: x.id, who: by, what: "offer", text: x.words, words: i.words, session, rev }));
       if (said) {
         // слово человека из сообщения, взятого в ход: новые части закреплены, изменённые слова заменяют прежние, часть без элемента снята
         for (const x of born) {
@@ -391,8 +398,9 @@ export const docs: Module = {
       await d.batch(ops);
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
-      // «документ положен» — событие правила входа put: его пост отвечает на закрытые вопросы; правила нет — события нет
-      if (own.length) {
+      // «документ положен» — событие правила входа put: его пост отвечает на закрытые вопросы по частям, чьи слова эта версия
+      // принесла или изменила; слова частей прежние — спрашивать не о чем; правила нет — события нет
+      if (born.length + reworded.length + (said ? changed.length : 0)) {
         try {
           await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.put, source: "name", by: FROM, trace: ctx.trace, text: `${i.doc}, версия ${rev}` });
         } catch (e) {

@@ -474,6 +474,14 @@ describe("документы: замечания к версии", () => {
     expect((await get(s, "plan")).doc.notes).toEqual(r.notes);
   });
 
+  // чьё: факт прода 30 нояб. — нажим в части остался без замечания, потому что первым нашёлся нажим в рабочем тексте
+  it("признак назван у каждой части, где он есть, и один раз — в остальном тексте", async () => {
+    const s = await fleet();
+    const work = `<script type="text/markdown">ОБЯЗАТЕЛЬНО проверь граф\nЭто КРИТИЧНО</script>`;
+    const r = result<Stored>(await put(s, "plan", page([el("p1", "НИКОГДА не прерывай удар уворотом"), el("p2", "ВСЕГДА спрашивай"), el("p3", P2), work]), { words: WORDS }));
+    expect(r.notes.filter((n) => n.sign === "нажим").map((n) => n.part ?? "")).toEqual(["p1", "p2", ""]);
+  });
+
   // эталон 25 — чьё: слово пользователя 30 нояб.
   it("эталон 25 · чисто — тихо: документ без признаков — notes пуст", async () => {
     const s = await fleet();
