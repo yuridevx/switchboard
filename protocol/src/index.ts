@@ -12,3 +12,4 @@ export * from "./contracts/fleet.ts";
 export * from "./contracts/services.ts";
 export * from "./contracts/factory.ts";
 export * from "./contracts/docs.ts";
+export * from "./contracts/probe.ts";
