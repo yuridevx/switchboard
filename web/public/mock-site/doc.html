@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Документ</title>
+<!-- Образец документа «Правила» для прототипа «Документы». Правила проекта — картинка слоёв: кто на кого может опираться; закреплённое
+     стоит на стрелке (data-part). Правила места — карточки его частей: их ставит заглушка сайта (блок #parts), у настоящей страницы
+     каждую часть рисует агент. Что показать — в адресе: page (имя документа), title, pic. -->
+<link rel="stylesheet" href="/mock-site/page.css">
+<style>
+.band { fill: var(--soft); stroke: var(--line); stroke-width: 1.2; }
+.band-t { font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <section id="head" data-block><div class="top"><h1 id="title"></h1><span id="from"></span></div></section>
+  <section id="layers" data-block hidden><div id="pic"></div></section>
+</main>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const title = q.get("title") ?? "Правила";
+  window.sbPage = { site: q.get("site") ?? "bot", page: q.get("page") ?? undefined, title };
+  document.title = title;
+  document.getElementById("title").textContent = title;
+  if (q.get("pic") !== "layers") return document.body.classList.add("cards");
+  // слои проекта сверху вниз: зависеть можно только вниз
+  const ROWS = [["игра", ["Кампания", "Боссы", "Бой", "Вещи", "Эндгейм"]], ["решения", ["Движение", "Сила персонажа"]], ["основа", ["Снимок игры", "Канал команд", "Такт"]]];
+  // картинка — под колонку страницы, 730 px
+  const W = 730, BH = 70, GAP = 48, X0 = 110, DX = 280, UX = 500;
+  let svg = `<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>`;
+  ROWS.forEach(([name, boxes], i) => {
+    const y = 12 + i * (BH + GAP), bw = Math.min(150, (W - X0 - 18 - (boxes.length - 1) * 8) / boxes.length);
+    svg += `<g id="layer-${i}"><rect class="band" x="6" y="${y}" width="${W - 12}" height="${BH}" rx="12"/><text class="band-t" x="22" y="${y + BH / 2 + 5}">${name}</text>${boxes.map((b, j) => `<g id="box-${i}-${j}"><rect class="box" x="${X0 + j * (bw + 8)}" y="${y + 15}" width="${bw}" height="${BH - 30}" rx="8"/><text class="c" x="${X0 + j * (bw + 8) + bw / 2}" y="${y + BH / 2 + 5}">${b}</text></g>`).join("")}</g>`;
+  });
+  // закреплённое: стрелки идут только вниз; путь вверх — пунктир с крестом
+  const y1 = 12 + BH, y2 = y1 + GAP, y3 = y2 + BH, y4 = y3 + GAP;
+  svg += `<g id="down" data-part="down-only"><path class="hit" d="M${DX},${y1} L${DX},${y2 - 3} M${DX},${y3} L${DX},${y4 - 3}"/><path class="ln" d="M${DX},${y1} L${DX},${y2 - 3}" marker-end="url(#ar)"/><path class="ln" d="M${DX},${y3} L${DX},${y4 - 3}" marker-end="url(#ar)"/><text class="s" x="${DX + 24}" y="${y1 + GAP / 2 + 4}">зависит</text><text class="s" x="${DX + 14}" y="${y3 + GAP / 2 + 4}">зависит</text><circle data-part-pin cx="${DX}" cy="${y1 + GAP / 2}" r="1" opacity="0"/></g>`;
+  svg += `<g id="up" class="no"><path class="ln" d="M${UX},${y4 - 2} L${UX},${y3 + 3}" marker-end="url(#ar)"/><path class="x" style="stroke: var(--muted); stroke-width: 2.4; fill: none" d="M${UX - 7},${y3 + GAP / 2 - 7} L${UX + 7},${y3 + GAP / 2 + 7} M${UX + 7},${y3 + GAP / 2 - 7} L${UX - 7},${y3 + GAP / 2 + 7}"/><text class="s" x="${UX + 14}" y="${y3 + GAP / 2 + 4}">вверх нельзя</text></g>`;
+  document.getElementById("layers").hidden = false;
+  document.getElementById("pic").innerHTML = `<svg viewBox="0 0 ${W} ${y4 + BH + 12}" role="img" aria-label="Слои проекта: зависеть можно только вниз">${svg}</svg>`;
+})();
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

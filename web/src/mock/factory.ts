@@ -4,6 +4,7 @@
 // заметкой от .factory в тикет-родитель и в ждущие. Пауза не выдаёт тикетов. Посты — сессии, которые уже есть в моке флота.
 // «Инфра» — плотная фабрика: тикеты во всех состояниях. «Исследования» — редкая: посты с длинными названиями, два тикета и пауза.
 import { FACTORY, postSessions, Refusal, termMs, type FactoryDef, type FactoryState, type Ticket, type TicketAct, type TicketNote, type Verdict } from "@sb/protocol";
+import { BOT_KINDS, BOT_PLACES, SB_KINDS, SB_PLACES } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -162,7 +163,7 @@ export function factoryHandlers(c: MockCtx): H {
         const p = plan(f.to, undefined, f.for ? termMs(f.for) : undefined);
         const t: Row = {
           id: `${project}-${++seq}`, project, title: String(f.title).trim(), text: String(f.text ?? ""), ...(f.to ? { to: f.to } : {}), state: "ready", by: c.MY_ADDR, returns: 0, since: now(), moved: now(), notes: [], term: p.term,
-          ...(p.target ? { target: p.target } : {}), ...(f.first ? { first: true } : {}), ...(f.key ? { key: f.key } : {}), ...(f.on ? { on: f.on } : {}),
+          ...(p.target ? { target: p.target } : {}), ...(f.first ? { first: true } : {}), ...(f.key ? { key: f.key } : {}), ...(f.on ? { on: f.on } : {}), ...(f.name ? { name: f.name } : {}), ...(f.place !== undefined ? { place: String(f.place) } : {}),
         };
         tickets.push(t);
         if (f.in || f.after) sleep(t, after, f.in);
@@ -247,6 +248,7 @@ export function factoryHandlers(c: MockCtx): H {
         { name: "model", title: "Ответила не та модель", to: "nightcheck" },
         { name: "stop", title: "Тикет встал", to: "nightcheck" },
       ],
+      kinds: [], places: [], asks: [],
     },
     next: { disk: T + 4 * MIN, retro: T + 4 * DAY },
     fill(add) {
@@ -314,6 +316,7 @@ export function factoryHandlers(c: MockCtx): H {
         { name: "jump", title: "Цена сегмента выросла", hook: true, to: "prices" },
         { name: "halt", title: "Сборщик остановлен", hook: true, to: "crawler" },
       ],
+      kinds: [], places: [], asks: [],
     },
     next: { crawl: T + 3 * MIN, questions: T + 11 * MIN, stale: T + 11 * MIN, cycle: T + 95 * MIN },
     fill(add) {
@@ -322,7 +325,75 @@ export function factoryHandlers(c: MockCtx): H {
     },
   });
 
-  const floors = [infra, research];
+
+  /* ===== «Бот»: фабрика с именами тикетов и местами в дереве проекта ===== */
+  const role = (title: string, term = "4h", more: object = {}) => ({ title, at: "@server" as const, cwd: "~/projects/bot", key: "claude", model: "claude-opus-5-5", pieces: ["example/bot-roles"], for: term, ...more });
+  const botFloor = floor({
+    project: "bot", repo: "example/bot-roles", commit: "5b1e0c7a9d2f4b6c8e0a1c3d5f7092b4c6e8d0f1", paused: false, seq: 130,
+    def: {
+      project: "bot", call: [ME],
+      posts: {
+        cto: role("СТО: процесс и устав", "1d"), show: role("Срезы и страницы", "2h", { context: "fresh" }), groom: role("Груминг", "1h", { context: "fresh" }), collect: role("Сбор данных"), raster: role("Растр"), triage: role("Триаж", "2h"),
+        design: role("Дизайн", "1d", { context: "thread" }), coders: role("Кодеры", "1d", { size: 3, context: "thread" }), review: role("Проверка", "2h", { context: "fresh" }), expert: role("Знаток"),
+      },
+      on: [
+        { name: "groom", title: "Груминг инбокса", every: "6h", to: "groom" },
+        { name: "scan", title: "Скан следующей зоны", every: "1h", to: "collect" },
+        { name: "registry", title: "Обнови реестр и страницы сущностей", every: "1h", to: "review" },
+        { name: "stop", title: "Тикет встал", to: "cto" },
+        // закреплённое, к которому жизнь ещё надо свести, — посту СТО: правило зовёт служба документов
+        { name: "fixed", title: "Свести к закреплённому", to: "cto" },
+      ],
+      site: "bot", kinds: BOT_KINDS, places: BOT_PLACES, asks: ["Кто от этого зависит", "Как сюда приходит работа"],
+    },
+    next: { groom: T + 2 * HOUR, scan: T + 20 * MIN },
+    fill(add) {
+      const t = (n: number, name: string, title: string, to: string | undefined, state: Row["state"], _kind?: string, r: Partial<Row> = {}) => add(n, title, to, state, { name, since: T - (140 - n) * 7 * MIN, ...r });
+      // инбокс: копится до груминга, типа ещё нет
+      t(125, "шум-в-логах", "Журнал сборщика забит повторами", undefined, "ready");
+      t(126, "медленный-растр", "Растр зоны 6 шёл 40 минут", undefined, "ready");
+      t(127, "огонь-дважды", "Класс «огонь на полу» заведён второй раз", undefined, "ready");
+      t(128, "карта-без-краёв", "Скан теряет края карты", undefined, "ready");
+      t(129, "отчёт-недели", "Сводка классов за неделю", undefined, "ready");
+      t(130, "цвет-меток", "Метки классов не различить на растре", undefined, "ready");
+      t(118, "скан-зоны-7", "Скан зоны 7", "collect", "work", "data", { session: "collect@server", until: T + 2 * HOUR, on: "scan", by: FACTORY });
+      t(124, "скан-зоны-8", "Скан зоны 8", "collect", "ready", "data", { on: "scan", by: FACTORY });
+      t(114, "растр-зоны-6", "Растр среза зоны 6", "raster", "work", "data", { session: "raster@server", until: T + HOUR });
+      t(119, "растр-зоны-7а", "Растр первой половины зоны 7", "raster", "ready", "data");
+      t(109, "классы-зоны-5", "Классы случаев зоны 5", "triage", "work", "data", { session: "triage@server", until: T + 40 * MIN });
+      t(111, "ловушки-зоны-4", "Ловушки зоны 4: новый класс?", "triage", "ready", "data", { first: true });
+      t(112, "двери-зоны-4", "Двери зоны 4", "triage", "ready", "data");
+      t(113, "лут-зоны-5", "Лут за стеной в зоне 5", "triage", "ready", "data");
+      t(104, "спорный-класс", "«Лёд» и «скользкий пол» — один класс?", "triage", "stop", "data", { ran: "triage@server", why: "два знатока разошлись: один класс или два?", notes: [note(50, "triage@server", "два знатока разошлись: один класс или два?", "stop")] });
+      t(107, "обход-ловушек", "Обход ловушек: схема решения", "design", "work", "design", { place: "move/stuck", session: "design@server", until: T + 20 * HOUR, key: "ловушки" });
+      t(121, "класс-или-два", "«Огонь на полу» и «лужа огня» — один класс?", "design", "stop", "design", { place: "fight/dodge", ran: "design@server", by: "design@server", why: "один класс или два: от этого зависит, сколько эталонов писать", notes: [note(30, "design@server", "Один класс или два: от этого зависит, сколько эталонов писать.", "stop")] });
+      t(101, "застрял-у-двери", "Бот застревает у двери с рычагом", "coders", "work", "bug", { place: "move/doors", session: "coders@server", until: T + 20 * HOUR, key: "двери" });
+      t(103, "падение-на-пустой-карте", "Падение на пустой карте", "coders", "work", "bug", { place: "move/path", session: "coders-2@server", until: T + 21 * HOUR, key: "карта" });
+      t(106, "обход-огня-срез-2", "Обход огня: срез 2 из 3", "coders", "work", "slice", { place: "fight/dodge", session: "coders-3@server", until: T + 19 * HOUR, key: "огонь" });
+      t(108, "обход-огня-срез-3", "Обход огня: срез 3 из 3", "coders", "ready", "slice", { place: "fight/dodge", key: "огонь" });
+      t(115, "лут-не-подбирается", "Лут у стены не подбирается", "coders", "ready", "bug", { place: "loot/pickup", key: "лут" });
+      t(117, "двойной-клик", "Двойной клик по сундуку", "coders", "ready", "bug", { place: "loot/pickup", key: "лут", first: true });
+      t(120, "таймер-боя", "Таймер боя сбрасывается при паузе", "coders", "ready", "bug", { place: "fight/skills", key: "бой" });
+      t(110, "обход-огня-срез-1", "Обход огня: срез 1 из 3", "review", "work", "slice", { place: "fight/dodge", session: "review@server", until: T + 50 * MIN });
+      t(116, "дверь-без-рычага", "Дверь без рычага", "review", "ready", "bug");
+      t(102, "приёмка-сборки-41", "Приёмка сборки 41", "expert", "ready", "bug");
+      t(122, "разбор-инбокса", "Груминг: инбокс за 6 часов", "groom", "wait", undefined, { target: "groom@server", start: T + 2 * HOUR, on: "groom", by: FACTORY });
+      // срезы по системам: очередь кодеров и сведённое за неделю
+      const SL: Array<[string, string, string]> = [["fight/dodge", "уклонение", "Уклонение"], ["fight/flasks", "фляги", "Фляги"], ["move/stuck", "застревание", "Застревание"], ["move/scout", "разведка", "Разведка зоны"], ["campaign/portals", "порталы", "Порталы"], ["loot/pickup", "подбор", "Подбор с пола"], ["base/commands", "канал", "Канал команд"], ["bosses", "арены", "Арены"]];
+      SL.forEach(([place, slug, title], i) => {
+        t(60 + i * 3, `${slug}-срез-1`, `${title}: срез 1`, "coders", "done", "slice", { place, session: "coders@server", moved: T - (i + 1) * 9 * HOUR });
+        t(61 + i * 3, `${slug}-срез-2`, `${title}: срез 2`, "coders", i % 3 === 0 ? "done" : "ready", "slice", { place, key: slug, ...(i % 3 === 0 ? { session: "coders-2@server", moved: T - (i + 1) * 5 * HOUR } : {}) });
+        t(62 + i * 3, `${slug}-срез-3`, `${title}: срез 3`, "coders", "ready", "slice", { place, key: slug });
+      });
+      t(96, "скан-зоны-6", "Скан зоны 6", "collect", "done", "data", { session: "collect@server", moved: T - 5 * HOUR });
+      t(95, "огонь-на-полу", "Класс «огонь на полу»", "triage", "done", "data", { session: "triage@server", moved: T - DAY });
+    },
+  });
+
+  /* ===== Switchboard: устав без ролей — сайт и виды сущностей; тикеты идут сессиям по позывному ===== */
+  const sbFloor = floor({ project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 0, def: { project: "sb", call: [ME], posts: {}, on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }], site: "sb", kinds: SB_KINDS, places: SB_PLACES, asks: ["Как идёт запрос"] }, next: {}, fill() {} });
+
+  const floors = [infra, research, botFloor, sbFloor];
   const own = (project: unknown) => {
     const f = floors.find((x) => x.project === (project ?? HOME));
     if (!f) throw new Refusal("no_factory", `у проекта ${String(project)} определения нет: его применяет factory_apply`);

@@ -3,7 +3,7 @@
   --bg: #f3f5f4; --surface: #ffffff; --surface-2: #eaeeec; --line: #dce2df; --muted: #5e6b66;
   --st-busy: #2f6fde; --st-waiting: #c77700; --st-failed: #c5352b; --st-idle: #2e8b62; --st-stopped: #8a9692;
   --st-busy-weak: #e4edfc; --st-waiting-weak: #faeed8; --st-failed-weak: #f9e1df; --st-idle-weak: #dff1e8;
-  --rail: 78px; --list: 384px; --insp: 336px;
+  --rail: 48px; --list: 384px; --insp: 336px;
   --mantine-color-body: var(--bg);
 }
 [data-mantine-color-scheme="dark"] {
@@ -14,6 +14,12 @@
 }
 html, body, #root { height: 100%; }
 body { overflow: hidden; }
+/* полосы прокрутки в цвет темы: тонкие, без дорожки, бегунок скруглён и под курсором плотнее */
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--muted) 30%, transparent); border: 3px solid transparent; border-radius: 999px; background-clip: content-box; min-height: 36px; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--muted) 58%, transparent); }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 38%, transparent) transparent; } }
 .mono { font-family: var(--mantine-font-family-monospace); font-size: 0.92em; }
 .muted { color: var(--muted); }
 .trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -21,11 +27,13 @@ body { overflow: hidden; }
 
 /* оболочка */
 .app { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); height: 100%; }
-.rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-right: 1px solid var(--line); background: var(--surface); }
-.rail a { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 70px; padding: 7px 0 5px; border-radius: 8px; color: var(--muted); font-size: 10.5px; text-decoration: none; position: relative; }
+.rail { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 0 8px; border-right: 1px solid var(--line); background: var(--surface); }
+/* разделы — одни значки; открытый раздел отмечен чертой у края и цветом значка */
+.rail a { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; color: var(--muted); text-decoration: none; position: relative; flex: none; }
 .rail a:hover { background: var(--surface-2); color: var(--mantine-color-text); }
-.rail a.active { background: var(--surface-2); color: var(--mantine-color-text); font-weight: 600; }
-.dot { position: absolute; top: 5px; right: 18px; width: 7px; height: 7px; border-radius: 50%; background: var(--st-waiting); }
+.rail a.active { color: var(--mantine-color-text); }
+.rail a.active::before { content: ""; position: absolute; left: -4px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--mantine-color-text); }
+.dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--st-waiting); }
 .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list) minmax(0, 1fr); }
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }

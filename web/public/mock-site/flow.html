@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Срез</title>
+<!-- Образец документа-схемы для прототипа «Документы»: путь работы или запроса по шагам — срез или устав. Такую страницу агент
+     рисует из устава фабрики, тикетов и кода: «как есть», поверх — закреплённые части и предложения. Элемент с data-part стоит за
+     частью документа: панель сайта (/_sb/kit.js) красит его состоянием и принимает слово человека. Блок, который агент поменял,
+     несёт data-chg: он жёлтый, пока человек не отметил его прочитанным (клавиша A). Что показать — в адресе: flow. -->
+<link rel="stylesheet" href="/mock-site/page.css">
+</head>
+<body>
+<main>
+  <section id="head" data-block><div class="top"><h1 id="title"></h1><span id="from"></span></div></section>
+  <section id="flow" data-block><div id="pic"></div></section>
+  <section id="facts" data-block hidden><h2 id="facts-title"></h2><div class="stages" id="stages"></div></section>
+</main>
+<script>
+(() => {
+  // шаги: t — имя, n — что на шаге сейчас, st — утверждение, nl — с этого шага новая строка; связи: l — что передаётся, w — при каком условии;
+  // back — возврат (дуга снизу), no — путь, которого быть не должно (пунктир с крестом)
+  const BUG = {
+    title: "Как баг идёт от входа до ревью", from: "устав фабрики 5b1e0c7 · тикеты за 7 дней",
+    nodes: [{ id: "in", end: "новый баг" }, { id: "inbox", t: "Инбокс", n: "лежит 6" }, { id: "groom", t: "Груминг", n: "раз в сутки" }, { id: "coders", t: "Кодеры", n: "в работе 4", nl: true }, { id: "review", t: "Проверка", n: "в работе 1", st: "not-author" }, { id: "expert", t: "Знаток", n: "ждёт 1", st: "verdict" }, { id: "out", end: "сдано" }],
+    edges: [{ a: "in", b: "inbox" }, { a: "inbox", b: "groom", l: "всё накопленное", w: "ждёт до 9 ч", st: "inbox-6h" }, { a: "groom", b: "coders", l: "баг с местом в коде", st: "bug-place" }, { a: "coders", b: "review", l: "срез кода", w: "свои тесты зелёные" }, { a: "review", b: "expert", l: "сборка", w: "проверка прошла" }, { a: "review", b: "coders", l: "замечание", back: true }, { a: "expert", b: "out" }],
+    facts: "Сколько баг лежит на шаге: медиана за 7 дней", stages: [["Инбокс", 9, true], ["Груминг", 0.3], ["Кодеры", 14], ["Проверка", 2], ["Знаток", 5]],
+  };
+  const FLOWS = {
+    bug: BUG,
+    // после слов человека «повторы должны отсеиваться до триажа»: роль предложила шаг «Дедуп»
+    bug2: {
+      ...BUG, chg: "dedupe",
+      nodes: [...BUG.nodes.slice(0, 2), { id: "dedupe", t: "Дедуп", n: "роли ещё нет", st: "dedupe-first" }, ...BUG.nodes.slice(2)],
+      edges: [BUG.edges[0], { a: "inbox", b: "dedupe", l: "всё накопленное", w: "ждёт до 9 ч", st: "inbox-6h" }, { a: "dedupe", b: "groom", l: "баг без пары", st: "dedupe-before" }, ...BUG.edges.slice(2)],
+    },
+    // устав фабрики: роли и передачи между ними; закреплённое стоит на ролях и передачах
+    charter: {
+      title: "Устав фабрики", from: "factory.json · карточки ролей 5b1e0c7",
+      nodes: [{ id: "in", end: "задача" }, { id: "inbox", t: "Инбокс", n: "копит" }, { id: "groom", t: "Груминг", n: "раз в сутки" }, { id: "design", t: "Дизайн", n: "схема решения" }, { id: "coders", t: "Кодеры", n: "до четырёх на срез", nl: true }, { id: "review", t: "Проверка", n: "не автор", st: "not-author" }, { id: "expert", t: "Знаток", n: "вердикт", st: "verdict" }, { id: "out", end: "сдано" }],
+      edges: [{ a: "in", b: "inbox" }, { a: "inbox", b: "groom", l: "всё накопленное" }, { a: "groom", b: "design", l: "баг с местом в коде", st: "bug-place" }, { a: "design", b: "coders", l: "срезы", w: "после вашего «да»", st: "word-design" }, { a: "coders", b: "review", l: "срез кода", w: "свои тесты зелёные" }, { a: "review", b: "expert", l: "сборка" }, { a: "review", b: "coders", l: "замечание", back: true }, { a: "expert", b: "out" }],
+    },
+    // устав репозитория: путь изменения от слова человека до прода
+    sbcharter: {
+      title: "Устав репозитория", from: "CLAUDE.md 32a02bc",
+      nodes: [{ id: "in", end: "слово человека" }, { id: "session", t: "Сессия", n: "код и проверка" }, { id: "pr", t: "PR", n: "только свои пути" }, { id: "ci", t: "CI", n: "части и коробка" }, { id: "test", t: "Тестовый флот", n: "живой список" }, { id: "prod", t: "Прод", n: "машины людей", nl: true }, { id: "out", end: "люди" }],
+      edges: [{ a: "in", b: "session" }, { a: "session", b: "pr", l: "ветка" }, { a: "pr", b: "ci", l: "слияние в main", w: "гейт импортов", st: "contract" }, { a: "ci", b: "test", l: "выкладка", w: "очередь одна", st: "ci-only" }, { a: "test", b: "prod", l: "ручной запуск", w: "по слову", st: "prod-word" }, { a: "prod", b: "out" }, { a: "session", b: "test", l: "с компьютера сессии", no: true }],
+    },
+    request: {
+      title: "Как запрос идёт от страницы до сессии", from: "код 32a02bc",
+      nodes: [{ id: "in", end: "человек" }, { id: "web", t: "Страница", n: "пульт и телефон" }, { id: "services", t: "Службы", n: "Worker, 26 модулей", st: "stateless" }, { id: "platform", t: "Платформа", n: "объект машины", st: "no-modules" }, { id: "host", t: "Host", n: "один на машину", st: "single-point" }, { id: "out", end: "сессия Claude" }],
+      edges: [{ a: "in", b: "web" }, { a: "web", b: "services", l: "запрос договора", w: "POST /call", st: "contract" }, { a: "services", b: "platform", l: "запрос с позывным", w: "как есть" }, { a: "platform", b: "host", l: "кадр", w: "по сокету машины" }, { a: "host", b: "out" }, { a: "web", b: "platform", l: "мимо служб", no: true, st: "web-via-services" }],
+    },
+  };
+  const q = new URLSearchParams(location.search);
+  const F = FLOWS[q.get("flow")] ?? FLOWS.bug;
+  window.sbPage = { site: q.get("site") ?? "bot", page: q.get("page") ?? undefined, title: F.title };
+  document.title = F.title;
+  document.getElementById("title").textContent = F.title;
+  document.getElementById("from").textContent = F.from;
+  if (F.chg) document.getElementById("flow").dataset.chg = F.chg;
+
+  // Картинка рисуется под колонку страницы — 730 px — и входит в неё целиком. Шаги стоят строками, до четырёх в строке; шаг с nl
+  // начинает новую строку, путь к нему спускается с конца прежней. Начало и конец пути — точки по краям.
+  const PW = 730, W = 116, H = 54, G = 52, X0 = 55;
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const by = (id) => F.nodes.find((n) => n.id === id);
+  const rows = [];
+  for (const n of F.nodes.filter((n) => !n.end)) { if (n.nl || !rows.length) rows.push([]); n.row = rows.length - 1; n.col = rows.at(-1).length; rows.at(-1).push(n); }
+  const inRow = (e, r) => by(e.a).row === r && by(e.b).row === r;
+  // высота строки: сверху — подписи передач или дуга «так нельзя», снизу — дуга возврата
+  let y = 0;
+  rows.forEach((row, r) => {
+    y += F.edges.some((e) => e.no && inRow(e, r)) ? 104 : r ? 50 : 44;
+    for (const n of row) { n.x = X0 + n.col * (W + G); n.y = y; n.w = W; }
+    row.below = F.edges.some((e) => e.back && inRow(e, r)) ? 62 : r === rows.length - 1 ? 12 : 8;
+    // между строками — место для передачи, которая спускается на следующую
+    row.turn = y + H + row.below + 30;
+    y = r === rows.length - 1 ? y + H + row.below : row.turn;
+  });
+  const height = y, first = rows[0][0], last = rows.at(-1).at(-1);
+  for (const n of F.nodes.filter((n) => n.end)) Object.assign(n, n === F.nodes[0] ? { x: 23, y: first.y, row: 0 } : { x: last.x + W + 18, y: last.y, row: last.row }, { w: 14 });
+  const st = (o) => (o.st ? ` data-part="${o.st}"` : "");
+  const node = (n) => n.end
+    ? `<g id="n-${n.id}"><circle class="dot" cx="${n.x + 7}" cy="${n.y + H / 2}" r="7"/>${n.end.split(" ").map((w, i) => `<text class="s c" x="${n.x + 7}" y="${n.y + H / 2 + 22 + i * 13}">${esc(w)}</text>`).join("")}</g>`
+    : `<g id="n-${n.id}"${st(n)}><rect class="box" x="${n.x}" y="${n.y}" width="${n.w}" height="${H}" rx="9"/><text class="c" x="${n.x + n.w / 2}" y="${n.y + 23}">${esc(n.t)}</text><text class="s c" x="${n.x + n.w / 2}" y="${n.y + 41}">${esc(n.n ?? "")}</text>${n.st ? `<circle data-part-pin cx="${n.x + n.w / 2}" cy="${n.y}" r="1" opacity="0"/>` : ""}</g>`;
+  // подпись передачи: что передаётся и, строкой ниже, при каком условии
+  const words = (e, x, y, anchor = "c") => (e.l ? `<text class="${anchor}" x="${x}" y="${e.w ? y - 15 : y}">${esc(e.l)}</text>${e.w ? `<text class="s ${anchor}" x="${x}" y="${y}">${esc(e.w)}</text>` : ""}` : "");
+  const edge = (e, i) => {
+    const a = by(e.a), b = by(e.b), same = a.row === b.row;
+    let d, label, px, py, cross = "";
+    if (e.back && same) {
+      const x1 = a.x + a.w / 2, x2 = b.x + b.w / 2, dip = a.y + H + 44;
+      d = `M${x1},${a.y + H} C${x1},${dip} ${x2},${dip} ${x2},${b.y + H + 3}`; px = (x1 + x2) / 2; py = a.y + H + 33; label = words(e, px, py + 18 + (e.w ? 15 : 0));
+    } else if (e.no && same) {
+      const x1 = a.x + a.w * 0.72, x2 = b.x + b.w * 0.28, top = a.y - 86;
+      d = `M${x1},${a.y} C${x1},${top} ${x2},${top} ${x2},${b.y - 3}`; px = (x1 + x2) / 2; py = a.y - 64; label = words(e, px, top - 4);
+    } else if (!same) {
+      const x1 = a.x + a.w / 2, x2 = b.x + b.w / 2, turn = rows[a.row].turn;
+      d = `M${x1},${a.y + H} L${x1},${turn - 8} Q${x1},${turn} ${x1 - 8},${turn} L${x2 + 8},${turn} Q${x2},${turn} ${x2},${turn + 8} L${x2},${b.y - 3}`; px = x1 - 44; py = turn; label = words(e, (x1 + x2) / 2, turn - 8);
+    } else {
+      const x1 = a.x + a.w, x2 = b.x - 3, my = a.y + H / 2;
+      d = `M${x1},${my} L${x2},${my}`; px = (x1 + x2) / 2; py = my; label = words(e, px, a.y - 10);
+    }
+    if (e.no) cross = `<path class="x" d="M${px - 7},${py - 7} L${px + 7},${py + 7} M${px + 7},${py - 7} L${px - 7},${py + 7}"/>`;
+    const pin = e.st ? `<circle data-part-pin cx="${e.no ? px - 26 : px}" cy="${py}" r="1" opacity="0"/>` : "";
+    return `<g id="e-${i}" class="${e.no ? "no" : ""}"${st(e)}><path class="hit" d="${d}"/><path class="ln" d="${d}" marker-end="url(#ar)"/>${cross}${label}${pin}</g>`;
+  };
+  document.getElementById("pic").innerHTML = `<svg viewBox="0 0 ${PW} ${height}" role="img" aria-label="${esc(F.title)}"><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>${F.edges.map(edge).join("")}${F.nodes.map(node).join("")}</svg>`;
+  if (F.stages) {
+    document.getElementById("facts").hidden = false;
+    document.getElementById("facts-title").textContent = F.facts;
+    document.getElementById("stages").innerHTML = F.stages.map(([t, h, hot]) => `<div id="stage-${esc(t)}" class="${hot ? "hot" : ""}" style="flex: ${Math.max(h, 1.6)} 1 0"><b>${String(h).replace(".", ",")} ч</b><span>${esc(t)}</span></div>`).join("");
+  }
+})();
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

@@ -6,6 +6,7 @@ import {
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
+import { docsMock } from "./docs.ts";
 import { factoryHandlers } from "./factory.ts";
 import { screenHandlers } from "./screens.ts";
 import { done, type Ev, got, liveSteps, peer, reply, researchTurn, say, shortTurn, siteTurn, text, uid, use } from "./convo.ts";
@@ -31,7 +32,7 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
-    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research"], at: T - 40 * DAY },
+    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb"], at: T - 40 * DAY },
     { person: ANYA, name: "Аня", admin: false, projects: ["site"], at: T - 21 * DAY },
     { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
   ];
@@ -39,6 +40,8 @@ export function createMock(o: MockOptions = {}) {
     { id: "site", name: "Сайт", members: [ME, ANYA] },
     { id: "infra", name: "Инфра", members: [ME, OLEG] },
     { id: "research", name: "Исследования", members: [ME] },
+    { id: "bot", name: "Бот", members: [ME] },
+    { id: "sb", name: "Switchboard", members: [ME] },
   ];
   const machines: Record<string, MachineRow> = {
     laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
@@ -192,7 +195,9 @@ export function createMock(o: MockOptions = {}) {
   const removeAfter = new Set<string>();
   /** серверы MCP, выключенные человеком */
   const mcpOff = new Set<string>();
-  const startLive = (c: string, about: string, then?: () => void) => live.set(c, { steps: liveSteps(now, about), then });
+  /** Ход по сценарию: у рабочих сессий «Правды» ответ зависит от слов человека — его шаги даёт мок Правды; у остальных ход общий. */
+  let turnOf: (c: string, text: string, uuid?: string) => Array<() => Ev[]> | undefined = () => undefined;
+  const startLive = (c: string, about: string, then?: () => void, text = about, uuid?: string) => live.set(c, { steps: turnOf(c, text, uuid) ?? liveSteps(now, about), then });
   startLive("site@laptop", "подвал сайта");
   startLive("ingest@server", "ночная выгрузка");
   startLive("landing@anya-pc", "первый экран");
@@ -422,7 +427,7 @@ export function createMock(o: MockOptions = {}) {
           // очередь: ход взял следующее сообщение, работа продолжается
           talk(c).push(next.event);
           emit(c, [{ type: "message.status", uuid: next.uuid, status: "taken" } as Ev]);
-          startLive(c, next.text.slice(0, 40));
+          startLive(c, next.text.slice(0, 40), undefined, next.text, next.uuid);
           setRow(c, { doing: "Читает сообщение из очереди", last: now() });
         } else if (removeAfter.delete(c)) setRow(c, null);
         else {
@@ -673,7 +678,7 @@ export function createMock(o: MockOptions = {}) {
         emit(c, [say("[Request interrupted by user]", now())]);
       }
       emit(c, waits ? [event, { type: "message.status", uuid, status: "taken" } as Ev] : [event]);
-      startLive(c, String(f.text).slice(0, 40));
+      startLive(c, String(f.text).slice(0, 40), undefined, String(f.text), uuid);
       setRow(c, { state: "busy", doing: "Читает сообщение", unread: [], error: undefined });
       return { queued: waits, uuid };
     },
@@ -843,7 +848,10 @@ export function createMock(o: MockOptions = {}) {
   // наблюдение первого класса и находки архива в формах службы — поверх: iter4.ts
   Object.assign(H, iter4Handlers(screenCtx, { ...H }));
   // «Фабрика»: определение проекта, тикеты и движок шагов — factory.ts
-  Object.assign(H, factoryHandlers(screenCtx));
+  // «Документы»: документы проектов и их суть, сайты фабрик и рабочие сессии, которые рисуют страницы, — truth.ts
+  const docs = docsMock(screenCtx, () => H);
+  turnOf = docs.turn;
+  Object.assign(H, factoryHandlers(screenCtx), docs.handlers);
 
   const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
   const call = async (f: Frame): Promise<Reply> => {

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Как должен идти баг: слова 26 ноя.</title>
+<!-- Образец документа-источника для прототипа «Документы»: слова человека как сказаны. Такой документ закреплён целиком — агент его
+     не меняет, только уточняет: уточнения стоят своим блоком, это его свободный слой. Блок «Слова» обязателен для вида (схема
+     вида в уставе фабрики называет его по id: said). -->
+<link rel="stylesheet" href="/mock-site/page.css">
+<style>
+#said blockquote { margin: 0 0 10px; padding: 10px 14px; border-left: 4px solid var(--fg); background: var(--soft); border-radius: 0 10px 10px 0; font-size: 16px; line-height: 1.4; }
+#said blockquote:last-child { margin-bottom: 0; }
+.own { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.own div { border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; }
+.own b { display: block; margin-bottom: 3px; }
+.own span { color: var(--muted); font-size: 13px; }
+.thumb #notes { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <section id="head" data-block><div class="top"><h1>Как должен идти баг: слова 26 ноя.</h1><span>голосовая заметка, как сказано</span></div></section>
+  <section id="said" data-block>
+    <h2>Сказано 26 ноября</h2>
+    <blockquote id="q-inbox">Баг приходит в инбокс и не лежит там дольше шести часов.</blockquote>
+    <blockquote id="q-dedupe">Повторы должны отсеиваться до триажа.</blockquote>
+    <blockquote id="q-place">Кодер получает баг только с местом в коде.</blockquote>
+    <blockquote id="q-verdict">Закрывает работу знаток, а не тот, кто писал.</blockquote>
+  </section>
+  <section id="notes" data-block>
+    <h2>Уточнения агента</h2>
+    <div class="own">
+      <div id="n-triage"><b>«Триаж»</b><span>здесь это груминг: другого шага разбора у фабрики нет</span></div>
+      <div id="n-hours"><b>«Шесть часов»</b><span>считаем от входа в инбокс до того, как тикет взял груминг</span></div>
+      <div id="n-place"><b>«Место в коде»</b><span>файл и функция; одной системы мало</span></div>
+    </div>
+  </section>
+  <section id="more" data-block>По этим словам нарисован срез <a id="to-flow" href="/mock-site/flow.html?site=bot&amp;page=flow-bug&amp;flow=bug">Как баг идёт от входа до ревью</a>.</section>
+</main>
+<script>
+window.sbPage = { site: "bot", page: "words-bug", title: "Как должен идти баг: слова 26 ноя." };
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

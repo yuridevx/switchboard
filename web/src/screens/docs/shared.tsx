@@ -1,0 +1,137 @@
+// «Документы» — общее для экрана и его страниц: строка части документа и слово человека о ней.
+// Часть документа закреплена (замок), предложена (жёлтая, ждёт слова) или свободна. Слово человека — «да», «нет», «снять» — не
+// уходит сразу: оно копится в изменениях рабочей сессии (words) и применяется разом. Говорит он его у элемента страницы
+// документа; здесь — то же слово в строках пульта: в закреплённом места и в списках. Слова состояний части — из договора.
+import { HELD_WORD, PART_WORD, SAY_WORD, type Entity, type EntityState, type KindDef, type LogEntry, type Part, type PartState, type PlaceDef, type Ref, type Say } from "@sb/protocol";
+import { IconLayoutList, IconPhoto } from "@tabler/icons-react";
+import { createContext, useContext } from "react";
+
+/** Порядок состояний в списках: сначала то, что требует внимания. */
+export const ORDER: EntityState[] = ["ask", "bad", "work", "none", "ok"];
+export const WORD: Record<EntityState, string> = { ok: "в порядке", bad: "не в порядке", ask: "ждёт слова", work: "в работе", none: "не оценено" };
+/** Порядок частей: что ждёт слова, закреплённое — от нарушенного к тому, что держится, — и свободное. */
+const PARTS: PartState[] = ["ask", "bad", "work", "none", "ok", "free"];
+/** Как часто экран перечитывает документы сам; сверх этого — по концу хода рабочей сессии. */
+export const EVERY = 15_000;
+
+export const stateWord = (k: KindDef | undefined, s: EntityState) => k?.states?.[s] ?? WORD[s];
+export const byState = <T extends { state: EntityState }>(a: T, b: T) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state);
+export const byPart = (a: Part, b: Part) => PARTS.indexOf(a.state) - PARTS.indexOf(b.state);
+export const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && e.target === e.currentTarget && run();
+export const Tile = ({ state }: { state: EntityState }) => <i className={`etile ${state}`} />;
+/** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
+export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+/** Под каким именем слово ждёт в изменениях: о части — по её имени, о документе целиком — по имени документа. */
+export const wholeKey = (doc: string) => `doc:${doc}`;
+export const wordKey = (s: Part) => (s.whole ? wholeKey(s.doc) : s.id);
+
+/** Обзор — страница, которую пульт собирает сам из реестра документов: что ждёт слова, журнал, карта мест, документы на ревью.
+ *  Своего содержания у обзора нет, в реестре документов его нет, закрепить в нём нечего: ни замка, ни версий, ни вида для
+ *  агента. В структуре обзор стоит рядом с документами своего места и есть в каждом проекте. */
+export type ListSpec = { view: "list"; state?: PartState[]; kind?: string; thumbs?: boolean };
+export type Overview = Entity & { spec: ListSpec | { view: "map" } | { view: "log" } };
+export const OVERVIEW = "~overview";
+export function overviewsOf(rows: Entity[], kinds: KindDef[], places: PlaceDef[]): Overview[] {
+  const one = (id: string, place: string, title: string, about: string, spec: Overview["spec"]): Overview => ({ id, place, kind: OVERVIEW, title, about, state: "ok", spec });
+  return [
+    one("wait", "", "Ждёт слова", "Всё, что ждёт вашего слова, по местам", { view: "list", state: ["ask"] }),
+    one("log", "", "Журнал", "Кто, когда и каким словом закрепил, снял или перерисовал", { view: "log" }),
+    one("map", "", "Карта проекта", "Места проекта на два уровня с погружением", { view: "map" }),
+    // у места первого уровня — документы вида «сотнями», которые ждут слова: их проходят подряд
+    ...kinds.filter((k) => k.many).flatMap((k) => places.filter((g) => !g.path.includes("/") && rows.some((r) => r.kind === k.name && r.state === "ask" && (r.place === g.path || r.place.startsWith(`${g.path}/`))))
+      .map((g) => one(`review-${k.name}-${g.path}`, g.path, `${k.title} на ревью`, `${k.title} места «${g.title}», которые ждут слова`, { view: "list", state: ["ask"], kind: k.name, thumbs: true }))),
+  ];
+}
+/** Значок в структуре: документ — страница-картинка, обзор — список. */
+export const Glyph = ({ data }: { data?: boolean }) => { const I = data ? IconLayoutList : IconPhoto; return <I size={15} stroke={1.6} className="tglyph" />; };
+
+/** Документ в любом списке — строкой с превью своей страницы: слева превью (грузится, когда строка на виду), имя и одна строка
+ *  «что это», справа — что о нём важно. Так стоят документы места, документы вида «сотнями», найденные по тегу и те, что ждут
+ *  слова. mark — знак перед именем (состояние, замок); sub — вторая строка; thumb — своё превью вместо страницы. */
+export function DocRow({ doc, cls = "", open, mark, sub, thumb, fresh, attrs, children }: {
+  doc: Entity; cls?: string; open: () => void; mark?: React.ReactNode; sub?: React.ReactNode; thumb?: React.ReactNode;
+  /** превью перечитывается, когда это значение меняется */ fresh?: string; attrs?: Record<string, string | undefined>; children?: React.ReactNode;
+}) {
+  const t = useDocs();
+  return (
+    <div className={`drow${cls ? ` ${cls}` : ""}`} role="button" tabIndex={0} {...attrs} onClick={open} onKeyDown={onKey(open)}>
+      <div className="vthumb">{thumb ?? (doc.page && <iframe key={fresh} className="vframe" src={`${t.urlOf(doc.page)}&thumb=1`} tabIndex={-1} aria-hidden="true" title="" loading="lazy" />)}</div>
+      <div className="drow-b"><b>{mark}{doc.title}</b>{sub != null && sub !== "" && <span className="vabout">{sub}</span>}</div>
+      <div className="vmeta">{children}</div>
+    </div>
+  );
+}
+
+/** Комментарий человека к элементу страницы, который он ещё не отправил сессии: строка базы сайта. */
+export type Note = { id: number; page: string; label: string; text: string };
+/** Слова человека, которые ещё не применены: часть или документ целиком → слово. */
+export type Words = Record<string, Say>;
+export type DocsCtx = {
+  project: string;
+  /** документы проекта и его места — места называет устав фабрики */
+  rows: Entity[]; places: PlaceDef[];
+  /** обзоры проекта: их собирает пульт, в реестре документов их нет */
+  views: Overview[];
+  /** закреплённые и предложенные части всех документов проекта */
+  said: Part[]; kinds: KindDef[];
+  /** связи: что показывают страницы документов — части других документов и ссылки */
+  refs: Ref[];
+  /** журнал проекта: что рисовали, предлагали и закрепляли */
+  log: LogEntry[];
+  words: Words; word: (key: string, w: Say | null) => void;
+  toPlace: (place: string) => void;
+  /** among — список, из которого открыт документ: по нему его листают; sel — часть, которую показать на его странице;
+   *  rev — прежняя версия документа */
+  toPage: (id: string, among?: string[], sel?: string, rev?: number) => void;
+  /** все документы проекта с этим тегом */
+  toTag: (tag: string) => void;
+  /** разговор, в котором сказано слово: сессия и её сообщение; talks — разговоры, которые можно открыть */
+  toTalk: (session: string, msg?: string) => void; talks: string[];
+  titleOf: (place: string) => string;
+  /** путь места словами: «Бой / Уклонение» */
+  pathOf: (place: string) => string;
+  urlOf: (page: string) => string | undefined;
+  /** слово вида документа: «дизайн», «срез» */
+  kindOf: (e: Entity) => string;
+  /** документов этого вида сотни: в структуре они не стоят по одному */
+  many: (kind: string) => boolean;
+  /** комментарии, что ждут отправки: их список — своей страницей; человек убирает лишний и оттуда */
+  notes: Note[]; toNotes: () => void; dropNote: (id: number) => void;
+};
+const Ctx = createContext<DocsCtx | null>(null);
+export const DocsProvider = Ctx.Provider;
+export const useDocs = (): DocsCtx => useContext(Ctx)!;
+
+const stop = (run: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); run(); };
+
+/** Слово человека о части: предложенной — «да» или «нет», закреплённой — «снять». Сказанное показано словом и возвращается. */
+export function Act({ s }: { s: Part }) {
+  const { words, word } = useDocs();
+  const key = wordKey(s), w = words[key];
+  if (w) return <span className="sact" data-pend={w}><b>{SAY_WORD[w]}</b><button type="button" className="squiet" onClick={stop(() => word(key, null))}>Вернуть</button></span>;
+  if (s.state === "ask") return <span className="sact"><button type="button" className="sgo" onClick={stop(() => word(key, "yes"))}>Да</button><button type="button" onClick={stop(() => word(key, "no"))}>Нет</button></span>;
+  return <span className="sact shy"><button type="button" className="squiet" onClick={stop(() => word(key, "drop"))}>Снять</button></span>;
+}
+
+/** Часть документа строкой пульта. Закреплённая — с замком в цвет состояния, словом состояния и тем, чем держится;
+ *  у неблагополучной — что видит проверка. Предложенная — жёлтая, с тем, кто предложил. where — её документ. */
+export function Line({ s, open, where }: { s: Part; open?: () => void; where?: { title: string; go: () => void } }) {
+  const { words } = useDocs();
+  const whole = !!s.whole && s.state !== "ask";
+  return (
+    <div className={`gline ${s.state}${open ? " link" : ""}`} data-part={s.id} data-pend={words[wordKey(s)]} role={open ? "button" : "listitem"} tabIndex={open ? 0 : undefined} onClick={open} onKeyDown={open && onKey(open)}>
+      <span className="gmark">{s.state === "ask" ? <i className="tmark ask" /> : <span className="tlock" />}</span>
+      <div className="gbody">
+        <p className="gtext">{s.text}</p>
+        <div className="gmeta">
+          <b>{whole ? "закреплён целиком" : PART_WORD[s.state]}</b>
+          {s.held && !whole && <span>{HELD_WORD[s.held]}</span>}
+          {s.state === "ask" && s.src && <span className="mono">{s.src.who}</span>}
+          {s.note && s.state !== "ok" && s.state !== "ask" && <span>{s.note}</span>}
+          {where && <button type="button" className="gwhere" onClick={stop(where.go)}>{where.title}</button>}
+        </div>
+      </div>
+      <Act s={s} />
+    </div>
+  );
+}

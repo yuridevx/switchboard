@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Движение бота</title>
+<!-- Образец страницы сущности фабрики для прототипа «Правда»: такую страницу роль фабрики строит своими скриптами из журнала игры и выкладывает
+     сайтом флота. Путь бота по зоне против эталона сильного игрока, качество числом, моменты с ценой. Панель комментариев — настоящая
+     (/_sb/kit.js); вместо службы сайтов её запросы принимает заглушка ниже: база комментариев в памяти, «Отправить» — сообщение пульту. -->
+<style>
+:root { --bg: #f6f5f1; --card: #fff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3; --good: #1f7a63; --bot: #2f6fde; --bad: #cf3a34; --warn: #c77700; --warn-soft: #faeed8; }
+@media (prefers-color-scheme: dark) { :root { --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28; --good: #5fc3a6; --bot: #7aa7ff; --bad: #ef8a80; --warn: #e8b55e; --warn-soft: #3a2c12; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 18px max(16px, env(safe-area-inset-left, 0px)) 80px; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 8px; font-weight: 600; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.top { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.q { display: flex; align-items: baseline; gap: 8px; }
+.q b { font-size: 34px; font-variant-numeric: tabular-nums; color: var(--warn); line-height: 1; }
+.kv { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); }
+.kv b { color: var(--fg); font-variant-numeric: tabular-nums; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.legend i { display: inline-block; width: 22px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 5px; }
+svg { display: block; width: 100%; height: auto; }
+svg text { font: 500 12px system-ui, sans-serif; fill: var(--fg); }
+svg text.s { fill: var(--muted); font-weight: 400; font-size: 11px; }
+.land { fill: var(--soft); stroke: var(--line); stroke-width: 1.5; }
+.water { fill: none; stroke: var(--line); stroke-width: 10; stroke-linecap: round; opacity: .7; }
+.eta { fill: none; stroke: var(--good); stroke-width: 3; stroke-dasharray: 2 7; stroke-linecap: round; }
+.bot { fill: none; stroke: var(--bot); stroke-width: 2.5; stroke-linejoin: round; }
+.mark circle { fill: var(--card); stroke: var(--bad); stroke-width: 2; }
+.mark text { fill: var(--bad); font-weight: 700; text-anchor: middle; }
+.moments { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.moment { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 3px; }
+.moment b { display: flex; gap: 8px; align-items: baseline; }
+.moment .tag { color: var(--bad); font-weight: 700; }
+.moment .cost { margin-left: auto; color: var(--warn); font-variant-numeric: tabular-nums; }
+.moment span { color: var(--muted); font-size: 12.5px; }
+.runs { display: flex; align-items: flex-end; gap: 6px; height: 120px; position: relative; padding-top: 6px; }
+.runs .bar { flex: 1; min-width: 14px; background: var(--bot); border-radius: 4px 4px 0 0; position: relative; }
+.runs .bar.slow { background: var(--warn); }
+.runs .bar.dead { background: var(--bad); }
+.runs .bar.now { outline: 2px solid var(--fg); outline-offset: 2px; }
+.runs .etalon { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--good); }
+.runs .etalon span { position: absolute; right: 0; top: -18px; font-size: 11.5px; color: var(--good); }
+</style>
+</head>
+<body>
+<main>
+  <section id="quality" data-block>
+    <div class="top">
+      <h1>Речной берег → город</h1>
+      <div class="q"><b>0,62</b><span>качество движения: эталон к боту</span></div>
+      <div class="kv"><span>бот <b>114 с</b></span><span>эталон <b>71 с</b></span><span>заход <b>41 из 48</b></span><span>сборка <b>083fb20</b></span></div>
+    </div>
+  </section>
+  <section id="map" data-block>
+    <div class="legend"><span><i style="border-color: var(--good); border-top-style: dashed"></i>эталон сильного игрока</span><span><i style="border-color: var(--bot)"></i>путь бота</span><span style="color: var(--bad)">S стоянка · R повтор пути · T тело не идёт</span></div>
+    <svg viewBox="0 0 1000 420" role="img" aria-label="Путь бота по зоне против эталона">
+      <path class="land" d="M30,330 C80,250 140,300 220,240 C300,180 290,110 380,90 C470,70 520,150 610,130 C700,110 760,50 860,70 C940,86 980,150 960,230 C940,310 860,300 800,340 C720,392 640,330 560,360 C470,394 400,340 320,380 C230,420 120,400 30,330 Z"/>
+      <path class="water" d="M430,96 C450,170 500,220 470,300 C456,336 470,360 500,372"/>
+      <g id="bridge"><rect x="452" y="206" width="52" height="16" rx="4" fill="var(--card)" stroke="var(--muted)"/><text class="s" x="478" y="198" text-anchor="middle">мост</text></g>
+      <g id="door"><rect x="742" y="150" width="14" height="40" rx="3" fill="var(--card)" stroke="var(--muted)"/><text class="s" x="749" y="142" text-anchor="middle">дверь</text></g>
+      <g id="enter"><circle cx="70" cy="330" r="7" fill="var(--fg)"/><text x="70" y="358" text-anchor="middle">вход</text></g>
+      <g id="exit"><circle cx="920" cy="150" r="7" fill="var(--fg)"/><text x="920" y="132" text-anchor="middle">город</text></g>
+      <path id="etalon" class="eta" d="M70,330 C160,300 250,270 340,240 C400,222 440,216 478,214 C560,208 660,186 749,170 C810,160 870,154 920,150"/>
+      <path id="bot-path" class="bot" d="M70,330 L130,318 L190,300 L236,262 L300,250 L352,236 L398,226 L420,250 L396,280 L360,268 L384,238 L422,228 L452,216 L504,214 L560,224 L610,250 L660,286 L700,312 L742,300 L770,262 L790,226 L820,196 L862,170 L920,150"/>
+      <g class="mark" id="mark-r"><circle cx="392" cy="256" r="12"/><text x="392" y="260">R</text></g>
+      <g class="mark" id="mark-s"><circle cx="560" cy="224" r="12"/><text x="560" y="228">S</text></g>
+      <g class="mark" id="mark-t"><circle cx="700" cy="312" r="12"/><text x="700" y="316">T</text></g>
+    </svg>
+  </section>
+  <section id="moments" data-block>
+    <h2>Моменты захода</h2>
+    <div class="moments">
+      <div class="moment" id="m-loop"><b><span class="tag">R</span>Петля перед мостом<span class="cost">18 с</span></b><span>дважды прошёл один участок: цель хода сменилась на сундук и обратно</span></div>
+      <div class="moment" id="m-stand"><b><span class="tag">S</span>Стоянка за мостом<span class="cost">9 с</span></b><span>стоял без врагов рядом: ждал пересчёта пути</span></div>
+      <div class="moment" id="m-door"><b><span class="tag">T</span>Обход вместо двери<span class="cost">16 с</span></b><span>упёрся в стену у двери и пошёл в обход по нижнему берегу</span></div>
+    </div>
+  </section>
+  <section id="runs" data-block>
+    <h2>Последние заходы в эту зону</h2>
+    <div class="runs" id="runs-chart"></div>
+  </section>
+</main>
+<script>
+// столбцы: время захода, с; линия — эталон 71 с
+(() => {
+  const runs = [96, 88, 141, 79, 104, 92, 0, 83, 118, 77, 95, 114], etalon = 71, max = 150;
+  const box = document.getElementById("runs-chart");
+  box.innerHTML = runs.map((t, i) => `<div class="bar${t === 0 ? " dead" : t > 2 * etalon ? " slow" : ""}${i === runs.length - 1 ? " now" : ""}" id="run-${i + 1}" title="${t ? t + " с" : "смерть"}" style="height:${t ? (t / max) * 100 : 100}%"></div>`).join("") + `<div class="etalon" style="bottom:${(etalon / max) * 100}%"><span>эталон 71 с</span></div>`;
+})();
+window.sbPage = { site: "bot", place: "move/path", title: "Берег → город" };
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

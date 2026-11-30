@@ -1,6 +1,23 @@
 // Панель сайта флота. Сервер добавляет этот скрипт в каждую страницу сайта и ставит перед ним window.sbSite — настройки сайта.
 // Всегда: sb.db(sql, ...params) — запрос к базе своего сайта. Если включено: комментарии к элементам страницы (клавиша C),
 // «просмотрено» у блоков (клавиша A) и отправка всех комментариев одним тикетом. Комментарии и метки — строки той же базы.
+// Документы фабрики: страница — сам документ для человека. Элемент с data-part="имя" стоит за частью документа: закреплённой
+// (её меняет только слово человека) или предложенной — правкой агента, которая ждёт слова. Если такие элементы на странице
+// есть, панель спрашивает о них по адресу сайта /_sb/parts — отвечает служба документов, и в ответе всё, что нужно пузырю:
+// слова части, её состояние словами, чем она держится, откуда она — чьё слово, какими словами и в каком разговоре, — имя
+// документа части, где ещё она показана, документ самой страницы и то, что человек отклонил. Панель ставит на элемент выноску
+// с номером и цветом состояния; предложенное жёлтое; отклонённое спрятано: «нет» убирает блок целиком. Нажатие на элемент или
+// выноску открывает у него пузырь. В рамке пульта (её имя — sb-doc) там же слово человека: «Да» — закрепить, «Нет» — убрать, у закреплённой —
+// «Снять». Слово копит пульт ({sb: "word"}). Панель говорит пульту, что выноски расставлены ({sb: "ready"}), а от него узнаёт,
+// какую часть показать ({sb: "sel"}), что человек уже решил, но ещё не применил, и какие разговоры можно открыть
+// ({sb: "pend"}), и что закреплённое изменилось ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь:
+// нажатие просит пульт открыть это место или документ ({sb: "to"}). Комментарии в рамке пульта пишутся так же — у самого
+// элемента, и копятся; отправляет их пульт — сессии, которую выбрал человек. Своей панели у страницы в рамке нет: комментарий
+// включает клавиша C, «прочитано» ставит клавиша A — на самой странице или в пульте, который их передаёт ({sb: "c"},
+// {sb: "a"}); о каждой перемене в комментариях страница говорит пульту ({sb: "notes"}). Ссылку на другую страницу того же
+// сайта в рамке тоже открывает пульт ({sb: "to", href}).
+// Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель перечитывает части.
+// thumb: true — страница показана миниатюрой: выноски есть, кнопок нет.
 (() => {
   const SB = window.sbSite ?? { name: "", comments: false, marks: false };
   const post = async (path, body) => {
@@ -12,13 +29,16 @@
   /** Запрос SQL к базе сайта; ответ — строки. */
   const db = async (sql, ...params) => (await post("/_sb/db", { sql, params })).rows;
   window.sb = { db, site: SB };
-  if (!SB.comments && !SB.marks) return;
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const style = el("style");
   style.textContent = `
-:root { --sb-bg: #fff; --sb-fg: #1c211f; --sb-line: #d9d8d0; --sb-soft: #eceae3; --sb-muted: #66706b; --sb-new: #fff3b0; --sb-pin: #f2b705; --sb-go: #1f7a63; }
-@media (prefers-color-scheme: dark) { :root { --sb-bg: #1d2320; --sb-fg: #e8ece9; --sb-line: #343c38; --sb-soft: #252c28; --sb-muted: #98a39d; --sb-new: #4a4318; --sb-go: #5fc3a6; } }
+:root { --sb-bg: #fff; --sb-fg: #1c211f; --sb-line: #d9d8d0; --sb-soft: #eceae3; --sb-muted: #66706b; --sb-new: #fff3b0; --sb-pin: #f2b705; --sb-go: #1f7a63; --sb-bad: #cf3a34; --sb-work: #2f6fde; }
+@media (prefers-color-scheme: dark) { :root { --sb-bg: #1d2320; --sb-fg: #e8ece9; --sb-line: #343c38; --sb-soft: #252c28; --sb-muted: #98a39d; --sb-new: #4a4318; --sb-go: #5fc3a6; --sb-bad: #ef8a80; --sb-work: #7aa7ff; } }
+.sb-framed ::-webkit-scrollbar { width: 11px; height: 11px; }
+.sb-framed ::-webkit-scrollbar-track, .sb-framed ::-webkit-scrollbar-corner { background: transparent; }
+.sb-framed ::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--sb-muted) 30%, transparent); border: 3px solid transparent; border-radius: 999px; background-clip: content-box; min-height: 36px; }
+.sb-framed ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--sb-muted) 58%, transparent); }
 [data-block].sb-new { background-color: var(--sb-new) !important; }
 [data-block] [data-chg], [data-block][data-chg]:not(.sb-new) { background-color: transparent !important; }
 body.sb-c, body.sb-c * { cursor: crosshair !important; }
@@ -28,16 +48,46 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-pin { position: absolute; width: 28px; height: 28px; transform: translate(-8px, calc(-100% + 8px)); border-radius: 50% 50% 50% 3px; border: 2px solid var(--sb-bg); background: var(--sb-pin); color: #1c211f; font-weight: 600; font-size: 13px; padding: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-pin.sb-sent { background: var(--sb-muted); color: var(--sb-bg); }
 .sb-pop { position: absolute; width: min(300px, calc(100vw - 16px)); box-sizing: border-box; background: var(--sb-bg); border: 1px solid var(--sb-line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
+.sb-pop { max-height: calc(100vh - 16px); overflow-y: auto; }
+.sb-pop > * { flex: none; }
 .sb-pop p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sb-pop .sb-dim { color: var(--sb-muted); font-size: 12.5px; }
 .sb-pop textarea { width: 100%; box-sizing: border-box; min-height: 64px; font: inherit; color: var(--sb-fg); background: var(--sb-bg); border: 1.5px solid var(--sb-go); border-radius: 9px; padding: 8px 10px; resize: vertical; }
 .sb-pop button { align-self: flex-start; color: var(--sb-fg); background: var(--sb-soft); border: none; border-radius: 8px; padding: 5px 10px; }
+.sb-pop .sb-b { font-weight: 600; font-size: 14.5px; line-height: 1.34; }
+.sb-pop .sb-state b { color: var(--sb-st, var(--sb-fg)); font-weight: 600; }
+.sb-pop .sb-state[data-part-state="ask"] b, .sb-pop .sb-state[data-part-state="none"] b { color: var(--sb-fg); }
+.sb-pop .sb-acts { display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+.sb-pop .sb-acts b { font-weight: 600; margin-right: 4px; }
+.sb-pop button.sb-yes { background: var(--sb-fg); color: var(--sb-bg); font-weight: 600; padding: 5px 16px; }
+.sb-pop button.sb-link { background: none; padding: 0; color: var(--sb-muted); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
+.sb-pop button.sb-link:hover { color: var(--sb-fg); }
+.sb-pop .sb-src { font-size: 12.5px; }
+.sb-pop .sb-links { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; font-size: 12.5px; color: var(--sb-muted); }
 .sb-bar { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 6px; align-items: center; background: var(--sb-bg); border: 1px solid var(--sb-line); border-radius: 12px; padding: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); max-width: calc(100vw - 24px); flex-wrap: wrap; }
 .sb-bar button { color: var(--sb-fg); background: var(--sb-soft); border: 1.5px solid transparent; border-radius: 9px; padding: 6px 10px; }
 .sb-bar button.sb-on { border-color: var(--sb-go); color: var(--sb-go); }
 .sb-bar button.sb-go { background: var(--sb-go); color: var(--sb-bg); }
 .sb-bar .sb-dim { color: var(--sb-muted); font: 12px ui-monospace, monospace; padding: 0 4px; }
-.sb-bar .sb-err { color: #cf3a34; font-size: 12.5px; max-width: 260px; }`;
+.sb-bar .sb-err { color: #cf3a34; font-size: 12.5px; max-width: 260px; }
+[data-part] { cursor: pointer; }
+[data-part-state="ask"] { --sb-st: var(--sb-pin); }
+[data-part-state="ok"] { --sb-st: var(--sb-go); }
+[data-part-state="bad"] { --sb-st: var(--sb-bad); }
+[data-part-state="work"] { --sb-st: var(--sb-work); }
+[data-part-state="none"] { --sb-st: var(--sb-muted); }
+[data-part][data-part-state]:not(svg *) { box-shadow: inset 4px 0 0 var(--sb-st); }
+[data-part][data-part-state="ask"]:not(svg *) { background-color: var(--sb-new); }
+svg [data-part].sb-hot { outline: none !important; }
+.sb-st { position: absolute; min-width: 24px; height: 24px; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 12px; border: 2px solid var(--sb-bg); background: var(--sb-st); color: var(--sb-bg); padding: 0 5px; font-weight: 700; font-size: 12.5px; line-height: 1; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
+.sb-st[data-part-state="ask"] { color: #1c211f; }
+.sb-st.sb-sel { box-shadow: 0 0 0 2px var(--sb-fg), 0 1px 4px rgb(0 0 0 / .3); }
+.sb-st[data-pend]::after { content: "✓"; position: absolute; top: -9px; right: -9px; width: 16px; height: 16px; border-radius: 50%; background: var(--sb-go); color: var(--sb-bg); font-size: 11px; line-height: 16px; text-align: center; box-shadow: 0 0 0 1.5px var(--sb-bg); }
+.sb-st[data-pend="no"]::after, .sb-st[data-pend="drop"]::after { content: "×"; background: var(--sb-fg); font-size: 13px; }
+[data-to] { cursor: pointer; }
+[data-to]:hover:not(svg *) { outline: 2px solid var(--sb-fg); outline-offset: 2px; }
+svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) !important; stroke-width: 2.4; }
+`;
   document.head.append(style);
 
   // блок — элемент с data-block и своим id; на странице без таких блок один — вся страница
@@ -53,9 +103,34 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   const pick = (t) => (t.closest("svg") && !t.matches("svg") ? t.closest("g") ?? t.closest("svg") : t);
   const pathOf = (b, e) => { if (e === b) return ""; if (e.id) return "#" + e.id; const p = []; for (let x = e; x && x !== b; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x)); return p.join("/"); };
   const find = (b, path) => { if (!path) return b; if (path[0] === "#") return document.getElementById(path.slice(1)) ?? b; let x = b; for (const i of path.split("/")) x = x?.children[+i]; return x ?? b; };
-  const nameOf = (e) => (e.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || e.tagName.toLowerCase();
+  // имя элемента — его текст: у группы рисунка подписи идут через пробел; у блока с заголовком это заголовок, у блока-рисунка — подпись рисунка
+  const nameOf = (e) => {
+    const svg = (e.namespaceURI ?? "").endsWith("/svg");
+    const own = svg ? [...e.querySelectorAll("text")].map((x) => x.textContent.trim()).filter(Boolean).join(" ") || e.textContent
+      : e.querySelector(":scope > h1, :scope > h2, :scope > h3")?.textContent ?? (e.matches("[data-block]") ? e.querySelector("svg[aria-label]")?.getAttribute("aria-label") : null) ?? e.innerText ?? e.textContent;
+    return (own ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || e.tagName.toLowerCase();
+  };
 
   let seen = new Map(), notes = [], over = null, mode = null, hot = null, error = "";
+  // части документов на странице — от службы: слова, состояние словами, документ части, где ещё показана; own — документ самой
+  // страницы; gone — что человек отклонил: такой элемент спрятан; say — слова для ещё не применённого слова человека.
+  // sel — выбранная часть; pend — что человек решил в пульте, но ещё не применил; talks — разговоры, которые пульт может открыть
+  let parts = new Map(), own = null, gone = new Set(), say = {}, sel = null, pend = {}, talks = [], told = null;
+  // loaded — части уже спрошены у службы; wanted — часть, которую пульт просил показать, пока её элемента ещё не было
+  let loaded = false, wanted = null;
+  const framed = parent !== window;
+  const tell = (m) => { if (framed) parent.postMessage(m, "*"); };
+  const stEls = () => [...document.querySelectorAll("[data-part]")].filter((e) => !e.closest("#sb-kit") && parts.has(e.dataset.part));
+  /** Номер выноски — по месту на странице: слева направо, сверху вниз. Считается при загрузке и смене ширины: прокрутка номеров не меняет. */
+  let stOrder = null;
+  const stNums = () => {
+    const at = new Map();
+    for (const e of stEls()) if (!at.has(e.dataset.part)) at.set(e.dataset.part, stSpot(e));
+    if (!stOrder || stOrder.size !== at.size || [...at.keys()].some((id) => !stOrder.has(id)))
+      stOrder = new Map([...at].sort(([, a], [, b]) => Math.round(a.x / 60) - Math.round(b.x / 60) || a.y - b.y).map(([id], i) => [id, i + 1]));
+    return stOrder;
+  };
+  const stEl = (id) => stEls().find((e) => e.dataset.part === id);
   const viewed = (b) => seen.has(idOf(b)) && chgOf(b).every((c) => seen.get(idOf(b)).includes(c));
   const pop = el("div", "sb-pop"), bar = el("div", "sb-bar"), pins = el("div");
   const bC = el("button", "", "💬"), bA = el("button", "", "✓"), bGo = el("button", "sb-go"), commit = el("span", "sb-dim"), err = el("span", "sb-err");
@@ -63,18 +138,29 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   bC.title = "Комментарий к элементу — клавиша C"; bA.title = "Просмотрено — клавиша A";
   if (SB.commit) commit.textContent = SB.dirty ? "не в коммите" : SB.commit;
   bar.append(...(SB.comments ? [bC] : []), ...(SB.marks ? [bA] : []), ...(SB.commit ? [commit] : []), ...(SB.comments ? [bGo] : []), err);
-  kit.append(pins, bar);
+  // в рамке пульта своей панели у страницы нет: комментарий включает клавиша C, накопленное отправляет пульт;
+  // полосы прокрутки страницы в рамке — как у пульта: тонкие, в цвет темы
+  // рамка пульта «Документы» называет себя сама: в чужой рамке страница остаётся при своей панели
+  const hosted = framed && window.name === "sb-doc";
+  if (framed) document.documentElement.classList.add("sb-framed");
+  kit.append(pins, ...(SB.thumb || hosted || !(SB.comments || SB.marks) ? [] : [bar]));
 
   const light = (e) => { hot?.classList.remove("sb-hot"); hot = e; hot?.classList.add("sb-hot"); };
   const setMode = (m) => { mode = m; document.body.classList.toggle("sb-c", m === "c"); if (!m) light(null); draw(); };
-  const closePop = () => { pop.remove(); light(null); };
-  /** Место элемента на странице: метка — у правого верхнего угла, пузырь — под элементом. */
+  const closePop = () => { pop.remove(); delete pop.dataset.part; light(null); };
+  /** Место элемента на странице: метка — у его правого верхнего угла. */
   const spot = (e) => { const r = e.getBoundingClientRect(); return { x: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY }; };
-  const place = (e) => {
+  /** Пузырь встаёт у элемента и целиком остаётся в окне: под элементом; не помещается — над ним; не помещается и там — у нижнего
+   *  края окна. По ширине — под правым краем элемента, но не за краями окна. Элемент, ушедший за край окна или своей области
+   *  прокрутки, сначала подтягивается на вид; у элемента больше окна пузырь стоит у его видимой части. */
+  const place = (e, at = e) => {
     kit.append(pop); light(e);
-    const at = spot(e), w = document.documentElement.clientWidth || 600;
-    pop.style.left = Math.max(8, Math.min(at.x - 150, w - 308)) + "px";
-    pop.style.top = at.bottom + 8 + "px";
+    e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    const r = at.getBoundingClientRect(), vw = document.documentElement.clientWidth || innerWidth, vh = innerHeight, w = pop.offsetWidth, h = pop.offsetHeight;
+    const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh), right = Math.min(Math.max(r.right, 0), vw);
+    const y = bottom + 8 + h <= vh - 8 ? bottom + 8 : top - 8 - h >= 8 ? top - 8 - h : Math.max(8, vh - h - 8);
+    pop.style.left = Math.max(8, Math.min(right - w / 2, vw - w - 8)) + scrollX + "px";
+    pop.style.top = y + scrollY + "px";
   };
   const fail = (e) => { error = e.message; draw(); };
   const ask = (b, e, quote) => {
@@ -85,40 +171,128 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
       if (!t) return;
       await db("INSERT INTO sb_comments (block, el, label, quote, text, at) VALUES (?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), nameOf(e), quote || null, t, Date.now()).catch(fail);
       await load();
+      tell({ sb: "notes" });
     };
     text.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); void keep(); } });
     pop.replaceChildren(...(quote ? [el("div", "sb-dim", "«" + quote + "»")] : []), text);
     place(e); text.focus();
   };
+  /** Место выноски: точка, названная страницей (data-part-pin), иначе левый верхний угол элемента. */
+  const stSeen = (e, at) => {
+    for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) {
+      const o = getComputedStyle(x);
+      if (!/auto|scroll|hidden/.test(o.overflowX + o.overflowY)) continue;
+      const r = x.getBoundingClientRect();
+      if (at.x - scrollX < r.left || at.x - scrollX > r.right || at.y - scrollY < r.top || at.y - scrollY > r.bottom) return false;
+    }
+    return true;
+  };
+  const stSpot = (e) => { const pin = e.querySelector("[data-part-pin]"), r = (pin ?? e).getBoundingClientRect(); return pin ? { x: r.left + r.width / 2 + scrollX, y: r.top + r.height / 2 + scrollY } : { x: r.left + scrollX + 2, y: r.top + scrollY + 2 }; };
+  /** Пузырь части у её элемента: слова, состояние и чем держится, что видит проверка, чей документ; в рамке пульта — слово
+   *  человека: «Да» и «Нет» предложенному, «Снять» закреплённому; уже сказанное слово возвращается. */
+  const openSt = (id) => {
+    const r = parts.get(id), e = stEl(id);
+    if (!r || !e) return;
+    const state = el("div", "sb-dim sb-state");
+    state.dataset.partState = r.state;
+    state.append(el("b", "", r.word ?? r.state), [r.heldWord ?? "", r.state === "ask" ? r.src?.who : ""].filter(Boolean).map((x) => " · " + x).join(""));
+    const kids = [el("p", "sb-b", r.text), state];
+    if (r.note && r.state !== "ok" && r.state !== "ask") kids.push(el("div", "sb-dim", r.note));
+    const link = (text, to) => { const a = el("button", "sb-link", text); a.type = "button"; a.dataset.go = to; a.onclick = (ev) => { ev.stopPropagation(); tell({ sb: "to", to }); }; return a; };
+    // закреплённое и есть источник: чьё слово, какими словами и в каком разговоре
+    if (r.src && (r.src.words || r.state !== "ask")) {
+      const src = el("div", "sb-links sb-src");
+      src.append((r.src.words ? "«" + r.src.words + "» — " : "") + r.src.who + ", " + new Date(r.src.at).toLocaleDateString("ru", { day: "numeric", month: "short" }));
+      if (hosted && r.src.session && talks.includes(r.src.session)) src.append(link("в разговоре", "talk/" + r.src.session + (r.src.msg ? "/" + r.src.msg : "")));
+      kids.push(src);
+    }
+    if (hosted && r.doc && own && r.doc !== own) kids.push(link(r.docTitle ?? r.doc, "page/" + r.doc));
+    // где ещё часть показана: кого заденет её снятие
+    const seen = hosted ? (r.shown ?? []).filter((d) => d.id !== own) : [];
+    if (seen.length) { const row = el("div", "sb-links sb-seen", "показана в:"); row.append(...seen.slice(0, 4).map((d) => link(d.title, "page/" + d.id)), ...(seen.length > 4 ? ["и ещё " + (seen.length - 4)] : [])); kids.push(row); }
+    if (hosted) {
+      const row = el("div", "sb-acts"), w = pend[id];
+      const btn = (text, word, cls) => { const b = el("button", cls ?? "", text); b.type = "button"; b.dataset.word = word ?? "back"; b.onclick = () => { closePop(); tell({ sb: "word", id, word }); }; row.append(b); };
+      if (w) { row.append(el("b", "", say[w] ?? w)); btn("Вернуть", null); }
+      else if (r.state === "ask") { btn("Да", "yes", "sb-yes"); btn("Нет", "no"); }
+      else btn("Снять", "drop");
+      kids.push(row);
+    }
+    pop.replaceChildren(...kids);
+    pop.dataset.part = id;
+    place(e, e.querySelector("[data-part-pin]") ?? e);
+  };
+  /** Выбрать часть: со страницы — сказать пульту; из пульта — показать её место на странице. У выбранной открыт её пузырь. */
+  const select = (id, fromHost) => {
+    sel = id; closePop(); draw();
+    const e = id ? stEl(id) : null;
+    if (fromHost) e?.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    light(e ?? null);
+    if (id) openSt(id);
+  };
   const open = (n) => {
     const kids = [...(n.quote ? [el("div", "sb-dim", "«" + n.quote + "»")] : []), el("p", "", n.text)];
     if (n.reply) kids.push(el("p", "sb-dim", "↳ " + n.reply));
     if (n.ticket) kids.push(el("div", "sb-dim", n.ticket));
-    else { const b = el("button", "", "Удалить"); b.type = "button"; b.onclick = async () => { closePop(); await db("DELETE FROM sb_comments WHERE id = ? AND ticket IS NULL", n.id).catch(fail); await load(); }; kids.push(b); }
+    else { const b = el("button", "", "Удалить"); b.type = "button"; b.onclick = async () => { closePop(); await db("DELETE FROM sb_comments WHERE id = ? AND ticket IS NULL", n.id).catch(fail); await load(); tell({ sb: "notes" }); }; kids.push(b); }
     pop.replaceChildren(...kids);
     place(find(blockOf(n.block) ?? document.body, n.el));
   };
 
   const draw = () => {
+    // панель встаёт на страницу, когда ей есть что держать: комментарии, метки или части документа
+    if (!kit.isConnected && (SB.comments || SB.marks || parts.size)) document.body.append(kit);
     if (SB.marks) for (const b of marked) b.classList.toggle("sb-new", !viewed(b));
-    pins.replaceChildren(...notes.map((n, i) => {
-      const at = spot(find(blockOf(n.block) ?? document.body, n.el));
+    // часть сняли — элемент снова обычный; предложение человек отклонил — элемент спрятан: «нет» убирает блок целиком
+    for (const e of document.querySelectorAll("[data-part-state]")) if (!inKit(e) && !parts.has(e.dataset.part)) delete e.dataset.partState;
+    for (const e of document.querySelectorAll("[data-part]")) if (!inKit(e)) e.style.display = gone.has(e.dataset.part) ? "none" : "";
+    const nums = stNums();
+    if (sel && !nums.has(sel)) sel = null;
+    const marks = stEls().flatMap((e) => {
+      const id = e.dataset.part, at = stSpot(e), b = el("button", "sb-st" + (sel === id ? " sb-sel" : ""), String(nums.get(id))); b.type = "button";
+      e.dataset.partState = b.dataset.partState = parts.get(id).state;
+      b.dataset.for = id;
+      if (pend[id]) b.dataset.pend = pend[id];
+      if (!stSeen(e, at)) return [];
+      b.title = parts.get(id).text;
+      b.style.left = at.x + "px"; b.style.top = at.y + "px";
+      b.onclick = () => select(id, false);
+      return [b];
+    });
+    // пульт узнаёт, что выноски расставлены: теперь странице можно сказать, какую часть показать
+    const now = JSON.stringify([...nums]);
+    if (loaded && now !== told) { told = now; tell({ sb: "ready" }); }
+    // метка комментария — у правого верхнего угла элемента и целиком на странице: не правее её края и не выше её верха; метки
+    // одного элемента стоят рядом, а не друг на друге; метка элемента, прокрученного за край своей области, не рисуется
+    const stack = new Map(), vw = document.documentElement.clientWidth || 600;
+    pins.replaceChildren(...marks, ...notes.flatMap((n, i) => {
+      const e = find(blockOf(n.block) ?? document.body, n.el), at = spot(e), key = n.block + "|" + n.el, nth = stack.get(key) ?? 0;
+      stack.set(key, nth + 1);
+      const x = Math.max(10, Math.min(at.x, vw + scrollX - 22) - nth * 24), y = Math.max(at.top, 22);
+      if (!stSeen(e, { x: x - 4, y: Math.max(at.top, 0) + 2 })) return [];
       const p = el("button", "sb-pin" + (n.ticket ? " sb-sent" : ""), String(i + 1)); p.type = "button";
-      // метка у правого края экрана не выходит за него: страница не должна стать шире
-      p.style.left = Math.min(at.x, (document.documentElement.clientWidth || 600) - 22) + "px"; p.style.top = at.top + "px";
+      p.style.left = x + "px"; p.style.top = y + "px";
       p.onclick = () => open(n);
-      return p;
+      return [p];
     }));
     const drafts = notes.filter((n) => !n.ticket).length;
     bGo.hidden = !drafts; bGo.textContent = "Отправить · " + drafts;
     bC.classList.toggle("sb-on", mode === "c");
     bA.classList.toggle("sb-on", mode === "a" || (!marked.length && viewed(document.body)));
     err.textContent = error;
+    // часть, которую пульт просил показать, появилась на странице — показываем
+    if (wanted && stEl(wanted)) { const id = wanted; wanted = null; select(id, true); }
   };
   const load = async () => {
     try {
       if (SB.marks) seen = new Map((await db("SELECT block, seen FROM sb_marks")).map((r) => [r.block, JSON.parse(r.seen)]));
       if (SB.comments) notes = await db("SELECT id, block, el, label, quote, text, ticket, reply FROM sb_comments ORDER BY id");
+      // части спрашиваются, когда на странице есть их якоря: своего флага у сайта для этого нет
+      const ids = [...new Set([...document.querySelectorAll("[data-part]")].filter((e) => !inKit(e)).map((e) => e.dataset.part))];
+      const got = ids.length ? await post("/_sb/parts", { ids }) : { rows: [] };
+      parts = new Map(got.rows.map((r) => [r.id, r]));
+      own = got.own ?? null; gone = new Set(got.gone ?? []); say = got.say ?? {};
+      loaded = true;
     } catch (e) { error = e.message; }
     draw();
   };
@@ -136,12 +310,28 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   for (const b of blocks) b.addEventListener("mouseenter", () => (over = b));
   if (!marked.length) over = document.body;
   // в режиме комментария элемент под курсором обведён
-  document.addEventListener("mouseover", (e) => { const t = e.target; if (mode === "c" && t instanceof Element && !inKit(t)) light(pick(t)); });
+  document.addEventListener("mouseover", (e) => {
+    const t = e.target;
+    if (!(t instanceof Element) || inKit(t)) return;
+    if (mode === "c") light(pick(t));
+    // утверждение под курсором подсвечено: за этим элементом стоит слово
+    else if (!mode && !pop.isConnected) { const st = t.closest("[data-part]"); light(st && parts.has(st.dataset.part) ? st : sel ? stEl(sel) ?? null : null); }
+  });
   // нажатие в режиме выбирает элемент и до страницы не доходит; режим «просмотрено» с панели — для телефона
   document.addEventListener("click", (e) => {
     const t = e.target;
     if (!(t instanceof Element) || inKit(t)) return;
-    if (!mode) return closePop();
+    if (!mode) {
+      const st = t.closest("[data-part]");
+      if (st && parts.has(st.dataset.part)) { e.preventDefault(); e.stopPropagation(); return select(st.dataset.part, false); }
+      // ссылка вглубь: место или страница, которые стоят за элементом
+      const to = t.closest("[data-to]");
+      if (to && framed) { e.preventDefault(); e.stopPropagation(); return tell({ sb: "to", to: to.dataset.to }); }
+      const link = t.closest("a[href]");
+      if (link && hosted && link.origin === location.origin && (link.pathname !== location.pathname || link.search !== location.search)) { e.preventDefault(); e.stopPropagation(); return tell({ sb: "to", href: link.href }); }
+      if (sel) { sel = null; draw(); }
+      return closePop();
+    }
     const b = t.closest("[data-block][id]") ?? (marked.length ? null : document.body);
     if (!b) return;
     e.preventDefault(); e.stopPropagation();
@@ -154,7 +344,7 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
   document.addEventListener("keydown", (e) => {
     const t = e.target;
     if (e.ctrlKey || e.metaKey || e.altKey || (t instanceof Element && t.matches("input, textarea, select, [contenteditable]"))) return;
-    if (e.key === "Escape") { setMode(null); return closePop(); }
+    if (e.key === "Escape") { sel = null; setMode(null); return closePop(); }
     // клавиша узнаётся по месту на клавиатуре (code), а не по букве: раскладка любая
     if (e.code === "KeyA" && SB.marks && over) void mark(over);
     else if (e.code === "KeyC" && SB.comments) {
@@ -167,8 +357,26 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
       if (b) ask(b, pick(at), quote); else setMode(mode === "c" ? null : "c");
     }
   });
-  addEventListener("resize", draw);
+  let frame = 0;
+  document.addEventListener("scroll", (e) => {
+    if ((!parts.size && !notes.length) || e.target === document || (e.target instanceof Element && inKit(e.target)) || frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; draw(); });
+  }, true);
+  addEventListener("resize", () => { stOrder = null; draw(); });
+  // пульт говорит странице, какую часть показать, что человек решил и что закреплённое изменилось
+  addEventListener("message", (e) => {
+    const m = e.data;
+    if (!framed || e.source !== parent || !m || typeof m.sb !== "string") return;
+    if (m.sb === "sel") { if (m.id && !stEl(m.id)) wanted = m.id; else select(m.id ?? null, true); }
+    else if (m.sb === "pend") { pend = m.words ?? {}; talks = m.talks ?? []; draw(); if (sel && pop.dataset.part === sel) openSt(sel); }
+    // клавиша A нажата в пульте: блок под курсором прочитан
+    else if (m.sb === "a") { if (SB.marks && over) void mark(over); }
+    else if (m.sb === "fresh") void load();
+    // клавиша C нажата в пульте: режим комментария на странице; Esc — выйти из него
+    else if (m.sb === "c") { closePop(); setMode(m.on === false || mode === "c" ? null : "c"); }
+
+  });
   addEventListener("load", draw);
-  document.body.append(kit);
+  window.sb.fresh = () => load();
   void load();
 })();

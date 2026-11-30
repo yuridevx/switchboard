@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Соседи системы</title>
+<!-- Образец среза кода для прототипа «Документы»: одна система и её соседи — кто от неё зависит и от кого зависит она. Не карта проекта:
+     только то, о чём спросили. Такую страницу роль фабрики рисует из графа импортов; число на стрелке — вызовов через границу.
+     Поверх «как есть» — утверждения: чего быть не должно (пунктир с крестом) и нарушение (красная стрелка). Сосед ведёт вглубь:
+     нажатие открывает его место (data-to). Обычная ссылка ведёт на другую страницу сайта. Место — в адресе: place. -->
+<link rel="stylesheet" href="/mock-site/page.css">
+</head>
+<body>
+<main>
+  <section id="head" data-block><div class="top"><h1 id="title"></h1><span id="from">код 083fb20</span></div></section>
+  <section id="graph" data-block><div id="pic"></div></section>
+  <section id="more" data-block>Работа в систему приходит по срезу <a id="to-flow" href="/mock-site/flow.html?site=bot&amp;page=flow-bug&amp;flow=bug">Как баг идёт от входа до ревью</a>.</section>
+</main>
+<script>
+(() => {
+  const T = { campaign: "Кампания", bosses: "Боссы", fight: "Бой", move: "Движение", loot: "Вещи", power: "Сила персонажа", endgame: "Эндгейм", session: "Сессия", base: "Основа", offsets: "Смещения", watch: "Наблюдаемость", verify: "Проверка", headless: "Безголовый клиент" };
+  const DEPS = [["campaign", "move", 31], ["campaign", "fight", 14], ["bosses", "fight", 22], ["fight", "move", 9], ["loot", "move", 6], ["power", "loot", 4], ["endgame", "campaign", 8], ["endgame", "loot", 5], ["move", "base", 40], ["fight", "base", 57], ["campaign", "base", 18], ["loot", "base", 12], ["power", "base", 9], ["session", "base", 7], ["headless", "session", 3], ["offsets", "base", 11], ["base", "watch", 26], ["verify", "base", 15], ["verify", "watch", 6], ["bosses", "base", 5]];
+  // утверждения этого места: на стрелке соседа, на пути, которого быть не должно, и на найденном нарушении
+  const SAY = { fight: { on: { bosses: "boss-api" }, no: [["campaign", "fight-no-campaign"]], broke: [["move", "move-no-fight", "map → threat"]] } };
+  const q = new URLSearchParams(location.search);
+  const me = T[q.get("place")] ? q.get("place") : "fight", say = SAY[me] ?? { on: {}, no: [], broke: [] };
+  const title = `${T[me]}: кто зависит и от кого`;
+  window.sbPage = { site: q.get("site") ?? "bot", page: q.get("page") ?? undefined, place: me, title };
+  document.title = title;
+  document.getElementById("title").textContent = title;
+
+  // Картинка — под колонку страницы, 730 px: кто зависит от системы — слева, она сама — посередине, от кого зависит она — справа.
+  const ins = DEPS.filter(([, to]) => to === me), outs = DEPS.filter(([from]) => from === me);
+  const PW = 730, BW = 170, BH = 44, GAP = 20, LX = 8, CX = 280, RX = 552, LB = (LX + BW + CX) / 2, RB = (CX + BW + RX) / 2;
+  const rows = Math.max(ins.length, outs.length, 1), H = Math.max(rows * (BH + GAP) + 60, 250), CY = H / 2;
+  const yOf = (i, n) => CY - ((n - 1) * (BH + GAP)) / 2 + i * (BH + GAP);
+  const box = (id, x, y) => `<g id="s-${id}" data-to="at/${id}"><rect class="box" x="${x}" y="${y - BH / 2}" width="${BW}" height="${BH}" rx="9"/><text class="c" x="${x + BW / 2}" y="${y + 5}">${T[id]}</text></g>`;
+  const at = (id) => { const i = ins.findIndex(([from]) => from === id); if (i >= 0) return { y: yOf(i, ins.length), left: true }; const o = outs.findIndex(([, to]) => to === id); return { y: yOf(o, outs.length), left: false }; };
+  const arrow = (id, d, text, st, pin, cls = "", extra = "") => `<g id="${id}" class="${cls}"${st ? ` data-part="${st}"` : ""}><path class="hit" d="${d}"/><path class="ln" d="${d}" marker-end="url(#ar)"/>${extra}${text}${st ? `<circle data-part-pin cx="${pin[0]}" cy="${pin[1]}" r="1" opacity="0"/>` : ""}</g>`;
+  // число у стрелки — сколько мест в коде держат эту зависимость
+  const num = (x, y, n) => `<text class="s c" x="${x}" y="${y}">${n}</text>`;
+  const parts = [];
+  ins.forEach(([from, , n], i) => { const y = yOf(i, ins.length); parts.push(arrow(`in-${from}`, `M${LX + BW},${y} C${LB},${y} ${LB},${CY} ${CX - 3},${CY}`, num(LX + BW + 14, y - 8, n), say.on[from], [LB + 2, y + (CY - y) * 0.35])); });
+  outs.forEach(([, to, n], i) => { const y = yOf(i, outs.length); parts.push(arrow(`out-${to}`, `M${CX + BW},${CY} C${RB},${CY} ${RB},${y} ${RX - 3},${y}`, num(RX - 14, y - 8, n), say.on[to], [RB - 2, y + (CY - y) * 0.35])); });
+  // чего быть не должно: от системы к соседу — пунктир с крестом
+  for (const [to, st] of say.no) { const p = at(to), x1 = CX + BW / 2, x2 = (p.left ? LX : RX) + BW / 2, y1 = CY - BH / 2 - 6, y2 = p.y - BH / 2 - 3, top = Math.min(p.y, CY) - 70, mx = (x1 + x2) / 2, my = (y1 + y2) / 8 + top * 0.75; parts.push(arrow(`no-${to}`, `M${x1},${y1} C${x1},${top} ${x2},${top} ${x2},${y2}`, "", st, [mx - 26, my - 2], "no", `<path class="x" d="M${mx - 7},${my - 7} L${mx + 7},${my + 7} M${mx + 7},${my - 7} L${mx - 7},${my + 7}"/>`)); }
+  // нарушение: сосед, от которого система зависит, сам ходит в неё; что именно — подписью под системой, у входа стрелки
+  for (const [from, st, what] of say.broke) { const p = at(from), x1 = p.left ? LX + BW : RX, x2 = p.left ? CX - 4 : CX + BW + 4, y1 = p.y + 12, y2 = CY + 16, bend = p.left ? LB : RB; parts.push(arrow(`broke-${from}`, `M${x1},${y1} C${bend},${y1} ${bend},${y2} ${x2},${y2}`, `<text class="s" text-anchor="${p.left ? "start" : "end"}" x="${p.left ? CX + 8 : CX + BW - 8}" y="${CY + BH / 2 + 24}">${what}</text>`, st, [(x1 + x2) / 2, (y1 + y2) / 2 + 8])); }
+  document.getElementById("pic").innerHTML = `<svg viewBox="0 0 ${PW} ${H + 40}" role="img" aria-label="${title}"><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs><g transform="translate(0,20)">${parts.join("")}${ins.map(([from], i) => box(from, LX, yOf(i, ins.length))).join("")}${outs.map(([, to], i) => box(to, RX, yOf(i, outs.length))).join("")}<g id="s-${me}"><rect class="box mid" x="${CX}" y="${CY - BH / 2 - 6}" width="${BW}" height="${BH + 12}" rx="9"/><text class="c" x="${CX + BW / 2}" y="${CY + 5}">${T[me]}</text></g></g></svg>`;
+})();
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

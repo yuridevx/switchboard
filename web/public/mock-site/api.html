@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API</title>
+<!-- Образец документа «API» для прототипа «Документы»: все команды системы по хозяевам — кто исполняет, поля ввода и ответа,
+     пример. Это обычный документ: страницу рисует агент из договора в коде (данные собирает docs/designs/docs/contract.mjs),
+     особого рисовальщика в пульте у неё нет. Нажатие на команду раскрывает её поля и пример. Команда, на которой стоит
+     закреплённая часть другого документа, несёт её знак (data-part): страница часть только показывает.
+     Страница спроектирована под колонку 760 px; вбок ничего не прокручивается. -->
+<link rel="stylesheet" href="/mock-site/page.css">
+<style>
+.req { border-top: 1px solid var(--line); }
+h2 + .req { border-top: 0; }
+.req > summary { display: flex; align-items: center; gap: 8px; padding: 7px 2px; cursor: pointer; list-style: none; min-width: 0; }
+.req > summary::-webkit-details-marker { display: none; }
+.req > summary b { font: 600 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.chip { flex: none; font-size: 11.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
+.chip[data-part] { color: var(--fg); border-color: var(--sb-st, var(--line)); }
+.req .to { margin-left: auto; flex: none; color: var(--muted); font-size: 12px; }
+.io { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; padding: 2px 2px 10px; }
+.io b { display: block; font-size: 12.5px; margin-bottom: 4px; }
+.fld { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; font: 12px/1.4 ui-monospace, Consolas, monospace; padding: 2px 0; overflow-wrap: anywhere; }
+.fld .must { font-weight: 700; }
+.fld span:last-child { color: var(--muted); }
+pre.ex { margin: 0 2px 12px; padding: 10px 12px; background: var(--soft); border-radius: 8px; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.thumb .req:nth-of-type(n + 7) { display: none; }
+</style>
+</head>
+<body>
+<main id="api">
+  <section id="head" data-block><div class="top"><h1>API</h1><span>договор в коде 32a02bc</span></div></section>
+</main>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  window.sbPage = { site: q.get("site") ?? "sb", page: q.get("page") ?? "api", title: "API" };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  // тип поля словами — из схемы команды
+  const typeOf = (s) => {
+    if (!s || typeof s !== "object") return "любое";
+    if (s.enum) return s.enum.map((v) => JSON.stringify(v)).join(" | ");
+    if (s.const !== undefined) return JSON.stringify(s.const);
+    const any = s.anyOf ?? s.oneOf;
+    if (any) return [...new Set(any.map(typeOf))].join(" | ");
+    if (s.type === "array") return `${typeOf(s.items)}[]`;
+    if (s.type === "object") return s.properties ? `{ ${Object.keys(s.properties).join(", ")} }` : typeof s.additionalProperties === "object" ? `{ имя: ${typeOf(s.additionalProperties)} }` : "объект";
+    return (Array.isArray(s.type) ? s.type.join(" | ") : s.type) ?? "любое";
+  };
+  const fields = (word, schema) => {
+    const props = Object.entries(schema.properties ?? {});
+    return `<div data-io="${word}"><b>${word}</b>${props.length ? props.map(([name, s]) => `<div class="fld"><span class="${schema.required?.includes(name) ? "must" : ""}">${esc(name)}</span><span>${esc(typeOf(s))}</span></div>`).join("") : `<div class="fld"><span>—</span><span></span></div>`}</div>`;
+  };
+  // кому команда адресована
+  const TO = { machine: "машина", service: "служба", session: "сессия" };
+  // что закреплено на команде — словом на её строке; сама часть живёт в другом документе
+  const HELD = { "say-human": "только человек" };
+  // данные читаются сразу: блоки страницы стоят на месте до того, как панель сайта их сочтёт
+  const file = new XMLHttpRequest();
+  file.open("GET", "/mock-site/data/sb-contract.json", false);
+  file.send();
+  {
+    const { requests } = JSON.parse(file.responseText), main = document.getElementById("api");
+    for (const owner of [...new Set(requests.map((r) => r.owner))]) {
+      const sec = document.createElement("section");
+      sec.id = "o-" + owner; sec.dataset.block = "";
+      sec.innerHTML = `<h2>${esc(owner)}</h2>` + requests.filter((r) => r.owner === owner).map((r) => `<details class="req" id="r-${esc(r.name)}"${r.st ? " open" : ""}>
+        <summary><b>${esc(r.name)}</b>${r.st ? `<span class="chip" data-part="${esc(r.st)}">${esc(HELD[r.st] ?? "закреплено")}</span>` : ""}${r.tool ? '<span class="chip">инструмент сессий</span>' : ""}${r.reads ? '<span class="chip">только читает</span>' : ""}${r.admin ? '<span class="chip">админ</span>' : ""}<span class="to">${esc(TO[r.target] ?? r.target)}</span></summary>
+        <div class="io">${fields("Ввод", r.input)}${fields("Ответ", r.output)}</div>
+        ${r.example !== undefined ? `<pre class="ex">${esc(JSON.stringify(r.example, null, 2))}</pre>` : ""}
+      </details>`).join("");
+      main.append(sec);
+    }
+    document.documentElement.dataset.requests = String(requests.length);
+  }
+})();
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

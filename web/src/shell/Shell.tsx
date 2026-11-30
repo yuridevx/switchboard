@@ -78,10 +78,13 @@ export function Shell() {
       <nav className="rail" aria-label="Разделы">
         <Tooltip label="Новая сессия (N)" position="right"><ActionIcon size={40} radius="md" variant="filled" aria-label="Новая сессия" onClick={() => go(newPath())} mb={6}><IconPlus size={20} /></ActionIcon></Tooltip>
         {NAV.map(([to, word, I]) => (
-          <NavLink key={to} to={to} className={({ isActive }) => (isActive || section === to ? "active" : "")}>
-            <I size={21} stroke={1.6} />{word}
-            {to === "/work" && waiting && <span className="dot" aria-label="ждут вас" />}
-          </NavLink>
+          // раздел — значок; слово раздела — в подсказке и в имени ссылки
+          <Tooltip key={to} label={word} position="right">
+            <NavLink to={to} aria-label={word} className={({ isActive }) => (isActive || section === to ? "active" : "")}>
+              <I size={22} stroke={1.6} />
+              {to === "/work" && waiting && <span className="dot" aria-label="ждут вас" />}
+            </NavLink>
+          </Tooltip>
         ))}
         <div style={{ flex: 1 }} />
         <Tooltip label="Найти (Ctrl K)" position="right"><ActionIcon variant="subtle" size="lg" aria-label="Найти" onClick={() => go("/find")}><IconSearch size={18} /></ActionIcon></Tooltip>

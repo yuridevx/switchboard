@@ -4,7 +4,7 @@ import { CLAUDE, prefsSet, sessionCall, sessionRemove, sessionRewind, sessionSta
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
-import { IconArrowDown, IconArrowLeft, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPuzzle, IconRobot, IconUserMinus, IconUserPlus } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconUserMinus, IconUserPlus } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
@@ -167,7 +167,7 @@ function save(name: string, text: string) {
 }
 
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, ведомый, инспектор, «ещё», очистить. */
-function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** инспектор этой сессии открыт */ insp: boolean; onInsp(): void }) {
+function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
   const prefs = useMyPrefs();
   const pins = (prefs.values.pins as string[] | undefined) ?? [];
   const pinned = pins.includes(s.callsign);
@@ -178,7 +178,7 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp }: { s: Sessio
       <Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>
       {live && !s.spec.wing && !s.lead && <Tooltip label="Открыть ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Открыть ведомого" onClick={() => act(sessionUpdate, { to: s.callsign, patch: {}, pair: true })}><IconUserPlus size={16} /></ActionIcon></Tooltip>}
       {live && s.spec.wing && <Tooltip label="Убрать ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Убрать ведомого" onClick={() => confirmDanger({ title: `Убрать ведомого ${s.spec.wing}?`, body: `${s.spec.wing} перестанет получать задачи от ${s.callsign}, и его сессия будет убрана с машины. Точки в архиве останутся.`, confirm: "Убрать ведомого", onConfirm: () => void patchDoc(s, { wing: null }) })}><IconUserMinus size={16} /></ActionIcon></Tooltip>}
-      <Tooltip label="Инспектор (I)"><ActionIcon variant={insp ? "light" : "subtle"} color="gray" size="md" aria-label="Инспектор" aria-pressed={insp} onClick={onInsp}><IconLayoutSidebarRight size={16} /></ActionIcon></Tooltip>
+      {onInsp && <Tooltip label="Инспектор (I)"><ActionIcon variant={insp ? "light" : "subtle"} color="gray" size="md" aria-label="Инспектор" aria-pressed={insp} onClick={onInsp}><IconLayoutSidebarRight size={16} /></ActionIcon></Tooltip>}
       <Menu position="top-end" withinPortal>
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
@@ -192,6 +192,22 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp }: { s: Sessio
         </Menu.Dropdown>
       </Menu>
       {live && <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>}
+    </div>
+  );
+}
+
+/** Действия над сессией в разговоре-колонке чужого экрана: запустить или остановить, перезапустить, очистить разговор.
+ *  Ведомого, фокуса и «ещё» здесь нет: остальным управляют на экране «Работа». Перезапуск — остановка и запуск подряд. */
+function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
+  const live = isLive(s);
+  const restart = async () => { if (await act(sessionStop, { to: s.callsign })) await act(sessionStart, { to: s.callsign }, "Сессия перезапущена"); };
+  return (
+    <div className="docacts" role="group" aria-label="Действия">
+      {live
+        ? <Tooltip label="Остановить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Остановить сессию" disabled={offline} onClick={() => act(sessionStop, { to: s.callsign })}><IconPower size={16} /></ActionIcon></Tooltip>
+        : <Tooltip label="Запустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Запустить сессию" disabled={offline} onClick={() => act(sessionStart, { to: s.callsign })}><IconPlayerPlay size={16} /></ActionIcon></Tooltip>}
+      <Tooltip label="Перезапустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => void restart()}><IconRefresh size={16} /></ActionIcon></Tooltip>
+      <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={offline || !live} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
     </div>
   );
 }
@@ -247,7 +263,7 @@ function NameButton({ s, shown }: { s: SessionRow; shown: string }) {
 export type Side = "lead" | "wing" | "both";
 
 /** Шапка разговора: кто это и чем занят. Действий в ней нет — они в ряду под полем ввода; исключения — «назад» на телефоне и «Запустить» у стоящей сессии. */
-function Header({ s, onBack }: { s: SessionRow; onBack?: () => void }) {
+function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void; /** экран-хозяин ставит на место имени своё — выбор сессии — и своё в конец шапки; запуск стоящей сессии у такой колонки — в ряду действий */ title?: React.ReactNode; more?: React.ReactNode }) {
   const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
   const labels = useLabels();
   const tree = s.spec.parent ? `задача от ${labels.name(s.spec.parent)}` : "";
@@ -256,10 +272,11 @@ function Header({ s, onBack }: { s: SessionRow; onBack?: () => void }) {
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
       <Lamp state={s.state} offline={offline} />
       <div className="h-title">
-        <NameButton s={s} shown={labels.of(s.callsign) ?? s.title ?? s.spec.name} />
+        {title ?? <NameButton s={s} shown={labels.of(s.callsign) ?? s.title ?? s.spec.name} />}
         <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{tree ? ` · ${tree}` : ""}</div>
       </div>
-      {!isLive(s) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
+      {!title && !isLive(s) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
+      {more}
     </div>
   );
 }
@@ -315,7 +332,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   );
 }
 
-function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWhy }: { s: SessionRow; talk: Talk; focus: boolean; onFocus(): void; insp: boolean; onInsp(): void; autoFocus?: boolean; pair?: boolean; onWhy(): void }) {
+function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWhy, slot }: { s: SessionRow; talk: Talk; focus: boolean; onFocus(): void; insp: boolean; onInsp?: () => void; autoFocus?: boolean; pair?: boolean; onWhy(): void; /** разговор — колонка чужого экрана: что хозяин ставит над полем и в него */ slot?: Slot }) {
   const machine = machineOfCall(s.callsign);
   const m = useFleet((f) => f.machines[machine]);
   const me = useFleet((f) => f.you?.person);
@@ -359,7 +376,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     rewind: setRewindAt,
     name: labels.name,
   }), [live, me, s.ask?.id, s.callsign, talk.cancel, talk.resend, talk.drop, labels.name]); // eslint-disable-line react-hooks/exhaustive-deps
-  const acts = <DocActs s={s} talk={talk} offline={offline} focus={focus} onFocus={onFocus} insp={insp} onInsp={onInsp} />;
+  const acts = slot ? <ColumnActs s={s} offline={offline} /> : <DocActs s={s} talk={talk} offline={offline} focus={focus} onFocus={onFocus} insp={insp} onInsp={onInsp} />;
   return (
     <>
       <div className="feed-wrap">
@@ -392,13 +409,24 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
       </Page>
       <div className="dock">
         <div className="dock-in">
+          {slot?.above}
           {!offline && todos && <TodoList todos={todos} fold />}
           {live && <FeedEnvProvider value={env}><Running callsign={s.callsign} view={talk.view} /></FeedEnvProvider>}
           {!offline && <Asides asides={talk.asides} drop={talk.dropAside} />}
+          {live && !!slot?.asks?.length && (
+            <div className="qasks" role="group" aria-label="Готовые просьбы">
+              {slot.asks.map((a) => (
+                <span key={a} className="qask" data-ask={a}>
+                  <button type="button" className="qask-t" title="Вставить в поле" onClick={() => composer.current?.setText(a)}>{a}</button>
+                  <button type="button" className="qask-go" aria-label={`Отправить: ${a}`} title="Отправить сразу" onClick={() => void talk.send(a)}><IconArrowUp size={14} /></button>
+                </span>
+              ))}
+            </div>
+          )}
           {/* машина без связи: писать некому, но инспектор и «ещё» остаются под рукой */}
           {offline
             ? <div className="composer-opts">{acts}</div>
-            : <Composer ref={composer} s={s} talk={talk} hint={s.state === "idle" ? talk.view.hint : undefined} autoFocus={autoFocus} values={<DocValues s={s} ask={modelAsk} />} acts={acts} onModel={(q) => setModelAsk((a) => ({ n: (a?.n ?? 0) + 1, q }))} />}
+            : <Composer ref={composer} s={s} talk={talk} hint={!slot && s.state === "idle" ? talk.view.hint : undefined} autoFocus={autoFocus} values={<DocValues s={s} ask={modelAsk} />} acts={acts} onModel={(q) => setModelAsk((a) => ({ n: (a?.n ?? 0) + 1, q }))} top={slot?.top} />}
         </div>
       </div>
     </>
@@ -406,14 +434,22 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
 }
 
 /** Один разговор: шапка и лента. У пары шапка общая — bare. */
-function Column({ s, pair, primary, bare, onBack, insp, onInsp, onWhy, onView }: { s: SessionRow; pair?: boolean; primary?: boolean; bare?: boolean; onBack?: () => void; insp: boolean; onInsp(): void; onWhy(): void; onView?(talk: Talk): void }) {
-  const talk = useTalk(s.callsign);
-  const [focus, setFocus] = useState(false);
+/** Что экран-хозяин ставит в разговор-колонку: above — над полем ввода, asks — готовые просьбы над ним (нажатие вставляет просьбу
+ *  в поле, стрелка отправляет сразу), top — в само поле над текстом, title — на место имени в шапке (выбор сессии), more — в её конец,
+ *  wrap — что он дописывает к сообщению человека. */
+export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.ReactNode; title?: React.ReactNode; more?: React.ReactNode; wrap?: (text: string) => string };
+
+function Column({ s, pair, primary, bare, onBack, insp, onInsp, onWhy, onView, slot }: { s: SessionRow; pair?: boolean; primary?: boolean; bare?: boolean; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; onView?(talk: Talk): void; slot?: Slot }) {
+  const own = useTalk(s.callsign);
+  const wrap = slot?.wrap;
+  const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
+  // колонка чужого экрана показывает итоги ходов: шаги сессии — на экране «Работа»
+  const [focus, setFocus] = useState(!!slot);
   useEffect(() => onView?.(talk), [talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="conv" data-conv={s.callsign}>
-      {!bare && <Header s={s} onBack={onBack} />}
-      <FeedPane key={s.callsign} s={s} talk={talk} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} autoFocus={primary && pair} pair={pair} onWhy={onWhy} />
+      {!bare && <Header s={s} onBack={onBack} title={slot?.title} more={slot?.more} />}
+      <FeedPane key={s.callsign} s={s} talk={talk} focus={focus} onFocus={() => setFocus((f) => !f)} insp={insp} onInsp={onInsp} autoFocus={primary && pair} pair={pair} onWhy={onWhy} slot={slot} />
     </div>
   );
 }
@@ -428,6 +464,14 @@ export function pairOf(sessions: Record<string, SessionRow>, callsign: string): 
 }
 /** Где устройство помнит, какую сторону пары человек смотрел последней. */
 export const pairKey = (lead: string) => "pair." + lead;
+
+/** Разговор колонкой рядом с другим экраном: шапка, лента итогов ходов, поле ввода и ряд под ним — значения документа сессии
+ *  и три действия над ней: запустить или остановить, перезапустить, очистить. Инспектора, пары и ведомого у колонки нет. */
+export function Chat({ callsign, slot }: { callsign: string; slot: Slot }) {
+  const s = useFleet((f) => f.sessions[callsign]);
+  if (!s) return <div className="hole">Такой сессии нет: <span className="mono">&nbsp;{callsign}</span></div>;
+  return <Column s={s} insp={false} onWhy={() => {}} slot={slot} />;
+}
 
 export function Conversation({ callsign, onBack }: { callsign: string; onBack?: () => void }) {
   const s = useFleet((f) => f.sessions[callsign]);

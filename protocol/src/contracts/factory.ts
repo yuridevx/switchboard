@@ -2,6 +2,7 @@
 // Определение проекта — файл factory.json в репозитории ролей: посты и правила входа — то, что заводит тикеты само.
 import { Callsign, MachineAddr, Name, Person, request, z } from "../define.ts";
 import { CALL_MS } from "../frame.ts";
+import { SiteName } from "../define.ts";
 import { FileIn, Spec } from "./session.ts";
 
 /** Адрес службы «Фабрика»: от него сессия получает тикет. */
@@ -73,11 +74,32 @@ export const RuleDef = z.strictObject({
   to: z.string().min(1), title: z.string().optional(), text: z.string().optional(), key: z.string().optional(),
 });
 export type RuleDef = z.infer<typeof RuleDef>;
+/** Состояние документа фабрики: слова состояний у каждого вида свои. */
+export const EntityState = z.enum(["ok", "bad", "ask", "work", "none"]);
+export type EntityState = z.infer<typeof EntityState>;
+/** Вид документа фабрики — словарь устава: имя, слово для людей (title — много, one — один), что это за вид (about) и слова
+ *  состояний — свои у каждой фабрики. Срезы и правила мест — такие же виды: платформа не знает ни одного вида по имени.
+ *  many — документов этого вида сотни (эталоны, случаи): в структуре они не стоят по одному, место показывает их плиткой
+ *  и списком, а в оглавление для агента идут числом. once — вид одноразовых документов (срез, разбор): такой документ стоит
+ *  в оглавлении для агента, только пока в нём есть закреплённое или предложение. must — схема вида: блоки, которые обязаны
+ *  быть на странице документа (name — id блока на странице). */
+export const KindDef = z.strictObject({
+  name: Name, title: z.string().min(1), one: z.string().optional(), about: z.string().optional(),
+  states: z.partialRecord(EntityState, z.string()).optional(), many: z.boolean().optional(), once: z.boolean().optional(),
+  must: z.array(z.strictObject({ name: z.string(), title: z.string() })).optional(),
+});
+export type KindDef = z.infer<typeof KindDef>;
+/** Место в дереве проекта: путь (fight/dodge), имя и одна строка, что это. На места ссылаются документы и тикеты. */
+export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional() });
+export type PlaceDef = z.infer<typeof PlaceDef>;
 /** Правила, которые зовёт по имени сама платформа. Машина — в проекте сессии, с которой случилось событие: account — вход аккаунта или ключа
  *  провайдера не принят (ключ события — имя аккаунта); model — ответила не та модель, что в документе сессии (ключ — позывной); правила у
  *  проекта нет — событие остаётся строкой журнала машины. Служба «Фабрика»: stop — тикет встал не по слову своей сессии и не по слову
- *  человека (ключ — номер тикета): его разбирает пост этого правила — надзиратель; правила нет — зовут людей проекта. */
-export const MACHINE_RULES = { account: "account", model: "model", stop: "stop" } as const;
+ *  человека (ключ — номер тикета): его разбирает пост этого правила — надзиратель; правила нет — зовут людей проекта.
+ *  Служба «Документы»: fixed — человек закрепил часть, к которой жизнь ещё надо свести или которой нужна проверка (ключ — имя
+ *  правила: открытый тикет копит такие события); кто сводит и к какому сроку — у правила; правила нет — событие остаётся
+ *  строкой журнала документа. */
+export const MACHINE_RULES = { account: "account", model: "model", stop: "stop", fixed: "fixed" } as const;
 export const FactoryDef = z.strictObject({
   project: Name,
   /** кого звать, когда тикет встал */
@@ -85,6 +107,14 @@ export const FactoryDef = z.strictObject({
   posts: z.record(Name, PostDef).default({}),
   /** правила входа: что заводит тикеты само */
   on: z.array(RuleDef).default([]),
+  /** сайт фабрики: на нём лежат страницы её документов, комментарии к ним и метки «прочитано» */
+  site: SiteName.optional(),
+  /** виды документов фабрики: как зовутся, как зовутся их состояния и схема вида — какие блоки обязаны быть на странице */
+  kinds: z.array(KindDef).default([]),
+  /** места проекта: дерево, по которому лежат документы и работа */
+  places: z.array(PlaceDef).default([]),
+  /** готовые просьбы рабочей сессии: что роль умеет показать срезом */
+  asks: z.array(z.string()).default([]),
 });
 export type FactoryDef = z.infer<typeof FactoryDef>;
 
@@ -98,6 +128,10 @@ export type TicketNote = z.infer<typeof TicketNote>;
 export const Ticket = z.object({
   /** номер: проект и порядковое число, poe2-41 */
   id: z.string(), project: z.string(), title: z.string(),
+  /** имя для людей: короткое слово, которым тикет называют в разговоре */
+  name: z.string().optional(),
+  /** место в дереве проекта, к которому относится тикет: fight/dodge */
+  place: z.string().optional(),
   /** текст — у тикета, названного по номеру: строка списка его не несёт */
   text: z.string().optional(),
   /** исполнитель: пост или позывной сессии; нет — тикет в бэклоге */
@@ -145,7 +179,7 @@ export const ticketNew = request("ticket.new", {
   tool: "Создать тикет — единицу работы с номером, исполнителем и вердиктом. Бери, чтобы дать задачу, которая не потеряется: остановленную сессию тикет поднимет сам, а исход вернётся вердиктом. to — исполнитель: пост проекта (имена — factory_get) либо позывной сессии; нет — тикет ляжет в бэклог. key — предмет тикета: место кода, тема; посту «по предмету» (context: thread в factory_get) он обязателен — тикеты одного предмета идут одной сессии по очереди и в одном разговоре, перед другим предметом разговор начинается заново. У поста бывают раздающие (givers в factory_get): работу ему дают только их сессии — остальным отказ not_giver, находку отдай раздающему. for — срок работы: 20m, 2h, 1d — нужен только исполнителю-сессии, у поста срок свой. after — номера тикетов, которых этот ждёт: он спит, пока у каждого нет итога (сдан, снят или встал), потом встаёт в очередь — так выдают дело «после того»; in — спать до срока: рядом с after это предел ожидания, будит первое. first: true — срочный: встанет в очереди впереди старших. Тикет, заведённый с твоего тикета в работе, помнит его: итог ляжет туда заметкой — опрашивать не нужно. title и text — что сделать и что считать готовым; files — файлы из хранилища флота (их кладёт file_send); project — номер проекта (сессии не нужен: возьмётся её проект). Событие правила входа — on: имя правила проекта (имена — factory_get), с ним только key, text и files: исполнитель и название — у правила; пока тикет с этим правилом и ключом открыт, событие ляжет в него заметкой. Ответ: id — номер тикета. Отказы: no_project, no_dest (нет такого исполнителя), no_term (не назван срок), no_session, no_rule (нет такого правила), no_ticket (нет тикета из after), not_giver (посту работу раздают другие — в отказе их имена), bad_input (посту «по предмету» не назван key).",
   example: { to: "coder-move@laptop", for: "2h", title: "Обход не останавливается у поля", text: "Готово: эталон остановки зелёный." },
   input: z.object({
-    project: z.string().optional(), to: z.string().optional(), title: z.string().min(1).optional(), text: z.string().optional(), key: z.string().optional(),
+    project: z.string().optional(), to: z.string().optional(), name: z.string().optional(), place: z.string().optional(), title: z.string().min(1).optional(), text: z.string().optional(), key: z.string().optional(),
     for: Term.optional(), in: Term.optional(), after: z.array(z.string()).min(1).max(20).optional(), first: z.boolean().optional(), on: z.string().optional(), files: z.array(FileIn).optional(),
   }),
   output: z.object({ id: z.string() }),

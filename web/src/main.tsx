@@ -27,6 +27,7 @@ import { theme } from "./theme.ts";
 
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
 const Archive = lazy(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
+const Docs = lazy(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
 const Factory = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.Factory })));
 const FactoryTicket = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.TicketPage })));
 const FactoryNew = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.NewTicket })));
@@ -52,6 +53,11 @@ const router = createHashRouter([
       { path: "factory/:project?/:tab?", element: late(<Factory />) },
       { path: "factory/:project/new", element: late(<FactoryNew />) },
       { path: "factory/:project/t/:id", element: late(<FactoryTicket />) },
+      { path: "docs/:project?", element: late(<Docs />) },
+      { path: "docs/:project/at/*", element: late(<Docs />) },
+      { path: "docs/:project/page/:page", element: late(<Docs />) },
+      { path: "docs/:project/notes", element: late(<Docs />) },
+      { path: "docs/:project/tag/:tag", element: late(<Docs />) },
       { path: "archive/:sid?", element: late(<Archive />) },
       { path: "spend", element: late(<Spend />) },
       { path: "fleet/:tab?", element: late(<Fleet />) },

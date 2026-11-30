@@ -299,7 +299,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const other = r.from && env.me && !r.from.endsWith(env.me) ? r.from : "";
   const dim = state === "queued" || state === "sending" || state === "cancelled" || state === "lost";
   return (
-    <div className={`me${dim ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-state={state}>
+    <div className={`me${dim ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-state={state} data-msg={r.uuid}>
       {other && <div className="me-from mono">{other.replace(/^.*~/, "")}</div>}
       <Long text={r.text} />
       <Pics pics={r.pics} />

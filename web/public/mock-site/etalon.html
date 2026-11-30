@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Эталон боя</title>
+<!-- Образец страницы эталона боя для прототипа «Правда». Эталон — запись игры (история) и «как должно быть» знатока; картинку из записи
+     строит код фабрики, и она перестраивается, когда меняется запись или этот код. Закрепляется не картинка, а утверждение: карточка
+     «Должно» стоит за утверждением места (data-part), если оно есть; карточка «Есть» — за предложением «эта запись — образец», пока
+     запись ждёт слова человека. Что за эталон — в адресе: page, title, state, place, note. -->
+<link rel="stylesheet" href="/mock-site/page.css">
+<style>
+.arena { fill: var(--soft); stroke: var(--line); stroke-width: 1.5; }
+.hitzone { fill: color-mix(in srgb, var(--bad) 16%, transparent); stroke: var(--bad); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.boss { fill: var(--fg); }
+.path { fill: none; stroke: var(--fact); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
+.path.bad { stroke: var(--bad); }
+.tick circle { fill: var(--card); stroke: var(--fact); stroke-width: 2; }
+.tick.bad circle { stroke: var(--bad); }
+.lane { fill: var(--soft); }
+.span { fill: var(--bad); opacity: .35; }
+.in { fill: var(--fact); }
+.in.bad { fill: var(--bad); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.pair > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.pair b { display: block; margin-bottom: 4px; }
+.pair .s b { color: var(--good); }
+.pair .f b { color: var(--fact); }
+.pair .f.bad b { color: var(--bad); }
+.pair .who { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="head" data-block><div class="top"><h1 id="title"></h1><span id="kind">Эталон</span><span id="note"></span></div></section>
+  <section id="scene" data-block><div id="pic"></div></section>
+  <section id="words" data-block>
+    <div class="pair">
+      <div class="s" id="should"><b>Должно</b><span></span><div class="who"></div></div>
+      <div class="f" id="fact"><b>Есть</b><span></span></div>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const title = q.get("title") ?? "Эталон", state = q.get("state") ?? "ok", place = q.get("place") ?? "fight", bad = state === "bad";
+  window.sbPage = { site: q.get("site") ?? "bot", page: q.get("page") ?? undefined, place, title };
+  document.title = title;
+  document.getElementById("title").textContent = title;
+  document.getElementById("note").textContent = q.get("note") ?? "";
+  // утверждение места: у луж своё, у остального уклонения — общее; у других мест боя закреплённого пока нет
+  const pool = place.endsWith("/pool"), dodge = place.includes("dodge");
+  const st = pool ? "pool-1s" : dodge ? "out-before-end" : "";
+  const should = pool ? "Бот не стоит в луже дольше секунды" : dodge ? "Из зоны удара бот выходит до его конца" : "Цель — ближайший враг, который бьёт по боту";
+  const el = document.getElementById("should");
+  if (st) el.dataset.part = st;
+  el.querySelector("span").textContent = should;
+  el.querySelector(".who").textContent = state === "none" ? "подписи знатока нет" : "подпись: знаток";
+  const f = document.getElementById("fact");
+  if (q.get("page")) f.dataset.part = "et-" + q.get("page");
+  f.classList.toggle("bad", bad);
+
+  // картинка из записи: своя у каждого эталона — зерно из имени
+  let seed = [...title].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const r = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  // картинка — под колонку страницы, 730 px: арена с путём бота и под ней шкала времени
+  const bx = 320 + r() * 60, byy = 122 + r() * 22, rad = 54 + r() * 20;
+  const start = [104 + r() * 46, 194 - r() * 46], inside = [bx - rad * 0.45, byy + rad * 0.25], out = bad ? [bx + rad * 0.2, byy + rad * 0.55] : [bx - rad * 1.25 - r() * 22, byy + rad * 0.8], end = [566 + r() * 46, 70 + r() * 46];
+  const pts = [start, [start[0] + 66, start[1] - 22 + r() * 14], inside, out, [out[0] + (bad ? 90 : 46), out[1] + 28], end];
+  const line = pts.map((p) => p.map(Math.round).join(",")).join(" ");
+  // лужа: сколько бот в ней простоял; удар: успел ли выйти до его конца
+  const hit0 = 2.1, hit1 = 3.4, in0 = pool ? hit0 + 0.2 : hit0 - 0.5, in1 = pool ? in0 + (bad ? 2.4 : 0.6) : bad ? hit1 + 0.3 : hit1 - 0.5, sx = (t) => 24 + (t / 5) * 682;
+  const sec = (t) => t.toFixed(1).replace(".", ",");
+  f.querySelector("span").textContent = pool ? `В луже ${sec(in1 - in0)} с${bad ? ": ждал конца своего умения" : ": ушёл первым шагом"}` : dodge ? (bad ? "Вышел через 0,3 с после конца удара" : "Вышел за 0,5 с до конца удара") : "Сменил цель за 0,2 с";
+  document.getElementById("pic").innerHTML = `<svg viewBox="0 0 730 328" role="img" aria-label="Запись боя: путь бота и зона удара">
+    <rect class="arena" x="6" y="14" width="718" height="226" rx="12"/>
+    <g id="zone"><circle class="hitzone" cx="${bx}" cy="${byy}" r="${rad}"/><text class="s c" x="${bx}" y="${byy - rad - 8}">${pool ? "лужа" : "зона удара"}</text></g>
+    <g id="boss"><circle class="boss" cx="${bx}" cy="${byy}" r="8"/></g>
+    <g id="bot"><polyline class="path${bad ? " bad" : ""}" points="${line}"/><g class="tick${bad ? " bad" : ""}"><circle cx="${Math.round(inside[0])}" cy="${Math.round(inside[1])}" r="5"/><circle cx="${Math.round(out[0])}" cy="${Math.round(out[1])}" r="5"/></g><text class="s" x="${Math.round(start[0]) - 8}" y="${Math.round(start[1]) + 20}">бот</text></g>
+    <g id="time"><rect class="lane" x="24" y="270" width="682" height="12" rx="4"/><rect class="span" x="${sx(hit0)}" y="266" width="${sx(hit1) - sx(hit0)}" height="20" rx="4"/><rect class="in${bad ? " bad" : ""}" x="${sx(in0)}" y="272.5" width="${sx(in1) - sx(in0)}" height="7" rx="3"/>
+      <text class="s" x="${sx(hit0)}" y="260">${pool ? "лужа" : "удар"} ${String(hit0).replace(".", ",")}–${String(hit1).replace(".", ",")} с</text><text class="s" x="${sx(in0)}" y="304">бот в зоне ${(in1 - in0).toFixed(1).replace(".", ",")} с</text><text class="s" x="24" y="322">0 с</text><text class="s" x="686" y="322">5 с</text></g>
+  </svg>`;
+})();
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

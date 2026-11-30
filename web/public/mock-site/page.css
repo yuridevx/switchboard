@@ -1,0 +1,49 @@
+/* Общий вид страниц-образцов сайта фабрики: у каждого документа — визуальная страница. Такие страницы рисует агент; элемент с data-part
+   стоит за частью документа — его цвет (--sb-st) и значок ставит панель сайта, страница только рисует линию или рамку этим цветом.
+   Страница спроектирована под колонку 760 px — столько у документа в пульте на окне 1440. Картинка в карточке — 730 px: её viewBox
+   этой ширины, подписи настоящего размера. Вбок ничего не прокручивается: в рамке уже колонки (окно 1280 — 0,88) картинка
+   сжимается целиком. */
+:root { --bg: #f6f5f1; --card: #fff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3; --good: #1f7a63; --fact: #2f6fde; --bad: #cf3a34; --warn: #c77700; --ask-soft: #fff3b0; }
+@media (prefers-color-scheme: dark) { :root { --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28; --good: #5fc3a6; --fact: #7aa7ff; --bad: #ef8a80; --warn: #e8b55e; --ask-soft: #4a4318; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 18px max(16px, env(safe-area-inset-left, 0px)) 84px; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+.framed #head { display: none; }
+/* миниатюра среза: одна картинка, без рамок и второстепенных блоков */
+.thumb body { padding: 14px; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
+.thumb main { width: 100%; max-width: none; }
+.thumb section { border: 0; background: none; padding: 0; }
+.thumb #facts, .thumb #words, .thumb #moments, .thumb #runs, .thumb #quality, .thumb #more, .thumb #own { display: none; }
+.top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.top span { color: var(--muted); }
+svg { display: block; width: 100%; height: auto; }
+svg text { font: 500 13px system-ui, sans-serif; fill: var(--fg); }
+svg text.s { fill: var(--muted); font-weight: 400; font-size: 11.5px; }
+svg text.c { text-anchor: middle; }
+.box { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.box.mid { fill: var(--soft); stroke: var(--muted); }
+.ln { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+.hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; }
+.dot { fill: var(--fg); }
+/* утверждение за элементом: цвет состояния — от панели сайта */
+svg [data-part] .ln { stroke: var(--sb-st, var(--muted)); }
+svg [data-part-state] .ln { stroke-width: 2.6; }
+svg [data-part-state="work"] .ln { stroke-dasharray: 8 5; }
+svg [data-part] .box { stroke: var(--sb-st, var(--line)); }
+svg [data-part-state] .box { stroke-width: 2.2; }
+svg [data-part-state="ask"] .box, svg [data-part-state="yes"] .box { fill: var(--ask-soft); }
+svg [data-part-state="ask"] text.s, svg [data-part-state="yes"] text.s { fill: var(--fg); }
+svg [data-part].sb-hot .ln { stroke-width: 4.2; }
+svg [data-part].sb-hot .box { stroke-width: 3.4; }
+.x { stroke: var(--muted); stroke-width: 2.4; fill: none; }
+svg [data-part] .x { stroke: var(--sb-st, var(--muted)); }
+.no .ln { stroke-dasharray: 3 6; }
+.stages { display: flex; gap: 3px; align-items: stretch; min-width: 0; }
+.stages div { min-width: 64px; border-radius: 7px; background: var(--soft); padding: 7px 9px; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
+.stages b { font-variant-numeric: tabular-nums; }
+.stages span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.stages .hot { background: color-mix(in srgb, var(--warn) 22%, var(--card)); }
+@media (max-width: 560px) { .stages { flex-wrap: wrap; } .stages div { flex: 1 1 40% !important; } }
