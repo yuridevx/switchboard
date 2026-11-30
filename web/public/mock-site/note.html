@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Почему лужи красные</title>
+<!-- Образец документа-разбора для прототипа «Документы»: агент разобрал, почему эталоны красные, и нарисовал это страницей —
+     сколько бот простоял в луже на каждой записи против закреплённого порога. Порог стоит за частью другого документа (data-part):
+     страница её показывает, живёт она в дизайне «Бой: уклонение». Что агенты решили сами — блоком ниже: это свободная часть.
+     Ссылки ведут на другой документ (обычная ссылка) и на место (data-to). -->
+<link rel="stylesheet" href="/mock-site/page.css">
+<style>
+.bar { fill: var(--bad); }
+.lane { fill: var(--soft); }
+.limit .ln { stroke-dasharray: 6 5; }
+.own { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.own div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.own b { display: block; margin-bottom: 3px; }
+.own span { color: var(--muted); font-size: 13px; }
+[data-to] { text-decoration: underline; text-underline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="head" data-block><div class="top"><h1>Почему лужи красные</h1><span>эталоны луж · журнал заходов 083fb20</span></div></section>
+  <section id="bars" data-block><h2>Сколько бот простоял в луже: четыре красных эталона из шести</h2><div id="pic"></div></section>
+  <section id="own" data-block>
+    <h2>Что решили сами</h2>
+    <div class="own">
+      <div id="own-cast"><b>Умение прерывается</b><span>если бот стоит в луже: потеря урона меньше потери жизни</span></div>
+      <div id="own-wall"><b>Лужа — стена для пути</b><span>пока она горит, путь к цели её обходит</span></div>
+      <div id="own-flask"><b>Фляга в луже не пьётся</b><span>сначала шаг наружу</span></div>
+    </div>
+  </section>
+  <section id="more" data-block>Срез 4б у кодеров, два эталона перезаписывает знаток. Кого заденет правка пути — на срезе <a id="to-deps" href="/mock-site/deps.html?site=bot&amp;page=deps-fight&amp;place=fight">Кто зависит от боя</a>; место — <span id="to-dodge" data-to="at/fight/dodge">Уклонение</span>.</section>
+</main>
+<script>
+(() => {
+  window.sbPage = { site: "bot", page: "note-pool", place: "fight/dodge/pool", title: "Почему лужи красные" };
+  // картинка — под колонку страницы, 730 px: имя записи, полоса времени, причина — одной строкой
+  const ROWS = [["упор в огонь", 2.4, "дочитывал «Ледяной залп»"], ["вход в огонь", 2.1, "дочитывал «Ледяной залп»"], ["стоянка у лёд", 1.8, "ждал флягу"], ["обход через огонь", 1.6, "шёл через лужу к цели"]];
+  const X0 = 138, X1 = 500, MAX = 3, RH = 44, sx = (t) => X0 + (t / MAX) * (X1 - X0), H = ROWS.length * RH + 54;
+  const rows = ROWS.map(([name, t, why], i) => { const y = 34 + i * RH; return `<g id="row-${i}"><text x="6" y="${y + 17}">${name}</text><rect class="lane" x="${X0}" y="${y}" width="${X1 - X0}" height="24" rx="5"/><rect class="bar" x="${X0}" y="${y}" width="${sx(t) - X0}" height="24" rx="5"/><text x="${sx(t) + 8}" y="${y + 17}">${String(t).replace(".", ",")} с</text><text class="s" x="${X1 + 12}" y="${y + 17}">${why}</text></g>`; }).join("");
+  // закреплённый порог — часть дизайна «Бой: уклонение»: эта страница её только показывает
+  const limit = `<g id="limit" class="limit" data-part="pool-1s"><path class="hit" d="M${sx(1)},18 L${sx(1)},${H - 14}"/><path class="ln" d="M${sx(1)},18 L${sx(1)},${H - 14}"/><text class="s" x="${sx(1) + 6}" y="${H - 4}">не дольше 1 с</text><circle data-part-pin cx="${sx(1)}" cy="20" r="1" opacity="0"/></g>`;
+  document.getElementById("pic").innerHTML = `<svg viewBox="0 0 730 ${H}" role="img" aria-label="Время бота в луже по записям">${rows}${limit}</svg>`;
+})();
+</script>
+<script src="/mock-site/stub.js"></script>
+<script src="/_sb/kit.js"></script>
+</body>
+</html>

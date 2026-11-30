@@ -59,8 +59,16 @@
 .rule span { overflow-wrap: anywhere; }
 .tree-mark { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
+/* готовые просьбы экрана-хозяина над полем ввода: каждая целиком; имя вставляет её в поле, стрелка отправляет сразу */
+.qasks { display: flex; flex-wrap: wrap; gap: 6px; }
+.qask { display: inline-flex; align-items: stretch; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.qask button { border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.qask-t { padding: 5px 4px 5px 12px; text-align: left; overflow-wrap: anywhere; }
+.qask-go { display: grid; place-items: center; padding: 0 9px 0 5px; }
+.qask button:hover, .qask button:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
+
 /* ряд под полем ввода: значения документа сессии значками слева, действия значками справа.
-   Ничего не обрезается и не прокручивается: в узкой колонке значения переходят в краткий вид, а действия — на вторую строку. */
+   Ничего не прокручивается: в узкой колонке значения переходят в краткий вид; в совсем узкой (до 460) ряд остаётся одной строкой. */
 .composer-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 4px 0 0 44px; font-size: 12.5px; min-height: 28px; min-width: 0; }
 /* значения занимают не меньше своих несжимаемых частей: не помещаются вместе с действиями — действия уходят на вторую строку */
 .docvals { display: flex; align-items: center; gap: 2px; flex: 1 1 0; min-width: min-content; }
@@ -234,6 +242,22 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
   .docval .w, .cacheclock .w { display: none; }
   .docval .n { display: inline; }
   .docval .mp-word { max-width: 96px; }
+}
+/* совсем узкая колонка (до 460: разговор рядом с другим экраном, телефон): ряд значков — одна строка без отступа, значения слева,
+   действия справа на той же линии. Сжимается только имя модели; число у кольца контекста уходит в подсказку — долю показывает дуга. */
+@container dock (max-width: 460px) {
+  .composer-opts { flex-wrap: nowrap; gap: 0; }
+  .docvals { flex: 1 1 0; min-width: 0; gap: 0; }
+  .docval, .ctxring, .cacheclock { padding-inline: 3px; }
+  .docval:has(> .mp-word) { flex: 0 1 auto; min-width: 34px; }
+  .docval .mp-word { max-width: none; min-width: 0; }
+  .ctxring > span { display: none; }
+  .docacts { gap: 0; }
+  .docacts .far { margin-left: 0; }
+}
+/* мышью значок действия попадается и в 26 точек; пальцу остаётся его крупный размер */
+@media (min-width: 861px) {
+  @container dock (max-width: 460px) { .docacts .mantine-ActionIcon-root { --ai-size: 26px; min-width: 26px; min-height: 28px; } }
 }
 @container dock (max-width: 560px) {
   .composer-opts { margin-left: 0; }

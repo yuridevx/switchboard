@@ -1,6 +1,7 @@
 // Сайты флота: папка статики сессии на своём поддомене. У сайта три места хранения: строка «имя → адрес» в записях флота (по ней сайт
 // находят выкладка, удаление и запрос сессии к базе), запись сайта под адресом в хранилище (флот, проект, список «путь → хэш», настройки —
 // по ней Worker отдаёт сайт, не зная флота) и своя база SQLite (таблицы страницы, комментарии и метки панели). Содержимое файлов держит служба файлов.
+// У сайта бывает много страниц: комментарий и метка «просмотрено» помнят свою страницу — путь файла на сайте.
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
 import { CALL_MS, kindOf, MAX_FRAME, newId, Refusal, within } from "@sb/protocol";
 import { log, outbound, type Ctx, type Deps, type Env, type Module, type Outside } from "../../env.ts";
@@ -15,14 +16,14 @@ const FROM = ".sites";
 const FEEDBACK_TERM = "1d";
 
 const NAMES = ["CREATE TABLE IF NOT EXISTS sites (name TEXT PRIMARY KEY, label TEXT NOT NULL)"];
-/** Таблицы панели в базе сайта: комментарий привязан к элементу блока, метка — блок и правки, которые человек в нём видел. */
+/** Таблицы панели в базе сайта: комментарий привязан к элементу блока своей страницы, метка — страница, блок и правки, которые человек в нём видел. */
 const KIT = [
-  "CREATE TABLE IF NOT EXISTS sb_comments (id INTEGER PRIMARY KEY, block TEXT NOT NULL, el TEXT NOT NULL, label TEXT NOT NULL, quote TEXT, text TEXT NOT NULL, ticket TEXT, reply TEXT, at INTEGER NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS sb_marks (block TEXT PRIMARY KEY, seen TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS sb_comments (id INTEGER PRIMARY KEY, page TEXT NOT NULL, block TEXT NOT NULL, el TEXT NOT NULL, label TEXT NOT NULL, quote TEXT, text TEXT NOT NULL, ticket TEXT, reply TEXT, at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS sb_marks (page TEXT NOT NULL, block TEXT NOT NULL, seen TEXT NOT NULL, PRIMARY KEY (page, block))",
 ];
 
 /** Запись сайта под его адресом. */
-type Site = {
+export type Site = {
   fleet: string; name: string;
   /** сессия, которая выложила: ей идёт тикет с комментариями, если исполнитель не назван */
   callsign: string;
@@ -84,16 +85,18 @@ const text = (body: string, status: number) => new Response(body + "\n", { statu
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 /** Текст тикета с комментариями: адрес сайта, коммит и пункты по порядку — блок, элемент, цитата, комментарий. */
-function feedbackText(url: string, s: Site, rows: { block: string; label: string; quote: string | null; text: string }[]): string {
+function feedbackText(url: string, s: Site, rows: { page: string; block: string; label: string; quote: string | null; text: string }[]): string {
   const head = `${url}${s.commit ? ` · коммит ${s.commit}${s.dirty ? " (в папке были правки вне коммита)" : ""}` : ""}`;
-  const items = rows.map((r, i) => `${i + 1}. Блок «${r.block || "страница"}» · элемент «${r.label}»${r.quote ? `\n   > ${r.quote}` : ""}\n   ${r.text.replace(/\n/g, "\n   ")}`);
+  // страницу называет пункт сайта, у которого страниц больше одной
+  const many = new Set(rows.map((r) => r.page)).size > 1;
+  const items = rows.map((r, i) => `${i + 1}. ${many ? `Страница ${r.page} · ` : ""}Блок «${r.block || "страница"}» · элемент «${r.label}»${r.quote ? `\n   > ${r.quote}` : ""}\n   ${r.text.replace(/\n/g, "\n   ")}`);
   return `${head}\n\n${items.join("\n\n")}`;
 }
 
 /** Все неотправленные комментарии — одним тикетом исполнителю, названному при выкладке; строки получают его номер. */
 async function submit(env: Env, w: Outside, label: string, s: Site, url: string): Promise<{ ticket: string | null; comments: number }> {
   const db = base(env, s, label);
-  const rows = await db.all<{ id: number; block: string; label: string; quote: string | null; text: string }>("SELECT id, block, label, quote, text FROM sb_comments WHERE ticket IS NULL ORDER BY id");
+  const rows = await db.all<{ id: number; page: string; block: string; label: string; quote: string | null; text: string }>("SELECT id, page, block, label, quote, text FROM sb_comments WHERE ticket IS NULL ORDER BY id");
   if (!rows.length) return { ticket: null, comments: 0 };
   if (!s.project) throw new Refusal("no_project", `сайт ${s.name} выложила сессия без проекта: тикет завести негде — выложите сайт из сессии проекта`);
   const to = s.feedback ?? s.callsign;
@@ -117,15 +120,37 @@ async function body<T>(req: Request): Promise<T> {
   }
 }
 
-/** Запрос на адрес сайта: файлы сайта, скрипт панели, база и отправка комментариев. Адрес не сайта — null: запрос идёт дальше по входу служб. */
-export async function site(req: Request, env: Env, deps: Deps): Promise<Response | null> {
+/** Сайт по адресу запроса: его имя в адресе и запись. Адрес не сайта — null; сайта под адресом нет — запись null. */
+export async function siteAt(req: Request, env: Env): Promise<{ label: string; site: Site | null } | null> {
   const url = new URL(req.url);
   if (!env.SITES_HOST || !url.hostname.endsWith(env.SITES_HOST)) return null;
   const label = url.hostname.slice(0, -env.SITES_HOST.length);
   if (!label || label.includes(".")) return null;
   const rec = await env.FILES.get(siteKey(label));
-  if (!rec) return text("такого сайта нет", 404);
-  const s = await rec.json<Site>();
+  return { label, site: rec ? await rec.json<Site>() : null };
+}
+
+/** Сайт флота по имени — для соседней службы: его адрес и запись. Сайта нет — null. */
+export async function published(env: Env, fleet: string, name: string): Promise<{ url: string; site: Site } | null> {
+  const row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", name);
+  const rec = row && env.SITES_HOST ? await env.FILES.get(siteKey(row.label)) : null;
+  return rec ? { url: `https://${row!.label}${env.SITES_HOST}/`, site: await rec.json<Site>() } : null;
+}
+
+/** Файл сайта текстом и его хэш — так служба документов читает разметку страницы. Файла на сайте нет — null. */
+export async function pageOf(env: Env, s: Site, path: string): Promise<{ hash: string; text: string } | null> {
+  const file = s.files[path];
+  const got = file ? await read(env, s.fleet, file.hash) : null;
+  return got ? { hash: file!.hash, text: await got.text() } : null;
+}
+
+/** Запрос на адрес сайта: файлы сайта, скрипт панели, база и отправка комментариев. Адрес не сайта — null: запрос идёт дальше по входу служб. */
+export async function site(req: Request, env: Env, deps: Deps): Promise<Response | null> {
+  const url = new URL(req.url);
+  const at = await siteAt(req, env);
+  if (!at) return null;
+  if (!at.site) return text("такого сайта нет", 404);
+  const { label, site: s } = at;
   const w: Outside = { platform: deps.platform ?? env.PLATFORM, fetch: deps.fetch ?? outbound, log: log.with({ module: NAME, fleet: s.fleet }) };
 
   if (url.pathname.startsWith("/_sb/")) {
@@ -206,6 +231,13 @@ export const sites: Module = {
       await names(ctx.env, ctx.fleet).run("DELETE FROM sites WHERE name = ?", i.name);
       ctx.log.info("сайт удалён", { site: i.name, label, from: ctx.who.addr });
       return { removed: true };
+    },
+
+    async "site.get"(i: { name: string }, ctx) {
+      const got = await published(ctx.env, ctx.fleet, i.name);
+      if (!got) throw new Refusal("no_site", `сайта ${i.name} во флоте нет`);
+      const s = got.site;
+      return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
     },
 
     async "site.db"(i: { name: string; sql: string; params?: (string | number | null)[] }, ctx) {

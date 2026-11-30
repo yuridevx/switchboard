@@ -162,7 +162,7 @@ describe("сайты: база и панель", () => {
   it("эталон 8 · отправить: 3 черновика — один тикет с 3 пунктами исполнителю из выкладки, строки помечены его номером; черновиков нет — тикета нет", async () => {
     const s = await fleet();
     const { url } = (await put(s, { commit: "a1b2c3d" })).result!;
-    const add = (block: string, label: string, text: string, quote: string | null = null) => sql(s, url, "INSERT INTO sb_comments (block, el, label, quote, text, at) VALUES (?, '0/1', ?, ?, ?, 1)", block, label, quote, text);
+    const add = (block: string, label: string, text: string, quote: string | null = null) => sql(s, url, "INSERT INTO sb_comments (page, block, el, label, quote, text, at) VALUES ('index.html', ?, '0/1', ?, ?, ?, 1)", block, label, quote, text);
     await add("queue", "Срочный тикет", "А если срочных два — кто первый?", "срочный встаёт впереди старших");
     await add("etalons", "8 · Отправить", "Нет эталона на пустую очередь.");
     await add("", "Шаг 3", "Шаг 3 раньше шага 2.");
@@ -186,7 +186,7 @@ describe("сайты: база и панель", () => {
   it("отправить: сайт сессии без проекта и сайт с выключенными комментариями тикета не заводят — черновики остаются", async () => {
     const s = await fleet();
     const lone = (await put(s, { name: "lone", callsign: "loner@laptop" })).result!.url;
-    await sql(s, lone, "INSERT INTO sb_comments (block, el, label, text, at) VALUES ('a', '', 'x', 'y', 1)");
+    await sql(s, lone, "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '', 'x', 'y', 1)");
     const no = await page(s, lone, "/_sb/submit", {});
     expect([no.status, ((await no.json()) as { error: string }).error]).toEqual([400, "no_project"]);
     expect(await sql(s, lone, "SELECT ticket FROM sb_comments")).toEqual({ rows: [{ ticket: null }] });
@@ -194,5 +194,33 @@ describe("сайты: база и панель", () => {
     const off = await page(s, quiet, "/_sb/submit", {});
     expect(off.status).toBe(404);
     await off.text();
+  });
+
+  // эталон 11 — чьё: слово пользователя 29 нояб. («в одной сессии редактирования может быть много комментов на разных страницах»)
+  it("эталон 11 · у сайта много страниц: комментарий и метка помнят свою страницу; тикет называет страницу каждого пункта", async () => {
+    const s = await fleet();
+    const { url } = (await put(s)).result!;
+    const add = (at: string, block: string, text: string) => sql(s, url, "INSERT INTO sb_comments (page, block, el, label, quote, text, at) VALUES (?, ?, '0/1', 'Шаг', NULL, ?, 1)", at, block, text);
+    await add("index.html", "order", "На главной шаг лишний.");
+    await add("pages/flow.html", "order", "На схеме шага нет.");
+    // блок с тем же именем на другой странице — другая метка
+    await sql(s, url, "INSERT INTO sb_marks (page, block, seen) VALUES ('index.html', 'order', '[]')");
+    await sql(s, url, "INSERT INTO sb_marks (page, block, seen) VALUES ('pages/flow.html', 'order', '[\"a\"]')");
+    expect(await sql(s, url, "SELECT text FROM sb_comments WHERE page = ?", "pages/flow.html")).toEqual({ rows: [{ text: "На схеме шага нет." }] });
+    expect(await sql(s, url, "SELECT seen FROM sb_marks WHERE page = ? AND block = ?", "pages/flow.html", "order")).toEqual({ rows: [{ seen: '["a"]' }] });
+    // та же страница и тот же блок второй раз — отказ базы: метка одна
+    expect((await sql(s, url, "INSERT INTO sb_marks (page, block, seen) VALUES ('index.html', 'order', '[]')")).error).toBe("bad_sql");
+    await page(s, url, "/_sb/submit", {});
+    const t = ((await s.ask("ticket.list", { ticket: "site-1" })).result as { tickets: Ticket[] }).tickets[0]!;
+    expect(t.text).toContain("1. Страница index.html · Блок «order» · элемент «Шаг»\n   На главной шаг лишний.");
+    expect(t.text).toContain("2. Страница pages/flow.html · Блок «order» · элемент «Шаг»\n   На схеме шага нет.");
+  });
+
+  // чьё: код — сайт по имени нужен пульту: адрес страниц документов и сессия, которая их ведёт
+  it("site.get: адрес, кто выложил, коммит и кому идут комментарии; сайта нет — no_site", async () => {
+    const s = await fleet();
+    const { url } = (await put(s, { commit: "a1b2c3d", feedback: "review" })).result!;
+    expect((await s.ask("site.get", { name: "inbox" })).result).toEqual({ url, by: CS, commit: "a1b2c3d", feedback: "review" });
+    expect(await s.ask("site.get", { name: "nope" })).toMatchObject({ ok: false, error: "no_site" });
   });
 });

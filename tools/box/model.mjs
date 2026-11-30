@@ -54,6 +54,12 @@ function resultOf(msgs, id) {
   return "";
 }
 
+/** Тексты контекста запроса вне сценария хода: системный промпт и блоки сообщений — так модель «видит» добавки машины. */
+const context = (body) => [
+  ...(Array.isArray(body.system) ? body.system.map((b) => b.text ?? "") : [String(body.system ?? "")]),
+  ...(body.messages ?? []).flatMap((m) => blocks(m).filter((b) => b.type === "text").map((b) => b.text)),
+].filter((t) => t && !parse(t));
+
 /** Ответ модели на запрос: блоки и причина остановки. */
 export function answer(body) {
   const msgs = body.messages ?? [];
@@ -80,7 +86,9 @@ export function answer(body) {
   const said = step.say
     .replace(/\{итог (\d+)\}/g, (_, n) => { const k = steps.slice(0, Number(n)).filter((s) => "tool" in s).length - 1; return toolUses[k] ? resultOf(after, toolUses[k].id) : ""; })
     .replace(/\{прошлый итог\}/g, () => { const last = before.flatMap(uses).at(-1); return (last && resultOf(before, last.id)) || "нет"; })
-    .replace(/\{вызовов (\w+)\}/g, (_, t) => String(before.flatMap(uses).filter((u) => u.name === t || u.name.endsWith("__" + t)).length));
+    .replace(/\{вызовов (\w+)\}/g, (_, t) => String(before.flatMap(uses).filter((u) => u.name === t || u.name.endsWith("__" + t)).length))
+    // строка контекста вне сценария: системный промпт и все блоки сообщений, кроме самого сценария
+    .replace(/\{в контексте ([^}]+)\}/g, (_, x) => context(body).flatMap((t) => t.split("\n")).find((l) => l.includes(x))?.trim().slice(0, 300) ?? "нет");
   return text(said);
 }
 

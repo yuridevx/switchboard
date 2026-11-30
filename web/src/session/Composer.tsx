@@ -53,7 +53,7 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
 /** Текст, вернувшийся в поле ввода (отменённое сообщение из очереди): к набранному добавляется с новой строки. */
 export const returned = (typed: string, text: string): string => (typed.trim() ? `${typed.replace(/\s+$/, "")}\n${text}` : text);
 
-export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; autoFocus?: boolean; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void }>(function Composer({ s, talk, hint, autoFocus, values, acts, onModel }, handle) {
+export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; autoFocus?: boolean; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, autoFocus, values, acts, onModel, top }, handle) {
   const [text, setTextRaw] = useState(() => draft.get(s.callsign));
   const [files, setFiles] = useState<File[]>([]);
   const [picks, setPicks] = useState<Pick[]>([]);
@@ -124,6 +124,8 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
         </Paper>
       )}
       {hint && !text && !dead && <button type="button" className="hint trunc" title="Tab — взять подсказку" onClick={() => (setText(hint), ref.current?.focus())}>{hint}</button>}
+      <div className="composer-box">
+      {top}
       {files.length > 0 && (
         <div className="attach" style={hint && !text ? { marginTop: 6 } : undefined}>
           {files.map((f, i) => <Attached key={i} file={f} onDrop={() => setFiles((l) => l.filter((_, j) => j !== i))} />)}
@@ -154,6 +156,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
         {turn && <Tooltip label="Сейчас: прервёт ход"><ActionIcon size="lg" variant="default" aria-label="Отправить сейчас" disabled={empty} onClick={() => void send("now")}><IconBolt size={17} /></ActionIcon></Tooltip>}
         <Tooltip label={turn ? "Следующим: после нынешнего шага" : "Отправить"}><ActionIcon size="lg" variant="filled" aria-label={turn ? "Отправить следующим" : "Отправить"} disabled={dead || empty} onClick={() => void send()}><IconArrowUp size={18} /></ActionIcon></Tooltip>
       </Group>
+      </div>
       {/* ряд под полем есть всегда: у стоящей сессии документ правится так же — модель той, что не запустилась, меняют здесь */}
       <div className="composer-opts">
         {values}

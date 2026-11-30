@@ -216,8 +216,9 @@ describe("«Работа»", () => {
   it("группы по проектам — в порядке человека, «Без проекта» последней; закреплённые выше", async () => {
     const p = await snap();
     const rows = rowsOf(p, all, ["migrate@server"], []);
-    const names = { site: "Сайт", infra: "Инфра", research: "Исследования" };
-    expect(groupsOf(p, rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Инфра"]);
+    // у проектов «Бот» и Switchboard — по рабочей сессии фабрики: с ней человек говорит на экране «Правда»
+    const names = { site: "Сайт", infra: "Инфра", research: "Исследования", bot: "Бот", sb: "Switchboard" };
+    expect(groupsOf(p, rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Бот", "Инфра", "Switchboard"]);
     expect(groupsOf(p, rows, [], names).find((g) => g.project === "infra")!.rows[0]!.callsign).toBe("migrate@server");
     const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"]!, callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"]!.spec, project: undefined } } } };
     expect(groupsOf(loose, rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");

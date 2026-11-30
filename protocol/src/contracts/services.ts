@@ -402,6 +402,13 @@ export const siteRemove = request("site.remove", {
   input: z.object({ name: SiteName }),
   output: z.object({ removed: z.boolean() }),
 });
+export const siteGet = request("site.get", {
+  owner: "sites", target: "service",
+  tool: "Сайт флота по имени: адрес, кто выложил, из какого коммита и кому идут комментарии человека. Бери, чтобы дать человеку ссылку на страницу или узнать, свежая ли она. Отказ: no_site — сайта с таким именем во флоте нет.",
+  example: { name: "report" }, reads: true,
+  input: z.object({ name: SiteName }),
+  output: z.object({ url: z.string(), by: z.string(), commit: z.string().optional(), feedback: z.string().optional() }),
+});
 export const siteDb = request("site.db", {
   owner: "sites", target: "service",
   tool: "Запрос SQL (SQLite) к базе сайта флота. У каждого сайта своя база: её же читает и пишет код страницы функцией sb.db(sql, ...params). Бери, чтобы завести таблицы сайта, наполнить их данными, прочитать то, что записала страница, и комментарии человека: таблица sb_comments (block, el, label, quote, text, ticket, reply — ответ человеку пишешь в reply) и sb_marks (block, seen). name — имя сайта, sql — один запрос, params — значения для знаков «?». Ответ: rows — строки. Отказы: no_site, bad_sql — с текстом ошибки SQLite.",

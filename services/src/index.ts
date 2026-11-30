@@ -3,21 +3,21 @@
 // файлы страницы; потребитель очереди аналитики.
 import type { Deps, Env, Module, PointNote } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, consume, archive, builds, clock, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, site, sites, telegram } from "./modules/index.ts";
+import { analytics, consume, archive, builds, clock, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, site, sites, telegram } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
 
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
-export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites];
+export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs];
 const handlers = handlersOf(MODULES);
 
 const CALL_PREFLIGHT = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "authorization, content-type, x-sb-as", "access-control-max-age": "86400" };
 
 /** Запрос к Worker'у; deps — подмена платформы и сети в тестах. */
 export async function serve(req: Request, env: Env, exec: ExecutionContext, deps: Deps = {}): Promise<Response> {
-  // адрес сайта флота — весь его: остальные пути входа на нём не действуют
-  const page = await site(req, env, deps);
+  // страница сайта спрашивает свои части у службы документов; остальной адрес сайта флота — весь его: другие пути входа на нём не действуют
+  const page = (await docsPage(req, env)) ?? (await site(req, env, deps));
   if (page) return page;
   const { pathname } = new URL(req.url);
   if (pathname === "/call") {

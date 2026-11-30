@@ -127,21 +127,27 @@ async function projects(ctx: Ctx): Promise<Project[]> {
   return (r.result as { projects?: Project[] }).projects ?? [];
 }
 
-/** Проект есть, и пришедший — его участник или админ флота. */
-async function member(ctx: Ctx, project: string): Promise<void> {
+/** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
+async function member(ctx: Ctx, project: string): Promise<Project> {
   const all = await projects(ctx);
   const p = all.find((x) => x.id === project);
   if (!p) throw new Refusal("no_project", `проекта ${project} нет: ${all.map((x) => `${x.id} — ${x.name}`).join(", ") || "проектов нет"}`);
   if (!ctx.who.admin && !p.members.includes(ctx.who.person)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
+  return p;
 }
 
-/** Проект запроса: названный или проект сессии, которая пришла. */
-async function projectOf(ctx: Ctx, named?: string): Promise<string> {
+/** Проект запроса: названный или проект сессии, которая пришла; пришедший — его участник. Правило одно для фабрики и соседних служб. */
+export async function projectFor(ctx: Ctx, named?: string): Promise<Project> {
   let project = named;
   if (!project && kindOf(ctx.who.addr) === "session") project = (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === ctx.who.addr)?.spec.project;
   if (!project) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
-  await member(ctx, project);
-  return project;
+  return member(ctx, project);
+}
+const projectOf = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
+
+/** Устав проекта для соседней службы: посты, правила входа, виды документов и места. Не применён — null. */
+export async function definition(env: Env, fleet: string, project: string): Promise<FactoryDef | null> {
+  return (await applied(env, fleet, project))?.def ?? null;
 }
 
 /** Строка истории флота: движение тикета или событие определения. Машина — та, где сессия тикета или исполнитель. Не записалась — строка журнала службы. */
