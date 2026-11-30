@@ -36,7 +36,7 @@ export function notice(log: LogEntry[]): string {
     if (e.what === "drop") return `- В документе ${e.doc} снято словом ${e.who}: «${e.text}».`;
     return `- В документе ${e.doc} исход проверки части ${e.part ?? ""}: ${e.text}.`;
   });
-  return `Документы проекта изменились с прошлой заметки:\n${lines.join("\n")}`;
+  return `Документы проекта изменились с оглавления или прошлой заметки:\n${lines.join("\n")}`;
 }
 
 export function make(): Module {

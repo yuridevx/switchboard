@@ -18,7 +18,7 @@ const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fet
 
 /** Текст работы исполнителю: что взять и чем ответить. run — имя прогона: с ним ответы только записываются. */
 const taskText = (docs: Array<{ doc: string; rev: number }>, run?: string) =>
-  `Проверь документы закрытыми вопросами: на каждый — задание probe_task {doc}, ответы — probe_answer {doc, rev, answers${run ? `, run: "${run}"` : ""}}. Ответ на вопрос — только «да» или «нет».\n${docs.map((d) => `- ${d.doc}, версия ${d.rev}`).join("\n")}`;
+  `Проверь документы закрытыми вопросами: на каждый документ из списка — задание probe_task {doc}, ответы — probe_answer {doc, rev, answers${run ? `, run: "${run}"` : ""}}. rev бери из ответа probe_task. Ответ на вопрос — answer: "yes" (соблюдено) или "no".\n${docs.map((d) => `- ${d.doc}, версия ${d.rev}`).join("\n")}`;
 
 export const probe: Module = {
   name: NAME,
