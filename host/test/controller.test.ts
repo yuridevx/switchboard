@@ -8,7 +8,7 @@ import { behind, choose, lag, open, pace, steer, GAP, type Account, type Ask } f
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
-type Mode = Account["channels"]["fable"]["mode"];
+type Mode = "off" | "auto" | "first" | "burn";
 /** Запись аккаунта на часах T0: неделя потрачена на week, до сброса hours часов; five — пятичасовое окно; fable — окно Fable;
  *  led — аккаунт под стратегией: окно от и до, часов от T0. */
 type Preset = { week?: number; hours?: number; fable?: number; five?: number; mode?: Mode; fableMode?: Mode; led?: [number, number] };
@@ -279,9 +279,9 @@ describe("контроллер: модель флота на настоящем 
   });
 });
 
-// Таблица модели — для страницы дизайна: SB2_MODEL=1 npx vitest run test/controller.test.ts -t таблица
+// Таблица модели — для страницы дизайна: SB2_MODEL=1 npx vitest run test/controller.test.ts -t таблица --testTimeout 300000
 describe.runIf(process.env.SB2_MODEL)("модель: таблица", () => {
-  it("таблица", { timeout: 300_000 }, () => {
+  it("таблица", () => {
     const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
     const out: string[] = [];
     for (const [word, shape] of [["часто остывают", {}], ["работают часами", LONG]] as const) for (const load of [0.6, 0.9, 1.5]) {

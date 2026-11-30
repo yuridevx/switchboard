@@ -14,7 +14,7 @@ export type Window = { used: number; resets: number; at: number };
 /** Запись аккаунта; имя записи — почта. tail — хвост значения ключа: сменился — токен новый. channels — режимы каналов из списка ключей.
  *  strategy — аккаунт ведёт стратегия подписок: окно, за которое надо потратить его лимит (от последнего обнуления счётчика до ближайшего);
  *  не названо — аккаунт ведёт человек, окно — неделя по часу сброса. */
-export type Account = { ok: boolean; why?: string; tail?: string; channels: Record<Channel, ChannelUse>; strategy?: { from: number; to: number }; limits: Record<string, Window> };
+export type Account = { ok: boolean; why?: string; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: { from: number; to: number }; limits: Record<string, Window> };
 /** К каким аккаунтам подключён проект: под стратегией целиком либо названные. */
 export type Route = { strategy?: boolean; accounts: string[] };
 
@@ -75,18 +75,21 @@ export function remainder(a: Account, channel: Channel, now: number): number {
   return channel === "fable" ? Math.min(week, CAP * (1 - used(a, FABLE, now))) : week;
 }
 
+/** Режим канала аккаунта. Записи нет — «по счёту»: правило одно для списка ключей и для записи машины. */
+export const useOf = (a: Pick<Account, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
+
 /** Аккаунт выключен человеком: оба канала выключены — флот им не пользуется вовсе, токен машина не берёт. */
-export const isOff = (a: Account | undefined): boolean => !!a && a.channels.fable.mode === "off" && a.channels.other.mode === "off";
+export const isOff = (a: Pick<Account, "channels"> | undefined): boolean => !!a && useOf(a, "fable").mode === "off" && useOf(a, "other").mode === "off";
 
 /** Открыт каналу: токен принят, канал не выключен, пять часов и неделя не выбраны, остаток есть. Сессии Fable нужно ещё и открытое окно Fable. */
 export function open(a: Account | undefined, channel: Channel, now: number): boolean {
-  if (!a?.ok || a.channels[channel].mode === "off" || used(a, FIVE, now) >= 1 || used(a, WEEK, now) >= 1) return false;
+  if (!a?.ok || useOf(a, channel).mode === "off" || used(a, FIVE, now) >= 1 || used(a, WEEK, now) >= 1) return false;
   return remainder(a, channel, now) > EPS;
 }
 
 /** Когда аккаунт снова открыт каналу: самый поздний сброс окон, которые его держат; 0 — открыт, канал выключен, токен не принят или сброс неизвестен. */
 export function usableAt(a: Account, channel: Channel, now: number): number {
-  if (!a.ok || a.channels[channel].mode === "off" || open(a, channel, now)) return 0;
+  if (!a.ok || useOf(a, channel).mode === "off" || open(a, channel, now)) return 0;
   const at = (name: string) => live(a, name, now)?.resets ?? 0;
   return Math.max(used(a, FIVE, now) >= 1 ? at(FIVE) : 0, used(a, WEEK, now) >= 1 ? at(WEEK) : 0, channel === "fable" && used(a, FABLE, now) >= 1 ? at(FABLE) : 0);
 }
@@ -133,7 +136,7 @@ const tier = (c: Candidate) => TIER[c.mode];
 /** Кандидаты сессии: открытые её каналу и проекту, не пропущенные вызовом. */
 function candidates(all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number, skip: (name: string) => boolean): Candidate[] {
   return Object.keys(all).sort().filter((n) => !skip(n) && routed(all[n]!, n, ask.route) && open(all[n], ask.channel, now)).map((n) => {
-    const a = all[n]!, mode = a.channels[ask.channel].mode, w = warm[n] ?? 0, l = lag(a, ask.channel, now), late = behind(a, now);
+    const a = all[n]!, mode = useOf(a, ask.channel).mode, w = warm[n] ?? 0, l = lag(a, ask.channel, now), late = behind(a, now);
     // ручной порядок — только у аккаунтов, которые ведёт человек
     const rank = a.strategy || !ask.order ? -1 : ask.order.indexOf(n);
     return {

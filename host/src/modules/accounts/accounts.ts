@@ -16,7 +16,7 @@ import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_
 import { limited } from "../../core/clock.ts";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
-import { behind, channelOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, pace, read, refusalHeaders, routed as inRoute, shown, span, steer, WEEK, type Account, type Ask, type Candidate } from "./limits.ts";
+import { behind, channelOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, pace, read, refusalHeaders, routed as inRoute, shown, span, steer, useOf, WEEK, type Account, type Ask, type Candidate } from "./limits.ts";
 
 /** Запись машины: окна и годность аккаунтов переживают подмену Host. order — ручной порядок траты; routes — к каким аккаунтам подключён проект: оба — из списка ключей. */
 type Book = { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, string[]> };
@@ -164,9 +164,8 @@ export function make(): Module {
       try {
         const { keys, order, routes } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
         const rows = keys.filter((k) => k.protocol === CLAUDE);
-        const channels = (k: (typeof rows)[number]): Account["channels"] => ({ fable: k.channels?.fable ?? { mode: "auto" }, other: k.channels?.other ?? { mode: "auto" } });
         // оба канала выключены — аккаунт выключен: его токен машина не берёт
-        const on = rows.filter((k) => channels(k).fable.mode !== "off" || channels(k).other.mode !== "off");
+        const on = rows.filter((k) => !isOff(k));
         await Promise.all(on.filter((k) => !tokens.has(k.name)).map(async (k) => {
           const v = await limit(host.call(keysValue, { name: k.name }), READ_MS, `токен ${k.name}: службы не ответили`);
           tokens.set(k.name, v.value);
@@ -177,7 +176,7 @@ export function make(): Module {
           for (const k of rows) {
             const was = all[k.name];
             // хвост значения сменился — токен новый: аккаунт снова в выборе
-            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), channels: channels(k), tail: k.tail });
+            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), channels: k.channels, tail: k.tail });
             // окна — общие для флота: что другая машина видела позже, то и верно
             for (const l of k.limits ?? []) {
               const at = l.at ?? 0;
@@ -430,12 +429,12 @@ export function make(): Module {
       if (!onClaude(s) || !alive(s)) continue;
       const seat = seatOf(s).get() ?? {}, ask = askOf(s);
       // сессия, которая ещё не выбирала аккаунт, под «все сюда» не попадает: нажатие — о сессиях, что шли в тот час
-      const pulled = !seat.account ? undefined : Object.keys(all).filter((n) => (all[n]!.channels[ask.channel].pull ?? 0) > (seat.at ?? 0) && tokens.has(n) && inRoute(all[n]!, n, ask.route) && open(all[n], ask.channel, t))
-        .sort((x, y) => all[y]!.channels[ask.channel].pull! - all[x]!.channels[ask.channel].pull!)[0];
+      const pulled = !seat.account ? undefined : Object.keys(all).filter((n) => (useOf(all[n]!, ask.channel).pull ?? 0) > (seat.at ?? 0) && tokens.has(n) && inRoute(all[n]!, n, ask.route) && open(all[n], ask.channel, t))
+        .sort((x, y) => useOf(all[y]!, ask.channel).pull! - useOf(all[x]!, ask.channel).pull!)[0];
       if (pulled) {
         if (pulled !== seat.account) stopCalls(s);
         moved(s, pulled, "все сюда", t, true);
-      } else if (seat.account && all[seat.account]?.channels[ask.channel].mode === "off") stopCalls(s);
+      } else if (seat.account && all[seat.account] && useOf(all[seat.account]!, ask.channel).mode === "off") stopCalls(s);
     }
   }
 
@@ -492,7 +491,7 @@ export function make(): Module {
       seatOf(s).update((x) => ({ ...x, cut: true, ...(pick.wait ? { wait: pick.wait } : {}) }));
       s.sync();
       plan();
-      const any = Object.keys(all).some((n) => inRoute(all[n]!, n, ask.route) && all[n]!.channels[ask.channel].mode !== "off");
+      const any = Object.keys(all).some((n) => inRoute(all[n]!, n, ask.route) && useOf(all[n]!, ask.channel).mode !== "off");
       const why = any ? `годных аккаунтов Claude нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
         : `открытых аккаунтов Claude нет: канал ${ask.channel === "fable" ? "Fable" : "обычных моделей"} выключен на всех аккаунтах${ask.route ? ` проекта ${s.spec.project}` : ""}`;
       routed(s, undefined, why, pick.candidates);
@@ -506,7 +505,7 @@ export function make(): Module {
     const was = seat.account ? all[seat.account] : undefined;
     const reason = !seat.account ? "новая сессия"
       : !was || !tokens.has(seat.account) ? (isOff(was) ? "аккаунт выключен" : "прежний аккаунт выбыл")
-      : was.channels[ask.channel].mode === "off" ? "канал выключен"
+      : useOf(was, ask.channel).mode === "off" ? "канал выключен"
       : !inRoute(was, seat.account, ask.route) ? "аккаунт не подключён к проекту"
       : !hot ? "кэш остыл, выбран заново" : !was.ok ? "токен не принят" : isFull(seat.account) && skipped.has(seat.account) ? "аккаунт полон" : "лимит";
     const top = pick.candidates.find((c) => c.account === to)!;

@@ -40,12 +40,12 @@ const CATALOG = [
 ];
 const ORCA = [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }];
 
-type Channel = keyof Account["channels"];
-type Mode = Account["channels"]["fable"]["mode"];
+type Channel = "fable" | "other";
+type Mode = "off" | "auto" | "first" | "burn";
 /** Запись аккаунта: неделя и окно Fable с часом сброса через hours часов; mode — режим обоих каналов, fableMode и otherMode — одного;
  *  pull — «все сюда» канала: час нажатия, мс. */
 type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>> };
-const channels = (p: Preset): Account["channels"] => ({
+const channels = (p: Preset): NonNullable<Account["channels"]> => ({
   fable: { mode: p.fableMode ?? p.mode ?? "auto", ...(p.pull?.fable ? { pull: p.pull.fable } : {}) },
   other: { mode: p.otherMode ?? p.mode ?? "auto", ...(p.pull?.other ? { pull: p.pull.other } : {}) },
 });
@@ -634,7 +634,7 @@ describe("режимы каналов аккаунта", () => {
   /** Режим обоих каналов повёрнут во «Флоте»: список ключей называет новое, машина перечитала аккаунты. */
   const lever = (all: Record<string, Preset>, name: string, mode: Mode) => {
     all[name]!.mode = mode;
-    return rekey(() => stored()[name]?.channels.other.mode === mode && stored()[name]?.channels.fable.mode === mode, `режим ${name} — ${mode}`);
+    return rekey(() => stored()[name]?.channels?.other?.mode === mode && stored()[name]?.channels?.fable?.mode === mode, `режим ${name} — ${mode}`);
   };
 
   // чьё: слово пользователя 22 нояб. — «приоритизировать, чтобы быстрее использовать аккаунт»
@@ -761,7 +761,7 @@ describe("каналы, контроллер и подключения прое�
     const { s } = await st!.open("site", claude(OPUS));
     await call(s.rec.sessionId, OPUS);
     all[B]!.mode = "burn";
-    await rekey(() => stored()[B]?.channels.other.mode === "burn", "B — выжечь");
+    await rekey(() => stored()[B]?.channels?.other?.mode === "burn", "B — выжечь");
     await call(s.rec.sessionId, OPUS);
     expect(api.hits.map((h) => h.account)).toEqual([A, B]);
     expect(row().account).toBe(B);
