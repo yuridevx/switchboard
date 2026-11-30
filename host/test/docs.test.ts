@@ -1,14 +1,16 @@
-// Эталоны машины «Документов»: оглавление проекта в контексте сессии в начале разговора и после его сжатия; документ — один файл
-// на диске сессии: положить (doc.put) и взять на правку (doc.take). Источник свойства — над каждым.
+// Эталоны машины «Документов»: описание системы в системном промпте; оглавление проекта страницами от службы в начале разговора
+// и после его сжатия; подписки сессии и заметки об изменениях на границе хода; документ — один файл на диске сессии: положить
+// (doc.put) и взять на правку (doc.take). Источник свойства — над каждым.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { DOCS_BRIEF, type LogEntry } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { briefing, make as docs } from "../src/modules/docs/docs.ts";
+import { BRIEF_SLOTS, make as docs, notice } from "../src/modules/docs/docs.ts";
 import { make as files } from "../src/modules/files/files.ts";
-import { signal, stand, until, type Stand } from "../stand/index.ts";
+import { FakeHolders, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -21,32 +23,48 @@ afterEach(async () => {
   }
 });
 
-const INDEX = "# Сайт\n\n## Действует здесь\n🔒 Срез проверяет не та сессия, что его писала — держится; документ «Устав фабрики» (page/charter)";
-const BOOK = { docs: [{ id: "charter", place: "", kind: "charter", title: "Устав фабрики", state: "ok" }], parts: [{ id: "not-author", doc: "charter", place: "", text: "Срез проверяет не та сессия, что его писала", state: "ok" }], refs: [], index: INDEX };
+const ME = "coder@laptop";
+/** Страница оглавления, как её складывает служба: машина отдаёт её как есть. */
+const PAGE = "# Документы проекта «Сайт»\n## Закреплено\n🔒 Срез проверяет не та сессия, что его писала — действует: весь проект; держится; сказал ~yuri@example.com, 30 нояб. (page/charter)";
+const BOOK = {
+  docs: [{ id: "charter", place: "", kind: "charter", title: "Устав фабрики", state: "ok" }],
+  parts: [{ id: "not-author", doc: "charter", place: "", text: "Срез проверяет не та сессия, что его писала", state: "ok" }],
+  refs: [], index: "# Сайт", line: 5, brief: [PAGE],
+};
+/** Строка журнала документов проекта. */
+const entry = (n: number, fields: Partial<LogEntry> = {}): LogEntry => ({ id: `log-${n}`, at: 1, doc: "plan", who: "other@laptop", what: "drew", text: `версия ${n}`, rev: n, ...fields });
 
-/** Машина с модулем документов; службы знают проект «site». */
-async function fleet(list: (f: Record<string, unknown>) => unknown) {
-  st = await stand({ modules: [docs()] });
+type Fn = (f: Record<string, unknown>) => unknown;
+/** Машина с модулем документов; службы знают проект «site»; list — ответ doc.list, log — ответ doc.log. home и holders — те же
+ *  между перезапусками Host. */
+async function fleet(list: Fn, log: Fn = () => ({ log: [], line: 0 }), o: { home?: string; holders?: FakeHolders } = {}) {
+  st = await stand({ modules: [docs()], ...o, start: false });
   st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
   st.services.handlers["doc.list"] = list as never;
+  st.services.handlers["doc.log"] = log as never;
+  await st.kernel.start();
   return st;
 }
-const added = (out: unknown[]) => (out[0] as { hookSpecificOutput?: { hookEventName?: string; additionalContext?: string } } | undefined)?.hookSpecificOutput;
+type Added = { hookEventName?: string; additionalContext?: string };
+/** Добавки события — от тех обработчиков, что её отдали, в порядке обработчиков. */
+const adds = (out: unknown[]) => (out as Array<{ hookSpecificOutput?: Added } | undefined>).flatMap((o) => (o?.hookSpecificOutput ? [o.hookSpecificOutput] : []));
+const texts = (out: unknown[]) => adds(out).map((a) => a.additionalContext);
 const prompt = { hook_event_name: "UserPromptSubmit", prompt: "сделай срез" };
 const again = (source: string) => ({ hook_event_name: "SessionStart", source });
+/** Сигнал служб «в документах проекта site новое». */
+const changed = (what = "docs/site") => st!.link.deliver({ type: "changed", what });
+const watch = (fields: Record<string, unknown> = {}) => st!.request("doc.watch", { to: ME, ...fields }, ME);
 
 describe("документы проекта в памяти сессии", () => {
   // эталон 1 — чьё: слово пользователя 30 нояб. («как закреплённое попадает в сессию до работы» — «на старте сессии»);
   // факт опыта 30 нояб. (SDK 0.3.332): на старте процесса хук начала сессии не зовётся, хук перед ходом — зовётся
-  it("эталон 1 · первый ход процесса: в контекст ложится оглавление проекта от службы документов — закреплённое дословно; второй ход добавки не несёт", async () => {
+  it("эталон 1 · первый ход процесса: в контекст ложится страница оглавления от службы как есть, с подписками сессии; второй ход добавки не несёт", async () => {
     const s = await fleet(() => BOOK);
     const { proc } = await s.open("coder", { project: "site" });
-    const out = added(await proc.hook("UserPromptSubmit", prompt));
-    expect(out).toEqual({ hookEventName: "UserPromptSubmit", additionalContext: briefing("site", INDEX) });
-    expect(out!.additionalContext).toContain("🔒 Срез проверяет не та сессия, что его писала");
-    expect(s.services.of("doc.list").map((f) => f.project)).toEqual(["site"]);
+    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([{ hookEventName: "UserPromptSubmit", additionalContext: PAGE }]);
+    expect(s.services.of("doc.list")).toMatchObject([{ project: "site", watch: [] }]);
     // оглавление в разговоре уже есть: ход не несёт его снова и службу не спрашивает
-    expect(await proc.hook("UserPromptSubmit", prompt)).toEqual([{}]);
+    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
     expect(s.services.of("doc.list")).toHaveLength(1);
   });
 
@@ -54,24 +72,24 @@ describe("документы проекта в памяти сессии", () =>
   // факт опыта: после очистки и сжатия хук начала сессии зовётся и его добавка доходит до модели
   it("эталон 2 · после сжатия и очистки разговора оглавление приходит снова — свежее: службу спрашивают каждый раз", async () => {
     let n = 0;
-    const s = await fleet(() => ({ ...BOOK, index: `${INDEX}\nверсия ${++n}` }));
+    const s = await fleet(() => ({ ...BOOK, brief: [`${PAGE}\nверсия ${++n}`] }));
     const { proc } = await s.open("coder", { project: "site" });
     await proc.hook("UserPromptSubmit", prompt);
-    const compact = added(await proc.hook("SessionStart", again("compact")));
-    const clear = added(await proc.hook("SessionStart", again("clear")));
-    expect(compact).toMatchObject({ hookEventName: "SessionStart" });
-    expect(compact!.additionalContext).toContain("версия 2");
-    expect(clear!.additionalContext).toContain("версия 3");
+    const compact = adds(await proc.hook("SessionStart", again("compact")));
+    const clear = adds(await proc.hook("SessionStart", again("clear")));
+    expect(compact).toEqual([{ hookEventName: "SessionStart", additionalContext: `${PAGE}\nверсия 2` }]);
+    expect(clear).toEqual([{ hookEventName: "SessionStart", additionalContext: `${PAGE}\nверсия 3` }]);
+    expect(s.services.of("doc.list")).toHaveLength(3);
   });
 
   // эталон 3 — чьё: код — проекту без документов и сессии без проекта сказать нечего
-  it("эталон 3 · проект без документов — добавки нет; сессия без проекта — службу не спрашивают", async () => {
-    const s = await fleet(() => ({ docs: [], parts: [], refs: [], index: "# Сайт" }));
+  it("эталон 3 · проект без документов — добавки нет, хоть служба и сложила страницу; сессия без проекта — службу не спрашивают", async () => {
+    const s = await fleet(() => ({ docs: [], parts: [], refs: [], index: "# Сайт", line: 0, brief: ["# Документы проекта «Сайт»"] }));
     const withProject = await s.open("coder", { project: "site" });
-    expect(await withProject.proc.hook("UserPromptSubmit", prompt)).toEqual([{}]);
+    expect(adds(await withProject.proc.hook("UserPromptSubmit", prompt))).toEqual([]);
     expect(s.services.of("doc.list")).toHaveLength(1);
     const free = await s.open("free", {});
-    expect(await free.proc.hook("UserPromptSubmit", prompt)).toEqual([{}]);
+    expect(adds(await free.proc.hook("UserPromptSubmit", prompt))).toEqual([]);
     expect(s.services.of("doc.list")).toHaveLength(1);
   });
 
@@ -80,10 +98,133 @@ describe("документы проекта в памяти сессии", () =>
     let ok = false;
     const s = await fleet(() => { if (!ok) throw { word: "no_project", why: "проекта site нет" }; return BOOK; });
     const { proc } = await s.open("coder", { project: "site" });
-    expect(await proc.hook("UserPromptSubmit", prompt)).toEqual([{}]);
-    expect(s.journal().filter((l) => l.msg === "docs")).toMatchObject([{ callsign: "coder@laptop", project: "site", word: "no_project" }]);
+    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect(s.journal().filter((l) => l.msg === "docs")).toMatchObject([{ callsign: ME, project: "site", word: "no_project" }]);
     ok = true;
-    expect(added(await proc.hook("UserPromptSubmit", prompt))!.additionalContext).toContain("🔒");
+    expect(texts(await proc.hook("UserPromptSubmit", prompt))).toEqual([PAGE]);
+  });
+
+  // эталон 22 — факт опыта 30 нояб. (предел 10 000 знаков — на одну добавку; несколько добавок одного события доходят все)
+  it("эталон 22 · оглавление страницами: три страницы — три добавки, по одной на обработчик, в том же порядке; страниц больше обработчиков — последняя говорит, сколько не вошло", async () => {
+    let pages = ["страница 1", "страница 2", "страница 3"];
+    const s = await fleet(() => ({ ...BOOK, brief: pages }));
+    const { proc } = await s.open("coder", { project: "site" });
+    const out = await proc.hook("UserPromptSubmit", prompt);
+    expect(out.slice(0, 3).map((o) => (o as { hookSpecificOutput: Added }).hookSpecificOutput)).toEqual(pages.map((p) => ({ hookEventName: "UserPromptSubmit", additionalContext: p })));
+    expect(texts(out)).toEqual(pages);
+    expect(s.services.of("doc.list")).toHaveLength(1);
+    // страниц больше, чем обработчиков у события
+    pages = Array.from({ length: BRIEF_SLOTS + 2 }, (_, n) => `страница ${n + 1}`);
+    const many = texts(await proc.hook("SessionStart", again("compact")));
+    expect(many).toHaveLength(BRIEF_SLOTS);
+    expect(many.slice(0, BRIEF_SLOTS - 1)).toEqual(pages.slice(0, BRIEF_SLOTS - 1));
+    expect(many.at(-1)).toContain(`ещё страниц ${pages.length - (BRIEF_SLOTS - 1)}`);
+  });
+
+  // чьё: код — после сжатия оглавление — снимок на новую строку журнала: заметки считаются от неё
+  it("после сжатия оглавление отдаётся заново, и строка журнала сессии — его строка: следующий вопрос о новом идёт после неё", async () => {
+    let line = 5;
+    const s = await fleet(() => ({ ...BOOK, line, brief: [`${PAGE}\nстрока ${line}`] }), () => ({ log: [entry(9)], line: 9 }));
+    const { proc } = await s.open("coder", { project: "site" });
+    await proc.hook("UserPromptSubmit", prompt);
+    line = 8;
+    expect(adds(await proc.hook("SessionStart", again("compact")))).toEqual([{ hookEventName: "SessionStart", additionalContext: `${PAGE}\nстрока 8` }]);
+    changed();
+    await proc.hook("UserPromptSubmit", prompt);
+    expect(s.services.of("doc.log")).toMatchObject([{ project: "site", after: 8 }]);
+  });
+
+  // эталон 16 — чьё: слово пользователя 30 нояб. («промпт-описание самой системы… в системном промпте»)
+  it("эталон 16 · описание системы: у сессии проекта модуль ставит DOCS_BRIEF добавкой системного промпта; у сессии без проекта — нет", async () => {
+    expect(docs().compose!({ spec: { project: "site" }, callsign: ME } as never)).toMatchObject({ append: DOCS_BRIEF });
+    expect(docs().compose!({ spec: {}, callsign: "free@laptop" } as never)).toEqual({});
+    const s = await fleet(() => BOOK);
+    const opts = (q: { options: unknown }) => q.options as { systemPrompt: { append?: string } };
+    expect(opts((await s.open("coder", { project: "site" })).q).systemPrompt.append).toContain(DOCS_BRIEF);
+    expect(opts((await s.open("free", {})).q).systemPrompt.append ?? "").not.toContain(DOCS_BRIEF);
+  });
+});
+
+describe("подписки и заметки об изменениях", () => {
+  // эталон 11 — чьё: слово пользователя 30 нояб. («пусть сессия сама подписывается», «единым вызовом вотч / анвотч / статус»,
+  // «пока жива сессия»)
+  it("эталон 11 · подписка: on — в ответе подписка; после перезапуска машины без полей — она же; off снимает", async () => {
+    const s = await fleet(() => BOOK);
+    await s.open("coder", { project: "site" });
+    expect(await watch({ on: ["at/fight"] })).toMatchObject({ ok: true, result: { watch: ["at/fight"] } });
+    const { home, holders } = s;
+    await s.kernel.shutdown("подмена");
+    const t = await fleet(() => BOOK, undefined, { home, holders });
+    await until(() => t.kernel.sessions.get(ME)?.state === "idle", "сессия после перезапуска");
+    expect(await watch()).toMatchObject({ ok: true, result: { watch: ["at/fight"] } });
+    expect(await watch({ off: ["at/fight"] })).toMatchObject({ ok: true, result: { watch: [] } });
+    expect(await watch()).toMatchObject({ ok: true, result: { watch: [] } });
+  });
+
+  // эталон 12 — чьё: слово пользователя 30 нояб. («в следующий ход, строкой»)
+  it("эталон 12 · оповещение в ход: после сигнала следующий ход несёт одну заметку из журнала; вопрос — после строки оглавления, по подпискам; без нового сигнала — тихо", async () => {
+    const LOG = [entry(7, { what: "yes", who: "~yuri@example.com", part: "p1", text: "Уворот не прерывает удар" }), entry(6, { text: "добавил хвост боя" })];
+    const s = await fleet(() => BOOK, () => ({ log: LOG, line: 7 }));
+    const { proc } = await s.open("coder", { project: "site" });
+    await watch({ on: ["at/fight"] });
+    await proc.hook("UserPromptSubmit", prompt);
+    expect(s.services.of("doc.list")).toMatchObject([{ watch: ["at/fight"] }]);
+    changed();
+    const out = adds(await proc.hook("UserPromptSubmit", prompt));
+    expect(out).toEqual([{ hookEventName: "UserPromptSubmit", additionalContext: notice(LOG) }]);
+    expect(out[0]!.additionalContext).toContain("Уворот не прерывает удар");
+    expect(out[0]!.additionalContext).toContain("добавил хвост боя");
+    expect(s.services.of("doc.log")).toMatchObject([{ project: "site", after: 5, for: ["at/fight"] }]);
+    // без нового сигнала — ни вопроса, ни заметки
+    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect(s.services.of("doc.log")).toHaveLength(1);
+    // следующий сигнал — вопрос после строки, которую сессия уже видела
+    changed();
+    await proc.hook("UserPromptSubmit", prompt);
+    expect(s.services.of("doc.log")[1]).toMatchObject({ after: 7 });
+  });
+
+  // эталон 13 — чьё: слово пользователя 30 нояб.
+  it("эталон 13 · без сигнала тихо: ни перед ходом, ни после пачки инструментов журнал не спрашивается; сигнал о другом — тоже не сигнал", async () => {
+    const s = await fleet(() => BOOK, () => ({ log: [entry(6)], line: 6 }));
+    const { proc } = await s.open("coder", { project: "site" });
+    await proc.hook("UserPromptSubmit", prompt);
+    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect(adds(await proc.hook("PostToolBatch", {}))).toEqual([]);
+    changed("docs/other");
+    changed("keys");
+    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect(adds(await proc.hook("PostToolBatch", {}))).toEqual([]);
+    expect(s.services.of("doc.log")).toHaveLength(0);
+  });
+
+  // эталон 21 — факт опыта 30 нояб. (SDK 0.3.332: добавка после пачки инструментов доходит до модели)
+  it("эталон 21 · посреди хода: после сигнала заметку отдаёт хук после пачки инструментов", async () => {
+    const LOG = [entry(6, { text: "добавил хвост боя" })];
+    const s = await fleet(() => BOOK, () => ({ log: LOG, line: 6 }));
+    const { proc } = await s.open("coder", { project: "site" });
+    await proc.hook("UserPromptSubmit", prompt);
+    changed();
+    expect(adds(await proc.hook("PostToolBatch", {}))).toEqual([{ hookEventName: "PostToolBatch", additionalContext: notice(LOG) }]);
+    // заметка отдана: следующая граница хода тихая
+    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect(s.services.of("doc.log")).toHaveLength(1);
+  });
+
+  // чьё: код
+  it("свои изменения не приходят: строки, где автор или разговор — сама сессия, в заметку не идут; одни свои — заметки нет", async () => {
+    const FOREIGN = entry(8, { text: "чужая версия" });
+    const OWN = [entry(7, { who: ME, session: ME, text: "своя версия" }), entry(6, { what: "yes", who: "~yuri@example.com", session: ME, part: "p1", text: "закреплено в моём разговоре" })];
+    let log = [FOREIGN, ...OWN];
+    const s = await fleet(() => BOOK, () => ({ log, line: 8 }));
+    const { proc } = await s.open("coder", { project: "site" });
+    await proc.hook("UserPromptSubmit", prompt);
+    changed();
+    expect(texts(await proc.hook("UserPromptSubmit", prompt))).toEqual([notice([FOREIGN])]);
+    log = OWN;
+    changed();
+    expect(adds(await proc.hook("PostToolBatch", {}))).toEqual([]);
+    expect(s.services.of("doc.log")).toHaveLength(2);
   });
 });
 

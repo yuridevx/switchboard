@@ -3,7 +3,7 @@
 // устройства человека, тикет правила fixed, «нет» и «снять», документ целиком, проверка, оглавление, журнал, ответ странице), идут
 // без номера, с источником над тестом. Версию кладёт машина так же, как в жизни: файл — в хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
-import type { Entity, LogEntry, Note, Part, Ref, Reply, SessionRow, Ticket } from "@sb/protocol";
+import { BRIEF_MAX, type Entity, type LogEntry, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { readPage } from "./docs/page.ts";
@@ -524,6 +524,92 @@ describe("документы: замечания к версии", () => {
     expect(r.notes).toEqual([expect.objectContaining({ sign: "причина", part: "p1" })]);
     expect(result<Stored>(await put(s, "dodge", page(el("d1", P2), { title: "Уворот", place: "fight/dodge" }), { words: WORDS })).notes).toEqual([]);
     expect(result<Stored>(await put(s, "rules", page(el("r1", "Бой идёт в реальном времени"), { title: "Правила" }), { said: { who: YURI, words: "бой в реальном времени" } })).notes).toEqual([]);
+  });
+});
+
+describe("документы: оглавление сессии, «что нового» и сигнал", () => {
+  type Logged = { log: LogEntry[]; line: number };
+  /** Оглавление проекта для контекста сессии с подписками watch — страницы. */
+  const briefOf = async (s: Stand, watch: string[]) => result<{ brief: string[]; line: number }>(await s.ask("doc.list", { project: "site", watch })).brief;
+  const news = async (s: Stand, fields: Record<string, unknown>) => result<Logged>(await s.ask("doc.log", { project: "site", ...fields }));
+  /** Строка оглавления, которая начинается закреплённой частью со словами text. */
+  const fixedLine = (pages: string[], text: string) => pages.join("\n").split("\n").find((l) => l.startsWith(`🔒 ${text}`));
+
+  // эталон 22 — факт опыта 30 нояб. (предел 10 000 знаков — на одну добавку хука)
+  it("эталон 22 · оглавление в пределе: закреплённого в корне больше предела — страниц несколько, каждая не длиннее BRIEF_MAX, последняя часть есть", async () => {
+    const s = await fleet();
+    const long = (n: number) => `Правило ${n}: ${Array.from({ length: 150 }, (_, k) => `слово${n}x${k}`).join(" ")}`;
+    const ids = Array.from({ length: 8 }, (_, n) => `r${n}`);
+    expect(ids.reduce((a, _, n) => a + long(n).length, 0)).toBeGreaterThan(BRIEF_MAX);
+    result(await put(s, "rules", page(ids.map((id, n) => el(id, long(n))), { title: "Правила", place: "" }), { words: WORDS }));
+    result(await say(s, ids.map((part) => ({ part, word: "yes" as const }))));
+    const pages = await briefOf(s, []);
+    expect(pages.length).toBeGreaterThan(1);
+    for (const p of pages) expect(p.length).toBeLessThanOrEqual(BRIEF_MAX);
+    expect(pages.some((p) => p.includes(long(ids.length - 1)))).toBe(true);
+  });
+
+  // эталон 23 — чьё: слово пользователя 30 нояб. («следовать правилам Anthropic»: причина и место)
+  it("эталон 23 · место и слова: закреплённое корня стоит в оглавлении с местом действия и словами человека", async () => {
+    const s = await fleet();
+    const R1 = "Бой идёт в реальном времени", SAID = "бой в реальном времени";
+    result(await put(s, "rules", page(el("r1", R1), { title: "Правила", place: "" }), { words: SAID }));
+    result(await say(s, [{ part: "r1", word: "yes" }]));
+    const l = fixedLine(await briefOf(s, []), R1);
+    expect(l).toContain("действует: весь проект");
+    expect(l).toContain(`сказал ${YURI}`);
+    expect(l).toContain(`«${SAID}»`);
+    expect(l).toContain("(page/rules)");
+  });
+
+  // чьё: слово пользователя 30 нояб. (подписка на место — его закреплённое в оглавлении дословно)
+  it("подписка в оглавлении: закреплённое места fight дословно — при at/fight и page/plan; без подписки — место строкой с числами", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const at = fixedLine(await briefOf(s, ["at/fight"]), P1);
+    expect(at).toContain("действует: Бой и ниже");
+    expect(at).toContain(`«${WORDS}»`);
+    expect(fixedLine(await briefOf(s, ["page/plan"]), P1)).toBeDefined();
+    const bare = (await briefOf(s, [])).join("\n");
+    expect(bare).not.toContain(P1);
+    expect(bare).toContain("- Бой (at/fight): документов 1, закреплено 1, ждёт слова 0");
+  });
+
+  // эталон 14 — чьё: слово пользователя 30 нояб. («глобальные уставы»; «виды, помеченные в уставе»)
+  it("эталон 14 · всем: строки о документе вида с all приходят без подписки; о документе обычного вида — только по подписке", async () => {
+    const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on: [RULE], kinds: [...KINDS, { name: "charter", title: "Уставы", one: "устав", all: true }], places: PLACES });
+    s.state.sessions = [session(CS, "site")];
+    result(await put(s, "charter", page("<p>Устав проекта.</p>", { kind: "charter", title: "Устав", place: "" })));
+    result(await put(s, "plan", page("<p>Бой идёт по шагам.</p>")));
+    const docsOf = async (fields: Record<string, unknown>) => [...new Set((await news(s, fields)).log.map((e) => e.doc))].sort();
+    expect(await docsOf({ after: 0, for: [] })).toEqual(["charter"]);
+    expect(await docsOf({ after: 0, for: ["page/plan"] })).toEqual(["charter", "plan"]);
+    expect(await docsOf({ after: 0, for: ["at/fight"] })).toEqual(["charter", "plan"]);
+  });
+
+  // чьё: код
+  it("doc.log {after}: только строки после номера; line — номер последней строки", async () => {
+    const s = await fleet();
+    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
+    const first = await news(s, {});
+    expect(first.line).toBe(Math.max(...first.log.map((e) => Number(e.id.replace("log-", "")))));
+    result(await put(s, "dodge", page("<p>уворот</p>", { title: "Уворот", place: "fight/dodge" }), { why: "уворот" }));
+    const next = await news(s, { after: first.line });
+    expect(next.log.map((e) => [e.doc, e.what])).toEqual([["dodge", "drew"]]);
+    expect(next.line).toBe(first.line + 1);
+    expect((await news(s, { after: next.line })).log).toEqual([]);
+  });
+
+  // чьё: слово пользователя 30 нояб. (оповещения)
+  it("сигнал: после записи версии и после слова человека платформе ушёл changed docs/<проект> компьютерам сессий", async () => {
+    const s = await fleet();
+    const told = () => s.seen.broadcasts.filter((b) => (b.frame as { what?: string }).what === "docs/site");
+    expect(told()).toHaveLength(0);
+    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
+    expect(told()).toMatchObject([{ role: "host", frame: { type: "changed", what: "docs/site" } }]);
+    result(await say(s, [{ part: "p1", word: "yes" }]));
+    expect(told()).toHaveLength(2);
+    expect(told()[1]).toMatchObject({ role: "host", frame: { type: "changed", what: "docs/site" } });
   });
 });
 

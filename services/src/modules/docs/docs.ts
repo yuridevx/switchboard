@@ -8,7 +8,7 @@
 // предложения. Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
-  CALL_MS, docsSite, type Entity, fixed, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
+  BRIEF_MAX, CALL_MS, docsChanged, docsSite, type Entity, fixed, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
   type PlaceDef, type Ref, Refusal, type Say, SAY_WORD, under, within,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
@@ -130,6 +130,49 @@ function indexOf(b: Book, kinds: KindDef[], places: PlaceDef[], name: string, at
   ].join("\n\n");
 }
 
+/** Подписка покрывает документ: сам документ («page/имя») или место, в котором он лежит («at/путь» и ниже; «at/» — весь проект). */
+const watched = (watch: string[], doc: string, place: string) => watch.some((w) => (w.startsWith("page/") ? w.slice(5) === doc : under(w.slice(3), place)));
+
+/** Оглавление проекта для контекста сессии — страницами не длиннее предела добавки. Дословно, с местом действия и словами
+ *  человека, — закреплённое, которое касается сессии: документов видов «всем», корня проекта и мест из её подписок (самого
+ *  места, мест ниже и выше него). Остальные места — строкой с числами: их оглавление сессия берёт сама. */
+function briefOf(b: Book, kinds: KindDef[], places: PlaceDef[], name: string, watch: string[]): string[] {
+  const docOf = (p: PartRow) => b.docs.find((r) => r.id === p.doc)!;
+  const titleOf = (place: string) => (place ? places.find((g) => g.path === place)?.title ?? place : "весь проект");
+  const all = new Set(kinds.filter((k) => k.all).map((k) => k.name));
+  const near = (place: string) => watch.some((w) => w.startsWith("at/") && (under(w.slice(3), place) || under(place, w.slice(3))));
+  const mine = (p: PartRow) => { const r = docOf(p); return all.has(r.kind) || r.place === "" || near(r.place) || watch.includes(`page/${r.id}`); };
+  const held = b.parts.filter((p) => fixed(p) && !p.whole);
+  const said = (p: PartRow) => `🔒 ${p.text} — действует: ${titleOf(docOf(p).place)}${docOf(p).place ? " и ниже" : ""}; ${PART_WORD[p.state]}; сказал ${p.who}, ${day(p.at)}${p.words ? `: «${p.words}»` : ""} (page/${p.doc})`;
+  const blocks: string[] = [
+    `# Документы проекта «${name}»\nОглавление на этот момент. Что изменится после него, придёт заметкой; оглавление любого места — doc_list {place}.`,
+  ];
+  const own = held.filter(mine);
+  if (own.length) blocks.push("## Закреплено", ...own.map(said));
+  const asks = b.parts.filter((p) => p.state === "ask" && mine(p));
+  if (asks.length) blocks.push("## Ждёт слова человека", ...asks.map((p) => `🟡 ${p.text} (page/${p.doc})`));
+  const tops = ["", ...places.filter((g) => !g.path.includes("/")).map((g) => g.path)];
+  const rows = tops.flatMap((path) => {
+    const inside = (place: string) => (path ? under(path, place) : place === "");
+    const docs = b.docs.filter((r) => inside(r.place)).length;
+    if (!docs) return [];
+    const fix = held.filter((p) => inside(docOf(p).place)).length, ask = b.parts.filter((p) => p.state === "ask" && inside(docOf(p).place)).length;
+    return [`- ${path ? `${titleOf(path)} (at/${path})` : "Корень проекта (at/)"}: документов ${docs}, закреплено ${fix}, ждёт слова ${ask}`];
+  });
+  if (rows.length) blocks.push("## Места", ...rows);
+  blocks.push(`## Подписки\n${watch.length ? watch.join(", ") : "нет"}${all.size ? `\nвсем без подписки — виды: ${kinds.filter((k) => k.all).map((k) => k.title).join(", ")}` : ""}`);
+  // страницы набираются из блоков подряд; блок длиннее страницы режется по пределу
+  const pages: string[] = [];
+  let page = "";
+  for (const raw of blocks) for (let block = raw; block; block = block.slice(BRIEF_MAX)) {
+    const piece = block.slice(0, BRIEF_MAX);
+    if (page && page.length + 1 + piece.length > BRIEF_MAX) { pages.push(page); page = ""; }
+    page = page ? `${page}\n${piece}` : piece;
+  }
+  pages.push(page);
+  return pages;
+}
+
 /** Путь файла сайта, на который ведёт ссылка страницы; ссылка наружу или якорь — null. */
 function linked(page: string, href: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(href)) return null;
@@ -145,6 +188,10 @@ async function open(ctx: Ctx, named?: string) {
 }
 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
+/** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они спросят журналом. */
+const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: docsChanged(project), trace: ctx.trace }, "host");
+/** Номер последней строки журнала проекта. */
+const lineOf = async (d: Db) => (await d.first<{ n: number | null }>("SELECT max(n) AS n FROM log"))?.n ?? 0;
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
@@ -176,7 +223,7 @@ type Store = { callsign: string; doc: string; hash: string; size: number; why: s
 export const docs: Module = {
   name: NAME,
   handlers: {
-    async "doc.list"(i: { project?: string; place?: string; q?: string; code?: string }, ctx) {
+    async "doc.list"(i: { project?: string; place?: string; q?: string; code?: string; watch?: string[] }, ctx) {
       const { project, kinds, places, d } = await open(ctx, i.project);
       const b = await book(d), at = i.place, q = i.q?.trim().toLowerCase() ?? "";
       // слова ищутся и в тексте последней версии: он лежит рядом с документом
@@ -193,6 +240,8 @@ export const docs: Module = {
         parts: b.parts.filter((p) => at === undefined || under(at, placeOf(p)) || under(placeOf(p), at)).map((p) => part(b, p)),
         refs: b.refs.map(ref),
         index: indexOf(b, kinds, places, project.name, at ?? ""),
+        line: await lineOf(d),
+        ...(i.watch ? { brief: briefOf(b, kinds, places, project.name, i.watch) } : {}),
       };
     },
 
@@ -218,13 +267,17 @@ export const docs: Module = {
       };
     },
 
-    async "doc.log"(i: { project?: string; place?: string; doc?: string }, ctx) {
-      const { d } = await open(ctx, i.project);
-      const rows = await d.all<{ n: number; at: number; doc: string; part: string | null; who: string; what: LogWhat; text: string; words: string | null; session: string | null; rev: number | null; place: string | null }>(
-        "SELECT l.*, d.place FROM log l LEFT JOIN doc d ON d.id = l.doc ORDER BY l.at DESC, l.n DESC",
+    async "doc.log"(i: { project?: string; place?: string; doc?: string; after?: number; for?: string[] }, ctx) {
+      const { d, kinds } = await open(ctx, i.project);
+      const all = new Set(kinds.filter((k) => k.all).map((k) => k.name));
+      // «что нового»: строки после названной — о документах из подписок и о документах видов, которые устав шлёт всем
+      const news = (e: { n: number; doc: string; place: string | null; kind: string | null }) => (i.after === undefined || e.n > i.after) && (!i.for || all.has(e.kind ?? "") || watched(i.for, e.doc, e.place ?? ""));
+      const rows = await d.all<{ n: number; at: number; doc: string; part: string | null; who: string; what: LogWhat; text: string; words: string | null; session: string | null; rev: number | null; place: string | null; kind: string | null }>(
+        "SELECT l.*, d.place, d.kind FROM log l LEFT JOIN doc d ON d.id = l.doc ORDER BY l.at DESC, l.n DESC",
       );
       return {
-        log: rows.filter((e) => (i.doc ? e.doc === i.doc : i.place === undefined || under(i.place, e.place ?? ""))).map((e): LogEntry => ({
+        line: await lineOf(d),
+        log: rows.filter((e) => news(e) && (i.doc ? e.doc === i.doc : i.place === undefined || under(i.place, e.place ?? ""))).map((e): LogEntry => ({
           id: `log-${e.n}`, at: e.at, doc: e.doc, who: e.who, what: e.what, text: e.text,
           ...(e.part ? { part: e.part } : {}), ...(e.words ? { words: e.words } : {}), ...(e.session ? { session: e.session } : {}), ...(e.rev !== null ? { rev: e.rev } : {}),
         })),
@@ -325,6 +378,7 @@ export const docs: Module = {
       await placePage(ctx.env, ctx.fleet, { name: docsSite(project), project, path: page, hash: i.hash, size: i.size, by });
       await d.batch(ops);
       const ticket = await converge(ctx, project, d, fix);
+      await told(ctx, project);
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
       return { rev, notes };
     },
@@ -340,7 +394,7 @@ export const docs: Module = {
     },
 
     async "doc.check"(i: { project?: string; part: string; state: "ok" | "bad"; note?: string }, ctx) {
-      const { d } = await open(ctx, i.project);
+      const { project, d } = await open(ctx, i.project);
       const p = await d.first<PartRow>("SELECT * FROM parts WHERE id = ?", i.part);
       if (!p || !fixed(p)) throw new Refusal("no_part", `закреплённой части ${i.part} нет`);
       const now = Date.now();
@@ -348,6 +402,8 @@ export const docs: Module = {
         ["UPDATE parts SET state = ?, note = ? WHERE id = ?", i.state, i.note ?? null, p.id],
         line(now, { doc: p.doc, part: p.id, who: ctx.who.addr, what: "check", text: `${PART_WORD[i.state]}${i.note ? `: ${i.note}` : ""}` }),
       ]);
+      // исход проверки — тоже новость: нарушенную часть подписанные сессии узнают заметкой
+      await told(ctx, project.id);
       return {};
     },
 
@@ -381,6 +437,7 @@ export const docs: Module = {
       }
       await d.batch(ops);
       const ticket = await converge(ctx, project.id, d, fix);
+      await told(ctx, project.id);
       ctx.log.info("слово человека о документах", { project: project.id, who, says: i.says.length, fixed: fix.length, ...(ticket ? { ticket } : {}) });
       return { ...(ticket ? { ticket } : {}) };
     },

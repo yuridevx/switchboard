@@ -15,7 +15,7 @@ export function definition({ state, key, model, machines }) {
     project: PROJECT,
     posts: { [KEEPER]: { title: "Хранитель", at: "@" + machines[0], cwd: dir + "/keeper", key, model, for: "5m" } },
     on: [{ name: "fixed", to: KEEPER, title: "Свести к закреплённому", text: turn(tool("mcp__fleet__ticket_set", { ticket: "{id}", verdict: "done", note: FIXED_NOTE }), say("сведено")) }],
-    kinds: [{ name: KIND, title: "Правила", one: "правила", about: "Закреплённое о месте проекта" }],
+    kinds: [{ name: KIND, title: "Правила", one: "правила", about: "Закреплённое о месте проекта", all: true }],
     places: [{ path: PLACE, title: "Ядро", about: "То, на чём стоит остальное" }],
   };
 }

@@ -3,7 +3,8 @@
 // документов читает из него шапку, часть и рабочий текст и ставит страницу на адрес проекта); человек говорит «да» — часть
 // закреплена, правило входа fixed заводит тикет своему посту; версию с изменёнными словами закреплённой части служба не принимает;
 // вторая сессия берёт документ на правку и кладёт тот же файл; по слову человека сессия меняет закреплённое сама; новая сессия
-// проекта получает оглавление с закреплённым в контекст на старте разговора. Определение проекта — в репозитории кусочков коробки
+// подписанная сессия узнаёт об этом заметкой в начале следующего хода; новая сессия проекта получает оглавление с закреплённым
+// в контекст на старте разговора. Определение проекта — в репозитории кусочков коробки
 // (tools/box/docs.mjs).
 import { FIXED_NOTE, FOLDER, KEEPER, KIND, PLACE, PROJECT } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
@@ -29,7 +30,7 @@ await check(async (t) => {
   const list = async () => t.must("doc.list", { project: PROJECT });
   const rowNow = async () => (await list()).docs.find((d) => d.id === doc);
   const partNow = async () => (await list()).parts.find((p) => p.id === part);
-  let author, ticket;
+  let author, second, ticket;
 
   // документ и его части — в записях проекта коробки: убрать при любом исходе
   t.defer(`документ ${doc}`, async (go) => {
@@ -88,10 +89,12 @@ await check(async (t) => {
 
   await t.step("взять: вторая сессия проекта берёт документ на правку и кладёт тот же файл — хэш версии тот же, копия в репозитории не нужна", async () => {
     const before = await rowNow();
-    const second = await t.session({ name: "docs-second", project: PROJECT });
+    second = await t.session({ name: "docs-second", project: PROJECT });
     const reply = await second.turn(script(
       tool("mcp__fleet__doc_take", { to: second.callsign, doc, dir: "taken" }),
       tool("mcp__fleet__doc_put", { to: second.callsign, path: `taken/${doc}.html`, why: "взяла и положила без правок" }),
+      // подписка на место: о чужих изменениях в нём сессия узнаёт заметкой
+      tool("mcp__fleet__doc_watch", { to: second.callsign, on: [`at/${PLACE}`] }),
       say("положено"),
     ));
     const take = answerOf(reply.events, "doc_take"), put = answerOf(reply.events, "doc_put");
@@ -126,10 +129,16 @@ await check(async (t) => {
     return `версия 3 · слова заменены · слово ${p.src.who}`;
   });
 
+  await t.step("заметка: подписанная сессия узнаёт о чужой версии и о слове человека в начале своего следующего хода", async () => {
+    const reply = await second.turn(script(say(`{в контексте Документы проекта изменились}`)));
+    if (!reply.text.includes("Документы проекта изменились")) throw new Error(`заметки нет в контексте подписанной сессии: ${reply.text.slice(0, 300)}`);
+    return reply.text.slice(0, 120);
+  });
+
   await t.step("новая сессия проекта: оглавление с закреплённым — в её контексте с первого хода, его положила машина", async () => {
     const fresh = await t.session({ name: "docs-reader", project: PROJECT });
     const reply = await fresh.turn(script(say(`{в контексте 🔒 ${rule2}}`)));
-    if (!reply.text.includes(`🔒 ${rule2} — на слове`) || !reply.text.includes(`(page/${doc})`)) throw new Error(`закреплённого нет в контексте новой сессии: ${reply.text.slice(0, 300)}`);
+    if (!reply.text.includes(`🔒 ${rule2} — действует:`) || !reply.text.includes(`(page/${doc})`)) throw new Error(`закреплённого нет в контексте новой сессии: ${reply.text.slice(0, 300)}`);
     return reply.text.slice(0, 120);
   });
 });
