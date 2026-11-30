@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { BRIEF_MAX, type Entity, type LogEntry, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { type Op, records } from "../records.ts";
 import { readPage } from "./docs/page.ts";
 import { store } from "./files/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
@@ -339,6 +340,31 @@ describe("документы: замок и слово человека", () => 
     result(await put(s, "plan", page(el("p1", "Уворот не прерывает начатый удар", ` data-held="etalon"`)), { why: "уточнил" }));
     expect((await list(s)).parts.map((p) => [p.id, p.text, p.state, p.held])).toEqual([["p1", "Уворот не прерывает начатый удар", "ask", "etalon"]]);
   });
+
+  // чьё: факт прода 30 нояб. — предложение с новыми словами не давало строки журнала: подписчик видел только номер версии
+  it("предложение с новыми словами — строка offer в журнале с частью, новыми словами и версией; версия с прежними словами такой строки не даёт", async () => {
+    const s = await fleet();
+    const NEW = "Неуязвимость — 0.4 с";
+    result(await put(s, "plan", page([el("p1", P1), el("p2", P2)]), { words: WORDS }));
+    result(await put(s, "plan", page([el("p1", P1), el("p2", NEW)]), { why: "уточнил", words: WORDS }));
+    const at = async (rev: number) => (await logOf(s, { doc: "plan" })).filter((e) => e.rev === rev);
+    expect((await at(2)).filter((e) => e.what === "offer").map((e) => [e.part, e.text])).toEqual([["p2", NEW]]);
+    // третья версия: слова частей прежние, изменён только остальной текст страницы
+    result(await put(s, "plan", page([el("p1", P1), el("p2", NEW), "<p>Пояснение без частей.</p>"]), { why: "пояснил", words: WORDS }));
+    expect((await at(3)).map((e) => e.what)).toEqual(["drew"]);
+  });
+
+  // чьё: код (находка прода 30 нояб.: слова части из data-tip в несколько строк со списком)
+  it("слова части — одной строкой: data-tip с переносами и списком — переносы стали пробелами; те же слова одной строкой у закреплённой части замок пропускает", async () => {
+    const s = await fleet();
+    const TIP = "Уворот:\n- не прерывает удар\n- длится 0.5 с", ONE = "Уворот: - не прерывает удар - длится 0.5 с";
+    const tipped = (tip: string) => page(`<p data-part="p1" data-tip="${tip}">узел</p>`);
+    result(await put(s, "plan", tipped(TIP), { words: WORDS }));
+    expect((await partOf(s, "p1"))?.text).toBe(ONE);
+    result(await say(s, [{ part: "p1", word: "yes" }]));
+    expect(result<Stored>(await put(s, "plan", tipped(ONE), { why: "одной строкой" })).rev).toBe(2);
+    expect(await partOf(s, "p1")).toMatchObject({ text: ONE, state: "none" });
+  });
 });
 
 describe("документы: оглавление, текст для агента, журнал, связи", () => {
@@ -470,6 +496,19 @@ describe("документы: оглавление, текст для агент
     const r = result<Stored>(await put(s, "draft", page(el("d1", P1), { title: "Черновик" }), { words: WORDS }));
     expect(r.rev).toBe(1);
     expect((await list(s)).parts.filter((p) => p.doc === "draft").map((p) => p.text)).toEqual([P1]);
+  });
+
+  // чьё: факт прода 30 нояб. — часть p1 от документа, которого нет (остаток прежней системы), давала отказ
+  // records_failed … UNIQUE constraint failed: parts.id
+  it("новая часть вытесняет одноимённую часть документа, которого нет; новый документ начинается с чистого листа", async () => {
+    const s = await fleet();
+    // любой документ: таблицы записей заводит служба
+    result(await put(s, "rules", page("<p>Правила.</p>", { title: "Правила", place: "" })));
+    const d = records(s.env, s.fleet, "docs", [], "site");
+    const left = (id: string, doc: string): Op => ["INSERT INTO parts (id, doc, text, state, whole, who, at) VALUES (?, ?, 'остаток', 'none', 0, ?, 1)", id, doc, YURI];
+    await d.batch([left("p1", "ghost"), left("old1", "plan")]);
+    expect(result<Stored>(await put(s, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);
+    expect(await d.all("SELECT id, doc, text FROM parts WHERE id IN ('p1', 'old1')")).toEqual([{ id: "p1", doc: "plan", text: P1 }]);
   });
 });
 
@@ -645,6 +684,16 @@ describe("документы: оглавление сессии, «что нов
     result(await say(s, [{ part: "p1", word: "yes" }]));
     expect(told()).toHaveLength(2);
     expect(told()[1]).toMatchObject({ role: "host", frame: { type: "changed", what: "docs/site" } });
+  });
+
+  // чьё: факт прода 30 нояб. — без сигнала нарушенная часть доходит до подписанных сессий только со следующей записью версии
+  it("сигнал после исхода проверки: doc.check по закреплённой части — платформе ушёл changed docs/<проект> компьютерам сессий", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const told = () => s.seen.broadcasts.filter((b) => (b.frame as { what?: string }).what === "docs/site");
+    const before = told().length;
+    result(await s.ask("doc.check", { part: "p1", state: "bad", note: "удар прерван в 3 из 10" }, "klaptop", CS));
+    expect(told().slice(before)).toMatchObject([{ role: "host", frame: { type: "changed", what: "docs/site" } }]);
   });
 });
 
