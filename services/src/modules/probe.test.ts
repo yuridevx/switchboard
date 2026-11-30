@@ -72,7 +72,26 @@ const probeLines = (s: Stand) =>
 
 describe("проверка документа: задание", () => {
   // чьё: слово пользователя 30 нояб. («слабая скорее для классификации, соблюдено или нет»)
-  it("probe.task: части документа со словами и местом; в above — закреплённое своего места и мест выше, кроме самой части; семь вопросов", async () => {
+  // чьё: факт прода 30 нояб. — каждая версия заново гнала все части через вопросы, и «нет», которое снимает только человек,
+  // второй раз позвало сильную модель
+  it("вопросы — по новым словам: версия с прежними словами частей работы не заводит; версия с новым словом одной части — задание только о ней", async () => {
+    const s = await fleet();
+    const tickets = async () => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { project: "site", to: "lint" })).tickets;
+    const said = async () => { const [t] = await tickets(); const full = result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { project: "site", ticket: t!.id })).tickets[0]!; return [full.text, ...(full.notes ?? []).map((n) => n.text)].join("\n"); };
+    await plan(s);
+    expect(await said()).toContain("plan, версия 1");
+    // вторая версия: слова частей те же, изменён только остальной текст страницы
+    await put(s, "plan", page([el("p1", P1), el("p2", P2), "<p>Пояснение без частей.</p>"]));
+    expect(await said()).not.toContain("версия 2");
+    // третья версия: у предложения p2 новые слова
+    await put(s, "plan", page([el("p1", P1), el("p2", "Неуязвимость — 0.4 с")]));
+    expect(await said()).toContain("plan, версия 3");
+    const t = result<{ rev: number; parts: ProbePart[] }>(await as(s, LINT, "probe.task", { doc: "plan" }));
+    expect(t.rev).toBe(3);
+    expect(t.parts.map((p) => p.id)).toEqual(["p2"]);
+  });
+
+  it("probe.task: части документа со словами и местом; в above — закреплённое своего места и мест выше, кроме самой части; семь вопросов", async ()=> {
     const s = await fleet();
     await put(s, "rules", page(el("r1", R1), { title: "Правила", place: "" }));
     await plan(s);
