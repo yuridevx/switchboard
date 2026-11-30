@@ -22,7 +22,12 @@ export const MARK = "\u0001";
 const BLOCK = new Set(["p", "li", "td", "th", "h1", "h2", "h3", "h4", "text", "figcaption", "summary", "dt", "dd", "pre", "blockquote", "div", "section", "g", "button", "tr"]);
 const SKIP = new Set(["style", "script", "desc"]);
 const HELD = new Set(["code", "process", "etalon", "number"]);
-const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+const ENTITY: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'", nbsp: " " };
+/** Знаки, записанные в HTML сущностями (&lt;, &#8212;), — самими знаками: разбор страницы отдаёт текст и атрибуты как в файле. */
+const plain = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, n: string) =>
+  n[0] === "#" ? String.fromCodePoint(n[1] === "x" || n[1] === "X" ? parseInt(n.slice(2), 16) : Number(n.slice(1))) : ENTITY[n.toLowerCase()] ?? all);
+/** Текст страницы одной строкой: сущности — знаками, пробелы и переносы — одним пробелом. */
+const flat = (s: string) => plain(s).replace(/\s+/g, " ").trim();
 /** Слова частей сравниваются без различий в пробелах. */
 export const same = (a: string, b: string) => flat(a) === flat(b);
 
@@ -56,7 +61,11 @@ export async function readPage(html: string): Promise<Page> {
       if (isMd) md++; else if (isTitle) inTitle++; else if (hidden) skip++;
       const name = e.getAttribute("data-part"), tip = e.getAttribute("data-tip");
       let mine: { part: PagePart } | null = null;
-      if (name && !skip) {
+      // одно имя части на нескольких элементах (узел и его стрелки) — одна часть: её место и слова даёт первый элемент
+      const seen = name ? parts.find((x) => x.id === name) : undefined;
+      if (name && !skip && seen) {
+        if (!seen.words && tip) seen.words = flat(tip);
+      } else if (name && !skip) {
         const held = e.getAttribute("data-held"), instead = e.getAttribute("data-instead");
         const part: PagePart = { id: name, words: flat(tip ?? ""), ...(held && HELD.has(held) ? { held: held as Held } : {}), ...(instead ? { instead } : {}) };
         parts.push(part);

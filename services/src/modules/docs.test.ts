@@ -501,6 +501,14 @@ describe("документы: замечания к версии", () => {
     expect((await get(s, "plan")).md.split("# План боя").length - 1).toBe(1);
   });
 
+  // чьё: факт переноса PoE2 30 нояб. — имя части на узле и его стрелках дало отказ записей, а &lt; в словах осталось как есть
+  it("страница как HTML: имя части на нескольких элементах — одна часть со словами первого; сущности в словах — знаками", async () => {
+    const s = await fleet();
+    const html = page([`<p data-part="p1" data-tip="Мера &lt; 200 мс &amp; без пауз">узел</p>`, `<p data-part="p1">стрелка</p>`, `<p data-part="p1" data-tip="другое">стрелка</p>`]);
+    expect(result<Stored>(await put(s, "plan", html, { words: WORDS })).rev).toBe(1);
+    expect((await list(s)).parts.filter((p) => p.doc === "plan").map((p) => [p.id, p.text])).toEqual([["p1", "Мера < 200 мс & без пауз"]]);
+  });
+
   // эталон 25 — чьё: слово пользователя 30 нояб.
   it("эталон 25 · чисто — тихо: документ без признаков — notes пуст", async () => {
     const s = await fleet();
