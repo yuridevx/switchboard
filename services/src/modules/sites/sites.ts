@@ -3,7 +3,7 @@
 // по ней Worker отдаёт сайт, не зная флота) и своя база SQLite (таблицы страницы, комментарии и метки панели). Содержимое файлов держит служба файлов.
 // У сайта бывает много страниц: комментарий и метка «просмотрено» помнят свою страницу — путь файла на сайте.
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
-import { CALL_MS, kindOf, MAX_FRAME, newId, Refusal, within } from "@sb/protocol";
+import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, Refusal, within } from "@sb/protocol";
 import { log, outbound, type Ctx, type Deps, type Env, type Module, type Outside } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
 import { raise } from "../factory/contract.ts";
@@ -29,7 +29,8 @@ export type Site = {
   callsign: string;
   project?: string; commit?: string; dirty?: boolean;
   comments: boolean; marks: boolean; feedback?: string;
-  files: Record<string, { hash: string; size: number }>;
+  /** by — сессия, положившая страницу документа: ей идут комментарии к этой странице */
+  files: Record<string, { hash: string; size: number; by?: string }>;
 };
 
 const siteKey = (label: string) => `sites/${label}.json`;
@@ -99,14 +100,20 @@ async function submit(env: Env, w: Outside, label: string, s: Site, url: string)
   const rows = await db.all<{ id: number; page: string; block: string; label: string; quote: string | null; text: string }>("SELECT id, page, block, label, quote, text FROM sb_comments WHERE ticket IS NULL ORDER BY id");
   if (!rows.length) return { ticket: null, comments: 0 };
   if (!s.project) throw new Refusal("no_project", `сайт ${s.name} выложила сессия без проекта: тикет завести негде — выложите сайт из сессии проекта`);
-  const to = s.feedback ?? s.callsign;
-  const { id } = await raise(env, w, s.fleet, {
-    project: s.project, to, title: `Комментарии к сайту ${s.name} · ${rows.length}`, text: feedbackText(url, s, rows), by: FROM, trace: newId("t"),
-    ...(kindOf(to) === "session" ? { for: FEEDBACK_TERM } : {}),
-  });
-  await db.run(`UPDATE sb_comments SET ticket = ? WHERE id IN (${rows.map(() => "?").join(",")})`, id, ...rows.map((r) => r.id));
-  w.log.info("комментарии сайта ушли тикетом", { site: s.name, label, ticket: id, comments: rows.length, to });
-  return { ticket: id, comments: rows.length };
+  // у страницы документа свой автор — сессия, положившая её версию; у остальных страниц адресат один на сайт
+  const toOf = (page: string) => s.files[page]?.by ?? s.feedback ?? s.callsign;
+  let first: string | null = null;
+  for (const to of new Set(rows.map((r) => toOf(r.page)))) {
+    const mine = rows.filter((r) => toOf(r.page) === to);
+    const { id } = await raise(env, w, s.fleet, {
+      project: s.project, to, title: `Комментарии к сайту ${s.name} · ${mine.length}`, text: feedbackText(url, s, mine), by: FROM, trace: newId("t"),
+      ...(kindOf(to) === "session" ? { for: FEEDBACK_TERM } : {}),
+    });
+    await db.run(`UPDATE sb_comments SET ticket = ? WHERE id IN (${mine.map(() => "?").join(",")})`, id, ...mine.map((r) => r.id));
+    w.log.info("комментарии сайта ушли тикетом", { site: s.name, label, ticket: id, comments: mine.length, to });
+    first ??= id;
+  }
+  return { ticket: first, comments: rows.length };
 }
 
 /** Тело запроса страницы: JSON не больше предела кадра. */
@@ -137,11 +144,29 @@ export async function published(env: Env, fleet: string, name: string): Promise<
   return rec ? { url: `https://${row!.label}${env.SITES_HOST}/`, site: await rec.json<Site>() } : null;
 }
 
-/** Файл сайта текстом и его хэш — так служба документов читает разметку страницы. Файла на сайте нет — null. */
-export async function pageOf(env: Env, s: Site, path: string): Promise<{ hash: string; text: string } | null> {
-  const file = s.files[path];
-  const got = file ? await read(env, s.fleet, file.hash) : null;
-  return got ? { hash: file!.hash, text: await got.text() } : null;
+/** Поставить страницу документа на адрес проекта — вход для службы документов. Адреса ещё нет — заводится: имя называет служба
+ *  документов, адрес с секретом выдаётся здесь. Остальные страницы адреса не трогаются. by — сессия, положившая версию. */
+export async function placePage(env: Env, fleet: string, i: { name: string; project: string; path: string; hash: string; size: number; by: string }): Promise<void> {
+  const db = names(env, fleet);
+  let label = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))?.label;
+  const rec = label ? await env.FILES.get(siteKey(label)) : null;
+  const site: Site = rec ? await rec.json<Site>() : { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: true, files: {} };
+  site.files[i.path] = { hash: i.hash, size: i.size, by: i.by };
+  if (!label) {
+    label = `${i.name}-${secret()}`;
+    await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
+  }
+  await env.FILES.put(siteKey(label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" } });
+}
+
+/** Убрать страницу документа с адреса проекта. Адреса или страницы нет — убирать нечего. */
+export async function dropPage(env: Env, fleet: string, name: string, path: string): Promise<void> {
+  const row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", name);
+  const rec = row ? await env.FILES.get(siteKey(row.label)) : null;
+  if (!rec) return;
+  const site = await rec.json<Site>();
+  delete site.files[path];
+  await env.FILES.put(siteKey(row!.label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" } });
 }
 
 /** Запрос на адрес сайта: файлы сайта, скрипт панели, база и отправка комментариев. Адрес не сайта — null: запрос идёт дальше по входу служб. */
@@ -206,6 +231,8 @@ export const sites: Module = {
   handlers: {
     async "sites.put"(i: { name: string; address?: string; callsign: string; files: { path: string; hash: string; size: number }[]; commit?: string; dirty?: boolean; comments?: boolean; marks?: boolean; feedback?: string }, ctx) {
       const host = tail(ctx.env);
+      // адрес документов проекта ведёт служба документов: папкой на него не выкладывают
+      if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято документами проекта: документ кладут doc_put, а сайту дай другое имя`);
       const db = names(ctx.env, ctx.fleet);
       const was = await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name);
       if (was && i.address && i.address !== was.label) throw new Refusal("bad_input", `адрес сайта ${i.name} уже выдан: ${was.label}${host}. Сменить адрес — удалить сайт (site_remove) и выложить снова`);

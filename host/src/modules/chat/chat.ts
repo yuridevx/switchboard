@@ -61,6 +61,9 @@ export type ChatApi = {
   asked(callsign: string, from: string): void;
   /** Идущий или последний ход сессии начал человек: его сообщение ход взял первым. Host только что поднялся и хода ещё не видел — нет. */
   human(callsign: string): boolean;
+  /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
+   *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
+  word(callsign: string): { who: string; words: string } | null;
 };
 /** Всё входящее от флота — один тег с отправителем и видом. Собирает и разбирает его только этот модуль: вид следует из пути сообщения, а не из текста. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
@@ -137,6 +140,9 @@ export function make(): Module {
   const results = new Map<string, string>();
   /** от кого сообщение, которое ход ещё не взял: по нему видно, кто начал ход */
   const senders = new Map<string, string>();
+  /** слова сообщений человека, ждущих во вводе, по номеру сообщения; и сообщения человека, взятые в идущий ход, по сессии */
+  const spoken = new Map<string, string>();
+  const said = new Map<string, Array<{ who: string; words: string }>>();
   /** идущий ход уже взял своё первое сообщение */
   const begun = new Set<string>();
   /** идущий или последний ход начал человек */
@@ -167,6 +173,7 @@ export function make(): Module {
     const to = s.callsign;
     s.input(body, { priority, uuid });
     senders.set(uuid, from);
+    if (isHuman(from)) spoken.set(uuid, text);
     push(to, seen({ type: "user", uuid, from, at: host.clock.now(), message: { role: "user", content: body } }));
     lastUuid.set(to, uuid);
     // сессия занята — сообщение ждёт в очереди: его видно зрителям и его можно отменить
@@ -337,7 +344,7 @@ export function make(): Module {
 
   return {
     name: "host-chat",
-    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human: (callsign) => led.get(callsign) === true } satisfies ChatApi,
+    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human: (callsign) => led.get(callsign) === true, word: (callsign) => said.get(callsign)?.at(-1) ?? null } satisfies ChatApi,
     start(h) {
       host = h;
     },
@@ -494,15 +501,24 @@ export function make(): Module {
         const taken = (msg as { user_message_uuids?: unknown }).user_message_uuids;
         for (const uuid of Array.isArray(taken) ? (taken as string[]) : msg?.type === "user" && typeof msg.uuid === "string" ? [msg.uuid as string] : []) {
           // первая запись хода говорит, кто его начал: сообщение человека — человек; тикет, команда, итог фоновой работы — нет
+          const from = senders.get(uuid) ?? "";
           if (!begun.has(cs)) {
             begun.add(cs);
-            led.set(cs, isHuman(senders.get(uuid) ?? ""));
+            led.set(cs, isHuman(from));
+            said.set(cs, []);
           }
+          // сообщение человека, взятое в ход, — его слово для этого хода: и первое, и пришедшее посреди работы
+          if (isHuman(from) && spoken.has(uuid)) said.get(cs)!.push({ who: from, words: spoken.get(uuid)! });
+          spoken.delete(uuid);
           senders.delete(uuid);
           status(cs, uuid, "taken");
           took(s, uuid);
         }
-        if (msg?.type === "result") begun.delete(cs);
+        if (msg?.type === "result") {
+          begun.delete(cs);
+          // ход кончился — слово человека этого хода следующему не достаётся
+          said.delete(cs);
+        }
         track(s, msg);
       },
       state(s, state: SessionState, was: SessionState) {

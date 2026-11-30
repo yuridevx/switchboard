@@ -2,7 +2,6 @@
 // Определение проекта — файл factory.json в репозитории ролей: посты и правила входа — то, что заводит тикеты само.
 import { Callsign, MachineAddr, Name, Person, request, z } from "../define.ts";
 import { CALL_MS } from "../frame.ts";
-import { SiteName } from "../define.ts";
 import { FileIn, Spec } from "./session.ts";
 
 /** Адрес службы «Фабрика»: от него сессия получает тикет. */
@@ -85,7 +84,7 @@ export type EntityState = z.infer<typeof EntityState>;
  *  быть на странице документа (name — id блока на странице). */
 export const KindDef = z.strictObject({
   name: Name, title: z.string().min(1), one: z.string().optional(), about: z.string().optional(),
-  states: z.partialRecord(EntityState, z.string()).optional(), many: z.boolean().optional(), once: z.boolean().optional(),
+  states: z.partialRecord(EntityState, z.string()).optional(), many: z.boolean().optional(), once: z.boolean().optional(), all: z.boolean().optional(),
   must: z.array(z.strictObject({ name: z.string(), title: z.string() })).optional(),
 });
 export type KindDef = z.infer<typeof KindDef>;
@@ -108,8 +107,6 @@ export const FactoryDef = z.strictObject({
   posts: z.record(Name, PostDef).default({}),
   /** правила входа: что заводит тикеты само */
   on: z.array(RuleDef).default([]),
-  /** сайт фабрики: на нём лежат страницы её документов, комментарии к ним и метки «прочитано» */
-  site: SiteName.optional(),
   /** виды документов фабрики: как зовутся, как зовутся их состояния и схема вида — какие блоки обязаны быть на странице */
   kinds: z.array(KindDef).default([]),
   /** места проекта: дерево, по которому лежат документы и работа */

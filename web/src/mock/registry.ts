@@ -43,7 +43,7 @@ const aboutOf = (e: Entity): string =>
 /** Каждому документу — описание, версия и теги через весь проект; lacks — каких блоков, обязательных для вида, на странице нет. */
 const dress = (rows: Entity[], about: Record<string, string>, tags: Record<string, string[]>, lacks: Record<string, string[]> = {}): Entity[] => rows.map((e) => ({
   ...e, about: about[e.id] ?? e.about ?? aboutOf(e), rev: e.rev ?? 1,
-  ...(tags[e.id] ? { tags: [...(e.tags ?? []), ...tags[e.id]!] } : {}), ...(lacks[e.id] ? { lacks: lacks[e.id]! } : {}),
+  ...(tags[e.id] ? { tags: [...(e.tags ?? []), ...tags[e.id]!] } : {}), ...(lacks[e.id] ? { notes: lacks[e.id]!.map((block) => ({ sign: "блок", text: `нет блока ${block}`, block })) } : {}),
 }));
 /** Места проекта — список устава: путь, имя и одна строка, что это. */
 const places = (tree: Array<[place: string, id: string, title: string, note?: string]>): PlaceDef[] => tree.map(([place, id, title, note]) => ({ path: place ? `${place}/${id}` : id, title, ...(note ? { about: note } : {}) }));

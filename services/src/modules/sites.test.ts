@@ -2,11 +2,13 @@
 import { describe, expect, it } from "vitest";
 import { ok, type SessionRow, type Ticket } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
+import { placePage } from "./sites/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
 
 const A = "a".repeat(64), B = "b".repeat(64), C = "c".repeat(64);
 const TAIL = "-t.sites.test";
 const CS = "design@laptop";
+const CODER = "coder@laptop";
 
 /** Содержимое в хранилище флота — так, как его кладёт загрузка по ссылке. */
 const stored = (s: Stand, hash: string, body: string) => s.env.FILES.put(`files/${s.fleet}/${hash}`, body);
@@ -121,6 +123,15 @@ describe("сайты: адрес", () => {
     expect(await put(s, { name: "x", address: "a.b" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
+  // чьё: код — адрес документов проекта ведёт служба документов: выкладка папкой на имя с началом docs- не проходит
+  it("имя docs-… занято документами проекта: sites.put — отказ taken, сайта под именем нет", async () => {
+    const s = await fleet();
+    for (const name of ["docs-site", "docs-anything"]) expect(await put(s, { name })).toMatchObject({ ok: false, error: "taken" });
+    expect(await s.ask("site.get", { name: "docs-site" })).toMatchObject({ ok: false, error: "no_site" });
+    // похожее имя без дефиса — обычный сайт
+    expect((await put(s, { name: "docsite" })).ok).toBe(true);
+  });
+
   it("у флота нет адреса сайтов — выкладка отказывает словом", async () => {
     const s = stand(undefined, { env: { SITES_HOST: undefined } });
     expect(await s.ask("sites.put", { name: "inbox", callsign: CS, files: [] }, "klaptop")).toMatchObject({ ok: false, error: "no_sites" });
@@ -214,6 +225,30 @@ describe("сайты: база и панель", () => {
     const t = ((await s.ask("ticket.list", { ticket: "site-1" })).result as { tickets: Ticket[] }).tickets[0]!;
     expect(t.text).toContain("1. Страница index.html · Блок «order» · элемент «Шаг»\n   На главной шаг лишний.");
     expect(t.text).toContain("2. Страница pages/flow.html · Блок «order» · элемент «Шаг»\n   На схеме шага нет.");
+  });
+
+  // чьё: слово пользователя 30 нояб. (дизайн «Документ — один файл»: страница документа — его версия, правит её тот, кто её положил)
+  it("комментарий к странице документа уходит тикетом автору её версии: две страницы двух авторов — два тикета; новая версия — новому автору", async () => {
+    const s = await fleet();
+    s.state.sessions.push(session(CODER, "site"));
+    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
+    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "dodge.html", hash: B, size: 18, by: CODER });
+    const url = ((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url;
+    const add = (at: string, text: string) => sql(s, url, "INSERT INTO sb_comments (page, block, el, label, quote, text, at) VALUES (?, '', '0/1', 'Шаг', NULL, ?, 1)", at, text);
+    await add("plan.html", "В плане шаг лишний.");
+    await add("dodge.html", "У уворота нет отката.");
+    expect(await (await page(s, url, "/_sb/submit", {})).json()).toMatchObject({ comments: 2 });
+    // список проекта несёт тикеты без текста: текст — у тикета по номеру
+    const one = async (id: string) => ((await s.ask("ticket.list", { ticket: id })).result as { tickets: Ticket[] }).tickets[0]!;
+    const tickets = async () => Promise.all(((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets.map((t) => one(t.id)));
+    const sent = await tickets();
+    expect(sent.map((t) => [t.to, t.text?.includes("В плане шаг лишний."), t.text?.includes("У уворота нет отката.")]).sort()).toEqual([[CODER, false, true], [CS, true, false]].sort());
+    // новую версию плана положил другой автор — комментарий к ней идёт ему
+    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: C, size: 14, by: CODER });
+    await add("plan.html", "Теперь шаг на месте.");
+    await page(s, url, "/_sb/submit", {});
+    const last = (await tickets()).find((t) => t.text?.includes("Теперь шаг на месте."))!;
+    expect(last.to).toBe(CODER);
   });
 
   // чьё: код — сайт по имени нужен пульту: адрес страниц документов и сессия, которая их ведёт

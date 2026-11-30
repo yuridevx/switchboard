@@ -89,9 +89,9 @@ describe("знание о флоте", () => {
   });
 
   // чьё: слово пользователя 30 нояб. («делай» по «Документам»): сессия любого проекта знает, что закреплённому нельзя противоречить и как положить документ
-  it("страница «Документы»: три рода частей, как положить документ, страница под 760 px, отказы замка; в инструкциях — doc_list и одна ссылка на страницу", async () => {
+  it("страница «Документы»: что в документе, как взять и положить файл, страница под 760 px, отказы замка, как писать; в инструкциях — doc_list и одна ссылка на страницу", async () => {
     const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/docs" }, "klaptop", SESSION)).result.contents[0].text as string;
-    for (const word of ["doc_list", "doc_get", "doc_put", "doc_check", "doc_remove", "doc_log", "site_publish", "factory_get", "data-part", "data-block", "760 px", "fixed_missing", "offer_missing", "Закрепляет только человек"]) expect(page, word).toContain(word);
+    for (const word of ["doc_list", "doc_get", "doc_take", "doc_put", "doc_check", "doc_remove", "doc_log", "factory_get", "data-part", "data-tip", "data-block", "text/markdown", "760 px", "fixed_missing", "fixed_changed", "word: true", "Как писать"]) expect(page, word).toContain(word);
     expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/docs"))).toHaveLength(1);
     expect(RULES).toContain("doc_list {place}");
     expect(RULES.length).toBeLessThanOrEqual(4096);
