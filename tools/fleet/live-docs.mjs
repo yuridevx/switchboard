@@ -45,6 +45,8 @@ await check(async (t) => {
   await t.step("сессия проекта рисует страницу, выкладывает сайт и кладёт документ с предложением — оно ждёт слова", async () => {
     author = await t.session({ name: "docs-author", project: PROJECT });
     const reply = await author.turn(script(
+      // сайту флота обязателен index.html: у сайта фабрики это оглавление страниц для человека
+      tool("Write", { file_path: `${author.cwd}/site/index.html`, content: `<!doctype html><meta charset="utf-8"><title>Документы</title><a href="${page}">Правила ядра</a>` }),
       tool("Write", { file_path: `${author.cwd}/site/${page}`, content: html(true) }),
       tool("mcp__fleet__site_publish", { to: author.callsign, dir: "site", name: SITE }),
       tool("mcp__fleet__doc_put", { project: PROJECT, doc, place: PLACE, kind: KIND, title: `Правила ядра ${tag}`, about: "Что ядру можно и чего нельзя", page, why: "первая версия", words, offers: [{ id: part, text: `Ядро не зависит от краёв ${tag}` }] }),
@@ -54,7 +56,9 @@ await check(async (t) => {
     if (put.refused || JSON.parse(put.text).rev !== 1) throw new Error(`документ не положен: ${put.text.slice(0, 300)}`);
     const got = await list(), row = got.docs.find((d) => d.id === doc), p = got.parts.find((x) => x.id === part);
     if (row?.state !== "ask" || row.rev !== 1 || p?.state !== "ask" || p.src?.session !== author.callsign || p.src?.words !== words) throw new Error(`документ или предложение не те: ${JSON.stringify({ row, p })}`);
-    if (!got.index.includes(`🟡 Ядро не зависит от краёв ${tag}`)) throw new Error("предложения нет в оглавлении проекта");
+    // предложение стоит в оглавлении своего места — там, где его документ
+    const here = (await t.must("doc.list", { project: PROJECT, place: PLACE })).index;
+    if (!here.includes(`🟡 Ядро не зависит от краёв ${tag}`) || !here.includes(`(page/${doc})`)) throw new Error(`предложения нет в оглавлении места: ${here.slice(0, 300)}`);
     return `${doc} · версия 1 · предложение от ${p.src.session}`;
   });
 

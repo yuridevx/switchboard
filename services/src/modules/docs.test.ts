@@ -413,4 +413,14 @@ describe("документы: код службы", () => {
     expect(await put(s)).toMatchObject({ ok: false, error: "no_page" });
     expect((await list(s)).docs).toEqual([]);
   });
+
+  // эталон 18 — чьё: слово пользователя («предложения тоже должны закрепляться в документ»: документ несёт предложения целиком)
+  it("эталон 18 · предложение, которое ждёт слова, приходит с новыми словами — слова части обновляются; чего в списке нет, то снято", async () => {
+    const s = await fleet();
+    await publish(s, { "pages/plan.html": html(anchor("p1", P1), anchor("p2", P2)) });
+    expect(await put(s, { offers: [{ id: "p1", text: P1 }, { id: "p2", text: P2 }] })).toMatchObject({ ok: true });
+    expect(await put(s, { why: "уточнил", offers: [{ id: "p1", text: "Уворот не прерывает начатый удар", held: "etalon" }] })).toMatchObject({ ok: true, result: { rev: 2 } });
+    const parts = (await list(s)).parts.filter((p) => p.doc === "plan");
+    expect(parts.map((p) => [p.id, p.text, p.state, p.held])).toEqual([["p1", "Уворот не прерывает начатый удар", "ask", "etalon"]]);
+  });
 });

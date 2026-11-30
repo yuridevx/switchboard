@@ -707,11 +707,12 @@ const inside = (r) => r.top >= 0 && r.left >= 0 && r.bottom <= r.vh && r.right <
     await p.waitForFunction(() => [...document.querySelectorAll(".tchat .me")].some((e) => /почему знаток держит пять часов/.test(e.textContent ?? "")));
     check("журнал → разговор: колонка сессии открыла разговор, в котором положили документ", /show@server/.test(await p.locator(".tchat .conv-head").textContent()));
     await shot(p, "log-to-talk");
-    // прежняя версия открывается страницей
+    // прежняя версия открывается текстом: страницу прежней версии сайт не хранит
     await info.locator('[data-rev="1"]').click();
     await p.waitForSelector('.tver[data-rev="1"]');
-    const old = await frame(p, "#n-inbox");
-    check("версии: прежняя версия — страницей, шага «Дедуп» на ней ещё нет", (await count(old.locator("#n-dedupe"))) === 0 && /^Версия 1 из 3/.test(await p.locator(".tver").textContent()));
+    await p.waitForSelector(".tagent pre:not(:empty)");
+    const old = await p.locator(".tagent pre").textContent();
+    check("версии: прежняя версия — её текстом для агента: предложения про «Дедуп» в ней ещё нет; страницы и переключателя видов нет", !/Дедуп/.test(old) && /^# Как баг идёт от входа до ревью/.test(old) && /^Версия 1 из 3/.test(await p.locator(".tver").textContent()) && (await count(p.locator(".tphead .tforms"))) === 0 && !(await p.locator("iframe.siteframe").isVisible()), old.slice(0, 200));
     await shot(p, "doc-version");
     await p.locator(".tver .gwhere").click();
     await p.locator(".tver").waitFor({ state: "detached" });

@@ -228,6 +228,8 @@ export const docs: Module = {
         lacks: lacks.length ? JSON.stringify(lacks) : null, free: i.free ?? was?.free ?? "",
       };
       const ids = new Set(offers.map((o) => o.id)), fresh = offers.filter((o) => !mine.some((p) => p.id === o.id));
+      // предложение, которое уже ждёт слова, приходит с нынешними словами: документ несёт предложения целиком
+      const again = offers.filter((o) => mine.some((p) => p.id === o.id && p.state === "ask"));
       // связи: части других документов, которые страница показывает, и документы и места, на которые она ссылается
       const pages = new Map(b.docs.map((r) => [r.page, r.id]));
       const shows = [...seen.parts].filter((id) => b.parts.some((p) => p.id === id && p.doc !== i.doc));
@@ -245,6 +247,7 @@ export const docs: Module = {
           ["DELETE FROM gone WHERE id = ?", o.id],
           line(now, { doc: i.doc, part: o.id, who: by, what: "offer", text: o.text, words: i.words, session, rev }),
         ]),
+        ...again.map((o): Op => ["UPDATE parts SET text = ?, held = ?, instead = ? WHERE id = ?", o.text, o.held ?? null, o.instead ?? null, o.id]),
         ["DELETE FROM refs WHERE src = ?", i.doc],
         ...shows.map((id): Op => ["INSERT INTO refs (src, part) VALUES (?, ?)", i.doc, id]),
         ...to.map((dest): Op => ["INSERT INTO refs (src, dest) VALUES (?, ?)", i.doc, dest]),
@@ -253,7 +256,7 @@ export const docs: Module = {
       // текст этой версии — такой, каким документ станет после записи
       const after: Book = {
         docs: [...b.docs.filter((r) => r.id !== i.doc), next],
-        parts: [...b.parts.filter((p) => !(p.doc === i.doc && p.state === "ask" && !ids.has(p.id))), ...fresh.map((o): PartRow => ({ id: o.id, doc: i.doc, text: o.text, state: "ask", held: o.held ?? null, whole: o.whole ? 1 : 0, instead: o.instead ?? null, note: null, ticket: null, who: by, at: now, words: i.words ?? null, session }))],
+        parts: [...b.parts.filter((p) => !(p.doc === i.doc && p.state === "ask" && !ids.has(p.id))).map((p) => { const o = again.find((x) => x.id === p.id); return o ? { ...p, text: o.text, held: o.held ?? null, instead: o.instead ?? null } : p; }), ...fresh.map((o): PartRow => ({ id: o.id, doc: i.doc, text: o.text, state: "ask", held: o.held ?? null, whole: o.whole ? 1 : 0, instead: o.instead ?? null, note: null, ticket: null, who: by, at: now, words: i.words ?? null, session }))],
         refs: [...b.refs.filter((x) => x.src !== i.doc), ...shows.map((id): RefRow => ({ src: i.doc, part: id, dest: null })), ...to.map((dest): RefRow => ({ src: i.doc, part: null, dest }))],
       };
       await d.batch([...ops, ["INSERT INTO vers (doc, rev, at, hash, md) VALUES (?, ?, ?, ?, ?)", i.doc, rev, now, page.hash, mdOf(after, kinds, next)]]);
