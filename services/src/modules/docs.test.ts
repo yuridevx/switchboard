@@ -220,6 +220,25 @@ describe("документы: замок и слово человека", () => 
     expect((await logOf(s, { doc: "plan" })).slice(0, 2).map((e) => [e.what, e.part])).toEqual(expect.arrayContaining([["yes", "p1b"], ["drop", "p1"]]));
   });
 
+  // чьё: слово пользователя 30 нояб. («ни в бэклог, сразу делай») и факт прода: готовое предложение словом не закреплялось,
+  // а в журнал вставало всё сообщение хода вместе с указаниями
+  it("по слову: yes закрепляет названное предложение, остальные ждут; в журнале — цитата, если она стоит в сообщении, иначе сообщение целиком", async () => {
+    const s = await fleet();
+    const html = page([el("p1", P1), el("p2", P2)]);
+    result(await put(s, "plan", html, { words: WORDS }));
+    const MSG = "Закрепи уворот: «уворот не должен прерывать удар». Остальное посмотрю сам, отчёт пришли таблицей.";
+    // yes без слова человека не проходит; имя, которого на странице нет, — отказ
+    expect(await put(s, "plan", html, { yes: ["p1"] })).toMatchObject({ ok: false, error: "no_word" });
+    expect(await put(s, "plan", html, { yes: ["ghost"], said: { who: YURI, words: MSG } })).toMatchObject({ ok: false, error: "no_part" });
+    result(await put(s, "plan", html, { yes: ["p1"], words: "«уворот не должен прерывать удар»", said: { who: YURI, words: MSG } }));
+    const got = await list(s);
+    expect(got.parts.find((p) => p.id === "p1")).toMatchObject({ state: "none", src: { who: YURI, words: "уворот не должен прерывать удар" } });
+    expect(got.parts.find((p) => p.id === "p2")).toMatchObject({ state: "ask" });
+    // цитаты в сообщении нет — словом встаёт сообщение целиком
+    result(await put(s, "plan", html, { yes: ["p2"], words: "неуязвимость должна быть короткой", said: { who: YURI, words: MSG } }));
+    expect((await list(s)).parts.find((p) => p.id === "p2")).toMatchObject({ state: "none", src: { who: YURI, words: MSG } });
+  });
+
   // эталон 19 — чьё: слово пользователя 30 нояб. («изменить закреплённое, но только по моему слову»; «всё, что могу я»)
   it("эталон 19 · по слову: изменённые слова приняты, новая часть закреплена сразу, часть без элемента снята; в журнале — кто и какими словами", async () => {
     const s = await fleet();

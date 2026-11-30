@@ -69,7 +69,7 @@ export function make(): Module {
     },
     requests: {
       // Документ — один файл: его читает машина, а не модель. Файл уходит в хранилище флота под своим хэшем, службе — имя и хэш
-      async "doc.put"({ to, path, why, words, word }: { to: string; path: string; why: string; words?: string; word?: boolean }, ctx: Ctx) {
+      async "doc.put"({ to, path, why, words, word, yes }: { to: string; path: string; why: string; words?: string; word?: boolean; yes?: string[] }, ctx: Ctx) {
         const s = own(to, ctx);
         const t0 = host.clock.now();
         const file = pathOf(s, path);
@@ -81,7 +81,7 @@ export function make(): Module {
         if (word && !spoken) throw new Refusal("no_word", "в идущий ход не взято сообщение человека: закреплённое меняет его слово. Предложи замену — она будет ждать слова");
         const put = await files().put(basename(file), readFileSync(file), ctx.signal);
         const said = spoken ? { who: personOf(spoken.who) ?? spoken.who, words: spoken.words } : undefined;
-        const r = await host.call(docStore, { callsign: to, doc, hash: put.hash, size: put.size, why, ...(words ? { words } : {}), ...(said ? { said } : {}) });
+        const r = await host.call(docStore, { callsign: to, doc, hash: put.hash, size: put.size, why, ...(words ? { words } : {}), ...(said ? { said } : {}), ...(yes?.length ? { yes } : {}) });
         ctx.log.info("doc_put", { callsign: to, doc, rev: r.rev, size: put.size, notes: r.notes.length, ms: host.clock.now() - t0, ...(said ? { word: said.who } : {}) });
         return { doc, rev: r.rev, notes: r.notes };
       },
