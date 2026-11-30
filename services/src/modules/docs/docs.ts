@@ -339,6 +339,10 @@ export const docs: Module = {
       const session = kindOf(by) === "session" ? by : null;
       const born = own.filter((x) => !mine.some((m) => m.id === x.id)), again = own.filter((x) => mine.some((m) => m.id === x.id && m.state === "ask"));
       const ops: Op[] = [], fix: Array<{ id: string; doc: string; text: string; held?: Held | null }> = [];
+      // новый документ начинается с чистого листа: строки под его именем — от убранного документа с тем же именем — уходят,
+      // а новая часть вытесняет одноимённую часть документа, которого нет
+      if (!was) ops.push(["DELETE FROM parts WHERE doc = ?", i.doc], ["DELETE FROM log WHERE doc = ?", i.doc], ["DELETE FROM ver WHERE doc = ?", i.doc]);
+      for (const x of own.filter((o) => !mine.some((m) => m.id === o.id))) ops.push(["DELETE FROM parts WHERE id = ? AND doc NOT IN (SELECT id FROM doc)", x.id]);
       // предложения, которых на странице больше нет, сняты
       for (const x of mine.filter((m) => m.state === "ask" && !onPage.has(m.id))) ops.push(["DELETE FROM parts WHERE id = ?", x.id]);
       // предложение с новыми словами — снова строка журнала: её читают подписчики и по ней задаются вопросы проверки

@@ -460,6 +460,17 @@ describe("документы: оглавление, текст для агент
     await gone.text();
     expect((await s.http(new URL("plan.html", url).href)).status).toBe(200);
   });
+
+  // чьё: факт прода 30 нояб. — документ с именем, под которым в записях остались строки, не клался: отказ записей
+  it("убранный документ кладётся заново под тем же именем: версия 1, журнал только новый", async () => {
+    const s = await fleet();
+    result(await put(s, "draft", page(el("d1", P1), { title: "Черновик" }), { words: WORDS }));
+    result(await put(s, "draft", page(el("d1", P2), { title: "Черновик" }), { words: WORDS }));
+    result(await s.ask("doc.remove", { doc: "draft" }, "klaptop", CS));
+    const r = result<Stored>(await put(s, "draft", page(el("d1", P1), { title: "Черновик" }), { words: WORDS }));
+    expect(r.rev).toBe(1);
+    expect((await list(s)).parts.filter((p) => p.doc === "draft").map((p) => p.text)).toEqual([P1]);
+  });
 });
 
 describe("документы: замечания к версии", () => {
