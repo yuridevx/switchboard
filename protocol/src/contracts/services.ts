@@ -195,20 +195,35 @@ export type Protocol = z.infer<typeof Protocol>;
 /** Дополнения ключа провайдера: settings — настройки сессии на этом ключе; env — окружение сессии;
  *  cache — сколько минут живёт кэш разговора у этого провайдера: сам он срока не называет (нет или 0 — срок неизвестен). */
 const KeyOpts = { settings: z.record(z.string(), z.unknown()).optional(), env: z.record(z.string(), z.string()).optional(), cache: z.number().nonnegative().optional() };
-/** Как флот пользуется аккаунтом Claude: off — выключен: ни одного вызова его токеном, ни сессий, ни проб, ни каталога; first — первым: новая и остывшая
- *  сессия любой модели сначала выбирает среди годных аккаунтов «первым»; auto — выбор по счёту. */
-export const USES = ["off", "auto", "first"] as const;
-export const Use = z.enum(USES);
-export type Use = z.infer<typeof Use>;
-/** Положение рычага словами — одно на флот: строка истории службы ключей и подсказки экрана аккаунтов. */
-export const USE_WORD: Record<Use, string> = { off: "выключен", auto: "по счёту", first: "первым" };
+/** Канал аккаунта Claude: fable — сессии Fable, other — сессии обычных моделей. Оба канала тратят одну неделю аккаунта; у Fable в ней свой потолок. */
+export const CHANNELS = ["fable", "other"] as const;
+export const Channel = z.enum(CHANNELS);
+export type Channel = z.infer<typeof Channel>;
+/** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
+export const channelOf = (model?: string | null): Channel => (/fable/i.test(model ?? "") ? "fable" : "other");
+/** Режим канала — ступень аккаунта в выборе сессии этого канала: off — выключен: сессии канала аккаунт не берут, идущий вызов машина обрывает;
+ *  auto — по счёту; first — первым; burn — выжечь: раньше «первым». Оба канала выключены — аккаунт выключен: ни одного вызова его токеном. */
+export const MODES = ["off", "auto", "first", "burn"] as const;
+export const ChannelMode = z.enum(MODES);
+export type ChannelMode = z.infer<typeof ChannelMode>;
+/** Режим словами — одно на флот: строка истории службы ключей и подсказки экрана. */
+export const MODE_WORD: Record<ChannelMode, string> = { off: "выключен", auto: "по счёту", first: "первым", burn: "выжечь" };
+/** Канал в записи аккаунта. pull — «все сюда», час нажатия, мс (его ставит служба ключей): сессии канала по всему флоту, привязанные раньше этого часа,
+ *  переходят на этот аккаунт сразу — идущий вызов обрывается и повторяется здесь; ход, который не возобновился, получает «Продолжай». */
+export const ChannelUse = z.object({ mode: ChannelMode, pull: z.number().optional() });
+export type ChannelUse = z.infer<typeof ChannelUse>;
+export const Channels = z.object({ fable: ChannelUse.optional(), other: ChannelUse.optional() });
+/** Правка канала: новый режим и (или) «все сюда». */
+const ChannelSet = z.object({ mode: ChannelMode.optional(), pull: z.literal(true).optional() });
+export type Channels = z.infer<typeof Channels>;
+/** Куда подключён проект: только к названным аккаунтам Claude. Записи нет (и у сессии без проекта) — любой аккаунт. Пустой список снимает подключение. */
+export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()) });
+export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
   name: z.string(), protocol: z.string(), base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
-  /** у аккаунта Claude: беречь запас недели под Fable */
-  keep: z.boolean().optional(),
-  /** у аккаунта Claude: как флот им пользуется */
-  use: Use.optional(),
+  /** у аккаунта Claude: режимы двух каналов; канал не назван — по счёту */
+  channels: Channels.optional(),
   /** у аккаунта Claude: до какого времени действует токен, мс — год от записи значения */
   expires: z.number().optional(),
   /** сколько сессий флота сейчас идёт на этом ключе */
@@ -224,14 +239,24 @@ export const keysLimits = request("keys.limits", {
   input: z.object({ name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })) }), output: Done,
 });
 export const keysList = request("keys.list", {
-  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта Claude — keep (беречь запас недели под Fable) и use (off — выключен, auto — по счёту, first — тратится первым). Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
-  input: Empty, output: z.object({ keys: z.array(KeyRow) }),
+  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта Claude — channels (режим канала fable и канала other: off — выключен, auto — по счёту, first — первым, burn — выжечь). order — ручной порядок траты аккаунтов; routes — к каким аккаунтам подключены проекты. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
+  /** order — ручной порядок траты аккаунтов Claude: имена, первым тратится первый; не назван — порядок считает машина по отставанию от темпа */
+  input: Empty, output: z.object({ keys: z.array(KeyRow), order: z.array(z.string()).optional(), /** куда подключены проекты */ routes: z.array(ProjectRoute).optional() }),
+});
+export const keysRoute = request("keys.route", {
+  owner: "keys", target: "service", admin: true, tool: "Подключить проект к аккаунтам Claude: accounts — имена аккаунтов, только их выбирают сессии проекта; пустой список — снять подключение: любой аккаунт. Сессии проекта переходят со следующего вызова модели.", example: {"project":"site","accounts":["a@b.c"]},
+  input: ProjectRoute, output: Done,
+});
+/** Порядок траты аккаунтов Claude одной записью: names — ручной порядок, первым тратится первый; null — порядок считает машина. */
+export const keysOrder = request("keys.order", {
+  owner: "keys", target: "service", admin: true, tool: "Порядок траты аккаунтов Claude: names — имена аккаунтов, первым тратится первый; null — порядок считает машина: раньше тот, кто сильнее отстаёт от темпа.", example: {"names":null},
+  input: z.object({ names: z.array(z.string()).nullable() }), output: Done,
 });
 /** value не задан — правятся только свойства уже записанного ключа. */
 export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
-  tool: "Записать ключ флота: name — имя (у аккаунта Claude — почта), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; chatgpt — аккаунт ChatGPT, value — refresh-токен входа), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера, keep — беречь запас недели аккаунта под Fable, use — как флот пользуется аккаунтом Claude: off — выключен (ни одного вызова, токен остаётся), first — тратить первым, auto — по счёту.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
-  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), keep: z.boolean().optional(), use: Use.optional(), ...KeyOpts }), output: Done,
+  tool: "Записать ключ флота: name — имя (у аккаунта Claude — почта), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; chatgpt — аккаунт ChatGPT, value — refresh-токен входа), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта Claude: channels — режим канала fable и канала other (off, auto, first, burn; назван один канал — второй не меняется); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
+  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional() }).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; family — семейство (группа в списке); window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */

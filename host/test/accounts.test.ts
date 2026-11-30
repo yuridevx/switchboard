@@ -1,20 +1,25 @@
 // Эталоны машины дизайна «Аккаунты и модели»: выбор аккаунта, привязка сессии, отказы Claude, провайдеры, сверка модели, «/model».
 // Claude на стенде — локальный сервер: отвечает статусом и заголовками лимитов, как настоящий. Источник свойства — над каждым эталоном.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
+import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as accounts, type AccountsApi } from "../src/modules/accounts/accounts.ts";
-import { choose, fits, nextReset, type Account } from "../src/modules/accounts/limits.ts";
+import { choose, nextReset, open, type Account } from "../src/modules/accounts/limits.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
+/** Ответы поддельного Claude, чей поток тест держит открытым. */
+const held: ServerResponse[] = [];
+/** Отпустить удержанные потоки: Claude договорил. */
+const release = () => { for (const r of held.splice(0)) r.end('event: message_stop\ndata: {"type":"message_stop"}\n\n'); };
 afterEach(async () => {
+  release();
   await st?.stop();
   st = undefined;
   for (const s of servers.splice(0)) {
@@ -35,20 +40,27 @@ const CATALOG = [
 ];
 const ORCA = [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }];
 
-/** Запись аккаунта: неделя и окно Fable с часом сброса через hours часов; use — рычаг аккаунта. */
-type Preset = { week?: number; hours?: number; fable?: number; keep?: boolean; use?: Account["use"] };
+type Channel = keyof Account["channels"];
+type Mode = Account["channels"]["fable"]["mode"];
+/** Запись аккаунта: неделя и окно Fable с часом сброса через hours часов; mode — режим обоих каналов, fableMode и otherMode — одного;
+ *  pull — «все сюда» канала: час нажатия, мс. */
+type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>> };
+const channels = (p: Preset): Account["channels"] => ({
+  fable: { mode: p.fableMode ?? p.mode ?? "auto", ...(p.pull?.fable ? { pull: p.pull.fable } : {}) },
+  other: { mode: p.otherMode ?? p.mode ?? "auto", ...(p.pull?.other ? { pull: p.pull.other } : {}) },
+});
 const record = (p: Preset): Account => ({
-  ok: true, keep: p.keep ?? false, ...(p.use ? { use: p.use } : {}), limits: {
+  ok: true, channels: channels(p), limits: {
     ...(p.week !== undefined ? { seven_day: { used: p.week, resets: T0 + (p.hours ?? 100) * HOUR, at: T0 } } : {}),
     ...(p.fable !== undefined ? { seven_day_overage_included: { used: p.fable, resets: T0 + (p.hours ?? 100) * HOUR, at: T0 } } : {}),
   },
 });
 const book = (all: Record<string, Preset>) => Object.fromEntries(Object.entries(all).map(([n, p]) => [n, record(p)]));
 /** Выбор аккаунта чистым правилом на часах T0. */
-const pick = (all: Record<string, Preset>, fable = false, warm: Record<string, number> = {}) => choose(book(all), fable, warm, T0);
+const pick = (all: Record<string, Preset>, channel: Channel = "other", warm: Record<string, number> = {}) => choose(book(all), { channel }, warm, T0);
 
 type Hit = { account: string; model: string; headers: IncomingHttpHeaders };
-type Reply = { status?: number; headers?: Record<string, string>; /** тело ответа: у отказа — что написал провайдер */ body?: unknown };
+type Reply = { status?: number; headers?: Record<string, string>; /** тело ответа: у отказа — что написал провайдер */ body?: unknown; /** поток ответа открыт, пока тест его не отпустит */ hold?: boolean };
 const sec = (ms: number) => String(Math.floor(ms / 1000));
 const U = "anthropic-ratelimit-unified";
 /** Заголовки лимитов обычного ответа Claude. */
@@ -74,6 +86,13 @@ async function claudeApi(answer: (hit: Hit, n: number) => Reply): Promise<{ url:
       hits.push(hit);
       signal();
       const a = answer(hit, hits.length);
+      if (a.hold) {
+        // ответ начат и идёт: заголовки и первое событие ушли, конец — по release()
+        res.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_${hits.length}`, ...a.headers });
+        res.write('event: message_start\ndata: {"type":"message_start"}\n\n');
+        held.push(res);
+        return;
+      }
       res.writeHead(a.status ?? 200, { "content-type": "application/json", "request-id": `req_${hits.length}`, ...a.headers }).end(JSON.stringify(a.body ?? { type: a.status && a.status >= 400 ? "error" : "message" }));
     });
   });
@@ -86,7 +105,7 @@ async function claudeApi(answer: (hit: Hit, n: number) => Reply): Promise<{ url:
 const raised: Array<{ project: string; on: string; key: string; text: string }> = [];
 
 /** Флот на стенде: аккаунты Claude с заданными окнами, провайдер orca, поддельный Claude. */
-async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) => Reply = () => ({}), o: { home?: string; extra?: Module[] } = {}) {
+async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) => Reply = () => ({}), o: { home?: string; extra?: Module[]; order?: string[]; routes?: Route[] } = {}) {
   raised.length = 0;
   const api = await claudeApi(answer);
   const home = o.home ?? mkdtempSync(join(tmpdir(), "sb2-host-"));
@@ -97,9 +116,12 @@ async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) 
   st = await stand({ home, modules: [...(o.extra ?? []), accounts(), proxy()] });
   st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
   st.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
-  /** limits — окна аккаунта, которые знает флот (служба ключей) */
-  const names: { list: string[]; limits: Record<string, Array<{ name: string; used: number; resets?: number; at: number }>> } = { list: Object.keys(all), limits: {} };
-  st.services.handlers["keys.list"] = () => ({ keys: [...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", keep: all[n]?.keep ?? false, ...(all[n]?.use ? { use: all[n]!.use } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })), { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" }] });
+  /** limits — окна аккаунта, которые знает флот (служба ключей); order — ручной порядок траты; routes — подключения проектов */
+  const names: { list: string[]; limits: Record<string, Array<{ name: string; used: number; resets?: number; at: number }>>; order?: string[]; routes?: Route[] } = { list: Object.keys(all), limits: {}, ...(o.order ? { order: o.order } : {}), ...(o.routes ? { routes: o.routes } : {}) };
+  st.services.handlers["keys.list"] = () => ({
+    keys: [...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })), { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" }],
+    ...(names.order ? { order: names.order } : {}), ...(names.routes ? { routes: names.routes } : {}),
+  });
   st.services.handlers["keys.value"] = (f: any) => (f.name === "orca" ? { value: "sk-orca", protocol: "anthropic", base: api.url } : { value: `tok-${f.name}`, protocol: "claude", base: api.url });
   st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : ORCA });
   st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
@@ -131,8 +153,22 @@ const liveCli = () => {
     return { code: r.ok ? 0 : 1, out: await r.text() };
   };
 };
-/** Запись машины в хранилище: аккаунты, как их записал модуль. */
-const stored = () => JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine.accounts as Record<string, Account>;
+/** Запись машины в хранилище: аккаунты, порядок и подключения проектов, как их записал модуль. */
+const machine = () => JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine as { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, string[]> };
+const stored = () => machine().accounts;
+/** Подключение проекта к аккаунтам в ответе keys.list. */
+type Route = { project: string; accounts: string[] };
+/** Ключи изменились во «Флоте»: кадр «ключи изменились», машина перечитала список ключей — пока не сбудется done. */
+const rekey = async (done: () => unknown, what: string) => {
+  st!.link.deliver({ type: "changed", what: "keys" });
+  await until(done, what);
+};
+/** Сессия занята ходом: её вызов модели идёт. */
+const busy = async (cs: string) => {
+  st!.proc(cs).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+  await until(() => st!.kernel.sessions.get(cs)!.state === "busy", `${cs} busy`);
+};
+const continued = (cs: string) => st!.proc(cs).inputs.some((i) => i.message.content === "Продолжай");
 
 describe("выбор аккаунта — правило", () => {
   // чьё: слово пользователя 11 нояб. — ближний сброс первым
@@ -140,11 +176,11 @@ describe("выбор аккаунта — правило", () => {
     expect(pick({ [A]: { week: 0.4, hours: 72 }, [B]: { week: 0.4, hours: 21 } }).account).toBe(B);
   });
 
-  // чьё: слово пользователя 15 нояб. — «выбирать самый подходящий аккаунт»
-  it("у ближнего по сбросу осталось 3 % на 2 часа, у другого 60 % на 30 часов — берётся второй: счёт 2 % в час против 1,5", () => {
+  // чьё: слово пользователя 15 нояб. — «выбирать самый подходящий аккаунт»; счёт — отставание от темпа, чьё: код
+  it("у ближнего по сбросу осталось 3 % на 2 часа, у другого 60 % на 30 часов — берётся второй: отставание 3,36 против 2,52", () => {
     const r = pick({ [A]: { week: 0.97, hours: 2 }, [B]: { week: 0.4, hours: 30 } });
     expect(r.account).toBe(B);
-    expect(r.candidates.map((c) => [c.account, Math.round(c.score * 1000) / 10])).toEqual([[A, 1.5], [B, 2]]);
+    expect(r.candidates.map((c) => [c.account, Math.round(c.score * 100) / 100])).toEqual([[A, 2.52], [B, 3.36]]);
   });
 
   // чьё: слово пользователя 15 нояб. — «максимальная параллельность»
@@ -152,37 +188,23 @@ describe("выбор аккаунта — правило", () => {
     const all = { [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.6, hours: 20 }, [C]: { week: 0.8, hours: 20 } };
     const warm: Record<string, number> = {};
     for (let i = 0; i < 7; i++) {
-      const to = pick(all, false, warm).account!;
+      const to = pick(all, "other", warm).account!;
       warm[to] = (warm[to] ?? 0) + 1;
     }
     expect(warm).toEqual({ [A]: 4, [B]: 2, [C]: 1 });
   });
 
-  // чьё: слово пользователя 15 нояб. — флаг «беречь Fable»: «если нет — не сохранять»
-  it("флаг снят, неделя 60 %, окно Fable 20 %, сессия Opus — аккаунт годен с остатком 40 %; с флагом он закрыт: вся свободная неделя — запас", () => {
-    const off = pick({ [A]: { week: 0.6, fable: 0.2, keep: false } });
-    expect(off.candidates).toMatchObject([{ account: A }]);
-    expect(off.candidates[0]!.rem).toBeCloseTo(0.4);
-    expect(fits(record({ week: 0.6, fable: 0.2, keep: true }), false, T0)).toBe(false);
-  });
-
-  // чьё: слово пользователя 11 нояб. — остальные модели без своей половины идут из запаса Fable
-  it("сессии Opus негде идти без запаса, запас Fable есть у двух аккаунтов — берётся запас у аккаунта с большим счётом", () => {
-    const r = pick({ [A]: { week: 0.6, fable: 0.2, hours: 50, keep: true }, [B]: { week: 0.7, fable: 0.1, hours: 10, keep: true } });
-    expect(r).toMatchObject({ account: B, spare: true });
-  });
-
   // чьё: факт — окно недели 168 часов и открывается первым вызовом; числа аккаунта машина знает только из его ответов
   it("неделя аккаунта не начата или машина не видела его ответа — счёт от полного остатка и 168 часов до сброса", () => {
     expect(pick({ [A]: {} }).candidates).toMatchObject([{ account: A, rem: 1, hours: 168 }]);
-    expect(pick({ [A]: {} }, true).candidates).toMatchObject([{ account: A, rem: 0.5, hours: 168 }]);
+    expect(pick({ [A]: {} }, "fable").candidates).toMatchObject([{ account: A, rem: 0.5, hours: 168 }]);
   });
 
   // чьё: слово пользователя 11 нояб. — окно Fable выбрано: аккаунт не для Fable
   it("сессия Fable, у аккаунта окно Fable 100 % — он не берётся; другой модели его неделя открыта", () => {
     const all = { [A]: { week: 0.3, fable: 1, hours: 5 }, [B]: { week: 0.5, fable: 0.2, hours: 90 } };
-    expect(pick(all, true).account).toBe(B);
-    expect(pick(all, false).account).toBe(A);
+    expect(pick(all, "fable").account).toBe(B);
+    expect(pick(all, "other").account).toBe(A);
   });
 });
 
@@ -202,12 +224,13 @@ describe("привязка сессии", () => {
     expect(row().account).toBe(A);
   });
 
-  // чьё: слово пользователя 15 нояб. — «менять только в случае лимитов, пока кэш горячий»
-  it("аккаунт сессии годен, кэш тёплый, у другого сброс стал ближе — привязка та же; новая сессия идёт на другой", async () => {
+  // чьё: слово пользователя 15 нояб. — «менять только в случае лимитов, пока кэш горячий»; порог переноса в полтора раза — код
+  it("аккаунт сессии годен, кэш тёплый, у другого сброс стал ближе, но отставание больше меньше чем в 1,5 раза — привязка та же; новая сессия идёт на другой", async () => {
     await fleet({ [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } });
     const { s } = await st!.open("site", claude(OPUS));
     expect(await routed(s.rec.sessionId)).toBe(A);
-    mod().answer({ callsign: "other@laptop", to: "", protocol: "claude", account: B, token: "" }, { status: 200, headers: windows({ week: 0.4, hours: 2 }), path: "/v1/messages", ms: 1, hops: 0, waited: false });
+    // отставание: A — 4,8, B — 6,72
+    mod().answer({ callsign: "other@laptop", to: "", protocol: "claude", account: B, token: "" }, { status: 200, headers: windows({ week: 0.4, hours: 15 }), path: "/v1/messages", ms: 1, hops: 0, waited: false });
     expect(await routed(s.rec.sessionId)).toBe(A);
     const { s: fresh } = await st!.open("fresh", claude(OPUS));
     expect(await routed(fresh.rec.sessionId)).toBe(B);
@@ -240,7 +263,8 @@ describe("привязка сессии", () => {
     await fleet(all);
     const { s } = await st!.open("site", claude(OPUS));
     expect(await routed(s.rec.sessionId)).toBe(A);
-    mod().answer({ callsign: "other@laptop", to: "", protocol: "claude", account: B, token: "" }, { status: 200, headers: windows({ week: 0.4, hours: 2 }), path: "/v1/messages", ms: 1, hops: 0, waited: false });
+    // новая сессия выбрала бы B; контроллер на него не переводит — отставание меньше чем в 1,5 раза
+    mod().answer({ callsign: "other@laptop", to: "", protocol: "claude", account: B, token: "" }, { status: 200, headers: windows({ week: 0.4, hours: 15 }), path: "/v1/messages", ms: 1, hops: 0, waited: false });
     const home = st!.home, sid = s.rec.sessionId;
     await st!.stop();
     await fleet(all, () => ({}), { home });
@@ -606,38 +630,35 @@ describe("проба окон аккаунта", () => {
   });
 });
 
-describe("рычаг аккаунта", () => {
-  /** Рычаг повёрнут во «Флоте»: список ключей называет новое, машина перечитала аккаунты. */
-  const lever = async (all: Record<string, Preset>, name: string, use: Account["use"]) => {
-    all[name]!.use = use;
-    st!.link.deliver({ type: "changed", what: "keys" });
-    await until(() => stored()[name]?.use === use, `рычаг ${name} — ${use}`);
+describe("режимы каналов аккаунта", () => {
+  /** Режим обоих каналов повёрнут во «Флоте»: список ключей называет новое, машина перечитала аккаунты. */
+  const lever = (all: Record<string, Preset>, name: string, mode: Mode) => {
+    all[name]!.mode = mode;
+    return rekey(() => stored()[name]?.channels.other.mode === mode && stored()[name]?.channels.fable.mode === mode, `режим ${name} — ${mode}`);
   };
 
   // чьё: слово пользователя 22 нояб. — «приоритизировать, чтобы быстрее использовать аккаунт»
-  it("«первым» со счётом 0,2 % в час против 4 % у аккаунта «по счёту» — выбран «первым»; решение и кандидат помечены first", () => {
-    const r = pick({ [A]: { week: 0.8, hours: 100, use: "first" }, [B]: { week: 0.2, hours: 20 } });
-    expect(r).toMatchObject({ account: A, first: true });
-    expect(r.candidates.map((c) => [c.account, c.first])).toEqual([[A, true], [B, undefined]]);
+  it("«первым» с отставанием 0,34 против 6,72 у аккаунта «по счёту» — выбран «первым»; кандидат помечен своим режимом", () => {
+    const r = pick({ [A]: { week: 0.8, hours: 100, mode: "first" }, [B]: { week: 0.2, hours: 20 } });
+    expect(r.account).toBe(A);
+    expect(r.candidates.map((c) => [c.account, c.mode])).toEqual([[A, "first"], [B, "auto"]]);
   });
 
   // чьё: код — между двумя «первым» решает счёт
   it("два «первым» — выбран тот, у кого счёт выше; аккаунт «по счёту» с лучшим счётом не выбран", () => {
-    const r = pick({ [A]: { week: 0.8, hours: 100, use: "first" }, [B]: { week: 0.4, hours: 30, use: "first" }, [C]: { week: 0.1, hours: 10 } });
-    expect(r).toMatchObject({ account: B, first: true });
+    expect(pick({ [A]: { week: 0.8, hours: 100, mode: "first" }, [B]: { week: 0.4, hours: 30, mode: "first" }, [C]: { week: 0.1, hours: 10 } }).account).toBe(B);
   });
 
   // чьё: код — закрытое окно недели выводит аккаунт из выбора
-  it("неделя «первым» выбрана до сброса — выбор среди остальных по счёту, решение без first", () => {
-    const r = pick({ [A]: { week: 1, hours: 5, use: "first" }, [B]: { week: 0.6, hours: 50 }, [C]: { week: 0.2, hours: 40 } });
+  it("неделя «первым» выбрана до сброса — выбор среди остальных по счёту", () => {
+    const r = pick({ [A]: { week: 1, hours: 5, mode: "first" }, [B]: { week: 0.6, hours: 50 }, [C]: { week: 0.2, hours: 40 } });
     expect(r.account).toBe(C);
-    expect(r.first).toBeUndefined();
     expect(r.candidates.map((c) => c.account)).toEqual([B, C]);
   });
 
   // чьё: слово пользователя 22 нояб. — «приоритизировать»; «полон» обходят новые сессии — слово пользователя 15 нояб. «правильно балансить»
   it("Claude ответил «аккаунт полон» аккаунту «первым» — новая сессия идёт на аккаунт «по счёту»", async () => {
-    await fleet({ [A]: { week: 0.8, hours: 100, use: "first" }, [B]: { week: 0.4, hours: 90 } });
+    await fleet({ [A]: { week: 0.8, hours: 100, mode: "first" }, [B]: { week: 0.4, hours: 90 } });
     const { s } = await st!.open("site", claude());
     const flying = await mod().route(s.rec.sessionId);
     expect(flying.account).toBe(A);
@@ -647,21 +668,23 @@ describe("рычаг аккаунта", () => {
     expect(await routed(fresh.rec.sessionId)).toBe(B);
   });
 
-  // чьё: слово пользователя 15 нояб. — «менять аккаунт только при лимитах, пока кэш горячий»
-  it("сессия с тёплым кэшем на A, B повернули на «первым» — сессия осталась на A; новая сессия идёт на B", async () => {
+  // чьё: код — контроллер ведёт тёплую сессию вверх по лестнице режимов
+  it("сессия с тёплым кэшем на A, B повернули на «первым» — следующий вызов сессии уходит на B с причиной «контроллер: режим «первым»»; новая сессия тоже идёт на B", async () => {
     const all: Record<string, Preset> = { [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } };
     await fleet(all);
     const { s } = await st!.open("site", claude(OPUS));
     expect(await routed(s.rec.sessionId)).toBe(A);
     await lever(all, B, "first");
-    expect(await routed(s.rec.sessionId)).toBe(A);
+    expect(await routed(s.rec.sessionId)).toBe(B);
+    expect(journal("account.moved")).toMatchObject([{ callsign: CS, account: B, from: A }]);
+    expect(journal("account.moved")[0].why).toContain("контроллер: режим «первым»");
     const { s: fresh } = await st!.open("fresh", claude(OPUS));
     expect(await routed(fresh.rec.sessionId)).toBe(B);
   });
 
   // чьё: слово пользователя 22 нояб. — «все модели и Fable»
-  it("сессия Fable и сессия Opus — обе идут на «первым», хотя счёт у другого выше; в строке решения «первым» и пометка кандидата", async () => {
-    await fleet({ [A]: { week: 0.5, fable: 0.2, hours: 100, use: "first" }, [B]: { week: 0.1, fable: 0, hours: 20 } });
+  it("сессия Fable и сессия Opus — обе идут на «первым», хотя счёт у другого выше; в строке решения «первым» и режим кандидата", async () => {
+    await fleet({ [A]: { week: 0.5, fable: 0.2, hours: 100, mode: "first" }, [B]: { week: 0.1, fable: 0, hours: 20 } });
     const { s: fable } = await st!.open("fable", claude(FABLE));
     const { s: opus } = await st!.open("opus", claude(OPUS));
     expect(await routed(fable.rec.sessionId)).toBe(A);
@@ -670,23 +693,14 @@ describe("рычаг аккаунта", () => {
     expect(lines.map((l) => l.callsign)).toEqual(["fable@laptop", "opus@laptop"]);
     for (const l of lines) {
       expect(l.why).toContain(" · первым");
-      expect(l.candidates.find((c: any) => c.account === A).first).toBe(true);
+      expect(l.candidates.find((c: any) => c.account === A).mode).toBe("first");
     }
-  });
-
-  // чьё: слово пользователя 15 нояб. — «запас — флаг аккаунта»
-  it("у «первым» с флагом запаса вся свободная неделя — запас Fable: сессия Opus идёт на годный аккаунт «по счёту», сессия Fable — на «первым»", () => {
-    const all = { [A]: { week: 0.6, fable: 0.2, hours: 100, keep: true, use: "first" as const }, [B]: { week: 0.7, hours: 100 } };
-    const opus = pick(all, false);
-    expect(opus.account).toBe(B);
-    expect(opus.spare).toBeUndefined();
-    expect(pick(all, true)).toMatchObject({ account: A, first: true });
   });
 
   // чьё: слово пользователя 22 нояб. — «выключить аккаунт»
   it("выключенный с лучшим счётом не годен и не в кандидатах — выбран другой", () => {
-    const all = { [A]: { week: 0.1, hours: 10, use: "off" as const }, [B]: { week: 0.6, hours: 100 } };
-    expect(fits(record(all[A]), false, T0)).toBe(false);
+    const all = { [A]: { week: 0.1, hours: 10, mode: "off" as const }, [B]: { week: 0.6, hours: 100 } };
+    expect([open(record(all[A]), "other", T0), open(record(all[A]), "fable", T0)]).toEqual([false, false]);
     const r = pick(all);
     expect(r.account).toBe(B);
     expect(r.candidates.map((c) => c.account)).toEqual([B]);
@@ -707,7 +721,7 @@ describe("рычаг аккаунта", () => {
 
   // чьё: слово пользователя 22 нояб. — «выключить аккаунт»: выключенного никто не ждёт
   it("выключенный закрыт на 2 ч, включённый — на 10 ч: сессия ждёт сброса включённого; сброса выключенного не ждёт никто", () => {
-    const all = { [A]: { week: 1, hours: 2, use: "off" as const }, [B]: { week: 1, hours: 10 } };
+    const all = { [A]: { week: 1, hours: 2, mode: "off" as const }, [B]: { week: 1, hours: 10 } };
     const r = pick(all);
     expect(r.account).toBeUndefined();
     expect(r.wait).toBe(T0 + 10 * HOUR);
@@ -716,7 +730,7 @@ describe("рычаг аккаунта", () => {
 
   // чьё: слово пользователя 22 нояб. — «выключить аккаунт»: ни одного вызова его токеном
   it("выключенному ни токена, ни пробы: вопрос об аккаунтах, «заново» и обход пробуют только включённый; строка выключенного — с числами флота", async () => {
-    const api = await fleet({ [A]: { use: "off" }, [B]: {} }, () => ({ headers: windows({ week: 0.37, hours: 40 }) }));
+    const api = await fleet({ [A]: { mode: "off" }, [B]: {} }, () => ({ headers: windows({ week: 0.37, hours: 40 }) }));
     liveCli();
     // числа флота устарели — включённый с такими числами был бы спрошен
     api.names.limits[A] = [{ name: "seven_day", used: 0.33, resets: T0 + 40 * HOUR, at: T0 - 600_000 }];
@@ -734,3 +748,229 @@ describe("рычаг аккаунта", () => {
     expect(st!.sdk.cliCalls).toHaveLength(3);
   });
 });
+
+describe("каналы, контроллер и подключения проектов", () => {
+  /** Ответ Claude вызову сессии другой машины на этом аккаунте: окна аккаунта стали такими. */
+  const heard = (account: string, o: Parameters<typeof windows>[0]) =>
+    mod().answer({ callsign: "other@laptop", to: "", protocol: "claude", account, token: "" }, { status: 200, headers: windows(o), path: "/v1/messages", ms: 1, hops: 0, waited: false });
+
+  // слово пользователя 30 нояб. — режим «выжечь»; слово пользователя 1 дек. — контроллер сам переводит тёплые сессии
+  it("тёплая сессия на A, аккаунту B поставили «выжечь» — следующий вызов сессии уходит на B; в журнале переход «контроллер: режим «выжечь»»", async () => {
+    const all: Record<string, Preset> = { [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } };
+    const api = await fleet(all);
+    const { s } = await st!.open("site", claude(OPUS));
+    await call(s.rec.sessionId, OPUS);
+    all[B]!.mode = "burn";
+    await rekey(() => stored()[B]?.channels.other.mode === "burn", "B — выжечь");
+    await call(s.rec.sessionId, OPUS);
+    expect(api.hits.map((h) => h.account)).toEqual([A, B]);
+    expect(row().account).toBe(B);
+    expect(journal("account.moved")).toMatchObject([{ callsign: CS, account: B, from: A }]);
+    expect(journal("account.moved")[0].why).toContain("контроллер: режим «выжечь»");
+  });
+
+  // слово пользователя 1 дек. — контроллер саморегулирующийся: отстающий от темпа забирает сессии
+  it("тёплая сессия на A, идущем по темпу: B отстаёт меньше чем в 1,5 раза сильнее — сессия остаётся; неделя B почти не тронута, сброс близко — следующий вызов на B, причина «контроллер: отстаёт от темпа»", async () => {
+    const api = await fleet({ [A]: { week: 0.55, hours: 100 }, [B]: { week: 0.8, hours: 100 } });
+    const { s } = await st!.open("site", claude(OPUS));
+    await call(s.rec.sessionId, OPUS);
+    // отставание: A — 0,76, по темпу; B — 1,01: отстаёт, но меньше чем в 1,5 раза сильнее
+    heard(B, { week: 0.4, hours: 100 });
+    await call(s.rec.sessionId, OPUS);
+    // B — 16: потрачено 5 %, до сброса 10 часов
+    heard(B, { week: 0.05, hours: 10 });
+    await call(s.rec.sessionId, OPUS);
+    expect(api.hits.map((h) => h.account)).toEqual([A, A, B]);
+    expect(journal("account.moved")).toMatchObject([{ callsign: CS, account: B, from: A }]);
+    expect(journal("account.moved")[0].why).toContain("контроллер: отстаёт от темпа");
+  });
+
+  // слово пользователя 30 нояб. — выключение канала: мгновенный отказ и перевод
+  it("идёт ответ, канал обычных моделей на аккаунте сессии выключили — прокси оборвал соединение, следующий вызов сессии ушёл на другой аккаунт с причиной «канал выключен»", async () => {
+    const all: Record<string, Preset> = { [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } };
+    let hold = true;
+    const api = await fleet(all, () => ({ hold }));
+    const { s } = await st!.open("site", claude(OPUS));
+    const going = await call(s.rec.sessionId, OPUS);
+    expect(going.status).toBe(200);
+    hold = false;
+    all[A]!.otherMode = "off";
+    st!.link.deliver({ type: "changed", what: "keys" });
+    await expect(going.text()).rejects.toThrow();
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
+    expect(api.hits.map((h) => h.account)).toEqual([A, B]);
+    expect(row().account).toBe(B);
+    expect(journal("account.moved")).toMatchObject([{ callsign: CS, account: B, from: A }]);
+    expect(journal("account.moved")[0].why).toContain("канал выключен");
+  });
+
+  // слово пользователя 30 нояб. — каналы Fable и обычных моделей на аккаунте включаются отдельно
+  it("на аккаунте идут ответы сессии Fable и сессии Opus, выключили только канал Fable — вызов Fable оборван и ушёл на другой аккаунт; вызов Opus не оборван, сессия Opus осталась", async () => {
+    const all: Record<string, Preset> = { [A]: { week: 0.4, fable: 0, hours: 21 }, [B]: { week: 0.4, fable: 0, hours: 72 } };
+    let hold = true;
+    const api = await fleet(all, () => ({ hold }));
+    const { s: fable } = await st!.open("fable", claude(FABLE));
+    const { s: opus } = await st!.open("opus", claude(OPUS));
+    const f = await call(fable.rec.sessionId);
+    const o = await call(opus.rec.sessionId, OPUS);
+    hold = false;
+    all[A]!.fableMode = "off";
+    st!.link.deliver({ type: "changed", what: "keys" });
+    await expect(f.text()).rejects.toThrow();
+    release();
+    expect(await o.text()).toContain("message_stop");
+    await call(fable.rec.sessionId);
+    await call(opus.rec.sessionId, OPUS);
+    expect(api.hits.map((h) => [h.account, h.model])).toEqual([[A, FABLE], [A, OPUS], [B, FABLE], [A, OPUS]]);
+    expect([row("fable@laptop").account, row("opus@laptop").account]).toEqual([B, A]);
+  });
+
+  // слово пользователя 30 нояб. — «все сюда»: сессии канала переходят сразу
+  it("«все сюда» у B для обычных моделей через час после привязки — сессия Opus переведена на B сразу, её идущий вызов оборван; сессия Fable на A не тронута", async () => {
+    // отставание: A — 4,8, B — 2,24; Fable на A делит его счёт пополам — без «все сюда» контроллер Opus не переводит ни туда, ни обратно
+    const all: Record<string, Preset> = { [A]: { week: 0.4, fable: 0, hours: 21 }, [B]: { week: 0.4, fable: 0, hours: 45 } };
+    let hold = true;
+    const api = await fleet(all, () => ({ hold }));
+    const { s: fable } = await st!.open("fable", claude(FABLE));
+    const { s: opus } = await st!.open("opus", claude(OPUS));
+    const f = await call(fable.rec.sessionId);
+    const o = await call(opus.rec.sessionId, OPUS);
+    hold = false;
+    all[B]!.pull = { other: T0 + HOUR };
+    st!.link.deliver({ type: "changed", what: "keys" });
+    await expect(o.text()).rejects.toThrow();
+    await until(() => row("opus@laptop").account === B, "opus на B");
+    expect(journal("account.moved")).toMatchObject([{ callsign: "opus@laptop", account: B, from: A }]);
+    expect(journal("account.moved")[0].why).toContain("все сюда");
+    release();
+    expect(await f.text()).toContain("message_stop");
+    await call(opus.rec.sessionId, OPUS);
+    expect(api.hits.map((h) => [h.account, h.model])).toEqual([[A, FABLE], [A, OPUS], [B, OPUS]]);
+    expect(row("fable@laptop").account).toBe(A);
+  });
+
+  /** Сессия Opus на A, у B нажали «все сюда»: сессия переведена на B. Отставание: A — 4,8, B — 1,4. */
+  const pulled = async () => {
+    const all: Record<string, Preset> = { [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } };
+    const api = await fleet(all);
+    const { s } = await st!.open("site", claude(OPUS));
+    await call(s.rec.sessionId, OPUS);
+    all[B]!.pull = { other: T0 + HOUR };
+    await rekey(() => row().account === B, "site на B");
+    return { api, s };
+  };
+
+  // слово пользователя 30 нояб. — форс-перенос всех сессий на этот аккаунт
+  it("после «все сюда» контроллер сессию не уводит, хотя другой аккаунт отстаёт втрое сильнее", async () => {
+    const { api, s } = await pulled();
+    await call(s.rec.sessionId, OPUS);
+    await call(s.rec.sessionId, OPUS);
+    expect(api.hits.map((h) => h.account)).toEqual([A, B, B]);
+    expect(journal("account.moved").map((l) => l.why)).toEqual([expect.stringContaining("все сюда")]);
+  });
+
+  // чьё: код — перенос человеком держит сессию, пока кэш тёплый
+  it("кэш сессии, перенесённой «все сюда», остыл — она выбирает аккаунт заново по лестнице", async () => {
+    const { api, s } = await pulled();
+    await call(s.rec.sessionId, OPUS);
+    st!.clock.advance(61 * 60_000);
+    await call(s.rec.sessionId, OPUS);
+    expect(api.hits.map((h) => h.account)).toEqual([A, B, A]);
+    expect(row().account).toBe(A);
+    expect(journal("account.moved").at(-1)).toMatchObject({ callsign: CS, account: A, from: B });
+    expect(journal("account.moved").at(-1).why).toContain("кэш остыл");
+  });
+
+  // слово пользователя 30 нояб. — оборванный ход, который не возобновился, получает «Продолжай»
+  it("после обрыва сессия вызов не возобновила и стала свободна — получает «Продолжай»; сессия, чей вызов возобновился, — нет", async () => {
+    const all: Record<string, Preset> = { [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } };
+    let hold = true;
+    const api = await fleet(all, () => ({ hold }));
+    const { s: site } = await st!.open("site", claude(OPUS));
+    const { s: next } = await st!.open("next", claude(OPUS));
+    await busy(CS);
+    await busy("next@laptop");
+    const going = [await call(site.rec.sessionId, OPUS), await call(next.rec.sessionId, OPUS)];
+    hold = false;
+    all[A]!.otherMode = "off";
+    st!.link.deliver({ type: "changed", what: "keys" });
+    for (const g of going) await expect(g.text()).rejects.toThrow();
+    // claude сессии next повторил вызов — маршрут прошёл
+    expect((await call(next.rec.sessionId, OPUS)).status).toBe(200);
+    await st!.turn("next@laptop");
+    await st!.turn(CS);
+    await until(() => continued(CS), "site продолжила");
+    await st!.settle("next@laptop");
+    expect(continued("next@laptop")).toBe(false);
+    expect(api.hits.map((h) => h.account)).toEqual([A, A, B]);
+  });
+
+  // слово пользователя 30 нояб. — проект подключается к аккаунтам
+  it("проект сессии подключён к B — новая сессия проекта берёт B, хотя A отстаёт сильнее; подключение сменили на A — следующий вызов на A с причиной «аккаунт не подключён к проекту», идущий вызов не оборван", async () => {
+    let hold = true;
+    const api = await fleet({ [A]: { week: 0.1, hours: 20 }, [B]: { week: 0.4, hours: 72 } }, () => ({ hold }), { routes: [{ project: "site", accounts: [B] }] });
+    const { s } = await st!.open("site", { ...claude(OPUS), project: "site" });
+    const going = await call(s.rec.sessionId, OPUS);
+    hold = false;
+    api.names.routes = [{ project: "site", accounts: [A] }];
+    await rekey(() => machine().routes?.site?.[0] === A, "проект подключён к A");
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
+    release();
+    expect(await going.text()).toContain("message_stop");
+    expect(api.hits.map((h) => h.account)).toEqual([B, A]);
+    expect(journal("account.moved")).toMatchObject([{ callsign: CS, account: A, from: B }]);
+    expect(journal("account.moved")[0].why).toContain("аккаунт не подключён к проекту");
+  });
+
+  // слово пользователя 30 нояб. — ручной порядок траты
+  it("ручной порядок C, B, A, неделя C выбрана — новая сессия берёт B, первый открытый по порядку, хотя A отстаёт сильнее", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 20 }, [B]: { week: 0.8, hours: 100 }, [C]: { week: 1, hours: 5 } }, () => ({}), { order: [C, B, A] });
+    const { s } = await st!.open("site", claude(OPUS));
+    expect(await routed(s.rec.sessionId)).toBe(B);
+    expect(journal("route").at(-1).candidates.map((c: any) => [c.account, c.rank])).toEqual([[A, 3], [B, 2]]);
+  });
+
+  // слово пользователя 1 дек. — аккаунты тратят и вне флота; пятичасовой лимит есть не у всех
+  it("пятичасовое окно закрылось не от флота: ответ Claude назвал 5h = 100 % — следующий вызов сессии ушёл на другой аккаунт; после сброса окна аккаунт снова в выборе", async () => {
+    const five = { [`${U}-status`]: "allowed", [`${U}-5h-utilization`]: "1", [`${U}-5h-reset`]: sec(T0 + 2 * HOUR) };
+    const api = await fleet({ [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } }, (_hit, n) => (n === 1 ? { headers: five } : {}));
+    const { s } = await st!.open("site", claude(OPUS));
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
+    expect(row().account).toBe(B);
+    st!.clock.advance(2 * HOUR + 1000);
+    // кэш остыл, окно A сброшено: выбор заново — A снова отстаёт сильнее
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
+    expect(api.hits.map((h) => h.account)).toEqual([A, B, A]);
+  });
+
+  // чьё: код — тёплая сессия держится своего аккаунта, пока выше по лестнице нет аккаунта для переноса; перечитать список ключей — не повод для переноса:
+  // маршрут ждёт идущее перечитывание, а не только пустой список токенов
+  it("ключи флота перечитываются, токен аккаунта тёплой сессии ещё не прочитан, соседний уже — вызов сессии ждёт чтения и идёт на её аккаунт", async () => {
+    await fleet({ [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } });
+    const { s } = await st!.open("site", claude(OPUS));
+    expect(await routed(s.rec.sessionId)).toBe(A);
+    let read = () => {};
+    const gate = new Promise<void>((r) => (read = r));
+    const plain = st!.services.handlers["keys.value"]!;
+    st!.services.handlers["keys.value"] = async (f: any) => (f.name === A ? (await gate, plain(f)) : plain(f));
+    const asked = st!.services.of("keys.value").length;
+    st!.link.deliver({ type: "changed", what: "keys" });
+    await until(() => st!.services.of("keys.value").length === asked + 2, "токены перечитываются");
+    const r = routed(s.rec.sessionId);
+    read();
+    expect(await r).toBe(A);
+    expect(journal("account.moved")).toEqual([]);
+  });
+
+  // слово пользователя 1 дек. — темп и отставание: итог правила машины, страница их только рисует
+  it("account.list отдаёт окно и темп; отстающий от темпа помечен behind, идущий по темпу — нет", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 100 }, [B]: { week: 0.7, hours: 100 } });
+    const rows = (await listed()) as Array<{ name: string; due?: number; pace?: number; behind?: boolean }>;
+    // к этому часу должно быть потрачено 1 − 100 / (1,3 · 168) недели
+    for (const r of rows) expect(r).toMatchObject({ due: T0 + 100 * HOUR, pace: expect.closeTo(1 - 100 / (1.3 * 168), 3) });
+    expect(rows.find((a) => a.name === A)!.behind).toBe(true);
+    expect(rows.find((a) => a.name === B)!.behind).toBeUndefined();
+  });
+});
+

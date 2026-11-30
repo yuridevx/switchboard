@@ -1,5 +1,5 @@
 // Аккаунты Claude на экране флота: аккаунт — ключ флота с протоколом claude; его числа — общие для флота, их отдаёт машина, которую спросил экран.
-import { CLAUDE, type Account, type KeyRow, type Use } from "@sb/protocol";
+import { CLAUDE, type Account, type Channel, type ChannelUse, type KeyRow } from "@sb/protocol";
 
 export type LimitRow = Account["limits"][number];
 /** Столбец аккаунта: один на флот. */
@@ -8,10 +8,12 @@ export type Column = {
   /** токен принят машиной, которую спросил экран */
   ok: boolean;
   why?: string;
-  /** беречь запас недели под Fable */
-  keep: boolean;
-  /** как флот пользуется аккаунтом: выключен, по счёту, первым */
-  use: Use;
+  /** режимы двух каналов аккаунта */
+  channels: Record<Channel, ChannelUse>;
+  /** итог правила машины: до какого часа идёт окно аккаунта, сколько к этому часу должно быть потрачено и отстаёт ли он от темпа */
+  due?: number;
+  pace?: number;
+  behind: boolean;
   /** Claude ответил этой машине «аккаунт полон» */
   full: boolean;
   /** до какого времени действует токен, мс */
@@ -20,8 +22,8 @@ export type Column = {
 };
 
 /** Два числа аккаунта, те же, что на странице Claude: неделя целиком и окно Fable. */
-export const WEEK = "seven_day", FABLE = "seven_day_overage_included";
-export const meterOf = (limits: LimitRow[]) => ({ week: limits.find((l) => l.name === WEEK), fable: limits.find((l) => l.name === FABLE) });
+export const WEEK = "seven_day", FABLE = "seven_day_overage_included", FIVE = "five_hour";
+export const meterOf = (limits: LimitRow[]) => ({ week: limits.find((l) => l.name === WEEK), fable: limits.find((l) => l.name === FABLE), five: limits.find((l) => l.name === FIVE) });
 
 export const WARN = 0.7, BAD = 0.9;
 export const limitTone = (used: number): "teal" | "orange" | "red" => (used > BAD ? "red" : used > WARN ? "orange" : "teal");
@@ -29,17 +31,15 @@ export const limitTone = (used: number): "teal" | "orange" | "red" => (used > BA
 /** Аккаунты Claude среди ключей флота. */
 export const claudeKeys = (keys: KeyRow[]) => keys.filter((k) => k.protocol === CLAUDE);
 
-/** Столбцы экрана аккаунтов: по ключу флота на аккаунт; числа и годность — от машины, которую спросили. */
+/** Строки экрана аккаунтов: по ключу флота на аккаунт; числа, годность и порядок — от машины, которую спросили; негодный токен — в конце. */
 export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
+  const at = (name: string) => { const i = accounts.findIndex((a) => a.name === name); return i < 0 ? accounts.length : i; };
   return claudeKeys(keys).map((k) => {
     const a = accounts.find((x) => x.name === k.name);
     const bad = a && !a.ok;
-    return { name: k.name, ok: !bad, ...(bad ? { why: a.why ?? "Claude не принял токен" } : {}), keep: k.keep !== false, use: k.use ?? "auto", full: !!a?.full, ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [] };
-  });
-}
-
-/** Столбцы стоят по времени сброса недели: слева — кто сбросится раньше; без замера и с негодным токеном — в конце. */
-export function byReset(list: Column[]): Column[] {
-  const at = (c: Column) => (c.ok ? (meterOf(c.limits).week?.resets ?? Number.MAX_SAFE_INTEGER - 1) : Number.MAX_SAFE_INTEGER);
-  return [...list].sort((a, b) => at(a) - at(b) || a.name.localeCompare(b.name));
+    return {
+      name: k.name, ok: !bad, ...(bad ? { why: a.why ?? "Claude не принял токен" } : {}), channels: { fable: k.channels?.fable ?? { mode: "auto" }, other: k.channels?.other ?? { mode: "auto" } },
+      ...(a?.due !== undefined ? { due: a.due } : {}), ...(a?.pace !== undefined ? { pace: a.pace } : {}), behind: !!a?.behind, full: !!a?.full, ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
+    };
+  }).sort((x, y) => Number(y.ok) - Number(x.ok) || at(x.name) - at(y.name) || x.name.localeCompare(y.name));
 }

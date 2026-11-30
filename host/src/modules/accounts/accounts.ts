@@ -1,7 +1,10 @@
 // Аккаунты и модели сессий машины. Аккаунт Claude — ключ флота с протоколом claude: годовой токен, один на весь флот.
 // Машина держит токены только в памяти; у процесса сессии вместо токена слово-заглушка, настоящий ставит прокси.
-// Сессия привязана к аккаунту, пока кэш её разговора тёплый; новая и остывшая выбирают лучший по счёту (limits.ts). Порядка аккаунтов нет нигде.
-// Рычаг аккаунта (список ключей): токен выключенного аккаунта машина не берёт — ни вызова сессии, ни пробы им не сделать; «первым» — первый круг выбора.
+// Новая и остывшая сессия берёт верхний аккаунт лестницы (limits.ts): режим её канала, отставание от темпа, ручной порядок. Тёплую сессию ведёт контроллер —
+// то же правило на каждый её вызов: выше по лестнице появился аккаунт — следующий вызов уходит на него. Вход правила — только окна из ответов Claude,
+// поэтому расход аккаунта вне флота учтён без отдельного механизма.
+// Запись аккаунта (список ключей): у канала Fable и канала обычных моделей свой режим; оба выключены — токен аккаунта машина не берёт.
+// Канал сессии на её аккаунте выключили или нажали «все сюда» — идущие вызовы таких сессий машина обрывает: claude повторяет вызов сам, повтор идёт на новый аккаунт.
 // Числа окон — из заголовков ответов Claude; они общие для флота: машина сообщает их службе ключей и берёт оттуда то, что видели другие. Каждый вызов, решение и событие аккаунта — строка журнала машины
 // (call, route, account.*): историю читают из ClickHouse, от него выбор не зависит.
 // Аккаунт без свежих ответов (новый, без сессий) машина пробует сама, когда её спрашивают об аккаунтах: разовый claude с ответом в одно слово
@@ -13,19 +16,21 @@ import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_
 import { limited } from "../../core/clock.ts";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
-import { choose, closed, FABLE, FIVE, fits, isFable, isOff, nextReset, read, refusalHeaders, shown, WEEK, type Account, type Candidate } from "./limits.ts";
+import { behind, channelOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, pace, read, refusalHeaders, routed as inRoute, shown, span, steer, WEEK, type Account, type Ask, type Candidate } from "./limits.ts";
 
-/** Запись машины: окна и годность аккаунтов переживают подмену Host. */
-type Book = { accounts: Record<string, Account> };
+/** Запись машины: окна и годность аккаунтов переживают подмену Host. order — ручной порядок траты; routes — к каким аккаунтам подключён проект: оба — из списка ключей. */
+type Book = { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, string[]> };
 /** Запись сессии — всё о паре «провайдер · модель» в одном месте. account — привязка к аккаунту Claude, at — когда привязана;
  *  cut — годных аккаунтов не было, ход оборван: wait — час ближайшего сброса. pair — что известно о паре документа: пишется при смене и при запуске;
- *  ran — подпись окружения, с которым поднят процесс; cache — кэш разговора у модели, которая ответила; answers — ответила не та модель. */
-type Seat = { account?: string; at?: number; cut?: boolean; wait?: number; pair?: Pair; ran?: string; cache?: Cache; answers?: string };
+ *  ran — подпись окружения, с которым поднят процесс; cache — кэш разговора у модели, которая ответила; answers — ответила не та модель.
+ *  held — на аккаунт её перевёл человек («все сюда»): контроллер её не уводит, пока аккаунт ей открыт и кэш тёплый. */
+type Seat = { account?: string; at?: number; held?: boolean; cut?: boolean; wait?: number; pair?: Pair; ran?: string; cache?: Cache; answers?: string };
 
 /** Куда идёт вызов модели. account и token — аккаунт Claude: токен подписки идёт только в Authorization.
  *  key — ключ провайдера; protocol — каким API с ним говорить; model — имя модели, которое слать: его решает хозяин пары, прокси только подставляет;
- *  window — окно модели по каталогу. */
-export type Route = { /** позывной сессии; у пробы аккаунта и проверки ключа сессии нет */ callsign: string; to: string; protocol: Protocol; account?: string; token?: string; key?: string; name?: string; model?: string; window?: number; env?: Record<string, string> };
+ *  window — окно модели по каталогу. signal — обрыв вызова аккаунтом Claude: модуль аккаунтов подаёт его, когда аккаунт сессии ей закрыли или её перевели;
+ *  прокси по сигналу рвёт соединение — claude повторяет вызов сам. */
+export type Route = { /** позывной сессии; у пробы аккаунта и проверки ключа сессии нет */ callsign: string; to: string; signal?: AbortSignal; protocol: Protocol; account?: string; token?: string; key?: string; name?: string; model?: string; window?: number; env?: Record<string, string> };
 /** Что делать с ответом: отдать сессии; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
 export type Answered = { status: number; headers: Record<string, string | string[] | undefined>; path: string; ms: number; hops: number; waited: boolean; model?: string; /** что провайдер написал в отказе */ why?: string };
@@ -93,8 +98,9 @@ export function make(): Module {
   const dead = new Map<string, Refusal>();
   /** идущее взятие ключа: один запрос на всех, кто ждёт */
   const taking = new Map<string, Promise<KeyConfig>>();
-  /** вызовов в полёте по аккаунту */
-  const flying = new Map<string, number>();
+  /** вызовы в полёте аккаунтами Claude: по сигналу обрыва — чей и на каком аккаунте. Сколько их на аккаунте — размер списка. */
+  const calls = new Map<AbortSignal, { account: string; callsign: string; stop: AbortController }>();
+  const flying = (name: string) => [...calls.values()].filter((c) => c.account === name).length;
   /** «полон»: при скольких вызовах в полёте Claude отказал аккаунту */
   const full = new Map<string, number>();
   let loading: Promise<void> | null = null;
@@ -128,7 +134,12 @@ export function make(): Module {
   const onClaude = (s: SessionApi) => s.spec.key === CLAUDE;
   const alive = (s: SessionApi) => s.state !== "stopped" && s.state !== "failed";
   const sessionOf = (sessionId: string) => host.sessions().find((x) => x.info.sessionId === sessionId);
-  const isFull = (name: string) => full.has(name) && (flying.get(name) ?? 0) >= full.get(name)!;
+  const isFull = (name: string) => full.has(name) && flying(name) >= full.get(name)!;
+  /** Чья сессия спрашивает: канал её модели, аккаунты её проекта и ручной порядок. */
+  const askOf = (s: SessionApi): Ask => {
+    const b = shelf().get(), named = s.spec.project ? b?.routes?.[s.spec.project] : undefined;
+    return { channel: channelOf(s.spec.model), ...(named ? { route: { accounts: named } } : {}), ...(b?.order ? { order: b.order } : {}) };
+  };
 
   /** Кэш разговора тёплый или привязка свежая: такая сессия держится своего аккаунта и занимает его в счёте. */
   const cacheOfSession = (s: SessionApi): Cache | undefined => caches.get(s.callsign) ?? seatOf(s).get()?.cache;
@@ -151,9 +162,11 @@ export function make(): Module {
   function load(): Promise<void> {
     loading ??= (async () => {
       try {
-        const { keys } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
+        const { keys, order, routes } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
         const rows = keys.filter((k) => k.protocol === CLAUDE);
-        const on = rows.filter((k) => k.use !== "off");
+        const channels = (k: (typeof rows)[number]): Account["channels"] => ({ fable: k.channels?.fable ?? { mode: "auto" }, other: k.channels?.other ?? { mode: "auto" } });
+        // оба канала выключены — аккаунт выключен: его токен машина не берёт
+        const on = rows.filter((k) => channels(k).fable.mode !== "off" || channels(k).other.mode !== "off");
         await Promise.all(on.filter((k) => !tokens.has(k.name)).map(async (k) => {
           const v = await limit(host.call(keysValue, { name: k.name }), READ_MS, `токен ${k.name}: службы не ответили`);
           tokens.set(k.name, v.value);
@@ -164,7 +177,7 @@ export function make(): Module {
           for (const k of rows) {
             const was = all[k.name];
             // хвост значения сменился — токен новый: аккаунт снова в выборе
-            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), keep: k.keep !== false, use: k.use ?? "auto", tail: k.tail });
+            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), channels: channels(k), tail: k.tail });
             // окна — общие для флота: что другая машина видела позже, то и верно
             for (const l of k.limits ?? []) {
               const at = l.at ?? 0;
@@ -174,6 +187,7 @@ export function make(): Module {
           }
           for (const n of Object.keys(all)) if (!rows.some((k) => k.name === n)) delete all[n];
         });
+        void shelf().update((b = { accounts: {} }) => ({ accounts: b.accounts, ...(order ? { order } : {}), ...(routes?.length ? { routes: Object.fromEntries(routes.map((r) => [r.project, r.accounts])) } : {}) }));
       } finally {
         loading = null;
       }
@@ -224,7 +238,7 @@ export function make(): Module {
     for (const s of host.sessions()) {
       const seat = seatOf(s).get();
       if (!seat?.cut || !onClaude(s) || s.state !== "idle") continue;
-      if (!choose(book(), isFable(s.spec.model), {}, t, (n) => !tokens.has(n)).account) continue;
+      if (!choose(book(), askOf(s), {}, t, (n) => !tokens.has(n)).account) continue;
       seatOf(s).update((x) => ({ ...x, cut: undefined, wait: undefined }));
       s.sync();
       s.input(CONTINUE);
@@ -237,7 +251,7 @@ export function make(): Module {
     // годного аккаунта нет — беда сессии: строка уровня warn уходит в её ленту, человек видит причину и час сброса сразу, а не после всех повторов claude
     host.log[account ? "info" : "warn"]("route", {
       callsign: s.callsign, ...(account ? { account } : {}), model: s.spec.model, why,
-      candidates: candidates.map((c) => ({ account: c.account, rem: pct(c.rem), hours: Math.round(c.hours * 10) / 10, warm: c.warm, score: pct(c.score), ...(c.first ? { first: true } : {}) })),
+      candidates: candidates.map((c) => ({ account: c.account, rem: pct(c.rem), hours: Math.round(c.hours * 10) / 10, warm: c.warm, score: Math.round(c.score * 100) / 100, ...(c.mode !== "auto" ? { mode: c.mode } : {}), ...(c.behind ? { behind: true } : {}), ...(c.rank !== undefined ? { rank: c.rank + 1 } : {}) })),
     });
   }
 
@@ -387,9 +401,43 @@ export function make(): Module {
 
   /** Вызов уходит этим аккаунтом: он в полёте, пока не назван done. */
   const go = (callsign: string, account: string): Route => {
-    flying.set(account, (flying.get(account) ?? 0) + 1);
-    return { callsign, to: bases.get(account) ?? ANTHROPIC, protocol: CLAUDE, account, token: tokens.get(account)! };
+    const stop = new AbortController();
+    calls.set(stop.signal, { account, callsign, stop });
+    return { callsign, to: bases.get(account) ?? ANTHROPIC, protocol: CLAUDE, account, token: tokens.get(account)!, signal: stop.signal };
   };
+
+  /** Оборвать идущие вызовы сессии: claude повторит вызов сам, повтор получит новый маршрут. Ход, который после обрыва так и не возобновился, получит «Продолжай». */
+  function stopCalls(s: SessionApi): void {
+    const mine = [...calls.values()].filter((c) => c.callsign === s.callsign);
+    if (!mine.length) return;
+    seatOf(s).update((x) => ({ ...x, cut: true }));
+    for (const c of mine) c.stop.abort();
+  }
+
+  /** Сессия переведена на другой аккаунт: привязка и строка истории с причиной. */
+  function moved(s: SessionApi, to: string, reason: string, t: number, held = false): void {
+    const from = seatOf(s).get()?.account;
+    seatOf(s).update((x) => ({ ...x, account: to, at: t, wait: undefined, held: held || undefined }));
+    s.sync();
+    if (from && from !== to) host.log.info("account.moved", { callsign: s.callsign, account: to, from, why: `${s.callsign}: ${from} → ${to} · ${reason}` });
+  }
+
+  /** Записи аккаунтов сменились. «Все сюда»: сессии канала, привязанные раньше нажатия, переходят на названный аккаунт сразу.
+   *  Канал сессии на её аккаунте выключили — её идущие вызовы оборваны, следующий выберет аккаунт заново. */
+  function enforce(): void {
+    const all = book(), t = now();
+    for (const s of host.sessions()) {
+      if (!onClaude(s) || !alive(s)) continue;
+      const seat = seatOf(s).get() ?? {}, ask = askOf(s);
+      // сессия, которая ещё не выбирала аккаунт, под «все сюда» не попадает: нажатие — о сессиях, что шли в тот час
+      const pulled = !seat.account ? undefined : Object.keys(all).filter((n) => (all[n]!.channels[ask.channel].pull ?? 0) > (seat.at ?? 0) && tokens.has(n) && inRoute(all[n]!, n, ask.route) && open(all[n], ask.channel, t))
+        .sort((x, y) => all[y]!.channels[ask.channel].pull! - all[x]!.channels[ask.channel].pull!)[0];
+      if (pulled) {
+        if (pulled !== seat.account) stopCalls(s);
+        moved(s, pulled, "все сюда", t, true);
+      } else if (seat.account && all[seat.account]?.channels[ask.channel].mode === "off") stopCalls(s);
+    }
+  }
 
   /** Проба окон аккаунта: разовый claude с ответом в одно слово через прокси машины, без инструментов и своих настроек. Одновременно на аккаунт — одна.
    *  Модель — Fable из каталога: её ответ называет и неделю, и окно Fable. Отказ пробы — строка журнала вызова, как у любого вызова. */
@@ -398,7 +446,7 @@ export function make(): Module {
     if (going) return going;
     const run = (async () => {
       const models = await catalog(CLAUDE);
-      const model = (models.find((m) => isFable(m.id)) ?? models[0])?.id;
+      const model = (models.find((m) => channelOf(m.id) === "fable") ?? models[0])?.id;
       if (!model || !proxyUrl || stopping) return;
       const sid = randomUUID();
       const dir = mkdtempSync(join(host.dataDir, "probe-"));
@@ -415,37 +463,56 @@ export function make(): Module {
     return run;
   }
 
-  /** Маршрут сессии на аккаунте Claude: привязка держится, пока аккаунт годен и кэш тёплый; иначе выбор заново. */
+  /** Маршрут сессии на аккаунте Claude. Новая и остывшая берёт верхний аккаунт лестницы; тёплую ведёт контроллер: держит на своём аккаунте,
+   *  пока выше по лестнице нет аккаунта, на который её стоит перевести. */
   function claudeRoute(s: SessionApi, skipped: Set<string>): Route {
     const t = now();
-    const fable = isFable(s.spec.model);
-    const all = book();
+    const all = book(), ask = askOf(s);
     const seat = seatOf(s).get() ?? {};
     const bound = seat.account && all[seat.account] && tokens.has(seat.account) ? seat.account : undefined;
     const hot = !!bound && warm(s, seat, t);
+    const warmNow = warmBy(t, s.callsign);
     // тёплая сессия своего аккаунта не пропускает, даже если он полон; новая и остывшая полный обходят
-    const pick = choose(all, fable, warmBy(t, s.callsign), t, (n) => !tokens.has(n) || skipped.has(n) || (isFull(n) && !(n === bound && hot)));
-    if (bound && hot && pick.candidates.some((c) => c.account === bound)) return go(s.callsign, bound);
+    const skip = (n: string) => !tokens.has(n) || skipped.has(n) || (isFull(n) && !(n === bound && hot));
+    const pick = choose(all, ask, warmNow, t, skip);
+    if (bound && hot && pick.candidates.some((c) => c.account === bound)) {
+      const up = seat.held ? undefined : steer(all, ask, bound, warmNow, t, skip);
+      if (!up) {
+        // вызов после обрыва дошёл до маршрута — ход жив
+        if (seat.cut) seatOf(s).update((x) => ({ ...x, cut: undefined, wait: undefined }));
+        return go(s.callsign, bound);
+      }
+      seatOf(s).update((x) => ({ ...x, cut: undefined }));
+      routed(s, up.account, `контроллер: ${up.why}`, pick.candidates);
+      moved(s, up.account, `контроллер: ${up.why}`, t);
+      return go(s.callsign, up.account);
+    }
     const to = pick.account;
     if (!to) {
       seatOf(s).update((x) => ({ ...x, cut: true, ...(pick.wait ? { wait: pick.wait } : {}) }));
       s.sync();
       plan();
-      const allOff = Object.keys(all).length > 0 && Object.values(all).every(isOff);
-      const why = allOff ? "включённых аккаунтов Claude нет: все выключены" : `годных аккаунтов Claude нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`;
+      const any = Object.keys(all).some((n) => inRoute(all[n]!, n, ask.route) && all[n]!.channels[ask.channel].mode !== "off");
+      const why = any ? `годных аккаунтов Claude нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
+        : `открытых аккаунтов Claude нет: канал ${ask.channel === "fable" ? "Fable" : "обычных моделей"} выключен на всех аккаунтах${ask.route ? ` проекта ${s.spec.project}` : ""}`;
       routed(s, undefined, why, pick.candidates);
       throw new Refusal("no_account", `${s.callsign}: ${why}`);
     }
     // аккаунт сессии с тёплым кэшем полон, а окна его открыты: этот вызов уходит на соседа, привязка прежняя; у новой сессии кэша нет — она переходит
-    if (bound && warmUntil(s) > t && skipped.has(bound) && fits(all[bound], fable, t, true)) {
+    if (bound && warmUntil(s) > t && skipped.has(bound) && open(all[bound], ask.channel, t) && inRoute(all[bound]!, bound, ask.route)) {
       routed(s, to, `${bound} полон: вызов ушёл на ${to}, привязка прежняя`, pick.candidates);
       return go(s.callsign, to);
     }
-    const reason = !bound ? (!seat.account ? "новая сессия" : isOff(all[seat.account]) ? "аккаунт выключен" : "прежний аккаунт выбыл") : !hot ? "кэш остыл, выбран заново" : !all[bound]!.ok ? "токен не принят" : isFull(bound) && skipped.has(bound) ? "аккаунт полон" : "лимит";
-    seatOf(s).update((x) => ({ ...x, account: to, at: t, cut: undefined, wait: undefined }));
-    s.sync();
-    routed(s, to, `${reason}${pick.first ? " · первым" : ""}${pick.spare ? " · из запаса Fable" : ""}`, pick.candidates);
-    if (seat.account && seat.account !== to) host.log.info("account.moved", { callsign: s.callsign, account: to, from: seat.account, why: `${s.callsign}: ${seat.account} → ${to} · ${reason}` });
+    const was = seat.account ? all[seat.account] : undefined;
+    const reason = !seat.account ? "новая сессия"
+      : !was || !tokens.has(seat.account) ? (isOff(was) ? "аккаунт выключен" : "прежний аккаунт выбыл")
+      : was.channels[ask.channel].mode === "off" ? "канал выключен"
+      : !inRoute(was, seat.account, ask.route) ? "аккаунт не подключён к проекту"
+      : !hot ? "кэш остыл, выбран заново" : !was.ok ? "токен не принят" : isFull(seat.account) && skipped.has(seat.account) ? "аккаунт полон" : "лимит";
+    const top = pick.candidates.find((c) => c.account === to)!;
+    seatOf(s).update((x) => ({ ...x, cut: undefined }));
+    routed(s, to, `${reason}${top.mode === "burn" ? " · выжечь" : top.mode === "first" ? " · первым" : ""}`, pick.candidates);
+    moved(s, to, reason, t);
     return go(s.callsign, to);
   }
 
@@ -480,7 +547,8 @@ export function make(): Module {
       if (!s) throw new Refusal("unknown_session", `сессии ${sessionId} на ${host.machine} нет`);
       const pair = await pairOf(s);
       if (pair.key === CLAUDE) {
-        if (!tokens.size) await load().catch((e) => { throw new Refusal("no_account", `аккаунты Claude не прочитаны: ${say(e)}`); });
+        // ключи перечитываются — маршрут ждёт конца чтения: иначе токен аккаунта сессии ещё не прочитан, и она ушла бы на соседа
+        if (loading || !tokens.size) await (loading ?? load()).catch((e) => { throw new Refusal("no_account", `аккаунты Claude не прочитаны: ${say(e)}`); });
         // на пути Claude модели Claude идут как есть — ими работают помощники сессии; чужое имя (вызов, начатый до смены) — на модель документа
         return { ...claudeRoute(s, new Set(skip)), ...(asked && !asked.startsWith(CLAUDE_NAME) ? { model: wireModel(pair.model) } : {}) };
       }
@@ -538,7 +606,7 @@ export function make(): Module {
         } else {
           kind = "concurrents";
           verdict = { act: "next" };
-          const n = flying.get(name) ?? 1;
+          const n = Math.max(1, flying(name));
           full.set(name, n);
           host.log.warn("account.full", { account: name, callsign: route.callsign, kind, flying: n, why: `${name}: аккаунт полон — Claude отказал при ${n} вызовах разом; новые сессии идут на другие` });
         }
@@ -549,11 +617,10 @@ export function make(): Module {
 
     done(route) {
       const name = route.account;
-      if (!name) return;
-      const n = Math.max(0, (flying.get(name) ?? 1) - 1);
-      flying.set(name, n);
+      if (!name || !route.signal) return;
+      calls.delete(route.signal);
       // вызовов стало меньше, чем при отказе, — аккаунт снова в выборе
-      if (full.has(name) && n < full.get(name)!) full.delete(name);
+      if (full.has(name) && flying(name) < full.get(name)!) full.delete(name);
     },
 
     proxied(url) {
@@ -697,7 +764,7 @@ export function make(): Module {
         dead.clear();
         tokens.clear();
         bases.clear();
-        void load().then(() => (revive(), plan()), (e) => host.log.warn("accounts", { why: `аккаунты Claude не перечитаны: ${say(e)}` }));
+        void load().then(() => (enforce(), revive(), plan()), (e) => host.log.warn("accounts", { why: `аккаунты Claude не перечитаны: ${say(e)}` }));
       },
     },
     requests: {
@@ -705,8 +772,8 @@ export function make(): Module {
         // список аккаунтов — у службы ключей: только что добавленный виден сразу, без ожидания кадра «изменилось»
         await load().catch((e) => host.log.warn("accounts", { why: `аккаунты Claude не прочитаны: ${say(e)}` }));
         // закрытое окно само до своего сброса не откроется — его не спрашиваем; fresh — человек сбросил лимиты у Claude: спрашиваются все аккаунты
-        const open = (a: Account) => fits(a, true, now(), true) || fits(a, false, now(), true);
-        const stale = Object.keys(book()).filter((n) => tokens.has(n) && (i.fresh || (open(book()[n]!) && (seen.get(n) ?? 0) < now() - FRESH_MS)));
+        const usable = (a: Account) => open(a, "fable", now()) || open(a, "other", now());
+        const stale = Object.keys(book()).filter((n) => tokens.has(n) && (i.fresh || (usable(book()[n]!) && (seen.get(n) ?? 0) < now() - FRESH_MS)));
         // ответ не ждёт пробу дольше предела: её числа придут к следующему вопросу
         await limit(Promise.all(stale.map(probe)), PROBE_MS, "проба не успела").catch(() => {});
         // окно открылось раньше своего часа — сессии с оборванным ходом продолжают, побудка считается заново
@@ -715,7 +782,10 @@ export function make(): Module {
           plan();
         }
         const t = now();
-        const accounts: AccountOut[] = Object.entries(book()).map(([name, a]) => ({ name, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: shown(a, t), ...(isFull(name) ? { full: true } : {}) }));
+        // темп — итог правила выбора: страница его только рисует
+        // строки — в порядке лестницы: так их возьмёт новая сессия обычной модели без проекта
+        const all = book(), order = shelf().get()?.order;
+        const accounts: AccountOut[] = ladder(all, { channel: "other", ...(order ? { order } : {}) }, warmBy(t), t).map((name) => [name, all[name]!] as const).map(([name, a]) => ({ name, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: shown(a, t), due: span(a, t).to, pace: pace(a, t), ...(behind(a, t) ? { behind: true } : {}), ...(isFull(name) ? { full: true } : {}) }));
         return { accounts };
       },
     },

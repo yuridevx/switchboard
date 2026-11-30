@@ -1,7 +1,8 @@
 // Ключи флота — провайдеры моделей: аккаунты Claude (годовой токен), аккаунты ChatGPT (вход, который служба обновляет сама) и ключи API провайдеров.
-// Значение получает только машина. Настройки аккаунта Claude — флаг запаса Fable и рычаг (выключен, по счёту, первым) — называет только список ключей.
+// Значение получает только машина. Настройки аккаунта Claude — режимы двух его каналов — называет только список ключей; там же ручной порядок траты аккаунтов
+// и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { CLAUDE, errFields, Refusal, USE_WORD, type Model, type Protocol, type Use } from "@sb/protocol";
+import { CHANNELS, CLAUDE, errFields, LIMIT_WORD, MODE_WORD, Refusal, type Channel, type ChannelMode, type ChannelUse, type Model, type Protocol } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -10,18 +11,22 @@ const NAME = "keys";
 const SCHEMA = [
   // provider — вид API ключа: в договоре он зовётся protocol
   "CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, provider TEXT, value TEXT, base TEXT, at INTEGER)",
-  // дополнения ключа одним объектом: настройки и окружение сессии; у аккаунта Claude — флаг запаса Fable, рычаг и когда записан токен
+  // дополнения ключа одним объектом: настройки и окружение сессии; у аккаунта Claude — режимы каналов и когда записан токен
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
   // окна лимитов аккаунта Claude, одни на флот: что последней увидела любая машина
   "CREATE TABLE IF NOT EXISTS limits (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
+  // к каким аккаунтам Claude подключён проект: accounts — имена, JSON; записи нет — любой аккаунт
+  "CREATE TABLE IF NOT EXISTS routes (project TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
+  // ручной порядок траты аккаунтов Claude: одна запись, имена — JSON; записи нет — порядок считает машина
+  "CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY CHECK (id = 1), names TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-/** keep — беречь запас недели под Fable; use — как флот пользуется аккаунтом (не записан — по счёту); since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; keep?: boolean; use?: Use; since?: number };
+/** channels — режимы каналов аккаунта Claude (канал не записан — по счёту); since — когда записано значение, мс. */
+type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; since?: number };
 type Stored = { name: string; provider: string; value: string; base: string | null; at: number; opts: string | null };
 type Seen = { name: string; win: string; used: number; resets: number | null; at: number };
-type Input = { name: string; protocol: string; value?: string; base?: string; keep?: boolean; use?: Use; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number };
+type Input = { name: string; protocol: string; value?: string; base?: string; channels?: Partial<Record<Channel, { mode?: ChannelMode; pull?: true }>>; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number };
 
 const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM keys LEFT JOIN keyopts ON keyopts.name = keys.name";
 /** Токен `claude setup-token` действует год. */
@@ -106,10 +111,13 @@ function extras(s: Stored) {
   const o = optsOf(s);
   return { ...(s.base ? { base: s.base } : {}), ...(o.settings ? { settings: o.settings } : {}), ...(o.env ? { env: o.env } : {}), ...(o.cache ? { cache: o.cache } : {}) };
 }
-/** Рычаг аккаунта Claude: не записан — по счёту. */
-const useOf = (s: Stored): Use => optsOf(s).use ?? "auto";
-/** Настройки аккаунта Claude — только в список ключей: флаг запаса и рычаг. */
-const accountOf = (s: Stored) => (s.provider === CLAUDE ? { keep: optsOf(s).keep !== false, use: useOf(s) } : {});
+/** Каналы аккаунта Claude: не записан — по счёту. */
+const channelsOf = (s: Stored): Record<Channel, ChannelUse> => ({ fable: optsOf(s).channels?.fable ?? { mode: "auto" }, other: optsOf(s).channels?.other ?? { mode: "auto" } });
+/** Аккаунт выключен: оба канала выключены — его токеном к Claude не ходит никто. */
+const isOff = (s: Stored) => CHANNELS.every((ch) => channelsOf(s)[ch].mode === "off");
+/** Настройки аккаунта Claude — только в список ключей. */
+const accountOf = (s: Stored) => (s.provider === CLAUDE ? { channels: channelsOf(s) } : {});
+const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные" };
 const told = (ctx: Ctx) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: "keys", trace: ctx.trace }, "host");
 
 /** Сессии флота, которые сейчас идут на ключе: провайдер — по документу сессии, аккаунт Claude — по строке сессии. */
@@ -171,7 +179,10 @@ export const keys: Module = {
   handlers: {
     async "keys.list"(_i, ctx) {
       const d = db(ctx.env, ctx.fleet);
-      const [rows, on, seen] = await Promise.all([d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at FROM limits ORDER BY name, win")]);
+      const [rows, on, seen, routes, spend] = await Promise.all([
+        d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at FROM limits ORDER BY name, win"),
+        d.all<{ project: string; accounts: string }>("SELECT project, accounts FROM routes ORDER BY project"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"),
+      ]);
       const limitsOf = (name: string) => seen.filter((l) => l.name === name).map((l) => ({ name: l.win, used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at }));
       return {
         keys: rows.map((s) => {
@@ -182,6 +193,8 @@ export const keys: Module = {
             ...(s.provider === CLAUDE && limitsOf(s.name).length ? { limits: limitsOf(s.name) } : {}),
           };
         }),
+        ...(spend ? { order: JSON.parse(spend.names) as string[] } : {}),
+        ...(routes.length ? { routes: routes.map((r) => ({ project: r.project, accounts: JSON.parse(r.accounts) as string[] })) } : {}),
       };
     },
 
@@ -198,35 +211,73 @@ export const keys: Module = {
       const login = i.protocol === CHATGPT && i.value !== undefined ? await exchange(ctx, i.name, i.value) : undefined;
       const before = was ? optsOf(was) : {};
       const now = Date.now();
+      // канал: новый режим и (или) «все сюда» — час нажатия ставит служба; не названный канал остаётся как был
+      const had = was && was.provider === CLAUDE ? channelsOf(was) : undefined;
+      const channels = Object.fromEntries(CHANNELS.flatMap((ch) => {
+        const set = i.channels?.[ch], old = before.channels?.[ch];
+        if (!set && !old) return [];
+        const pull = set?.pull ? now : old?.pull;
+        return [[ch, { mode: set?.mode ?? old?.mode ?? "auto", ...(pull ? { pull } : {}) }]];
+      })) as Partial<Record<Channel, ChannelUse>>;
       const opts: Opts = {
         ...(i.settings ?? before.settings ? { settings: i.settings ?? before.settings } : {}),
         ...(i.env ?? before.env ? { env: i.env ?? before.env } : {}),
         // 0 — срок снят: провайдер его не называет, и человек больше не утверждает
         ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
-        // у аккаунта Claude запас Fable бережётся, пока человек не снял флаг; рычаг стоит, пока его не повернули
-        ...(i.protocol === CLAUDE ? { keep: i.keep ?? before.keep ?? true, ...((i.use ?? before.use) ? { use: i.use ?? before.use } : {}), since: i.value !== undefined ? now : before.since } : {}),
+        // у аккаунта Claude режим канала стоит, пока его не сменили
+        ...(i.protocol === CLAUDE ? { ...(Object.keys(channels).length ? { channels } : {}), since: i.value !== undefined ? now : before.since } : {}),
       };
-      const turned = i.protocol === CLAUDE && i.use !== undefined && i.use !== (was && was.provider === CLAUDE ? useOf(was) : "auto");
+      // что сменилось в каналах: строки истории флота — кто и как
+      const who = i.name.split("@")[0];
+      const turns = i.protocol !== CLAUDE ? [] : CHANNELS.flatMap((ch) => {
+        const set = i.channels?.[ch];
+        if (!set) return [];
+        return [
+          ...(set.mode !== undefined && set.mode !== (had?.[ch].mode ?? "auto") ? [{ file: NAME, msg: "account.use", account: i.name, kind: set.mode, text: `${who} · ${CHANNEL_WORD[ch]}: ${MODE_WORD[set.mode]} · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
+          ...(set.pull ? [{ file: NAME, msg: "account.use", account: i.name, kind: "pull", text: `${who} · ${CHANNEL_WORD[ch]}: все сюда · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
+        ];
+      });
       await d.batch([
         ["INSERT OR REPLACE INTO keys (name, provider, value, base, at) VALUES (?, ?, ?, ?, ?)", i.name, i.protocol, login ? JSON.stringify(login) : (i.value ?? was!.value), i.base ?? was?.base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null), now],
         Object.keys(opts).length ? ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", i.name, JSON.stringify(opts)] : ["DELETE FROM keyopts WHERE name = ?", i.name],
       ]);
       await told(ctx);
-      // рычаг повёрнут: кто и как — строкой истории флота; история не ответила — рычаг всё равно повёрнут
-      if (turned) {
-        await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.name, kind: i.use, text: `${i.name.split("@")[0]}: ${USE_WORD[i.use!]} · ${ctx.who.addr}`, data: { by: ctx.who.addr } })
-          .catch((e: unknown) => ctx.log.warn("строка истории о рычаге аккаунта не записалась", { module: NAME, account: i.name, ...errFields(e) }));
-      }
+      // история не ответила — режим всё равно сменён
+      if (turns.length) await line(ctx.env, ctx.fetch, ctx.fleet, turns).catch((e: unknown) => ctx.log.warn("строка истории о канале аккаунта не записалась", { module: NAME, account: i.name, ...errFields(e) }));
+      return {};
+    },
+
+    /** Ручной порядок траты аккаунтов Claude: одна запись; null — порядок считает машина. */
+    async "keys.order"(i: { names: string[] | null }, ctx) {
+      const d = db(ctx.env, ctx.fleet);
+      if (i.names) await d.run("INSERT OR REPLACE INTO spend (id, names) VALUES (1, ?)", JSON.stringify(i.names));
+      else await d.run("DELETE FROM spend WHERE id = 1");
+      await told(ctx);
+      return {};
+    },
+
+    /** К каким аккаунтам Claude подключён проект; пустой список снимает подключение. */
+    async "keys.route"(i: { project: string; accounts: string[] }, ctx) {
+      const d = db(ctx.env, ctx.fleet);
+      if (i.accounts.length) await d.run("INSERT OR REPLACE INTO routes (project, accounts) VALUES (?, ?)", i.project, JSON.stringify(i.accounts));
+      else await d.run("DELETE FROM routes WHERE project = ?", i.project);
+      await told(ctx);
       return {};
     },
 
     async "keys.remove"(i: { name: string; probe?: boolean }, ctx) {
       // проба: ничего не удаляет — человек видит, какие сессии останутся без ключа
       if (i.probe) return { sessions: (await sessionsOn(ctx)).get(i.name) ?? [] };
-      await db(ctx.env, ctx.fleet).batch([
+      const d = db(ctx.env, ctx.fleet);
+      // имя уходит и из порядка траты, и из подключений проектов: проект, подключённый только к этому аккаунту, снова берёт любой
+      const [routes, spend] = await Promise.all([d.all<{ project: string; accounts: string }>("SELECT project, accounts FROM routes"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1")]);
+      const without = (json: string) => (JSON.parse(json) as string[]).filter((n) => n !== i.name);
+      await d.batch([
         ["DELETE FROM keys WHERE name = ?", i.name],
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM limits WHERE name = ?", i.name],
+        ...routes.filter((r) => r.accounts.includes(JSON.stringify(i.name))).map((r): [string, ...(string | number | null)[]] => (without(r.accounts).length ? ["UPDATE routes SET accounts = ? WHERE project = ?", JSON.stringify(without(r.accounts)), r.project] : ["DELETE FROM routes WHERE project = ?", r.project])),
+        ...(spend && spend.names.includes(JSON.stringify(i.name)) ? [["UPDATE spend SET names = ? WHERE id = 1", JSON.stringify(without(spend.names))] as [string, ...(string | number | null)[]]] : []),
       ]);
       await told(ctx);
       return {};
@@ -246,6 +297,12 @@ export const keys: Module = {
       ]));
       const reopened = i.limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
       if (reopened) await told(ctx);
+      // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
+      const news = i.limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0))); });
+      if (news.length) {
+        await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${i.name.split("@")[0]}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at } })))
+          .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));
+      }
       return {};
     },
 
@@ -279,7 +336,7 @@ export const keys: Module = {
       const all = await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, CLAUDE);
       if (!all.length) throw new Refusal("no_account", "аккаунтов Claude у флота нет");
       // токеном выключенного аккаунта к Claude не ходит никто
-      const accounts = all.filter((a) => useOf(a) !== "off");
+      const accounts = all.filter((a) => !isOff(a));
       if (!accounts.length) throw new Refusal("no_account", "включённых аккаунтов Claude у флота нет: все выключены");
       let why = "";
       for (const a of accounts) {

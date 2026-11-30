@@ -2,11 +2,11 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type Use, CLAUDE, machineOf, newId, Refusal, USE_WORD,
-} from "@sb/protocol";
+  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, CLAUDE, machineOf, newId, Refusal, CHANNELS, MODE_WORD } from "@sb/protocol";
 
 type Ev = Record<string, any>;
 export type MockCtx = {
+  /** ручной порядок траты аккаунтов Claude */ spend: { order: string[] | null };
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
   keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
@@ -51,6 +51,8 @@ export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { nam
 }
 
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
+  /** к каким аккаунтам подключены проекты: «Исследования» — к аккаунту work, остальные берут любой */
+  const routes: Array<{ project: string; accounts: string[] }> = [{ project: "research", accounts: ["work@example.com"] }];
   const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
@@ -130,7 +132,9 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     }),
 
     /* аккаунты и ключи */
-    "keys.list": () => ({ keys }),
+    "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}) }),
+    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.accounts.length) routes.push(f); return {}; },
+    "keys.order": (f) => ((c.spend.order = f.names), {}),
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
       if (f.name === CLAUDE && !keys.some((k) => k.protocol === CLAUDE)) throw new Refusal("no_account", "аккаунтов Claude у флота нет");
@@ -143,23 +147,37 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (!k && !f.value) throw new Refusal("not_found", `ключа ${f.name} нет: первому сохранению нужно значение`);
       if (f.protocol === CLAUDE) {
         // аккаунт Claude: годовой токен виден каждой машине; новый токен — аккаунт снова годен
-        const use = f.use ?? k?.use ?? "auto";
-        const next = { name: f.name, protocol: CLAUDE, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, keep: f.keep ?? k?.keep ?? true, use, expires: f.value ? now() + 365 * DAY : k!.expires };
-        const turned = !!k && f.use !== undefined && f.use !== (k.use ?? "auto");
+        const short = String(f.name).split("@")[0];
+        const was = k?.channels ?? {};
+        // «все сюда»: час нажатия ставит служба
+        const merged = (ch: "fable" | "other") => ({ mode: f.channels?.[ch]?.mode ?? was[ch]?.mode ?? ("auto" as const), ...(f.channels?.[ch]?.pull ? { pull: now() } : was[ch]?.pull ? { pull: was[ch]!.pull } : {}) });
+        const channels = { fable: merged("fable"), other: merged("other") };
+        const next = { name: f.name, protocol: CLAUDE, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, expires: f.value ? now() + 365 * DAY : k!.expires };
         if (k) Object.assign(k, next);
         else keys.push(next);
-        if (turned) {
-          const short = String(f.name).split("@")[0];
-          // рычаг аккаунта: строка истории от службы ключей — кто и как повернул
-          moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: use, text: `${short}: ${USE_WORD[use as Use]} · ${c.ME}` } as LogRow);
-          // выключен: идущий вызов доходит, следующий вызов сессии — на другом аккаунте её машины; спящая сессия привязана, пока не сделает вызов
-          if (use === "off") for (const s of Object.values(sessions)) {
-            if (s.account !== f.name || s.state !== "busy") continue;
-            const m = machineOf(s.callsign) ?? "";
-            const to = accounts[m]?.find((a) => a.ok && a.name !== f.name && (keys.find((x) => x.name === a.name)?.use ?? "auto") !== "off")?.name;
-            c.setRow(s.callsign, { account: to });
-            if (to) moves.push({ at: now() + 1, machine: m, part: "host", level: "info", msg: "account.moved", session: s.callsign, account: to, kind: "moved", text: `${s.callsign.split("@")[0]}: ${short} → ${to.split("@")[0]} · аккаунт выключен` } as LogRow);
+        const live = Object.values(sessions).filter((s) => s.spec.key === CLAUDE && s.account && s.state !== "stopped" && s.state !== "failed");
+        const chOf = (s: (typeof live)[number]) => (/fable/i.test(s.spec.model ?? "") ? "fable" : "other");
+        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), named = routes.find((r) => r.project === s.spec.project)?.accounts; return !!x && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!named || named.includes(name)); };
+        const word = { fable: "Fable", other: "обычные" };
+        for (const ch of CHANNELS) {
+          const set = f.channels?.[ch];
+          if (!set) continue;
+          // «все сюда»: сессии канала по всему флоту переходят на этот аккаунт сразу
+          if (set.pull) {
+            const come = live.filter((s) => chOf(s) === ch && s.account !== f.name && open(f.name, s));
+            for (const s of come) c.setRow(s.callsign, { account: f.name });
+            moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: "pull", text: `${short} · ${word[ch]}: все сюда — ${come.length} · ${c.ME}` } as LogRow);
+          } else if (set.mode && set.mode !== (was[ch]?.mode ?? "auto")) {
+            moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.name, kind: set.mode, text: `${short} · ${word[ch]}: ${MODE_WORD[set.mode as keyof typeof MODE_WORD]} · ${c.ME}` } as LogRow);
           }
+        }
+        // канал выключили: вызов оборван, сессия уже на другом аккаунте своей машины
+        for (const s of live) {
+          if (s.account !== f.name || open(f.name, s)) continue;
+          const m = machineOf(s.callsign) ?? "";
+          const to = accounts[m]?.find((a) => a.ok && a.name !== f.name && open(a.name, s))?.name;
+          c.setRow(s.callsign, { account: to });
+          if (to) moves.push({ at: now() + 1, machine: m, part: "host", level: "info", msg: "account.moved", session: s.callsign, account: to, kind: "moved", text: `${s.callsign.split("@")[0]}: ${short} → ${to.split("@")[0]} · аккаунт закрыт` } as LogRow);
         }
         for (const [m, list] of Object.entries(accounts)) {
           if (!machines[m]?.online) continue;

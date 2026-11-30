@@ -81,39 +81,48 @@
 .cacheclock.soon { color: var(--st-waiting); }
 .cacheclock.cold .track { stroke-dasharray: 2.5 3; }
 
-/* точки сессий аккаунта или провайдера */
-.sdots { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.sdots .lamp { margin-top: 0; width: 9px; height: 9px; }
-.sdots .lamp:focus-visible { outline: 2px solid var(--st-busy); outline-offset: 3px; }
-.sdots-more { font-size: 11.5px; color: var(--muted); }
-
-/* аккаунты столбцами на общей шкале: заливка — потрачено, черта — сколько недели прошло, штрих сверху — запас под Fable */
-.acct-split { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 28px; padding-top: 6px; }
-.acols { display: flex; flex-wrap: wrap; gap: 14px 4px; flex: 0 1 auto; }
-.acol { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; width: 96px; }
-.moves { flex: 1 1 320px; min-width: 0; padding-left: 22px; border-left: 1px solid var(--line); }
-@media (max-width: 860px) { .moves { flex-basis: 100%; padding: 8px 0 0; border-left: 0; border-top: 1px solid var(--line); } .acol { width: 88px; } }
-.acol-bars { display: flex; align-items: flex-end; gap: 12px; }
-.vcol { display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--muted); }
-.vcol b { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--mantine-color-text); }
-.vcol b.orange { color: var(--st-waiting); }
-.vcol b.red { color: var(--st-failed); }
-.vbar { position: relative; display: flex; flex-direction: column-reverse; width: 16px; height: 112px; border-radius: 4px; background: var(--surface-2); }
-.vbar i { display: block; flex: none; width: 100%; }
-.vbar .share, .vbar .fill { background: var(--st-idle); }
-.vbar .share { opacity: .45; }
-.vbar i:first-child { border-radius: 0 0 4px 4px; }
-.vbar.orange .share, .vbar.orange .fill { background: var(--st-waiting); }
-.vbar.red .share, .vbar.red .fill { background: var(--st-failed); }
-.vbar .hold { position: absolute; top: 0; left: 0; border-radius: 4px 4px 0 0; background: repeating-linear-gradient(135deg, var(--muted) 0 1.5px, transparent 1.5px 4px); opacity: .8; }
-.vbar .pace { position: absolute; left: -3px; width: calc(100% + 6px); height: 2px; margin-bottom: -1px; border-radius: 1px; background: var(--mantine-color-text); }
-.acol.bad .vbar { opacity: .5; }
-.acol-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: 12.5px; font-weight: 600; }
-.acol-full { flex: none; color: var(--st-waiting); }
-.acol-left { min-height: 16px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.acol .sdots { justify-content: center; min-height: 12px; max-width: 84px; }
-.acol-foot { display: flex; align-items: center; gap: 2px; }
-/* рычаг аккаунта: три положения в ряд; у всех столбцов на одной высоте */
+/* аккаунты Claude: плотная строка на аккаунт, сверху вниз — в порядке траты */
+.cp { display: flex; flex-direction: column; gap: 14px; }
+.cp > .card { gap: 0; }
+.cp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 8px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.cp-head > b { font-weight: 600; }
+.cp-acts { display: inline-flex; align-items: center; gap: 6px; }
+.cp-row { display: grid; grid-template-columns: 26px 84px minmax(120px, 1fr) 28px 70px 110px auto 26px; align-items: center; gap: 2px 12px; min-height: 32px; padding: 3px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.cp-name { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-weight: 600; }
+.cp-full { flex: none; color: var(--st-waiting); }
+.cp-num { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.cp-num.orange { color: var(--st-waiting); } .cp-num.red { color: var(--st-failed); }
+.cp-left { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cp-five { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cp-five .wbar { flex: 1; } .cp-five b { min-width: 22px; font-weight: 600; text-align: right; white-space: nowrap; }
+.cp-five.full b { color: var(--st-failed); } .cp-five.full .seg.five { background: var(--st-failed); }
+.cp-levers { display: flex; gap: 4px 14px; }
+.cp-bad { grid-column: 3 / -2; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--st-failed); }
+/* поднять аккаунт выше в порядке траты; в ручном порядке — его место числом */
+.up { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.up:not(:disabled):hover { background: var(--surface-2); color: var(--mantine-color-text); }
+.up:disabled { cursor: default; } .up:disabled svg { opacity: .25; }
+.up:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
+/* окно аккаунта: слева — что потратил Fable, за ним — обычные модели; черта — сколько должно быть потрачено к этому часу; красный штрих до неё — отставание.
+   Выключенный канал — штрихом. Тонкая полоса — пятичасовое окно. */
+.wbar { position: relative; display: flex; height: 12px; min-width: 0; border-radius: 3px; background: var(--surface-2); }
+.wbar.thin { height: 5px; }
+.wbar .seg, .wbar .lag { display: block; flex: none; height: 100%; }
+.wbar .seg.fable { background: var(--st-busy); border-radius: 3px 0 0 3px; }
+.wbar .seg.other { background: var(--st-idle); }
+.wbar .seg.five { background: var(--muted); border-radius: 3px; }
+.wbar .seg.off { background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / .55) 0 2px, transparent 2px 5px); }
+.wbar .lag { background: repeating-linear-gradient(135deg, var(--st-failed) 0 2px, transparent 2px 5px); }
+.wbar .pace { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--mantine-color-text); }
+/* рычаг канала: четыре режима в ряд, «все сюда», число сессий канала */
+.chan { display: grid; grid-template-columns: 16px auto 26px 14px; align-items: center; gap: 2px 4px; }
+.chan-icon { display: inline-flex; }
+.chan.fable .chan-icon { color: var(--st-busy); } .chan.other .chan-icon { color: var(--st-idle); }
+.chan-n { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chan .pull { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.chan .pull:not(:disabled):hover { background: var(--surface-2); color: var(--mantine-color-text); }
+.chan .pull:disabled { opacity: .3; cursor: default; }
+.chan .pull:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 .uselever { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .uselever button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .uselever button + button { border-left: 1px solid var(--line); }
@@ -123,12 +132,27 @@
 .uselever button[aria-checked="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
 .uselever .use-off[aria-checked="true"] { background: var(--mantine-color-text); color: var(--mantine-color-body); }
 .uselever .use-first[aria-checked="true"] { background: var(--st-waiting); color: #fff; }
-/* выключенный аккаунт: числа известны, но флот им не пользуется */
-.acol.off .vbar, .acol.off .vcol b, .acol.off .acol-name, .acol.off .acol-left { opacity: .38; }
-.acol.off .vbar { filter: grayscale(1); }
-/* спящие сессии выключенного аккаунта: привязаны, пока не сделают вызов */
-.acol.off .sdots { opacity: .45; }
-.acol-foot .cacheclock { padding: 2px; min-height: 0; }
+.uselever .use-burn[aria-checked="true"] { background: var(--st-failed); color: #fff; }
+.uselever.order button { width: auto; padding: 0 10px; font-size: 12.5px; }
+/* проекты: строка на проект, плашка на аккаунт; тёмная — проект подключён к аккаунту; справа — сколько сессий проекта идёт сейчас */
+.cp-routes { display: flex; flex-direction: column; }
+.cp-route { display: grid; grid-template-columns: 130px minmax(0, 1fr) 28px; align-items: start; gap: 4px 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+.cp-proj { padding-top: 3px; font-size: 13px; font-weight: 600; }
+.cp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.cp-live { padding-top: 3px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+.pchip { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--surface-2); color: var(--muted); font-size: 12px; cursor: pointer; }
+.pchip[aria-checked="true"] { background: var(--mantine-color-text); color: var(--mantine-color-body); font-weight: 600; }
+.pchip:not(:disabled):hover { box-shadow: inset 0 0 0 1.5px var(--muted); }
+.pchip:focus-visible { outline: 2px solid var(--st-busy); outline-offset: 1px; }
+@media (max-width: 860px) {
+  .cp-row { grid-template-columns: 26px 84px minmax(0, 1fr) 28px 26px; }
+  .cp-row .cp-left, .cp-row .cp-five, .cp-row .cp-levers { grid-column: 2 / -1; }
+  .cp-row > .mantine-ActionIcon-root { grid-row: 1; grid-column: -2; }
+  .cp-levers { flex-direction: column; }
+  .cp-bad { grid-column: 3 / -1; }
+  .cp-route { grid-template-columns: minmax(0, 1fr) 28px; } .cp-route .cp-chips { grid-column: 1 / -1; grid-row: 2; }
+}
+/* история аккаунтов: что система и люди с ними сделали */
 .line.move { gap: 10px; font-size: 13px; padding: 4px 0; }
 .move-at { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .move-kind { flex: none; display: inline-flex; color: var(--muted); }

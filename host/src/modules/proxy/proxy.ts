@@ -226,8 +226,10 @@ export function make(): Module {
           seen(res.statusCode, {}, Date.now() - t0, refused);
           return;
         }
-        const up = await send(`${route.to.replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers: headersOf(req, route), body: sent.length ? sent : undefined, signal: ac.signal });
-        // время провайдера — до заголовков ответа: у потока это время до первого слова
+        const up = await send(`${route.to.replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers: headersOf(req, route), body: sent.length ? sent : undefined, signal: route.signal ? AbortSignal.any([ac.signal, route.signal]) : ac.signal });
+        // время провайдера — до заголовков ответа: у потока это время до первого слова.
+        // Вызов рвёт и claude (закрыл соединение), и модуль аккаунтов — сигналом маршрута: аккаунт сессии ей закрыли или её перевели.
+        // По сигналу соединение с claude закрывается, и claude повторяет вызов сам: повтор получит новый маршрут.
         const ms = Date.now() - t0;
         host.meter.time("provider", ms);
         if (up.status >= 500 || up.status === 429) host.meter.count("provider.failed");
@@ -251,7 +253,7 @@ export function make(): Module {
     } catch (e) {
       const { word, why } = e as { word?: string; why?: string };
       if (word) return say(529, "overloaded_error", word, why);
-      if (ac.signal.aborted) return void res.destroy();
+      if (ac.signal.aborted || route?.signal?.aborted) return void res.destroy();
       host.meter.count("provider.failed");
       host.log.warn("proxy", { word: "upstream", why: String((e as Error).message ?? e) });
       say(502, "api_error", "upstream", String((e as Error).message ?? e));

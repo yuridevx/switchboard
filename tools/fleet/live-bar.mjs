@@ -6,9 +6,9 @@ import { check } from "./harness.mjs";
 await check(async (t) => {
   // свой разговор: раздел сессии читает её строку и историю — чужая сессия может уйти посреди обхода
   const s = await t.session({ name: "bar" });
-  // «Расход» и «Аккаунты» (с них открывается «Флот») читают историю флота — она в ClickHouse
-  const history = t.lacks("clickhouse") ? [] : ["/spend", "/fleet", "/fleet/accounts"];
-  const routes = ["/work", "/work/" + s.callsign, "/archive", ...history, "/fleet/profiles", "/fleet/releases", "/factory", "/observe", "/observe/journal", "/observe/analytics", "/settings", "/settings/alerts", "/settings/people", "/settings/passes", "/settings/proxy", "/new", ...[t.machine, t.second].filter(Boolean).map((m) => "/machine/" + m)];
+  // «Расход» и «История» аккаунтов читают историю флота — она в ClickHouse
+  const history = t.lacks("clickhouse") ? [] : ["/spend", "/fleet/history"];
+  const routes = ["/work", "/work/" + s.callsign, "/archive", ...history, "/fleet", "/fleet/claude", "/fleet/providers", "/fleet/profiles", "/fleet/releases", "/factory", "/observe", "/observe/journal", "/observe/analytics", "/settings", "/settings/alerts", "/settings/people", "/settings/passes", "/settings/proxy", "/new", ...[t.machine, t.second].filter(Boolean).map((m) => "/machine/" + m)];
   let page;
   for (const r of routes) await t.step(r, async () => {
     page ??= await t.page({ width: 1280, height: 900 });
