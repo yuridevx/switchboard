@@ -23,6 +23,7 @@ import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconL
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { newPath } from "../shell/NewSession.tsx";
 import { act } from "../api.ts";
 import { Failed, Lamp, useCall, useLabels } from "../common.tsx";
 import { STATE_LAMP } from "../lib/factory.ts";
@@ -544,7 +545,7 @@ function SessionPick({ value, project, onPick }: { value: string; project: strin
   const cur = sessions[value];
   return (
     <Menu position="bottom-start" withinPortal width={320} styles={{ dropdown: { maxHeight: "min(520px, 70vh)", overflowY: "auto" } }}>
-      <Menu.Target><button type="button" className="tsess" aria-label="Рабочая сессия" title="Какая сессия работает"><span className="trunc">{cur ? nameOf(cur) : value}</span><IconChevronDown size={15} stroke={1.8} /></button></Menu.Target>
+      <Menu.Target><button type="button" className="tsess" aria-label="Рабочая сессия" title="Какая сессия работает"><span className="trunc">{cur ? nameOf(cur) : value || "Выбрать сессию"}</span><IconChevronDown size={15} stroke={1.8} /></button></Menu.Target>
       <Menu.Dropdown>
         {mine.map(item)}
         {mine.length > 0 && rest.length > 0 && <Menu.Divider />}
@@ -761,7 +762,7 @@ export function Docs() {
         </section>}
         <section className="pane detail tmain">{main}</section>
         <aside className="pane tchat" aria-label="Рабочая сессия">
-          {chat ? (
+          {chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={setPicked} />,
@@ -770,7 +771,13 @@ export function Docs() {
               top: <div className="tabout" data-about={row ? `page/${row.id}` : at ? `at/${at}` : "at/"}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
               asks: def.asks,
             }} />
-          ) : <div className="hole">{site.data ? "У сайта фабрики нет сессии." : null}</div>}
+          ) : (
+            // рабочей сессии нет (её убрали или документы ещё никто не клал): выбрать другую или открыть новую в этом проекте
+            <div className="hole tnochat">
+              <SessionPick value="" project={pick} onPick={setPicked} />
+              <Link to={newPath({ project: pick })} className="tnew" data-new-session>Новая сессия</Link>
+            </div>
+          )}
         </aside>
       </div>
     </DocsProvider>
