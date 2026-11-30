@@ -16,10 +16,10 @@ import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_
 import { limited } from "../../core/clock.ts";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
-import { behind, channelOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, pace, read, refusalHeaders, routed as inRoute, shown, span, steer, useOf, WEEK, type Account, type Ask, type Candidate } from "./limits.ts";
+import { behind, channelOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, pace, read, refusalHeaders, routed as inRoute, shown, span, steer, useOf, WEEK, type Account, type Ask, type Candidate, type Route as Reach } from "./limits.ts";
 
 /** Запись машины: окна и годность аккаунтов переживают подмену Host. order — ручной порядок траты; routes — к каким аккаунтам подключён проект: оба — из списка ключей. */
-type Book = { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, string[]> };
+type Book = { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, Reach> };
 /** Запись сессии — всё о паре «провайдер · модель» в одном месте. account — привязка к аккаунту Claude, at — когда привязана;
  *  cut — годных аккаунтов не было, ход оборван: wait — час ближайшего сброса. pair — что известно о паре документа: пишется при смене и при запуске;
  *  ran — подпись окружения, с которым поднят процесс; cache — кэш разговора у модели, которая ответила; answers — ответила не та модель.
@@ -138,7 +138,7 @@ export function make(): Module {
   /** Чья сессия спрашивает: канал её модели, аккаунты её проекта и ручной порядок. */
   const askOf = (s: SessionApi): Ask => {
     const b = shelf().get(), named = s.spec.project ? b?.routes?.[s.spec.project] : undefined;
-    return { channel: channelOf(s.spec.model), ...(named ? { route: { accounts: named } } : {}), ...(b?.order ? { order: b.order } : {}) };
+    return { channel: channelOf(s.spec.model), ...(named ? { route: named } : {}), ...(b?.order ? { order: b.order } : {}) };
   };
 
   /** Кэш разговора тёплый или привязка свежая: такая сессия держится своего аккаунта и занимает его в счёте. */
@@ -176,7 +176,7 @@ export function make(): Module {
           for (const k of rows) {
             const was = all[k.name];
             // хвост значения сменился — токен новый: аккаунт снова в выборе
-            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), channels: k.channels, tail: k.tail });
+            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), channels: k.channels, strategy: k.strategy, tail: k.tail });
             // окна — общие для флота: что другая машина видела позже, то и верно
             for (const l of k.limits ?? []) {
               const at = l.at ?? 0;
@@ -186,7 +186,7 @@ export function make(): Module {
           }
           for (const n of Object.keys(all)) if (!rows.some((k) => k.name === n)) delete all[n];
         });
-        void shelf().update((b = { accounts: {} }) => ({ accounts: b.accounts, ...(order ? { order } : {}), ...(routes?.length ? { routes: Object.fromEntries(routes.map((r) => [r.project, r.accounts])) } : {}) }));
+        void shelf().update((b = { accounts: {} }) => ({ accounts: b.accounts, ...(order ? { order } : {}), ...(routes?.length ? { routes: Object.fromEntries(routes.map((r) => [r.project, { accounts: r.accounts, ...(r.strategy ? { strategy: true } : {}) }])) } : {}) }));
       } finally {
         loading = null;
       }

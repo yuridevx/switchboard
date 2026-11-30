@@ -2,9 +2,9 @@
 // Значение получает только машина. Настройки аккаунта Claude — режимы двух его каналов — называет только список ключей; там же ручной порядок траты аккаунтов
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { CHANNELS, CLAUDE, errFields, LIMIT_WORD, MODE_WORD, Refusal, type Channel, type ChannelMode, type ChannelUse, type Model, type Protocol } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
-import { records } from "../../records.ts";
+import { CHANNELS, CLAUDE, errFields, LIMIT_WORD, MODE_WORD, Refusal, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol, type StrategyWindow } from "@sb/protocol";
+import type { Ctx, Env, Module, Outside } from "../../env.ts";
+import { records, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 
 const NAME = "keys";
@@ -15,15 +15,18 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
   // окна лимитов аккаунта Claude, одни на флот: что последней увидела любая машина
   "CREATE TABLE IF NOT EXISTS limits (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
-  // к каким аккаунтам Claude подключён проект: accounts — имена, JSON; записи нет — любой аккаунт
-  "CREATE TABLE IF NOT EXISTS routes (project TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
+  // куда подключён проект: route — к плану целиком либо имена аккаунтов, JSON; записи нет — любой аккаунт
+  "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // ручной порядок траты аккаунтов Claude: одна запись, имена — JSON; записи нет — порядок считает машина
   "CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY CHECK (id = 1), names TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-/** channels — режимы каналов аккаунта Claude (канал не записан — по счёту); since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; since?: number };
+/** channels — режимы каналов аккаунта Claude (канал не записан — по счёту); strategy — аккаунт ведёт стратегия подписок: его идущее окно;
+ *  since — когда записано значение, мс. */
+type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: StrategyWindow; since?: number };
+/** Куда подключён проект — как лежит в записи. */
+type Route = { accounts: string[]; strategy?: boolean };
 type Stored = { name: string; provider: string; value: string; base: string | null; at: number; opts: string | null };
 type Seen = { name: string; win: string; used: number; resets: number | null; at: number };
 type Input = { name: string; protocol: string; value?: string; base?: string; channels?: Partial<Record<Channel, { mode?: ChannelMode; pull?: true }>>; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number };
@@ -116,9 +119,45 @@ const channelsOf = (s: Stored): Record<Channel, ChannelUse> => ({ fable: optsOf(
 /** Аккаунт выключен: оба канала выключены — его токеном к Claude не ходит никто. */
 const isOff = (s: Stored) => CHANNELS.every((ch) => channelsOf(s)[ch].mode === "off");
 /** Настройки аккаунта Claude — только в список ключей. */
-const accountOf = (s: Stored) => (s.provider === CLAUDE ? { channels: channelsOf(s) } : {});
+const accountOf = (s: Stored) => (s.provider === CLAUDE ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: optsOf(s).strategy } : {}) } : {});
 const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные" };
-const told = (ctx: Ctx) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: "keys", trace: ctx.trace }, "host");
+const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: "keys", ...(c.trace ? { trace: c.trace } : {}) }, "host");
+
+/* ===== Вход для соседа: стратегия подписок ===== */
+
+/** Аккаунт Claude глазами стратегии: режимы каналов, окно, которым она его ведёт, и окно недели — как его последней назвала любая машина. */
+export type ClaudeAccount = { name: string; channels: Record<Channel, ChannelUse>; strategy?: StrategyWindow; week?: { used: number; resets?: number; at: number } };
+export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAccount[]> {
+  const d = db(env, fleet);
+  const [rows, weeks] = await Promise.all([d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, CLAUDE), d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE win = 'seven_day'")]);
+  return rows.map((s) => {
+    const w = weeks.find((x) => x.name === s.name);
+    return { name: s.name, ...accountOf(s), channels: channelsOf(s), ...(w ? { week: { used: w.used, ...(w.resets ? { resets: w.resets } : {}), at: w.at } } : {}) };
+  });
+}
+
+/** Стратегия ведёт аккаунты: window — идущее окно аккаунта (null — аккаунт больше не под стратегией, режимы остаются как стоят),
+ *  mode — режим обоих каналов. Все правки — одной пачкой, машинам — один кадр; смена режима — строка истории. */
+export async function lead(env: Env, fleet: string, w: Outside, changes: Array<{ name: string; window: StrategyWindow | null; mode?: ChannelMode }>): Promise<void> {
+  if (!changes.length) return;
+  const d = db(env, fleet);
+  const rows = await d.all<Stored>(`${SELECT} WHERE keys.provider = ?`, CLAUDE);
+  const ops: Op[] = [], turns: Array<{ file: string; msg: string; account: string; kind: string; text: string; data: unknown }> = [];
+  for (const c of changes) {
+    const s = rows.find((x) => x.name === c.name);
+    if (!s) continue;
+    const { strategy: _was, ...rest } = optsOf(s);
+    const had = channelsOf(s);
+    const channels = c.mode ? (Object.fromEntries(CHANNELS.map((ch) => [ch, { ...had[ch], mode: c.mode! }])) as Record<Channel, ChannelUse>) : rest.channels;
+    const opts: Opts = { ...rest, ...(channels ? { channels } : {}), ...(c.window ? { strategy: c.window } : {}) };
+    ops.push(["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", c.name, JSON.stringify(opts)]);
+    if (c.mode) for (const ch of CHANNELS) if (had[ch].mode !== c.mode) turns.push({ file: NAME, msg: "account.use", account: c.name, kind: c.mode, text: `${c.name.split("@")[0]} · ${CHANNEL_WORD[ch]}: ${MODE_WORD[c.mode]} · план`, data: { by: ".strategy", channel: ch } });
+  }
+  if (!ops.length) return;
+  await d.batch(ops);
+  await told({ platform: w.platform, fleet });
+  if (turns.length) await line(env, w.fetch, fleet, turns).catch((e: unknown) => w.log.warn("строка истории о канале аккаунта не записалась", { module: NAME, ...errFields(e) }));
+}
 
 /** Сессии флота, которые сейчас идут на ключе: провайдер — по документу сессии, аккаунт Claude — по строке сессии. */
 async function sessionsOn(ctx: Ctx): Promise<Map<string, string[]>> {
@@ -181,7 +220,7 @@ export const keys: Module = {
       const d = db(ctx.env, ctx.fleet);
       const [rows, on, seen, routes, spend] = await Promise.all([
         d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at FROM limits ORDER BY name, win"),
-        d.all<{ project: string; accounts: string }>("SELECT project, accounts FROM routes ORDER BY project"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"),
+        d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"),
       ]);
       const limitsOf = (name: string) => seen.filter((l) => l.name === name).map((l) => ({ name: l.win, used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at }));
       return {
@@ -194,7 +233,7 @@ export const keys: Module = {
           };
         }),
         ...(spend ? { order: JSON.parse(spend.names) as string[] } : {}),
-        ...(routes.length ? { routes: routes.map((r) => ({ project: r.project, accounts: JSON.parse(r.accounts) as string[] })) } : {}),
+        ...(routes.length ? { routes: routes.map((r): ProjectRoute => ({ project: r.project, ...(JSON.parse(r.route) as Route) })) } : {}),
       };
     },
 
@@ -210,6 +249,8 @@ export const keys: Module = {
       // аккаунт ChatGPT: значение — refresh-токен входа; обмен сразу — негодный вход виден при записи, ключ не записан
       const login = i.protocol === CHATGPT && i.value !== undefined ? await exchange(ctx, i.name, i.value) : undefined;
       const before = was ? optsOf(was) : {};
+      // режимы каналов аккаунта в плане ставит стратегия: руками — сначала убрать его из плана
+      if (before.strategy && CHANNELS.some((ch) => i.channels?.[ch]?.mode !== undefined)) throw new Refusal("led", `${i.name} — в плане подписок: режимы его каналов ставит стратегия. Чтобы вести руками, уберите аккаунт из плана`);
       const now = Date.now();
       // канал: новый режим и (или) «все сюда» — час нажатия ставит служба; не названный канал остаётся как был
       const had = was && was.provider === CLAUDE ? channelsOf(was) : undefined;
@@ -225,7 +266,7 @@ export const keys: Module = {
         // 0 — срок снят: провайдер его не называет, и человек больше не утверждает
         ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
         // у аккаунта Claude режим канала стоит, пока его не сменили
-        ...(i.protocol === CLAUDE ? { ...(Object.keys(channels).length ? { channels } : {}), since: i.value !== undefined ? now : before.since } : {}),
+        ...(i.protocol === CLAUDE ? { ...(Object.keys(channels).length ? { channels } : {}), ...(before.strategy ? { strategy: before.strategy } : {}), since: i.value !== undefined ? now : before.since } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
       const who = i.name.split("@")[0];
@@ -256,11 +297,12 @@ export const keys: Module = {
       return {};
     },
 
-    /** К каким аккаунтам Claude подключён проект; пустой список снимает подключение. */
-    async "keys.route"(i: { project: string; accounts: string[] }, ctx) {
+    /** Куда подключён проект: к плану целиком либо к названным аккаунтам; пустой список без плана снимает подключение. */
+    async "keys.route"(i: ProjectRoute, ctx) {
       const d = db(ctx.env, ctx.fleet);
-      if (i.accounts.length) await d.run("INSERT OR REPLACE INTO routes (project, accounts) VALUES (?, ?)", i.project, JSON.stringify(i.accounts));
-      else await d.run("DELETE FROM routes WHERE project = ?", i.project);
+      const route: Route = i.strategy ? { accounts: [], strategy: true } : { accounts: i.accounts };
+      if (i.strategy || i.accounts.length) await d.run("INSERT OR REPLACE INTO projects (project, route) VALUES (?, ?)", i.project, JSON.stringify(route));
+      else await d.run("DELETE FROM projects WHERE project = ?", i.project);
       await told(ctx);
       return {};
     },
@@ -270,14 +312,15 @@ export const keys: Module = {
       if (i.probe) return { sessions: (await sessionsOn(ctx)).get(i.name) ?? [] };
       const d = db(ctx.env, ctx.fleet);
       // имя уходит и из порядка траты, и из подключений проектов: проект, подключённый только к этому аккаунту, снова берёт любой
-      const [routes, spend] = await Promise.all([d.all<{ project: string; accounts: string }>("SELECT project, accounts FROM routes"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1")]);
+      const [routes, spend] = await Promise.all([d.all<{ project: string; route: string }>("SELECT project, route FROM projects"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1")]);
       const without = (json: string) => (JSON.parse(json) as string[]).filter((n) => n !== i.name);
+      const left = (json: string): Route => { const r = JSON.parse(json) as Route; return { ...r, accounts: r.accounts.filter((n) => n !== i.name) }; };
       await d.batch([
         ["DELETE FROM keys WHERE name = ?", i.name],
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM limits WHERE name = ?", i.name],
-        ...routes.filter((r) => r.accounts.includes(JSON.stringify(i.name))).map((r): [string, ...(string | number | null)[]] => (without(r.accounts).length ? ["UPDATE routes SET accounts = ? WHERE project = ?", JSON.stringify(without(r.accounts)), r.project] : ["DELETE FROM routes WHERE project = ?", r.project])),
-        ...(spend && spend.names.includes(JSON.stringify(i.name)) ? [["UPDATE spend SET names = ? WHERE id = 1", JSON.stringify(without(spend.names))] as [string, ...(string | number | null)[]]] : []),
+        ...routes.filter((r) => r.route.includes(JSON.stringify(i.name))).map((r): Op => (left(r.route).accounts.length ? ["UPDATE projects SET route = ? WHERE project = ?", JSON.stringify(left(r.route)), r.project] : ["DELETE FROM projects WHERE project = ?", r.project])),
+        ...(spend && spend.names.includes(JSON.stringify(i.name)) ? [["UPDATE spend SET names = ? WHERE id = 1", JSON.stringify(without(spend.names))] as Op] : []),
       ]);
       await told(ctx);
       return {};

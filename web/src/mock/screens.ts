@@ -52,7 +52,7 @@ export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { nam
 
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
   /** к каким аккаунтам подключены проекты: «Исследования» — к аккаунту work, остальные берут любой */
-  const routes: Array<{ project: string; accounts: string[] }> = [{ project: "research", accounts: ["work@example.com"] }];
+  const routes: Array<{ project: string; accounts: string[]; strategy?: boolean }> = [{ project: "research", accounts: ["work@example.com"] }];
   const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
@@ -133,7 +133,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
 
     /* аккаунты и ключи */
     "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}) }),
-    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.accounts.length) routes.push(f); return {}; },
+    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.strategy) routes.push({ project: f.project, accounts: [], strategy: true }); else if (f.accounts.length) routes.push(f); return {}; },
     "keys.order": (f) => ((c.spend.order = f.names), {}),
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
@@ -148,16 +148,17 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (f.protocol === CLAUDE) {
         // аккаунт Claude: годовой токен виден каждой машине; новый токен — аккаунт снова годен
         const short = String(f.name).split("@")[0];
+        if (k?.strategy && CHANNELS.some((ch) => f.channels?.[ch]?.mode !== undefined)) throw new Refusal("led", `${f.name} — в плане подписок: режимы его каналов ставит стратегия. Чтобы вести руками, уберите аккаунт из плана`);
         const was = k?.channels ?? {};
         // «все сюда»: час нажатия ставит служба
         const merged = (ch: "fable" | "other") => ({ mode: f.channels?.[ch]?.mode ?? was[ch]?.mode ?? ("auto" as const), ...(f.channels?.[ch]?.pull ? { pull: now() } : was[ch]?.pull ? { pull: was[ch]!.pull } : {}) });
         const channels = { fable: merged("fable"), other: merged("other") };
-        const next = { name: f.name, protocol: CLAUDE, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, expires: f.value ? now() + 365 * DAY : k!.expires };
+        const next = { name: f.name, protocol: CLAUDE, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, ...(k?.strategy ? { strategy: k.strategy } : {}), expires: f.value ? now() + 365 * DAY : k!.expires };
         if (k) Object.assign(k, next);
         else keys.push(next);
         const live = Object.values(sessions).filter((s) => s.spec.key === CLAUDE && s.account && s.state !== "stopped" && s.state !== "failed");
         const chOf = (s: (typeof live)[number]) => (/fable/i.test(s.spec.model ?? "") ? "fable" : "other");
-        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), named = routes.find((r) => r.project === s.spec.project)?.accounts; return !!x && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!named || named.includes(name)); };
+        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return !!x && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!r || (r.strategy ? !!x.strategy : r.accounts.includes(name))); };
         const word = { fable: "Fable", other: "обычные" };
         for (const ch of CHANNELS) {
           const set = f.channels?.[ch];

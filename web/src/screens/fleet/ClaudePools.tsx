@@ -1,6 +1,8 @@
 // Аккаунты Claude плотной строкой на аккаунт — до двадцати на экран, сверху вниз в порядке траты. В строке: окно аккаунта по двум каналам
 // (Fable и обычные модели) с чертой темпа и отставанием, сколько до конца окна, пятичасовое окно — у кого оно есть, рычаг каждого канала
-// с «все сюда» и число сессий канала на аккаунте. Ниже — проекты: плашка на аккаунт, тёмная — проект подключён к нему; ни одной тёмной — берёт любой.
+// с «все сюда» и число сессий канала на аккаунте. Аккаунты, которые ведёт план подписок, — своей секцией: режимы их каналов ставит стратегия,
+// рычаг режим только показывает. Ниже — проекты: плашка «План» — проект подключён к плану целиком; плашки аккаунтов вне плана — только к ним;
+// одно исключает другое; ни одной тёмной — проект берёт любой аккаунт.
 // Темп, отставание и порядок строк считает машина: страница их только рисует.
 import { CHANNELS, channelOf, CLAUDE, MODE_WORD, MODES, type Channel, type ChannelMode, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
@@ -15,8 +17,8 @@ const MODE_ICON: Record<ChannelMode, React.ReactNode> = { off: <IconPower size={
 const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles size={14} />, other: <IconCalendarWeek size={14} /> };
 const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "Обычные модели" };
 const modeWord = (m: ChannelMode) => MODE_WORD[m][0]!.toUpperCase() + MODE_WORD[m].slice(1);
-/** Значок строки истории о канале: режим или «все сюда». */
-export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <IconArrowMerge size={14} /> : MODE_ICON[kind as ChannelMode]);
+/** Значок строки истории об аккаунте: режим канала, «все сюда» или «в плане / вне плана». */
+export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <IconArrowMerge size={14} /> : kind === "plan" ? <IconCalendarWeek size={14} /> : MODE_ICON[kind as ChannelMode]);
 
 /** Правка канала аккаунта: новый режим или «все сюда». */
 export type Patch = { channels: Partial<Record<Channel, { mode?: ChannelMode; pull?: true }>> };
@@ -46,6 +48,8 @@ function Status({ c, now }: { c: Column; now: number }) {
 
 /** Рычаг канала: четыре режима и «все сюда» — сессии канала всего флота переходят на этот аккаунт сразу; число — сессии канала на аккаунте сейчас. */
 function ChannelLever({ c, ch, n, admin, onMode, onPull }: { c: Column; ch: Channel; n: number; admin: boolean; onMode: (mode: ChannelMode) => void; onPull: () => void }) {
+  // режим канала аккаунта в плане ставит стратегия: рычаг его показывает; «все сюда» остаётся человеку
+  const locked = !admin || c.led;
   const use = c.channels[ch], who = `${short(c.name)} · ${CHANNEL_WORD[ch]}`;
   return (
     <span className={`chan ${ch}`} data-channel={`${short(c.name)}/${ch}`} data-mode={use.mode}>
@@ -53,7 +57,7 @@ function ChannelLever({ c, ch, n, admin, onMode, onPull }: { c: Column; ch: Chan
       <span className="uselever" role="radiogroup" aria-label={who}>
         {MODES.map((m) => (
           <Tooltip key={m} label={modeWord(m)}>
-            <button type="button" role="radio" aria-checked={m === use.mode} aria-label={modeWord(m)} className={`use-${m}`} disabled={!admin} onClick={() => m !== use.mode && onMode(m)}>{MODE_ICON[m]}</button>
+            <button type="button" role="radio" aria-checked={m === use.mode} aria-label={modeWord(m)} className={`use-${m}`} disabled={locked} onClick={() => m !== use.mode && onMode(m)}>{MODE_ICON[m]}</button>
           </Tooltip>
         ))}
       </span>
@@ -77,24 +81,13 @@ export function ClaudePools({ cols, projects, routes, admin, manual, actions, on
   const live = Object.values(sessions).filter((s) => s.account && s.spec.key === CLAUDE && s.state !== "stopped" && s.state !== "failed");
   const now = Date.now();
   const count = (name: string, ch: Channel) => live.filter((s) => s.account === name && channelOf(s.spec.model) === ch).length;
-  const ok = cols.filter((c) => c.ok);
-  const named = (p: Project) => routes.find((r) => r.project === p.id)?.accounts ?? [];
-  return (
-    <div className="cp" data-card="claude">
-      <div className="card" data-section="accounts">
-        <div className="cp-head">
-          <b>Claude</b>
-          <span className="cp-acts">
-            <span className="uselever order" role="radiogroup" aria-label="Порядок траты">
-              <button type="button" role="radio" aria-checked={!manual} disabled={!admin} onClick={() => manual && onOrder(false)}>Авто</button>
-              <button type="button" role="radio" aria-checked={manual} disabled={!admin} onClick={() => !manual && onOrder(true)}>Ручной</button>
-            </span>
-            {actions}
-          </span>
-        </div>
-        {cols.map((c, i) => (
-          <div key={c.name} className={`cp-row${c.ok ? "" : " bad"}`} data-account={c.name}>
-            <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !cols[i - 1]?.ok} onClick={() => onUp(c, cols[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>
+  // в плане — аккаунты, которые ведёт стратегия; у остальных режимы и порядок ставит человек
+  const led = cols.filter((c) => c.ok && c.led), own = cols.filter((c) => !(c.ok && c.led));
+  const out = own.filter((c) => c.ok);
+  const routeOf = (p: Project) => routes.find((r) => r.project === p.id);
+  const row = (c: Column, i: number, list: Column[]) => (
+          <div key={c.name} className={`cp-row${c.ok ? "" : " bad"}`} data-account={c.name} data-pool={c.ok && c.led ? "plan" : "own"}>
+            {c.ok && c.led ? <span /> : <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !list[i - 1]?.ok} onClick={() => onUp(c, list[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>}
             <b className="cp-name trunc" title={c.name}>{short(c.name)}{c.full && <IconUsers size={12} className="cp-full" aria-label="Аккаунт полон: новые сессии идут на другие" />}</b>
             {c.ok ? <Status c={c} now={now} /> : <span className="cp-bad"><Tooltip label="Заменить токен"><ActionIcon variant="light" color="red" size="sm" aria-label="Заменить токен" disabled={!admin} onClick={() => onToken(c)}><IconKeyOff size={15} /></ActionIcon></Tooltip>{c.why ?? "Claude не принял токен"}</span>}
             {c.ok && <span className="cp-levers">{CHANNELS.map((ch) => <ChannelLever key={ch} c={c} ch={ch} n={count(c.name, ch)} admin={admin} onMode={(mode) => onSave(c, { channels: { [ch]: { mode } } })} onPull={() => onSave(c, { channels: { [ch]: { pull: true } } })} />)}</span>}
@@ -109,19 +102,41 @@ export function ClaudePools({ cols, projects, routes, admin, manual, actions, on
               </Menu>
             ) : <span />}
           </div>
-        ))}
+  );
+  return (
+    <div className="cp" data-card="claude">
+      {led.length > 0 && (
+        <div className="card" data-section="plan">
+          <div className="cp-head"><b>В плане</b></div>
+          {led.map(row)}
+        </div>
+      )}
+      <div className="card" data-section="accounts">
+        <div className="cp-head">
+          <b>{led.length > 0 ? "Вне плана" : "Claude"}</b>
+          <span className="cp-acts">
+            <span className="uselever order" role="radiogroup" aria-label="Порядок траты">
+              <button type="button" role="radio" aria-checked={!manual} disabled={!admin} onClick={() => manual && onOrder(false)}>Авто</button>
+              <button type="button" role="radio" aria-checked={manual} disabled={!admin} onClick={() => !manual && onOrder(true)}>Ручной</button>
+            </span>
+            {actions}
+          </span>
+        </div>
+        {own.map(row)}
       </div>
-      {projects.length > 0 && ok.length > 0 && (
+      {projects.length > 0 && led.length + out.length > 0 && (
         <div className="card" data-section="projects">
           <div className="cp-head"><b>Проекты</b></div>
           <div className="cp-routes" data-card="routes">
             {projects.map((p) => {
-              const list = named(p), n = live.filter((x) => x.spec.project === p.id).length;
+              const r = routeOf(p), list = r?.strategy ? [] : (r?.accounts ?? []), n = live.filter((x) => x.spec.project === p.id).length;
               return (
                 <div key={p.id} className="cp-route" data-project={p.id}>
                   <span className="cp-proj trunc">{p.name}</span>
                   <span className="cp-chips">
-                    {ok.map((c) => {
+                    {(led.length > 0 || r?.strategy) && <button type="button" role="switch" aria-checked={!!r?.strategy} aria-label={`${p.name} · план`} className="pchip all" disabled={!admin}
+                      onClick={() => onRoute(r?.strategy ? { project: p.id, accounts: [] } : { project: p.id, accounts: [], strategy: true })}>План</button>}
+                    {out.map((c) => {
                       const on = list.includes(c.name);
                       return <button key={c.name} type="button" role="switch" aria-checked={on} aria-label={`${p.name} · ${short(c.name)}`} className="pchip" disabled={!admin}
                         onClick={() => onRoute({ project: p.id, accounts: on ? list.filter((x) => x !== c.name) : [...list, c.name] })}>{short(c.name)}</button>;
