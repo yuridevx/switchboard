@@ -132,6 +132,6 @@ export function notesOf(p: Page, o: { must: Array<{ name: string; title: string 
     const dup = o.otherFixed.find((f) => f.id !== x.id && same(f.text, x.words));
     if (dup) notes.push({ sign: "повтор", text: `те же слова уже закреплены в документе ${dup.doc} (часть ${dup.id}): покажи ту часть, а не повторяй`, part: x.id });
   }
-  for (const id of o.reasonless) notes.push({ sign: "причина", text: "часть предложена без слов человека: назови их в words — они станут её причиной", part: id });
+  for (const id of o.reasonless) notes.push({ sign: "причина", text: "часть предложена без слов человека: если её начали его слова, назови их дословно в words — они станут её причиной; иначе назови причину в словах самой части", part: id });
   return notes;
 }
