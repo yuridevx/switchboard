@@ -203,8 +203,10 @@ await check(async (t) => {
     // машина сначала напомнила, потом поставила «стоп»
     const kinds = (await workLines(lane())).filter((l) => String(l.why).includes(x)).map((l) => l.kind);
     if (!kinds.includes("reminded") || !kinds.includes("stopped")) throw new Error(`строки машины о тикете: ${kinds.join(", ") || "нет"}`);
-    // надзирателю — тикет правила stop с номером вставшего в ключе; пока он открыт, вставший человека не ждёт
-    const watch = (await all()).filter((o) => o.on === "stop" && o.key === x);
+    // надзирателю — тикет правила stop с номером вставшего в ключе; пока он открыт, вставший человека не ждёт.
+    // Служба заводит его следом за записью «стопа», в том же запросе: «стоп» уже виден, а тикета надзирателя ещё может не быть — ждём его
+    let watch: Ticket[] = [];
+    await t.wait(`тикет надзирателю о ${x}`, async () => (watch = (await all()).filter((o) => o.on === "stop" && o.key === x)).length > 0, () => "тикетов надзирателю нет");
     if (watch.length !== 1 || watch[0]!.to !== WATCH) throw new Error(`тикетов надзирателю о ${x}: ${JSON.stringify(watch.map((o) => [o.id, o.to, o.state]))}`);
     const o = mine(watch[0]!.id);
     await reach(o, "надзиратель разобрал свой тикет", (y) => y.state === "done");
