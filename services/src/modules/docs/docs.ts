@@ -143,7 +143,9 @@ function briefOf(b: Book, kinds: KindDef[], places: PlaceDef[], name: string, wa
   const near = (place: string) => watch.some((w) => w.startsWith("at/") && (under(w.slice(3), place) || under(place, w.slice(3))));
   const mine = (p: PartRow) => { const r = docOf(p); return all.has(r.kind) || r.place === "" || near(r.place) || watch.includes(`page/${r.id}`); };
   const held = b.parts.filter((p) => fixed(p) && !p.whole);
-  const said = (p: PartRow) => `🔒 ${p.text} — действует: ${titleOf(docOf(p).place)}${docOf(p).place ? " и ниже" : ""}; ${PART_WORD[p.state]}; сказал ${p.who}, ${day(p.at)}${p.words ? `: «${p.words}»` : ""} (page/${p.doc})`;
+  // слова человека в строке оглавления — одной строкой и началом: сообщение целиком лежит в журнале документа
+  const brief = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 200 ? `${one.slice(0, 200)}…` : one; };
+  const said = (p: PartRow) => `🔒 ${p.text} — действует: ${titleOf(docOf(p).place)}${docOf(p).place ? " и ниже" : ""}; ${PART_WORD[p.state]}; сказал ${p.who}, ${day(p.at)}${p.words ? `: «${brief(p.words)}»` : ""} (page/${p.doc})`;
   const blocks: string[] = [
     `# Документы проекта «${name}»\nОглавление на этот момент. Что изменится после него, придёт заметкой; оглавление любого места — doc_list {place}.`,
   ];
@@ -216,6 +218,16 @@ async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: strin
 async function pageAt(env: Env, fleet: string, hash: string): Promise<Page | null> {
   const got = await read(env, fleet, hash);
   return got ? readPage(await got.text()) : null;
+}
+
+/** Задание проверяющему по документу: его версия и части — слова, место, состояние и закреплённое, которое действует на часть
+ *  (своего места и мест выше, кроме неё самой). Документа нет — null. */
+export async function taskOf(env: Env, fleet: string, project: string, doc: string): Promise<{ rev: number; parts: Array<{ id: string; text: string; place: string; state: string; above: string[] }> } | null> {
+  const b = await book(db(env, fleet, project)), r = b.docs.find((x) => x.id === doc);
+  if (!r) return null;
+  const placeOf = (p: PartRow) => b.docs.find((x) => x.id === p.doc)?.place ?? "";
+  const acting = b.parts.filter((p) => fixed(p) && !p.whole && under(placeOf(p), r.place));
+  return { rev: r.rev, parts: b.parts.filter((p) => p.doc === doc && !p.whole).map((p) => ({ id: p.id, text: p.text, place: r.place, state: p.state, above: acting.filter((a) => a.id !== p.id).map((a) => a.text) })) };
 }
 
 type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string } };
@@ -379,6 +391,14 @@ export const docs: Module = {
       await d.batch(ops);
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
+      // «документ положен» — событие правила входа put: его пост отвечает на закрытые вопросы; правила нет — события нет
+      if (own.length) {
+        try {
+          await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.put, source: "name", by: FROM, trace: ctx.trace, text: `${i.doc}, версия ${rev}` });
+        } catch (e) {
+          if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
+        }
+      }
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
       return { rev, notes };
     },

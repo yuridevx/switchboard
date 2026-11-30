@@ -3,13 +3,13 @@
 // файлы страницы; потребитель очереди аналитики.
 import type { Deps, Env, Module, PointNote } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, consume, archive, builds, clock, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, site, sites, telegram } from "./modules/index.ts";
+import { analytics, consume, archive, builds, clock, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, probe, reach, site, sites, telegram } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
 
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
-export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs];
+export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs, probe];
 const handlers = handlersOf(MODULES);
 
 const CALL_PREFLIGHT = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "authorization, content-type, x-sb-as", "access-control-max-age": "86400" };

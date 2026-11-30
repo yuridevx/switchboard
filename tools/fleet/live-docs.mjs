@@ -117,6 +117,13 @@ await check(async (t) => {
     return "отказ fixed_changed · версия 2 · слова прежние";
   });
 
+  await t.step("новая сессия проекта: оглавление с закреплённым — в её контексте с первого хода, его положила машина", async () => {
+    const fresh = await t.session({ name: "docs-reader", project: PROJECT });
+    const reply = await fresh.turn(script(say(`{в контексте 🔒 ${rule}}`)));
+    if (!reply.text.includes(`🔒 ${rule} — действует:`) || !reply.text.includes(`(page/${doc})`)) throw new Error(`закреплённого нет в контексте новой сессии: ${reply.text.slice(0, 300)}`);
+    return reply.text.slice(0, 120);
+  });
+
   await t.step("по слову: тот же файл с пометкой «по слову» в ходе, начатом сообщением человека, принят — слова заменены, источник — его сообщение", async () => {
     const reply = await author.turn(script(
       tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "уточнил правило по слову", word: true }),
@@ -135,10 +142,4 @@ await check(async (t) => {
     return reply.text.slice(0, 120);
   });
 
-  await t.step("новая сессия проекта: оглавление с закреплённым — в её контексте с первого хода, его положила машина", async () => {
-    const fresh = await t.session({ name: "docs-reader", project: PROJECT });
-    const reply = await fresh.turn(script(say(`{в контексте 🔒 ${rule2}}`)));
-    if (!reply.text.includes(`🔒 ${rule2} — действует:`) || !reply.text.includes(`(page/${doc})`)) throw new Error(`закреплённого нет в контексте новой сессии: ${reply.text.slice(0, 300)}`);
-    return reply.text.slice(0, 120);
-  });
 });

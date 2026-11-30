@@ -613,6 +613,60 @@ describe("документы: оглавление сессии, «что нов
   });
 });
 
+describe("документы: событие «положен» и слова в оглавлении", () => {
+  const PUT = { name: "put", title: "Проверить документ", to: "lead" };
+  /** Флот, у которого в уставе правило put посту lead; без put — только fixed. */
+  async function putFleet(on: unknown[]): Promise<Stand> {
+    const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on, kinds: KINDS, places: PLACES });
+    s.state.sessions = [session(CS, "site")];
+    return s;
+  }
+  const tickets = async (s: Stand) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { project: "site" })).tickets;
+
+  // эталон 27 — чьё: код (копящий тикет — поведение фабрики) и слово пользователя 30 нояб. («для Haiku пока отдельной служебной сессией»)
+  it("эталон 27 · событие «положен»: два документа с частями подряд — посту правила put один тикет с обоими документами и версиями; документ без частей — без события; правила нет — запись проходит без тикета", async () => {
+    const s = await putFleet([PUT]);
+    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
+    result(await put(s, "dodge", page(el("d1", P2), { title: "Уворот", place: "fight/dodge" }), { words: WORDS }));
+    const got = await tickets(s);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ on: "put", to: "lead", by: ".docs" });
+    // текст тикета и заметки, которыми открытый тикет копит события
+    const said = async (id: string) => { const t = await ticketOf(s, id); return [t.text, ...(t.notes ?? []).map((n) => n.text)].join("\n"); };
+    expect(await said(got[0]!.id)).toContain("plan, версия 1");
+    expect(await said(got[0]!.id)).toContain("dodge, версия 1");
+    // документ без частей проверять нечего — событие не даётся
+    result(await put(s, "draft", page("<p>Черновик без частей.</p>", { title: "Черновик" })));
+    expect(await tickets(s)).toHaveLength(1);
+    expect(await said(got[0]!.id)).not.toContain("draft");
+
+    const bare = await putFleet([RULE]);
+    expect(result<Stored>(await put(bare, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);
+    expect(await tickets(bare)).toEqual([]);
+  });
+
+  // чьё: код (факт: в коробке слова оказались сообщением в несколько строк)
+  it("слова человека в оглавлении: три строки длиннее 200 знаков стоят у закреплённой части одной строкой и обрезаны с многоточием", async () => {
+    const s = await fleet();
+    const R1 = "Бой идёт в реальном времени";
+    const LONG = `Первая строка сообщения: ${"бой должен идти без пауз ".repeat(6)}\nВторая строка: ${"игрок не ждёт хода ".repeat(4)}\nТретья строка: хвост-которого-в-оглавлении-нет`;
+    expect(LONG.length).toBeGreaterThan(200);
+    result(await put(s, "rules", page(el("r1", R1), { title: "Правила", place: "" }), { words: LONG }));
+    result(await say(s, [{ part: "r1", word: "yes" }]));
+    const pages = result<{ brief: string[] }>(await s.ask("doc.list", { project: "site", watch: [] })).brief;
+    const l = pages.join("\n").split("\n").find((x) => x.startsWith(`🔒 ${R1}`))!;
+    // строка целая: от части до ссылки на документ
+    expect(l).toMatch(/\(page\/rules\)$/);
+    const words = l.slice(l.indexOf("«") + 1, l.lastIndexOf("»"));
+    expect(words.startsWith("Первая строка сообщения: бой должен идти без пауз")).toBe(true);
+    expect(words.endsWith("…")).toBe(true);
+    expect(words.length).toBeLessThanOrEqual(201);
+    expect(l).not.toContain("хвост-которого-в-оглавлении-нет");
+    // сообщение целиком лежит в журнале документа
+    expect((await logOf(s, { doc: "rules" }))[0]).toMatchObject({ what: "yes", words: LONG });
+  });
+});
+
 describe("разбор файла страницы", () => {
   // чьё: код
   it("слова части — из data-tip, а без него — текст элемента; held и instead читаются", async () => {
