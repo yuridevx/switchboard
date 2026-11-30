@@ -117,9 +117,11 @@ export function notesOf(p: Page, o: { must: Array<{ name: string; title: string 
   // тексте страницы и в рабочем тексте — один раз, по первому месту. Слова частей стоят и в тексте страницы: там их не считаем
   const own = new Set(p.parts.map((x) => flat(x.words)));
   const rest = [...lines, ...p.work.split("\n")].filter((l) => !own.has(flat(l)));
+  // цитата в «ёлочках» — чужие слова: разбор, который цитирует нажим, сам нажимом не становится
+  const said = (s: string) => s.replace(/«[^»]*»/g, "");
   for (const [sign, re, say] of SIGNS) {
-    for (const x of p.parts) if (re.test(x.words)) notes.push({ sign, text: `«${cut(x.words.trim())}» — ${say}`, part: x.id });
-    const hit = rest.find((l) => re.test(l));
+    for (const x of p.parts) if (re.test(said(x.words))) notes.push({ sign, text: `«${cut(x.words.trim())}» — ${say}`, part: x.id });
+    const hit = rest.find((l) => re.test(said(l)));
     if (hit) notes.push({ sign, text: `«${cut(hit.trim())}» — ${say}` });
   }
   // три запрета подряд: строки списка или абзацы, которые начинаются с отрицания

@@ -43,12 +43,10 @@ export const probe: Module = {
       const lead = def?.on.find((r) => r.name === MACHINE_RULES.put)?.to;
       const role: ProbeRole = i.run || !post ? "other" : post === lead ? "lead" : def?.probes?.shadow.includes(post) ? "shadow" : "other";
       const by = post ?? ctx.who.addr;
-      for (const a of i.answers) {
-        await line(ctx.env, ctx.fetch, ctx.fleet, {
-          file: NAME, msg: "probe", session: ctx.who.addr, kind: role, text: a.answer,
-          data: { project: project.id, doc: i.doc, rev: i.rev, part: a.part, ask: a.ask, answer: a.answer, by, ...(a.p !== undefined ? { p: a.p } : {}), ...(i.run ? { run: i.run } : {}) },
-        });
-      }
+      await line(ctx.env, ctx.fetch, ctx.fleet, i.answers.map((a) => ({
+        file: NAME, msg: "probe", session: ctx.who.addr, kind: role, text: a.answer,
+        data: { project: project.id, doc: i.doc, rev: i.rev, part: a.part, ask: a.ask, answer: a.answer, by, ...(a.p !== undefined ? { p: a.p } : {}), ...(i.run ? { run: i.run } : {}) },
+      })));
       let ticket: string | undefined;
       if (role === "lead") {
         // то же задание — теневым исполнителям: их ответы пойдут только в журнал

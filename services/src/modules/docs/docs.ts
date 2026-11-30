@@ -79,6 +79,8 @@ function mdOf(b: Book, kinds: KindDef[], r: DocRow, body: string, work: string):
   const tags = r.tags ? (JSON.parse(r.tags) as string[]) : [];
   // место части — её строка; часть, которой система не знает (отклонена, снята), остаётся рабочим текстом страницы
   const lines = body.split("\n").flatMap((l) => {
+    // заголовок страницы, равный имени документа, уже стоит первой строкой текста
+    if (l.startsWith("#") && l.replace(/^#+\s*/, "").trim() === r.title) return [];
     if (!l.startsWith(MARK)) return [l];
     const p = b.parts.find((x) => x.id === l.slice(1));
     return p ? [partLine(b, p, r.id)] : [];
