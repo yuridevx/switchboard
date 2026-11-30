@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { BRIEF_MAX, type Entity, type LogEntry, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { type Op, records } from "../records.ts";
 import { readPage } from "./docs/page.ts";
 import { store } from "./files/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
@@ -219,6 +220,25 @@ describe("документы: замок и слово человека", () => 
     expect((await logOf(s, { doc: "plan" })).slice(0, 2).map((e) => [e.what, e.part])).toEqual(expect.arrayContaining([["yes", "p1b"], ["drop", "p1"]]));
   });
 
+  // чьё: слово пользователя 30 нояб. («ни в бэклог, сразу делай») и факт прода: готовое предложение словом не закреплялось,
+  // а в журнал вставало всё сообщение хода вместе с указаниями
+  it("по слову: yes закрепляет названное предложение, остальные ждут; в журнале — цитата, если она стоит в сообщении, иначе сообщение целиком", async () => {
+    const s = await fleet();
+    const html = page([el("p1", P1), el("p2", P2)]);
+    result(await put(s, "plan", html, { words: WORDS }));
+    const MSG = "Закрепи уворот: «уворот не должен прерывать удар». Остальное посмотрю сам, отчёт пришли таблицей.";
+    // yes без слова человека не проходит; имя, которого на странице нет, — отказ
+    expect(await put(s, "plan", html, { yes: ["p1"] })).toMatchObject({ ok: false, error: "no_word" });
+    expect(await put(s, "plan", html, { yes: ["ghost"], said: { who: YURI, words: MSG } })).toMatchObject({ ok: false, error: "no_part" });
+    result(await put(s, "plan", html, { yes: ["p1"], words: "«уворот не должен прерывать удар»", said: { who: YURI, words: MSG } }));
+    const got = await list(s);
+    expect(got.parts.find((p) => p.id === "p1")).toMatchObject({ state: "none", src: { who: YURI, words: "уворот не должен прерывать удар" } });
+    expect(got.parts.find((p) => p.id === "p2")).toMatchObject({ state: "ask" });
+    // цитаты в сообщении нет — словом встаёт сообщение целиком
+    result(await put(s, "plan", html, { yes: ["p2"], words: "неуязвимость должна быть короткой", said: { who: YURI, words: MSG } }));
+    expect((await list(s)).parts.find((p) => p.id === "p2")).toMatchObject({ state: "none", src: { who: YURI, words: MSG } });
+  });
+
   // эталон 19 — чьё: слово пользователя 30 нояб. («изменить закреплённое, но только по моему слову»; «всё, что могу я»)
   it("эталон 19 · по слову: изменённые слова приняты, новая часть закреплена сразу, часть без элемента снята; в журнале — кто и какими словами", async () => {
     const s = await fleet();
@@ -338,6 +358,31 @@ describe("документы: замок и слово человека", () => 
     result(await put(s, "plan", page([el("p1", P1), el("p2", P2)])));
     result(await put(s, "plan", page(el("p1", "Уворот не прерывает начатый удар", ` data-held="etalon"`)), { why: "уточнил" }));
     expect((await list(s)).parts.map((p) => [p.id, p.text, p.state, p.held])).toEqual([["p1", "Уворот не прерывает начатый удар", "ask", "etalon"]]);
+  });
+
+  // чьё: факт прода 30 нояб. — предложение с новыми словами не давало строки журнала: подписчик видел только номер версии
+  it("предложение с новыми словами — строка offer в журнале с частью, новыми словами и версией; версия с прежними словами такой строки не даёт", async () => {
+    const s = await fleet();
+    const NEW = "Неуязвимость — 0.4 с";
+    result(await put(s, "plan", page([el("p1", P1), el("p2", P2)]), { words: WORDS }));
+    result(await put(s, "plan", page([el("p1", P1), el("p2", NEW)]), { why: "уточнил", words: WORDS }));
+    const at = async (rev: number) => (await logOf(s, { doc: "plan" })).filter((e) => e.rev === rev);
+    expect((await at(2)).filter((e) => e.what === "offer").map((e) => [e.part, e.text])).toEqual([["p2", NEW]]);
+    // третья версия: слова частей прежние, изменён только остальной текст страницы
+    result(await put(s, "plan", page([el("p1", P1), el("p2", NEW), "<p>Пояснение без частей.</p>"]), { why: "пояснил", words: WORDS }));
+    expect((await at(3)).map((e) => e.what)).toEqual(["drew"]);
+  });
+
+  // чьё: код (находка прода 30 нояб.: слова части из data-tip в несколько строк со списком)
+  it("слова части — одной строкой: data-tip с переносами и списком — переносы стали пробелами; те же слова одной строкой у закреплённой части замок пропускает", async () => {
+    const s = await fleet();
+    const TIP = "Уворот:\n- не прерывает удар\n- длится 0.5 с", ONE = "Уворот: - не прерывает удар - длится 0.5 с";
+    const tipped = (tip: string) => page(`<p data-part="p1" data-tip="${tip}">узел</p>`);
+    result(await put(s, "plan", tipped(TIP), { words: WORDS }));
+    expect((await partOf(s, "p1"))?.text).toBe(ONE);
+    result(await say(s, [{ part: "p1", word: "yes" }]));
+    expect(result<Stored>(await put(s, "plan", tipped(ONE), { why: "одной строкой" })).rev).toBe(2);
+    expect(await partOf(s, "p1")).toMatchObject({ text: ONE, state: "none" });
   });
 });
 
@@ -460,6 +505,30 @@ describe("документы: оглавление, текст для агент
     await gone.text();
     expect((await s.http(new URL("plan.html", url).href)).status).toBe(200);
   });
+
+  // чьё: факт прода 30 нояб. — документ с именем, под которым в записях остались строки, не клался: отказ записей
+  it("убранный документ кладётся заново под тем же именем: версия 1, журнал только новый", async () => {
+    const s = await fleet();
+    result(await put(s, "draft", page(el("d1", P1), { title: "Черновик" }), { words: WORDS }));
+    result(await put(s, "draft", page(el("d1", P2), { title: "Черновик" }), { words: WORDS }));
+    result(await s.ask("doc.remove", { doc: "draft" }, "klaptop", CS));
+    const r = result<Stored>(await put(s, "draft", page(el("d1", P1), { title: "Черновик" }), { words: WORDS }));
+    expect(r.rev).toBe(1);
+    expect((await list(s)).parts.filter((p) => p.doc === "draft").map((p) => p.text)).toEqual([P1]);
+  });
+
+  // чьё: факт прода 30 нояб. — часть p1 от документа, которого нет (остаток прежней системы), давала отказ
+  // records_failed … UNIQUE constraint failed: parts.id
+  it("новая часть вытесняет одноимённую часть документа, которого нет; новый документ начинается с чистого листа", async () => {
+    const s = await fleet();
+    // любой документ: таблицы записей заводит служба
+    result(await put(s, "rules", page("<p>Правила.</p>", { title: "Правила", place: "" })));
+    const d = records(s.env, s.fleet, "docs", [], "site");
+    const left = (id: string, doc: string): Op => ["INSERT INTO parts (id, doc, text, state, whole, who, at) VALUES (?, ?, 'остаток', 'none', 0, ?, 1)", id, doc, YURI];
+    await d.batch([left("p1", "ghost"), left("old1", "plan")]);
+    expect(result<Stored>(await put(s, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);
+    expect(await d.all("SELECT id, doc, text FROM parts WHERE id IN ('p1', 'old1')")).toEqual([{ id: "p1", doc: "plan", text: P1 }]);
+  });
 });
 
 describe("документы: замечания к версии", () => {
@@ -488,6 +557,14 @@ describe("документы: замечания к версии", () => {
     const r = result<Stored>(await put(s, "plan", page(["<h1>План боя</h1>", "<p>В части сняты капс и «!!!», слово «НИКОГДА» убрано.</p>", el("p1", P1)]), { words: WORDS }));
     expect(signs(r.notes)).toEqual([]);
     expect((await get(s, "plan")).md.split("# План боя").length - 1).toBe(1);
+  });
+
+  // чьё: факт переноса PoE2 30 нояб. — имя части на узле и его стрелках дало отказ записей, а &lt; в словах осталось как есть
+  it("страница как HTML: имя части на нескольких элементах — одна часть со словами первого; сущности в словах — знаками", async () => {
+    const s = await fleet();
+    const html = page([`<p data-part="p1" data-tip="Мера &lt; 200 мс &amp; без пауз">узел</p>`, `<p data-part="p1">стрелка</p>`, `<p data-part="p1" data-tip="другое">стрелка</p>`]);
+    expect(result<Stored>(await put(s, "plan", html, { words: WORDS })).rev).toBe(1);
+    expect((await list(s)).parts.filter((p) => p.doc === "plan").map((p) => [p.id, p.text])).toEqual([["p1", "Мера < 200 мс & без пауз"]]);
   });
 
   // эталон 25 — чьё: слово пользователя 30 нояб.
@@ -626,6 +703,16 @@ describe("документы: оглавление сессии, «что нов
     result(await say(s, [{ part: "p1", word: "yes" }]));
     expect(told()).toHaveLength(2);
     expect(told()[1]).toMatchObject({ role: "host", frame: { type: "changed", what: "docs/site" } });
+  });
+
+  // чьё: факт прода 30 нояб. — без сигнала нарушенная часть доходит до подписанных сессий только со следующей записью версии
+  it("сигнал после исхода проверки: doc.check по закреплённой части — платформе ушёл changed docs/<проект> компьютерам сессий", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const told = () => s.seen.broadcasts.filter((b) => (b.frame as { what?: string }).what === "docs/site");
+    const before = told().length;
+    result(await s.ask("doc.check", { part: "p1", state: "bad", note: "удар прерван в 3 из 10" }, "klaptop", CS));
+    expect(told().slice(before)).toMatchObject([{ role: "host", frame: { type: "changed", what: "docs/site" } }]);
   });
 });
 

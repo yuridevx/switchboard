@@ -236,7 +236,7 @@ export async function taskOf(env: Env, fleet: string, project: string, doc: stri
   return { rev: r.rev, parts: b.parts.filter((p) => p.doc === doc && !p.whole && asked.has(p.id)).map((p) => ({ id: p.id, text: p.text, place: r.place, state: p.state, above: acting.filter((a) => a.id !== p.id).map((a) => a.text) })) };
 }
 
-type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string } };
+type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string }; yes?: string[] };
 
 export const docs: Module = {
   name: NAME,
@@ -322,7 +322,12 @@ export const docs: Module = {
       const own = p.parts.filter((x) => !foreign(x.id)), shows = [...new Set(p.parts.filter((x) => foreign(x.id)).map((x) => x.id))];
       const onPage = new Map<string, PagePart>(own.map((x) => [x.id, x]));
       const held = mine.filter((x) => fixed(x) && !x.whole), whole = mine.find((x) => x.whole && fixed(x));
-      const said = i.said, by = i.callsign, now = Date.now(), rev = (was?.rev ?? 0) + 1;
+      // слово в журнал — цитата, которую назвала сессия, если она дословно стоит в сообщении человека; иначе сообщение целиком:
+      // сообщение хода — доказательство слова, а рядом с цитатой в нём бывают указания, которые к слову не относятся
+      const one = (s: string) => s.replace(/\s+/g, " ").trim(), quote = one(i.words ?? "").replace(/^[«"“„]+|[»"”]+$/g, "");
+      const said = i.said ? { who: i.said.who, words: quote && one(i.said.words).includes(quote) ? quote : i.said.words } : undefined;
+      const by = i.callsign, now = Date.now(), rev = (was?.rev ?? 0) + 1;
+      if (i.yes?.length && !said) throw new Refusal("no_word", "поле yes закрепляет предложения словом человека: нужна пометка word и его сообщение в идущем ходе");
       const lost = held.filter((x) => !onPage.has(x.id)), changed = held.filter((x) => onPage.has(x.id) && !same(onPage.get(x.id)!.words, x.text));
       // текст страницы без мест частей: по нему видно, тронуты ли слова документа, закреплённого целиком
       const plain = (body: string) => body.split("\n").filter((l) => !l.startsWith(MARK)).join("\n");
@@ -339,6 +344,10 @@ export const docs: Module = {
       const session = kindOf(by) === "session" ? by : null;
       const born = own.filter((x) => !mine.some((m) => m.id === x.id)), again = own.filter((x) => mine.some((m) => m.id === x.id && m.state === "ask"));
       const ops: Op[] = [], fix: Array<{ id: string; doc: string; text: string; held?: Held | null }> = [];
+      // новый документ начинается с чистого листа: строки под его именем — от убранного документа с тем же именем — уходят,
+      // а новая часть вытесняет одноимённую часть документа, которого нет
+      if (!was) ops.push(["DELETE FROM parts WHERE doc = ?", i.doc], ["DELETE FROM log WHERE doc = ?", i.doc], ["DELETE FROM ver WHERE doc = ?", i.doc]);
+      for (const x of own.filter((o) => !mine.some((m) => m.id === o.id))) ops.push(["DELETE FROM parts WHERE id = ? AND doc NOT IN (SELECT id FROM doc)", x.id]);
       // предложения, которых на странице больше нет, сняты
       for (const x of mine.filter((m) => m.state === "ask" && !onPage.has(m.id))) ops.push(["DELETE FROM parts WHERE id = ?", x.id]);
       // предложение с новыми словами — снова строка журнала: её читают подписчики и по ней задаются вопросы проверки
@@ -359,6 +368,16 @@ export const docs: Module = {
           ops.push(["UPDATE parts SET text = ?, state = ?, held = ?, who = ?, at = ?, words = ?, session = ?, note = NULL WHERE id = ?", next.words, fresh(next.held ?? x.held), next.held ?? x.held, said.who, now, said.words, session, x.id],
             line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: next.words, words: said.words, session, rev }));
           fix.push({ id: x.id, doc: i.doc, text: next.words, held: next.held ?? x.held });
+        }
+        // предложения, которые человек закрепил своим словом: их называет поле yes
+        for (const id of i.yes ?? []) {
+          const x = again.find((a) => a.id === id);
+          if (!x) { if (born.some((n) => n.id === id)) continue; throw new Refusal("no_part", `предложения ${id} на странице документа ${i.doc} нет: yes называет части, которые ждут слова`); }
+          ops.push(["UPDATE parts SET state = ?, who = ?, at = ?, words = ?, session = ? WHERE id = ?", fresh(x.held), said.who, now, said.words, session, x.id],
+            line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: x.words, words: said.words, session, rev }));
+          fix.push({ id: x.id, doc: i.doc, text: x.words, held: x.held });
+          const old = x.instead ? held.find((h) => h.id === x.instead) : undefined;
+          if (old) ops.push(["DELETE FROM parts WHERE id = ?", old.id], ["DELETE FROM refs WHERE part = ?", old.id], line(now, { doc: i.doc, part: old.id, who: said.who, what: "drop", text: old.text, words: said.words, session, rev }));
         }
         // часть, которую в этой же версии заменили, уже снята заменой
         for (const x of lost.filter((l) => !born.some((n) => n.instead === l.id))) ops.push(["DELETE FROM parts WHERE id = ?", x.id], ["DELETE FROM refs WHERE part = ?", x.id], line(now, { doc: i.doc, part: x.id, who: said.who, what: "drop", text: x.text, words: said.words, session, rev }));

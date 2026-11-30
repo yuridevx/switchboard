@@ -62,11 +62,16 @@ const tickets = async (s: Stand) => result<{ tickets: Ticket[] }>(await s.ask("t
 const ticketsTo = async (s: Stand, to: string) => (await tickets(s)).filter((t) => t.to === to);
 /** Тикет целиком, с текстом: список проекта текста не несёт. */
 const ticketOf = async (s: Stand, id: string) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { ticket: id })).tickets[0]!;
-/** Строки истории флота msg probe, которые записала служба: вид, сессия и данные. */
-const probeLines = (s: Stand) =>
+type Row = { msg: string; kind: string; session: string; text: string; data: string };
+/** Запросы вставки в историю флота со строками probe: у каждого — его строки (JSONEachRow, строка на строку). */
+const probeInserts = (s: Stand) =>
   s.seen.net
     .filter((n) => n.url.startsWith(CH.CH_URL) && typeof n.init?.body === "string" && n.init.body.startsWith("{"))
-    .map((n) => JSON.parse(n.init!.body as string) as { msg: string; kind: string; session: string; text: string; data: string })
+    .map((n) => (n.init!.body as string).split("\n").map((l) => JSON.parse(l) as Row))
+    .filter((rows) => rows.some((row) => row.msg === "probe"));
+/** Строки истории флота msg probe, которые записала служба: вид, сессия и данные. */
+const probeLines = (s: Stand) =>
+  probeInserts(s).flat()
     .filter((row) => row.msg === "probe")
     .map((row) => ({ kind: row.kind, session: row.session, text: row.text, data: JSON.parse(row.data) as Record<string, unknown> }));
 
@@ -89,6 +94,21 @@ describe("проверка документа: задание", () => {
     const t = result<{ rev: number; parts: ProbePart[] }>(await as(s, LINT, "probe.task", { doc: "plan" }));
     expect(t.rev).toBe(3);
     expect(t.parts.map((p) => p.id)).toEqual(["p2"]);
+  });
+
+  // чьё: факт прода 30 нояб. — «нет», которое снимает только человек, второй раз звало сильную модель: следующая версия с
+  // прежними словами снова гнала все части через вопросы
+  it("«нет» ведущего после версии с прежними словами: разбор один, probe.task называет части версии 1 — те, чьи слова менялись последними", async () => {
+    const s = await fleet();
+    await plan(s);
+    expect((await answer(s, LINT, [{ part: "p1", ask: "причина", answer: "no" }])).ticket).toBeDefined();
+    expect(await ticketsTo(s, "doctor")).toHaveLength(1);
+    // вторая версия: слова частей те же, другой только текст страницы
+    expect((await put(s, "plan", page([el("p1", P1), el("p2", P2), "<p>Пояснение без частей.</p>"]))).rev).toBe(2);
+    const t = result<{ rev: number; parts: ProbePart[] }>(await as(s, LINT, "probe.task", { doc: "plan" }));
+    expect(t.rev).toBe(2);
+    expect(t.parts.map((p) => p.id).sort()).toEqual(["p1", "p2"]);
+    expect(await ticketsTo(s, "doctor")).toHaveLength(1);
   });
 
   it("probe.task: части документа со словами и местом; в above — закреплённое своего места и мест выше, кроме самой части; семь вопросов", async ()=> {
@@ -211,5 +231,32 @@ describe("проверка документа: ведущий, сильная м
     expect(await answer(s, LINT, [{ part: "p1", ask: "причина", answer: "no" }])).toEqual({ logged: 1, role: "lead" });
     expect(probeLines(s)).toMatchObject([{ kind: "lead", data: { answer: "no" } }]);
     expect((await tickets(s)).filter((t) => t.on === "unmet")).toEqual([]);
+  });
+
+  // чьё: факт прода 30 нояб. — ответы шли в ClickHouse по запросу на ответ
+  it("ответы проверки — одной вставкой: 14 ответов ведущего — один запрос в историю флота, строк probe в нём 14", async () => {
+    const s = await fleet();
+    await plan(s);
+    expect(probeInserts(s)).toEqual([]);
+    expect(await answer(s, LINT, allYes(["p1", "p2"]))).toMatchObject({ logged: 14 });
+    const sent = probeInserts(s);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.filter((row) => row.msg === "probe")).toHaveLength(14);
+  });
+
+  // чьё: факт прода 30 нояб. — малой модели велели отвечать «да» или «нет», а договор принимает answer "yes" или "no"
+  it("задание тени и прогона называет ответ словами договора: \"yes\" и \"no\", без «да» и «нет»", async () => {
+    const s = await fleet();
+    await plan(s);
+    await answer(s, LINT, allYes(["p1", "p2"]));
+    const [shade] = await ticketsTo(s, "shade");
+    const { ticket } = result<{ ticket: string }>(await s.ask("probe.run", { project: "site", by: "bench", docs: ["plan"], run: "r1" }));
+    for (const id of [shade!.id, ticket]) {
+      const text = (await ticketOf(s, id)).text;
+      expect(text).toContain(`"yes"`);
+      expect(text).toContain(`"no"`);
+      expect(text).not.toContain("«да»");
+      expect(text).not.toContain("«нет»");
+    }
   });
 });

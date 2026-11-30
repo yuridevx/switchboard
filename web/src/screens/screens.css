@@ -687,6 +687,9 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .tsess { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 0; border-radius: 6px; background: none; font: inherit; font-weight: 600; color: inherit; padding: 1px 4px 1px 6px; margin-left: -6px; cursor: pointer; }
 .tsess:hover, .tsess:focus-visible, .tsess[aria-expanded="true"] { background: var(--surface-2); outline: none; }
 .tsess svg { flex: none; color: var(--muted); }
+.tnochat { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: inherit; }
+.tnew { border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; font-weight: 600; color: inherit; text-decoration: none; }
+.tnew:hover, .tnew:focus-visible { background: var(--surface-2); outline: none; }
 .tsess-item { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .tsess-item .mono { font-size: 12px; }
 .tfull { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 7px; color: var(--muted); }
