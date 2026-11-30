@@ -344,7 +344,7 @@ export function factoryHandlers(c: MockCtx): H {
         // закреплённое, к которому жизнь ещё надо свести, — посту СТО: правило зовёт служба документов
         { name: "fixed", title: "Свести к закреплённому", to: "cto" },
       ],
-      site: "bot", kinds: BOT_KINDS, places: BOT_PLACES, asks: ["Кто от этого зависит", "Как сюда приходит работа"],
+      kinds: BOT_KINDS, places: BOT_PLACES, asks: ["Кто от этого зависит", "Как сюда приходит работа"],
     },
     next: { groom: T + 2 * HOUR, scan: T + 20 * MIN },
     fill(add) {
@@ -392,7 +392,7 @@ export function factoryHandlers(c: MockCtx): H {
   });
 
   /* ===== Switchboard: устав без ролей — сайт и виды сущностей; тикеты идут сессиям по позывному ===== */
-  const sbFloor = floor({ project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 0, def: { project: "sb", call: [ME], posts: {}, on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }], site: "sb", kinds: SB_KINDS, places: SB_PLACES, asks: ["Как идёт запрос"] }, next: {}, fill() {} });
+  const sbFloor = floor({ project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 0, def: { project: "sb", call: [ME], posts: {}, on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }], kinds: SB_KINDS, places: SB_PLACES, asks: ["Как идёт запрос"] }, next: {}, fill() {} });
 
   const floors = [infra, research, botFloor, sbFloor];
   const own = (project: unknown) => {

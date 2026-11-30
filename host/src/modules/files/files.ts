@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CALL_MS, filesGet, filesPut, Refusal, sitesPut, type FileIn } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { fileHash, sha256, storeInto, storePut } from "./store.ts";
@@ -23,6 +23,8 @@ export type FilesApi = {
   put(name: string, body: Buffer, signal: AbortSignal): Promise<FileIn>;
   /** Файлы сообщения — в папку сессии: скачать, сверить хэш, поставить в uploads/. Ответ — текст сообщения со строкой уведомления о них. */
   attach(s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<string>;
+  /** Содержимое из хранилища по хэшу — в файл на диске: скачать, сверить хэш, поставить на место целым. */
+  take(hash: string, file: string, signal: AbortSignal): Promise<void>;
 };
 
 /** Текст сообщения без строки уведомления и файлы из неё; строки нет — null. Лента и история получают разобранное: страница строку не разбирает. */
@@ -63,6 +65,17 @@ export function make(o: { limitMs?: number } = {}): Module {
     const file = { name, hash: sha256(body), size: body.length };
     await upload([file], () => body, limit(signal));
     return file;
+  }
+
+  async function take(hash: string, file: string, signal: AbortSignal): Promise<void> {
+    const part = join(dirname(file), `.${hash}.part`);
+    const { url } = await host.call(filesGet, { hash });
+    await storeInto(url, part, limit(signal));
+    if (fileHash(part) !== hash) {
+      rmSync(part);
+      throw new Refusal("bad_file", `${basename(file)}: из хранилища пришло не то содержимое — файл не записан`);
+    }
+    renameSync(part, file);
   }
 
   /** Место файла в uploads/: своё имя; занято другим содержимым — рядом, с номером; то же содержимое уже лежит — оно и есть. */
@@ -128,7 +141,7 @@ export function make(o: { limitMs?: number } = {}): Module {
     start(h) {
       host = h;
     },
-    api: { put, attach } satisfies FilesApi,
+    api: { put, attach, take } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
         const s = own(to, ctx);

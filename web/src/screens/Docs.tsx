@@ -12,9 +12,11 @@
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
-  PART_WORD, docGet, docList, docLog, docSay, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
+  PART_WORD, docGet, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
   type Entity, type EntityState, type KindDef, type Part, type Say, type SessionRow, type Ticket,
 } from "@sb/protocol";
+/** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
+const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
 import { Menu } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMarkdown, IconMessage, IconPhoto, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
@@ -256,9 +258,16 @@ function TextThumb({ v }: { v: Overview }) {
 
 /** Обзор на месте документа: шапка — только место и имя. Ни замка, ни версий, ни вида для агента у обзора нет. */
 function OverviewPage({ v }: { v: Overview }) {
+  const t = useDocs();
+  // всё, что в обзоре ждёт слова и ещё не отвечено: перенесённое из прежнего устава закрепляется разом
+  const asks = v.spec.view === "list" ? listOf(t, v.spec, v).filter((s) => s.state === "ask" && !t.words[wordKey(s)]) : [];
   return (
     <>
-      <PageHead up={[v.place]} title={v.title}><span className="tkindw">обзор</span></PageHead>
+      <PageHead up={[v.place]} title={v.title}>
+        <span className="tkindw">обзор</span>
+        <span className="grow" />
+        {asks.length > 1 && <button type="button" className="tall" data-all onClick={() => asks.forEach((s) => t.word(wordKey(s), "yes"))}>Да на все: {asks.length}</button>}
+      </PageHead>
       {v.spec.view === "list" ? <ListPage spec={v.spec} row={v} /> : v.spec.view === "map" ? <MapPage row={v} /> : <LogPage row={v} />}
     </>
   );
@@ -276,8 +285,7 @@ function DocCard({ v }: { v: Entity }) {
       fresh={on.map((s) => s.id + s.state).join()} thumb={view && <TextThumb v={view} />}>
       {waits > 0 && <span className="schip ask">ждут слова: {waits}</span>}
       {broken > 0 && <span className="schip bad">нарушено: {broken}</span>}
-      {(v.lacks?.length ?? 0) > 0 && <span className="schip bad">не по схеме вида</span>}
-      {v.stale && <span className="schip bad">страница новее документа</span>}
+      {(v.notes?.length ?? 0) > 0 && <span className="schip bad" title={v.notes!.map((n) => n.text).join("\n")}>замечания</span>}
       <span className="vkind">{t.kindOf(v)}</span>
       <span className="fwhen">{v.at ? ago(v.at) : ""}</span>
     </DocRow>
@@ -403,7 +411,7 @@ function InfoView({ row }: { row: Entity }) {
       {row.about && <p className="tdesc">{row.about}</p>}
       {(k?.must?.length ?? 0) > 0 && (
         <div className="tschema" role="list" aria-label="Схема вида">
-          {k!.must!.map((m) => <span key={m.name} role="listitem" className={`schip ${row.lacks?.includes(m.name) ? "bad" : "ok"}`} data-must={m.name}>{row.lacks?.includes(m.name) ? "нет: " : ""}{m.title}</span>)}
+          {k!.must!.map((m) => <span key={m.name} role="listitem" className={`schip ${lacks(row).includes(m.name) ? "bad" : "ok"}`} data-must={m.name}>{lacks(row).includes(m.name) ? "нет: " : ""}{m.title}</span>)}
         </div>
       )}
       {shows.length + shownIn.length + to.length + back.length > 0 && (
@@ -496,8 +504,8 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
         {k?.states && <span className={`tstate ${row.state}`}>{stateWord(k, row.state)}</span>}
         {row.quality != null && <Quality q={row.quality} />}
         {k?.states && row.note && <span className="tclip second"><span className="tsub">{row.note}</span></span>}
-        {row.stale && <span className="schip bad" data-stale title="Страницу выложили мимо документа: служба за неё не отвечает, пока документ не положат снова">страница новее документа</span>}
-        {(row.lacks?.length ?? 0) > 0 && <span className="schip bad" data-lacks title="Схема вида: каких блоков нет на странице">нет: {k?.must?.filter((m) => row.lacks!.includes(m.name)).map((m) => m.title).join(", ")}</span>}
+        {lacks(row).length > 0 && <span className="schip bad" data-lacks title="Схема вида: каких блоков нет на странице">нет: {k?.must?.filter((m) => lacks(row).includes(m.name)).map((m) => m.title).join(", ")}</span>}
+        {(row.notes ?? []).some((n) => !n.block) && <span className="schip bad" data-notes title={row.notes!.filter((n) => !n.block).map((n) => n.text).join("\n")}>замечания: {row.notes!.filter((n) => !n.block).length}</span>}
         {(row.tags?.length ?? 0) > 0 && <span className="tclip">{row.tags!.slice(0, 3).map((x) => <button key={x} type="button" className="ttag" data-tag={x} title={`Все документы проекта с тегом «${x}»`} onClick={() => t.toTag(x)}>{x}</button>)}</span>}
         <span className="grow" />
         {row.made && <span className="tclip first"><span className="tmade" data-made title={`из ${row.made.from} строит ${row.made.by}`}>{brief(row.made.from)} → {brief(row.made.by)}{row.made.commit && ` · ${row.made.commit}`}{row.at ? ` · ${ago(row.at)}` : ""}</span></span>}
@@ -623,16 +631,19 @@ export function Docs() {
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
   const fac = useCall(factoryGet, pick ? { project: pick } : null);
   const def = fac.data?.factory?.def;
-  const site = useCall(siteGet, def?.site ? { name: def.site } : null);
+  // адрес страниц документов заводит служба документов при первом документе проекта: имя — по правилу договора
+  const siteName = pick ? docsSite(pick) : "";
+  const docs = useCall(docList, pick && def ? { project: pick } : null, { refetch: EVERY });
+  const has = (docs.data?.docs.length ?? 0) > 0;
+  const site = useCall(siteGet, has ? { name: siteName } : null);
   // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт фабрики. Ей идут сообщения, комментарии и весть о закреплённом
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
   const chat = picked && sessions[picked] ? picked : site.data?.by;
   const busy = chat ? sessions[chat]?.state === "busy" : false;
-  const docs = useCall(docList, pick && def?.site ? { project: pick } : null, { refetch: EVERY });
-  const journal = useCall(docLog, pick && def?.site ? { project: pick } : null, { refetch: EVERY });
-  const list = useCall(ticketList, pick && def?.site ? { project: pick } : null, { refetch: EVERY });
-  const drafts = useCall(siteDb, def?.site ? { name: def.site, sql: NOTES_SQL } : null, { refetch: EVERY });
+  const journal = useCall(docLog, pick && def ? { project: pick } : null, { refetch: EVERY });
+  const list = useCall(ticketList, pick && def ? { project: pick } : null, { refetch: EVERY });
+  const drafts = useCall(siteDb, has ? { name: siteName, sql: NOTES_SQL } : null, { refetch: EVERY });
   // документы перечитываются по событию — концу хода рабочей сессии: новый документ и предложения появляются с ним
   const fresh = useCallback(() => { for (const k of ["doc.list", "doc.get", "doc.log", "site.db", "ticket.list"]) void qc.invalidateQueries({ queryKey: [k] }); }, [qc]);
   useEffect(() => { if (!busy) fresh(); }, [busy, fresh]);
@@ -685,7 +696,7 @@ export function Docs() {
       kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),
       many: (kind) => !!kinds.find((k) => k.name === kind)?.many,
       notes, toNotes: () => go(`${base}/notes`),
-      dropNote: (id) => void act(siteDb, { name: def!.site!, sql: "DELETE FROM sb_comments WHERE id = ? AND ticket IS NULL", params: [id] }).then(() => { fresh(); page.current?.({ sb: "fresh" }); }),
+      dropNote: (id) => void act(siteDb, { name: siteName, sql: "DELETE FROM sb_comments WHERE id = ? AND ticket IS NULL", params: [id] }).then(() => { fresh(); page.current?.({ sb: "fresh" }); }),
     };
   }, [pick, rows, said, refs, log, def, words, talks, chat, name, site.data, base, notes]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -715,7 +726,7 @@ export function Docs() {
   const aboutDoc = (r: Entity) => `${ctx.pathOf(r.place)} / ${r.title} · page/${r.id}`;
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : ctx.pathOf(at);
   const head = row ? aboutDoc(row) : `${about}${at ? ` · at/${at}` : ""}`;
-  const main = !def.site ? <div className="hole">У проекта нет сайта фабрики: его называет устав — поле site.</div>
+  const main = docs.data && !has ? <div className="hole">У проекта пока нет документов.</div>
     : docs.error ? <Failed error={docs.error} retry={() => void docs.refetch()} />
     : listing ? <><PageHead up={[""]} title="Комментарии" /><NotesPage /></>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
@@ -755,7 +766,7 @@ export function Docs() {
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={setPicked} />,
               more: <Link to={`/work/${chat}`} className="tfull" aria-label="Весь разговор" title="Весь разговор на экране «Работа»"><IconArrowUpRight size={18} stroke={1.6} /></Link>,
-              above: <Tray chat={chat} site={def.site!} about={aboutDoc} onDone={() => { fresh(); page.current?.({ sb: "fresh" }); }} />,
+              above: <Tray chat={chat} site={siteName} about={aboutDoc} onDone={() => { fresh(); page.current?.({ sb: "fresh" }); }} />,
               top: <div className="tabout" data-about={row ? `page/${row.id}` : at ? `at/${at}` : "at/"}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
               asks: def.asks,
             }} />

@@ -204,6 +204,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     state.append(el("b", "", r.word ?? r.state), [r.heldWord ?? "", r.state === "ask" ? r.src?.who : ""].filter(Boolean).map((x) => " · " + x).join(""));
     const kids = [el("p", "sb-b", r.text), state];
     if (r.note && r.state !== "ok" && r.state !== "ask") kids.push(el("div", "sb-dim", r.note));
+    // замечания службы к словам части: человек видит их до своего «Да»
+    for (const n of r.notes ?? []) { const row = el("div", "sb-dim sb-note", n); row.dataset.partNote = ""; kids.push(row); }
     const link = (text, to) => { const a = el("button", "sb-link", text); a.type = "button"; a.dataset.go = to; a.onclick = (ev) => { ev.stopPropagation(); tell({ sb: "to", to }); }; return a; };
     // закреплённое и есть источник: чьё слово, какими словами и в каком разговоре
     if (r.src && (r.src.words || r.state !== "ask")) {

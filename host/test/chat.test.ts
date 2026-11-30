@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
+import { make as chat, type ChatApi, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -114,6 +114,52 @@ describe("chat", () => {
     await st.turn("site@laptop", [], "готово: 3 файла");
     await until(() => st!.services.of("reach.send").length === 1, "reach.send");
     expect(st.services.of("reach.send")[0]).toMatchObject({ to: "~yuri@example.com", kind: "done", text: "готово: 3 файла", callsign: "site@laptop" });
+  });
+
+  // чьё: слово пользователя 30 нояб. (дизайн «Документ — один файл»: закреплённое меняется «только по моему слову» — слово берётся
+  // из самого сообщения человека, взятого в ход, а не со слов модели)
+  it("word: сообщение человека, взятое в ход, — его автор и слова; ход, начатый не человеком, — null; сообщение человека посреди хода, взятое в него, — отдаётся", async () => {
+    const m = chat();
+    st = await stand({ modules: [m] });
+    const api = m.api as ChatApi;
+    const CS = "site@laptop";
+    const { s, proc } = await st.open("site");
+    /** Ход взял n-е сообщение ввода: процесс назвал его номер на ответе модели, как настоящий SDK; ход идёт дальше. */
+    const take = async (n: number) => {
+      await until(() => proc.inputs.length === n + 1, "сообщение во вводе");
+      if (s.state !== "busy") {
+        proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+        await until(() => s.state === "busy", "ход идёт");
+      }
+      proc.send({ type: "assistant", uuid: `a${n}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
+      await proc.settle();
+    };
+    const end = async () => {
+      proc.send({ type: "result", subtype: "success", result: "готово", session_id: "s" });
+      proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+      await until(() => s.state === "idle", "ход кончился");
+    };
+    expect(api.word(CS)).toBeNull();
+
+    // ход начал человек: его слова — дословно
+    await st.request("message", { to: CS, text: "Хвост боя — 3 с, поправь." }, PULT);
+    expect(api.word(CS)).toBeNull();
+    await take(0);
+    expect(api.word(CS)).toEqual({ who: PULT, words: "Хвост боя — 3 с, поправь." });
+    await end();
+
+    // ход начала сессия: слова человека в нём нет
+    await st.request("message", { to: CS, text: "поправь закреплённое" }, "docs@server");
+    await take(1);
+    expect(api.word(CS)).toBeNull();
+
+    // посреди этого хода пишет человек: пока ход его не взял — null, взял — его слова
+    await st.request("message", { to: CS, text: "да, хвост — 3 с" }, ANYA);
+    await st.settle(CS);
+    expect(api.word(CS)).toBeNull();
+    await take(2);
+    expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с" });
+    await end();
   });
 
   it("история страницами с конца; у остановленной сессии сообщение — отказ stopped", async () => {

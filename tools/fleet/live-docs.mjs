@@ -1,9 +1,11 @@
 // Живая проверка «Документы» во флоте в коробке: node tools/fleet/live-docs.mjs [флот] [устройство] [машина]
-// Поток между частями: сессия проекта рисует страницу, выкладывает сайт фабрики и кладёт документ с предложением (служба документов
-// читает разметку страницы с сайта); человек говорит «да» — часть закреплена, а правило входа fixed заводит тикет своему посту;
-// версию страницы без закреплённой части служба не принимает; новая сессия проекта получает оглавление с закреплённым в контекст
-// на старте разговора — его кладёт машина. Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
-import { FIXED_NOTE, FOLDER, KEEPER, KIND, PLACE, PROJECT, SITE } from "../box/docs.mjs";
+// Поток между частями. Документ — один файл страницы: сессия проекта пишет его на диск и кладёт (файл читает машина, служба
+// документов читает из него шапку, часть и рабочий текст и ставит страницу на адрес проекта); человек говорит «да» — часть
+// закреплена, правило входа fixed заводит тикет своему посту; версию с изменёнными словами закреплённой части служба не принимает;
+// вторая сессия берёт документ на правку и кладёт тот же файл; по слову человека сессия меняет закреплённое сама; новая сессия
+// проекта получает оглавление с закреплённым в контекст на старте разговора. Определение проекта — в репозитории кусочков коробки
+// (tools/box/docs.mjs).
+import { FIXED_NOTE, FOLDER, KEEPER, KIND, PLACE, PROJECT } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
 import { check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
@@ -20,9 +22,12 @@ function answerOf(events, name) {
 
 await check(async (t) => {
   const { tag } = t;
-  const doc = `rules-${tag}`, part = `p-${tag}`, words = `ядро не зависит от краёв ${tag}`, page = `${doc}.html`;
-  const html = (anchor) => `<!doctype html><meta charset="utf-8"><title>Правила ядра</title><main><section id="rules" data-block><p${anchor ? ` data-part="${part}"` : ""}>Ядро не зависит от краёв.</p></section></main>`;
+  const doc = `rules-${tag}`, part = `p-${tag}`, words = `ядро не зависит от краёв ${tag}`, file = `docs/${doc}.html`;
+  const rule = `Ядро не зависит от краёв ${tag}`, rule2 = `Ядро не зависит от краёв и от страницы ${tag}`, work = `Проверка ядра ${tag}: граф импортов без стрелок наружу`;
+  /** Файл документа: шапка, часть со словами и блок рабочего текста. */
+  const html = (text) => `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Правила ядра ${tag}</title><meta name="description" content="Что ядру можно и чего нельзя"><meta name="doc-place" content="${PLACE}"><meta name="doc-kind" content="${KIND}"></head><body><main><section id="rules" data-block><h2>Ядро</h2><p data-part="${part}">${text}</p></section></main><script type="text/markdown">${work}</script></body></html>`;
   const list = async () => t.must("doc.list", { project: PROJECT });
+  const rowNow = async () => (await list()).docs.find((d) => d.id === doc);
   const partNow = async () => (await list()).parts.find((p) => p.id === part);
   let author, ticket;
 
@@ -33,33 +38,33 @@ await check(async (t) => {
     return r.ok || r.error === "no_doc" ? undefined : r;
   });
 
-  await t.step("устав проекта применён: сайт фабрики, вид и место документов, правило fixed", async () => {
+  await t.step("устав проекта применён: вид и место документов, правило fixed; сайта в уставе нет", async () => {
     const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
     t.defer("фабрика проекта — на паузу", (go) => go("factory.pause", { project: PROJECT, on: true }));
     await t.must("factory.pause", { project: PROJECT, on: false });
     const def = (await t.must("factory.get", { project: PROJECT })).factory.def;
-    if (def.site !== SITE || def.kinds[0]?.name !== KIND || def.places[0]?.path !== PLACE || !def.on.some((x) => x.name === "fixed")) throw new Error(`устав не тот: ${JSON.stringify({ site: def.site, kinds: def.kinds, places: def.places })}`);
-    return `коммит ${r.commit.slice(0, 7)}: сайт ${def.site}, вид ${KIND}, место ${PLACE}`;
+    if (def.kinds[0]?.name !== KIND || def.places[0]?.path !== PLACE || !def.on.some((x) => x.name === "fixed")) throw new Error(`устав не тот: ${JSON.stringify({ kinds: def.kinds, places: def.places, on: def.on })}`);
+    return `коммит ${r.commit.slice(0, 7)}: вид ${KIND}, место ${PLACE}`;
   });
 
-  await t.step("сессия проекта рисует страницу, выкладывает сайт и кладёт документ с предложением — оно ждёт слова", async () => {
+  await t.step("сессия проекта пишет файл страницы и кладёт документ с диска: предложение ждёт слова, рабочий текст — в тексте для агента", async () => {
     author = await t.session({ name: "docs-author", project: PROJECT });
     const reply = await author.turn(script(
-      // сайту флота обязателен index.html: у сайта фабрики это оглавление страниц для человека
-      tool("Write", { file_path: `${author.cwd}/site/index.html`, content: `<!doctype html><meta charset="utf-8"><title>Документы</title><a href="${page}">Правила ядра</a>` }),
-      tool("Write", { file_path: `${author.cwd}/site/${page}`, content: html(true) }),
-      tool("mcp__fleet__site_publish", { to: author.callsign, dir: "site", name: SITE }),
-      tool("mcp__fleet__doc_put", { project: PROJECT, doc, place: PLACE, kind: KIND, title: `Правила ядра ${tag}`, about: "Что ядру можно и чего нельзя", page, why: "первая версия", words, offers: [{ id: part, text: `Ядро не зависит от краёв ${tag}` }] }),
+      tool("Write", { file_path: `${author.cwd}/${file}`, content: html(rule) }),
+      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия", words }),
       say("положено"),
     ));
     const put = answerOf(reply.events, "doc_put");
-    if (put.refused || JSON.parse(put.text).rev !== 1) throw new Error(`документ не положен: ${put.text.slice(0, 300)}`);
+    if (put.refused || JSON.parse(put.text).rev !== 1 || JSON.parse(put.text).doc !== doc) throw new Error(`документ не положен: ${put.text.slice(0, 300)}`);
     const got = await list(), row = got.docs.find((d) => d.id === doc), p = got.parts.find((x) => x.id === part);
-    if (row?.state !== "ask" || row.rev !== 1 || p?.state !== "ask" || p.src?.session !== author.callsign || p.src?.words !== words) throw new Error(`документ или предложение не те: ${JSON.stringify({ row, p })}`);
-    // предложение стоит в оглавлении своего места — там, где его документ
-    const here = (await t.must("doc.list", { project: PROJECT, place: PLACE })).index;
-    if (!here.includes(`🟡 Ядро не зависит от краёв ${tag}`) || !here.includes(`(page/${doc})`)) throw new Error(`предложения нет в оглавлении места: ${here.slice(0, 300)}`);
-    return `${doc} · версия 1 · предложение от ${p.src.session}`;
+    if (row?.state !== "ask" || row.rev !== 1 || row.place !== PLACE || p?.state !== "ask" || p.text !== rule || p.src?.session !== author.callsign || p.src?.words !== words) throw new Error(`документ или предложение не те: ${JSON.stringify({ row, p })}`);
+    // текст для агента сложен из того же файла: часть помечена, рабочий текст дословно
+    const md = (await t.must("doc.get", { project: PROJECT, doc })).md;
+    if (!md.includes(`🟡 **${rule}**`) || !md.includes(work)) throw new Error(`текст для агента не тот: ${md.slice(0, 400)}`);
+    // слово из рабочего текста находит документ
+    const found = (await t.must("doc.list", { project: PROJECT, q: `граф импортов` })).docs.some((d) => d.id === doc);
+    if (!found) throw new Error("поиск по рабочему тексту документ не нашёл");
+    return `${doc} · версия 1 · предложение от ${p.src.session} · рабочий текст в тексте для агента`;
   });
 
   await t.step("человек говорит «да»: часть закреплена «на слове», источник — его слово; правило fixed завело тикет своему посту", async () => {
@@ -70,7 +75,7 @@ await check(async (t) => {
     const p = await partNow();
     if (p?.state !== "none" || !p.src?.who.startsWith("~") || p.src.words !== words || p.ticket !== ticket) throw new Error(`часть не закреплена как надо: ${JSON.stringify(p)}`);
     const x = (await t.must("ticket.list", { ticket })).tickets[0];
-    if (x.on !== "fixed" || x.to !== KEEPER || !x.text.includes(`Ядро не зависит от краёв ${tag}`)) throw new Error(`тикет правила не тот: ${JSON.stringify({ on: x.on, to: x.to, text: x.text })}`);
+    if (x.on !== "fixed" || x.to !== KEEPER || !x.text.includes(rule)) throw new Error(`тикет правила не тот: ${JSON.stringify({ on: x.on, to: x.to, text: x.text })}`);
     // пост правила берёт тикет и сдаёт его: сессию поста открыла фабрика — уборка обвязки
     await t.wait(`тикет ${ticket} сдан постом ${KEEPER}`, async () => {
       for (const [cs, row] of Object.entries(t.picture.sessions)) if (cs.startsWith(KEEPER + "@")) t.own(cs, row.cwd);
@@ -81,25 +86,50 @@ await check(async (t) => {
     return `${part}: на слове · тикет ${ticket} посту ${KEEPER} сдан`;
   });
 
-  await t.step("замок: версию, на странице которой нет закреплённой части, служба не принимает — документ остался прежним", async () => {
+  await t.step("взять: вторая сессия проекта берёт документ на правку и кладёт тот же файл — хэш версии тот же, копия в репозитории не нужна", async () => {
+    const before = await rowNow();
+    const second = await t.session({ name: "docs-second", project: PROJECT });
+    const reply = await second.turn(script(
+      tool("mcp__fleet__doc_take", { to: second.callsign, doc, dir: "taken" }),
+      tool("mcp__fleet__doc_put", { to: second.callsign, path: `taken/${doc}.html`, why: "взяла и положила без правок" }),
+      say("положено"),
+    ));
+    const take = answerOf(reply.events, "doc_take"), put = answerOf(reply.events, "doc_put");
+    if (take.refused || put.refused) throw new Error(`взять или положить не вышло: ${take.text.slice(0, 200)} · ${put.text.slice(0, 200)}`);
+    const row = await rowNow();
+    if (row?.rev !== 2 || row.hash !== before.hash || (await partNow())?.state !== "none") throw new Error(`файл не тот же или закреплённое тронуто: ${JSON.stringify({ before: before.hash, row })}`);
+    return `версия 2 · хэш ${row.hash.slice(0, 12)} тот же`;
+  });
+
+  await t.step("замок по словам: без пометки «по слову» версию с изменёнными словами закреплённой части служба не принимает", async () => {
     const reply = await author.turn(script(
-      tool("Write", { file_path: `${author.cwd}/site/${page}`, content: html(false) }),
-      tool("mcp__fleet__site_publish", { to: author.callsign, dir: "site", name: SITE }),
-      tool("mcp__fleet__doc_put", { project: PROJECT, doc, place: PLACE, kind: KIND, title: `Правила ядра ${tag}`, about: "Что ядру можно и чего нельзя", page, why: "убрал правило", offers: [] }),
+      tool("Write", { file_path: `${author.cwd}/${file}`, content: html(rule2) }),
+      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "уточнил правило" }),
       say("готово"),
     ));
     const put = answerOf(reply.events, "doc_put");
-    if (!put.refused || !put.text.includes("fixed_missing")) throw new Error(`версия без закреплённого принята или отказ не тот: ${put.text.slice(0, 300)}`);
-    const got = await list(), row = got.docs.find((d) => d.id === doc);
-    // страницу выложили мимо документа: служба это видит
-    if (row?.rev !== 1 || !row.stale || (await partNow())?.state !== "none") throw new Error(`документ изменился: ${JSON.stringify(row)}`);
-    return "отказ fixed_missing · версия 1 · страница помечена «новее документа»";
+    if (!put.refused || !put.text.includes("fixed_changed")) throw new Error(`версия с изменённым закреплённым принята или отказ не тот: ${put.text.slice(0, 300)}`);
+    const row = await rowNow(), p = await partNow();
+    if (row?.rev !== 2 || p?.text !== rule || p.state !== "none") throw new Error(`документ изменился: ${JSON.stringify({ row, p })}`);
+    return "отказ fixed_changed · версия 2 · слова прежние";
+  });
+
+  await t.step("по слову: тот же файл с пометкой «по слову» в ходе, начатом сообщением человека, принят — слова заменены, источник — его сообщение", async () => {
+    const reply = await author.turn(script(
+      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "уточнил правило по слову", word: true }),
+      say("положено по слову"),
+    ));
+    const put = answerOf(reply.events, "doc_put");
+    if (put.refused) throw new Error(`версия по слову не принята: ${put.text.slice(0, 300)}`);
+    const row = await rowNow(), p = await partNow();
+    if (row?.rev !== 3 || p?.text !== rule2 || !p.src?.who.startsWith("~") || !p.src.words?.includes("положено по слову")) throw new Error(`закреплённое не заменено по слову: ${JSON.stringify({ row, p })}`);
+    return `версия 3 · слова заменены · слово ${p.src.who}`;
   });
 
   await t.step("новая сессия проекта: оглавление с закреплённым — в её контексте с первого хода, его положила машина", async () => {
     const fresh = await t.session({ name: "docs-reader", project: PROJECT });
-    const reply = await fresh.turn(script(say(`{в контексте 🔒 Ядро не зависит от краёв ${tag}}`)));
-    if (!reply.text.includes(`🔒 Ядро не зависит от краёв ${tag} — на слове`) || !reply.text.includes(`(page/${doc})`)) throw new Error(`закреплённого нет в контексте новой сессии: «${reply.text.slice(0, 200)}»`);
+    const reply = await fresh.turn(script(say(`{в контексте 🔒 ${rule2}}`)));
+    if (!reply.text.includes(`🔒 ${rule2} — на слове`) || !reply.text.includes(`(page/${doc})`)) throw new Error(`закреплённого нет в контексте новой сессии: ${reply.text.slice(0, 300)}`);
     return reply.text.slice(0, 120);
   });
 });

@@ -10,7 +10,7 @@
 // рисует предложение на странице открытого документа или правил места; всё это она делает через doc.put. Сообщения сессии шлёт
 // только пульт: и комментарии человека, и весть о закреплённом. Комментарии и метки «прочитано» лежат в базе сайта; страницу
 // к ним мок знает сам — у базы настоящего сайта её в ключе ещё нет. Страницы сайта говорят с моком сообщениями окна.
-import { HELD_WORD, PART_WORD, Refusal, SAY_WORD, fixed, under, type Entity, type KindDef, type LogEntry, type Part, type PlaceDef, type Ref, type Say } from "@sb/protocol";
+import { DOCS_SITE, HELD_WORD, PART_WORD, Refusal, SAY_WORD, fixed, under, type Entity, type KindDef, type LogEntry, type Part, type PlaceDef, type Ref, type Say } from "@sb/protocol";
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
 import { BOT_KINDS, BOT_PLACES, BOT_REDRAW, SB_FREE, SB_KINDS, SB_PLACES, SB_REFS, VIEW, YOU, botFree, botRefs, botRows, botParts, freeOf, rulesId, rulesRow, sbRows, sbParts, type Seed } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
@@ -43,13 +43,14 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     sb: { ...fresh(), rows: sb, places: SB_PLACES, parts: sbParts(c.T, sb), said: { ...SB_FREE }, refs: [...SB_REFS], kinds: SB_KINDS, by: "show@laptop", redraw: {}, commit: "32a02bc" },
   };
   const site = (name: unknown) => {
-    const s = sites[String(name)];
+    // адрес документов проекта зовётся по правилу договора: docs-<проект>
+    const s = sites[String(name).replace(DOCS_SITE, "")];
     if (!s) throw new Refusal("no_site", `сайта ${String(name)} во флоте нет`);
     return s;
   };
   const project = (name: unknown) => {
     const s = sites[String(name)];
-    if (!s) throw new Refusal("no_project", `у проекта ${String(name)} документов нет: их место называет устав фабрики — поле site`);
+    if (!s) throw new Refusal("no_project", `у проекта ${String(name)} документов нет`);
     return s;
   };
   const plain = ({ then: _then, no: _no, by: _by, at: _at, ...p }: Seed): Part => p;
@@ -89,7 +90,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       ...(asks.length ? [asks.map((p) => `🟡 **${p.text}** — предложено${p.src ? `: ${p.src.who}` : ""}, ждёт слова человека`).join("\n")] : []),
       ...free(s, row),
       ...(links.length ? [`## Связи\n${links.join("\n")}`] : []),
-      ...(k?.must?.length ? [`## Вид «${kind}»\nобязательные блоки страницы: ${k.must.map((m) => m.title).join(", ")}${row.lacks?.length ? `\nне хватает: ${k.must.filter((m) => row.lacks!.includes(m.name)).map((m) => m.title).join(", ")}` : ""}`] : []),
+      ...(k?.must?.length ? [`## Вид «${kind}»\nобязательные блоки страницы: ${k.must.map((m) => m.title).join(", ")}${row.notes?.some((n) => n.block) ? `\nне хватает: ${k.must.filter((m) => row.notes!.some((n) => n.block === m.name)).map((m) => m.title).join(", ")}` : ""}`] : []),
     ].join("\n\n");
   };
   /** Оглавление места для агента — то, что сессия получает в память на старте работы. Служба складывает его сама из реестра:
