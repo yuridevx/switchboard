@@ -89,7 +89,8 @@ export const KindDef = z.strictObject({
   must: z.array(z.strictObject({ name: z.string(), title: z.string() })).optional(),
 });
 export type KindDef = z.infer<typeof KindDef>;
-/** Место в дереве проекта: путь (fight/dodge), имя и одна строка, что это. На места ссылаются документы и тикеты. */
+/** Место в дереве проекта: путь (fight/dodge), имя и одна строка, что это. На места ссылаются документы; тикет стоит в месте,
+ *  когда его предмет (key) — путь этого места или места ниже. */
 export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional() });
 export type PlaceDef = z.infer<typeof PlaceDef>;
 /** Правила, которые зовёт по имени сама платформа. Машина — в проекте сессии, с которой случилось событие: account — вход аккаунта или ключа
@@ -128,10 +129,6 @@ export type TicketNote = z.infer<typeof TicketNote>;
 export const Ticket = z.object({
   /** номер: проект и порядковое число, poe2-41 */
   id: z.string(), project: z.string(), title: z.string(),
-  /** имя для людей: короткое слово, которым тикет называют в разговоре */
-  name: z.string().optional(),
-  /** место в дереве проекта, к которому относится тикет: fight/dodge */
-  place: z.string().optional(),
   /** текст — у тикета, названного по номеру: строка списка его не несёт */
   text: z.string().optional(),
   /** исполнитель: пост или позывной сессии; нет — тикет в бэклоге */
@@ -179,7 +176,7 @@ export const ticketNew = request("ticket.new", {
   tool: "Создать тикет — единицу работы с номером, исполнителем и вердиктом. Бери, чтобы дать задачу, которая не потеряется: остановленную сессию тикет поднимет сам, а исход вернётся вердиктом. to — исполнитель: пост проекта (имена — factory_get) либо позывной сессии; нет — тикет ляжет в бэклог. key — предмет тикета: место кода, тема; посту «по предмету» (context: thread в factory_get) он обязателен — тикеты одного предмета идут одной сессии по очереди и в одном разговоре, перед другим предметом разговор начинается заново. У поста бывают раздающие (givers в factory_get): работу ему дают только их сессии — остальным отказ not_giver, находку отдай раздающему. for — срок работы: 20m, 2h, 1d — нужен только исполнителю-сессии, у поста срок свой. after — номера тикетов, которых этот ждёт: он спит, пока у каждого нет итога (сдан, снят или встал), потом встаёт в очередь — так выдают дело «после того»; in — спать до срока: рядом с after это предел ожидания, будит первое. first: true — срочный: встанет в очереди впереди старших. Тикет, заведённый с твоего тикета в работе, помнит его: итог ляжет туда заметкой — опрашивать не нужно. title и text — что сделать и что считать готовым; files — файлы из хранилища флота (их кладёт file_send); project — номер проекта (сессии не нужен: возьмётся её проект). Событие правила входа — on: имя правила проекта (имена — factory_get), с ним только key, text и files: исполнитель и название — у правила; пока тикет с этим правилом и ключом открыт, событие ляжет в него заметкой. Ответ: id — номер тикета. Отказы: no_project, no_dest (нет такого исполнителя), no_term (не назван срок), no_session, no_rule (нет такого правила), no_ticket (нет тикета из after), not_giver (посту работу раздают другие — в отказе их имена), bad_input (посту «по предмету» не назван key).",
   example: { to: "coder-move@laptop", for: "2h", title: "Обход не останавливается у поля", text: "Готово: эталон остановки зелёный." },
   input: z.object({
-    project: z.string().optional(), to: z.string().optional(), name: z.string().optional(), place: z.string().optional(), title: z.string().min(1).optional(), text: z.string().optional(), key: z.string().optional(),
+    project: z.string().optional(), to: z.string().optional(), title: z.string().min(1).optional(), text: z.string().optional(), key: z.string().optional(),
     for: Term.optional(), in: Term.optional(), after: z.array(z.string()).min(1).max(20).optional(), first: z.boolean().optional(), on: z.string().optional(), files: z.array(FileIn).optional(),
   }),
   output: z.object({ id: z.string() }),

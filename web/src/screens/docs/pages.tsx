@@ -61,7 +61,7 @@ export function LogRows({ log, own }: { log: LogEntry[]; own?: boolean }) {
               <span className="jlinks">
                 {!own && <button type="button" className="gwhere" data-to-doc={e.doc} onClick={() => t.toPage(e.doc, undefined, e.part)}>{t.rows.find((r) => r.id === e.doc)?.title ?? e.doc}</button>}
                 {e.what === "drew" && e.rev != null && <button type="button" className="gwhere" data-rev={e.rev} onClick={() => t.toPage(e.doc, undefined, undefined, e.rev)}>версия {e.rev}</button>}
-                {e.session && t.talks.includes(e.session) && <button type="button" className="gwhere" data-talk={e.session} onClick={() => t.toTalk(e.session!, e.msg)}>в разговоре</button>}
+                {e.session && t.talks.includes(e.session) && <button type="button" className="gwhere" data-talk={e.session} onClick={() => t.toTalk(e.session!)}>в разговоре</button>}
               </span>
             </div>
           ))}

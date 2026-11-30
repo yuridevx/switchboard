@@ -25,11 +25,12 @@ export type Made = z.infer<typeof Made>;
  *  по id остаются. about — одна строка, что это за документ: из имён и описаний складывается оглавление для агента.
  *  page — страница документа на сайте фабрики. state — состояние словом вида; у документа с предложением — ask.
  *  rev — номер версии: растёт с каждой публикацией. lacks — блоки, обязательные для вида, которых на странице нет.
+ *  stale — страница на сайте новее документа: её выложили мимо doc.put, и служба за неё не отвечает, пока документ не положат снова.
  *  tags — поперечные срезы через весь проект, уровнем дерева не становятся. */
 export const Entity = z.object({
   id: z.string(), place: z.string(), kind: Name, title: z.string(), about: z.string().nullish(), tags: z.array(z.string()).nullish(),
   state: EntityState, quality: z.number().nullish(), page: z.string().nullish(), at: z.number().nullish(), note: z.string().nullish(), made: Made.nullish(),
-  rev: z.number().nullish(), lacks: z.array(z.string()).nullish(),
+  rev: z.number().nullish(), lacks: z.array(z.string()).nullish(), stale: z.boolean().nullish(),
 });
 export type Entity = z.infer<typeof Entity>;
 
@@ -53,17 +54,17 @@ export const PART_WORD: Record<PartState, string> = { ask: "ждёт слова"
 export const HELD_WORD: Record<Held, string> = { code: "проверка кода", process: "фабрика", etalon: "эталон", number: "число" };
 
 /** Строка журнала документа: что с ним сделали и откуда это взялось. drew — нарисована версия (rev); offer — предложена часть;
- *  yes, no, drop — слово человека; check — исход проверки. words — слова, с которых всё началось; session и msg — разговор
- *  и его сообщение, где они сказаны. */
+ *  yes, no, drop — слово человека; check — исход проверки. words — слова человека, с которых всё началось; session — разговор,
+ *  в котором сессия положила документ. */
 export const LogWhat = z.enum(["drew", "offer", "yes", "no", "drop", "check"]);
 export type LogWhat = z.infer<typeof LogWhat>;
 export const LogEntry = z.object({
   id: z.string(), at: z.number(), doc: z.string(), part: z.string().optional(), who: z.string(), what: LogWhat, text: z.string(),
-  words: z.string().optional(), session: z.string().optional(), msg: z.string().optional(), rev: z.number().optional(),
+  words: z.string().optional(), session: z.string().optional(), rev: z.number().optional(),
 });
 export type LogEntry = z.infer<typeof LogEntry>;
 /** Откуда часть — её строка журнала: у закреплённой — слово человека, у предложенной — кто и когда предложил. */
-export const Src = LogEntry.pick({ who: true, at: true, words: true, session: true, msg: true });
+export const Src = LogEntry.pick({ who: true, at: true, words: true, session: true });
 export type Src = z.infer<typeof Src>;
 
 /** Часть документа. Живёт в одном документе — там, где её закрепили или предложили; страницы других документов могут её показывать.
@@ -122,11 +123,11 @@ const Offer = z.object({ id: z.string(), text: z.string().min(1), held: Held.opt
 
 export const docPut = request("doc.put", {
   owner: "docs", target: "service",
-  tool: "Положить документ: новый или новую версию. Сначала опубликуй его страницу на сайте фабрики (site_publish), потом зови это: служба запомнит хэш страницы и текст этой версии. doc — постоянное имя, place — место в дереве проекта, kind — вид из устава фабрики, title и about — имя и одна строка, что это за документ: из них складывается оглавление. page — путь страницы на сайте. free — свободная часть текстом: что ты решила сама и как документ построен. why — что изменено и откуда: строка журнала этой версии. offers — всё, что документ предлагает закрепить, целиком: чего в списке нет, то снято. У предложения: id (поставь его на элемент страницы: data-part), text, held (code, process, etalon, number; нет — проверки ещё нет), instead — закреплённая часть, которую оно заменит. Якоря частей (data-part), ссылки и id блоков пиши в разметке самого файла страницы, не скриптом: служба читает их оттуда — так она узнаёт связи и каких блоков вида нет (lacks). Закрепить ты не можешь: закрепляет человек у элемента страницы. Отказы: fixed_missing — на странице нет элемента закреплённой части; offer_missing — нет элемента предложения; whole — документ закреплён целиком: менять можно только свободную часть и предложения.",
+  tool: "Положить документ: новый или новую версию. Сначала опубликуй его страницу на сайте фабрики (site_publish), потом зови это: служба запомнит хэш страницы и текст этой версии. doc — постоянное имя, place — место в дереве проекта, kind — вид из устава фабрики, title и about — имя и одна строка, что это за документ: из них складывается оглавление. page — путь страницы на сайте. free — свободная часть текстом: что ты решила сама и как документ построен. why — что изменено: строка журнала этой версии; words — слова человека, с которых это началось, дословно: они останутся источником закреплённого. offers — всё, что документ предлагает закрепить, целиком: чего в списке нет, то снято. У предложения: id (поставь его на элемент страницы: data-part), text, held (code, process, etalon, number; нет — проверки ещё нет), instead — закреплённая часть, которую оно заменит. Якоря частей (data-part), ссылки и id блоков пиши в разметке самого файла страницы, не скриптом: служба читает их оттуда — так она узнаёт связи и каких блоков вида нет (lacks). Закрепить ты не можешь: закрепляет человек у элемента страницы. Отказы: fixed_missing — на странице нет элемента закреплённой части; offer_missing — нет элемента предложения; whole — документ закреплён целиком: менять можно только свободную часть и предложения; no_site — у проекта нет сайта фабрики (устав, поле site); no_page — страницы на сайте нет.",
   example: { doc: "deps-fight", place: "fight", kind: "view", title: "Кто зависит от боя", about: "От кого зависит бой и кто зависит от него", page: "pages/deps-fight.html", free: "Собрано из графа импортов.", why: "перерисовал по комментарию «боссов показать отдельно»" },
   input: z.object({
     project: z.string().optional(), doc: z.string(), place: z.string(), kind: Name, title: z.string().min(1), about: z.string().min(1), page: z.string(),
-    free: z.string().optional(), why: z.string().min(1), tags: z.array(z.string()).optional(), state: EntityState.optional(), quality: z.number().optional(), note: z.string().optional(), made: Made.optional(),
+    free: z.string().optional(), why: z.string().min(1), words: z.string().optional(), tags: z.array(z.string()).optional(), state: EntityState.optional(), quality: z.number().optional(), note: z.string().optional(), made: Made.optional(),
     offers: z.array(Offer).optional(),
   }),
   output: z.object({ rev: z.number() }),

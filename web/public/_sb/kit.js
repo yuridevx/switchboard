@@ -17,7 +17,9 @@
 // {sb: "a"}); о каждой перемене в комментариях страница говорит пульту ({sb: "notes"}). Ссылку на другую страницу того же
 // сайта в рамке тоже открывает пульт ({sb: "to", href}).
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель перечитывает части.
-// thumb: true — страница показана миниатюрой: выноски есть, кнопок нет.
+// У сайта бывает много страниц: комментарии и метки «просмотрено» помнят свою страницу — путь файла на сайте.
+// Миниатюра — та же страница с ?thumb=1 в адресе: выноски есть, кнопок нет; у страницы в миниатюре на <html> стоит класс sb-thumb,
+// у страницы в рамке — sb-framed: по ним страница прячет второстепенное и свой заголовок.
 (() => {
   const SB = window.sbSite ?? { name: "", comments: false, marks: false };
   const post = async (path, body) => {
@@ -29,6 +31,10 @@
   /** Запрос SQL к базе сайта; ответ — строки. */
   const db = async (sql, ...params) => (await post("/_sb/db", { sql, params })).rows;
   window.sb = { db, site: SB };
+  /** Эта страница на сайте: путь файла. */
+  const PAGE = (() => { const p = decodeURIComponent(location.pathname.slice(1)); return p === "" || p.endsWith("/") ? p + "index.html" : p; })();
+  if (new URLSearchParams(location.search).get("thumb") === "1") SB.thumb = true;
+  if (SB.thumb) document.documentElement.classList.add("sb-thumb");
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const style = el("style");
@@ -169,7 +175,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       const t = text.value.trim();
       closePop();
       if (!t) return;
-      await db("INSERT INTO sb_comments (block, el, label, quote, text, at) VALUES (?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), nameOf(e), quote || null, t, Date.now()).catch(fail);
+      await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), nameOf(e), quote || null, t, Date.now(), PAGE).catch(fail);
       await load();
       tell({ sb: "notes" });
     };
@@ -203,7 +209,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (r.src && (r.src.words || r.state !== "ask")) {
       const src = el("div", "sb-links sb-src");
       src.append((r.src.words ? "«" + r.src.words + "» — " : "") + r.src.who + ", " + new Date(r.src.at).toLocaleDateString("ru", { day: "numeric", month: "short" }));
-      if (hosted && r.src.session && talks.includes(r.src.session)) src.append(link("в разговоре", "talk/" + r.src.session + (r.src.msg ? "/" + r.src.msg : "")));
+      if (hosted && r.src.session && talks.includes(r.src.session)) src.append(link("в разговоре", "talk/" + r.src.session));
       kids.push(src);
     }
     if (hosted && r.doc && own && r.doc !== own) kids.push(link(r.docTitle ?? r.doc, "page/" + r.doc));
@@ -285,11 +291,11 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   };
   const load = async () => {
     try {
-      if (SB.marks) seen = new Map((await db("SELECT block, seen FROM sb_marks")).map((r) => [r.block, JSON.parse(r.seen)]));
-      if (SB.comments) notes = await db("SELECT id, block, el, label, quote, text, ticket, reply FROM sb_comments ORDER BY id");
+      if (SB.marks) seen = new Map((await db("SELECT block, seen FROM sb_marks WHERE page = ?", PAGE)).map((r) => [r.block, JSON.parse(r.seen)]));
+      if (SB.comments) notes = await db("SELECT id, block, el, label, quote, text, ticket, reply FROM sb_comments WHERE page = ? ORDER BY id", PAGE);
       // части спрашиваются, когда на странице есть их якоря: своего флага у сайта для этого нет
       const ids = [...new Set([...document.querySelectorAll("[data-part]")].filter((e) => !inKit(e)).map((e) => e.dataset.part))];
-      const got = ids.length ? await post("/_sb/parts", { ids }) : { rows: [] };
+      const got = ids.length ? await post("/_sb/parts", { ids, page: PAGE }) : { rows: [] };
       parts = new Map(got.rows.map((r) => [r.id, r]));
       own = got.own ?? null; gone = new Set(got.gone ?? []); say = got.say ?? {};
       loaded = true;
@@ -298,7 +304,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   };
   const mark = async (b) => {
     if (!SB.marks) return;
-    await (viewed(b) ? db("DELETE FROM sb_marks WHERE block = ?", idOf(b)) : db("INSERT INTO sb_marks (block, seen) VALUES (?, ?) ON CONFLICT (block) DO UPDATE SET seen = excluded.seen", idOf(b), JSON.stringify(chgOf(b)))).catch(fail);
+    await (viewed(b) ? db("DELETE FROM sb_marks WHERE block = ? AND page = ?", idOf(b), PAGE) : db("INSERT INTO sb_marks (block, seen, page) VALUES (?, ?, ?) ON CONFLICT (page, block) DO UPDATE SET seen = excluded.seen", idOf(b), JSON.stringify(chgOf(b)), PAGE)).catch(fail);
     await load();
   };
   const send = async () => {

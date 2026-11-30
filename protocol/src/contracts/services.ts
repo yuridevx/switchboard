@@ -404,10 +404,10 @@ export const siteRemove = request("site.remove", {
 });
 export const siteGet = request("site.get", {
   owner: "sites", target: "service",
-  tool: "Сайт флота по имени: адрес, кто и когда выложил, из какого коммита и кому идут комментарии человека. Бери, чтобы дать человеку ссылку на страницу или узнать, свежая ли она. Отказ: no_site — сайта с таким именем во флоте нет.",
+  tool: "Сайт флота по имени: адрес, кто выложил, из какого коммита и кому идут комментарии человека. Бери, чтобы дать человеку ссылку на страницу или узнать, свежая ли она. Отказ: no_site — сайта с таким именем во флоте нет.",
   example: { name: "report" }, reads: true,
   input: z.object({ name: SiteName }),
-  output: z.object({ url: z.string(), by: z.string(), at: z.number(), commit: z.string().optional(), feedback: z.string().optional() }),
+  output: z.object({ url: z.string(), by: z.string(), commit: z.string().optional(), feedback: z.string().optional() }),
 });
 export const siteDb = request("site.db", {
   owner: "sites", target: "service",

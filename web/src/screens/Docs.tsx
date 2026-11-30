@@ -101,7 +101,7 @@ function Work({ tickets, who, open }: { tickets: Ticket[]; who: (t: Ticket) => s
           {list.map((t) => (
             <div key={t.id} className="erow" role="button" tabIndex={0} data-ticket={t.id} onClick={() => open(t)} onKeyDown={onKey(() => open(t))}>
               <span className={`lamp ${t.dropped ? "stopped" : STATE_LAMP[t.state]}`} />
-              <span className="erow-t"><b>{t.name ?? t.id}</b> {t.title}</span>
+              <span className="erow-t"><b>{t.id}</b> {t.title}</span>
               <span className="chip">{who(t)}</span>
               <span className="muted erow-n trunc">{t.why ?? t.session ?? ""}</span>
               <span className="fwhen">{ago(t.moved)}</span>
@@ -277,6 +277,7 @@ function DocCard({ v }: { v: Entity }) {
       {waits > 0 && <span className="schip ask">ждут слова: {waits}</span>}
       {broken > 0 && <span className="schip bad">нарушено: {broken}</span>}
       {(v.lacks?.length ?? 0) > 0 && <span className="schip bad">не по схеме вида</span>}
+      {v.stale && <span className="schip bad">страница новее документа</span>}
       <span className="vkind">{t.kindOf(v)}</span>
       <span className="fwhen">{v.at ? ago(v.at) : ""}</span>
     </DocRow>
@@ -296,7 +297,8 @@ function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: R
   const things = useMemo(() => t.rows.filter((r) => t.many(r.kind)).sort((a, b) => byState(a, b) || (a.quality ?? 2) - (b.quality ?? 2) || a.title.localeCompare(b.title, "ru")), [t.rows, t.kinds]); // eslint-disable-line react-hooks/exhaustive-deps
   const below = things.filter((e) => under(at, e.place));
   const present = t.kinds.filter((k) => below.some((e) => e.kind === k.name));
-  const workHere = tickets.filter((x) => x.place !== undefined && under(at, x.place));
+  // работа места — тикеты, чей предмет (key) — это место или место ниже
+  const workHere = tickets.filter((x) => x.key !== undefined && (at === "" ? t.places.some((g) => x.key === g.path) : under(at, x.key)));
   const kind = kindPick === WORK && workHere.length ? WORK : (present.find((k) => k.name === kindPick) ?? present[0])?.name ?? (workHere.length ? WORK : "");
   const k = t.kinds.find((x) => x.name === kind);
   const ofKind = below.filter((e) => e.kind === kind);
@@ -432,10 +434,11 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
   const old = from?.rev && from.rev !== (row.rev ?? 1) ? from.rev : undefined;
   const past = useCall(docGet, old ? { project: t.project, doc: row.id, rev: old } : null);
   const agentDoc = useCall(docGet, old ? null : { project: t.project, doc: row.id }, { refetch: EVERY });
-  const pagePath = old ? past.data?.doc.page ?? undefined : row.page;
-  const url = pagePath ? t.urlOf(pagePath) : undefined;
+  const url = row.page ? t.urlOf(row.page) : undefined;
   const frame = useRef<HTMLIFrameElement>(null);
   const [view, setView] = useState<View>("page");
+  // прежняя версия — её текст: страницу прежней версии сайт не хранит
+  const shown: View = old ? "agent" : view;
   // часть, с которой документ открыт (из закреплённого места, списка или журнала): страница покажет её, как только расставит выноски
   const want = useRef(from?.sel);
   // прежняя версия открывается страницей, из какого бы вида её ни позвали
@@ -457,7 +460,7 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
         if (want.current) { tell({ sb: "sel", id: want.current }); want.current = undefined; }
       }
       else if (m.sb === "word" && m.id) { const p = said.find((s) => s.id === m.id); word(p ? wordKey(p) : m.id, m.word ?? null); }
-      else if (m.sb === "to" && m.to?.startsWith("talk/")) { const [session, msg] = m.to.slice(5).split("/"); toTalk(session!, msg); }
+      else if (m.sb === "to" && m.to?.startsWith("talk/")) toTalk(m.to.slice(5));
       else if (m.sb === "to" && m.to) (m.to.startsWith("page/") ? toPage(m.to.slice(5)) : toPlace(m.to.replace(/^at\/?/, "")));
       else if (m.sb === "to" && m.href) {
         // обычная ссылка страницы на другую страницу сайта: открывается документом реестра, незнакомая — в новой вкладке
@@ -493,6 +496,7 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
         {k?.states && <span className={`tstate ${row.state}`}>{stateWord(k, row.state)}</span>}
         {row.quality != null && <Quality q={row.quality} />}
         {k?.states && row.note && <span className="tclip second"><span className="tsub">{row.note}</span></span>}
+        {row.stale && <span className="schip bad" data-stale title="Страницу выложили мимо документа: служба за неё не отвечает, пока документ не положат снова">страница новее документа</span>}
         {(row.lacks?.length ?? 0) > 0 && <span className="schip bad" data-lacks title="Схема вида: каких блоков нет на странице">нет: {k?.must?.filter((m) => row.lacks!.includes(m.name)).map((m) => m.title).join(", ")}</span>}
         {(row.tags?.length ?? 0) > 0 && <span className="tclip">{row.tags!.slice(0, 3).map((x) => <button key={x} type="button" className="ttag" data-tag={x} title={`Все документы проекта с тегом «${x}»`} onClick={() => t.toTag(x)}>{x}</button>)}</span>}
         <span className="grow" />
@@ -506,13 +510,13 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
         )}
         {asks.length > 1 && <button type="button" className="tall" onClick={() => asks.forEach((s) => t.word(wordKey(s), "yes"))}>Да на все: {asks.length}</button>}
         <button type="button" className="twhole" aria-pressed={locked} data-pend={said} aria-label={locked ? "Снять замок с документа" : "Закрепить документ целиком"} title={locked ? "Документ закреплён целиком: агент его только уточняет. Нажмите, чтобы снять" : "Закрепить документ целиком: агент сможет только уточнять"} onClick={lock}>{locked ? <IconLock size={16} stroke={1.7} /> : <IconLockOpen size={16} stroke={1.6} />}</button>
-        <Views value={view} pick={setView} info />
+        {!old && <Views value={view} pick={setView} info />}
       </PageHead>
       {old && <div className="tver" data-rev={old}><span>Версия {old} из {row.rev ?? 1}</span><button type="button" className="gwhere" onClick={() => t.toPage(row.id)}>К текущей</button></div>}
-      {!url ? <div className="hole" hidden={view !== "page"} />
-        : <iframe ref={frame} key={url} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={view !== "page"} />}
-      {view === "agent" && ((old ? past : agentDoc).error ? <Failed error={(old ? past : agentDoc).error} retry={() => void (old ? past : agentDoc).refetch()} /> : <AgentText id={row.id} md={(old ? past : agentDoc).data?.md} />)}
-      {view === "info" && <InfoView row={row} />}
+      {!url ? <div className="hole" hidden={shown !== "page"} />
+        : <iframe ref={frame} key={url} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={shown !== "page"} />}
+      {shown === "agent" && ((old ? past : agentDoc).error ? <Failed error={(old ? past : agentDoc).error} retry={() => void (old ? past : agentDoc).refetch()} /> : <AgentText id={row.id} md={(old ? past : agentDoc).data?.md} />)}
+      {shown === "info" && <InfoView row={row} />}
     </>
   );
 }
@@ -648,7 +652,8 @@ export function Docs() {
   const said = useMemo(() => docs.data?.parts ?? [], [docs.data]);
   const refs = useMemo(() => docs.data?.refs ?? [], [docs.data]);
   const log = useMemo(() => journal.data?.log ?? [], [journal.data]);
-  const notes = useMemo(() => (drafts.data?.rows ?? []) as unknown as Note[], [drafts.data]);
+  // комментарий помнит свою страницу сайта — путь файла; экран сводит её к документу, чья это страница
+  const notes = useMemo(() => ((drafts.data?.rows ?? []) as unknown as Note[]).map((n) => ({ ...n, page: rows.find((r) => r.page === n.page)?.id ?? n.page })), [drafts.data, rows]);
   const talks = useMemo(() => Object.keys(sessions), [sessions]);
   // клавиши дизайн-документа работают и из пульта: C включает комментарий на открытой странице, A отмечает блок под курсором
   // прочитанным, Esc выключает комментарий — своей панели у страницы в рамке нет
@@ -663,19 +668,6 @@ export function Docs() {
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   }, []);
-  // разговор, в котором сказано слово: колонка сессии открывает его и встаёт на то сообщение
-  const [seek, setSeek] = useState<{ msg: string; n: number } | null>(null);
-  useEffect(() => {
-    if (!seek) return;
-    let frames = 0, id = 0;
-    const look = () => {
-      const el = document.querySelector(`.tchat [data-msg="${CSS.escape(seek.msg)}"]`);
-      if (el) { el.scrollIntoView({ block: "center" }); el.setAttribute("data-seek", ""); el.addEventListener("animationend", () => el.removeAttribute("data-seek"), { once: true }); }
-      else if (++frames < 90) id = requestAnimationFrame(look);
-    };
-    look();
-    return () => cancelAnimationFrame(id);
-  }, [seek]);
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
   const ctx = useMemo<DocsCtx>(() => {
@@ -687,7 +679,7 @@ export function Docs() {
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toPage: (id, among, sel, rev) => go(`${base}/page/${id}`, among || sel || rev ? { state: { among, sel, rev } } : undefined),
       toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
-      toTalk: (session, msg) => { if (session !== chat) setPicked(session); if (msg) setSeek({ msg, n: Date.now() }); },
+      toTalk: (session) => { if (session !== chat) setPicked(session); },
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
       kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),

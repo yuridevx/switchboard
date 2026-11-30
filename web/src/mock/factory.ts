@@ -163,7 +163,7 @@ export function factoryHandlers(c: MockCtx): H {
         const p = plan(f.to, undefined, f.for ? termMs(f.for) : undefined);
         const t: Row = {
           id: `${project}-${++seq}`, project, title: String(f.title).trim(), text: String(f.text ?? ""), ...(f.to ? { to: f.to } : {}), state: "ready", by: c.MY_ADDR, returns: 0, since: now(), moved: now(), notes: [], term: p.term,
-          ...(p.target ? { target: p.target } : {}), ...(f.first ? { first: true } : {}), ...(f.key ? { key: f.key } : {}), ...(f.on ? { on: f.on } : {}), ...(f.name ? { name: f.name } : {}), ...(f.place !== undefined ? { place: String(f.place) } : {}),
+          ...(p.target ? { target: p.target } : {}), ...(f.first ? { first: true } : {}), ...(f.key ? { key: f.key } : {}), ...(f.on ? { on: f.on } : {}),
         };
         tickets.push(t);
         if (f.in || f.after) sleep(t, after, f.in);
@@ -348,7 +348,8 @@ export function factoryHandlers(c: MockCtx): H {
     },
     next: { groom: T + 2 * HOUR, scan: T + 20 * MIN },
     fill(add) {
-      const t = (n: number, name: string, title: string, to: string | undefined, state: Row["state"], _kind?: string, r: Partial<Row> = {}) => add(n, title, to, state, { name, since: T - (140 - n) * 7 * MIN, ...r });
+      // предмет тикета (key) — место проекта: по нему тикет стоит на странице места в «Документах»
+      const t = (n: number, _name: string, title: string, to: string | undefined, state: Row["state"], _kind?: string, { place, ...r }: Partial<Row> & { place?: string } = {}) => add(n, title, to, state, { since: T - (140 - n) * 7 * MIN, ...r, ...(place !== undefined ? { key: place } : {}) });
       // инбокс: копится до груминга, типа ещё нет
       t(125, "шум-в-логах", "Журнал сборщика забит повторами", undefined, "ready");
       t(126, "медленный-растр", "Растр зоны 6 шёл 40 минут", undefined, "ready");

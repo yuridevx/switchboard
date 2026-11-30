@@ -66,10 +66,10 @@ describe("знание о флоте", () => {
   });
 
   // чьё: слово пользователя 15 нояб. — «MCP API с докой, архитектурой и best practice»; страница «Фабрика» — дизайн «Фабрика», слово пользователя 19 нояб. («делай»)
-  it("справка: страниц четыре — практики, архитектура, память и фабрика; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
+  it("справка: страниц пять — практики, архитектура, память, фабрика и документы; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
     const s = stand();
     const list = (await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string; name: string }[];
-    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/factory"]);
+    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/factory", "fleet://guide/docs"]);
     const page = (await rpc(s, "resources/read", { uri: "fleet://guide/practices" }, "klaptop", SESSION)).result.contents[0];
     expect(page).toMatchObject({ uri: "fleet://guide/practices", mimeType: "text/markdown", text: GUIDES[0]!.text });
     expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/architecture");
@@ -85,6 +85,15 @@ describe("знание о флоте", () => {
     expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/factory"))).toHaveLength(1);
     expect(RULES).toContain("ticket_new {to, title, text}");
     expect(RULES).toContain("Таймеров в сессии нет");
+    expect(RULES.length).toBeLessThanOrEqual(4096);
+  });
+
+  // чьё: слово пользователя 30 нояб. («делай» по «Документам»): сессия любого проекта знает, что закреплённому нельзя противоречить и как положить документ
+  it("страница «Документы»: три рода частей, как положить документ, страница под 760 px, отказы замка; в инструкциях — doc_list и одна ссылка на страницу", async () => {
+    const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/docs" }, "klaptop", SESSION)).result.contents[0].text as string;
+    for (const word of ["doc_list", "doc_get", "doc_put", "doc_check", "doc_remove", "doc_log", "site_publish", "factory_get", "data-part", "data-block", "760 px", "fixed_missing", "offer_missing", "Закрепляет только человек"]) expect(page, word).toContain(word);
+    expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/docs"))).toHaveLength(1);
+    expect(RULES).toContain("doc_list {place}");
     expect(RULES.length).toBeLessThanOrEqual(4096);
   });
 

@@ -195,9 +195,9 @@ export function createMock(o: MockOptions = {}) {
   const removeAfter = new Set<string>();
   /** серверы MCP, выключенные человеком */
   const mcpOff = new Set<string>();
-  /** Ход по сценарию: у рабочих сессий «Правды» ответ зависит от слов человека — его шаги даёт мок Правды; у остальных ход общий. */
-  let turnOf: (c: string, text: string, uuid?: string) => Array<() => Ev[]> | undefined = () => undefined;
-  const startLive = (c: string, about: string, then?: () => void, text = about, uuid?: string) => live.set(c, { steps: turnOf(c, text, uuid) ?? liveSteps(now, about), then });
+  /** Ход по сценарию: у рабочих сессий «Документов» ответ зависит от слов человека — его шаги даёт мок документов; у остальных ход общий. */
+  let turnOf: (c: string, text: string) => Array<() => Ev[]> | undefined = () => undefined;
+  const startLive = (c: string, about: string, then?: () => void, text = about) => live.set(c, { steps: turnOf(c, text) ?? liveSteps(now, about), then });
   startLive("site@laptop", "подвал сайта");
   startLive("ingest@server", "ночная выгрузка");
   startLive("landing@anya-pc", "первый экран");
@@ -427,7 +427,7 @@ export function createMock(o: MockOptions = {}) {
           // очередь: ход взял следующее сообщение, работа продолжается
           talk(c).push(next.event);
           emit(c, [{ type: "message.status", uuid: next.uuid, status: "taken" } as Ev]);
-          startLive(c, next.text.slice(0, 40), undefined, next.text, next.uuid);
+          startLive(c, next.text.slice(0, 40), undefined, next.text);
           setRow(c, { doing: "Читает сообщение из очереди", last: now() });
         } else if (removeAfter.delete(c)) setRow(c, null);
         else {
@@ -678,7 +678,7 @@ export function createMock(o: MockOptions = {}) {
         emit(c, [say("[Request interrupted by user]", now())]);
       }
       emit(c, waits ? [event, { type: "message.status", uuid, status: "taken" } as Ev] : [event]);
-      startLive(c, String(f.text).slice(0, 40), undefined, String(f.text), uuid);
+      startLive(c, String(f.text).slice(0, 40), undefined, String(f.text));
       setRow(c, { state: "busy", doing: "Читает сообщение", unread: [], error: undefined });
       return { queued: waits, uuid };
     },
@@ -848,7 +848,7 @@ export function createMock(o: MockOptions = {}) {
   // наблюдение первого класса и находки архива в формах службы — поверх: iter4.ts
   Object.assign(H, iter4Handlers(screenCtx, { ...H }));
   // «Фабрика»: определение проекта, тикеты и движок шагов — factory.ts
-  // «Документы»: документы проектов и их суть, сайты фабрик и рабочие сессии, которые рисуют страницы, — truth.ts
+  // «Документы»: документы проектов и их суть, сайты фабрик и рабочие сессии, которые рисуют страницы, — docs.ts
   const docs = docsMock(screenCtx, () => H);
   turnOf = docs.turn;
   Object.assign(H, factoryHandlers(screenCtx), docs.handlers);

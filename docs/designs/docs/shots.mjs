@@ -704,8 +704,8 @@ const inside = (r) => r.top >= 0 && r.left >= 0 && r.bottom <= r.vh && r.right <
     check("журнал: слова человека встали строками — что закрепил и что снял не трогал", (await texts(info.locator('.jrow[data-what="yes"] .jbody b'))).includes("К кодерам баг идёт только после дедупа") && (await count(info.locator('.jrow[data-what="offer"]'))) >= 3, await texts(info.locator(".jrow .jwhat")));
     // ссылка «в разговоре» ведёт к сообщению, с которого началась правка
     await redrawn.locator("[data-talk]").click();
-    await p.waitForSelector(".tchat [data-seek]");
-    check("журнал → диалог: колонка сессии встала на сообщение, с которого началась правка", /почему знаток держит пять часов/.test(await p.locator(".tchat [data-seek]").textContent()));
+    await p.waitForFunction(() => [...document.querySelectorAll(".tchat .me")].some((e) => /почему знаток держит пять часов/.test(e.textContent ?? "")));
+    check("журнал → разговор: колонка сессии открыла разговор, в котором положили документ", /show@server/.test(await p.locator(".tchat .conv-head").textContent()));
     await shot(p, "log-to-talk");
     // прежняя версия открывается страницей
     await info.locator('[data-rev="1"]').click();

@@ -45,6 +45,9 @@ export function overviewsOf(rows: Entity[], kinds: KindDef[], places: PlaceDef[]
 /** Значок в структуре: документ — страница-картинка, обзор — список. */
 export const Glyph = ({ data }: { data?: boolean }) => { const I = data ? IconLayoutList : IconPhoto; return <I size={15} stroke={1.6} className="tglyph" />; };
 
+/** Адрес миниатюры страницы: та же страница с thumb=1 — панель сайта показывает её без кнопок. */
+export const thumbOf = (url: string | undefined) => { if (!url) return undefined; const u = new URL(url); u.searchParams.set("thumb", "1"); return u.href; };
+
 /** Документ в любом списке — строкой с превью своей страницы: слева превью (грузится, когда строка на виду), имя и одна строка
  *  «что это», справа — что о нём важно. Так стоят документы места, документы вида «сотнями», найденные по тегу и те, что ждут
  *  слова. mark — знак перед именем (состояние, замок); sub — вторая строка; thumb — своё превью вместо страницы. */
@@ -55,7 +58,7 @@ export function DocRow({ doc, cls = "", open, mark, sub, thumb, fresh, attrs, ch
   const t = useDocs();
   return (
     <div className={`drow${cls ? ` ${cls}` : ""}`} role="button" tabIndex={0} {...attrs} onClick={open} onKeyDown={onKey(open)}>
-      <div className="vthumb">{thumb ?? (doc.page && <iframe key={fresh} className="vframe" src={`${t.urlOf(doc.page)}&thumb=1`} tabIndex={-1} aria-hidden="true" title="" loading="lazy" />)}</div>
+      <div className="vthumb">{thumb ?? (doc.page && <iframe key={fresh} className="vframe" src={thumbOf(t.urlOf(doc.page))} tabIndex={-1} aria-hidden="true" title="" loading="lazy" />)}</div>
       <div className="drow-b"><b>{mark}{doc.title}</b>{sub != null && sub !== "" && <span className="vabout">{sub}</span>}</div>
       <div className="vmeta">{children}</div>
     </div>
@@ -86,7 +89,7 @@ export type DocsCtx = {
   /** все документы проекта с этим тегом */
   toTag: (tag: string) => void;
   /** разговор, в котором сказано слово: сессия и её сообщение; talks — разговоры, которые можно открыть */
-  toTalk: (session: string, msg?: string) => void; talks: string[];
+  toTalk: (session: string) => void; talks: string[];
   titleOf: (place: string) => string;
   /** путь места словами: «Бой / Уклонение» */
   pathOf: (place: string) => string;

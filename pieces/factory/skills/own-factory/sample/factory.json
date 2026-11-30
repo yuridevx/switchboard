@@ -1,0 +1,27 @@
+{
+  "project": "shop",
+  "site": "shop-factory",
+  "posts": {
+    "lead": { "title": "Ведущий", "at": "@server", "cwd": "~/projects/shop", "key": "claude", "model": "claude-opus-5-5", "pieces": ["team/pieces/shop"], "for": "2h" },
+    "coders": { "title": "Кодеры", "at": "@server", "cwd": "~/projects/shop", "key": "claude", "model": "claude-opus-5-5", "pieces": ["team/pieces/shop"], "for": "4h", "size": 2, "context": "thread", "check": { "run": "npm test", "for": "10m" } },
+    "review": { "title": "Проверка", "at": "@server", "cwd": "~/projects/shop", "key": "claude", "model": "claude-opus-5-5", "pieces": ["team/pieces/shop"], "for": "1h", "context": "fresh" }
+  },
+  "on": [
+    { "name": "stop", "title": "Тикет встал", "to": "lead" },
+    { "name": "fixed", "title": "Свести к закреплённому", "to": "lead" },
+    { "name": "inbox", "title": "Разобрать входящие", "every": "6h", "to": "lead" }
+  ],
+  "kinds": [
+    { "name": "charter", "title": "Устав", "one": "устав", "about": "Роли и передачи между ними", "must": [{ "name": "flow", "title": "Роли и передачи" }] },
+    { "name": "rules", "title": "Правила", "one": "правила", "about": "Закреплённое о месте проекта" },
+    { "name": "design", "title": "Дизайны", "one": "дизайн", "about": "Решение, принятое до кода", "states": { "ok": "принят", "ask": "ждёт слова", "work": "в работе", "none": "черновик" } },
+    { "name": "view", "title": "Срезы", "one": "срез", "about": "Взгляд на проект, нарисованный по просьбе человека", "once": true },
+    { "name": "test", "title": "Эталоны", "one": "эталон", "about": "Свойство на зафиксированном входе", "many": true, "states": { "ok": "зелёный", "bad": "красный" } }
+  ],
+  "places": [
+    { "path": "catalog", "title": "Каталог", "about": "Товары, поиск, фильтры" },
+    { "path": "cart", "title": "Корзина", "about": "Состав заказа и цены" },
+    { "path": "cart/pay", "title": "Оплата", "about": "Платёж и возврат" }
+  ],
+  "asks": ["Как сюда приходит работа", "Кто от этого зависит"]
+}

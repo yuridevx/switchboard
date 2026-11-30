@@ -1,2 +1,2 @@
 // Вход «Фабрики» для соседних модулей служб: событие правила входа по его имени, вопрос «есть ли у проекта правило с адресом» и тикет от службы.
-export { event, hookable, raise } from "./factory.ts";
+export { definition, event, hookable, projectFor, raise } from "./factory.ts";

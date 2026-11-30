@@ -22,7 +22,7 @@ type Note = { id: number; page: string; block: string; el: string; label: string
 /** Что агент кладёт вызовом doc.put. */
 type Put = { doc: string; place: string; kind: string; title: string; about: string; page: string; free?: string; why: string; tags?: string[]; state?: Entity["state"]; quality?: number; note?: string; made?: Entity["made"]; offers?: Array<{ id: string; text: string; held?: Part["held"]; whole?: boolean }> };
 /** Откуда: слова человека и разговор, в котором они сказаны. */
-type Talk = { words?: string; session?: string; msg?: string };
+type Talk = { words?: string; session?: string };
 /** Проект в модуле docs и сайт его фабрики: rows — документы; places — места из устава; parts — закреплённые и предложенные
  *  части; said — свободная часть документов, написанная агентами; refs — что показывают страницы; log — журнал; vers — версии:
  *  страница и текст каждой; gone — отклонённые предложения: страница прячет их элементы; thens — что скажет проверка о части
@@ -34,7 +34,7 @@ const MIN = 60_000, HOUR = 60 * MIN;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const day = (t: number) => new Date(t).toLocaleDateString("ru", { day: "numeric", month: "short" });
 
-export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (callsign: string, text: string, uuid?: string) => Step[] | undefined } {
+export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (callsign: string, text: string) => Step[] | undefined } {
   const bot = botRows(c.T), sb = sbRows(c.T);
   // сайт фабрики зовётся как её проект
   const fresh = () => ({ log: [], vers: {}, gone: new Set<string>(), thens: {}, marks: {}, revs: {}, notes: [] });
@@ -214,7 +214,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   /** Ход рабочей сессии по словам человека. Первая строка сообщения — о чём речь: «[Бой / Уклонение · at/fight/dodge]» — место,
    *  «[… · page/flow-bug]» — документ; «[Закреплено]» — весть пульта о словах человека. uuid — само сообщение: на него
    *  ссылается журнал. Дела хода случаются на его шагах; документы сессия кладёт через doc.put. */
-  const turn = (callsign: string, raw: string, uuid?: string): Step[] | undefined => {
+  const turn = (callsign: string, raw: string): Step[] | undefined => {
     const name = siteOf(callsign);
     if (!name) return undefined;
     const s = sites[name]!, now = c.now;
@@ -223,7 +223,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     const place = row?.place ?? / · at\/([\w/.-]*)/.exec(ctx)?.[1] ?? "";
     const where = titleOf(s, place, name);
     // откуда: слова человека и разговор, в котором они сказаны
-    const talk: Talk = { words, session: callsign, ...(uuid ? { msg: uuid } : {}) };
+    const talk: Talk = { words, session: callsign };
     // весть о закреплённом: сессия принимает к сведению
     if (ctx === "Закреплено") {
       const ticket = /^тикет: (\S+)/m.exec(words)?.[1];
@@ -279,7 +279,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
    *  и разговором. Закреплённое зовёт правило устава fixed: кто сводит, решает устав; правила нет — тикета нет. */
   const sayAll = (name: string, says: Array<{ part?: string; doc?: string; word: Say }>) => {
     const s = sites[name]!, fix: Seed[] = [];
-    const note = (p: Seed, what: "yes" | "no" | "drop") => logged(s, { at: c.now(), doc: p.doc, part: p.id, who: YOU, what, text: p.whole ? "Документ целиком" : p.text, ...(p.src?.words ? { words: p.src.words } : {}), ...(p.src?.session ? { session: p.src.session } : {}), ...(p.src?.msg ? { msg: p.src.msg } : {}) });
+    const note = (p: Seed, what: "yes" | "no" | "drop") => logged(s, { at: c.now(), doc: p.doc, part: p.id, who: YOU, what, text: p.whole ? "Документ целиком" : p.text, ...(p.src?.words ? { words: p.src.words } : {}), ...(p.src?.session ? { session: p.src.session } : {}) });
     const accept = (st: Seed) => {
       const row = s.rows.find((r) => r.id === st.doc);
       // закреплённое и есть источник: слово человека, слова, с которых часть началась, и разговор
@@ -353,7 +353,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     handlers: {
       "site.get": (f) => {
         const s = site(f.name);
-        return { url: `/mock-site/${f.name}/`, by: s.by, at: c.T - 12 * 60_000, commit: "9f3c2ab" };
+        return { url: `/mock-site/${f.name}/`, by: s.by, commit: "9f3c2ab" };
       },
       // комментарии — таблица в базе сайта фабрики: пульт читает черновики, убирает лишний и помечает отправленные
       "site.db": (f) => {
