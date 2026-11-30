@@ -2,7 +2,7 @@
 // Часть документа закреплена (замок), предложена (жёлтая, ждёт слова) или свободна. Слово человека — «да», «нет», «снять» — не
 // уходит сразу: оно копится в изменениях рабочей сессии (words) и применяется разом. Говорит он его у элемента страницы
 // документа; здесь — то же слово в строках пульта: в закреплённом места и в списках. Слова состояний части — из договора.
-import { HELD_WORD, PART_WORD, SAY_WORD, type Entity, type EntityState, type KindDef, type LogEntry, type Part, type PartState, type PlaceDef, type Ref, type Say } from "@sb/protocol";
+import { HELD_WORD, PART_WORD, SAY_WORD, under, type Entity, type EntityState, type KindDef, type LogEntry, type Part, type PartState, type PlaceDef, type Ref, type Say } from "@sb/protocol";
 import { IconLayoutList, IconPhoto } from "@tabler/icons-react";
 import { createContext, useContext } from "react";
 
@@ -38,7 +38,7 @@ export function overviewsOf(rows: Entity[], kinds: KindDef[], places: PlaceDef[]
     one("log", "", "Журнал", "Кто, когда и каким словом закрепил, снял или перерисовал", { view: "log" }),
     one("map", "", "Карта проекта", "Места проекта на два уровня с погружением", { view: "map" }),
     // у места первого уровня — документы вида «сотнями», которые ждут слова: их проходят подряд
-    ...kinds.filter((k) => k.many).flatMap((k) => places.filter((g) => !g.path.includes("/") && rows.some((r) => r.kind === k.name && r.state === "ask" && (r.place === g.path || r.place.startsWith(`${g.path}/`))))
+    ...kinds.filter((k) => k.many).flatMap((k) => places.filter((g) => !g.path.includes("/") && rows.some((r) => r.kind === k.name && r.state === "ask" && under(g.path, r.place)))
       .map((g) => one(`review-${k.name}-${g.path}`, g.path, `${k.title} на ревью`, `${k.title} места «${g.title}», которые ждут слова`, { view: "list", state: ["ask"], kind: k.name, thumbs: true }))),
   ];
 }
