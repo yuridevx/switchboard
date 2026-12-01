@@ -13,6 +13,7 @@ import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { modules } from "../src/modules/index.ts";
 import { stand, type Stand } from "../stand/index.ts";
+import { signal, until } from "../stand/signal.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -216,5 +217,56 @@ describe("profiles", () => {
     const file = await st.request("profile.file", { to: "@laptop", piece: "team/kit/base", path: "skills/deploy/SKILL.md" });
     expect((file.result as any).text).toContain("выкладка");
     expect(await st.request("profile.file", { to: "@laptop", piece: "team/kit/base", path: "../../../store/core.json" })).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  /* Эталоны дизайна «Расход Cloudflare и список документов», шаг «Машины без минутных опросов». */
+
+  /** Машина с клоном team/kit: токен годен час от выдачи. first — первое сведение, когда связь с флотом принята; minute — такт по времени;
+   *  next — дождаться ещё одного сведения. Сведение дошло до конца, когда git сделал push. */
+  async function kit() {
+    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
+    mkdirSync(join(home, "profiles", "team__kit", ".git"), { recursive: true });
+    let pushes = 0;
+    const git = async (args: string[]) => {
+      if (args.includes("push")) (pushes++, signal());
+      return { code: 0, out: "" };
+    };
+    st = await stand({ home, modules: [profiles({ git })], start: false });
+    const s = st;
+    s.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    s.services.handlers["github.token"] = () => ({ token: "t", expires: s.clock.now() + 3600_000 });
+    await s.kernel.start();
+    const next = async (kick: () => void) => {
+      const was = pushes;
+      kick();
+      await until(() => pushes > was, "сведение дошло до push");
+    };
+    await next(() => {});
+    return { s, next, minute: () => next(() => s.clock.advance(60_000)), asked: (type: string) => s.services.of(type).length };
+  }
+
+  // эталон 16 — факт: замер прода 1 дек., github.token — 10 тыс. запросов в сутки, каждый выпускает новый токен двумя походами в GitHub
+  it("16 · токен GitHub служит до своего срока: сведения подряд — запрос токена один; до срока меньше предела команды git — второй", async () => {
+    const k = await kit();
+    for (let i = 0; i < 57; i++) await k.minute();
+    expect(k.asked("github.token")).toBe(1);
+    // 58-я минута: до срока токена две минуты — предел одной команды git
+    await k.minute();
+    expect(k.asked("github.token")).toBe(2);
+  });
+
+  // эталон 17 — чьё: код; обрыв связи — факт: кадры «изменилось» за время обрыва не догоняются
+  it("17 · список репозиториев читается, когда связь с флотом принята, и по кадру «изменилось»: сведения подряд — запрос настроек один; кадр — второй; связь оборвалась и вернулась — третий", async () => {
+    const k = await kit();
+    for (let i = 0; i < 60; i++) await k.minute();
+    expect(k.asked("prefs.get")).toBe(1);
+    await k.next(() => k.s.link.deliver({ type: "changed", what: "profiles.repos" }));
+    expect(k.asked("prefs.get")).toBe(2);
+    // чужая настройка список не перечитывает
+    k.s.link.deliver({ type: "changed", what: "names" });
+    await k.minute();
+    expect(k.asked("prefs.get")).toBe(2);
+    await k.next(() => (k.s.link.drop(), k.s.link.open()));
+    expect(k.asked("prefs.get")).toBe(3);
   });
 });

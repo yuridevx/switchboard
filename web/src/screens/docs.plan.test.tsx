@@ -3,10 +3,10 @@
 // значками в шапке структуры, слово человека — только на странице документа и применяется сразу, окна изменений над чатом нет,
 // журнал без цитаты слов; текст для агента — отрисованным Markdown или исходником; комментарий сразу уходит рабочей сессии;
 // теги сессии — в ряду значков под полем чата и в форме открытия сессии.
-import { Say, docGet, docList, docLog, docSay, docSession, docsSite, message, sessionOpen, sessionUpdate, siteDb } from "@sb/protocol";
+import { Say, docBook, docGet, docLog, docRemove, docSay, docSession, docsSite, message, sessionOpen, sessionUpdate, siteDb } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,6 +76,37 @@ beforeEach(async () => {
 });
 afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
 
+describe("эталон «Расход Cloudflare и список документов» — экран «Документы»", () => {
+  // эталон 9 — факт: экран каждые 15 секунд брал реестр проекта целиком и журнал целиком — у PoE2 сотни тысяч знаков на опрос без изменений
+  it("9 · экран спрашивает реестр по номеру строки журнала: номер не вырос — запросов реестра нет, дерево на месте; вырос — один запрос", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    docs("/docs/bot/at");
+    const books = () => called(spy, docBook).length, polls = () => called(spy, docLog).filter((i) => i.after !== undefined);
+    await waitFor(() => expect(books()).toBeGreaterThan(0));
+    await waitFor(() => expect(polls().length).toBeGreaterThan(0));
+    // документ без закреплённого и предложений: его можно убрать
+    // мок отвечает по часам теста: их двигает ожидание
+    const book = await waitFor(() => apiModule.api.call(docBook, { project: "bot" }));
+    const free = book.docs.find((d) => !book.parts.some((p) => p.doc === d.id))!;
+    const line = polls().at(-1).after as number;
+    const shown = () => all("[data-doc]").map((x) => x.dataset.doc);
+    const before = { books: books(), polls: polls().length, shown: shown() };
+    // сроки опроса без изменений: опрос — только журнал «после строки», реестр не берётся, показанное на месте
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(polls().length).toBeGreaterThanOrEqual(before.polls + 2);
+    expect(polls().at(-1)).toEqual({ project: "bot", after: line });
+    expect(books()).toBe(before.books);
+    expect(shown()).toEqual(before.shown);
+    // в журнале появилась строка — «убран»: следующий опрос приносит номер больше, экран один раз перечитывает реестр
+    await waitFor(() => apiModule.api.call(docRemove, { project: "bot", doc: free.id }));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await waitFor(() => expect(books()).toBe(before.books + 1));
+    await waitFor(() => expect(polls().at(-1)).toEqual({ project: "bot", after: line + 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(books()).toBe(before.books + 1);
+  });
+});
+
 describe("эталоны «Скилы из документов» — экран «Документы»", () => {
   it("эталон 26 · обзоры — значками: в структуре обзоров нет, четыре значка в шапке с именами, открытый нажат; обзор места — в списке документов места", async () => {
     // чьё: код — обзоры проекта значками в шапке структуры, в структуре только места и документы
@@ -139,7 +170,7 @@ describe("эталоны «Скилы из документов» — экран
   it("эталон 30 · слово только на странице: в списке «Ждёт слова» кнопок слова нет, строка открывает документ на своей части", async () => {
     // чьё: код — в списках пульта кнопок слова нет: строка называет секцию заголовком и ведёт к ней
     // у части заголовок отдельно от её слов: строка показывает заголовок
-    remap("doc.list", (r) => ({ ...r, parts: r.parts.map((p: any) => (p.id === "bug-place" ? { ...p, title: "Баг без места — не кодерам" } : p)) }));
+    remap("doc.book", (r) => ({ ...r, parts: r.parts.map((p: any) => (p.id === "bug-place" ? { ...p, title: "Баг без места — не кодерам" } : p)) }));
     // отложенных слов нет: прежний локальный ключ слов экран не читает
     setLocal("docs.words.bot", { "boss-api": "yes" });
     docs("/docs/bot/page/wait");
@@ -199,14 +230,14 @@ describe("эталоны «Скилы из документов» — экран
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(one('nav.ttree [data-page="about"]')!);
     const yesAll = await screen.findByRole("button", { name: "Да на все: 2" });
-    const asks = (await waitFor(() => apiModule.api.call(docList, { project: "bot" }))).parts.filter((p) => p.doc === "about" && p.state === "ask");
+    const asks = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.filter((p) => p.doc === "about" && p.state === "ask");
     expect(asks.map((p) => p.id).sort()).toEqual(["about-number", "about-tools"]);
     fireEvent.click(yesAll);
     await waitFor(() => expect(called(spy, docSay)).toHaveLength(1));
     expect(called(spy, docSay)[0]).toEqual({ project: "bot", says: asks.map((p) => ({ part: p.id, word: "yes" })) });
     // части закрепились: кнопки больше нет, рабочей сессии ушла весть со строкой на каждую часть
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Да на все/ })).toBeNull());
-    const said = (await waitFor(() => apiModule.api.call(docList, { project: "bot" }))).parts.filter((p) => asks.some((a) => a.id === p.id));
+    const said = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.filter((p) => asks.some((a) => a.id === p.id));
     expect(said.map((p) => p.state)).toEqual(["none", "none"]);
     const news = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]!; });
     expect(news.split("\n").slice(0, 3)).toEqual(["[Закреплено]", ...asks.map((p) => `+ ${p.title}`)]);
@@ -217,7 +248,7 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(called(spy, docSay)).toHaveLength(2));
     expect(called(spy, docSay)[1]).toEqual({ project: "bot", says: [{ doc: "about", word: "yes" }] });
     await waitFor(() => expect(screen.getByRole("button", { name: "Снять замок с документа" }).getAttribute("aria-pressed")).toBe("true"));
-    const title = (await waitFor(() => apiModule.api.call(docList, { project: "bot" }))).docs.find((d) => d.id === "about")!.title;
+    const title = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).docs.find((d) => d.id === "about")!.title;
     await waitFor(() => expect(toChat(spy)).toHaveLength(2));
     expect(toChat(spy)[1]!.split("\n").slice(0, 2)).toEqual(["[Закреплено]", `+ ${title} — целиком`]);
     // окна изменений не стало и после слова; поле чата на месте
@@ -307,7 +338,7 @@ describe("эталоны «Скилы из документов» — экран
 
   it("эталон 42 · комментарий сразу уходит сессии: строка о документе и «метка»: текст, затем комментарий помечен её именем и второй раз не уходит", async () => {
     // чьё: код — Docs: неотправленные комментарии базы сайта (site.db) → message рабочей сессии → UPDATE sb_comments SET ticket
-    const charter = (await waitFor(() => apiModule.api.call(docList, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
+    const charter = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).docs.find((d) => d.id === "charter")!;
     expect(charter.page).toBeTruthy();
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/bot/page/charter");

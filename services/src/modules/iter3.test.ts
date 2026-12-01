@@ -3,10 +3,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ArchSession, type HostMetrics, type SessionRow, sha256hex } from "@sb/protocol";
 import { around, blockKey } from "./archive/archive.ts";
-import { drop, fire, list as timers } from "./clock/clock.ts";
+import { drop, list as timers } from "./clock/clock.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
-import { type Stand, stand } from "../../test/stand.ts";
+import { type Stand, stand, fire } from "../../test/stand.ts";
 
 /** Сохранить точку сессии от имени машины: один файл разговора одним блоком и текст для поиска. */
 async function save(s: Stand, sid: string, point: string, text: { uuid: string; text: string }[], o: { as?: string; callsign?: string; tokens?: number } = {}) {

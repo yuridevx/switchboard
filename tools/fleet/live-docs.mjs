@@ -26,7 +26,8 @@ await check(async (t) => {
   const head = `Границы ядра ${tag}`, rule = `Ядро не зависит от краёв ${tag}`, rule2 = `Ядро не зависит от краёв и от страницы ${tag}`, work = `Проверка ядра ${tag}: граф импортов без стрелок наружу`;
   /** Файл документа: шапка с тегом, секция-часть с заголовком и строкой и блок рабочего текста. */
   const html = (text) => `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Правила ядра ${tag}</title><meta name="description" content="Что ядру можно и чего нельзя"><meta name="doc-place" content="${PLACE}"><meta name="doc-kind" content="${KIND}"><meta name="keywords" content="${TAG}"></head><body><main><section id="rules" data-block data-part="${part}"><h2>${head}</h2><p>${text}</p></section></main><script type="text/markdown">${work}</script></body></html>`;
-  const list = async () => t.must("doc.list", { project: PROJECT });
+  // реестр проекта — документы и части структурой: его берёт экран; сессии список отдаёт только текст оглавления
+  const list = async () => t.must("doc.book", { project: PROJECT });
   const rowNow = async () => (await list()).docs.find((d) => d.id === doc);
   const partNow = async () => (await list()).parts.find((p) => p.id === part);
   let author, second, ticket;
@@ -69,6 +70,9 @@ await check(async (t) => {
     const [n, text] = hit.lines[0];
     const read = (await t.must("doc.get", { project: PROJECT, doc, from: n, lines: 1 })).md;
     if (read !== text) throw new Error(`строка ${n} из поиска и из чтения расходятся: «${text}» и «${read}»`);
+    // список места — только текст оглавления: предложение стоит в нём строкой, полей документов, частей и связей в ответе нет
+    const toc = await t.must("doc.list", { project: PROJECT, place: PLACE });
+    if (Object.keys(toc).join() !== "index" || !toc.index.includes(`🟡 ${head}`)) throw new Error(`оглавление места не то: поля ${Object.keys(toc).join(", ")}; ${String(toc.index).slice(0, 300)}`);
     return `${doc} · версия 1 · предложение от ${p.src.session} · рабочий текст в тексте для агента · поиск и чтение сошлись на строке ${n}`;
   });
 

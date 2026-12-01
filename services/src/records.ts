@@ -1,5 +1,5 @@
 // Записи модуля: объект с SQLite, отдельный на модуль и флот (у архива — на машину). Исполняет только короткие запросы;
-// обработчики модулей и сеть живут в Worker'е. Схему модуля применяет при первом обращении.
+// обработчики модулей и сеть живут в Worker'е. Схему модуля применяет при первом обращении. С ответом отдаёт, сколько строк прочитал и записал.
 // У объекта один будильник: модуль ставит его на свой ближайший срок, срок пришёл — объект зовёт обработчик модуля.
 import { DurableObject } from "cloudflare:workers";
 import { Refusal } from "@sb/protocol";
@@ -8,6 +8,8 @@ import type { Env } from "./env.ts";
 type Value = string | number | null;
 export type Op = [sql: string, ...params: Value[]];
 type Row = Record<string, Value>;
+/** Счёт строк базы: сколько прочитано и записано. Его ведёт тот, кто начал работу, — вход за запрос, часы за срок; складывают записи модулей. */
+export type Spent = { read: number; written: number };
 
 /** Записи модуля глазами обработчика. */
 export interface Db {
@@ -46,15 +48,26 @@ export class Records extends DurableObject<Env> {
   /** схемы, уже применённые этим экземпляром */
   private applied = new Set<string>();
 
-  /** Запросы одной пачкой, всё или ничего. Ответ — строки каждого запроса. */
-  run(schema: string[], ops: Op[]): Row[][] {
+  /** Запросы одной пачкой, всё или ничего. Ответ — строки каждого запроса и счёт строк, прочитанных и записанных пачкой. */
+  run(schema: string[], ops: Op[]): { rows: Row[][] } & Spent {
     const key = schema.join(";");
     if (!this.applied.has(key)) {
       for (const s of schema) this.ctx.storage.sql.exec(s);
       this.applied.add(key);
     }
     const sql = this.ctx.storage.sql;
-    return this.ctx.storage.transactionSync(() => ops.map(([text, ...params]) => sql.exec(text, ...params).toArray() as Row[]));
+    const spent: Spent = { read: 0, written: 0 };
+    const rows = this.ctx.storage.transactionSync(() =>
+      ops.map(([text, ...params]) => {
+        const cursor = sql.exec(text, ...params);
+        const got = cursor.toArray() as Row[];
+        // счёт курсора полон, когда строки дочитаны
+        spent.read += cursor.rowsRead;
+        spent.written += cursor.rowsWritten;
+        return got;
+      }),
+    );
+    return { rows, ...spent };
   }
 
   /** Стереть всё, что объект хранит; схема применится заново при следующем обращении. */
@@ -78,7 +91,7 @@ export class Records extends DurableObject<Env> {
     const [fleet, module, scope] = name.split("/");
     const run = BELLS.get(module!);
     if (!run) throw new Error(`будильник ${name}: у модуля нет обработчика в этой сборке`);
-    await run(this.env, fleet!, (schema) => dbOf(async (ops) => this.run(schema, ops), (at) => this.wake(name, at), () => this.wipe()), scope);
+    await run(this.env, fleet!, (schema) => dbOf(async (ops) => this.run(schema, ops).rows, (at) => this.wake(name, at), () => this.wipe()), scope);
   }
 }
 
@@ -94,7 +107,12 @@ export function records(env: Env, fleet: string, module: string, schema: string[
     }
   };
   return dbOf(
-    (ops) => guard(async () => (await stub.run(schema, ops)) as Row[][]),
+    (ops) =>
+      guard(async () => {
+        const r = await stub.run(schema, ops);
+        if (env.spent) ((env.spent.read += r.read), (env.spent.written += r.written));
+        return r.rows as Row[][];
+      }),
     (at) => guard(async () => void (await stub.wake(name, at))),
     () => guard(async () => void (await stub.wipe())),
   );

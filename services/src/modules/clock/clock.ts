@@ -1,9 +1,10 @@
 // Часы: время флота. Правило — «когда» и «что позвать»; правил много, а будильник у объекта записей один: он стоит на ближайшем сроке.
+// По будильнику объект только кладёт пришедшие правила в очередь и ставит следующий срок; работу правила делает получатель очереди в Worker'е.
 // Что делать по сроку, решает хозяин вида правила; часы только зовут. Пропущенное не догоняется: после простоя правило срабатывает один раз.
-import { CALL_MS, errFields, Refusal, within } from "@sb/protocol";
+import { CALL_MS, errFields, Refusal, stopwatch, within } from "@sb/protocol";
 import { Cron } from "croner";
-import { log, outbound, type Env, type Module, type Outside } from "../../env.ts";
-import { type Db, onAlarm, type Op, records } from "../../records.ts";
+import { log, outbound, type Deps, type Env, type Module, type Outside, type Tick } from "../../env.ts";
+import { type Db, onAlarm, type Op, records, type Spent } from "../../records.ts";
 
 const NAME = "clock";
 const SCHEMA = [
@@ -85,36 +86,46 @@ export async function drop(env: Env, fleet: string, o: { id: string } | { prefix
   await arm(d);
 }
 
-/** Сработать по всем правилам, чей срок пришёл. Следующий срок записан раньше вызова хозяина: его сбой — строка журнала, а не повтор.
- *  Ответ — сколько правил сработало. d — записи часов: у будильника объекта они свои, без обращения к себе по сети. */
-export async function fire(env: Env, fleet: string, w: Outside, now = Date.now(), d: Db = db(env, fleet)): Promise<number> {
+/** Срок пришёл: взять правила, чей срок пришёл, отдать их в send и после этого поставить каждому следующий срок, а объекту — будильник.
+ *  send упал — сроки не тронуты: будильник повторит Cloudflare. Ответ — сколько правил ушло. d — записи часов: у будильника объекта они свои. */
+export async function fire(env: Env, fleet: string, now: number, send: (ticks: Tick[]) => Promise<unknown>, d: Db = db(env, fleet)): Promise<number> {
   const due = await d.all<Stored>("SELECT * FROM timers WHERE at <= ? ORDER BY at", now);
-  if (due.length)
+  if (due.length) {
+    await send(due.map((t) => ({ fleet, id: t.id, kind: t.kind, ...(t.input ? { input: JSON.parse(t.input) } : {}), now, late: now - t.at })));
     await d.batch(
       due.map((t): Op => {
         const at = next({ every: t.every, cron: t.cron, tz: t.tz }, now);
         return at === null ? ["DELETE FROM timers WHERE id = ?", t.id] : ["UPDATE timers SET at = ? WHERE id = ?", at, t.id];
       }),
     );
-  await Promise.all(
-    due.map(async (t) => {
-      const fields = { module: NAME, fleet, id: t.id, kind: t.kind, late: now - t.at };
-      const run = KINDS.get(t.kind);
-      if (!run) return w.log.error("часы: у вида правила нет хозяина в этой сборке", fields);
-      try {
-        await within(run(env, fleet, t.input ? JSON.parse(t.input) : undefined, { ...w, id: t.id, now }), CALL_MS, `правило ${t.id} не уложилось в предел`);
-        w.log.info("часы: срок", fields);
-      } catch (e) {
-        w.log.error("часы: работа по сроку упала", { ...fields, ...errFields(e) });
-      }
-    }),
-  );
+  }
   await arm(d);
   return due.length;
 }
 
-// срок будильника объекта: платформа и сеть — настоящие, запроса здесь нет
-onAlarm(NAME, async (env, fleet, local) => void (await fire(env, fleet, { platform: env.PLATFORM, fetch: outbound, log: log.with({ module: NAME, fleet }) }, Date.now(), local(SCHEMA))));
+/** Работа одного срока: хозяин вида, предел, строка журнала с временем и счётом строк базы. Сбой — строка журнала, повтора нет. */
+export async function work(env: Env, t: Tick, w: Outside): Promise<void> {
+  const fields = { module: NAME, fleet: t.fleet, id: t.id, kind: t.kind, late: t.late };
+  const run = KINDS.get(t.kind);
+  if (!run) return w.log.error("часы: у вида правила нет хозяина в этой сборке", fields);
+  const spent: Spent = { read: 0, written: 0 };
+  const lap = stopwatch();
+  try {
+    await within(run({ ...env, spent }, t.fleet, t.input, { ...w, id: t.id, now: t.now }), CALL_MS, `правило ${t.id} не уложилось в предел`);
+    w.log.info("часы: срок", { ...fields, ms: lap(), ...spent });
+  } catch (e) {
+    w.log.error("часы: работа по сроку упала", { ...fields, ms: lap(), ...spent, ...errFields(e) });
+  }
+}
+
+// срок будильника объекта: правила уходят в очередь одной пачкой, работы здесь нет
+onAlarm(NAME, async (env, fleet, local) => void (await fire(env, fleet, Date.now(), (ticks) => env.CLOCK.sendBatch(ticks.map((body) => ({ body }))), local(SCHEMA))));
+
+/** Получатель очереди сроков: платформа и сеть — настоящие, запроса здесь нет. Сообщение не повторяется: сбой работы уже в журнале. */
+export async function ticks(batch: MessageBatch<Tick>, env: Env, deps: Deps = {}): Promise<void> {
+  await Promise.all(batch.messages.map((m) => work(env, m.body, { platform: deps.platform ?? env.PLATFORM, fetch: deps.fetch ?? outbound, log: log.with({ module: NAME, fleet: m.body.fleet }) })));
+  batch.ackAll();
+}
 
 /** Правило времени глазами соседа: имя, вид и ближайший срок. */
 export type TimerRow = { id: string; kind: string; at: number; every?: number; cron?: string; tz?: string };

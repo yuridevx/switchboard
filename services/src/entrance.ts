@@ -5,6 +5,7 @@ import {
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
 import type { Ctx, Deps, Env, Module } from "./env.ts";
+import type { Spent } from "./records.ts";
 import { note } from "./modules/obs/contract.ts";
 
 
@@ -46,6 +47,10 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   const id = f.id!;
   const trace = typeof f.trace === "string" && f.trace ? f.trace : id;
   const platform = deps.platform ?? env.PLATFORM;
+  // счёт строк базы за запрос — вместе с работой после ответа: строка запроса пишется, когда она кончилась
+  const spent: Spent = { read: 0, written: 0 };
+  env = { ...env, spent };
+  const later: Promise<unknown>[] = [];
   let who: Who | null = null;
   let fleet = "";
   let reply: Reply;
@@ -85,7 +90,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       const ctx: Ctx = {
         env, fleet, who: who!, trace, platform, origin: caller.origin, fetch: deps.fetch ?? outbound,
         log: log.with({ module: h.module, trace, fleet }),
-        after: (work) => exec.waitUntil(work.catch((e) => log.error("работа после ответа упала", { module: h.module, trace, fleet, ...errFields(e) }))),
+        after: (work) => void later.push(work.catch((e) => log.error("работа после ответа упала", { module: h.module, trace, fleet, ...errFields(e) }))),
       };
       reply = ok(id, await within(h.run(input, ctx), CALL_MS, `${def.name} не уложился в предел`));
     } else if (def.target === "fleet") {
@@ -105,15 +110,15 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   reply = { ...reply, id, trace, spans: [...(reply.spans ?? []), { part: "services", ms }] };
   const from = who?.addr ?? "";
   const line = { type: f.type, trace, fleet, from, to, ms, ok: reply.ok, word: reply.error, why: reply.why };
-  if (reply.ok) log.info("запрос", line);
-  else log.warn("отказ", line);
-  // об удачном запросе хватает строки журнала выше; в наблюдение идёт только отказ
+  // об удачном запросе хватает строки журнала; в наблюдение идёт только отказ
   if (fleet && !reply.ok && !f.type.startsWith("obs."))
-    exec.waitUntil(
+    later.push(
       note(env, fleet, { trace, at: Date.now(), type: f.type, from, to, word: reply.error, why: reply.why, ms, spans: reply.spans }, { platform, fetch: deps.fetch ?? outbound, log }).catch((e) =>
         log.error("строка наблюдения не записалась", { trace, fleet, ...errFields(e) }),
       ),
     );
+  const done = reply.ok;
+  exec.waitUntil(Promise.all(later).then(() => (done ? log.info("запрос", { ...line, ...spent }) : log.warn("отказ", { ...line, ...spent }))));
   return reply;
 }
 

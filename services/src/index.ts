@@ -1,9 +1,9 @@
 // Worker служб v2: без состояния. Вход /call, сервер MCP и вход OAuth для внешних клиентов, проход сокетов в платформу,
 // вебхук Telegram флота (/telegram/<флот>), адреса с секретом для событий снаружи (/h/<флот>/<секрет>), события приложения GitHub флота (/github/<флот>), сайты флота (свои поддомены: запрос на адрес сайта разбирает модуль сайтов),
-// файлы страницы; потребитель очереди аналитики.
-import type { Deps, Env, Module, PointNote } from "./env.ts";
+// файлы страницы; получатели очередей — аналитики и сроков часов.
+import type { Deps, Env, Module, PointNote, Tick } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, consume, archive, builds, clock, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, probe, reach, site, sites, strategy, telegram } from "./modules/index.ts";
+import { analytics, consume, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, probe, reach, site, sites, strategy, telegram } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
@@ -57,11 +57,23 @@ export async function serve(req: Request, env: Env, exec: ExecutionContext, deps
   if (pathname === "/health") return Response.json({ ok: true, part: "services", digest: env.DIGEST, modules: MODULES.map((m) => m.name) });
   // здоровье платформы — тем же адресом флота: проход в платформу как есть
   if (pathname === "/health/platform") return (deps.platform ?? env.PLATFORM).fetch(new Request(new URL("/health", req.url)));
-  if (env.ASSETS) return env.ASSETS.fetch(req);
+  if (env.ASSETS) return asset(req, env.ASSETS);
   return new Response("switchboard services\n", { status: 404 });
+}
+
+/** Файл страницы. Имя файла из /assets/ несёт хэш содержимого: его хранят год и не перепроверяют. Главная и служебные файлы — как отдала
+ *  платформа; страница вместо ненайденного файла (ответ HTML) — тоже. Правило заголовков платформы (_headers) на ответ, взятый Worker'ом
+ *  через привязку, на флоте не действует (замер 1 дек. 2026) — заголовок ставится здесь. */
+async function asset(req: Request, assets: Fetcher): Promise<Response> {
+  const res = await assets.fetch(req);
+  if (!res.ok || !new URL(req.url).pathname.startsWith("/assets/") || res.headers.get("content-type")?.startsWith("text/html")) return res;
+  const out = new Response(res.body, res);
+  out.headers.set("cache-control", "public, max-age=31536000, immutable");
+  return out;
 }
 
 export default {
   fetch: (req, env, exec) => serve(req, env, exec),
-  queue: (batch, env) => consume(batch as MessageBatch<PointNote>, env),
+  // очередей две, имя — из настройки Worker'а: «срок правила» у часов, остальное — «точка сохранена» у аналитики
+  queue: (batch, env) => (batch.queue.startsWith("sb2-clock") ? ticks(batch as MessageBatch<Tick>, env) : consume(batch as MessageBatch<PointNote>, env)),
 } satisfies ExportedHandler<Env>;

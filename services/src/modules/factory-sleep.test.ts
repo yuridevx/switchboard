@@ -5,7 +5,7 @@ import type { FactoryState, SessionRow, Ticket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
-import { fire } from "./clock/clock.ts";
+import { fire } from "../../test/stand.ts";
 
 const POST = (extra: Record<string, unknown> = {}) => ({ at: "@laptop", cwd: "~/work/post", key: "claude", model: "claude-opus-5-5", for: "1d", ...extra });
 /** Определение проекта «site»: пост cto из одной сессии и пост coders из двух со сроком тикета неделя; правило losses зовут по имени. */

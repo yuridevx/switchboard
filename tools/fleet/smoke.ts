@@ -14,6 +14,18 @@ await check(async (t) => {
   await ask(prefsGet, { scope: "me", prefix: "smoke" }, (o) => `ключей ${Object.keys(o.values).length}`);
   await ask(ledgerRead, { limit: 5 }, (o) => `событий ${o.events.length}`);
   await ask(obsRecent, { limit: 5 }, (o) => `строк ${o.rows.length}; последняя: ${o.rows[0]?.type} ${JSON.stringify(o.rows[0]?.spans ?? [])}`);
+  // эталон 18 дизайна «Расход Cloudflare и список документов» — факт: треть обращений браузеров к Worker'у служб шла за файлами страницы,
+  // имя которых несёт хэш содержимого
+  await t.step("файлы страницы: файл с хэшем хранится год, главная перепроверяется", async () => {
+    const home = await t.fetch(t.base + "/");
+    const asset = /\/assets\/[^"']+\.js/.exec(await home.text())?.[0];
+    if (!asset) throw new Error("в главной странице нет файла из /assets/");
+    const main = home.headers.get("cache-control") ?? "";
+    const hashed = (await t.fetch(t.base + asset, { method: "HEAD" })).headers.get("cache-control") ?? "";
+    if (!/immutable/.test(hashed) || !/max-age=31536000/.test(hashed)) throw new Error(`${asset}: cache-control «${hashed}» — ждали «хранить год, не перепроверять»`);
+    if (/immutable/.test(main) || !/must-revalidate|no-cache/.test(main)) throw new Error(`главная: cache-control «${main}» — ждали «перепроверять всегда»`);
+    return `${asset} · ${hashed} · главная · ${main}`;
+  });
   // картину проверке уже отдало соединение страницы — его держит обвязка; чьё: код — снимок картины называет, кому он пришёл
   await t.step("картина", async () => {
     const p = t.picture;

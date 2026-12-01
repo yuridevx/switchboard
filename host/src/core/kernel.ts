@@ -409,6 +409,7 @@ export class Kernel {
       // соединение принято — снимок машины: заменяет её строки в картине
       this.accepted = true;
       this.link!.send({ type: "machine.hello", build: this.o.build, sdk: this.version, os: process.platform, sessions: [...this.sessions.values()].map((s) => s.hello()) });
+      for (const m of this.mods) this.guard(m, "on.linked", undefined, () => m.on?.linked?.());
       return;
     }
     if (f.id) {

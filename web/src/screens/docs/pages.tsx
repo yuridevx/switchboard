@@ -9,10 +9,10 @@ import { Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { count } from "../../lib/time.ts";
 import { MdText, SourceToggle } from "./md.tsx";
-import { DocRow, EVERY, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
+import { DocRow, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
-const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", no: "отклонил", drop: "снял", check: "проверка" };
+const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", no: "отклонил", drop: "снял", check: "проверка", gone: "убрал" };
 const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
 const timeOf = (at: number) => new Date(at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
 
@@ -50,7 +50,7 @@ export function LogRows({ log, own }: { log: LogEntry[]; own?: boolean }) {
 /** Журнал места — данными: журналы документов этого места и ниже. */
 export function LogPage({ row }: { row: Entity }) {
   const t = useDocs();
-  const q = useCall(docLog, { project: t.project, place: row.place }, { refetch: EVERY });
+  const q = useCall(docLog, { project: t.project, place: row.place });
   if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
   return <div className="scroll tlistp" data-journal>{q.data && <LogRows log={q.data.log} />}</div>;
 }
@@ -66,7 +66,7 @@ export function SessionPage() {
   const t = useDocs();
   const [tags, setTags] = useLocal<string[]>(`docs.session.tags.${t.project}`, []);
   const on = tags.filter((x) => t.tagDefs.some((d) => d.name === x));
-  const q = useCall(docSession, { project: t.project, tags: on }, { refetch: EVERY });
+  const q = useCall(docSession, { project: t.project, tags: on });
   if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
   const prompt = q.data?.prompt ?? [], skills = q.data?.skills ?? [], index = (q.data?.index ?? []).map((l) => l.text).join("\n");
   const line = (s: { doc: string; about: string }) => `- ${SKILLS_PLUGIN}:${s.doc}: ${s.about}`;
