@@ -98,3 +98,11 @@ jobs:
           name: steps-fleet
           path: ${{ runner.temp }}/steps.jsonl
           if-no-files-found: ignore
+      # красный список на тестовом флоте: дела и следы красных шагов со снимками страниц; с прода разговоры сессий в артефакт не идут
+      - uses: actions/upload-artifact@v4
+        if: ${{ !success() && inputs.fleet != 'prod' }}
+        with:
+          name: trails-fleet
+          path: dist/live
+          retention-days: 3
+          if-no-files-found: ignore

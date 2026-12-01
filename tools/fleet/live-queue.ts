@@ -10,10 +10,10 @@
 // 6. Конец хода: ход с тикетом в работе кончился без вердикта — напоминание, кончился снова — «стоп»; тикет идёт надзирателю; после возврата
 //    он у той же сессии, а встав второй раз, ждёт человека.
 // 7. Предмет: у поста «по предмету» тикет того же предмета идёт в тот же разговор, перед тикетом другого предмета разговор начинается заново.
-// 8. Уборка сессии: определение без второй сессии поста останавливает её; её тикет в работе возвращается в очередь и уходит первой.
+// 8. Уборка сессии: определение без второй сессии поста (соседняя папка кусочка) останавливает её; её тикет в работе возвращается в очередь и уходит первой.
 // Шаги сессий — сценарии хода (tools/fleet/turn.mjs). Проверка ждёт состояние тикета, а не время: что сессия занята, держит её же шаг без вердикта.
 import { REPO } from "../box/github.mjs";
-import { DESK, FOLDER, GATE, LANE, PAIR, PAIR_SIZE, POSTS, PROJECT, WATCH } from "../box/queue.mjs";
+import { DESK, FOLDER, FOLDER_ONE, GATE, LANE, PAIR, PAIR_SIZE, POSTS, PROJECT, WATCH } from "../box/queue.mjs";
 import { check } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
@@ -241,35 +241,13 @@ await check(async (t) => {
 
   await t.step("уборка сессии: определение без второй сессии поста — она остановлена, её тикет в очереди поста и уходит первой", async () => {
     const first = `${PAIR}@${machine}`, second = `${PAIR}-2@${machine}`;
-    /** Пост «Двоих» на size сессий: правка определения в репозитории ролей — клон на машине, коммит, push; ответ — коммит. */
-    const dir = `${await t.tmp(machine)}/pieces`;
-    const resize = async (size: number) => (await t.node(machine, `import { execFileSync } from "node:child_process";
-const dir = ${JSON.stringify(dir)};
-// отказ git — одной строкой его слов: красный шаг печатает первую строку
-const git = (...a) => {
-  try {
-    return execFileSync("git", a, { cwd: fs.existsSync(dir) ? dir : undefined, stdio: ["ignore", "pipe", "pipe"] }).toString();
-  } catch (e) {
-    process.stderr.write(\`git \${a[0]}: \${String(e.stderr || e.message).replace(/\\s+/g, " ").slice(0, 160)}\`);
-    process.exit(1);
-  }
-};
-if (fs.existsSync(dir)) git("pull", "-q", "--rebase"); else git("clone", "-q", "https://github.com/${REPO}.git", dir);
-const file = dir + "/${FOLDER}/factory.json";
-const def = JSON.parse(fs.readFileSync(file, "utf8"));
-def.posts.${PAIR}.size = ${size};
-fs.writeFileSync(file, JSON.stringify(def, null, 2));
-git("-c", "user.name=box", "-c", "user.email=box@switchboard", "commit", "-qam", "${PAIR}: size ${size}");
-git("push", "-q", "origin", "HEAD:main");
-process.stdout.write(git("rev-parse", "HEAD").trim());`)).trim();
     const g1 = await make(PAIR, "Уборка · 1", { text: hold("занята") }), g2 = await make(PAIR, "Уборка · 2", { text: hold("занята") });
     const held = await Promise.all([g1, g2].map(busy));
     const gone = held.find((x) => x.session === second), stays = held.find((x) => x.session === first);
     if (!gone || !stays) throw new Error(`тикеты ведут не обе сессии поста: ${held.map((x) => x.session).join(", ")}`);
-    const commit = await resize(1);
-    const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
-    // коммит применения с коммитом правки не сверяется: в тот же репозиторий кусочков в это время пишут соседние проверки — сверяется применённое
-    if (r.closed.length !== 1 || r.closed[0] !== second || r.failed.length || (await factory()).def.posts[PAIR].size !== 1) throw new Error(`применено не то: ${JSON.stringify({ commit: r.commit, pushed: commit, closed: r.closed, failed: r.failed })}`);
+    // определение с постом на одну сессию лежит в соседней папке кусочка: проверка в репозиторий не пишет — его в это время правят соседи
+    const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER_ONE}` });
+    if (r.closed.length !== 1 || r.closed[0] !== second || r.failed.length || (await factory()).def.posts[PAIR].size !== 1) throw new Error(`применено не то: ${JSON.stringify({ commit: r.commit, closed: r.closed, failed: r.failed })}`);
     // первая сессия занята — тикет ушедшей ждёт в очереди поста
     const queued = await one(gone.id);
     if (queued.state !== "ready" || queued.session) throw new Error(`тикет ушедшей сессии — ${queued.state}${queued.session ? ` у ${queued.session}` : ""}`);
@@ -277,10 +255,9 @@ process.stdout.write(git("rev-parse", "HEAD").trim());`)).trim();
     await reach(gone.id, `тикет ${gone.id} взяла ${first}`, (x) => x.state === "work" && x.session === first);
     await human(gone.id);
     // определение — как было: повторный прогон начинается с поста на две сессии
-    const was = await resize(PAIR_SIZE);
     const r2 = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
     const back = (await factory()).def.posts[PAIR].size;
-    if (r2.closed.length || r2.failed.length || back !== PAIR_SIZE) throw new Error(`определение не вернулось: ${JSON.stringify({ commit: r2.commit, pushed: was, size: back, closed: r2.closed, failed: r2.failed })}`);
-    return `коммит ${commit.slice(0, 7)}: закрыта ${second}, её ${gone.id} — в очереди, взяла ${first}; коммит ${was.slice(0, 7)} — снова ${PAIR_SIZE} сессии`;
+    if (r2.closed.length || r2.failed.length || back !== PAIR_SIZE) throw new Error(`определение не вернулось: ${JSON.stringify({ commit: r2.commit, size: back, closed: r2.closed, failed: r2.failed })}`);
+    return `определение на одну сессию: закрыта ${second}, её ${gone.id} — в очереди, взяла ${first}; прежнее определение — снова ${PAIR_SIZE} сессии`;
   });
 });
