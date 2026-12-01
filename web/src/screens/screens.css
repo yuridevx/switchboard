@@ -127,6 +127,8 @@
 .uselever button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .uselever button + button { border-left: 1px solid var(--line); }
 .uselever button:disabled { cursor: default; }
+/* рычаг, который не повернуть (аккаунт ведёт план или смотрит не админ): виден только стоящий режим */
+.uselever button:disabled:not([aria-checked="true"]) > svg { opacity: .3; }
 .uselever button:not([aria-checked="true"]):not(:disabled):hover { background: var(--surface-2); color: var(--mantine-color-text); }
 .uselever button:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 .uselever button[aria-checked="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
@@ -153,6 +155,79 @@
   .cp-route { grid-template-columns: minmax(0, 1fr) 28px; } .cp-route .cp-chips { grid-column: 1 / -1; grid-row: 2; }
 }
 /* история аккаунтов: что система и люди с ними сделали */
+/* плашка «План» у проекта: проект подключён к плану подписок целиком */
+.pchip.all { box-shadow: inset 0 0 0 1px var(--line); }
+/* страница плана: одна карточка — заголовок, календарь, пояснение, аккаунты без плана */
+.planpage { gap: 0; }
+.planpage > .cal-off { margin-top: 10px; }
+.needbill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 5px; background: color-mix(in srgb, var(--st-waiting) 16%, transparent); color: var(--st-waiting); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.needbill:hover { background: color-mix(in srgb, var(--st-waiting) 26%, transparent); }
+/* календарь плана: столбец — день, строка — аккаунт; у строки дорожка состояния, на ней узлы событий */
+.cal { display: flex; flex-direction: column; }
+.cal-row { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
+.cal-row.head { border-bottom: 1px solid var(--line); }
+.cal-row:not(.head):hover .cal-name b, .cal-row.sel .cal-name b { color: var(--st-busy); }
+.cal-name { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 6px; font-size: 13px; }
+.cal-name b { min-width: 0; font-weight: 600; }
+.cal-lane { position: relative; display: block; height: 60px; }
+.cal-row.head .cal-lane { height: 52px; }
+.cal-day { position: absolute; top: 14px; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; border-left: 1px solid var(--line); font-size: 11px; font-style: normal; line-height: 1.25; color: var(--muted); }
+.cal-day b { font-size: 13px; font-weight: 600; color: var(--mantine-color-text); }
+.cal-day.rest, .cal-cell.rest { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.cal-day.today b { color: var(--st-busy); }
+.cal-day.over { background: var(--surface-2); }
+.cal-cell { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
+.cal-nowword, .cal-cross-word { position: absolute; top: 0; z-index: 4; padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-style: normal; line-height: 14px; white-space: nowrap; transform: translateX(-50%); }
+.cal-nowword { background: var(--st-busy); color: #fff; }
+/* начало суток: подпись не уходит за левый край */
+.cal-nowword.edge { transform: none; margin-left: -1px; }
+.cal-cross-word { z-index: 5; background: var(--mantine-color-text); color: var(--mantine-color-body); font-variant-numeric: tabular-nums; }
+/* подпись наведения: рядом с указателем, поверх всего; у правого края встаёт слева от него */
+.cal-tip { position: fixed; z-index: 400; margin: -30px 0 0 12px; padding: 2px 7px; border-radius: 5px; background: var(--mantine-color-text); color: var(--mantine-color-body); font-size: 11.5px; font-style: normal; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
+.cal-tip.left { margin-left: -12px; transform: translateX(-100%); }
+/* лента окон: блок на окно, у всех блоков общий низ. Стык двух недель — один шов в 1 px (сброс). Откат — ступень вниз на низкий блок 5x,
+   апгрейд — ступень вверх; красный блок выжигания выше соседей по слою, так что его край всегда красный; идущее окно — в тёмной рамке поверх всех. */
+.gl-win { position: absolute; bottom: 19px; height: 22px; box-sizing: border-box; display: flex; align-items: center; overflow: hidden; z-index: 1; border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent); background: var(--surface); font-style: normal; cursor: pointer; }
+.gl-win.cut-l { border-left-color: transparent; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px); mask-image: linear-gradient(90deg, transparent, #000 10px); }
+.gl-win.cut-r { border-right-color: transparent; -webkit-mask-image: linear-gradient(270deg, transparent, #000 10px); mask-image: linear-gradient(270deg, transparent, #000 10px); }
+.gl-win em { position: relative; padding: 0 6px; font-size: 10.5px; font-style: normal; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gl-win .gl-fill { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--st-idle) 38%, transparent); border-right: 1px solid var(--st-idle); }
+.gl-win.low { z-index: 2; height: 11px; border-color: var(--st-waiting); background: color-mix(in srgb, var(--st-waiting) 22%, var(--surface)); } .gl-win.low em { color: var(--st-waiting); font-size: 9.5px; line-height: 9px; }
+.gl-win.burn { z-index: 3; border-color: var(--st-failed); background: var(--st-failed); } .gl-win.burn em { color: #fff; font-weight: 600; }
+.gl-win.live { z-index: 4; border-color: var(--mantine-color-text); }
+.gl-win.burn.live { box-shadow: inset 0 0 0 1px var(--mantine-color-text); }
+.gl-win:hover, .gl-win:focus-visible { z-index: 5; outline: 2px solid var(--st-busy); outline-offset: 0; }
+.gl-win.sel { z-index: 5; outline: 2.5px solid var(--mantine-color-text); outline-offset: 0; }
+/* флажок события на границе блоков: значок и подпись в полосе над лентой (или под ней), линия — через ленту */
+.cal-point { position: absolute; top: 2px; z-index: 3; display: flex; align-items: center; gap: 3px; height: 15px; padding: 0 4px 0 2px; margin-left: -1px; border-radius: 3px; font-style: normal; white-space: nowrap; cursor: pointer; color: var(--mantine-color-text); }
+.cal-point::after { content: ""; position: absolute; left: 0; top: 15px; width: 2px; height: 24px; background: currentColor; }
+.cal-point b { font-size: 9px; line-height: 1; }
+.cal-point .gl-label { font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; }
+.cal-point.you { color: var(--st-waiting); } .cal-point.you .gl-label { font-weight: 600; }
+.cal-point.low { top: 43px; } .cal-point.low::after { top: -26px; height: 26px; }
+.cal-point.flip { flex-direction: row-reverse; padding: 0 2px 0 4px; margin-left: 1px; transform: translateX(-100%); } .cal-point.flip::after { left: auto; right: 0; }
+.cal-point:hover, .cal-point:focus-visible { background: var(--st-busy); color: #fff; outline: none; }
+.cal-point:hover::after, .cal-point:focus-visible::after { background: var(--st-busy); }
+.cal-point.sel { background: var(--mantine-color-text); color: var(--mantine-color-body); } .cal-point.sel::after { background: var(--mantine-color-text); }
+.cal-now { position: absolute; top: 0; bottom: 0; z-index: 3; width: 2px; margin-left: -1px; background: var(--st-busy); pointer-events: none; }
+.cal-cross { position: absolute; top: 0; bottom: 0; z-index: 3; width: 1px; background: var(--mantine-color-text); opacity: .55; pointer-events: none; }
+.cal-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; padding: 4px 6px; font-size: 13px; }
+.cal-info > b { font-weight: 600; } .cal-info-when { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12px; color: var(--muted); }
+.cal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.cal-legend b { color: var(--mantine-color-text); } .cal-legend b.you { color: var(--st-waiting); }
+.cal-legend .gl-win { position: static; display: inline-block; width: 22px; height: 12px; cursor: default; } .cal-legend .gl-win.low { height: 7px; }
+.cal-off { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.cal-off-head { font-size: 12px; font-weight: 400; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.cal-off-item { display: inline-flex; align-items: center; gap: 8px; } .cal-off-item b { font-weight: 600; }
+@media (max-width: 860px) {
+  .cal-row { grid-template-columns: 1fr; padding-top: 4px; }
+  .cal-row.head > span:first-child { display: none; }
+  .cal-day { font-size: 0; } .cal-day b { font-size: 11px; }
+  .gl-label { font-size: 10px; }
+}
+/* шапка дней прилипает к верху прокрутки: при длинном списке аккаунтов дни остаются на виду */
+.cal-row.head { position: sticky; top: 0; z-index: 6; background: var(--surface); }
 .line.move { gap: 10px; font-size: 13px; padding: 4px 0; }
 .move-at { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .move-kind { flex: none; display: inline-flex; color: var(--muted); }

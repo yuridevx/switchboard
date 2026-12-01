@@ -9,6 +9,7 @@ import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { factoryHandlers } from "./factory.ts";
 import { screenHandlers } from "./screens.ts";
+import { strategyHandlers } from "./strategy.ts";
 import { done, type Ev, got, liveSteps, peer, reply, researchTurn, say, shortTurn, siteTurn, text, uid, use } from "./convo.ts";
 import { BLOBS, goneTurn, showTurn } from "./show.ts";
 
@@ -750,9 +751,9 @@ export function createMock(o: MockOptions = {}) {
           // пятичасовое окно: при выжигании упирается первым — night на 62%, у yuri выбрано до сброса
           const five = ({ "night@example.com": [0.62, 130], "yuri@example.com": [1, 100], "ops@example.com": [0.18, 240], "anya@example.com": [0.4, 45] } as Record<string, [number, number]>)[k.name];
           if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
-          // темп — итог правила машины: окно — неделя до сброса; отстаёт — потрачено меньше, чем должно быть к этому часу
-          const week = limits.find((l) => l.name === "seven_day"), due = week?.resets ?? T + 7 * DAY;
-          const pace = Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3), behind = (week?.used ?? 0) < pace;
+          // темп — итог правила машины: окно — названное стратегией, иначе неделя до сброса; отстаёт — потрачено меньше, чем должно быть к этому часу
+          const week = limits.find((l) => l.name === "seven_day"), due = k.strategy?.to ?? week?.resets ?? T + 7 * DAY, span = k.strategy ? k.strategy.to - k.strategy.from : 7 * DAY;
+          const pace = Math.max(0, 1 - Math.max(HOUR, due - now()) / span / 1.3), behind = (week?.used ?? 0) < pace;
           return { ...mine, limits, due, pace, ...(behind ? { behind } : {}) };
         })
           // строки — в порядке траты: ручной порядок, иначе «выжечь», «первым», отстающие — по тому, сколько им не хватает до темпа
@@ -859,7 +860,7 @@ export function createMock(o: MockOptions = {}) {
   /** ручной порядок траты аккаунтов: одна запись у службы ключей; машина по ней ставит строки ответа */
   const spend: { order: string[] | null } = { order: null };
   const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs, archPoints, journal, talk, talks, need, mach, sess, delta, setRow, row };
-  Object.assign(H, screenHandlers(screenCtx));
+  Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));
   // наблюдение первого класса и находки архива в формах службы — поверх: iter4.ts

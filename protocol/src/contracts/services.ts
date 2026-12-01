@@ -216,14 +216,20 @@ export const Channels = z.object({ fable: ChannelUse.optional(), other: ChannelU
 /** Правка канала: новый режим и (или) «все сюда». */
 const ChannelSet = z.object({ mode: ChannelMode.optional(), pull: z.literal(true).optional() });
 export type Channels = z.infer<typeof Channels>;
-/** Куда подключён проект: только к названным аккаунтам Claude. Записи нет (и у сессии без проекта) — любой аккаунт. Пустой список снимает подключение. */
-export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()) });
+/** Окно аккаунта под стратегией подписок — отрезок между двумя обнулениями его счётчика недели, мс: за него надо потратить лимит. */
+export const StrategyWindow = z.object({ from: z.number(), to: z.number() });
+export type StrategyWindow = z.infer<typeof StrategyWindow>;
+/** Куда подключён проект: к плану целиком (strategy — только аккаунты, которые ведёт стратегия подписок) либо только к названным аккаунтам Claude вне плана.
+ *  Записи нет (и у сессии без проекта) — любой аккаунт. Пустой список без strategy снимает подключение. */
+export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()), strategy: z.boolean().optional() });
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
   name: z.string(), protocol: z.string(), base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
   /** у аккаунта Claude: режимы двух каналов; канал не назван — по счёту */
   channels: Channels.optional(),
+  /** аккаунт ведёт стратегия подписок: его идущее окно; режимы каналов такого аккаунта ставит она */
+  strategy: StrategyWindow.optional(),
   /** у аккаунта Claude: до какого времени действует токен, мс — год от записи значения */
   expires: z.number().optional(),
   /** сколько сессий флота сейчас идёт на этом ключе */
@@ -244,7 +250,7 @@ export const keysList = request("keys.list", {
   input: Empty, output: z.object({ keys: z.array(KeyRow), order: z.array(z.string()).optional(), /** куда подключены проекты */ routes: z.array(ProjectRoute).optional() }),
 });
 export const keysRoute = request("keys.route", {
-  owner: "keys", target: "service", admin: true, tool: "Подключить проект к аккаунтам Claude: accounts — имена аккаунтов, только их выбирают сессии проекта; пустой список — снять подключение: любой аккаунт. Сессии проекта переходят со следующего вызова модели.", example: {"project":"site","accounts":["a@b.c"]},
+  owner: "keys", target: "service", admin: true, tool: "Подключить проект к аккаунтам Claude: strategy: true — к плану подписок целиком (сессии проекта выбирают только аккаунты, которые ведёт стратегия); иначе accounts — имена аккаунтов вне плана, только их выбирают сессии проекта; пустой список без strategy — снять подключение: любой аккаунт. Сессии проекта переходят со следующего вызова модели.", example: {"project":"site","accounts":["a@b.c"]},
   input: ProjectRoute, output: Done,
 });
 /** Порядок траты аккаунтов Claude одной записью: names — ручной порядок, первым тратится первый; null — порядок считает машина. */
@@ -291,6 +297,44 @@ export const keysRemove = request("keys.remove", {
 export const keysValue = request("keys.value", {
   owner: "keys", target: "service", machineOnly: true,
   input: z.object({ name: z.string() }), output: z.object({ value: z.string(), protocol: z.string(), base: z.string().optional(), until: z.number().optional(), ...KeyOpts }),
+});
+
+/* ===== Стратегия подписок (strategy) ===== */
+
+/** План подписки аккаунта Claude: 5x — пять единиц лимита в неделю, 10x — десять. */
+export const Tier = z.enum(["5x", "10x"]);
+/** Окно плана — отрезок между двумя обнулениями счётчика недели: сброс недели, откат в день оплаты, апгрейд. burn — окно короче недели на 10x:
+ *  флот его выжигает (оба канала аккаунта — «выжечь»), непотраченное к концу окна сгорает. */
+export const PlanWindow = z.object({ from: z.number(), to: z.number(), tier: Tier, burn: z.boolean().optional() });
+export type PlanWindow = z.infer<typeof PlanWindow>;
+/** Шаг в биллинге Claude: up — человек нажимает апгрейд на 10x в этот час и ставит откат на конец цикла; down — день оплаты, откат на 5x срабатывает сам. */
+export const PlanStep = z.object({ at: z.number(), kind: z.enum(["up", "down"]) });
+export type PlanStep = z.infer<typeof PlanStep>;
+/** План аккаунта. on — аккаунт в плане: режимы его каналов ставит стратегия; выключен — режимы ставит человек.
+ *  bill — счёт аккаунта: ok — период счёта идёт; stale — период кончился, нужен свежий счёт, даты неточны; missing — счёта нет, в план не поставить.
+ *  windows и steps — на полтора месяца вперёд, у аккаунта вне плана пусты. check — что показала последняя сверка после апгрейда, словами. */
+export const PlanAccount = z.object({ account: z.string(), on: z.boolean(), bill: z.enum(["ok", "stale", "missing"]), windows: z.array(PlanWindow), steps: z.array(PlanStep), check: z.string().optional() });
+export type PlanAccount = z.infer<typeof PlanAccount>;
+/** Счёт подписки — только его поля: файл и текст счёта нигде не хранятся. start и end — дни периода, ГГГГ-ММ-ДД. */
+export const Bill = z.object({ account: z.string(), invoice: z.string(), tier: Tier, start: z.string(), end: z.string(), amount: z.number(), currency: z.string() });
+export type Bill = z.infer<typeof Bill>;
+/** Выход стратегии: по каждому аккаунту Claude флота — в плане ли он, окна и шаги с датами. Считается на каждый запрос из счетов и окна недели аккаунта. */
+export const strategyGet = request("strategy.get", {
+  owner: "strategy", target: "service", reads: true, example: {},
+  tool: "План подписок аккаунтов Claude. По каждому аккаунту: on — в плане ли он; bill — счёт (ok, stale — нужен свежий, missing — нет); windows — окна между обнулениями счётчика недели (from, to — мс; tier — 5x или 10x; burn — окно, которое флот выжигает); steps — шаги в биллинге Claude (up — человеку нажать апгрейд на 10x в этот час и поставить откат на конец цикла; down — день оплаты, откат на 5x); check — что показала сверка после последнего апгрейда.",
+  input: Empty, output: z.object({ accounts: z.array(PlanAccount) }),
+});
+/** Держать аккаунт в плане или вести его руками. В план встаёт аккаунт со счётом. */
+export const strategySet = request("strategy.set", {
+  owner: "strategy", target: "service", admin: true, example: {"account":"a@b.c","on":true},
+  tool: "Аккаунт Claude в плане подписок (on: true — режимы каналов ставит стратегия, флот сам выжигает короткие окна) или вне плана (on: false — режимы ставит человек). В план встаёт аккаунт, у которого загружен счёт.",
+  input: z.object({ account: z.string(), on: z.boolean() }), output: Done,
+});
+/** Счёт: текст, вынутый из PDF, распознаётся один раз; остаются поля счёта. Счёт с тем же номером заменяет запись; текст не распознан — отказ с названиями ненайденных полей. */
+export const strategyBill = request("strategy.bill", {
+  owner: "strategy", target: "service", admin: true, example: {"text":"Invoice number ABCD1234-0001\nDate of issue December 2, 2026\n…"},
+  tool: "Загрузить счёт подписки аккаунта Claude: text — весь текст счёта из PDF как есть, со строками Invoice number, Date of issue, почтой аккаунта, названием плана, периодом и Amount due. Стратегия распознаёт поля, пересчитывает даты плана аккаунта и отвечает полями счёта; файл и текст не хранятся. Не распознано — отказ называет ненайденные поля.",
+  input: z.object({ text: z.string() }), output: z.object({ bill: Bill }),
 });
 
 /* ===== GitHub (github) ===== */

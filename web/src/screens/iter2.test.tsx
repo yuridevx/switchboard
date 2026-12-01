@@ -122,7 +122,9 @@ describe("аккаунты", () => {
   });
   it("аккаунт — ключ флота: в строки идут только ключи с протоколом claude; режимы каналов — из ключа, канал не назван — по счёту; темп и «полон» — от машины", () => {
     const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, due: T + 5000, pace: 0.4, behind: true }), acc("gone@b.c")]);
-    expect(cols).toEqual([{ name: "a@b.c", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, due: T + 5000, pace: 0.4, behind: true, full: true, limits: [] }]);
+    expect(cols).toEqual([{ name: "a@b.c", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, due: T + 5000, pace: 0.4, behind: true, full: true, limits: [] }]);
+    // окно от стратегии в записи ключа — аккаунт ведёт план подписок
+    expect(columns([key("p@b.c", { strategy: { from: T, to: T + 1000 } })], [acc("p@b.c")])[0]!.led).toBe(true);
   });
   it("мок отдаёт через машину все аккаунты флота в порядке траты: «выжечь» первым; у каждого — конец окна и темп; окна недели и Fable со временем замера", async () => {
     // чьё: код — правило порядка мока
@@ -131,7 +133,10 @@ describe("аккаунты", () => {
     // аккаунты — ключи флота: машина знает все, а не только те, на которых у неё шли сессии
     expect(r.accounts.map((a) => a.name).sort()).toEqual((await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE).map((k) => k.name).sort());
     expect(r.accounts).toHaveLength(20);
-    expect(r.accounts[0]!.name).toBe("night@example.com");
+    // сверху — аккаунт в «выжечь»: какой именно, решает план подписок мока
+    const modes = new Map((await api.call(keysList, {})).keys.map((k) => [k.name, k.channels?.other?.mode ?? "auto"]));
+    expect(modes.get(r.accounts[0]!.name)).toBe("burn");
+    expect([...modes.values()].filter((m) => m !== "burn").length).toBeGreaterThan(0);
     for (const a of r.accounts) expect(a).toMatchObject({ due: expect.any(Number), pace: expect.any(Number) });
     const yuri = r.accounts.find((a) => a.name === "yuri@example.com")!;
     expect(yuri.limits.map((l) => l.name)).toEqual(["seven_day", "seven_day_overage_included", "five_hour"]);

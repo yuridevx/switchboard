@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — экраны: аккаунты Claude и провайдеры, «Новая сессия», ClickHouse, нажатие на уведомление.
-import { analyticsState, channelOf, CLAUDE, keysList, keysOrder, keysRoute, keysSet, ledgerRead, logQuery, profileList, sessionOpen, type Account, type Channel, type ChannelMode, type KeyRow } from "@sb/protocol";
+import { analyticsState, channelOf, CLAUDE, keysList, keysOrder, keysRoute, keysSet, ledgerRead, logQuery, profileList, sessionOpen, strategyGet, strategySet, type Account, type Channel, type ChannelMode, type KeyRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -63,6 +63,12 @@ describe("аккаунты Claude", () => {
   const WORD: Record<ChannelMode, string> = { off: "Выключен", auto: "По счёту", first: "Первым", burn: "Выжечь" };
   /** числа машины пришли: строка негодного токена отмечена */
   const counted = () => waitFor(() => expect(document.querySelector(".cp-row.bad")).toBeTruthy());
+  /** аккаунты секции сверху вниз: plan — «В плане», accounts — остальные */
+  const inSection = (s: "plan" | "accounts") => [...document.querySelectorAll<HTMLElement>(`[data-section="${s}"] .cp-row[data-account]`)].map((r) => r.dataset.account!);
+  const head = (s: "plan" | "accounts") => document.querySelector(`[data-section="${s}"] .cp-head b`)?.textContent;
+  /** плашка проекта: «план» или короткое имя аккаунта; отмеченные плашки проекта — их надписи */
+  const chip = (project: string, short: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${project} · ${short}"]`)!;
+  const on = (project: string) => [...document.querySelectorAll<HTMLElement>(`[role="switch"][aria-label^="${project} · "]`)].filter((x) => x.getAttribute("aria-checked") === "true").map((x) => x.textContent);
 
   it("1 · один аккаунт на двух машинах — одна строка; очередей, входов по ссылке и коду на экране нет", async () => {
     // источник: слово пользователя 15 нояб. — «убрать слоты и всё сделать через прокси»; «систему аккаунтов и страницу переделать полностью»
@@ -161,6 +167,8 @@ describe("аккаунты Claude", () => {
   it("2е · выключение канала на моке флота: сессии канала уходят с аккаунта, сессии другого канала остаются; в истории — кто и как повернул", async () => {
     // источник: слово пользователя 30 нояб. — каналы аккаунта; договор: выключенный канал сессии не берут, идущий вызов машина обрывает
     const name = "yuri@example.com";
+    // yuri в плане подписок: режимы его каналов ставит стратегия — сначала аккаунт выходит из плана, режимы ставит человек
+    await waitFor(() => apiModule.api.call(strategySet, { account: name, on: false }));
     const live = (ch: Channel) => Object.values(mock.state.sessions).filter((s) => s.account === name && s.spec.key === CLAUDE && s.state !== "stopped" && s.state !== "failed" && channelOf(s.spec.model) === ch).map((s) => s.callsign);
     const other = live("other"), fable = live("fable");
     expect(other.length).toBeGreaterThan(0);
@@ -171,7 +179,9 @@ describe("аккаунты Claude", () => {
     const lines = () => waitFor(() => apiModule.api.call(logQuery, { msg: "account." })).then((r) => r.lines);
     const me = useFleet.getState().you!.person;
     const after = await lines();
-    expect(after.filter((l) => l.msg === "account.use" && l.account === name)).toEqual([expect.objectContaining({ kind: "off", text: expect.stringContaining(me) })]);
+    // строка о выходе из плана (kind plan) — не о рычаге канала
+    const turned = (ls: typeof after) => ls.filter((l) => l.msg === "account.use" && l.account === name && l.kind !== "plan");
+    expect(turned(after)).toEqual([expect.objectContaining({ kind: "off", text: expect.stringContaining(me) })]);
     // переход называет сессию, новый аккаунт и причину — у каждой сессии канала, которой нашёлся другой аккаунт её машины
     const moved = after.filter((l) => l.msg === "account.moved" && /аккаунт закрыт/.test(l.text ?? ""));
     expect(moved.length).toBeGreaterThan(0);
@@ -179,11 +189,11 @@ describe("аккаунты Claude", () => {
     for (const l of moved) expect(l.account).toBe(mock.state.sessions[l.session!]!.account);
     // обратно «по счёту»: строка о повороте, сессии Fable по-прежнему на аккаунте
     await waitFor(() => apiModule.api.call(keysSet, { name, protocol: CLAUDE, channels: { other: { mode: "auto" } } }));
-    expect((await lines()).filter((l) => l.msg === "account.use" && l.account === name).map((l) => l.kind).sort()).toEqual(["auto", "off"]);
+    expect(turned(await lines()).map((l) => l.kind).sort()).toEqual(["auto", "off"]);
     for (const c of fable) expect(mock.state.sessions[c]!.account).toBe(name);
   });
 
-  it("2ж · порядок строк — порядок ответа машины account.list; негодный токен — в конце", async () => {
+  it("2ж · порядок строк в каждой секции — порядок ответа машины account.list; негодный токен — в конце", async () => {
     // источник: слово пользователя 30 нояб. — сверху вниз в порядке траты; порядок считает машина, страница его только рисует
     let sent: string[] = [];
     remap("account.list", (r: { accounts: Account[] }) => {
@@ -191,10 +201,13 @@ describe("аккаунты Claude", () => {
       sent = accounts.map((a) => a.name);
       return { accounts };
     });
+    const led = new Set((await waitFor(() => apiModule.api.call(keysList, {}))).keys.filter((k) => k.strategy).map((k) => k.name));
     page(<Accounts part="claude" />);
     await counted();
     expect(sent).toHaveLength(20);
-    expect(rows().map((r) => r.dataset.account)).toEqual([...sent.filter((n) => n !== "team@example.com"), "team@example.com"]);
+    expect(led.size).toBeGreaterThan(0);
+    expect(inSection("plan")).toEqual(sent.filter((n) => led.has(n)));
+    expect(inSection("accounts")).toEqual([...sent.filter((n) => !led.has(n) && n !== "team@example.com"), "team@example.com"]);
   });
 
   it("2з · «все сюда» шлёт keys.set с pull только названного канала; у выключенного канала кнопка недоступна", async () => {
@@ -209,20 +222,28 @@ describe("аккаунты Claude", () => {
     await waitFor(() => expect(called(spy, keysSet)).toEqual([{ name: "work@example.com", protocol: CLAUDE, channels: { other: { pull: true } } }]));
   });
 
-  it("2и · «выше» шлёт keys.order: строка встаёт над соседом, у строк номера; «Авто» отдаёт порядок машине — keys.order с null", async () => {
+  it("2и · «выше» у аккаунта вне плана шлёт keys.order: строка встаёт над соседом, у строк секции номера; «Авто» отдаёт порядок машине — keys.order с null", async () => {
     // источник: слово пользователя 30 нояб. — порядок траты: считает машина или задан руками
+    // порядок всех аккаунтов — как ответила машина; негодный токен — в конце
+    let sent: string[] = [];
+    remap("account.list", (r: { accounts: Account[] }) => ((sent = r.accounts.map((a) => a.name)), r));
     page(<Accounts part="claude" />);
     await counted();
-    const before = rows().map((r) => r.dataset.account!);
+    const all = [...sent.filter((n) => n !== "team@example.com"), "team@example.com"];
+    const before = inSection("accounts");
     // порядок считает машина: номеров у строк нет
     expect(document.querySelector(".cp-row .up b")).toBeNull();
     const spy = vi.spyOn(apiModule.api, "call");
     const [a, b] = [before[1]!, before[2]!];
     fireEvent.click(labelled(`${b.split("@")[0]}: выше`));
-    const want = [before[0]!, b, a, ...before.slice(3)];
+    const want = all.filter((n) => n !== b);
+    want.splice(want.indexOf(a), 0, b);
     await waitFor(() => expect(called(spy, keysOrder)).toEqual([{ names: want }]));
-    await waitFor(() => expect(rows().map((r) => r.dataset.account)).toEqual(want));
-    await waitFor(() => expect(rows().map((r) => r.querySelector(".up b")?.textContent)).toEqual(want.map((_, i) => String(i + 1))));
+    const own = want.filter((n) => before.includes(n));
+    await waitFor(() => expect(inSection("accounts")).toEqual(own));
+    await waitFor(() => expect(rows().filter((r) => r.dataset.pool === "own").map((r) => r.querySelector(".up b")?.textContent)).toEqual(own.map((_, i) => String(i + 1))));
+    // у аккаунтов в плане места в порядке нет: кнопки «выше» нет
+    expect(document.querySelector('[data-section="plan"] .cp-row .up')).toBeNull();
     const order = labelled("Порядок траты") as HTMLElement;
     expect(checked(order)).toEqual(["Ручной"]);
     fireEvent.click(within(order).getByRole("radio", { name: "Авто" }));
@@ -230,22 +251,90 @@ describe("аккаунты Claude", () => {
     await waitFor(() => expect(document.querySelector(".cp-row .up b")).toBeNull());
   });
 
-  it("2к · плашка проекта шлёт keys.route со списком аккаунтов проекта; подключённый в моке проект — тёмной плашкой", async () => {
+  it("2к · плашка аккаунта вне плана шлёт keys.route со списком аккаунтов проекта; подключённый в моке проект — тёмной плашкой; плашек аккаунтов в плане нет", async () => {
     // источник: слово пользователя 30 нояб. — проект подключается к аккаунтам; ни одной тёмной плашки — берёт любой
     page(<Accounts part="claude" />);
-    const chip = (project: string, short: string) => document.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${project} · ${short}"]`)!;
-    const on = (project: string) => [...document.querySelectorAll<HTMLElement>(`[role="switch"][aria-label^="${project} · "]`)].filter((x) => x.getAttribute("aria-checked") === "true").map((x) => x.textContent);
     await waitFor(() => expect(on("Исследования")).toEqual(["work"]));
     expect(on("Сайт")).toEqual([]);
+    // аккаунт в плане отдельной плашкой не подключить: проект берёт весь план плашкой «План»
+    expect(chip("Исследования", "yuri")).toBeNull();
     const spy = vi.spyOn(apiModule.api, "call");
-    fireEvent.click(chip("Исследования", "yuri"));
-    await waitFor(() => expect(called(spy, keysRoute)).toEqual([{ project: "research", accounts: ["work@example.com", "yuri@example.com"] }]));
-    await waitFor(() => expect(on("Исследования").sort()).toEqual(["work", "yuri"]));
+    fireEvent.click(chip("Исследования", "sup"));
+    await waitFor(() => expect(called(spy, keysRoute)).toEqual([{ project: "research", accounts: ["work@example.com", "sup@example.com"] }]));
+    await waitFor(() => expect(on("Исследования").sort()).toEqual(["sup", "work"]));
     fireEvent.click(chip("Исследования", "work"));
-    await waitFor(() => expect(called(spy, keysRoute)[1]).toEqual({ project: "research", accounts: ["yuri@example.com"] }));
-    fireEvent.click(chip("Сайт", "ops"));
-    await waitFor(() => expect(called(spy, keysRoute)[2]).toEqual({ project: "site", accounts: ["ops@example.com"] }));
-    await waitFor(() => expect(on("Сайт")).toEqual(["ops"]));
+    await waitFor(() => expect(called(spy, keysRoute)[1]).toEqual({ project: "research", accounts: ["sup@example.com"] }));
+    fireEvent.click(chip("Сайт", "crm"));
+    await waitFor(() => expect(called(spy, keysRoute)[2]).toEqual({ project: "site", accounts: ["crm@example.com"] }));
+    await waitFor(() => expect(on("Сайт")).toEqual(["crm"]));
+  });
+
+  it("2п · аккаунты в плане — секцией «В плане», остальные — «Вне плана»; в плане никого — секция одна, «Claude»", async () => {
+    // источник: слово пользователя 1 дек. — «отдельно вести аккаунты на плане и аккаунты без них»
+    const keys = (await waitFor(() => apiModule.api.call(keysList, {}))).keys.filter((k) => k.protocol === CLAUDE);
+    const led = keys.filter((k) => k.strategy).map((k) => k.name).sort();
+    expect(led.length).toBeGreaterThan(0);
+    page(<Accounts part="claude" />);
+    await counted();
+    expect(head("plan")).toBe("В плане");
+    expect(head("accounts")).toBe("Вне плана");
+    expect([...inSection("plan")].sort()).toEqual(led);
+    expect([...inSection("accounts")].sort()).toEqual(keys.map((k) => k.name).filter((n) => !led.includes(n)).sort());
+    for (const r of rows()) expect(r.dataset.pool).toBe(led.includes(r.dataset.account!) ? "plan" : "own");
+    cleanup();
+    // мок без плана: каждый аккаунт плана выведен из него
+    const plan = (await waitFor(() => apiModule.api.call(strategyGet, {}))).accounts.filter((p) => p.on);
+    expect(plan.map((p) => p.account).sort()).toEqual(led);
+    for (const p of plan) await waitFor(() => apiModule.api.call(strategySet, { account: p.account, on: false }));
+    page(<Accounts part="claude" />);
+    await counted();
+    expect(document.querySelector('[data-section="plan"]')).toBeNull();
+    expect(head("accounts")).toBe("Claude");
+    expect(inSection("accounts")).toHaveLength(20);
+    expect(document.querySelector('.cp-row[data-pool="plan"]')).toBeNull();
+  });
+
+  it("2р · у аккаунта в плане рычаг заперт и показывает режим, кнопки «выше» нет; «все сюда» доступна и шлёт keys.set с pull", async () => {
+    // источник: решение дизайна «План ведёт аккаунты» — рычаг аккаунта в плане заперт и показывает режим
+    const k = (await waitFor(() => apiModule.api.call(keysList, {}))).keys.find((x) => x.name === "night@example.com")!;
+    expect(k.strategy).toBeTruthy();
+    page(<Accounts part="claude" />);
+    await counted();
+    expect(row("night@example.com").dataset.pool).toBe("plan");
+    for (const ch of ["fable", "other"] as const) {
+      const l = lever("night", ch);
+      expect(within(l).getAllByRole("radio").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+      expect(checked(l)).toEqual([WORD[k.channels![ch]!.mode]]);
+      expect(labelled(`night · ${ch === "fable" ? "Fable" : "Обычные модели"}: все сюда`).disabled).toBe(false);
+    }
+    expect(document.querySelector('[aria-label="night: выше"]')).toBeNull();
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.click(labelled("night · Обычные модели: все сюда"));
+    await waitFor(() => expect(called(spy, keysSet)).toEqual([{ name: "night@example.com", protocol: CLAUDE, channels: { other: { pull: true } } }]));
+  });
+
+  it("2с · проект: «План» подключает проект к плану целиком и снимает плашки аккаунтов; аккаунт вне плана снимает «План»; повторное «План» — пустое подключение", async () => {
+    // источник: слово пользователя 1 дек. — «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
+    page(<Accounts part="claude" />);
+    await waitFor(() => expect(chip("Сайт", "план")).toBeTruthy());
+    const plan = chip("Сайт", "план");
+    // «План» — первая плашка проекта
+    expect(document.querySelector('[data-project="site"] [role="switch"]')).toBe(plan);
+    expect(plan.getAttribute("aria-checked")).toBe("false");
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.click(plan);
+    await waitFor(() => expect(called(spy, keysRoute)).toEqual([{ project: "site", accounts: [], strategy: true }]));
+    await waitFor(() => expect(chip("Сайт", "план").getAttribute("aria-checked")).toBe("true"));
+    expect(on("Сайт")).toEqual(["План"]);
+    fireEvent.click(chip("Сайт", "crm"));
+    await waitFor(() => expect(called(spy, keysRoute)[1]).toEqual({ project: "site", accounts: ["crm@example.com"] }));
+    await waitFor(() => expect(on("Сайт")).toEqual(["crm"]));
+    fireEvent.click(chip("Сайт", "план"));
+    await waitFor(() => expect(called(spy, keysRoute)[2]).toEqual({ project: "site", accounts: [], strategy: true }));
+    await waitFor(() => expect(on("Сайт")).toEqual(["План"]));
+    fireEvent.click(chip("Сайт", "план"));
+    await waitFor(() => expect(called(spy, keysRoute)[3]).toEqual({ project: "site", accounts: [] }));
+    await waitFor(() => expect(on("Сайт")).toEqual([]));
   });
 
   it("2л · отстающий аккаунт — отставание на полосе до черты темпа; идущий по темпу — без отставания; оценочного «%/ч» на экране нет", async () => {

@@ -1,6 +1,7 @@
 // Экраны «Флот»: «Claude» — аккаунты Claude (годовые токены, заведённые один раз на весь флот) с рычагами каналов и подключением проектов;
+// «План» — календарь плана подписок: какие аккаунты ведёт стратегия, их окна и шаги, загрузка счетов;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с аккаунтами.
-import { accountList, CLAUDE, keyCheck, keysList, keysOrder, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, type KeyRow, type LogRow } from "@sb/protocol";
+import { accountList, CLAUDE, keyCheck, keysList, keysOrder, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -10,7 +11,9 @@ import { useState } from "react";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { columns, type Column } from "../../lib/accounts.ts";
+import { pdfText } from "../../lib/pdf.ts";
 import { ClaudePools, useIcon, type Patch } from "./ClaudePools.tsx";
+import { PlanPage } from "./PlanPage.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
@@ -162,7 +165,7 @@ function Providers({ keys, machines, refresh }: { keys: KeyRow[]; machines: stri
 }
 
 /** part — какой экран: аккаунты Claude, провайдеры или история. */
-export function Accounts({ part }: { part: "claude" | "providers" | "history" }) {
+export function Accounts({ part }: { part: "claude" | "plan" | "providers" | "history" }) {
   const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
   const machines = useFleet((f) => f.machines);
@@ -171,10 +174,18 @@ export function Accounts({ part }: { part: "claude" | "providers" | "history" })
   // числа аккаунта — общие для флота: их отдаёт одна машина, она же пробует аккаунт, о котором флот не знает свежего
   const list = useCall(accountList, online[0] ? { to: "@" + online[0] } : null);
   const people = useCall(peopleList, {});
-  const failed = keys.error ?? list.error;
+  const strategy = useCall(strategyGet, part === "plan" ? {} : null);
+  const failed = keys.error ?? list.error ?? strategy.error;
   // порядок строк — от машины: ручной либо по лестнице выбора
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["keys.list"] }), qc.invalidateQueries({ queryKey: ["account.list"] }), qc.invalidateQueries({ queryKey: ["keys.models"] })]);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["keys.list"] }), qc.invalidateQueries({ queryKey: ["account.list"] }), qc.invalidateQueries({ queryKey: ["keys.models"] }), qc.invalidateQueries({ queryKey: ["strategy.get"] })]);
+  /** Счёт: из PDF в браузере вынимается текст, стратегия распознаёт поля и пересчитывает план; сам файл никуда не уходит. */
+  const bill = async (file: File) => {
+    const text = await pdfText(file).catch((e: unknown) => void notifications.show({ title: "PDF не прочитан", message: e instanceof Error ? e.message : String(e), color: "red", autoClose: 7000 }));
+    if (text === undefined) return;
+    const r = await act(strategyBill, { text });
+    if (r) (notifications.show({ message: `Счёт ${r.bill.invoice}: ${r.bill.account.split("@")[0]} · ${r.bill.tier} · ${r.bill.start} — ${r.bill.end}`, color: "teal" }), await refresh());
+  };
   const [form, setForm] = useState<{ email?: string } | null>(null);
   const [asking, setAsking] = useState(false);
   /** Запись свойств аккаунта: экран и лента перечитываются. */
@@ -220,6 +231,8 @@ export function Accounts({ part }: { part: "claude" | "providers" | "history" })
         {keys.data && !cols.length && <Text size="sm" className="muted">Аккаунтов нет</Text>}
         <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.email ? `Токен ${form.email}` : "Новый аккаунт Claude"}>{form && <TokenForm email={form.email} onDone={() => (setForm(null), void refresh())} />}</Page>
       </>}
+      {part === "plan" && <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} onBill={(file) => void bill(file)}
+        onPlan={async (c, on) => (await act(strategySet, { account: c.name, on })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => k.protocol !== CLAUDE)} machines={online} refresh={refresh} />}
     </Stack>
   );
