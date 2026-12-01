@@ -184,50 +184,61 @@ function save(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-/** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, ведомый, инспектор, «ещё», очистить. */
+/** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, ведомый, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
   const prefs = useMyPrefs();
   const pins = (prefs.values.pins as string[] | undefined) ?? [];
   const pinned = pins.includes(s.callsign);
   const live = isLive(s) && !offline;
   const midTurn = s.state === "busy" || s.state === "waiting";
+  // на телефоне ряд — одна строка: фокус и ведомый стоят в «ещё», кнопками остаются инспектор и кнопки сессии
+  const wide = useWide();
+  const wingOn = () => act(sessionUpdate, { to: s.callsign, patch: {}, pair: true });
+  const wingOff = () => confirmDanger({ title: `Убрать ведомого ${s.spec.wing}?`, body: `${s.spec.wing} перестанет получать задачи от ${s.callsign}, и его сессия будет убрана с машины. Точки в архиве останутся.`, confirm: "Убрать ведомого", onConfirm: () => void patchDoc(s, { wing: null }) });
   return (
     <div className="docacts" role="group" aria-label="Действия">
-      <Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>
-      {live && !s.spec.wing && !s.lead && <Tooltip label="Открыть ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Открыть ведомого" onClick={() => act(sessionUpdate, { to: s.callsign, patch: {}, pair: true })}><IconUserPlus size={16} /></ActionIcon></Tooltip>}
-      {live && s.spec.wing && <Tooltip label="Убрать ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Убрать ведомого" onClick={() => confirmDanger({ title: `Убрать ведомого ${s.spec.wing}?`, body: `${s.spec.wing} перестанет получать задачи от ${s.callsign}, и его сессия будет убрана с машины. Точки в архиве останутся.`, confirm: "Убрать ведомого", onConfirm: () => void patchDoc(s, { wing: null }) })}><IconUserMinus size={16} /></ActionIcon></Tooltip>}
+      {wide && <><Tooltip label={focus ? "Вся лента" : "Фокус: только итоги ходов"}><ActionIcon variant={focus ? "light" : "subtle"} color="gray" size="md" aria-label="Фокус" aria-pressed={focus} onClick={onFocus}><IconFocus2 size={16} /></ActionIcon></Tooltip>
+      {live && !s.spec.wing && !s.lead && <Tooltip label="Открыть ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Открыть ведомого" onClick={wingOn}><IconUserPlus size={16} /></ActionIcon></Tooltip>}
+      {live && s.spec.wing && <Tooltip label="Убрать ведомого"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Убрать ведомого" onClick={wingOff}><IconUserMinus size={16} /></ActionIcon></Tooltip>}</>}
       {onInsp && <Tooltip label="Инспектор (I)"><ActionIcon variant={insp ? "light" : "subtle"} color="gray" size="md" aria-label="Инспектор" aria-pressed={insp} onClick={onInsp}><IconLayoutSidebarRight size={16} /></ActionIcon></Tooltip>}
       <Menu position="top-end" withinPortal>
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
+          {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
+          {!wide && live && !s.spec.wing && !s.lead && <Menu.Item onClick={wingOn}>Открыть ведомого</Menu.Item>}
+          {!wide && live && s.spec.wing && <Menu.Item onClick={wingOff}>Убрать ведомого</Menu.Item>}
           <Menu.Item onClick={() => prefs.save("pins", pinned ? pins.filter((p) => p !== s.callsign) : [...pins, s.callsign])}>{pinned ? "Открепить" : "Закрепить"}</Menu.Item>
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
-          {live && <Menu.Item onClick={() => act(sessionStop, { to: s.callsign })}>Остановить сессию</Menu.Item>}
           <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
             title: `Убрать ${s.callsign}?`, body: midTurn ? "Идёт ход: сессия уйдёт с машины, когда он кончится. Точки в архиве останутся." : "Сессия уйдёт с машины. Точки в архиве останутся.",
             confirm: midTurn ? "Убрать после хода" : "Убрать", onConfirm: () => act(sessionRemove, { to: s.callsign, ...(midTurn ? { after_turn: true } : {}) }, midTurn ? "Сессия уберётся после хода" : undefined),
           })}>Убрать сессию</Menu.Item>
         </Menu.Dropdown>
       </Menu>
-      {live && <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>}
+      <SessionActs s={s} offline={offline} />
     </div>
   );
 }
 
-/** Действия над сессией в разговоре-колонке чужого экрана: запустить или остановить, перезапустить, очистить разговор.
- *  Ведомого, фокуса и «ещё» здесь нет: остальным управляют на экране «Работа». Перезапуск — остановка и запуск подряд. */
-function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
+/** Кнопки сессии — одни на большой разговор и на разговор-колонку: запустить или остановить, перезапустить, очистить разговор.
+ *  Перезапуск — остановка и запуск подряд. */
+function SessionActs({ s, offline }: { s: SessionRow; offline: boolean }) {
   const live = isLive(s);
   const restart = async () => { if (await act(sessionStop, { to: s.callsign })) await act(sessionStart, { to: s.callsign }, "Сессия перезапущена"); };
   return (
-    <div className="docacts" role="group" aria-label="Действия">
+    <>
       {live
         ? <Tooltip label="Остановить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Остановить сессию" disabled={offline} onClick={() => act(sessionStop, { to: s.callsign })}><IconPower size={16} /></ActionIcon></Tooltip>
         : <Tooltip label="Запустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Запустить сессию" disabled={offline} onClick={() => act(sessionStart, { to: s.callsign })}><IconPlayerPlay size={16} /></ActionIcon></Tooltip>}
       <Tooltip label="Перезапустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => void restart()}><IconRefresh size={16} /></ActionIcon></Tooltip>
       <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={offline || !live} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
-    </div>
+    </>
   );
+}
+
+/** Действия в разговоре-колонке чужого экрана: только кнопки сессии. Ведомого, фокуса и «ещё» здесь нет: остальным управляют на экране «Работа». */
+function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
+  return <div className="docacts" role="group" aria-label="Действия"><SessionActs s={s} offline={offline} /></div>;
 }
 
 const nowWord = (x: SessionRow, offline: boolean): string => {

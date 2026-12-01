@@ -757,17 +757,8 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 /* страница-договор: запросы и их поля */
 
 /* рабочая сессия: изменения над полем ввода и о чём разговор */
-/* низ рабочей сессии: поле — о чём сообщение сверху, под ним текст (три строки в покое, дальше растёт само), внизу скрепка и отправка */
-.tchat .composer-box { border: 1.5px solid var(--line); border-radius: 13px; background: var(--surface); padding: 7px 8px; transition: border-color .12s; }
-.tchat .composer-box:focus-within { border-color: var(--mantine-color-text); }
-.tchat .composer-box > .mantine-Group-root { flex-wrap: wrap; gap: 2px 6px; align-items: center; margin-top: 0; justify-content: flex-end; }
-.tchat .composer-box > .mantine-Group-root > [aria-label="Приложить файл"] { margin-right: auto; }
-.tchat .composer-box .mantine-Textarea-root { order: -1; flex: 1 1 100% !important; }
-.tchat .composer-box .mantine-Textarea-input { border: 0 !important; background: none; box-shadow: none; padding: 4px 6px 6px; min-height: 52px; font-size: 14.5px; line-height: 1.45; }
-.tchat .composer-box .attach { margin: 2px 4px 4px; }
 .tabout { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted); padding: 1px 6px 2px; }
 .tabout svg { flex: none; }
-.tchat .composer-opts { margin-top: 6px; }
 /* какая сессия работает: имя в шапке колонки — кнопка выбора */
 .tsess { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 0; border-radius: 6px; background: none; font: inherit; font-weight: 600; color: inherit; padding: 1px 4px 1px 6px; margin-left: -6px; cursor: pointer; }
 .tsess:hover, .tsess:focus-visible, .tsess[aria-expanded="true"] { background: var(--surface-2); outline: none; }

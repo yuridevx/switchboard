@@ -1,15 +1,18 @@
 // Ввод в сессию: многострочный, вложения (кнопкой, из буфера, перетаскиванием), «/» команды, «@» файлы, «/btw» — вопрос сбоку, «/model» — выбор модели.
+// Микрофон — разговор голосом: слова человека встают в поле и уходят сами, когда он договорил; ответ сессии звучит; речь человека его перебивает.
 // Черновик живёт на каждую сессию. Пока идёт ход, кнопок отправки две: «следующим» (после нынешнего шага) и «сейчас» (прервёт ход); «Прервать» — здесь же.
 import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
-import { sessionCall, sessionFiles, type SessionRow } from "@sb/protocol";
+import { answer, sessionCall, sessionFiles, type SessionRow } from "@sb/protocol";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
-import { IconArrowUp, IconBolt, IconPaperclip, IconPlayerStop, IconX } from "@tabler/icons-react";
+import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { act } from "../api.ts";
 import { useCall } from "../common.tsx";
+import { speech } from "../speech/index.ts";
 import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
+import { useVoice } from "./voice.ts";
 
 type Pick = { label: string; about?: string; insert: string };
 export type ComposerHandle = { setText(text: string): void; /** вернуть текст в поле, не затирая набранное */ giveBack(text: string): void; addFiles(files: File[]): void; focus(): void };
@@ -68,6 +71,22 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   const file = slash ? null : /(?:^|\s)@(\S*)$/.exec(text);
   const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1]! } : null);
   const setText = (t: string) => (setTextRaw(t), draft.set(s.callsign, t));
+  /** что человек говорит сейчас: стоит в поле после набранного, пока он не договорил */
+  const [heard, setHeard] = useState("");
+  const typed = useRef(text);
+  typed.current = text;
+  const voice = useVoice({
+    s, view: talk.view, speech: speech(), words: setHeard,
+    failed: (why) => (setHeard(""), void notifications.show({ color: "orange", message: `Голос выключен: ${why}` })),
+    send(said, priority, mark) {
+      const body = [typed.current.trim(), said].filter(Boolean).join(" ");
+      setText("");
+      // сессия ждёт ответа на вопрос — сказанное и есть ответ
+      if (s.ask?.kind === "question") return void act(answer, { to: s.callsign, ask: s.ask.id, answer: body });
+      void talk.send(body, undefined, s.state === "busy" || s.state === "starting" ? priority : undefined, mark);
+    },
+  });
+  const on = voice.state !== "off";
 
   useImperativeHandle(handle, () => ({
     setText: (t) => (setText(t), ref.current?.focus()),
@@ -135,10 +154,17 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
         <FileButton multiple onChange={(l) => setFiles((x) => [...x, ...l])}>
           {(props) => <Tooltip label="Приложить файл"><ActionIcon {...props} variant="subtle" size="lg" aria-label="Приложить файл" disabled={dead}><IconPaperclip size={18} /></ActionIcon></Tooltip>}
         </FileButton>
+        {speech() && (
+          <Tooltip label={on ? "Закончить разговор голосом" : "Говорить голосом"}>
+            <ActionIcon className="mic" data-voice={voice.state} variant={on ? "filled" : "subtle"} size="lg" aria-label="Разговор голосом" aria-pressed={on} disabled={dead} onClick={voice.toggle}>
+              {voice.state === "speaking" ? <IconVolume size={18} /> : <IconMicrophone size={18} />}
+            </ActionIcon>
+          </Tooltip>
+        )}
         <Textarea
           ref={ref} id={"composer-" + s.callsign} autosize minRows={1} maxRows={10} style={{ flex: 1 }} autoFocus={autoFocus} disabled={dead}
-          placeholder={dead ? "Сессия не работает" : "Сообщение сессии"} aria-label="Сообщение сессии"
-          value={text} onChange={(e) => setText(e.currentTarget.value)}
+          placeholder={dead ? "Сессия не работает" : voice.state === "speaking" ? "Говорит" : on ? "Слушаю" : "Сообщение сессии"} aria-label="Сообщение сессии"
+          value={heard ? [text.trim(), heard].filter(Boolean).join(" ") : text} readOnly={!!heard} data-heard={heard ? "" : undefined} onChange={(e) => setText(e.currentTarget.value)}
           onPaste={(e) => {
             const pasted = [...e.clipboardData.files];
             if (pasted.length) (e.preventDefault(), setFiles((x) => [...x, ...pasted]));
@@ -151,7 +177,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
             else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send());
           }}
         />
-        {turn && <Tooltip label="Прервать ход"><ActionIcon size="lg" variant="default" aria-label="Прервать ход" onClick={() => act(sessionCall, { to: s.callsign, method: "interrupt" })}><IconPlayerStop size={17} /></ActionIcon></Tooltip>}
+        {(turn || voice.state === "speaking") && <Tooltip label={turn ? "Прервать ход" : "Замолчать"}><ActionIcon size="lg" variant="default" aria-label={turn ? "Прервать ход" : "Замолчать"} onClick={() => (voice.hush(), turn && act(sessionCall, { to: s.callsign, method: "interrupt" }))}><IconPlayerStop size={17} /></ActionIcon></Tooltip>}
         {/* пока идёт ход, срочностей две и обе — кнопками: молния — сейчас, стрелка — следующим */}
         {turn && <Tooltip label="Сейчас: прервёт ход"><ActionIcon size="lg" variant="default" aria-label="Отправить сейчас" disabled={empty} onClick={() => void send("now")}><IconBolt size={17} /></ActionIcon></Tooltip>}
         <Tooltip label={turn ? "Следующим: после нынешнего шага" : "Отправить"}><ActionIcon size="lg" variant="filled" aria-label={turn ? "Отправить следующим" : "Отправить"} disabled={dead || empty} onClick={() => void send()}><IconArrowUp size={18} /></ActionIcon></Tooltip>

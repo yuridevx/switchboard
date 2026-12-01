@@ -1,0 +1,688 @@
+<title>Разговор голосом</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху вся система одной схемой; ниже — шкала времени четырёх сценариев; как делают другие; замеры; экран прототипа; договор; журнал; эталоны; развилки; гейт; порядок */
+:root {
+  --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7; --chg: #fff3b0;
+  --ext: #4a5fa8; --ext-soft: #e3e8f7; --fail: #c0392b; --fail-soft: #f9e2df; --human: #7a4a9e; --human-soft: #efe4f6;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --ext: #9db0f0; --ext-soft: #232b47; --fail: #ef8a80; --fail-soft: #43201d; --human: #c9a2e6; --human-soft: #33243f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --ext: #9db0f0; --ext-soft: #232b47; --fail: #ef8a80; --fail-soft: #43201d; --human: #c9a2e6; --human-soft: #33243f; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 Inter, system-ui, sans-serif; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 96px; }
+main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+h1, h2 { font-family: "Space Grotesk", Inter, sans-serif; text-wrap: balance; margin: 0; }
+h1 { font-size: 34px; line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { margin: 0; font: 600 14px Inter, sans-serif; }
+a { color: var(--accent); }
+.lead { color: var(--muted); max-width: 66ch; margin: 8px 0 0; }
+section { display: flex; flex-direction: column; gap: 14px; border-radius: 14px; scroll-margin-top: 16px; padding: 14px; margin: -14px; }
+section.read > h2::after { content: " ✓ прочитал"; font: 500 12px Inter, sans-serif; color: var(--accent); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+.chg { background: var(--chg); border-radius: 4px; }
+.say { border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 10px 10px 0; padding: 10px 14px; min-height: 44px; }
+.say b { font-weight: 600; }
+.say pre { margin: 8px 0 0; }
+pre { font: 12.5px/1.45 "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 4px; padding: 1px 5px; }
+
+.dia { overflow-x: auto; }
+.dia svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.dia text { font: 500 13px Inter, sans-serif; fill: var(--fg); }
+.dia text.s { font-size: 11.5px; fill: var(--muted); font-weight: 400; }
+.dia text.z { font: 600 12px Inter, sans-serif; fill: var(--muted); }
+.dia marker path { fill: var(--muted); }
+.zone { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 5; }
+.n, .a, .tb { cursor: pointer; }
+.n rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.n.new rect { fill: var(--new-soft); stroke: var(--new); }
+.n.ext rect { fill: var(--ext-soft); stroke: var(--ext); }
+.n.human rect { fill: var(--human-soft); stroke: var(--human); }
+.n:hover rect, .n.on rect, .n:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+.a path { stroke: var(--muted); stroke-width: 1.8; fill: none; }
+.a.new path:not(.hit) { stroke: var(--new); }
+.a path.hit { stroke: transparent; stroke-width: 18; }
+.a:hover path:not(.hit), .a.on path:not(.hit) { stroke: var(--accent); stroke-width: 2.8; }
+.a:hover text, .a.on text { fill: var(--accent); }
+.n:focus, .a:focus, .tb:focus { outline: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--line); background: var(--card); vertical-align: -2px; margin-right: 5px; }
+.legend i.new { background: var(--new-soft); border-color: var(--new); }
+.legend i.ext { background: var(--ext-soft); border-color: var(--ext); }
+.legend i.human { background: var(--human-soft); border-color: var(--human); }
+.legend i.work { background: var(--accent-soft); border-color: var(--accent); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font: 13px Inter, sans-serif; color: var(--fg); background: var(--card); border: 1.5px solid var(--line); border-radius: 99px; padding: 5px 13px; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.chip.new { background: var(--new-soft); border-color: var(--new); }
+.chip.ext { background: var(--ext-soft); border-color: var(--ext); }
+.chip.mono { font: 12px "JetBrains Mono", ui-monospace, monospace; }
+.chip:hover, .chip.on, .chip:focus-visible { border-color: var(--accent); outline: none; }
+
+/* шкала времени */
+.tb rect { stroke-width: 1.5; }
+.tb.human rect { fill: var(--human-soft); stroke: var(--human); }
+.tb.ext rect { fill: var(--ext-soft); stroke: var(--ext); }
+.tb.work rect { fill: var(--accent-soft); stroke: var(--accent); }
+.tb.idle rect { fill: var(--soft); stroke: var(--line); }
+.tb.cut rect { fill: var(--fail-soft); stroke: var(--fail); stroke-dasharray: 4 3; }
+.tb.mark line { stroke: var(--new); stroke-width: 2.5; }
+.tb.mark circle { fill: var(--new); }
+.tb.mark text { fill: var(--new); font-weight: 600; font-size: 12px; }
+.tb:hover rect, .tb.on rect, .tb:focus-visible rect { stroke: var(--fg); stroke-width: 2.5; }
+.tb.mark .hit { stroke: transparent; stroke-width: 22; }
+.tb.mark:hover line:not(.hit), .tb.mark.on line:not(.hit) { stroke: var(--fg); }
+.tb.mark.on circle { fill: var(--fg); }
+.tb.mark.on text { fill: var(--fg); }
+.axis line { stroke: var(--line); }
+.lane { stroke: var(--line); stroke-dasharray: 2 4; }
+
+/* два семейства */
+.fam { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.fam .card { display: flex; flex-direction: column; gap: 10px; }
+.fam .card.pick { border-color: var(--accent); border-width: 2px; }
+.fam h3 small { font: 500 11px Inter, sans-serif; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 1px 8px; margin-left: 6px; white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.row span { background: var(--soft); border-radius: 8px; padding: 5px 10px; }
+.row span.h { background: var(--human-soft); }
+.row span.e { background: var(--ext-soft); }
+.row span.w { background: var(--accent-soft); }
+.row i { color: var(--muted); font-style: normal; }
+.min { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+.min button { font: inherit; color: var(--fg); text-align: left; background: var(--card); border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 12px; cursor: pointer; }
+.min button small { display: block; color: var(--muted); font-size: 12px; }
+.min button:hover, .min button.on, .min button:focus-visible { border-color: var(--accent); outline: none; }
+
+/* числа */
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile b { display: block; font: 600 24px "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: 13px; }
+button.tile { cursor: pointer; font: inherit; color: var(--fg); text-align: left; }
+button.tile:hover, button.tile.on, button.tile:focus-visible { border-color: var(--accent); outline: none; }
+.bars { display: flex; flex-direction: column; gap: 8px; }
+.bar { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; }
+.track { position: relative; height: 26px; background: var(--soft); border-radius: 6px; }
+.track > button { position: absolute; top: 3px; bottom: 3px; border: none; border-radius: 5px; padding: 0; cursor: pointer; background: var(--accent); min-width: 4px; }
+.track > button.o { background: var(--new); }
+.track > button:hover, .track > button.on, .track > button:focus-visible { outline: 2.5px solid var(--fg); outline-offset: 1px; }
+.ticks { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ticks > div { display: flex; justify-content: space-between; }
+
+/* экран */
+.shots { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px; }
+.shots figure { margin: 0; flex: none; width: 250px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 6px; }
+.shots img { width: 100%; border: 1px solid var(--line); border-radius: 12px; display: block; }
+.shots figcaption { font-size: 12.5px; color: var(--muted); }
+.wide img { width: 100%; border: 1px solid var(--line); border-radius: 12px; display: block; }
+
+/* договор */
+.calls { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.call { display: flex; flex-direction: column; gap: 8px; }
+.call h3 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.call h3 small { font: 500 11px Inter, sans-serif; color: var(--new); border: 1px solid var(--new); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.call h3 small.old { color: var(--muted); border-color: var(--line); }
+
+/* эталоны */
+.et { display: flex; flex-direction: column; gap: 8px; cursor: pointer; font: inherit; color: var(--fg); text-align: left; }
+.et:hover, .et.on, .et:focus-visible { border-color: var(--accent); outline: none; }
+.et h3 { display: flex; justify-content: space-between; gap: 8px; }
+.et h3 small { font: 500 11px Inter, sans-serif; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; white-space: nowrap; height: fit-content; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+.flow span { background: var(--soft); border-radius: 6px; padding: 3px 8px; }
+.flow span.ok { background: var(--accent-soft); color: var(--accent); }
+.flow span.no { background: var(--fail-soft); color: var(--fail); }
+.flow i { color: var(--muted); font-style: normal; }
+
+/* развилки */
+.fork { display: flex; flex-direction: column; gap: 10px; }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.opt { border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; display: flex; flex-direction: column; gap: 6px; }
+.opt.rec { border-color: var(--accent); background: var(--accent-soft); }
+.opt > b { font-size: 12px; font-weight: 600; color: var(--muted); }
+.opt.rec > b { color: var(--accent); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.kv i { color: var(--muted); font-style: normal; }
+
+.steps { display: flex; flex-direction: column; gap: 10px; }
+.step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; }
+.step > b { width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font: 600 15px "Space Grotesk", sans-serif; }
+.step h3 { margin: 4px 0 4px; font-size: 15px; }
+.step p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.step p.done { color: var(--fg); margin-top: 6px; }
+.step p.done::before { content: "Готово: "; font-weight: 600; color: var(--accent); }
+.fld button.chg, .opt.chg, .card.chg, .chip.chg { background: var(--chg); }
+.n.chg rect { fill: var(--chg); }
+.a.chg:not(:hover):not(.on) path:not(.hit) { stroke: #c2a100; }
+.a.chg:not(:hover):not(.on) text { fill: #a58900; }
+</style>
+
+<main>
+<header>
+  <h1>Разговор голосом</h1>
+  <p class="lead">Человек говорит с сессией вслух и слышит её ответ. Начал говорить поверх ответа — она замолкает и слушает. Живой прототип: <a href="http://localhost:4871/?mock#/work/docs@laptop" target="_blank" rel="noopener">localhost:4871</a> (Chrome, в наушниках).</p>
+</header>
+
+<section id="map" data-block>
+  <h2>Вся система</h2>
+  <div class="card dia">
+    <svg viewBox="0 0 1000 400" role="img" aria-label="Схема: страница слушает человека ушами поставщика, отдаёт слова сессии сообщением, озвучивает её ответ ртом поставщика">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+      </defs>
+      <rect class="zone" x="200" y="26" width="270" height="352" rx="14"/>
+      <text class="z" x="216" y="48">страница в браузере</text>
+      <rect class="zone" x="750" y="96" width="236" height="166" rx="14"/>
+      <text class="z chg" data-chg="map-zone" x="766" y="118">поставщик речи — модуль</text>
+
+      <g class="n human" data-i="n-human"><rect x="20" y="160" width="140" height="84" rx="12"/><text x="90" y="197" text-anchor="middle">Человек</text><text class="s" x="90" y="216" text-anchor="middle">говорит и слушает</text></g>
+      <g class="n new" data-i="n-voice"><rect x="226" y="140" width="218" height="124" rx="12"/><text x="335" y="184" text-anchor="middle">Голос страницы</text><text class="s" x="335" y="205" text-anchor="middle">слова → сообщение</text><text class="s" x="335" y="222" text-anchor="middle">ответ → звук · перебивание</text></g>
+      <g class="n new chg" data-chg="map-service" data-i="n-pass"><rect x="520" y="26" width="190" height="64" rx="12"/><text x="615" y="53" text-anchor="middle">Служба голоса</text><text class="s" x="615" y="72" text-anchor="middle">позже · с платным поставщиком</text></g>
+      <g class="n ext" data-i="n-ears"><rect x="776" y="128" width="184" height="54" rx="12"/><text x="868" y="151" text-anchor="middle">Уши</text><text class="s" x="868" y="169" text-anchor="middle">первые — речь Chrome</text></g>
+      <g class="n ext" data-i="n-mouth"><rect x="776" y="194" width="184" height="54" rx="12"/><text x="868" y="217" text-anchor="middle">Рот</text><text class="s" x="868" y="235" text-anchor="middle">первый — голос Chrome</text></g>
+      <g class="n" data-i="n-session"><rect x="596" y="276" width="364" height="92" rx="12"/><text x="778" y="314" text-anchor="middle">Сессия</text><text class="s" x="778" y="334" text-anchor="middle">единственный мозг: читает сообщение, работает, пишет ответ</text></g>
+
+      <g class="a" data-i="a-speak"><path d="M160 184 L224 184" marker-end="url(#ah)"/><path class="hit" d="M160 184 L224 184"/><text class="s" x="192" y="174" text-anchor="middle">речь</text></g>
+      <g class="a" data-i="a-hear"><path d="M224 222 L162 222" marker-end="url(#ah)"/><path class="hit" d="M224 222 L162 222"/><text class="s" x="192" y="240" text-anchor="middle">звук</text></g>
+      <g class="a new chg" data-chg="map-ask" data-i="a-ask"><path d="M360 140 C360 80 440 58 518 58" marker-end="url(#ah)"/><path class="hit" d="M360 140 C360 80 440 58 518 58"/><text class="s" x="462" y="50" text-anchor="end">запрос допуска</text></g>
+      <g class="a new chg" data-chg="map-key" data-i="a-key"><path d="M710 58 C790 58 840 60 840 94" marker-end="url(#ah)"/><path class="hit" d="M710 58 C790 58 840 60 840 94"/><text class="s" x="852" y="70">ключ → допуск</text></g>
+      <g class="a new chg" data-chg="map-ears" data-i="a-ears"><path d="M444 170 C580 170 640 155 774 155" marker-end="url(#ah)" marker-start="url(#ah)"/><path class="hit" d="M444 170 C580 170 640 155 774 155"/><text class="s" x="608" y="148" text-anchor="middle">звук ⇄ слова</text></g>
+      <g class="a new chg" data-chg="map-mouth" data-i="a-mouth"><path d="M444 216 C580 216 640 221 774 221" marker-end="url(#ah)" marker-start="url(#ah)"/><path class="hit" d="M444 216 C580 216 640 221 774 221"/><text class="s" x="608" y="241" text-anchor="middle">текст ⇄ звук</text></g>
+      <g class="a new" data-i="a-msg"><path d="M400 264 C400 316 500 310 594 310" marker-end="url(#ah)"/><path class="hit" d="M400 264 C400 316 500 310 594 310"/><text class="s" x="500" y="288" text-anchor="middle">сообщение + «голос»</text></g>
+      <g class="a" data-i="a-ans"><path d="M594 344 C470 344 320 350 320 266" marker-end="url(#ah)"/><path class="hit" d="M594 344 C470 344 320 350 320 266"/><text class="s" x="452" y="366" text-anchor="middle">текст ответа по мере написания</text></g>
+    </svg>
+  </div>
+  <div class="legend"><span><i class="new"></i>новое</span><span><i></i>уже работает</span><span><i class="ext"></i>чужая служба</span></div>
+  <div class="say">Нажми на блок или стрелку.</div>
+</section>
+
+<section id="module" data-block class="chg" data-chg="module-block">
+  <h2>Поставщик речи — сменный модуль</h2>
+  <div class="card dia">
+    <svg viewBox="0 0 1000 250" role="img" aria-label="Разговор голосом знает один договор; поставщики речи стоят списком, работает первый годный">
+      <g class="n new" data-i="p-voice"><rect x="20" y="86" width="190" height="78" rx="12"/><text x="115" y="120" text-anchor="middle">Голос страницы</text><text class="s" x="115" y="140" text-anchor="middle">знает только договор</text></g>
+      <g class="n new" data-i="p-contract"><rect x="290" y="70" width="210" height="110" rx="12"/><text x="395" y="104" text-anchor="middle">Договор речи</text><text class="s" x="395" y="126" text-anchor="middle">уши: слова · договорил · отказ</text><text class="s" x="395" y="144" text-anchor="middle">рот: кусок · конец · замолчи</text><text class="s" x="395" y="162" text-anchor="middle">прозвучало · молчу · отказ</text></g>
+      <g class="n new" data-i="p-list"><rect x="560" y="96" width="120" height="58" rx="12"/><text x="620" y="122" text-anchor="middle">Список</text><text class="s" x="620" y="140" text-anchor="middle">первый годный</text></g>
+      <g class="n new" data-i="p-chrome"><rect x="760" y="16" width="220" height="48" rx="12"/><text x="870" y="37" text-anchor="middle">Речь Chrome</text><text class="s" x="870" y="54" text-anchor="middle">сделано · без ключей</text></g>
+      <g class="n" data-i="p-script"><rect x="760" y="74" width="220" height="48" rx="12"/><text x="870" y="95" text-anchor="middle">Речь по сценарию</text><text class="s" x="870" y="112" text-anchor="middle">для снимков и жестов</text></g>
+      <g class="n ext" data-i="p-paid"><rect x="760" y="132" width="220" height="48" rx="12" stroke-dasharray="5 4"/><text x="870" y="153" text-anchor="middle">Платный поставщик</text><text class="s" x="870" y="170" text-anchor="middle">позже · файл и строка в списке</text></g>
+      <g class="n ext" data-i="p-service"><rect x="760" y="190" width="220" height="48" rx="12" stroke-dasharray="5 4"/><text x="870" y="211" text-anchor="middle">Служба голоса</text><text class="s" x="870" y="228" text-anchor="middle">позже · ключ → допуск</text></g>
+      <g class="a" data-i="p-a1"><path d="M210 125 L288 125" marker-end="url(#ah)"/><path class="hit" d="M210 125 L288 125"/></g>
+      <g class="a" data-i="p-a2"><path d="M558 125 L502 125" marker-end="url(#ah)"/><path class="hit" d="M558 125 L502 125"/></g>
+      <g class="a" data-i="p-a3"><path d="M758 40 C720 40 720 112 682 114" marker-end="url(#ah)"/><path class="hit" d="M758 40 C720 40 720 112 682 114"/></g>
+      <g class="a" data-i="p-a4"><path d="M758 98 C730 98 720 122 682 124" marker-end="url(#ah)"/><path class="hit" d="M758 98 C730 98 720 122 682 124"/></g>
+      <g class="a" data-i="p-a5"><path d="M758 156 C730 156 720 134 682 134" marker-end="url(#ah)" stroke-dasharray="5 4"/><path class="hit" d="M758 156 C730 156 720 134 682 134"/></g>
+      <g class="a" data-i="p-a6"><path d="M870 190 L870 182" marker-end="url(#ah)" stroke-dasharray="5 4"/><path class="hit" d="M870 190 L870 182"/></g>
+    </svg>
+  </div>
+  <div class="legend"><span><i class="new"></i>сделано в первой версии</span><span><i></i>уже было</span><span><i class="ext"></i>позже</span></div>
+  <div class="say">Слово пользователя 1 дек.: «попробуем средствами Chrome» и «сделай её модульной, чтобы можно было потом дополнить». Нажми на блок или стрелку.</div>
+</section>
+
+<section id="time" data-block>
+  <h2>Как идёт разговор</h2>
+  <div class="chips" id="t-pick">
+    <button class="chip" data-sc="reply" aria-pressed="true">Реплика и ответ</button>
+    <button class="chip" data-sc="barge" aria-pressed="false">Перебил речь</button>
+    <button class="chip" data-sc="quiet" aria-pressed="false">Сказал, пока она молча работает</button>
+    <button class="chip" data-sc="ask" aria-pressed="false">Сессия задала вопрос</button>
+  </div>
+  <div class="card dia"><svg id="t-svg" viewBox="0 0 1000 300" role="img" aria-label="Шкала времени сценария"></svg></div>
+  <div class="legend"><span><i class="human"></i>человек</span><span><i class="ext"></i>поставщик речи</span><span><i class="work"></i>сессия</span><span><i class="new"></i>решение страницы</span></div>
+  <div class="say">Нажми на полосу или отметку.</div>
+</section>
+
+<section id="others" data-block>
+  <h2>Как делают другие</h2>
+  <div class="fam">
+    <div class="card pick">
+      <h3>Цепочка <small>берём</small></h3>
+      <div class="row"><span class="h">человек</span><i>→</i><span class="e">уши</span><i>→</i><span class="w">сам агент</span><i>→</i><span class="e">рот</span><i>→</i><span class="h">человек</span></div>
+      <div class="chips">
+        <button class="chip" data-i="o-claude">Claude, приложение</button><button class="chip" data-i="o-livekit">LiveKit Agents</button><button class="chip" data-i="o-pipecat">Pipecat</button><button class="chip" data-i="o-eleven">ElevenLabs Agents</button><button class="chip" data-i="o-voicemode">VoiceMode</button><button class="chip" data-i="o-cc">Claude Code /voice</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Собеседник перед агентом</h3>
+      <div class="row"><span class="h">человек</span><i>⇄</i><span class="e">голосовая модель</span><i>→ задача →</i><span class="w">агент</span><i>→ итог →</i><span class="e">пересказ</span></div>
+      <div class="chips">
+        <button class="chip" data-i="o-gptlive">GPT-Live + Codex</button><button class="chip" data-i="o-cursor">Cursor · Grok</button><button class="chip" data-i="o-happy">Happy</button><button class="chip" data-i="o-realtime">OpenAI Realtime</button><button class="chip" data-i="o-gemini">Gemini Live</button><button class="chip" data-i="o-moshi">Moshi, PersonaPlex</button>
+      </div>
+    </div>
+  </div>
+  <h3>Перебивание у всех — четыре вещи. Откуда каждая у нас</h3>
+  <div class="min">
+    <button data-i="m-detect">1 · Заметить речь<small>уши: «человек заговорил»</small></button>
+    <button data-i="m-cancel">2 · Отменить ответ<small>срочность «сейчас» — уже есть</small></button>
+    <button data-i="m-flush">3 · Выбросить звук<small>страница, без сети</small></button>
+    <button data-i="m-echo">4 · Не слышать себя<small>эхоподавление браузера</small></button>
+    <button data-i="m-heard">+ Что он услышал<small>пометка в сообщении</small></button>
+    <button data-i="m-uhu">+ «Угу» и ложная тревога<small>не строим</small></button>
+  </div>
+  <div class="say">Нажми на систему или на шаг.</div>
+</section>
+
+<section id="facts" data-block>
+  <h2>Замеры</h2>
+  <div class="grid">
+    <button class="card tile" data-i="x-int"><b>11–25 мс</b><span>от прерывания до конца хода — 5 прогонов, 4 модели</span></button>
+    <button class="card tile" data-i="x-kept"><b>4 из 4</b><span>моделей после прерывания знают, на каком слове оборвались</span></button>
+    <button class="card tile" data-i="x-tool"><b>6,1–8,4 с</b><span>тишина, когда сессия сразу уходит в команду на 3 с</span></button>
+    <button class="card tile" data-i="x-sum"><b>≈ 1,5–4,5 с</b><span>от конца фразы человека до первого звука ответа</span></button>
+  </div>
+  <div class="card bars">
+    <h3>От сообщения до конца первой фразы ответа, с</h3>
+    <div class="bar"><span>Haiku 5.5</span><div class="track"><button data-i="x-m-haiku" style="left:20.9%;width:54.8%" aria-label="Haiku: 1,0–3,8 с"></button></div></div>
+    <div class="bar"><span>Sonnet 5.5</span><div class="track"><button data-i="x-m-sonnet" style="left:32.6%;width:36%" aria-label="Sonnet: 1,6–3,4 с"></button></div></div>
+    <div class="bar"><span>Opus 5.5</span><div class="track"><button data-i="x-m-opus" style="left:19.5%;width:32.7%" aria-label="Opus: 1,0–2,6 с"></button></div></div>
+    <div class="bar"><span>Fable 5.2</span><div class="track"><button data-i="x-m-fable" style="left:20.5%;width:34.5%" aria-label="Fable: 1,0–2,8 с"></button></div></div>
+    <div class="bar"><span>собеседник</span><div class="track"><button class="o" data-i="x-m-front" style="left:4%;width:6%" aria-label="Голосовая модель: 0,2–0,5 с"></button></div></div>
+    <div class="ticks"><span></span><div><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div></div>
+  </div>
+  <div class="say">Нажми на число или полосу.</div>
+</section>
+
+<section id="screen" data-block>
+  <h2>Экран</h2>
+  <div class="shots">
+    <figure><img src="shots/listening-390-light.png" alt="Микрофон включён: поле говорит «Слушаю»" loading="lazy"><figcaption>микрофон включён</figcaption></figure>
+    <figure><img src="shots/hearing-390-light.png" alt="Слова человека встают в поле ввода, пока он говорит" loading="lazy"><figcaption>слова встают в поле</figcaption></figure>
+    <figure><img src="shots/speaking-390-light.png" alt="Сессия отвечает: кнопка показывает динамик" loading="lazy"><figcaption>сессия говорит</figcaption></figure>
+    <figure><img src="shots/barge-390-light.png" alt="Человек перебил: ход прерван, у сообщения пометка, на каких словах" loading="lazy"><figcaption>перебил</figcaption></figure>
+    <figure><img src="shots/queued-390-light.png" alt="Сказано во время тихой работы: сообщение в очереди" loading="lazy"><figcaption>сказал, пока она работает</figcaption></figure>
+  </div>
+  <div class="wide"><img src="shots/barge-1280-light.png" alt="Пульт: разговор голосом в обычной ленте сессии" loading="lazy"></div>
+  <div class="wide"><img src="shots/docs-1280-light.png" alt="Экран документов: у рабочей сессии тот же низ — рамка, текст сверху, под ним одна строка кнопок с микрофоном" loading="lazy"></div>
+  <div class="chips">
+    <button class="chip" data-i="s-button">одна кнопка</button><button class="chip" data-i="s-field">слова в поле ввода</button><button class="chip" data-i="s-feed">лента та же</button><button class="chip" data-i="s-stop">квадрат — замолчать</button><button class="chip chg" data-chg="low-chip" data-i="s-low">низ один на всех экранах</button><button class="chip chg" data-chg="acts-chip" data-i="s-acts">кнопки сессии в ряду</button><button class="chip" data-i="s-proto">что в прототипе подделка</button>
+  </div>
+  <div class="say">Снимки — настоящий экран разговора на подставном флоте: сценарий <span class="chg" data-chg="shots-n">32 шага из 32</span>, две ширины, две темы, мышью и пальцем.</div>
+</section>
+
+<section id="contract" data-block>
+  <h2>Договор</h2>
+  <div class="calls">
+    <div class="card call">
+      <h3>Сообщение сессии <small class="old">есть · + 1 поле</small></h3>
+      <div class="chips"><button class="chip mono" data-i="c-to">to</button><button class="chip mono" data-i="c-text">text</button><button class="chip mono" data-i="c-prio">priority</button><button class="chip mono new chg" data-chg="contract-voice" data-i="c-voice">voice</button><button class="chip mono new" data-i="c-heard">voice.heard</button></div>
+    </div>
+    <div class="card call">
+      <h3>Что видит сессия <small>новое</small></h3>
+      <div class="chips"><button class="chip mono new" data-i="c-tag">&lt;voice&gt;</button><button class="chip new chg" data-chg="contract-rule" data-i="c-rule">строка в инструкциях флота</button><button class="chip new" data-i="c-feed">пометка в ленте</button></div>
+    </div>
+    <div class="card call">
+      <h3>Служба голоса <small class="old chg" data-chg="later-service">позже · с платным поставщиком</small></h3>
+      <div class="chips"><button class="chip mono new chg" data-chg="contract-token" data-i="c-token">voice.token</button><button class="chip mono new" data-i="c-no">no_voice</button><button class="chip new chg" data-chg="contract-keys" data-i="c-keys">2 секрета</button></div>
+    </div>
+    <div class="card call">
+      <h3>Не меняется <small class="old">есть</small></h3>
+      <div class="chips"><button class="chip" data-i="c-now">«сейчас» прерывает ход</button><button class="chip" data-i="c-stream">текст ответа течёт на страницу</button><button class="chip" data-i="c-answer">ответ на вопрос сессии</button></div>
+    </div>
+  </div>
+  <div class="say">Нажми на поле.</div>
+</section>
+
+<section id="log" data-block>
+  <h2>Журнал</h2>
+  <div class="card dia">
+    <svg viewBox="0 0 1000 150" role="img" aria-label="Строка компьютера сессии и строка входа служб идут в историю флота">
+      <g class="n new chg" data-chg="log-turn" data-i="j-turn"><rect x="20" y="20" width="270" height="50" rx="12"/><text x="155" y="42" text-anchor="middle">voice.turn</text><text class="s" x="155" y="59" text-anchor="middle">компьютер сессии · на каждую реплику</text></g>
+      <g class="n chg" data-chg="log-call" data-i="j-call"><rect x="20" y="84" width="270" height="50" rx="12"/><text x="155" y="106" text-anchor="middle">запрос voice.token</text><text class="s" x="155" y="123" text-anchor="middle">вход служб · строка уже пишется</text></g>
+      <g class="n" data-i="j-store"><rect x="430" y="46" width="220" height="60" rx="12"/><text x="540" y="72" text-anchor="middle">История флота</text><text class="s" x="540" y="90" text-anchor="middle">одна таблица журнала</text></g>
+      <g class="n" data-i="j-metric"><rect x="770" y="46" width="210" height="60" rx="12"/><text x="875" y="72" text-anchor="middle">Мера</text><text class="s" x="875" y="90" text-anchor="middle">молчание до первого слова</text></g>
+      <g class="a" data-i="j-a1"><path d="M290 45 C350 45 370 66 428 66" marker-end="url(#ah)"/><path class="hit" d="M290 45 C350 45 370 66 428 66"/></g>
+      <g class="a" data-i="j-a2"><path d="M290 109 C350 109 370 88 428 88" marker-end="url(#ah)"/><path class="hit" d="M290 109 C350 109 370 88 428 88"/></g>
+      <g class="a" data-i="j-a3"><path d="M768 76 L652 76" marker-end="url(#ah)"/><path class="hit" d="M768 76 L652 76"/><text class="s" x="710" y="66" text-anchor="middle">запрос</text></g>
+    </svg>
+  </div>
+  <div class="say">Нажми на блок или стрелку.</div>
+</section>
+
+<section id="etalons" data-block>
+  <h2>Эталоны</h2>
+  <div class="calls">
+    <button class="card et" data-i="e-1"><h3>1 · Договорил — одно сообщение <small>страница</small></h3><div class="flow"><span>слова</span><i>→</i><span>в поле</span><i>→</i><span>«договорил»</span><i>→</i><span class="ok">1 сообщение с voice</span></div></button>
+    <button class="card et" data-i="e-2"><h3>2 · Перебил речь <small>страница</small></h3><div class="flow"><span>рот говорит</span><i>+</i><span>слова</span><i>→</i><span class="ok">рот молчит</span><i>→</i><span class="ok">«сейчас» + heard</span></div></button>
+    <button class="card et" data-i="e-3"><h3>3 · Тихая работа не прерывается <small>страница</small></h3><div class="flow"><span>рот молчит</span><i>+</i><span>реплика</span><i>→</i><span class="ok">«следующим»</span><span class="no">не «сейчас»</span></div></button>
+    <button class="card et" data-i="e-4"><h3>4 · Код не звучит <small>страница</small></h3><div class="flow"><span>текст · код · таблица</span><i>→</i><span class="ok">только текст</span></div></button>
+    <button class="card et" data-i="e-5"><h3>5 · Звучит только новое <small>страница</small></h3><div class="flow"><span>включил</span><i>→</i><span class="no">лента не читается</span><i>·</i><span>перебил</span><i>→</i><span class="no">остаток не звучит</span></div></button>
+    <button class="card et" data-i="e-6"><h3>6 · Вопрос сессии <small>страница</small></h3><div class="flow"><span>вопрос</span><i>→</i><span class="ok">звучит с вариантами</span><i>→</i><span>реплика</span><i>→</i><span class="ok">ответ на вопрос</span></div></button>
+    <button class="card et" data-i="e-7"><h3>7 · Выключил — тишина <small>страница</small></h3><div class="flow"><span>кнопка</span><i>→</i><span class="ok">рот молчит</span><span class="ok">оба соединения закрыты</span></div></button>
+    <button class="card et" data-i="e-8"><h3>8 · Поставщик оборвал связь <small>страница</small></h3><div class="flow"><span>соединение закрыто</span><i>→</i><span class="ok">голос выключен, причина словом</span><span class="no">сам не переподключается</span></div></button>
+    <button class="card et" data-i="e-9"><h3>9 · Десять минут тишины <small>страница</small></h3><div class="flow"><span>ни слов, ни речи 10 мин</span><i>→</i><span class="ok">голос выключен</span></div></button>
+    <button class="card et chg" data-chg="et-10" data-i="e-10"><h3>10 · Сессия видит голос <small>компьютер сессии</small></h3><div class="flow"><span>сообщение с voice</span><i>→</i><span class="ok">тег во вводе</span><span class="ok">пометка в ленте и в истории</span><span class="ok">строка журнала</span></div></button>
+    <button class="card et chg" data-chg="et-11" data-i="e-11"><h3>11 · Допуск вместо ключа <small>позже · служба голоса</small></h3><div class="flow"><span>нет ключа</span><i>→</i><span class="no">no_voice</span><i>·</i><span>есть</span><i>→</i><span class="ok">допуск поставщика</span><span class="ok">ключа в ответе нет</span></div></button>
+  </div>
+  <div class="say">Нажми на эталон: что на входе, что должно выйти и чьё это свойство.</div>
+</section>
+
+<section id="forks" data-block>
+  <h2>Решено и открыто</h2>
+  <div class="card fork">
+    <h3>1 · Кто говорит с человеком</h3>
+    <div class="opts">
+      <div class="opt rec"><b>рекомендую — сама сессия</b>
+        <div class="kv"><i>мозгов</i><span>1</span><i>слова человека</i><span>дословно</span><i>первый звук</i><span>≈ 1,5–4,5 с</span><i>пока работает</i><span>молчит между своими фразами</span><i>час в день</i><span>≈ $43 в месяц</span></div></div>
+      <div class="opt"><b>иначе — голосовой собеседник перед сессией</b>
+        <div class="kv"><i>мозгов</i><span>2</span><i>слова человека</i><span>в пересказе</span><i>первый звук</i><span>0,2–0,5 с</span><i>пока работает</i><span>разговор продолжается</span><i>час в день</i><span>≈ $90 в месяц</span></div></div>
+    </div>
+    <div class="chips"><button class="chip" data-i="f-1">почему так</button><button class="chip" data-i="f-1b">цена отмены</button></div>
+  </div>
+  <div class="card fork">
+    <h3>2 · Чьи уши и рот</h3>
+    <div class="opts">
+      <div class="opt rec chg" data-chg="fork-2-chrome"><b>решено словом пользователя — сначала речь Chrome</b>
+        <div class="kv"><i>конец реплики</i><span>по тишине</span><i>русский + английские слова</i><span>покажет проба голосом</span><i>голос</i><span>системный или сетевой Chrome</span><i>эхо без наушников</i><span>фильтр «это мои слова»</span><i>цена</i><span>0, ключей нет</span><i>звук</i><span>уходит на серверы Google</span></div></div>
+      <div class="opt"><b>позже, по замерам — Deepgram Flux + ElevenLabs Flash</b>
+        <div class="kv"><i>конец реплики</i><span>моделью, по смыслу</span><i>русский + английские слова</i><span>да</span><i>голос</i><span>русский без акцента</span><i>от вас</i><span>два ключа</span><i>час в день</i><span>≈ $43 в месяц</span></div></div>
+      <div class="opt"><b>позже, по замерам — всё на ключе OpenAI</b>
+        <div class="kv"><i>конец реплики</i><span>по смыслу</span><i>русский + английские слова</i><span>да</span><i>голос</i><span>русский заявлен, не слушали</span><i>от вас</i><span class="chg" data-chg="fork-2-key">один ключ OpenAI API — у флота его нет</span><i>час в день</i><span>≈ $19 в месяц</span></div></div>
+    </div>
+    <div class="chips"><button class="chip" data-i="f-2">почему так</button><button class="chip" data-i="f-2b">русского рта на Cloudflare нет</button></div>
+  </div>
+  <div class="chips">
+    <button class="chip" data-i="d-lock">экран заблокирован — разговора нет</button><button class="chip" data-i="d-iphone">iPhone: тише и моно</button><button class="chip" data-i="d-sub">субагенты и размышления не звучат</button><button class="chip" data-i="d-ws">без WebRTC</button><button class="chip" data-i="d-vad">своего детектора речи нет</button>
+  </div>
+  <div class="say">Развилка 2 решена словом пользователя; развилка 1 без ответа решена рекомендованным — говорит сама сессия. Нажми на метку.</div>
+</section>
+
+<section id="gate" data-block>
+  <h2>Гейт</h2>
+  <div class="grid">
+    <div class="card tile"><b>2 → 1</b><span>мозгов в разговоре: собеседник перед сессией не добавлен</span></div>
+    <div class="card tile"><b>0</b><span>нового в пути «прервать ход»: срочность «сейчас» уже есть</span></div>
+    <div class="card tile chg" data-chg="gate-tile-path"><b>4 → 0</b><span>посредников на пути звука: компьютер сессии, объект флота, свой объект голоса, проход службы</span></div>
+    <div class="card tile chg" data-chg="gate-tile-names"><b>+ 1 поле, + 1 запрос</b><span>поле — в существующем сообщении, запрос — допуск поставщика; новых кадров, адресов и способов входа — 0</span></div>
+  </div>
+  <pre><span class="chg" data-chg="gate-line">Гейт: дубликаты ответственности 2 → 0 · состояния 1 → 0 · логики 3 → 0 · смысла 3 → 0 · других 4 → 0 · лишние коммуникации 5 → 0 · циклы 0 → 0</span>
+Числа: модули — служб 18 → 19 (голос), страницы + 1 (голос разговора), компьютера сессии 0 · <span class="chg" data-chg="gate-numbers">имена контракта: запросы + 1 (voice.token), поля запроса + 1 (voice с heard; видно и в инструменте «написать сессии»), поля события ленты + 1, теги ввода сессии + 1, слова отказа + 1 (no_voice) · каналы + 2 (страница — уши, страница — рот; напрямую) · способы входа + 0 · секреты + 2 · настройки + 0 · строки журнала + 1</span> · ожидаемые ветки сбоев + 1 (поставщик речи оборвал соединение → голос выключен, причина словом) · эталоны + 11
+Работа: большая — меняет договор сообщения, добавляет модуль служб и двух внешних поставщиков
+Сделано:
+  1. Дубликат ответственности и состояния · голосовой собеседник перед сессией не добавлен: отвечает человеку и помнит разговор одна сессия · выигрыш: мозгов 2 → 1, контекстов разговора 2 → 1
+  2. Юнификация · перебивание · ход прерывает существующая срочность «сейчас» у сообщения; нового запроса и кадра нет · выигрыш: имён 0, замер 11–25 мс
+  3. Простые коммуникации · звук · <span class="chg" data-chg="gate-3">идёт от страницы к поставщику напрямую; через компьютер сессии, объект флота, отдельный объект голоса и проход службы не идёт · выигрыш: посредников 4 → 0</span>
+  4. Платформа раньше своего · конец реплики и «человек заговорил» решают уши; своего детектора речи на странице нет · выигрыш: мест, где решается «договорил», 2 → 1
+  5. Платформа раньше своего · нарезку текста на фразы делает рот; страница только не отдаёт ему код и таблицы<span class="chg" data-chg="gate-5">, своего поиска конца фразы на странице нет</span> · выигрыш: мест нарезки 2 → 1
+  6. Дубликат смысла · ключи поставщиков речи — секреты службы голоса, а не ключи флота: ключ флота значит «поставщик моделей для сессий» · выигрыш: смыслов у имени 2 → 1
+  7. Другой дубликат (формат) · своего протокола <span class="chg" data-chg="gate-7">для звука</span> нет: страница говорит документированным протоколом поставщика · выигрыш: имён своего протокола ≈ 6 → 0
+  8. Другой дубликат (журнал) · своего канала замеров со страницы нет: молчание до первого слова меряет компьютер сессии строкой журнала · выигрыш: каналов журнала 2 → 1
+  9. Лишняя устойчивость · ложное перебивание, «угу», переподключение к поставщику, запас на потерю пакетов не строятся: оборвалось — голос выключен, человек нажимает кнопку · веток восстановления + 0
+  10. Лимит операций · 10 минут без слов и речи — голос выключается: открытое соединение ушей стоит денег поминутно
+<span class="chg" data-chg="gate-11">  11. Другой дубликат (способ входа) и дубликат ответственности · ключ на короткий допуск меняет один запрос через общий вход служб; сокета с пропуском в адресе и второй проверки «кто пришёл» нет · выигрыш: способов входа + 1 → + 0, адресов прохода 2 → 0, запросов + 1</span>
+<span class="chg" data-chg="gate-12">  12. Платформа раньше своего · короткий допуск для браузера — документированный вход обоих поставщиков; своего прохода с ключом рядом с ним нет · выигрыш: посредник-пересыльщик на двух потоках звука 2 → 0</span>
+<span class="chg" data-chg="gate-13">  13. Другой дубликат (журнал) · своей строки на соединение у службы нет: запрос и отказ пишет общий вход служб · выигрыш: новых строк журнала 2 → 1</span>
+<span class="chg" data-chg="gate-14">  14. Дубликат смысла · heard — только слова в сообщении; числа с тем же именем в строке журнала нет, на его месте модель — по ней считается мера · выигрыш: смыслов у имени 2 → 1</span>
+<span class="chg" data-chg="gate-15">  15. Дубликат смысла · строка инструкций о голосе встаёт на место прежней «без тега пишет человек»: набрал — без тега, сказал — в теге · выигрыш: правил о теге 2 → 1</span>
+<span class="chg" data-chg="gate-16">  16. YAGNI · тембр рта один, настройки для него нет · выигрыш: настроек 1 → 0</span>
+<span class="chg" data-chg="gate-17">  17. Юнификация · низ разговора · вид рамки поля ввода один на большой разговор и колонку у документов; кнопки сессии — один набор на оба места; «Остановить» живёт кнопкой, не кнопкой и пунктом меню · выигрыш: видов низа 2 → 1, наборов кнопок сессии 2 → 1, мест «Остановить» 2 → 1</span>
+<span class="chg" data-chg="gate-18">  18. YAGNI и «сначала замеры» · первая версия — речь Chrome за тем же договором речи; служба голоса, секреты, запрос допуска и платные поставщики отложены до итогов пробы · выигрыш первой версии: модулей служб + 1 → + 0, запросов + 1 → + 0, секретов + 2 → 0, внешних поставщиков с ключом 2 → 0
+  19. Слабая связность · поставщик речи — модуль с одним договором (уши и рот, 4 + 4 имени) и списком «первый годный»; общий «рот по фразам» — одна часть на всех поставщиков, которые играют фразами · новый поставщик: 1 файл и 1 строка, правок голоса страницы 0</span>
+Развилки пользователю:
+  1. Кто говорит с человеком · рекомендую: сама сессия · иначе: голосовой собеседник перед сессией (GPT-Live) · не скажете иначе — сама сессия
+  2. Чьи уши и рот · рекомендую: Deepgram Flux Multilingual и ElevenLabs Flash, два ключа от вас · иначе: всё на ключе OpenAI · не скажете иначе — рекомендованные; до ключей шаг 1 не начать
+Не трогал как редакторское: подпись «доставлено» у прервавшего сообщения</pre>
+</section>
+
+<section id="order" data-block>
+  <h2>Порядок реализации</h2>
+  <div class="steps">
+    <div class="step chg" data-chg="order-v1-1"><b>1</b><div><h3>Договор</h3><p>Поле <code>voice</code> у сообщения сессии: сказано голосом и на каких словах ответа перебили.</p><p class="done"><code>git grep -c "voice: Voice" -- protocol/src/contracts/session.ts</code> — 0 → 1; тесты договора зелёные в CI.</p></div></div>
+    <div class="step chg" data-chg="order-v1-2"><b>2</b><div><h3>Компьютер сессии и инструкции</h3><p>Сказанное голосом встаёт во ввод сессии тегом; лента и история отдают слова человека и пометку; первое слово ответа пишет строку журнала <code>voice.turn</code> с моделью и молчанием. Инструкции флота называют тег на месте прежней строки о человеке.</p><p class="done">эталон 10 зелёный — тесты разговора компьютера сессии; тест инструкций называет <code>&lt;voice&gt;</code>.</p></div></div>
+    <div class="step chg" data-chg="order-v1-3"><b>3</b><div><h3>Модуль речи и страница</h3><p>Договор речи, список поставщиков, речь Chrome и речь по сценарию; голос разговора — кнопка, слова в поле, рот, перебивание, вопрос сессии, пределы. Фразы режет поставщик: поиска конца фразы на странице нет. Низ разговора — одна строка кнопок и одна строка значений; кнопки сессии — в ряду большого разговора.</p><p class="done">эталоны 1–9 зелёные — тесты фронта 368 → 368 + новые; <code>node docs/designs/voice-live/shots.mjs</code> — 32 из 32 на настоящем коде; <code>git grep -c lastStop -- web/src</code> — 2 → 0; поставщиков в списке — 2, новый — файл и строка.</p></div></div>
+    <div class="step chg" data-chg="order-v1-4"><b>4</b><div><h3>Живая проверка</h3><p>В коробке: сообщение с пометкой голоса доходит до модели тегом с услышанным, в истории — слова человека и пометка, в истории флота — строка <code>voice.turn</code>.</p><p class="done">строка списка «связь сессий и карточки входящего» — шаг «сказанное голосом» зелёный: шагов 8 → 9.</p></div></div>
+    <div class="step chg" data-chg="order-v1-5"><b>5</b><div><h3>Проба голосом — человек</h3><p>Микрофона у проверок нет: русскую речь с английскими словами, перебивание без наушников и голос слушает человек на выложенной странице в Chrome. Молчание сессии до первого слова — число из <code>voice.turn</code> в истории флота.</p><p class="done">в истории флота строк <code>voice.turn</code> — 0 → больше 0 после первого разговора; молчание — число против 1,0–3,8 с из опыта.</p></div></div>
+    <div class="step chg" data-chg="order-v1-6"><b>6</b><div><h3>Позже, по итогам пробы: платный поставщик</h3><p>Где речь Chrome не справилась — опыт на десяти русских фразах у трёх кандидатов (OpenAI целиком; Deepgram с ElevenLabs; Deepgram с Azure), затем поставщик файлом в список и служба голоса, которая меняет ключ на короткий допуск. Договор речи и голос страницы при этом не меняются.</p><p class="done">не входит в первую версию; строка «Готово» пишется вместе с выбором поставщика.</p></div></div>
+  </div>
+</section>
+</main>
+
+<script>
+(() => {
+  const J = (o) => "<pre>" + (typeof o === "string" ? o : JSON.stringify(o, null, 1)).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</pre>";
+  const L = (href, t) => ' <a href="' + href + '" target="_blank" rel="noopener">' + t + "</a>";
+  const SAY = {
+    "p-voice": ["Голос страницы.", "Хук разговора: отдаёт сказанное сообщением, отдаёт рту текст ответа, глушит рот при перебивании. О поставщике знает только договор — какой он, ему всё равно."],
+    "p-contract": ["Договор речи.", "Уши говорят странице три вещи: слова реплики по мере речи, «договорил» с полной репликой, отказ с причиной. Рту страница говорит четыре: очередной кусок текста, конец ответа, «замолчи», «больше не нужен». Рот отвечает: какие слова прозвучали, «молчу», отказ. Распознать речь, решить конец реплики, не слышать себя и нарезать фразы — дело поставщика."],
+    "p-list": ["Список поставщиков.", "Один список; работает первый годный в этом браузере. Годных нет — кнопки микрофона на странице нет." + J("const PROVIDERS = [scriptedSpeech(), chromeSpeech()];")],
+    "p-chrome": ["Речь Chrome — первый поставщик.", "Распознавание и синтез, встроенные в браузер: ключей и своей службы не нужно. Конец реплики — по тишине. Свой рот из микрофона Chrome не вычитает, поэтому уши отбрасывают слова, которые рот только что произнёс; надёжно — в наушниках. Звук микрофона идёт на серверы Google. Отказ распознавания (нет микрофона, запрещён, нет связи) выключает голос с причиной."],
+    "p-script": ["Речь по сценарию.", "Для снимков и жестов: слова человека подаёт сценарий, рот «говорит» по часам и записывает сказанное. Годна только на подставном флоте под автоматикой."],
+    "p-paid": ["Платный поставщик — позже.", "Потоковые уши с концом реплики по смыслу и рот с русским голосом. Встаёт файлом с тем же договором и строкой в списке — перед речью Chrome. Кого брать, решит опыт на десяти русских фразах."],
+    "p-service": ["Служба голоса — позже.", "Нужна только платному поставщику: держит его ключ и меняет на короткий допуск, с которым страница соединяется сама. У речи Chrome ключа нет — службы в первой версии нет."],
+    "p-a1": ["Только договор.", "Голос страницы зовёт уши и рот по договору и проверяется на подделке поставщика — эталоны 1–9."],
+    "p-a2": ["Первый годный.", "Список отдаёт одного поставщика на всё время страницы."],
+    "p-a3": ["Речь Chrome в списке.", "Годна, когда в браузере есть и распознавание, и синтез."],
+    "p-a4": ["Речь по сценарию в списке.", "Стоит первой, но годна только под автоматикой."],
+    "p-a5": ["Дополнить.", "Файл поставщика и строка в списке. Голос страницы и договор не меняются."],
+    "p-a6": ["Ключ → допуск.", "Запрос допуска и секреты появятся вместе с первым платным поставщиком."],
+    "n-human": ["Человек.", "Говорит в микрофон телефона или компьютера и слышит ответ. Руками ничего не делает: начал говорить — его слушают, замолчал — сообщение ушло."],
+    "n-voice": ["Голос страницы — новое.", "Часть экрана разговора. Делает три вещи: отдаёт сказанное человеком сообщением сессии, отдаёт рту текст её ответа по мере прихода и глушит рот, когда человек заговорил поверх. Распознавать речь и синтезировать звук сама не умеет."],
+    "n-pass": ["Служба голоса — новое.", "Держит ключи поставщиков и по запросу страницы меняет ключ на короткий допуск. Звук через неё не идёт: с допуском страница сама открывает соединение у поставщика. Ключ в браузер не попадает."],
+    "n-ears": ["Уши — чужая служба.", "Потоковое распознавание речи. Присылает три события: человек заговорил, слова реплики по мере речи, человек договорил. Конец реплики решает модель по смыслу, а не по длине паузы: «добавь в раздел… э-э… выкладки» не режется пополам." + J({ type: "StartOfTurn" }) + J({ type: "Update", transcript: "добавь в раздел выкладки" }) + J({ type: "EndOfTurn", transcript: "добавь в раздел выкладки шаг про откат" })],
+    "n-mouth": ["Рот — чужая служба.", "Потоковый синтез: принимает текст кусками, как он приходит от сессии, сам режет на фразы и возвращает звук вместе с тем, какие знаки в каком куске звука." + J({ text: "Берусь. Сначала посмотрю, " }) + J({ audio: "…", alignment: { chars: ["Б", "е", "р", "у", "с", "ь"], charStartTimesMs: [0, 61, 110, 158, 201, 262] } })],
+    "n-session": ["Сессия — уже работает.", "Единственный мозг разговора. Получает слова человека обычным сообщением, работает как всегда и пишет ответ текстом. О голосе знает одно: человек сейчас слушает, а не читает."],
+    "a-speak": ["Речь.", "Микрофон открыт всё время разговора. Эхо собственного ответа из динамика вычитает браузер."],
+    "a-hear": ["Звук ответа.", "Страница проигрывает куски звука и помнит, какие слова уже прозвучали."],
+    "a-ask": ["Запрос допуска.", "Обычный запрос службы — тем же входом, с тем же пропуском и той же строкой журнала, что любой запрос страницы. Допуск ушей нужен раз на включение голоса; допуск рта — на каждое его соединение: берётся, когда реплика ушла, пока сессия думает." + J({ type: "voice.token", side: "mouth" }) + J({ ok: true, result: { token: "sutkn_9f2c…" } })],
+    "a-key": ["Ключ → допуск.", "Служба зовёт документированный вход поставщика. Допуск ушей живёт 30 с, допуск рта — 15 минут и гаснет с первым соединением: оба нужны только в момент открытия. Не откроется соединение по допуску на опыте шага 1 — для этого поставщика служба становится проходом сокета." + L("https://developers.deepgram.com/guides/fundamentals/token-based-authentication", "уши") + L("https://elevenlabs.io/docs/api-reference/tokens/create", "рот")],
+    "a-ears": ["Страница ⇄ уши, напрямую.", "В уши — звук микрофона, 16 кГц. Обратно — слова реплики и два события: человек заговорил, человек договорил."],
+    "a-mouth": ["Страница ⇄ рот, напрямую.", "В рот — текст ответа кусками. Обратно — звук и разметка, какие знаки в каком куске."],
+    "a-msg": ["Сообщение + пометка голоса.", "Тот же запрос, каким сообщение уходит из поля ввода. Новое в нём — одно поле." + J({ type: "message", to: "docs@laptop", text: "Стоп, сначала покажи, что там сейчас", priority: "now", voice: { heard: "Сначала посмотрю, что уже есть" } })],
+    "a-ans": ["Текст ответа — уже течёт.", "Страница и сегодня получает ответ сессии по мере написания, пачками раз в 0,1 с. Голос читает тот же поток, второго пути нет."],
+
+    "o-claude": ["Claude, приложение.", "Голосовой режим «по очереди»: человек заговорил — Claude замолкает и слушает. По умолчанию без рук, в шуме — нажать и говорить. В Claude Code такого режима нет." + L("https://support.claude.com/en/articles/11101966-use-voice-mode", "источник")],
+    "o-livekit": ["LiveKit Agents.", "Перебивание — с 0,5 с речи. Молчание 2 с после него — ложная тревога, агент продолжает с места. Отдельная модель отличает «угу» от перебивания: по данным LiveKit, отсекает около половины срабатываний." + L("https://docs.livekit.io/agents/logic/turns/adaptive-interruption-handling/", "источник")],
+    "o-pipecat": ["Pipecat.", "Кадр прерывания проходит по всей цепочке мимо очередей: модель обрывает ответ, рот бросает текст, выход выбрасывает звук. В память агента идёт только то, что прозвучало. Код и таблицы помечаются и пропускаются." + L("https://docs.pipecat.ai/pipecat/fundamentals/interruptions.md", "источник")],
+    "o-eleven": ["ElevenLabs Agents.", "После перебивания присылает обрезанный текст ответа, чтобы экран совпал с услышанным. Если модель медлит дольше 3 с — заполнитель «хмм»." + L("https://elevenlabs.io/docs/eleven-agents/customization/conversation-flow.md", "источник")],
+    "o-voicemode": ["VoiceMode.", "Инструмент «поговорить» зовёт сам агент Claude Code. Перебивания нет." + L("https://github.com/mbailey/voicemode", "источник")],
+    "o-cc": ["Claude Code /voice.", "Только диктовка: речь в текст поля ввода, 20 языков с русским. Ответ не звучит, перебивать нечего. Работает в терминале и редакторе, не через SDK." + L("https://code.claude.com/docs/en/voice-dictation.md", "источник")],
+    "o-gptlive": ["GPT-Live + Codex.", "Голосовая модель слушает и говорит одновременно, $0,05 за минуту. Долгую работу отдаёт агенту кода отдельным путём и пересказывает итог своими словами. OpenAI прямо пишет: готовый ответ агента не значит, что человек его услышал." + L("https://developers.openai.com/api/docs/guides/live-delegation.md", "источник")],
+    "o-cursor": ["Cursor · Grok.", "Голосовой агент передаёт работу агенту кода в том же чате и разговаривает дальше. Что сказать вслух, решает агент кода: короткие заметки о ходе и итог." + L("https://docs.grok.com/build/agents-window/agent/voice-chat", "источник")],
+    "o-happy": ["Happy.", "Голосовой агент ElevenLabs с инструментом «написать в Claude Code». Итоги сессии ждут, пока оба замолчат. Говорят оба — это не перебивание." + L("https://github.com/slopus/happy/blob/main/docs/voice-architecture.md", "источник")],
+    "o-realtime": ["OpenAI Realtime.", "Сервер замечает речь; клиент выбрасывает звук и сообщает, до какой миллисекунды проиграл, — непроигранное удаляется из памяти модели. Для браузера советуют WebRTC." + L("https://developers.openai.com/api/docs/guides/realtime-conversations", "источник")],
+    "o-gemini": ["Gemini Live.", "Сервер шлёт «прервано», клиент чистит очередь звука. В памяти остаётся отправленное, а не услышанное." + L("https://aistudio.google.com/docs/live-api/capabilities", "источник")],
+    "o-moshi": ["Moshi, PersonaPlex.", "Модели «речь в речь» без очереди реплик: смена говорящего за 0,17–0,24 с. Мозг слабый, долгую работу с инструментами не ведут — годятся только собеседником перед агентом." + L("https://arxiv.org/abs/2410.00037", "источник")],
+    "m-detect": ["Заметить речь.", "Событие ушей «человек заговорил» приходит, когда распознаны слова. Кашель и стук его не дают."],
+    "m-cancel": ["Отменить ответ.", "Сообщение со срочностью «сейчас» уже прерывает ход: кнопка-молния в поле ввода делает то же. Замер: ход кончается через 11–25 мс."],
+    "m-flush": ["Выбросить звук.", "Рот замолкает на странице, без обращения к сети: очередь звука сброшена, соединение с поставщиком закрыто."],
+    "m-echo": ["Не слышать себя.", "Chrome на компьютере вычитает из микрофона весь звук, который сам играет, — перебивание работает без наушников. iPhone вычитает тоже, но делает звук тише и моно. Android зависит от телефона — проверяется в шаге 6." + L("https://developer.chrome.com/blog/chrome-141-beta", "источник")],
+    "m-heard": ["Что он услышал.", "Сессия после прерывания помнит всё, что успела написать, — а прозвучало меньше: рот отстаёт от текста. Страница знает, какие слова прозвучали, и называет последние в сообщении." + J({ voice: { heard: "Сначала посмотрю, что уже есть" } })],
+    "m-uhu": ["«Угу» и ложная тревога — не строим.", "У LiveKit на это отдельная модель и таймер на 2 с. У нас «угу» перебивает, как любое слово; оборванный ответ целиком остаётся на экране. Понадобится — решим по замерам."],
+
+    "x-int": ["Прерывание — 11–25 мс.", "Опыт 1 дек.: посреди ответа из десяти фраз вызвано прерывание хода. Ход закрывался через 25, 11, 18, 13 и 16 мс — Haiku дважды, Sonnet, Opus, Fable. Следующее сообщение сессия брала сразу."],
+    "x-kept": ["Оборванный текст остаётся.", "После прерывания каждую модель спросили, на чём она остановилась. Все четыре назвали оборванное слово: «Ка», «Кл», «реж»." + J("Fable: На третьем: я успел сказать два полных предложения и оборвался\nна третьем, последние слова были «после этого данные реж».")],
+    "x-tool": ["Тишина перед инструментом.", "Просьба «запусти команду на 3 секунды и скажи, что вывела»: все четыре модели сразу вызвали инструмент и заговорили только после него — через 6,1–8,4 с. Поэтому инструкция флота просит сессию в голосовом разговоре сказать фразу до долгой работы."],
+    "x-sum": ["Из чего складывается.", "Уши: конец реплики ≈ 0,3–0,5 с по данным поставщика — на русском не проверено, шаг 1. Сессия: 1,0–3,8 с до конца первой фразы — замер. Рот: ≈ 0,1–0,2 с до первого звука. Между людьми пауза — 0,2 с."],
+    "x-m-haiku": ["Haiku 5.5 · 1,0–3,8 с.", "Шесть ходов в двух прогонах: 3,8 · 1,5 · 2,0 · 2,1 · 1,2 · 1,0 с. Первый ход разговора — самый долгий."],
+    "x-m-sonnet": ["Sonnet 5.5 · 1,6–3,4 с.", "Три хода: 3,1 · 3,4 · 1,6 с."],
+    "x-m-opus": ["Opus 5.5 · 1,0–2,6 с.", "Три хода: 2,6 · 1,0 · 2,0 с."],
+    "x-m-fable": ["Fable 5.2 · 1,0–2,8 с.", "Три хода: 2,8 · 1,0 · 1,4 с. Разговор пустой; в сессии с полным контекстом будет дольше — это покажет строка журнала."],
+    "x-m-front": ["Голосовая модель · 0,2–0,5 с.", "Смена говорящего у моделей «речь в речь» — по данным их авторов. Это скорость отклика «понял», а не ответа по делу: работу всё равно делает сессия."],
+
+    "s-button": ["Одна кнопка.", "Микрофон рядом со скрепкой. Нажал — разговор голосом, нажал ещё раз — конец. Значок показывает, чья очередь: микрофон — слушаю, микрофон в кольце — слышу, динамик — говорю."],
+    "s-field": ["Слова в поле ввода.", "Что распознано, видно там же, где набирают текст. Набранное до этого уходит вместе со сказанным одним сообщением."],
+    "s-feed": ["Лента та же.", "Сказанное — обычное сообщение со значком микрофона; у перебившего — на каких словах. Ответ сессии целиком в ленте: код, таблицы и то, что не дозвучало."],
+    "s-stop": ["Квадрат — замолчать.", "Та же кнопка «Прервать ход». В разговоре голосом она ещё и глушит рот; ход кончился, а рот договаривает — видна тоже."],
+    "s-low": ["Низ один на всех экранах.", "Слово пользователя 1 дек.: нижняя полоса — в одну строку, как на экране документов. Рамка, в ней текст во всю ширину, под ним одна строка кнопок: слева скрепка и микрофон, справа прервать, «сейчас», отправить. Ряд значений под рамкой — тоже одна строка. Вид один на большой разговор и на колонку рядом с документами; сценарий меряет строки на 1280 и 390."],
+    "s-acts": ["Кнопки сессии в ряду.", "Слово пользователя 1 дек.: на большом разговоре те же кнопки, что в колонке. Остановить или запустить, перезапустить, очистить — один набор на оба места; «Остановить» из меню «ещё» ушло. На телефоне, чтобы ряд остался одной строкой, фокус и ведомый стоят пунктами в «ещё»: имени модели в ряду остаётся 78 px, как до новых кнопок."],
+    "s-proto": ["Что в прототипе подделка.", "Флот подставной: сессия отвечает заготовкой. Вместо поставщиков — распознавание и синтез самого Chrome; эхо они не вычитают, поэтому слушать в наушниках. Экран и логика перебивания — настоящий код."],
+
+    "c-to": ["to.", "Позывной сессии. Не меняется."],
+    "c-text": ["text.", "Слова человека, как их распознали уши. Не меняется."],
+    "c-prio": ["priority.", "Перебил речь — <code>now</code>: ход, который ещё пишет ответ, прерывается. Сказал, пока рот молчит, — без срочности: сообщение встанет после нынешнего шага, работа не рвётся. Значения те же, что у двух кнопок отправки."],
+    "c-voice": ["voice — новое поле.", "Есть — человек сказал это голосом и слушает ответ. Поле видно и в инструменте «написать сессии» у самих сессий; от сессии оно ничего не меняет: голосом говорит только человек." + J({ to: "docs@laptop", text: "Добавь в раздел выкладки шаг про откат", voice: {} })],
+    "c-heard": ["voice.heard — новое.", "Только у перебившего: последние слова ответа, которые успели прозвучать." + J({ to: "docs@laptop", text: "Стоп, сначала покажи, что там сейчас", priority: "now", voice: { heard: "Сначала посмотрю, что уже есть" } })],
+    "c-tag": ["Тег во вводе сессии.", "Компьютер сессии оборачивает сказанное, как уже оборачивает сообщения от других сессий. Собирает тег одно место." + J('<voice heard="Сначала посмотрю, что уже есть">\nСтоп, сначала покажи, что там сейчас\n</voice>')],
+    "c-rule": ["Строка в инструкциях флота.", "Сессия читает её один раз в начале разговора. Строка встаёт на место прежней «без тега пишет человек»: набрал — без тега, сказал — в теге." + J("Сообщение в теге <voice> человек сказал голосом и ответ слушает: отвечай коротко и разговорно; перед долгой работой скажи одной фразой, что делаешь; код, таблицы и пути пиши как обычно — он увидит их на экране, вслух они не звучат. heard — на каких твоих словах он тебя перебил.")],
+    "c-feed": ["Пометка в ленте.", "Событие сообщения человека несёт то же поле — страница рисует значок микрофона и слова, на которых перебили." + J({ type: "user", uuid: "m4f", from: "phone~a@b.c", voice: { heard: "Сначала посмотрю, что уже есть" }, message: { role: "user", content: "Стоп, сначала покажи, что там сейчас" } })],
+    "c-token": ["voice.token — новый запрос.", "side — уши или рот. Ответ — короткий допуск поставщика; ключа в ответе нет." + J({ type: "voice.token", side: "ears" }) + J({ ok: true, result: { token: "eyJhbGciOi…" } })],
+    "c-no": ["no_voice.", "Ключа поставщика у флота нет — отказ словом; страница показывает его и выключает микрофон."],
+    "c-keys": ["Два секрета.", "Ключ ушей и ключ рта — секреты службы, как ключи хранилища. Тембр рта выбран один; настройки для него нет."],
+    "c-now": ["«Сейчас» прерывает ход.", "Работает с 15 нояб.: прерывание, затем сообщение."],
+    "c-stream": ["Текст ответа течёт на страницу.", "Каждое добавление текста — событие ленты; пачки раз в 0,1 с."],
+    "c-answer": ["Ответ на вопрос сессии.", "Сессия ждёт ответа на свой вопрос — сказанное уходит существующим запросом ответа, текстом." + J({ type: "answer", to: "docs@laptop", ask: "toolu_01Hq", answer: "от main" })],
+
+    "j-turn": ["voice.turn — новая строка.", "Пишет компьютер сессии, когда на голосовую реплику пришло первое слово ответа." + J({ msg: "voice.turn", session: "docs@laptop", data: { cut: true, model: "claude-fable-5-2", first_ms: 1840 } })],
+    "j-call": ["Строка запроса — уже пишется.", "Вход служб пишет строку на каждый запрос и отказ: кто, сколько миллисекунд, слово отказа. Своей строки у службы голоса нет." + J({ msg: "запрос", type: "voice.token", from: "phone~a@b.c", ms: 140, ok: true }) + J({ msg: "отказ", type: "voice.token", from: "phone~a@b.c", word: "no_voice" })],
+    "j-store": ["История флота.", "Таблица журнала, куда уже идут строки компьютеров и служб. Нового журнала нет."],
+    "j-metric": ["Мера.", "Молчание сессии до первого слова по моделям и доля перебитых реплик — одним запросом. Время ушей и рта меряется опытом в шаге 1 и живой проверкой в шаге 6."],
+    "j-a1": ["Тем же путём, что весь журнал компьютера.", "Уже работает."],
+    "j-a2": ["Тем же входом, что строки других служб.", "Уже работает."],
+    "j-a3": ["Запрос к истории.", "Сравнение «до» нет: функции не было. Первое число — после шага 6."],
+
+    "e-1": ["Эталон 1.", "Уши присылают слова три раза и «договорил» — в поле три раза меняется текст, сессии уходит одно сообщение с <code>voice</code>, поле пустое. Чьё: слово пользователя 1 дек. — «аудио-общение с сессией»."],
+    "e-2": ["Эталон 2.", "Рот говорит, уши присылают слова — рот получает «замолчи» до конца реплики; сообщение уходит со срочностью <code>now</code> и словами, которые прозвучали. Чьё: слово пользователя 1 дек. — «с перебиванием»."],
+    "e-3": ["Эталон 3.", "Ход идёт, рот молчит, человек сказал реплику — сообщение уходит без срочности. Чьё: код — так ведёт себя обычная отправка во время хода."],
+    "e-4": ["Эталон 4.", "Ответ: фраза, блок кода, таблица, фраза — рту уходят две фразы без знаков разметки. Чьё: факт — так делают Pipecat и Cursor; слово пользователя не сказано, развилки нет."],
+    "e-5": ["Эталон 5.", "Включение голоса в сессии с историей — рту не уходит ничего. После перебивания текст прерванного ответа, пришедший позже, рту не уходит. Чьё: факт — ошибка, найденная в прототипе."],
+    "e-6": ["Эталон 6.", "У сессии открыт вопрос — рот получает его текст и варианты; следующая реплика уходит ответом на вопрос, а не сообщением. Чьё: код — вопрос получает тот, кто дал задачу."],
+    "e-7": ["Эталон 7.", "Кнопка выключения посреди речи — рот замолчал, оба соединения закрыты. Чьё: правило о штатной остановке."],
+    "e-8": ["Эталон 8.", "Соединение с ушами закрылось само — голос выключен, человеку показана причина. Повторного подключения нет. Чьё: правило «система ловит, агент чинит»."],
+    "e-9": ["Эталон 9.", "Часы теста: 10 минут без слов и без речи — голос выключается. Чьё: правило о пределе у каждой операции; 10 минут — как у Cursor."],
+    "e-10": ["Эталон 10.", "Сообщение с <code>voice.heard</code> — во вводе сессии тег с этими словами, в ленте событие с пометкой, в журнале строка после первого слова ответа. История после перезагрузки страницы несёт ту же пометку, тега в тексте сообщения не видно. Чьё: слово пользователя 1 дек."],
+    "e-11": ["Эталон 11.", "Секрета нет — <code>no_voice</code>. Секрет есть — подставной поставщик получает запрос с ключом в заголовке, страница получает его допуск; ключа в ответе нет. Отказ без пропуска — свойство общего входа служб, у него свой эталон. Чьё: правило о контракте и секретах."],
+
+    "f-1": ["Почему сама сессия.", "Собеседник перед сессией — второй мозг: он решает, что передать сессии и как пересказать её ответ. Точная инструкция «поправь третий аргумент в retry» доходит в пересказе модели слабее. Память разговора оказывается в двух местах. Цена цепочки — первый звук через секунды, а не доли секунды, и тишина, пока сессия работает молча; её закрывает фраза сессии перед работой."],
+    "f-1b": ["Цена отмены — небольшая.", "Собеседника можно поставить позже поверх того же: он пользуется тем же сообщением и той же лентой. Переписывается только голос страницы. Обратно — тоже."],
+    "f-2": ["Почему эти двое.", "Уши Deepgram Flux Multilingual: конец реплики моделью, событие «заговорил», русский со вставками английского, $0,0078 за минуту — около $14 в месяц при часе в день, первые месяцы покрывает стартовый кредит $200. Рот ElevenLabs Flash: принимает текст кусками и размечает, какие знаки в каком звуке, первый звук ≈ 0,1 с, $40 за миллион знаков — около $29. Числа — с прайсов 1 дек., качество на русском проверяет шаг 1."],
+    "f-2b": ["Русского рта на Cloudflare нет.", "Синтез Workers AI — английский, испанский и ещё пять языков без русского. Распознавание русского есть (Nova-3), но без модельного конца реплики. Поэтому поставщики внешние." + L("https://developers.cloudflare.com/workers-ai/platform/pricing/", "источник")],
+    "d-lock": ["Экран заблокирован — разговора нет.", "iPhone глушит микрофон скрытой страницы и через полминуты закрывает его. Разговор идёт, пока страница открыта. Это граница веб-приложения, не дизайна."],
+    "d-iphone": ["iPhone: тише и моно.", "Пока открыт микрофон, Safari играет звук на уровне звонка; AirPods переходят в режим звонка. Открытые ошибки WebKit 236219 и 311451."],
+    "d-sub": ["Субагенты и размышления не звучат.", "Звучат только слова самой сессии. Потока текста субагентов SDK и не даёт."],
+    "d-ws": ["Без WebRTC.", "Звук идёт обычным соединением: 16 кГц без сжатия — 32 КБ в секунду. При потере пакета речь придёт к ушам с задержкой, но придёт. Понадобится — заменим по замерам."],
+    "d-vad": ["Своего детектора речи нет.", "«Заговорил» и «договорил» решают уши. Детектор в браузере — ещё 11 МБ кода и второе место того же решения."],
+  };
+  const show = (el, key) => {
+    const sec = el.closest("section");
+    const [title, body] = SAY[key ?? el.dataset.i];
+    for (const x of sec.querySelectorAll(".on")) x.classList.remove("on");
+    el.classList.add("on");
+    sec.querySelector(".say").innerHTML = "<b>" + title + "</b> " + body;
+  };
+  const wire = (el) => {
+    el.addEventListener("click", () => show(el));
+    if (el.tagName !== "BUTTON") { el.setAttribute("tabindex", "0"); el.setAttribute("role", "button"); el.addEventListener("keydown", (e) => e.key === "Enter" && show(el)); }
+  };
+  for (const el of document.querySelectorAll("[data-i]")) wire(el);
+
+  // шкала времени: полосы — кто когда занят; отметки — решения страницы
+  const LANES = ["Человек", "Уши", "Рот", "Сессия"];
+  const SC = {
+    reply: { end: 12, bars: [
+      [0, 0.2, 2.2, "human", "«Добавь шаг про откат»", "Человек говорит.", "Слова появляются в поле ввода по мере речи."],
+      [1, 0.4, 2.6, "ext", "слушают", "Уши слушают.", "После конца речи модель ещё ≈ 0,3–0,5 с решает, что мысль закончена."],
+      [3, 2.6, 4.2, "work", "думает", "Сессия прочитала сообщение.", "До конца первой фразы ответа — 1,0–3,8 с по замеру на четырёх моделях."],
+      [3, 4.2, 6.2, "work", "пишет", "Сессия пишет начало ответа.", "«Берусь. Сначала посмотрю, что уже есть»."],
+      [3, 6.2, 9.6, "idle", "инструменты", "Сессия работает молча.", "Рту нечего говорить; на экране видно, чем занята."],
+      [3, 9.6, 11.2, "work", "пишет итог", "Сессия пишет итог.", "Код и таблица из итога остаются на экране."],
+      [2, 4.4, 7.0, "ext", "говорит", "Рот говорит начало ответа.", "Первый звук — через ≈ 0,1–0,2 с после первой фразы текста. Рот отстаёт от текста: человек слышит медленнее, чем сессия пишет."],
+      [2, 9.9, 11.8, "ext", "говорит", "Рот говорит итог.", "Ход уже кончился, рот договаривает."],
+    ], marks: [
+      [2.6, 0, 3, "сообщение", "«Договорил» → сообщение.", "Одна реплика — одно сообщение сессии. Сессия свободна — срочность не нужна." + J({ to: "docs@laptop", text: "Добавь шаг про откат", voice: {} })],
+    ] },
+    barge: { end: 12, bars: [
+      [3, 0, 3.4, "work", "пишет ответ", "Сессия пишет длинный ответ.", "Она не знает, что её перебивают, пока не придёт сообщение."],
+      [3, 3.4, 5.0, "cut", "прервано", "Этот текст написан, но не прозвучал.", "В памяти сессии он остаётся — поэтому в сообщении названо, что человек услышал."],
+      [2, 0.3, 2.6, "ext", "говорит", "Рот говорит.", "Отстаёт от текста на секунду-две."],
+      [2, 2.6, 5.0, "cut", "молчит", "Рот заглушён.", "Очередь звука сброшена на странице, без сети. Новый текст прерванного ответа рту не идёт."],
+      [0, 2.2, 4.6, "human", "«Стоп, сначала покажи…»", "Человек говорит поверх ответа.", "Своё эхо из динамика микрофон не слышит: его вычитает браузер."],
+      [1, 2.2, 5.0, "ext", "слушают", "Уши слушают.", "«Заговорил» приходит с первыми распознанными словами."],
+      [3, 5.0, 6.4, "work", "думает", "Сессия читает новое сообщение.", "Прежний ход закрыт за 11–25 мс."],
+      [3, 6.4, 9.0, "work", "пишет", "Новый ответ."],
+      [2, 6.6, 9.6, "ext", "говорит", "Рот говорит новый ответ.", "Остаток прежнего не звучит."],
+    ], marks: [
+      [2.6, 1, 2, "замолчи", "«Заговорил» → рот молчит.", "Страница глушит рот сама и сразу, без сети. Ход сессии при этом ещё идёт: его прервёт сообщение в конце реплики."],
+      [5.0, 0, 3, "«сейчас» + услышал", "«Договорил» → сообщение со срочностью «сейчас».", "Ход прерван, сообщение взято сразу." + J({ to: "docs@laptop", text: "Стоп, сначала покажи, что там сейчас", priority: "now", voice: { heard: "Сначала посмотрю, что уже есть" } })],
+    ] },
+    quiet: { end: 12, bars: [
+      [3, 0, 1.6, "work", "пишет", "Сессия сказала, что делает."],
+      [2, 0.3, 2.2, "ext", "говорит", "Рот договорил."],
+      [3, 1.6, 6.6, "idle", "гоняет тесты", "Сессия работает молча.", "Рот молчит — перебивать нечего."],
+      [0, 3.0, 4.6, "human", "«И ссылки проверь»", "Человек добавляет на ходу."],
+      [1, 3.0, 5.0, "ext", "слушают", "Уши слушают."],
+      [3, 6.6, 8.4, "work", "читает оба", "Шаг кончился — сессия взяла сообщение.", "Тесты не оборваны."],
+      [3, 8.4, 10.6, "work", "пишет", "Ответ уже с учётом сказанного."],
+      [2, 8.7, 11.4, "ext", "говорит", "Рот говорит."],
+    ], marks: [
+      [5.0, 0, 3, "«следующим»", "«Договорил» → сообщение без срочности.", "Рот молчал — значит, человек не перебивал, а дополнял. Сообщение ждёт конца шага, как при обычной отправке во время хода. Оборвать работу — квадрат «Прервать ход»." + J({ to: "docs@laptop", text: "И ссылки проверь", voice: {} })],
+    ] },
+    ask: { end: 12, bars: [
+      [3, 0, 1.4, "work", "задаёт вопрос", "Сессия спрашивает человека.", "Вопрос с вариантами — он же карточкой на экране."],
+      [3, 1.4, 7.0, "idle", "ждёт ответа", "Сессия ждёт.", "Ответить можно и голосом, и нажатием — первый ответ выигрывает."],
+      [2, 1.6, 4.6, "ext", "«От какой ветки? Варианты: main, payments-wrap»", "Рот читает вопрос и варианты."],
+      [0, 5.0, 6.4, "human", "«От main»", "Человек отвечает вслух."],
+      [1, 5.0, 7.0, "ext", "слушают", "Уши слушают."],
+      [3, 7.0, 9.4, "work", "работает дальше", "Сессия получила ответ."],
+    ], marks: [
+      [7.0, 0, 3, "ответ на вопрос", "«Договорил» → ответ на вопрос.", "Пока у сессии открыт вопрос, сказанное уходит ответом на него — существующим запросом, текстом." + J({ type: "answer", to: "docs@laptop", ask: "toolu_01Hq", answer: "От main" })],
+    ] },
+  };
+  const svg = document.getElementById("t-svg");
+  const NS = "http://www.w3.org/2000/svg";
+  const mk = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e; };
+  const X0 = 96, X1 = 984, Y0 = 44, LH = 56;
+  function draw(name) {
+    const sc = SC[name];
+    const x = (t) => X0 + ((X1 - X0) * t) / sc.end;
+    svg.textContent = "";
+    for (let s = 0; s <= sc.end; s += 2) { const g = mk("g", { class: "axis" }); g.append(mk("line", { x1: x(s), y1: 26, x2: x(s), y2: Y0 + LH * 4 - 8 }), mk("text", { class: "s", x: x(s), y: 18, "text-anchor": "middle" }, s + " с")); svg.append(g); }
+    LANES.forEach((l, i) => svg.append(mk("text", { x: 12, y: Y0 + LH * i + 25 }, l)));
+    sc.bars.forEach(([lane, a, b, cls, label, title, body], i) => {
+      const g = mk("g", { class: "tb " + cls });
+      const w = x(b) - x(a);
+      g.append(mk("rect", { x: x(a), y: Y0 + LH * lane + 4, width: w, height: 34, rx: 8 }));
+      const fit = label.length * 6.6 < w - 10;
+      g.append(mk("text", { class: "s", x: x(a) + 8, y: Y0 + LH * lane + 26 }, fit ? label : label.slice(0, Math.max(0, Math.floor((w - 16) / 6.6) - 1)) + (w > 30 ? "…" : "")));
+      g.dataset.k = name + ":b" + i;
+      SAY[g.dataset.k] = [title, body ?? ""];
+      svg.append(g);
+    });
+    sc.marks.forEach(([t, from, to, label, title, body], i) => {
+      const g = mk("g", { class: "tb mark" });
+      const y1 = Y0 + LH * from + 21, y2 = Y0 + LH * to + 21;
+      g.append(mk("line", { x1: x(t), y1, x2: x(t), y2 }), mk("line", { class: "hit", x1: x(t), y1, x2: x(t), y2 }), mk("circle", { cx: x(t), cy: y1, r: 5 }), mk("circle", { cx: x(t), cy: y2, r: 5 }));
+      g.append(mk("text", { x: x(t) + 8, y: Y0 + LH * 4 + 8 }, "▲ " + label));
+      g.dataset.k = name + ":m" + i;
+      SAY[g.dataset.k] = [title, body];
+      svg.append(g);
+    });
+    for (const g of svg.querySelectorAll(".tb")) {
+      g.setAttribute("tabindex", "0"); g.setAttribute("role", "button");
+      g.addEventListener("click", () => show(g, g.dataset.k));
+      g.addEventListener("keydown", (e) => e.key === "Enter" && show(g, g.dataset.k));
+    }
+    const first = svg.querySelector(".tb.mark");
+    if (first) show(first, first.dataset.k);
+  }
+  for (const b of document.querySelectorAll("#t-pick [data-sc]")) b.addEventListener("click", () => {
+    for (const o of document.querySelectorAll("#t-pick [data-sc]")) o.setAttribute("aria-pressed", String(o === b));
+    draw(b.dataset.sc);
+  });
+  draw("reply");
+})();
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "voice-live.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over || e.target.tagName === "INPUT") return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>
