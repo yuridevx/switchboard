@@ -6,8 +6,14 @@
 import type { PlanStep, PlanWindow } from "@sb/protocol";
 
 export const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
-/** За столько флот выжигает полную неделю 10x: лимит горит быстро, плану важно только «когда» (слово пользователя 30 нояб.). */
-const BURN_MS = 10 * HOUR;
+/** Эмпирическая калибровка по логам ClickHouse (1 дек. 2026): на 5x (foooohhhoooo) полное 5ч окно даёт ~12% недели (8 окон ≈ 36–40ч),
+ *  на 10x (mypoelife) — ~15% недели (7 окон ≈ 32–36ч). 5-часовой потолок масштабируется с тарифом, поэтому 5x не сгорает вдвое быстрее 10x. */
+export const BURN_5X = 36 * HOUR;
+export const BURN_10X = 36 * HOUR;
+/** Минимальная выдержка после отката до перебора часов апгрейда (одно 5ч окно). */
+export const MIN_WAIT = 5 * HOUR;
+/** Предел длины обрезанного окна 10x, при котором включается режим «выжечь» (burn): окна длиннее 48ч спокойно ведёт auto-темп через span(). */
+export const BURN_WINDOW = 48 * HOUR;
 /** Месяц подписки, $: день на 5x стоит тридцатую часть. */
 const PRICE = { "5x": 100, "10x": 200 };
 /** Цена доллара в единицах лимита — мерило «стоит ли ждать на 5x»: единицы на доллар у чистого 10x с запасом в четверть (опыт: при запасе от 15 до 50 % выбор тот же). */
@@ -28,14 +34,15 @@ export function offGrid(a: number, b: number): boolean {
   const d = (((a - b) % WEEK) + WEEK) % WEEK;
   return d > HOUR && d < WEEK - HOUR;
 }
-/** Сколько единиц флот успеет потратить из корзины cap за окно длиной len. */
-const spent = (cap: number, len: number): number => cap * Math.min(1, len / ((BURN_MS * cap) / 10));
+/** Сколько единиц из корзины cap (внутри тарифа с полным временем выжигания fullBurn и потолком tierCap) флот успеет потратить за окно len. */
+const spent = (cap: number, len: number, tierCap: number, fullBurn: number): number =>
+  cap * Math.min(1, len / ((fullBurn * cap) / tierCap));
 
 /** Один цикл: откат в down, апгрейд в up. Сколько единиц лимита он даёт и во что обходится; shift — апгрейд сдвигает сброс недели на свой час. */
 export function cycle(down: number, up: number, anchor: number, shift: boolean): { units: number; cost: number; next: number; anchor: number } {
   let units = 0, carried = 0;
   for (let t = down; t < up; ) {
-    const reset = nextReset(anchor, t), to = Math.min(reset, up), got = spent(5, to - t);
+    const reset = nextReset(anchor, t), to = Math.min(reset, up), got = spent(5, to - t, 5, BURN_5X);
     units += got;
     // апгрейд посреди недели: потраченное на 5x остаётся в счётчике этой недели
     carried = to < reset ? got : 0;
@@ -44,17 +51,17 @@ export function cycle(down: number, up: number, anchor: number, shift: boolean):
   const grid = shift ? up : anchor, next = addMonth(up);
   for (let t = up, first = true; t < next; first = false) {
     const to = Math.min(nextReset(grid, t), next);
-    // первое окно 10x на прежней сетке: из десяти единиц недели пять дней на 5x уже потратили свои
-    units += spent(first && !shift ? 10 - carried : 10, to - t);
+    // первое окно 10x на прежней сетке: из десяти единиц недели часть уже потрачена на 5x
+    units += spent(first && !shift ? 10 - carried : 10, to - t, 10, BURN_10X);
     t = to;
   }
   return { units, cost: (PRICE["5x"] * (up - down)) / (30 * DAY) + PRICE["10x"], next, anchor: grid };
 }
 
-/** Лучший час апгрейда после отката в down: целый час не раньше, чем выжжена неделя 5x, и не раньше часа, в котором лежит from; перебор — на неделю вперёд.
+/** Лучший час апгрейда после отката в down: целый час не раньше MIN_WAIT после отката и не раньше часа, в котором лежит from; перебор — на неделю вперёд.
  *  Лучший час прошёл, а апгрейда не было — им становится идущий час либо следующий выгодный. */
 export function pick(down: number, anchor: number, shift: boolean, from: number): number {
-  const lo = Math.max(Math.ceil((down + BURN_MS / 2) / HOUR), Math.floor(from / HOUR)) * HOUR;
+  const lo = Math.max(Math.ceil((down + MIN_WAIT) / HOUR), Math.floor(from / HOUR)) * HOUR;
   let top = lo, best = -Infinity;
   for (let up = lo; up <= lo + WEEK; up += HOUR) {
     const c = cycle(down, up, anchor, shift);
@@ -75,8 +82,8 @@ export function layout(last: Period, anchor: number | undefined, shift: boolean,
   const lay = (from: number, to: number, tier: "5x" | "10x") => {
     for (let a = from; a < to; ) {
       const b = Math.min(nextReset(grid, a), to);
-      // окно 10x короче недели обрезано биллингом: целая корзина на меньший срок — флот её выжигает
-      windows.push({ from: a, to: b, tier, ...(tier === "10x" && b - a < WEEK - HOUR ? { burn: true } : {}) });
+      // режим «выжечь» — только на реально короткое (<= 48ч) обрезанное окно 10x; окна 3–6 дней спокойно ведёт auto-темп по span()
+      windows.push({ from: a, to: b, tier, ...(tier === "10x" && b - a <= BURN_WINDOW ? { burn: true } : {}) });
       a = b;
     }
   };
