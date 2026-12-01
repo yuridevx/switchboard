@@ -52,6 +52,9 @@ function fleet({ mode = "instant" } = {}) {
     "session.history": (f) => ({ events: history[f.to].slice(-(f.limit ?? 50)), more: false, seq: 0 }),
     "session.remove": (f) => (push(f.to, null), {}),
     "project.set": () => ({}),
+    whoami: () => ({ person: "~t@box.test" }),
+    invite: () => ({ kid: "k1", invite: "box:k1:secret" }),
+    revoke: () => ({}),
   };
   const transport = {
     async call(f) {
@@ -116,6 +119,24 @@ test("бюджет вышел: одна красная строка с «жда�
   assert.deepEqual(s.sent("session.remove").map((c) => c.to), ["rw-abc123@m1"]);
   assert.equal(s.closed(), true);
   assert.equal(Object.keys(s.sessions).length, 0);
+});
+
+// чьё: факт 1 дек. 2026 — шаг «формы аккаунтов» дважды краснел строкой «стояла вне ожиданий обвязки», и причину по ней назвать было нельзя
+test("бюджет вышел, пока шаг ждал страницу: красная строка называет, где страница стояла", async () => {
+  // поддельная страница: ожидание её элемента не кончается; на вопрос «где стоишь» отвечает своим местом
+  const never = new Promise(() => {});
+  const page = {
+    on() {}, goto: async () => {}, waitForFunction: async () => {}, context: () => ctx, url: () => "",
+    locator: (sel) => ({ first: () => ({ waitFor: async () => {} }), waitFor: () => never, evaluate: async () => (sel === "html" ? "#/fleet/claude · экран занят чтениями · «Флот»" : undefined) }),
+  };
+  const ctx = { setDefaultTimeout() {}, setDefaultNavigationTimeout() {}, pages: () => [], newPage: async () => page };
+  const s = stand({ kit: { base: "http://box.test", launch: async () => ({ newContext: async () => ctx, close: async () => {} }) } });
+  const code = await s.finish(s.t.run(async (t) => {
+    const p = await t.page();
+    await t.step("экран аккаунтов открыт", () => p.locator("[data-card=claude]").waitFor());
+  }), 6000);
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ экран аккаунтов открыт · ждал: шаг «экран аккаунтов открыт» · видел: проверка стояла вне ожиданий обвязки; страница: #/fleet/claude · экран занят чтениями · «Флот» · бюджет 5 с вышел"]);
 });
 
 // чьё: факт истории — на Windows 47 красных шагов от 22 причин (эталон «Первый красный останавливает»)

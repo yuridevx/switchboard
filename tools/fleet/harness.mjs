@@ -113,7 +113,12 @@ export function kit(o) {
   const timer = clock.setTimeout(() => {
     over = true;
     // проверка стоит не в ожидании обвязки (читает своё, ждёт страницу): красный называет её последнее ожидание или шаг
-    if (!waiters.size) outside(asked.length ? new Waited(asked.at(-1).what, asked.at(-1).last) : new Waited(current ? `шаг «${current}»` : "конец проверки", "проверка стояла вне ожиданий обвязки"));
+    if (!waiters.size) {
+      const [what, seen] = asked.length ? [asked.at(-1).what, asked.at(-1).last] : [current ? `шаг «${current}»` : "конец проверки", "проверка стояла вне ожиданий обвязки"];
+      // у ожидания страницы предел — длительность от начала шага: начатое позже переживает бюджет и само себя назвать не успевает.
+      // Поэтому страницы называют, где стоят: адрес, занят ли экран, открыта ли страница шага — по этому видно, чего шаг не дождался
+      void whereOnPages().then((where) => outside(new Waited(what, where ? `${seen}; страница: ${where}` : seen)));
+    }
     for (const w of [...waiters]) w.rej(OVER);
   }, budgetMs);
   /** Следующий сигнал: кадр картины или срок перечитывания — что раньше. */
@@ -363,6 +368,12 @@ export function kit(o) {
   const pages = [], pageErrors = [], profiles = [];
   let browser = null, shotDir = null;
   const left = () => Math.max(1, deadline - clock.now() - PAGE_EDGE_MS);
+  /** Где стоят страницы проверки — для красной строки бюджета. Страница, которая не отвечает, так и названа; предел ответа — запас страницы. */
+  const whereOnPages = async () => (await Promise.all(pages.map((p) => p.locator("html").evaluate(() => {
+    const busy = document.querySelector(".screen")?.getAttribute("aria-busy");
+    const head = document.querySelector("[data-step] h1, [data-step] h2, h1")?.textContent?.trim() ?? "";
+    return `${location.hash || "#"} · экран ${busy === "true" ? "занят чтениями" : busy === "false" ? "свободен" : "не собран"}${document.querySelector("[data-step]") ? " · открыта страница шага" : ""}${head ? ` · «${head.slice(0, 60)}»` : ""}`;
+  }, undefined, { timeout: PAGE_EDGE_MS }).catch(() => "не отвечает")))).join(" | ");
   /** Папка снимков проверки. */
   const shots = () => (shotDir ??= (fs.mkdirSync(path.join(root, "dist", "live", slug), { recursive: true }), path.join(root, "dist", "live", slug)));
   /** Страница флота в браузере: своё устройство по приглашению, вход принят. У ожиданий страницы своих чисел нет: предел — остаток бюджета.
