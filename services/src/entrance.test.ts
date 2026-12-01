@@ -164,6 +164,26 @@ describe("вход: предел ответа", () => {
   });
 });
 
+describe("файлы страницы", () => {
+  // эталон 18 дизайна «Расход Cloudflare и список документов» — факт: треть обращений браузеров к Worker'у служб шла за файлами с хэшем в имени
+  it("18 · файл с хэшем в имени хранится год и не перепроверяется; главная и страница вместо ненайденного файла — как отдала платформа", async () => {
+    const KEEP = "public, max-age=0, must-revalidate";
+    const ASSETS = {
+      fetch: async (req: Request) => {
+        const { pathname } = new URL(req.url);
+        const type = pathname === "/assets/index-abc123.js" ? "text/javascript" : "text/html; charset=utf-8";
+        return new Response("x", { headers: { "content-type": type, "cache-control": KEEP } });
+      },
+    } as unknown as Fetcher;
+    const s = stand(undefined, { env: { ASSETS } });
+    const cache = async (path: string) => (await s.http(path)).headers.get("cache-control");
+    expect(await cache("/assets/index-abc123.js")).toBe("public, max-age=31536000, immutable");
+    expect(await cache("/")).toBe(KEEP);
+    // файла нет — платформа отдаёт главную страницу: её год не хранят
+    expect(await cache("/assets/gone-000000.js")).toBe(KEEP);
+  });
+});
+
 describe("расход базы в строке запроса", () => {
   // эталон 20 дизайна «Расход Cloudflare и список документов» — факт: расход базы был виден только в счёте Cloudflare
   it("20 · строка запроса несёт счёт строк базы, прочитанных и записанных за запрос — вместе с работой после ответа", async () => {

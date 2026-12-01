@@ -57,8 +57,19 @@ export async function serve(req: Request, env: Env, exec: ExecutionContext, deps
   if (pathname === "/health") return Response.json({ ok: true, part: "services", digest: env.DIGEST, modules: MODULES.map((m) => m.name) });
   // здоровье платформы — тем же адресом флота: проход в платформу как есть
   if (pathname === "/health/platform") return (deps.platform ?? env.PLATFORM).fetch(new Request(new URL("/health", req.url)));
-  if (env.ASSETS) return env.ASSETS.fetch(req);
+  if (env.ASSETS) return asset(req, env.ASSETS);
   return new Response("switchboard services\n", { status: 404 });
+}
+
+/** Файл страницы. Имя файла из /assets/ несёт хэш содержимого: его хранят год и не перепроверяют. Главная и служебные файлы — как отдала
+ *  платформа; страница вместо ненайденного файла (ответ HTML) — тоже. Правило заголовков платформы (_headers) на ответ, взятый Worker'ом
+ *  через привязку, на флоте не действует (замер 1 дек. 2026) — заголовок ставится здесь. */
+async function asset(req: Request, assets: Fetcher): Promise<Response> {
+  const res = await assets.fetch(req);
+  if (!res.ok || !new URL(req.url).pathname.startsWith("/assets/") || res.headers.get("content-type")?.startsWith("text/html")) return res;
+  const out = new Response(res.body, res);
+  out.headers.set("cache-control", "public, max-age=31536000, immutable");
+  return out;
 }
 
 export default {
