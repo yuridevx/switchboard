@@ -4,15 +4,13 @@
 // Документы фабрики: страница — сам документ для человека. Элемент с data-part="имя" стоит за частью документа: закреплённой
 // (её меняет только слово человека) или предложенной — правкой агента, которая ждёт слова. Если такие элементы на странице
 // есть, панель спрашивает о них по адресу сайта /_sb/parts — отвечает служба документов, и в ответе всё, что нужно пузырю:
-// слова части, её состояние словами, чем она держится, откуда она — чьё слово, какими словами и в каком разговоре, — имя
-// документа части, где ещё она показана, документ самой страницы и то, что человек отклонил. Панель ставит на элемент выноску
-// с номером и цветом состояния; предложенное жёлтое; отклонённое спрятано: «нет» убирает блок целиком. Нажатие на элемент или
-// выноску открывает у него пузырь. В рамке пульта (её имя — sb-doc) там же слово человека: «Да» — закрепить, «Нет» — убрать, у закреплённой —
-// «Снять». Слово копит пульт ({sb: "word"}). Панель говорит пульту, что выноски расставлены ({sb: "ready"}), а от него узнаёт,
-// какую часть показать ({sb: "sel"}), что человек уже решил, но ещё не применил, и какие разговоры можно открыть
-// ({sb: "pend"}), и что закреплённое изменилось ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь:
+// имя и текст части, её состояние, что видит проверка, имя документа части и документ самой страницы. Панель ставит на элемент выноску
+// с номером и цветом состояния; предложенное жёлтое. Нажатие на элемент или
+// выноску открывает у него пузырь. В рамке пульта (её имя — sb-doc) там же слово человека: «Да» — закрепить, у закреплённой —
+// «Снять». Слово применяет пульт сразу ({sb: "word"}). Панель говорит пульту, что выноски расставлены ({sb: "ready"}), а от него
+// узнаёт, какую часть показать ({sb: "sel"}) и что закреплённое изменилось ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь:
 // нажатие просит пульт открыть это место или документ ({sb: "to"}). Комментарии в рамке пульта пишутся так же — у самого
-// элемента, и копятся; отправляет их пульт — сессии, которую выбрал человек. Своей панели у страницы в рамке нет: комментарий
+// элемента; пульт сразу отправляет их сессии, которую выбрал человек. Своей панели у страницы в рамке нет: комментарий
 // включает клавиша C, «прочитано» ставит клавиша A — на самой странице или в пульте, который их передаёт ({sb: "c"},
 // {sb: "a"}); о каждой перемене в комментариях страница говорит пульту ({sb: "notes"}). Ссылку на другую страницу того же
 // сайта в рамке тоже открывает пульт ({sb: "to", href}).
@@ -62,13 +60,11 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-pop button { align-self: flex-start; color: var(--sb-fg); background: var(--sb-soft); border: none; border-radius: 8px; padding: 5px 10px; }
 .sb-pop .sb-b { font-weight: 600; font-size: 14.5px; line-height: 1.34; }
 .sb-pop .sb-state b { color: var(--sb-st, var(--sb-fg)); font-weight: 600; }
-.sb-pop .sb-state[data-part-state="ask"] b, .sb-pop .sb-state[data-part-state="none"] b { color: var(--sb-fg); }
 .sb-pop .sb-acts { display: flex; gap: 6px; align-items: center; margin-top: 2px; }
 .sb-pop .sb-acts b { font-weight: 600; margin-right: 4px; }
 .sb-pop button.sb-yes { background: var(--sb-fg); color: var(--sb-bg); font-weight: 600; padding: 5px 16px; }
 .sb-pop button.sb-link { background: none; padding: 0; color: var(--sb-muted); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
 .sb-pop button.sb-link:hover { color: var(--sb-fg); }
-.sb-pop .sb-src { font-size: 12.5px; }
 .sb-pop .sb-links { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; font-size: 12.5px; color: var(--sb-muted); }
 .sb-bar { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 6px; align-items: center; background: var(--sb-bg); border: 1px solid var(--sb-line); border-radius: 12px; padding: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / .2); max-width: calc(100vw - 24px); flex-wrap: wrap; }
 .sb-bar button { color: var(--sb-fg); background: var(--sb-soft); border: 1.5px solid transparent; border-radius: 9px; padding: 6px 10px; }
@@ -88,8 +84,6 @@ svg [data-part].sb-hot { outline: none !important; }
 .sb-st { position: absolute; min-width: 24px; height: 24px; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 12px; border: 2px solid var(--sb-bg); background: var(--sb-st); color: var(--sb-bg); padding: 0 5px; font-weight: 700; font-size: 12.5px; line-height: 1; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-st[data-part-state="ask"] { color: #1c211f; }
 .sb-st.sb-sel { box-shadow: 0 0 0 2px var(--sb-fg), 0 1px 4px rgb(0 0 0 / .3); }
-.sb-st[data-pend]::after { content: "✓"; position: absolute; top: -9px; right: -9px; width: 16px; height: 16px; border-radius: 50%; background: var(--sb-go); color: var(--sb-bg); font-size: 11px; line-height: 16px; text-align: center; box-shadow: 0 0 0 1.5px var(--sb-bg); }
-.sb-st[data-pend="no"]::after, .sb-st[data-pend="drop"]::after { content: "×"; background: var(--sb-fg); font-size: 13px; }
 [data-to] { cursor: pointer; }
 [data-to]:hover:not(svg *) { outline: 2px solid var(--sb-fg); outline-offset: 2px; }
 svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) !important; stroke-width: 2.4; }
@@ -119,9 +113,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
 
   let seen = new Map(), notes = [], over = null, mode = null, hot = null, error = "";
   // части документов на странице — от службы: слова, состояние словами, документ части, где ещё показана; own — документ самой
-  // страницы; say — слова для ещё не применённого слова человека.
-  // sel — выбранная часть; pend — что человек решил в пульте, но ещё не применил; talks — разговоры, которые пульт может открыть
-  let parts = new Map(), own = null, say = {}, sel = null, pend = {}, talks = [], told = null;
+  // страницы.
+  // sel — выбранная часть
+  let parts = new Map(), own = null, sel = null, told = null;
   // loaded — части уже спрошены у службы; wanted — часть, которую пульт просил показать, пока её элемента ещё не было
   let loaded = false, wanted = null;
   const framed = parent !== window;
@@ -194,32 +188,20 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     return true;
   };
   const stSpot = (e) => { const pin = e.querySelector("[data-part-pin]"), r = (pin ?? e).getBoundingClientRect(); return pin ? { x: r.left + r.width / 2 + scrollX, y: r.top + r.height / 2 + scrollY } : { x: r.left + scrollX + 2, y: r.top + scrollY + 2 }; };
-  /** Пузырь части у её элемента: слова, состояние и чем держится, что видит проверка, чей документ; в рамке пульта — слово
-   *  человека: «Да» предложенному, «Снять» закреплённому; неверное человек просит переделать комментарием (клавиша C); уже
-   *  сказанное слово возвращается. */
+  /** Пузырь части у её элемента — только то, чего на странице не видно: у нарушенной — что видит проверка; у части из другого
+   *  документа — переход к нему; в рамке пульта — слово человека: «Да» предложенному, «Снять» закреплённому. Имя части — только
+   *  у части на отдельном элементе: секция со своим заголовком видна на странице целиком. Состояние показывает цвет выноски. */
   const openSt = (id) => {
     const r = parts.get(id), e = stEl(id);
     if (!r || !e) return;
-    const state = el("div", "sb-dim sb-state");
-    state.dataset.partState = r.state;
-    state.append(el("b", "", r.word ?? r.state), [r.heldWord ?? "", r.state === "ask" ? r.src?.who : ""].filter(Boolean).map((x) => " · " + x).join(""));
-    // секция видна на странице целиком: пузырь называет её заголовком
-    const kids = [el("p", "sb-b", r.title ?? r.text), state];
-    if (r.note && r.state !== "ok" && r.state !== "ask") kids.push(el("div", "sb-dim", r.note));
-    // замечания службы к словам части: человек видит их до своего «Да»
-    for (const n of r.notes ?? []) { const row = el("div", "sb-dim sb-note", n); row.dataset.partNote = ""; kids.push(row); }
+    const kids = e.matches("[data-block]") ? [] : [el("p", "sb-b", r.title ?? r.text)];
+    if (r.state === "bad") { const bad = el("div", "sb-dim sb-state"); bad.dataset.partState = r.state; bad.append(el("b", "", "нарушено"), r.note ? ": " + r.note : ""); kids.push(bad); }
     const link = (text, to) => { const a = el("button", "sb-link", text); a.type = "button"; a.dataset.go = to; a.onclick = (ev) => { ev.stopPropagation(); tell({ sb: "to", to }); }; return a; };
-    // кто и когда закрепил; слова, с которых секция началась, — данные для аналитики: система их хранит, человеку они не показаны
-    if (r.src && r.state !== "ask") kids.push(el("div", "sb-dim sb-src", r.src.who + ", " + new Date(r.src.at).toLocaleDateString("ru", { day: "numeric", month: "short" })));
     if (hosted && r.doc && own && r.doc !== own) kids.push(link(r.docTitle ?? r.doc, "page/" + r.doc));
-    // где ещё часть показана: кого заденет её снятие
-    const seen = hosted ? (r.shown ?? []).filter((d) => d.id !== own) : [];
-    if (seen.length) { const row = el("div", "sb-links sb-seen", "показана в:"); row.append(...seen.slice(0, 4).map((d) => link(d.title, "page/" + d.id)), ...(seen.length > 4 ? ["и ещё " + (seen.length - 4)] : [])); kids.push(row); }
     if (hosted) {
-      const row = el("div", "sb-acts"), w = pend[id];
-      const btn = (text, word, cls) => { const b = el("button", cls ?? "", text); b.type = "button"; b.dataset.word = word ?? "back"; b.onclick = () => { closePop(); tell({ sb: "word", id, word }); }; row.append(b); };
-      if (w) { row.append(el("b", "", say[w] ?? w)); btn("Вернуть", null); }
-      else if (r.state === "ask") btn("Да", "yes", "sb-yes");
+      const row = el("div", "sb-acts");
+      const btn = (text, word, cls) => { const b = el("button", cls ?? "", text); b.type = "button"; b.dataset.word = word; b.onclick = () => { closePop(); tell({ sb: "word", id, word }); }; row.append(b); };
+      if (r.state === "ask") btn("Да", "yes", "sb-yes");
       else btn("Снять", "drop");
       kids.push(row);
     }
@@ -256,7 +238,6 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       const id = e.dataset.part, at = stSpot(e), b = el("button", "sb-st" + (sel === id ? " sb-sel" : ""), String(nums.get(id))); b.type = "button";
       e.dataset.partState = b.dataset.partState = parts.get(id).state;
       b.dataset.for = id;
-      if (pend[id]) b.dataset.pend = pend[id];
       if (!stSeen(e, at)) return [];
       b.title = parts.get(id).text;
       b.style.left = at.x + "px"; b.style.top = at.y + "px";
@@ -295,7 +276,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       const ids = [...new Set([...document.querySelectorAll("[data-part]")].filter((e) => !inKit(e)).map((e) => e.dataset.part))];
       const got = ids.length ? await post("/_sb/parts", { ids, page: PAGE }) : { rows: [] };
       parts = new Map(got.rows.map((r) => [r.id, r]));
-      own = got.own ?? null; say = got.say ?? {};
+      own = got.own ?? null;
       loaded = true;
     } catch (e) { error = e.message; }
     draw();
@@ -372,7 +353,6 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const m = e.data;
     if (!framed || e.source !== parent || !m || typeof m.sb !== "string") return;
     if (m.sb === "sel") { if (m.id && !stEl(m.id)) wanted = m.id; else select(m.id ?? null, true); }
-    else if (m.sb === "pend") { pend = m.words ?? {}; talks = m.talks ?? []; draw(); if (sel && pop.dataset.part === sel) openSt(sel); }
     // клавиша A нажата в пульте: блок под курсором прочитан
     else if (m.sb === "a") { if (SB.marks && over) void mark(over); }
     else if (m.sb === "fresh") void load();

@@ -94,7 +94,7 @@ const docsUrl = async (s: Stand) => result<{ url: string }>(await s.ask("site.ge
 const asked = async (s: Stand, url: string, body: unknown) => {
   const r = await s.http(new URL("/_sb/parts", url).href, { method: "POST", body: JSON.stringify(body) });
   expect(r.status).toBe(200);
-  return (await r.json()) as { rows: (Part & { word: string; docTitle: string; heldWord?: string; shown: { id: string; title: string }[]; notes: string[] })[]; own: string | null };
+  return (await r.json()) as { rows: (Part & { docTitle: string })[]; own: string | null };
 };
 
 /** Документ plan с частью p1, закреплённой словом Юры; ответ doc.say. */
@@ -495,14 +495,14 @@ describe("документы: оглавление, текст для агент
   });
 
   // чьё: код — пузырь части на странице получает всё от службы
-  it("/_sb/parts: строки со словом, именем документа и где показана; own — документ страницы; сайт без проекта — пусто", async () => {
+  it("/_sb/parts: строки с именем и состоянием части и именем её документа; own — документ страницы; сайт без проекта — пусто", async () => {
     const s = await fleet();
     await fixedPlan(s, ` data-held="code"`);
     result(await put(s, "view1", page(el("p1", P1), { kind: "view", title: "Срез" })));
     const url = await docsUrl(s);
     const got = await asked(s, url, { ids: ["p1", "nope"], page: "view1.html" });
     expect(got.rows).toHaveLength(1);
-    expect(got.rows[0]).toMatchObject({ id: "p1", doc: "plan", title: P1, text: textOf(P1), state: "work", word: "сводят", heldWord: "проверка кода", docTitle: "План боя", shown: [{ id: "view1", title: "Срез" }] });
+    expect(got.rows[0]).toMatchObject({ id: "p1", doc: "plan", title: P1, text: textOf(P1), state: "work", held: "code", docTitle: "План боя" });
     expect(got.own).toBe("view1");
     expect((await asked(s, url, { ids: ["p1"], page: "plan.html" })).own).toBe("plan");
     // сайт сессии без проекта документов не держит

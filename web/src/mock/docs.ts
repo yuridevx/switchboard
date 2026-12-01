@@ -10,7 +10,7 @@
 // рисует предложение на странице открытого документа или правил места; всё это она делает через doc.put. Сообщения сессии шлёт
 // только пульт: и комментарии человека, и весть о закреплённом. Комментарии и метки «прочитано» лежат в базе сайта; страницу
 // к ним мок знает сам — у базы настоящего сайта её в ключе ещё нет. Страницы сайта говорят с моком сообщениями окна.
-import { DOCS_SITE, type DocsFixed, type DocsLine, type DocsSkill, LINE_MAX, HELD_WORD, PART_WORD, Refusal, SAY_WORD, fixed, under, type Entity, type KindDef, type LogEntry, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
+import { DOCS_SITE, type DocsFixed, type DocsLine, type DocsSkill, LINE_MAX, HELD_WORD, PART_WORD, Refusal, fixed, under, type Entity, type KindDef, type LogEntry, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
 import { BOT_KINDS, BOT_PLACES, BOT_REDRAW, BOT_TAG_DEFS, SB_FREE, SB_KINDS, SB_PLACES, SB_REFS, SB_TAG_DEFS, VIEW, YOU, botFree, botRefs, botRows, botParts, freeOf, rulesId, rulesRow, sbRows, sbParts, type Seed } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
@@ -362,7 +362,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     return s.notes.filter((n) => n.page === page).map(({ page: _page, ...n }) => n);
   };
   /** Ответ странице на /_sb/parts — всё, что нужно пузырю части: слова состояния, имя документа, где ещё показана. */
-  const bubble = (s: Site, p: Part) => ({ ...p, word: p.whole && fixed(p) ? "закреплён целиком" : PART_WORD[p.state], ...(p.held ? { heldWord: HELD_WORD[p.held] } : {}), docTitle: docTitle(s, p.doc), shown: s.refs.filter((r) => r.part === p.id).map((r) => ({ id: r.from, title: docTitle(s, r.from) })) });
+  const bubble = (s: Site, p: Part) => ({ ...p, docTitle: docTitle(s, p.doc) });
   // страница сайта спрашивает части, что на ней нарисованы (ids), части своего документа (own), свои комментарии и метки (db):
   // служб сайтов в прототипе нет
   if (typeof window !== "undefined")
@@ -372,7 +372,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       const s = sites[m.site]!, page = String(m.page);
       const answer = m.db ? { rows: siteDb(s, page, m.db.sql, m.db.params) }
         : m.own ? { rows: s.parts.filter((x) => x.doc === page && !x.whole).map(plain), rev: s.revs[page] ?? 0 }
-        : { rows: s.parts.filter((x) => m.ids?.includes(x.id)).map((x) => bubble(s, plain(x))), own: page, say: SAY_WORD };
+        : { rows: s.parts.filter((x) => m.ids?.includes(x.id)).map((x) => bubble(s, plain(x))), own: page };
       (e.source as Window | null)?.postMessage({ sbReply: m.sbAsk, ...answer }, "*");
     });
 

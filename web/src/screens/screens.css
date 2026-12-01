@@ -421,7 +421,6 @@ button.fchip:hover { color: var(--mantine-color-text); }
 .tmark.bad { background: var(--st-failed); }
 .tlock { display: inline-block; width: 9px; height: 11px; flex: none; background: var(--muted); -webkit-mask: var(--lock) center / contain no-repeat; mask: var(--lock) center / contain no-repeat; --lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='2' y='5.2' width='8' height='5.6' rx='1.3'/%3E%3Cpath d='M3.9 5.2V3.8a2.1 2.1 0 0 1 4.2 0v1.4' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E"); }
 .tglyph { flex: none; color: var(--muted); }
-.tnoted { flex: none; color: var(--st-waiting); }
 
 /* слева: шапка структуры — сам поиск, одной строкой с шапкой документа; под ней структура, как файлы */
 .ttop { display: flex; align-items: center; gap: 6px; flex: none; height: 40px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
@@ -610,18 +609,19 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tforms button[aria-selected="true"] { background: var(--mantine-color-text); color: var(--surface); }
 .siteframe[hidden] { display: none; }
 /* обзор «Сессия»: слои того, что документы кладут в сессию, — текстом, как его получит модель */
-.tsess .lwhere { display: flex; gap: 10px; align-items: baseline; cursor: default; }
-.tsess .lwhere b { color: var(--mantine-color-text); font-size: 13.5px; }
-.spre { margin: 0; padding: 8px 10px 10px; font-family: var(--mantine-font-family-monospace); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tsview .lwhere { display: flex; gap: 10px; align-items: center; align-self: stretch; cursor: default; }
+.tsview .lwhere .grow { flex: 1; }
+.tsview .lwhere b { color: var(--mantine-color-text); font-size: 13.5px; }
+.spre { margin: 0; padding: 8px 10px 10px; min-width: 0; }
 .lrow.skrow { grid-template-columns: 136px minmax(0, 1fr) 150px; align-items: baseline; }
 .skrow .lrow-by { text-align: right; }
 .skrow .mono { font-size: 12.5px; font-weight: 600; }
 .skabout { color: var(--muted); font-size: 13px; line-height: 1.35; }
 .spage + .spage { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 .lrow.sdoc { grid-template-columns: minmax(0, 1fr) auto; }
-.sfix { white-space: pre-wrap; display: flex; gap: 8px; align-items: baseline; margin: 0; padding: 3px 10px; font-size: 13.5px; line-height: 1.4; }
+.sfix { display: flex; gap: 8px; align-items: baseline; margin: 0; padding: 3px 10px; font-size: 13.5px; line-height: 1.4; }
 .sfix .tlock { flex: none; transform: translateY(1px); }
-.tsess > .ttags { flex-wrap: wrap; }
+.tsview > .ttags { flex-wrap: wrap; }
 .lrow.sdoc.sfixed { cursor: default; background: none; }
 .lrow.sdoc.sfixed .lrow-t { font-weight: 500; color: var(--muted); }
 .smeter { display: flex; align-items: center; gap: 8px; margin: 2px 10px 0; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -629,7 +629,24 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .sbar i { display: block; height: 100%; background: var(--mantine-color-text); opacity: .55; }
 /* версия документа для агента: текст как есть */
 .tagent { background: var(--surface); }
-.tagent pre { margin: 0; max-width: 860px; padding: 20px 24px 48px; font-family: var(--mantine-font-family-monospace); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tagent { position: relative; }
+.tagent > .mdshow, .tagent > .mdcode { max-width: 860px; padding: 20px 24px 48px; }
+.tagent > .mdsrc { position: sticky; top: 8px; float: right; margin: 8px 12px 0 0; z-index: 1; }
+/* текст документов: отрисованный Markdown и исходник, как в редакторе, — с номерами строк */
+.mdshow { min-width: 0; font-size: 14px; }
+.mdshow .md h1 { font-size: 1.3em; }
+.mdshow .md h2 { font-size: 1.14em; }
+.mdshow .md a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.mdshow .md a:hover { text-decoration-color: currentColor; }
+.mdcode { margin: 0; counter-reset: mdline; font-family: var(--mantine-font-family-monospace); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mdline { display: block; position: relative; padding-left: 3.4em; }
+.mdline::before { counter-increment: mdline; content: counter(mdline); position: absolute; left: 0; width: 2.6em; text-align: right; color: var(--muted); opacity: 0.7; user-select: none; }
+.mdsrc { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
+.mdsrc:hover, .mdsrc:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
+.mdsrc[aria-pressed="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
+.sfix .mdshow, .sfix .mdcode { flex: 1; }
+.sfix .md p { margin: 0; }
+
 
 /* часть документа строкой пульта: закреплённая — с замком в цвет состояния, предложенная — жёлтая */
 .gist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
@@ -652,20 +669,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .gline.link:hover, .gline.link:focus-visible { background-color: var(--surface-2); outline: none; }
 .gline.ask.link:hover, .gline.ask.link:focus-visible { background-color: var(--st-waiting-weak); box-shadow: inset 0 0 0 1px var(--st-waiting); }
 .gline[data-pend], .lrow[data-pend], .lcard[data-pend] .vthumb { background-image: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--mantine-color-text) 5%, transparent) 9px 10px); }
-.sact.shy { opacity: 0; }
-.gline:hover .sact.shy, .gline:focus-within .sact.shy { opacity: 1; }
-.gline .sact { min-height: 22px; }
-.gline .sact .squiet { padding: 1px 0; }
 
-.sact { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 28px; font-size: 13px; }
-.sact button { border: 0; border-radius: 7px; background: var(--surface-2); font: inherit; color: inherit; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
-.gline.ask .sact button:not(.sgo):not(.squiet), .lrow .sact button:not(.sgo):not(.squiet) { background: color-mix(in srgb, var(--mantine-color-text) 9%, transparent); }
-.sact .sgo { background: var(--mantine-color-text); color: var(--surface); font-weight: 600; padding-inline: 16px; }
-.sact .squiet { background: none; padding: 5px 0; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
-.sact .squiet:hover { color: var(--mantine-color-text); }
-.sact[data-pend] b { font-weight: 600; }
-.sact[data-pend] b::before { content: "✓"; margin-right: 5px; }
-.sact[data-pend="no"] b::before, .sact[data-pend="drop"] b::before { content: "×"; }
 .tups { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 5px 8px 6px; }
 .tnone { font-size: 13px; color: var(--muted); }
 .tkind { margin: 0; font-size: 15px; font-weight: 600; }
@@ -727,13 +731,6 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 /* в списках пульта секция названа одной строкой: читают её и говорят слово на странице документа */
 [data-list] .lrow-t, .gist .gtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lrow-by { font-size: 12.5px; max-width: 220px; }
-.nrow { grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; }
-.nrow .tglyph { margin-top: 2px; }
-.nrow .lrow-t { display: flex; flex-direction: column; gap: 1px; font-weight: 400; }
-.nrow .lrow-t b { font-weight: 600; }
-.nrow .lrow-t span { white-space: pre-wrap; }
-.ndel { display: grid; place-items: center; width: 26px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
-.ndel:hover, .ndel:focus-visible { background: color-mix(in srgb, var(--mantine-color-text) 10%, transparent); color: var(--mantine-color-text); outline: none; }
 
 /* страница-карта: место, что в нём и что в том */
 .tmap { padding: 16px 20px 40px; background: var(--surface); }
@@ -757,28 +754,6 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 /* страница-договор: запросы и их поля */
 
 /* рабочая сессия: изменения над полем ввода и о чём разговор */
-.tray { display: flex; flex-direction: column; gap: 1px; border: 1px solid var(--line); border-radius: 13px; padding: 4px; max-height: 38vh; overflow-y: auto; background: var(--surface); }
-.tdid { display: flex; align-items: center; gap: 7px; min-width: 0; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); text-align: left; padding: 5px 7px; border-radius: 6px; cursor: pointer; flex: none; }
-.tdid .trunc { flex: 1; }
-.tdid:hover, .tdid:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
-.tword { display: grid; grid-template-columns: auto 12px minmax(0, 1fr) auto; gap: 6px; align-items: start; font-size: 13px; line-height: 1.32; padding: 5px 4px 5px 8px; border-radius: 6px; background: var(--st-idle-weak); flex: none; }
-.tword[data-word="no"], .tword[data-word="drop"] { background: var(--surface-2); }
-.tword .tlock { margin-top: 3px; background: var(--mantine-color-text); }
-.tword i { font-style: normal; font-weight: 700; text-align: center; }
-.tword-t { font-weight: 500; overflow-wrap: anywhere; cursor: pointer; }
-.tword-t:focus-visible { outline: 2px solid var(--st-busy); outline-offset: 1px; border-radius: 3px; }
-.tword-t small { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); text-decoration: none; }
-.tword[data-word="no"] .tword-t, .tword[data-word="drop"] .tword-t { text-decoration: line-through; text-decoration-color: var(--muted); }
-.tword button { width: 22px; height: 20px; border: 0; border-radius: 5px; background: none; font: inherit; font-size: 15px; line-height: 1; color: var(--muted); cursor: pointer; }
-.tword button:hover { background: color-mix(in srgb, var(--mantine-color-text) 10%, transparent); color: var(--mantine-color-text); }
-.tgo { margin-top: 4px; border: 0; border-radius: 8px; padding: 8px 12px; font: inherit; font-weight: 600; background: var(--mantine-color-text); color: var(--surface); cursor: pointer; flex: none; }
-.tgo:hover { opacity: .88; }
-.tnotes { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 3px 2px 0; flex: none; }
-.tnotes-open { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 500; color: inherit; text-align: left; padding: 5px 7px; border-radius: 6px; cursor: pointer; }
-.tnotes-open svg { flex: none; color: var(--muted); }
-.tnotes-open:hover, .tnotes-open:focus-visible { background: var(--surface-2); outline: none; }
-.tsend { flex: none; border: 0; border-radius: 7px; background: none; box-shadow: inset 0 0 0 1.5px var(--mantine-color-text); font: inherit; font-size: 13px; font-weight: 600; color: inherit; padding: 5px 11px; cursor: pointer; }
-.tsend:hover, .tsend:focus-visible { background: var(--surface-2); outline: none; }
 /* низ рабочей сессии: поле — о чём сообщение сверху, под ним текст (три строки в покое, дальше растёт само), внизу скрепка и отправка */
 .tchat .composer-box { border: 1.5px solid var(--line); border-radius: 13px; background: var(--surface); padding: 7px 8px; transition: border-color .12s; }
 .tchat .composer-box:focus-within { border-color: var(--mantine-color-text); }

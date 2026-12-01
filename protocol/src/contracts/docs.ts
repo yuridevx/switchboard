@@ -53,7 +53,7 @@ export const PartState = z.enum(["ask", "ok", "bad", "work", "none"]);
 export type PartState = z.infer<typeof PartState>;
 /** Часть закреплена: её меняет только слово человека. */
 export const fixed = (p: { state: PartState }) => p.state !== "ask";
-/** Слова состояния части, того, чем она держится, и слова человека, которое ещё не применено, — одни для службы, пульта и страницы. */
+/** Слова состояния части и того, чем она держится, — одни для службы, пульта и страницы. */
 export const PART_WORD: Record<PartState, string> = { ask: "ждёт слова", bad: "нарушено", work: "сводят", none: "на слове", ok: "держится" };
 export const HELD_WORD: Record<Held, string> = { code: "проверка кода", process: "фабрика", etalon: "эталон", number: "число" };
 
@@ -96,7 +96,6 @@ export type Ref = z.infer<typeof Ref>;
  *  неверное человек просит переделать комментарием к секции. */
 export const Say = z.enum(["yes", "drop"]);
 export type Say = z.infer<typeof Say>;
-export const SAY_WORD: Record<Say, string> = { yes: "закрепится", drop: "снимется" };
 
 /** Имена в шапке файла страницы: <meta name="…" content="…">. Имя для людей — <title>, описание — description, теги — keywords. */
 export const HEAD = { place: "doc-place", kind: "doc-kind", state: "doc-state", quality: "doc-quality", note: "doc-note", from: "doc-from", by: "doc-by", commit: "doc-commit" } as const;

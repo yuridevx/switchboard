@@ -4,37 +4,12 @@
 // и откуда это взялось: строки журналов документов подряд, у каждой — разговор, где сказано. Здесь же — список комментариев,
 // что ждут отправки, и документы проекта по тегу.
 import { DOCS_BRIEF, SKILLS_PLUGIN, docLog, docSession, fixed, under, type Entity, type LogEntry, type LogWhat, type Part } from "@sb/protocol";
-import { IconMessage, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 import { Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { count } from "../../lib/time.ts";
-import { Said, DocRow, EVERY, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, wordKey, type DocsCtx } from "./shared.tsx";
-
-/* ===== Комментарии, что ждут отправки: их бывает много и на разных страницах ===== */
-export function NotesPage() {
-  const t = useDocs();
-  if (!t.notes.length) return <div className="hole" data-notes-list>Комментариев, которые ждут отправки, нет.</div>;
-  return (
-    <div className="scroll tlistp" data-notes-list>
-      {[...new Set(t.notes.map((n) => n.page))].map((id) => {
-        const row = t.rows.find((r) => r.id === id);
-        return (
-          <section key={id} className="lgroup" data-notes-of={id}>
-            <button type="button" className="lwhere" onClick={() => t.toPage(id)}>{row ? `${t.pathOf(row.place)} / ${row.title}` : id}</button>
-            {t.notes.filter((n) => n.page === id).map((n) => (
-              <div key={n.id} className="lrow nrow" data-note={n.id} role="button" tabIndex={0} onClick={() => t.toPage(id)} onKeyDown={onKey(() => t.toPage(id))}>
-                <IconMessage size={15} stroke={1.6} className="tglyph" />
-                <span className="lrow-t"><b>{n.label}</b><span>{n.text}</span></span>
-                <button type="button" className="ndel" aria-label="Удалить комментарий" onClick={(e) => { e.stopPropagation(); t.dropNote(n.id); }}><IconX size={14} /></button>
-              </div>
-            ))}
-          </section>
-        );
-      })}
-    </div>
-  );
-}
+import { MdText, SourceToggle } from "./md.tsx";
+import { DocRow, EVERY, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
 const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", no: "отклонил", drop: "снял", check: "проверка" };
@@ -99,12 +74,12 @@ export function SessionPage() {
   const titleOf = (doc: string) => t.rows.find((r) => r.id === doc)?.title ?? doc;
   const flip = (x: string) => setTags(on.includes(x) ? on.filter((y) => y !== x) : [...on, x].sort());
   return (
-    <div className="scroll tlistp tsess" data-session>
+    <div className="scroll tlistp tsview" data-session>
       <div className="ttags" role="group" aria-label="Теги сессии">
         {t.tagDefs.map((d) => <button key={d.name} type="button" aria-pressed={on.includes(d.name)} data-tag={d.name} title={d.about} onClick={() => flip(d.name)}>{d.title ?? d.name}</button>)}
       </div>
       <section className="lgroup" data-layer="prompt">
-        <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.title.length + p.text.length, 0) + DOCS_BRIEF.length)}</span>
+        <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.title.length + p.text.length, 0) + DOCS_BRIEF.length)}<span className="grow" /><SourceToggle /></span>
         {[...new Set(prompt.map((p) => p.doc))].map((doc) => {
           const mine = prompt.filter((p) => p.doc === doc), by = mine[0]!.tag;
           return (
@@ -113,13 +88,13 @@ export function SessionPage() {
                 <span className="lrow-t">{titleOf(doc)}</span>
                 <span className="muted lrow-by">{by ?? t.pathOf(mine[0]!.place)}</span>
               </div>
-              {mine.map((p) => <p key={p.part} className="sfix" data-part={p.part}><span className="tlock" />{p.text ? `${p.title}\n${p.text}` : p.title}</p>)}
+              {mine.map((p) => <div key={p.part} className="sfix" data-part={p.part}><span className="tlock" /><MdText md={p.text ? `**${p.title}**\n${p.text}` : `**${p.title}**`} /></div>)}
             </div>
           );
         })}
         <div className="spage" data-prompt="~system">
           <div className="lrow sdoc sfixed"><span className="lrow-t">Система документов</span><span className="muted lrow-by">{nChars(DOCS_BRIEF.length)}</span></div>
-          <pre className="spre">{DOCS_BRIEF}</pre>
+          <div className="spre"><MdText md={DOCS_BRIEF} /></div>
         </div>
       </section>
       <section className="lgroup" data-layer="skills">
@@ -134,7 +109,7 @@ export function SessionPage() {
       </section>
       <section className="lgroup" data-layer="index">
         <span className="lwhere"><b>Индекс</b>{index ? nChars(index.length) : "нет"}</span>
-        {index && <div className="spage"><pre className="spre">{index}</pre></div>}
+        {index && <div className="spage"><div className="spre"><MdText md={index} /></div></div>}
       </section>
     </div>
   );
@@ -183,7 +158,7 @@ export function ListPage({ spec, row }: { spec: ListSpec; row: Entity }) {
     return (
       <div className="scroll tlistp" data-list>
         <div className="drows lcards">
-          {list.map((s) => { const e = docOf(s); return e && <DocRow key={s.id} doc={e} cls="lcard" attrs={{ "data-part": s.id, "data-pend": t.words[wordKey(s)] }} open={() => open(s)} sub={t.pathOf(s.place)}><Said s={s} /></DocRow>; })}
+          {list.map((s) => { const e = docOf(s); return e && <DocRow key={s.id} doc={e} cls="lcard" attrs={{ "data-part": s.id }} open={() => open(s)} sub={t.pathOf(s.place)} />; })}
         </div>
       </div>
     );
@@ -195,11 +170,10 @@ export function ListPage({ spec, row }: { spec: ListSpec; row: Entity }) {
         <section key={place || "~"} className="lgroup">
           <button type="button" className="lwhere" onClick={() => t.toPlace(place)}>{t.pathOf(place)}</button>
           {list.filter((s) => s.place === place).map((s) => (
-            <div key={s.id} className="lrow" data-part={s.id} data-pend={t.words[wordKey(s)]} role="button" tabIndex={0} onClick={() => open(s)} onKeyDown={onKey(() => open(s))}>
+            <div key={s.id} className="lrow" data-part={s.id} role="button" tabIndex={0} onClick={() => open(s)} onKeyDown={onKey(() => open(s))}>
               <Tile state={s.state} />
               <span className="lrow-t">{s.title}</span>
               <span className="muted lrow-by trunc">{docOf(s)?.title ?? ""}</span>
-              <Said s={s} />
             </div>
           ))}
         </section>
