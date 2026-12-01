@@ -12,7 +12,7 @@
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
-  PART_WORD, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
+  PART_WORD, docBook, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
   type Entity, type EntityState, type KindDef, type Part, type Say, type SessionRow, type Ticket,
 } from "@sb/protocol";
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
@@ -128,9 +128,9 @@ const useRank = () => {
  *  отправки, нарушено, ждёт слова, замок — есть закреплённое. Документ без замка свободен: агент меняет его сам.
  *  find — слова поиска: вместо дерева — найденные службой документы всего проекта: по именам, описаниям, тегам и частям. */
 /** Текст документа для агента целиком: служба отдаёт его частями в пределе ответа, экран дочитывает по «дальше с». */
-function useAgentText(input: { project: string; doc: string; rev?: number } | null, refetch?: number) {
+function useAgentText(input: { project: string; doc: string; rev?: number } | null) {
   return useQuery({
-    queryKey: [docGet.name, input], enabled: input !== null, refetchInterval: refetch, retry: false,
+    queryKey: [docGet.name, input], enabled: input !== null, retry: false,
     queryFn: async () => {
       const md: string[] = [];
       for (let from: number | undefined = 1; from !== undefined;) {
@@ -313,7 +313,7 @@ function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: R
   const [kindPick, setKind] = useLocal("docs.kind", "");
   const [tag, setTag] = useState("");
   const [view, setView] = useState<View>("page");
-  const index = useCall(docList, view === "agent" ? { project: t.project, place: at } : null, { refetch: EVERY });
+  const index = useCall(docList, view === "agent" ? { project: t.project, place: at } : null);
   // документы, которых сотни: плиткой и списком, сначала те, что требуют внимания
   const things = useMemo(() => t.rows.filter((r) => t.many(r.kind)).sort((a, b) => byState(a, b) || (a.quality ?? 2) - (b.quality ?? 2) || a.title.localeCompare(b.title, "ru")), [t.rows, t.kinds]); // eslint-disable-line react-hooks/exhaustive-deps
   const below = things.filter((e) => under(at, e.place));
@@ -410,7 +410,7 @@ const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParam
  *  и кто на него, и журнал — версии, предложения, слова человека, исходы проверок и откуда они. */
 function InfoView({ row }: { row: Entity }) {
   const t = useDocs();
-  const log = useCall(docLog, { project: t.project, doc: row.id }, { refetch: EVERY });
+  const log = useCall(docLog, { project: t.project, doc: row.id });
   const k = t.kinds.find((x) => x.name === row.kind), mine = t.said.filter((s) => s.doc === row.id);
   const title = (id: string) => t.rows.find((r) => r.id === id)?.title ?? id;
   const shows = t.refs.filter((r) => r.from === row.id && r.part).flatMap((r) => { const p = t.said.find((s) => s.id === r.part); return p ? [p] : []; });
@@ -454,7 +454,7 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
   // прежняя версия: её страница и её текст — из службы
   const old = from?.rev && from.rev !== (row.rev ?? 1) ? from.rev : undefined;
   const past = useAgentText(old ? { project: t.project, doc: row.id, rev: old } : null);
-  const agentDoc = useAgentText(old ? null : { project: t.project, doc: row.id }, EVERY);
+  const agentDoc = useAgentText(old ? null : { project: t.project, doc: row.id });
   const url = row.page ? t.urlOf(row.page) : undefined;
   const frame = useRef<HTMLIFrameElement>(null);
   const [view, setView] = useState<View>("page");
@@ -640,7 +640,8 @@ export function Docs() {
   const def = fac.data?.factory?.def;
   // адрес страниц документов заводит служба документов при первом документе проекта: имя — по правилу договора
   const siteName = pick ? docsSite(pick) : "";
-  const docs = useCall(docList, pick && def ? { project: pick } : null, { refetch: EVERY });
+  // реестр проекта экран берёт, когда открылся и когда в журнале появилась строка: своего опроса у реестра нет
+  const docs = useCall(docBook, pick && def ? { project: pick } : null);
   const has = (docs.data?.docs.length ?? 0) > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
   // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт фабрики. Ей идут сообщения, комментарии и весть о закреплённом
@@ -648,12 +649,22 @@ export function Docs() {
   const sessions = useFleet((f) => f.sessions);
   const chat = picked && sessions[picked] ? picked : site.data?.by;
   const busy = chat ? sessions[chat]?.state === "busy" : false;
-  const journal = useCall(docLog, pick && def ? { project: pick } : null, { refetch: EVERY });
+  const journal = useCall(docLog, pick && def ? { project: pick } : null);
   const list = useCall(ticketList, pick && def ? { project: pick } : null, { refetch: EVERY });
   const drafts = useCall(siteDb, has ? { name: siteName, sql: NOTES_SQL } : null, { refetch: EVERY });
-  // документы перечитываются по событию — концу хода рабочей сессии: новый документ и предложения появляются с ним
-  const fresh = useCallback(() => { for (const k of ["doc.list", "doc.get", "doc.log", "site.db", "ticket.list"]) void qc.invalidateQueries({ queryKey: [k] }); }, [qc]);
+  // документы перечитываются по событию: конец хода рабочей сессии и новая строка журнала проекта
+  const fresh = useCallback(() => { for (const k of ["doc.book", "doc.list", "doc.get", "doc.log", "doc.session", "site.db", "ticket.list"]) void qc.invalidateQueries({ queryKey: [k] }); }, [qc]);
   useEffect(() => { if (!busy) fresh(); }, [busy, fresh]);
+  // единственный опрос документов: «что в журнале после строки, которую экран уже видел»; нового нет — строк ноль
+  const line = journal.data?.line;
+  const news = useCall(docLog, pick && def && line !== undefined ? { project: pick, after: line } : null, { refetch: EVERY });
+  const seen = useRef(0);
+  useEffect(() => {
+    const now = news.data?.line ?? 0;
+    if (line === undefined || now <= Math.max(line, seen.current)) return;
+    seen.current = now;
+    fresh();
+  }, [news.data, line, fresh]);
   const wordsKey = `docs.words.${pick ?? ""}`;
   const [words] = useLocal<Words>(wordsKey, {});
   const [tree, setTree] = useLocal("docs.tree", true);

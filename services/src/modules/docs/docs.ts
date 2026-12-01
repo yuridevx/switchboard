@@ -133,7 +133,7 @@ function indexOf(b: Book, kinds: KindDef[], places: PlaceDef[], name: string, at
     `# ${placeTitle(at)}${here?.about ? `\n${here.about}` : ""}`,
     ...(act.length ? [`## Действует здесь\n${act.map((p) => `${said(p)}${placeOf(p) !== at ? `, сверху: ${placeTitle(placeOf(p))}` : ""}`).join("\n")}`] : []),
     ...(asks.length ? [`## Ждёт слова\n${asks.map((p) => `🟡 ${titleOf(p.text)} — документ «${docTitle(b, p.doc)}» (page/${p.doc})`).join("\n")}`] : []),
-    ...(listed.length || mass.length || left ? [`## Документы\n${[...listed.map(docLine), ...mass, ...(left ? [`- вне оглавления: ${left} — одноразовые без закреплённого; найти: doc_list {place: "${at}"}`] : [])].join("\n")}`] : []),
+    ...(listed.length || mass.length || left ? [`## Документы\n${[...listed.map(docLine), ...mass, ...(left ? [`- вне оглавления: ${left} — одноразовые без закреплённого; найти: doc_grep {pattern, place: "${at}", mode: "docs"}`] : [])].join("\n")}`] : []),
     ...(kids.length ? [`## Внутри\n${kids.join("\n")}`] : []),
   ].join("\n\n");
 }
@@ -202,18 +202,24 @@ export const docs: Module = {
   handlers: {
     async "doc.list"(i: { project?: string; place?: string; code?: string }, ctx) {
       const { project, kinds, places, d } = await open(ctx, i.project);
-      const b = await book(d), at = i.place;
-      // документы о куске кода: ссылка на этот путь, папку выше или папку ниже
+      const b = await book(d);
+      // документы о куске кода: ссылка на этот путь, папку выше или папку ниже — по местам, строкой той же формы, что в оглавлении
       const code = i.code?.replace(/\/+$/, "");
-      const about = new Set(code ? b.refs.filter((x) => x.dest?.startsWith("repo/") && (x.dest === code || x.dest.startsWith(`${code}/`) || code.startsWith(`${x.dest}/`))).map((x) => x.src) : []);
-      const placeOf = (p: PartRow) => b.docs.find((r) => r.id === p.doc)?.place ?? "";
+      if (!code) return { index: indexOf(b, kinds, places, project.name, i.place ?? "") };
+      const about = new Set(b.refs.filter((x) => x.dest?.startsWith("repo/") && (x.dest === code || x.dest.startsWith(`${code}/`) || code.startsWith(`${x.dest}/`))).map((x) => x.src));
+      const found = b.docs.filter((r) => about.has(r.id) && (i.place === undefined || under(i.place, r.place)));
+      const at = [...new Set(found.map((r) => r.place))].sort();
+      const title = (place: string) => (place ? `${places.find((p) => p.path === place)?.title ?? place} (at/${place})` : project.name);
       return {
-        docs: b.docs.filter((r) => (at === undefined || under(at, r.place)) && (!code || about.has(r.id))).map((r) => entity(b, r)),
-        // части документов этого места, всех мест выше и ниже: закреплённое действует на своём месте и ниже
-        parts: b.parts.filter((p) => at === undefined || under(at, placeOf(p)) || under(placeOf(p), at)).map((p) => part(b, p)),
-        refs: b.refs.map(ref),
-        index: indexOf(b, kinds, places, project.name, at ?? ""),
+        index: [`# Документы о ${code}`, ...(at.length ? at.map((place) => `## ${title(place)}\n${found.filter((r) => r.place === place).map(docLine).join("\n")}`) : ["Документов со ссылкой на этот код нет."])].join("\n\n"),
       };
+    },
+
+    /** Реестр проекта целиком — экрану документов: документы, части и связи. */
+    async "doc.book"(i: { project?: string }, ctx) {
+      const { d } = await open(ctx, i.project);
+      const b = await book(d);
+      return { docs: b.docs.map((r) => entity(b, r)), parts: b.parts.map((p) => part(b, p)), refs: b.refs.map(ref) };
     },
 
     async "doc.grep"(i: { project?: string; pattern: string; place?: string; mode?: "lines" | "docs"; around?: number }, ctx) {
@@ -277,16 +283,20 @@ export const docs: Module = {
       return { doc: { ...entity(b, r), rev }, md: all.slice(from - 1, to).join("\n"), total: all.length, ...(to < end ? { next: to + 1 } : {}) };
     },
 
-    async "doc.log"(i: { project?: string; place?: string; doc?: string }, ctx) {
+    async "doc.log"(i: { project?: string; place?: string; doc?: string; after?: number }, ctx) {
       const { d } = await open(ctx, i.project);
-      const rows = await d.all<{ n: number; at: number; doc: string; part: string | null; who: string; what: LogWhat; text: string; words: string | null; session: string | null; rev: number | null; place: string | null; kind: string | null }>(
-        "SELECT l.*, d.place, d.kind FROM log l LEFT JOIN doc d ON d.id = l.doc ORDER BY l.at DESC, l.n DESC",
-      );
+      type Row = { n: number; at: number; doc: string; part: string | null; who: string; what: LogWhat; text: string; words: string | null; session: string | null; rev: number | null; place: string | null };
+      // читаются только строки после названной и только своего документа; номер последней строки — отдельным коротким запросом
+      const [rows, last] = await d.batch([
+        [`SELECT l.*, d.place FROM log l LEFT JOIN doc d ON d.id = l.doc WHERE l.n > ?${i.doc ? " AND l.doc = ?" : ""} ORDER BY l.at DESC, l.n DESC`, i.after ?? 0, ...(i.doc ? [i.doc] : [])],
+        ["SELECT coalesce(max(n), 0) AS n FROM log"],
+      ]);
       return {
-        log: rows.filter((e) => (i.doc ? e.doc === i.doc : i.place === undefined || under(i.place, e.place ?? ""))).map((e): LogEntry => ({
+        log: (rows as unknown as Row[]).filter((e) => i.doc || i.place === undefined || under(i.place, e.place ?? "")).map((e): LogEntry => ({
           id: `log-${e.n}`, at: e.at, doc: e.doc, who: e.who, what: e.what, text: e.text,
           ...(e.part ? { part: e.part } : {}), ...(e.words ? { words: e.words } : {}), ...(e.session ? { session: e.session } : {}), ...(e.rev !== null ? { rev: e.rev } : {}),
         })),
+        line: (last![0] as { n: number }).n,
       };
     },
 
@@ -460,11 +470,17 @@ export const docs: Module = {
 
     async "doc.remove"(i: { project?: string; doc: string }, ctx) {
       const { project, d } = await open(ctx, i.project);
-      const held = await d.all<{ id: string; state: PartState }>("SELECT id, state FROM parts WHERE doc = ?", i.doc);
-      if (held.some(fixed)) throw new Refusal("has_fixed", `в документе ${i.doc} есть закреплённое: снять его может только человек`);
-      await d.batch([["DELETE FROM doc WHERE id = ?", i.doc], ["DELETE FROM parts WHERE doc = ?", i.doc], ["DELETE FROM refs WHERE src = ?", i.doc]]);
+      const [was, held] = await d.batch([["SELECT title FROM doc WHERE id = ?", i.doc], ["SELECT id, state FROM parts WHERE doc = ?", i.doc]]);
+      if (!was![0]) throw new Refusal("no_doc", `документа ${i.doc} нет`);
+      if ((held as unknown as { id: string; state: PartState }[]).some(fixed)) throw new Refusal("has_fixed", `в документе ${i.doc} есть закреплённое: снять его может только человек`);
+      await d.batch([
+        ["DELETE FROM doc WHERE id = ?", i.doc], ["DELETE FROM parts WHERE doc = ?", i.doc], ["DELETE FROM refs WHERE src = ?", i.doc],
+        // убран — тоже изменение реестра: строка журнала, по её номеру экран и сессии узнают о новом
+        line(Date.now(), { doc: i.doc, who: ctx.who.addr, what: "gone", text: `убран: «${(was![0] as { title: string }).title}»` }),
+      ]);
       await dropPage(ctx.env, ctx.fleet, docsSite(project.id), `${i.doc}.html`);
       ctx.log.info("документ убран", { project: project.id, doc: i.doc, by: ctx.who.addr });
+      await told(ctx, project.id);
       return {};
     },
 

@@ -2,10 +2,10 @@
 // Эталоны дизайна «Скилы из документов» — экран «Документы» на моке флота (проект «Бот»): обзор «Сессия» по тегам, обзоры
 // значками в шапке структуры, слово человека — только на странице документа, над чатом — только несказанное, журнал без
 // цитаты слов; теги сессии — в ряду значков под полем чата и в форме открытия сессии.
-import { SAY_WORD, Say, docLog, docSession, message, sessionOpen, sessionUpdate } from "@sb/protocol";
+import { SAY_WORD, Say, docBook, docLog, docRemove, docSession, message, sessionOpen, sessionUpdate } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +64,37 @@ beforeEach(async () => {
   useUi.setState({ inspector: false });
 });
 afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+
+describe("эталон «Расход Cloudflare и список документов» — экран «Документы»", () => {
+  // эталон 9 — факт: экран каждые 15 секунд брал реестр проекта целиком и журнал целиком — у PoE2 сотни тысяч знаков на опрос без изменений
+  it("9 · экран спрашивает реестр по номеру строки журнала: номер не вырос — запросов реестра нет, дерево на месте; вырос — один запрос", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    docs("/docs/bot/at");
+    const books = () => called(spy, docBook).length, polls = () => called(spy, docLog).filter((i) => i.after !== undefined);
+    await waitFor(() => expect(books()).toBeGreaterThan(0));
+    await waitFor(() => expect(polls().length).toBeGreaterThan(0));
+    // документ без закреплённого и предложений: его можно убрать
+    // мок отвечает по часам теста: их двигает ожидание
+    const book = await waitFor(() => apiModule.api.call(docBook, { project: "bot" }));
+    const free = book.docs.find((d) => !book.parts.some((p) => p.doc === d.id))!;
+    const line = polls().at(-1).after as number;
+    const shown = () => all("[data-doc]").map((x) => x.dataset.doc);
+    const before = { books: books(), polls: polls().length, shown: shown() };
+    // сроки опроса без изменений: опрос — только журнал «после строки», реестр не берётся, показанное на месте
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(polls().length).toBeGreaterThanOrEqual(before.polls + 2);
+    expect(polls().at(-1)).toEqual({ project: "bot", after: line });
+    expect(books()).toBe(before.books);
+    expect(shown()).toEqual(before.shown);
+    // в журнале появилась строка — «убран»: следующий опрос приносит номер больше, экран один раз перечитывает реестр
+    await waitFor(() => apiModule.api.call(docRemove, { project: "bot", doc: free.id }));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await waitFor(() => expect(books()).toBe(before.books + 1));
+    await waitFor(() => expect(polls().at(-1)).toEqual({ project: "bot", after: line + 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(45_000));
+    expect(books()).toBe(before.books + 1);
+  });
+});
 
 describe("эталоны «Скилы из документов» — экран «Документы»", () => {
   it("эталон 26 · обзоры — значками: в структуре обзоров нет, четыре значка в шапке с именами, открытый нажат; обзор места — в списке документов места", async () => {
@@ -128,7 +159,7 @@ describe("эталоны «Скилы из документов» — экран
   it("эталон 30 · слово только на странице: в списке «Ждёт слова» кнопок слова нет, строка открывает документ на своей части", async () => {
     // чьё: код — в списках пульта кнопок слова нет: строка называет секцию заголовком и ведёт к ней
     // у части заголовок отдельно от её слов: строка показывает заголовок
-    remap("doc.list", (r) => ({ ...r, parts: r.parts.map((p: any) => (p.id === "bug-place" ? { ...p, title: "Баг без места — не кодерам" } : p)) }));
+    remap("doc.book", (r) => ({ ...r, parts: r.parts.map((p: any) => (p.id === "bug-place" ? { ...p, title: "Баг без места — не кодерам" } : p)) }));
     // слово, сказанное на странице и ещё не применённое
     setLocal("docs.words.bot", { "boss-api": "yes" });
     docs("/docs/bot/page/wait");

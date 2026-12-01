@@ -35,6 +35,9 @@ describe("знание о флоте", () => {
     expect(tools.length).toBe(contract.tools().length);
     for (const t of tools) expect(t.description, t.name).toMatch(/\nПример: \{/);
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
+    // эталон 10 дизайна «Расход Cloudflare и список документов» — слово пользователя 1 дек.: реестр документов берёт экран, инструментом сессий он не является
+    expect(by.doc_list).toBeDefined();
+    expect(by.doc_book).toBeUndefined();
     expect(by.fleet_list!.annotations).toEqual({ readOnlyHint: true });
     expect(by.session_history!.annotations).toEqual({ readOnlyHint: true });
     expect(by.message!.annotations).toBeUndefined();
