@@ -3,7 +3,7 @@
 // устройства человека, тикет правила fixed, «нет» и «снять», документ целиком, проверка, оглавление, журнал, ответ странице), идут
 // без номера, с источником над тестом. Версию кладёт машина так же, как в жизни: файл — в хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
-import { BRIEF_MAX, type Entity, type LogEntry, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
+import { ANSWER_MAX, BRIEF_MAX, type Entity, type Found, type LogEntry, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { type Op, records } from "../records.ts";
@@ -66,8 +66,11 @@ const result = <T>(r: Reply): T => {
 };
 type Stored = { rev: number; notes: Note[] };
 type Listed = { docs: Entity[]; parts: Part[]; refs: Ref[]; index: string };
-const list = async (s: Stand, fields: { place?: string; q?: string; code?: string } = {}) => result<Listed>(await s.ask("doc.list", { project: "site", ...fields }));
-const get = async (s: Stand, doc: string, rev?: number) => result<{ doc: Entity; parts: Part[]; md: string }>(await s.ask("doc.get", { project: "site", doc, ...(rev !== undefined ? { rev } : {}) }));
+const list = async (s: Stand, fields: { place?: string; code?: string } = {}) => result<Listed>(await s.ask("doc.list", { project: "site", ...fields }));
+type Got = { doc: Entity; md: string; total: number; next?: number };
+const get = async (s: Stand, doc: string, rev?: number, cut: { from?: number; lines?: number } = {}) => result<Got>(await s.ask("doc.get", { project: "site", doc, ...(rev !== undefined ? { rev } : {}), ...cut }));
+type Grep = { found: Found[]; more?: { docs: number; hits: number } };
+const grep = async (s: Stand, pattern: string, fields: { place?: string; mode?: "lines" | "docs"; around?: number } = {}) => result<Grep>(await s.ask("doc.grep", { project: "site", pattern, ...fields }));
 const logOf = async (s: Stand, fields: Record<string, unknown> = {}) => result<{ log: LogEntry[] }>(await s.ask("doc.log", { project: "site", ...fields })).log;
 const partOf = async (s: Stand, id: string) => (await list(s)).parts.find((p) => p.id === id);
 const ticketOf = async (s: Stand, id: string) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { ticket: id })).tickets[0]!;
@@ -123,20 +126,20 @@ describe("документ — один файл", () => {
   });
 
   // эталон 8 — чьё: слово пользователя 30 нояб. (поиск находит и рабочий текст)
-  it("эталон 8 · поиск: слово, которое есть только в рабочем тексте, находит документ через doc.list {q}", async () => {
+  it("эталон 8 · поиск: слово, которое есть только в рабочем тексте, находит документ через doc.grep", async () => {
     const s = await fleet();
     result(await put(s, "plan", page("<p>Бой идёт по шагам.</p>", { work: "сверено по журналу прогонов" })));
     result(await put(s, "dodge", page("<p>Уворот.</p>", { title: "Уворот", about: "Как уворачиваться", place: "fight/dodge" })));
-    expect((await list(s, { q: "журналу прогонов" })).docs.map((d) => d.id)).toEqual(["plan"]);
-    expect((await list(s, { q: "по шагам" })).docs.map((d) => d.id)).toEqual(["plan"]);
-    expect((await list(s, { q: "нет такого слова" })).docs).toEqual([]);
+    expect((await grep(s, "журналу прогонов")).found.map((d) => d.doc)).toEqual(["plan"]);
+    expect((await grep(s, "по шагам")).found.map((d) => d.doc)).toEqual(["plan"]);
+    expect((await grep(s, "нет такого слова")).found).toEqual([]);
   });
 
   // эталон 8 — чьё: слово пользователя 30 нояб.; поиск без различия регистра — как у имени и описания документа (тот же запрос)
   it("эталон 8 · поиск по тексту без различия регистра: «журнал» находит «Журнал прогонов» в рабочем тексте", async () => {
     const s = await fleet();
     result(await put(s, "plan", page("<p>Бой.</p>", { work: "Журнал прогонов сверен." })));
-    expect((await list(s, { q: "журнал" })).docs.map((d) => d.id)).toEqual(["plan"]);
+    expect((await grep(s, "журнал")).found.map((d) => d.doc)).toEqual(["plan"]);
   });
 
   // эталон 9 — факт: без места и вида в шапке документ некуда поставить
@@ -203,7 +206,7 @@ describe("документы: замок и слово человека", () => 
     expect(r.why).toContain("p1");
     const got = await get(s, "plan");
     expect(got.doc.rev).toBe(1);
-    expect(got.parts.find((p) => p.id === "p1")).toMatchObject({ text: P1, state: "none" });
+    expect((await list(s)).parts.find((p) => p.id === "p1")).toMatchObject({ text: P1, state: "none" });
   });
 
   // эталон 5 — чьё: код
@@ -328,7 +331,7 @@ describe("документы: замок и слово человека", () => 
     const body = "<p>Исход боя решает первый удар.</p>";
     result(await put(s, "plan", page(body, { work: "Первая запись." })));
     result(await say(s, [{ doc: "plan", word: "yes" }]));
-    expect((await get(s, "plan")).parts.find((p) => p.whole)).toMatchObject({ id: "whole-plan", state: "ok", whole: true });
+    expect((await list(s)).parts.find((p) => p.whole)).toMatchObject({ id: "whole-plan", state: "ok", whole: true });
     expect(await put(s, "plan", page("<p>Исход боя решает последний удар.</p>", { work: "Первая запись." }), { why: "поменял" })).toMatchObject({ ok: false, error: "whole" });
     expect((await get(s, "plan")).doc.rev).toBe(1);
     expect(result<Stored>(await put(s, "plan", page(body, { work: "Уточнение." }), { why: "уточнил" })).rev).toBe(2);
@@ -432,7 +435,7 @@ describe("документы: оглавление, текст для агент
     expect(now.md).toContain(`откуда: «${WORDS}» — ${YURI}, `);
     expect(now.md).toContain(`, разговор ${CS}`);
     expect(now.md).toContain("версия 2");
-    expect(now.parts.filter((p) => p.state === "free").map((p) => p.text)).toEqual(["Собрано из графа импортов.", "Второй абзац."]);
+    expect(now.md).toContain("Собрано из графа импортов.\n\nВторой абзац.");
     const was = await get(s, "plan", 1);
     expect(was.doc.rev).toBe(1);
     expect(was.md).toContain("версия 1");
@@ -807,5 +810,129 @@ describe("разбор файла страницы", () => {
     expect(p.title).toBe("План боя");
     expect(p.body).not.toContain("Подпись рисунка");
     expect(p.meta).toMatchObject({ description: "Как идёт бой", "doc-place": "fight", "doc-kind": "design" });
+  });
+});
+
+// Поиск по документам, как по папке файлов: строки по шаблону и чтение с нужной строки.
+// чьё: слово пользователя 1 дек. («апи поиска по документам как если б ты искала по файлам из памяти»), кроме помеченных
+describe("поиск строк и чтение отрезком", () => {
+  const WORK = ["Первая строка рабочего текста.", "Связка прорыва ценна выходом из кольца, а не уклонением.", "Третья строка."].join("\n");
+  const two = async () => {
+    const s = await fleet();
+    result(await put(s, "plan", page("<p>Бой идёт по шагам.</p>", { work: WORK })));
+    result(await put(s, "dodge", page("<p>Уклонение от луча считается по сектору.</p>", { title: "Уворот", about: "Как уворачиваться", place: "fight/dodge", keywords: "луч, редкийтег", work: "Уклонение шагом.\nКувырок — если шаг не успевает." })));
+    return s;
+  };
+
+  it("эталон 1 · строка найдена: слово из рабочего текста → документ, номер строки, строка", async () => {
+    const s = await two();
+    const r = await grep(s, "прорыва");
+    expect(r.more).toBeUndefined();
+    expect(r.found).toHaveLength(1);
+    expect(r.found[0]).toMatchObject({ doc: "plan", place: "fight", title: "План боя", hits: 1 });
+    expect(r.found[0]!.lines).toEqual([[expect.any(Number), "Связка прорыва ценна выходом из кольца, а не уклонением."]]);
+  });
+
+  it("эталон 2 · одна нумерация: строка с номером из поиска читается по этому номеру дословно", async () => {
+    const s = await two();
+    const found = (await grep(s, "уклонени")).found;
+    expect(found.map((d) => [d.doc, d.hits])).toEqual([["dodge", 2], ["plan", 1]]);
+    for (const d of found) for (const [n, text] of d.lines!) expect((await get(s, d.doc, undefined, { from: n, lines: 1 })).md).toBe(text);
+  });
+
+  // чьё: код — имя, описание, место и теги стоят первыми строками текста для агента
+  it("эталон 3 · имя и теги — тоже строки: слово только в тегах → строка 4, слово только в имени → строка 1", async () => {
+    const s = await two();
+    expect((await grep(s, "редкийтег")).found.map((d) => [d.doc, d.lines!.map(([n]) => n)])).toEqual([["dodge", [4]]]);
+    expect((await grep(s, "^# Уворот$")).found.map((d) => [d.doc, d.lines!.map(([n]) => n)])).toEqual([["dodge", [1]]]);
+  });
+
+  // чьё: код — закреплённая часть стоит в тексте строкой с пометкой
+  it("эталон 4 · закреплённое находится: слово закреплённой части → строка с 🔒", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const [d] = (await grep(s, P1.slice(0, 12))).found;
+    expect(d!.doc).toBe("plan");
+    expect(d!.lines!.some(([, l]) => l.startsWith("🔒"))).toBe(true);
+  });
+
+  it("эталон 5 · место сужает: слово в двух местах, поиск в одном — один документ", async () => {
+    const s = await two();
+    expect((await grep(s, "уклонени", { place: "fight/dodge" })).found.map((d) => d.doc)).toEqual(["dodge"]);
+    expect((await grep(s, "уклонени", { place: "fight" })).found.map((d) => d.doc)).toEqual(["dodge", "plan"]);
+  });
+
+  it("эталон 6 · только документы: имена с числом строк, строк нет", async () => {
+    const s = await two();
+    expect((await grep(s, "уклонени", { mode: "docs" })).found).toEqual([
+      { doc: "dodge", place: "fight/dodge", title: "Уворот", hits: 2 },
+      { doc: "plan", place: "fight", title: "План боя", hits: 1 },
+    ]);
+  });
+
+  it("эталон 7 · соседние строки: around 1 — строка до, найденная, строка после", async () => {
+    const s = await two();
+    const [d] = (await grep(s, "прорыва", { around: 1 })).found;
+    const [n] = (await grep(s, "прорыва")).found[0]!.lines![0]!;
+    expect(d!.hits).toBe(1);
+    expect(d!.lines!.map(([k]) => k)).toEqual([n - 1, n, n + 1]);
+    expect(d!.lines!.map(([, l]) => l)).toEqual(WORK.split("\n"));
+  });
+
+  // чьё: факт — ответ инструмента длиннее предела модель не получает
+  it("эталон 8 · широкий шаблон: совпадений на 60 000 знаков → текста в ответе не больше предела, сказано, сколько не вошло", async () => {
+    const s = await fleet();
+    const row = (n: number) => `метка ${n} ${"x".repeat(90)}`;
+    result(await put(s, "plan", page("<p>Бой.</p>", { work: Array.from({ length: 600 }, (_, n) => row(n)).join("\n") })));
+    result(await put(s, "dodge", page("<p>Уворот.</p>", { title: "Уворот", about: "Как уворачиваться", place: "fight/dodge", work: "метка в другом документе" })));
+    const r = await grep(s, "метка");
+    const size = r.found.reduce((sum, d) => sum + (d.lines ?? []).reduce((x, [, l]) => x + l.length, 0), 0);
+    expect(size).toBeLessThanOrEqual(ANSWER_MAX);
+    expect(size).toBeGreaterThan(ANSWER_MAX / 2);
+    const shown = r.found.reduce((sum, d) => sum + (d.lines ?? []).length, 0);
+    expect(r.found.reduce((sum, d) => sum + d.hits, 0)).toBe(601);
+    expect(r.more).toEqual({ docs: 0, hits: 601 - shown });
+    // узкий шаблон — всё вошло, счёта «не вошло» нет
+    expect((await grep(s, "метка 599 ")).more).toBeUndefined();
+  });
+
+  it("эталон 9 · негодный шаблон: «(» — отказ bad_pattern словом", async () => {
+    const s = await two();
+    const r = await s.ask("doc.grep", { project: "site", pattern: "(" });
+    expect(r).toMatchObject({ ok: false, error: "bad_pattern" });
+    expect(JSON.stringify(r)).toContain("шаблон не разобран");
+  });
+
+  it("эталон 10 · отрезок: с названной строки, сколько названо; total — строк в документе", async () => {
+    const s = await two();
+    const whole = await get(s, "plan"), all = whole.md.split("\n");
+    expect(whole.total).toBe(all.length);
+    expect(whole.next).toBeUndefined();
+    const cut = await get(s, "plan", undefined, { from: 3, lines: 2 });
+    expect(cut.md).toBe(all.slice(2, 4).join("\n"));
+    expect(cut.total).toBe(all.length);
+    expect(cut.next).toBeUndefined();
+    // до конца: без lines
+    expect((await get(s, "plan", undefined, { from: all.length })).md).toBe(all.at(-1));
+  });
+
+  // чьё: факт — документ на 65 000 знаков в один ответ не помещается
+  it("эталон 11 · длинный документ: без отрезка — начало в пределе и «дальше с»; чтение по next даёт весь текст дословно", async () => {
+    const s = await fleet();
+    const rows = Array.from({ length: 650 }, (_, n) => `строка ${n} ${"y".repeat(90)}`);
+    result(await put(s, "plan", page("<p>Бой.</p>", { work: rows.join("\n") })));
+    const pages: Got[] = [];
+    for (let from: number | undefined = 1; from !== undefined; from = pages.at(-1)!.next) pages.push(await get(s, "plan", undefined, { from }));
+    expect(pages.length).toBeGreaterThan(3);
+    for (const p of pages) expect(p.md.length).toBeLessThanOrEqual(ANSWER_MAX);
+    const all = pages.map((p) => p.md).join("\n").split("\n");
+    expect(all).toHaveLength(pages[0]!.total);
+    expect(all.filter((l) => l.startsWith("строка "))).toEqual(rows);
+    // строка длиннее предела входит целиком: чтение «дальше с» всегда доходит до конца
+    result(await put(s, "dodge", page("<p>Уворот.</p>", { title: "Уворот", about: "Как уворачиваться", place: "fight/dodge", work: `${"z".repeat(ANSWER_MAX + 10)}\nконец` })));
+    let last = await get(s, "dodge"), turns = 1;
+    while (last.next !== undefined) { last = await get(s, "dodge", undefined, { from: last.next }); turns++; }
+    expect(last.md.endsWith("конец")).toBe(true);
+    expect(turns).toBeLessThan(6);
   });
 });

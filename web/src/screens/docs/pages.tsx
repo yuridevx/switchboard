@@ -135,7 +135,7 @@ export function ListPage({ spec, row }: { spec: ListSpec; row: Entity }) {
           <button type="button" className="lwhere" onClick={() => t.toPlace(place)}>{t.pathOf(place)}</button>
           {list.filter((s) => s.place === place).map((s) => (
             <div key={s.id} className="lrow" data-part={s.id} data-pend={t.words[wordKey(s)]} role="button" tabIndex={0} onClick={() => open(s)} onKeyDown={onKey(() => open(s))}>
-              <Tile state={s.state === "free" ? "none" : s.state} />
+              <Tile state={s.state} />
               <span className="lrow-t">{s.text}</span>
               <span className="muted lrow-by trunc">{docOf(s)?.title ?? ""}</span>
               <Act s={s} />

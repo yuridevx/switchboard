@@ -1,0 +1,564 @@
+<title>Поиск по документам</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху вся система одной схемой; ниже — та же привычка, что у поиска по файлам памяти; живой поиск на трёх документах; вызовы и ответы; числа с прода; журнал; эталоны; развилки; гейт; порядок */
+:root {
+  --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7; --chg: #fff3b0;
+  --hit: #ffe27a; --hit-fg: #1c211f; --fail: #c0392b; --fail-soft: #f9e2df;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --hit: #7a6412; --hit-fg: #fff6d0; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --hit: #7a6412; --hit-fg: #fff6d0; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 Inter, system-ui, sans-serif; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 96px; }
+main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+h1, h2 { font-family: "Space Grotesk", Inter, sans-serif; text-wrap: balance; margin: 0; }
+h1 { font-size: 34px; line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { margin: 0; font: 600 14px Inter, sans-serif; }
+.lead { color: var(--muted); max-width: 66ch; margin: 8px 0 0; }
+section { display: flex; flex-direction: column; gap: 14px; border-radius: 14px; scroll-margin-top: 16px; padding: 14px; margin: -14px; }
+section.read > h2::after { content: " ✓ прочитал"; font: 500 12px Inter, sans-serif; color: var(--accent); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+.chg { background: var(--chg); border-radius: 4px; }
+.say { border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 10px 10px 0; padding: 10px 14px; min-height: 44px; }
+.say b { font-weight: 600; }
+.say pre { margin: 8px 0 0; }
+pre { font: 12.5px/1.45 "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 4px; padding: 1px 5px; }
+
+.dia { overflow-x: auto; }
+.dia svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.dia text { font: 500 13px Inter, sans-serif; fill: var(--fg); }
+.dia text.s { font-size: 11.5px; fill: var(--muted); font-weight: 400; }
+.dia text.z { font: 600 12px Inter, sans-serif; fill: var(--accent); }
+.dia marker path { fill: var(--muted); }
+.zone { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 5; opacity: .55; }
+.n, .a { cursor: pointer; }
+.n rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.n.new rect { fill: var(--new-soft); stroke: var(--new); }
+.n:hover rect, .n.on rect, .n:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+.a path { stroke: var(--muted); stroke-width: 1.8; fill: none; }
+.a path.hit { stroke: transparent; stroke-width: 18; }
+.a:hover path:not(.hit), .a.on path:not(.hit) { stroke: var(--accent); stroke-width: 2.8; }
+.a:hover text, .a.on text { fill: var(--accent); }
+.n:focus, .a:focus { outline: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--line); background: var(--card); vertical-align: -2px; margin-right: 5px; }
+.legend i.new { background: var(--new-soft); border-color: var(--new); }
+
+/* пары «память — документы» */
+.pairs { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 6px; align-items: stretch; font: inherit; color: var(--fg); background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+.pair > span { background: var(--card); border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 12px; min-width: 0; }
+.pair > span small { display: block; color: var(--muted); font-size: 12px; }
+.pair > i { align-self: center; text-align: center; color: var(--muted); font-style: normal; font-size: 18px; }
+.pair > span.new { background: var(--new-soft); border-color: var(--new); }
+.pair > span.none { border-style: dashed; color: var(--muted); }
+.pair:hover > span, .pair.on > span, .pair:focus-visible > span { border-color: var(--accent); }
+.pair:focus { outline: none; }
+.heads { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 6px; color: var(--muted); font: 500 12.5px Inter, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+
+/* живой поиск */
+.try { display: flex; flex-direction: column; gap: 12px; }
+.ctl { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.ctl label { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ctl input[type="text"] { font: 13px "JetBrains Mono", ui-monospace, monospace; color: var(--fg); background: var(--code); border: 1.5px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 220px; max-width: 100%; }
+.ctl input[type="text"]:focus-visible { outline: none; border-color: var(--accent); }
+.chip { font: 12.5px Inter, sans-serif; color: var(--fg); background: var(--card); border: 1.5px solid var(--line); border-radius: 99px; padding: 4px 11px; cursor: pointer; }
+.chip.mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); outline: none; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.col > h3 { color: var(--muted); font-weight: 500; font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; }
+.res { display: flex; flex-direction: column; gap: 8px; }
+.docres { border: 1.5px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+.docres header { padding: 7px 10px; background: var(--soft); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
+.docres header b { font: 500 12.5px "JetBrains Mono", ui-monospace, monospace; }
+.docres header span { color: var(--muted); }
+.hl { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; width: 100%; font: 12.5px/1.45 "JetBrains Mono", ui-monospace, monospace; color: var(--fg); background: none; border: none; border-top: 1px solid var(--line); padding: 5px 10px; text-align: left; cursor: pointer; white-space: pre-wrap; word-break: break-word; }
+.hl > i { color: var(--muted); font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.hl.ctx { color: var(--muted); }
+.hl:hover, .hl.on, .hl:focus-visible { background: var(--accent-soft); outline: none; }
+.hl mark { background: var(--hit); color: var(--hit-fg); border-radius: 2px; }
+.none { color: var(--muted); font-size: 13px; }
+.sum { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* числа */
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile b { display: block; font: 600 24px "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: 13px; }
+.tile { cursor: pointer; font: inherit; color: var(--fg); text-align: left; }
+.tile:hover, .tile.on, .tile:focus-visible { border-color: var(--accent); outline: none; }
+.bars { display: flex; flex-direction: column; gap: 14px; }
+.bar { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; }
+.track { position: relative; height: 30px; background: var(--soft); border-radius: 6px; }
+.track > button { position: absolute; top: 0; bottom: 0; border: none; padding: 0; cursor: pointer; min-width: 3px; }
+.track > button.b1 { background: var(--fail); border-radius: 6px 0 0 6px; }
+.track > button.b2 { background: var(--new); }
+.track > button.g1 { background: var(--accent); border-radius: 6px 0 0 6px; }
+.track > button:hover, .track > button.on, .track > button:focus-visible { outline: 2.5px solid var(--fg); outline-offset: 1px; }
+.track > .lim { position: absolute; top: -5px; bottom: -5px; width: 0; border-left: 2px dashed var(--fg); pointer-events: none; }
+.barnote { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); padding-left: 106px; font-variant-numeric: tabular-nums; }
+.barnote i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+@media (max-width: 520px) { .bar { grid-template-columns: 1fr; gap: 4px; } .barnote { padding-left: 0; } }
+
+/* вызовы */
+.calls { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.call { display: flex; flex-direction: column; gap: 8px; }
+.call h3 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.call h3 small { font: 500 11px Inter, sans-serif; color: var(--new); border: 1px solid var(--new); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.fld { display: flex; flex-wrap: wrap; gap: 6px; }
+.fld button { font: 12px "JetBrains Mono", ui-monospace, monospace; color: var(--fg); background: var(--code); border: 1.5px solid transparent; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+.fld button.new { background: var(--new-soft); border-color: var(--new); }
+.fld button.gone { text-decoration: line-through; color: var(--muted); }
+.fld button:hover, .fld button.on, .fld button:focus-visible { border-color: var(--accent); outline: none; }
+.fld > span { font-size: 12px; color: var(--muted); align-self: center; }
+
+/* эталоны */
+.et { display: flex; flex-direction: column; gap: 8px; }
+.et h3 { display: flex; justify-content: space-between; gap: 8px; }
+.et h3 small { font: 500 11px Inter, sans-serif; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; white-space: nowrap; height: fit-content; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+.flow span { background: var(--soft); border-radius: 6px; padding: 3px 8px; font-family: "JetBrains Mono", monospace; font-size: 12px; }
+.flow span.ok { background: var(--accent-soft); color: var(--accent); }
+.flow span.no { background: var(--fail-soft); color: var(--fail); }
+.flow i { color: var(--muted); font-style: normal; }
+
+/* развилки */
+.fork { display: flex; flex-direction: column; gap: 10px; }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.opt { border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+.opt.rec { border-color: var(--accent); background: var(--accent-soft); }
+.opt b { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+.opt.rec b { color: var(--accent); }
+
+.steps { display: flex; flex-direction: column; gap: 10px; }
+.step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; }
+.step > b { width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font: 600 15px "Space Grotesk", sans-serif; }
+.step h3 { margin: 4px 0 4px; font-size: 15px; }
+.step p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.step p.done { color: var(--fg); margin-top: 6px; }
+.step p.done::before { content: "Готово: "; font-weight: 600; color: var(--accent); }
+/* правки архитектора: жёлтое там, где у элемента свой фон */
+.fld button.chg, .opt.chg, .card.chg { background: var(--chg); }
+.n.chg rect { fill: var(--chg); }
+</style>
+
+<main>
+<header>
+  <h1>Поиск по документам</h1>
+  <p class="lead">Сессия ищет в документах проекта так же, как в папке файлов: находит строки по шаблону и читает документ с нужной строки.</p>
+</header>
+
+<section id="map" data-block>
+  <h2>Вся система</h2>
+  <div class="card dia">
+    <svg viewBox="0 0 1000 330" role="img" aria-label="Схема: сессия находит строки в текстах документов и читает документ с нужной строки; экран документов ищет тем же поиском">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+      </defs>
+      <rect class="zone" x="290" y="20" width="690" height="295" rx="14"/>
+      <text class="z" x="306" y="42">система документов проекта</text>
+
+      <g class="n" data-i="n-screen"><rect x="20" y="52" width="180" height="60" rx="12"/><text x="110" y="78" text-anchor="middle">Экран документов</text><text class="s" x="110" y="96" text-anchor="middle">строка поиска человека</text></g>
+      <g class="n" data-i="n-session"><rect x="20" y="150" width="180" height="120" rx="12"/><text x="110" y="200" text-anchor="middle">Сессия</text><text class="s" x="110" y="220" text-anchor="middle">ищет, как в папке файлов</text></g>
+
+      <g class="n new" data-i="n-grep"><rect x="330" y="56" width="250" height="60" rx="12"/><text x="455" y="81" text-anchor="middle">Найти строки</text><text class="s" x="455" y="99" text-anchor="middle">doc_grep · шаблон → документ, строка</text></g>
+      <g class="n new" data-i="n-get"><rect x="330" y="146" width="250" height="60" rx="12"/><text x="455" y="171" text-anchor="middle">Прочитать строки</text><text class="s" x="455" y="189" text-anchor="middle">doc_get · с какой строки, сколько</text></g>
+      <g class="n" data-i="n-index"><rect x="330" y="236" width="250" height="60" rx="12"/><text x="455" y="261" text-anchor="middle">Оглавление проекта</text><text class="s" x="455" y="279" text-anchor="middle">по строке на документ, всегда в контексте</text></g>
+      <g class="n" data-i="n-texts"><rect x="720" y="76" width="230" height="200" rx="12"/><text x="835" y="132" text-anchor="middle">Тексты документов</text><text class="s" x="835" y="156" text-anchor="middle">имя · описание · теги</text><text class="s" x="835" y="174" text-anchor="middle">закреплённое · рабочий текст</text><text class="s" x="835" y="206" text-anchor="middle">строки пронумерованы,</text><text class="s" x="835" y="222" text-anchor="middle">нумерация одна на всё</text></g>
+
+      <g class="a" data-i="a-screen"><path d="M200 82 L328 84" marker-end="url(#ah)"/><path class="hit" d="M200 82 L328 84"/><text class="s" x="264" y="74" text-anchor="middle">тот же поиск</text></g>
+      <g class="a" data-i="a-grep"><path d="M200 178 C255 178 270 100 328 98" marker-end="url(#ah)"/><path class="hit" d="M200 178 C255 178 270 100 328 98"/><text class="s" x="212" y="140">шаблон</text></g>
+      <g class="a" data-i="a-get"><path d="M200 200 C250 200 275 178 328 176" marker-end="url(#ah)"/><path class="hit" d="M200 200 C250 200 275 178 328 176"/><text class="s" x="264" y="212" text-anchor="middle">строки 631–645</text></g>
+      <g class="a" data-i="a-index"><path d="M328 266 C275 266 255 244 202 242" marker-end="url(#ah)"/><path class="hit" d="M328 266 C275 266 255 244 202 242"/><text class="s" x="264" y="284" text-anchor="middle">в начале разговора</text></g>
+      <g class="a" data-i="a-scan"><path d="M580 86 C640 86 660 130 718 132" marker-end="url(#ah)"/><path class="hit" d="M580 86 C640 86 660 130 718 132"/><text class="s" x="650" y="82" text-anchor="middle">все строки</text></g>
+      <g class="a" data-i="a-range"><path d="M580 176 L718 176" marker-end="url(#ah)"/><path class="hit" d="M580 176 L718 176"/><text class="s" x="650" y="168" text-anchor="middle">отрезок</text></g>
+      <g class="a" data-i="a-build"><path d="M718 230 C660 230 640 266 582 266" marker-end="url(#ah)"/><path class="hit" d="M718 230 C660 230 640 266 582 266"/><text class="s" x="650" y="278" text-anchor="middle">имена и описания</text></g>
+    </svg>
+  </div>
+  <div class="legend"><span><i class="new"></i>новое и изменённое</span><span><i></i>уже работает</span></div>
+  <div class="say">Нажми на блок или стрелку.</div>
+</section>
+
+<section id="habit" data-block>
+  <h2>Та же привычка, что с файлами памяти</h2>
+  <div class="heads"><span>Память сессии — папка файлов</span><span></span><span>Документы проекта</span></div>
+  <div class="pairs">
+    <button class="pair" data-i="p-index"><span>Индекс<small>строка на файл, всегда в контексте</small></span><i>=</i><span>Оглавление проекта<small>уже работает</small></span></button>
+    <button class="pair" data-i="p-grep"><span>Grep<small>шаблон → файл, номер строки, строка</small></span><i>=</i><span class="new">doc_grep<small>шаблон → документ, номер строки, строка</small></span></button>
+    <button class="pair" data-i="p-read"><span>Read<small>с какой строки и сколько</small></span><i>=</i><span class="new">doc_get<small>с какой строки и сколько</small></span></button>
+    <button class="pair" data-i="p-glob"><span>Glob<small>файлы по имени</small></span><i>=</i><span class="none">отдельного вызова нет<small>имя, описание и теги — первые строки текста</small></span></button>
+  </div>
+  <div class="say">Нажми на пару.</div>
+</section>
+
+<section id="try" data-block>
+  <h2>Попробуй: три документа</h2>
+  <div class="card try">
+    <div class="ctl">
+      <label for="q-pattern">шаблон <input type="text" id="q-pattern" value="уклонени" autocomplete="off" spellcheck="false"></label>
+      <span class="ctl" id="q-presets">
+        <button class="chip mono" data-p="уклонени">уклонени</button>
+        <button class="chip mono" data-p="кольц|прорыв">кольц|прорыв</button>
+        <button class="chip mono" data-p="теги:.*акт 1">теги:.*акт 1</button>
+        <button class="chip mono" data-p="🔒">🔒</button>
+        <button class="chip mono" data-p="(">(</button>
+      </span>
+    </div>
+    <div class="ctl">
+      <label>место
+        <button class="chip mono" data-place="" aria-pressed="true">весь проект</button>
+        <button class="chip mono" data-place="bot/fight" aria-pressed="false">bot/fight</button>
+        <button class="chip mono" data-place="bot/world" aria-pressed="false">bot/world</button>
+      </label>
+      <label>ответ
+        <button class="chip" data-mode="lines" aria-pressed="true">строки</button>
+        <button class="chip" data-mode="docs" aria-pressed="false">только документы</button>
+      </label>
+      <label>соседние строки
+        <button class="chip" data-around="0" aria-pressed="true">0</button>
+        <button class="chip" data-around="1" aria-pressed="false">1</button>
+      </label>
+    </div>
+    <div class="two">
+      <div class="col"><h3>Вызов</h3><pre id="q-call"></pre><h3>Найдено</h3><div class="res" id="q-res"></div><div class="sum" id="q-sum"></div></div>
+      <div class="col"><h3>Дальше — прочитать вокруг строки</h3><pre id="q-get">Нажми на найденную строку.</pre><pre id="q-text" hidden></pre></div>
+    </div>
+  </div>
+</section>
+
+<section id="calls" data-block>
+  <h2>Вызовы</h2>
+  <div class="calls">
+    <div class="card call">
+      <h3>doc_grep <small>новый</small></h3>
+      <div class="fld"><span>вход</span><button class="new" data-i="f-pattern">pattern</button><button class="new" data-i="f-place">place</button><button class="new" data-i="f-mode">mode</button><button class="new" data-i="f-around">around</button></div>
+      <div class="fld"><span>ответ</span><button class="new" data-i="f-found">found</button><button class="new chg" data-chg="arch-more" data-i="f-more">more</button></div>
+      <div class="fld"><span>отказ</span><button class="new" data-i="f-bad">bad_pattern</button></div>
+    </div>
+    <div class="card call">
+      <h3>doc_get <small>изменён</small></h3>
+      <div class="fld"><span>вход</span><button data-i="f-doc">doc</button><button data-i="f-rev">rev</button><button class="new" data-i="f-from">from</button><button class="new" data-i="f-lines">lines</button></div>
+      <div class="fld"><span>ответ</span><button data-i="f-md">md</button><button class="new chg" data-chg="arch-total" data-i="f-total">total</button><button class="new" data-i="f-next">next</button><button class="gone" data-i="f-parts">parts</button><button class="gone chg" data-chg="arch-free" data-i="f-free">состояние free</button></div>
+    </div>
+    <div class="card call">
+      <h3>doc_list <small>изменён</small></h3>
+      <div class="fld"><span>вход</span><button data-i="f-lplace">place</button><button data-i="f-code">code</button><button class="gone" data-i="f-q">q</button></div>
+    </div>
+  </div>
+  <div class="say">Нажми на поле.</div>
+</section>
+
+<section id="facts" data-block>
+  <h2>Числа с прода</h2>
+  <div class="card bars">
+    <div class="bar"><span>сегодня</span><div class="track">
+      <button class="b1" style="left:0;width:76.3%" data-i="x-list" aria-label="поиск слова: 381 388 знаков"></button>
+      <button class="b2" style="left:76.3%;width:22.3%" data-i="x-get" aria-label="чтение найденного документа: 111 555 знаков"></button>
+      <span class="lim" style="left:10.6%"></span></div></div>
+    <div class="bar"><span>по дизайну</span><div class="track">
+      <button class="g1" style="left:0;width:4.2%" data-i="x-new" aria-label="поиск и чтение по дизайну: не больше 21 100 знаков"></button>
+      <span class="lim" style="left:10.6%"></span></div></div>
+    <div class="barnote"><span><i style="background:var(--fail)"></i>найти слово — 381 388 знаков</span><span><i style="background:var(--new)"></i>прочитать документ — 111 555</span><span><i style="background:var(--accent)"></i>найти и прочитать — не больше 21 100</span><span>┆ потолок одного ответа — около 53 000</span></div>
+  </div>
+  <div class="grid">
+    <button class="card tile" data-i="x-share"><b>3 %</b><span>ответа поиска — сами найденные документы</span></button>
+    <button class="card tile" data-i="x-line"><b>1 из 765</b><span>строк документа содержит искомое слово</span></button>
+    <button class="card tile" data-i="x-dup"><b>40 %</b><span>ответа чтения — тот же текст второй раз</span></button>
+    <button class="card tile" data-i="x-token"><b>2,12</b><span>знака на токен в текстах документов</span></button>
+    <button class="card tile" data-i="x-speed"><b>52 мс</b><span>шаблон по 12 млн знаков</span></button>
+  </div>
+  <div class="say">Нажми на полосу или число.</div>
+</section>
+
+<section id="log" data-block>
+  <h2>Журнал</h2>
+  <div class="card dia chg" data-chg="arch-log">
+    <svg viewBox="0 0 1000 210" role="img" aria-label="Схема: вызов пишет две строки с одним номером следа — строку инструмента и строку документов; обе лежат в истории флота, по ним считается мера">
+      <g class="n" data-i="j-call"><rect x="20" y="75" width="170" height="60" rx="12"/><text x="105" y="101" text-anchor="middle">Вызов поиска</text><text class="s" x="105" y="119" text-anchor="middle">или чтения</text></g>
+      <g class="n" data-i="j-tool"><rect x="290" y="20" width="290" height="60" rx="12"/><text x="435" y="46" text-anchor="middle">Строка инструмента</text><text class="s" x="435" y="64" text-anchor="middle">кто · инструмент · знаков · мс · след</text></g>
+      <g class="n new" data-i="j-line"><rect x="290" y="130" width="290" height="60" rx="12"/><text x="435" y="156" text-anchor="middle">Строка документов</text><text class="s" x="435" y="174" text-anchor="middle">шаблон · место · найдено · обрезано · след</text></g>
+      <g class="n" data-i="j-store"><rect x="660" y="75" width="150" height="60" rx="12"/><text x="735" y="101" text-anchor="middle">История флота</text><text class="s" x="735" y="119" text-anchor="middle">одна таблица</text></g>
+      <g class="n" data-i="j-metric"><rect x="860" y="75" width="125" height="60" rx="12"/><text x="922" y="101" text-anchor="middle">Мера</text><text class="s" x="922" y="119" text-anchor="middle">знаков на ответ</text></g>
+      <g class="a" data-i="j-a0"><path d="M190 95 C240 95 240 52 288 50" marker-end="url(#ah)"/><path class="hit" d="M190 95 C240 95 240 52 288 50"/></g>
+      <g class="a" data-i="j-a1"><path d="M190 115 C240 115 240 158 288 160" marker-end="url(#ah)"/><path class="hit" d="M190 115 C240 115 240 158 288 160"/></g>
+      <g class="a" data-i="j-a3"><path d="M580 50 C625 50 620 93 658 95" marker-end="url(#ah)"/><path class="hit" d="M580 50 C625 50 620 93 658 95"/></g>
+      <g class="a" data-i="j-a4"><path d="M580 160 C625 160 620 117 658 115" marker-end="url(#ah)"/><path class="hit" d="M580 160 C625 160 620 117 658 115"/></g>
+      <g class="a" data-i="j-a2"><path d="M810 105 L858 105" marker-end="url(#ah)"/><path class="hit" d="M810 105 L858 105"/></g>
+    </svg>
+  </div>
+  <div class="say">Нажми на блок или стрелку.</div>
+</section>
+
+<section id="etalons" data-block>
+  <h2>Эталоны</h2>
+  <div class="grid">
+    <div class="card et"><h3>1 · Строка найдена <small>слово</small></h3><div class="flow"><span>слово в рабочем тексте, строка 641</span><i>→</i><span class="ok">документ · 641 · строка</span></div></div>
+    <div class="card et"><h3>2 · Одна нумерация <small>слово</small></h3><div class="flow"><span>найдена строка 641</span><i>→</i><span>прочитать с 641, одну</span><i>→</i><span class="ok">та же строка дословно</span></div></div>
+    <div class="card et"><h3>3 · Имя и теги — тоже строки <small>чьё: код</small></h3><div class="flow"><span>слово только в тегах</span><i>→</i><span class="ok">документ · строка 4</span></div></div>
+    <div class="card et"><h3>4 · Закреплённое находится <small>чьё: код</small></h3><div class="flow"><span>слово в закреплённой части</span><i>→</i><span class="ok">строка с 🔒</span></div></div>
+    <div class="card et"><h3>5 · Место сужает <small>слово</small></h3><div class="flow"><span>слово в двух местах · поиск в одном</span><i>→</i><span class="ok">1 документ</span></div></div>
+    <div class="card et"><h3>6 · Только документы <small>слово</small></h3><div class="flow"><span>3 строки в 2 документах</span><i>→</i><span class="ok">2 имени с числом строк, строк нет</span></div></div>
+    <div class="card et"><h3>7 · Соседние строки <small>слово</small></h3><div class="flow"><span>строка 641 · соседних 1</span><i>→</i><span class="ok">640, 641, 642</span></div></div>
+    <div class="card et"><h3>8 · Широкий шаблон <small>факт</small></h3><div class="flow"><span>совпадений на 60 000 знаков</span><i>→</i><span class="ok">ответ ≤ 20 000 · сказано, сколько не вошло</span></div></div>
+    <div class="card et"><h3>9 · Негодный шаблон <small>слово</small></h3><div class="flow"><span>шаблон «(»</span><i>→</i><span class="no">отказ: шаблон не разобран</span></div></div>
+    <div class="card et"><h3>10 · Отрезок <small>слово</small></h3><div class="flow"><span>с 631, 15 строк</span><i>→</i><span class="ok">строки 631–645 · всего 765</span></div></div>
+    <div class="card et"><h3>11 · Длинный документ <small>факт</small></h3><div class="flow"><span>65 000 знаков · без отрезка</span><i>→</i><span class="ok">начало ≤ 20 000 · «дальше с 233»</span><i>→</i><span class="ok">4 чтения — весь текст дословно</span></div></div>
+  </div>
+</section>
+
+<section id="forks" data-block>
+  <h2>Решено и открыто</h2>
+  <div class="card fork"><h3>Решил сам — отменить дёшево</h3>
+    <div class="opts">
+      <div class="opt rec"><b>шаблон</b>регулярное выражение, без учёта регистра</div>
+      <div class="opt rec"><b>предел одного ответа</b>20 000 знаков ≈ 9 400 токенов: ниже порога, на котором Claude Code предупреждает о большом ответе</div>
+      <div class="opt rec"><b>поиск слова в списке документов</b>убран: искать умеет одно место</div>
+      <div class="opt rec"><b>повтор текста в ответе чтения</b>убран: его никто не читает</div>
+      <div class="opt chg" data-chg="arch-own-1"><b>счёт в ответе поиска</b>один: «не вошло». Итогов рядом нет — они выводятся из него</div>
+      <div class="opt chg" data-chg="arch-own-2"><b>строка поиска человека</b>слово буквально, не шаблон: знаки шаблона экранирует экран</div>
+      <div class="opt chg" data-chg="arch-own-3"><b>строка журнала документов</b>только своё и в историю флота; знаки и время — в строке инструмента</div>
+    </div>
+  </div>
+  <div class="card fork"><h3>Открыто · список документов всего проекта — 381 тыс. знаков и без поиска</h3>
+    <div class="opts">
+      <div class="opt rec"><b>рекомендую</b>отдельной <span class="chg" data-chg="arch-list-big">большой</span> работой сразу после этой: сессии — оглавление и документы, без закреплённого и связей всего проекта</div>
+      <div class="opt"><b>иначе</b>включить в эту работу: меняется ещё и ответ, которым живёт экран документов</div>
+    </div>
+    <p class="none">Не скажете иначе — отдельной работой, запись в бэклоге.</p>
+    <p class="chg" data-chg="arch-list-note">До неё список — единственный ответ документов выше предела: связи всего проекта (45 524 знака) идут в нём при любом месте. Работа меняет ответ, которым живут и экран, и компьютер сессии.</p>
+  </div>
+</section>
+
+<section id="gate" data-block>
+  <h2>Гейт</h2>
+  <div class="grid">
+    <div class="card tile"><b>492 943 → ≤ 21 100</b><span>знаков, чтобы найти строку и прочитать вокруг неё</span></div>
+    <div class="card tile"><b>2 → 0</b><span>лишних обменов: всё закреплённое и все связи проекта в ответе поиска; чтение целиком ради одной строки</span></div>
+    <div class="card tile"><b>1 → 0</b><span>дубликатов: текст документа в ответе чтения дважды</span></div>
+    <div class="card tile"><b>8 → 9</b><span>инструментов документов</span></div>
+    <div class="card tile chg" data-chg="arch-tile-names"><b>− 4</b><span>имени договора после прохода архитектора: два итога поиска, повтор номера строки в ответе чтения, состояние free</span></div>
+    <div class="card tile chg" data-chg="arch-tile-log"><b>2 → 1</b><span>мест, где записаны знаки и время вызова</span></div>
+  </div>
+  <pre><span class="chg" data-chg="arch-gate-1">Гейт: дубликаты ответственности 0 → 0 · состояния 1 → 0 · логики 0 → 0 · смысла 1 → 0 · других 1 → 0 · лишние коммуникации 2 → 0 в поиске и чтении; у списка документов 1 — развилка · циклы 0 → 0</span>
+<span class="chg" data-chg="arch-gate-2">Числа: модули 0 → 0 · имена контракта: запросы документов 10 → 11, из них инструменты 8 → 9 (+ doc_grep); поля: doc_grep — 4 входа, 2 выхода (found, more); doc_get + 2 входа (from, lines), + 2 выхода (total, next), − 1 (parts); doc_list − 1 вход (q); состояния части 6 → 5 (− free); отказы + 1 (bad_pattern); константы + 1 (предел ответа) · каналы 0 → 0 · строки журнала + 2 (поиск, чтение) в существующую историю флота · секреты 0 → 0 · настройки 0 → 0 · эталоны + 11</span>
+Работа: большая — меняет договор документов: новый запрос, поля двух существующих
+Сделано:
+  1. Простые коммуникации · поиск · свой запрос с ответом «документ, строка» вместо списка со всем закреплённым и всеми связями проекта · выигрыш: 381 388 → ≤ 20 000 знаков
+  2. Простые коммуникации · чтение · отрезок строк вместо документа целиком · выигрыш: 111 555 → 1 099 знаков на 11 строк
+  3. Дубликат состояния · ответ чтения · рабочий текст шёл в тексте и ещё раз блоками; блоки никто не читает — убраны · выигрыш: 45 119 знаков на документ → 0
+  4. Юнификация · что ищется · тот же текст, который сессия читает: имя, описание, теги, закреплённое, рабочий текст — строками одного текста; пяти отдельных сравнений нет · выигрыш: мест сравнения 5 → 1, нумераций 1
+  5. Удаление раньше добавления · вызов «файлы по имени» не добавлен: имя, описание и теги — первые строки текста, их находит тот же поиск · новых имён 0
+  6. Один владелец логики · поиск слова из списка документов убран; экран документов ищет новым запросом · мест поиска 1 → 1, а не 2
+  7. Платформа раньше своего · время шаблона ограничивает площадка (предел процессора на запрос), своего таймера нет; предел ответа выведен из предела Claude Code и замера знаков на токен
+<span class="chg" data-chg="arch-gate-3">  8. Другой дубликат (журнал) · строка журнала документов · знаки и время вызова уже пишет строка инструмента; строка документов несёт только шаблон, место, найдено, обрезано и сводится с ней по следу · выигрыш: мест записи размера и времени 2 → 1
+  9. Наблюдаемость · путь строки · строка документов идёт в историю флота тем же входом, что строки других служб; нового журнала и таблицы нет · выигрыш: мера считается одним запросом, таблиц 1
+  10. Дубликат смысла · ответ поиска · число совпавших строк звалось hits у документа и lines в счёте · одно имя hits · выигрыш: имён на понятие 2 → 1
+  11. Less is More · ответ поиска · итоги (docs, lines) убраны: «не вошло» (more) говорит то же · выигрыш: полей ответа 4 → 2
+  12. Удаление раньше добавления · ответ чтения и договор · повтор номера строки (from) в ответе убран; состояние free уходит вместе с полем parts — больше его никто не называет · выигрыш: имён − 2
+  13. Явное · строка поиска человека · экран шлёт слово буквально: скобка в строке поиска — знак, а не отказ bad_pattern · выигрыш: отказов человеку на обычном слове 0
+  14. Лимит операций · чтение «дальше с» · в ответ всегда входит хотя бы одна строка: дочитывание кончается при любой длине строки</span>
+Развилки пользователю:
+  1. Список документов всего проекта — 381 тыс. знаков и без поиска · рекомендую: отдельной <span class="chg" data-chg="arch-gate-4">большой</span> работой сразу после · иначе: в эту работу · не скажете иначе — отдельной работой
+Не трогал как редакторское: описание инструмента списка длиной 1,9 тыс. знаков<span class="chg" data-chg="arch-gate-5">; имя from у номера строки при других смыслах from в договоре; «взять на правку» читает документ ради хэша и получает ещё и текст; источники эталонов 3, 4 и 9</span></pre>
+</section>
+
+<section id="order" data-block>
+  <h2>Порядок реализации</h2>
+  <div class="steps">
+    <div class="step"><b>1</b><div><h3>Договор</h3><p>Запрос поиска; отрезок строк у чтения; поле повтора текста и поиск слова в списке убраны; предел ответа — одна константа. <span class="chg" data-chg="arch-step-1">Состояние части free уходит из договора вместе с полем.</span></p><p class="done"><code>node tools/test/run.mjs protocol</code> зелёный; <code>git grep -c "q: z.string" -- protocol/src/contracts/docs.ts</code> — 1 → 0.</p></div></div>
+    <div class="step"><b>2</b><div><h3>Поиск и отрезок в системе документов</h3><p>Текст каждого документа складывается тем же кодом, что для чтения, и просматривается по строкам; ответ набирается до предела; чтение отдаёт отрезок и называет, с какой строки дальше. <span class="chg" data-chg="arch-step-2">Каждый поиск и чтение пишет строку документов в историю флота — тем же входом, что другие службы.</span></p><p class="done">эталоны 1–11 зелёные — <code>node tools/test/run.mjs services</code>; эталонов документов + 11.</p></div></div>
+    <div class="step"><b>3</b><div><h3>Экран документов</h3><p>Строка поиска зовёт новый запрос в виде «только документы»; вид «для агента» дочитывает длинный текст по «дальше с». Вид экрана не меняется. <span class="chg" data-chg="arch-step-3">Слово человека уходит буквально: знаки шаблона экранирует экран.</span></p><p class="done">тесты фронта зелёные — <code>npm test -w web</code>; снимок экрана поиска совпадает с прежним — 1 из 1<span class="chg" data-chg="arch-step-3-done">; тест: слово «(» в строке поиска находит документ со скобкой, отказов — 0</span>.</p></div></div>
+    <div class="step"><b>4</b><div><h3>Описание и справка</h3><p>Описание документов в системном промпте сессии и справка называют поиск строк и чтение отрезка.</p><p class="done">тест справки называет <code>doc_grep</code> — <code>node tools/test/run.mjs services</code>.</p></div></div>
+    <div class="step"><b>5</b><div><h3>Живая проверка</h3><p>На флоте в коробке: положить документ, найти строку, прочитать её по номеру. На проде после выкладки — тот же сценарий на документах PoE2.</p><p class="done"><code>node tools/fleet/live.mjs</code>, строка «документы» — шаг поиска проверяет номер строки; в журнале прода сценарий «уклонени → строка 641» — 492 943 → ≤ 21 100 знаков<span class="chg" data-chg="arch-step-5">; в истории флота у вызова поиска строк с одним следом — 1 → 2 (инструмента и документов)</span>.</p></div></div>
+  </div>
+</section>
+</main>
+
+<script>
+(() => {
+  const J = (o) => "<pre>" + (typeof o === "string" ? o : JSON.stringify(o, null, 1)).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</pre>";
+  const SAY = {
+    "n-session": ["Сессия.", "Знает три движения из работы с файлами: посмотреть индекс, найти строки по шаблону, прочитать файл с нужной строки. Документам нужны те же три."],
+    "n-screen": ["Экран документов.", "Строка поиска у человека. Ищет тем же запросом, что и сессия, в виде «только документы»: правило поиска одно. <span class=\"chg\" data-chg=\"arch-screen-say\">Слово человека уходит буквально: знаки шаблона экран экранирует, поэтому скобка или точка в строке поиска — просто знак, а не отказ.</span>"],
+    "n-grep": ["Найти строки — новый вызов.", "Шаблон идёт по строкам текстов всех документов места. В ответе — документ, номер строки и сама строка." + J({ pattern: "уклонени", place: "bot/fight" }) + J({ found: [{ doc: "d-tactics", place: "bot/fight/tactics", title: "Тактика: плановое прохождение враждебной зоны", hits: 1, lines: [[641, "  выходом из кольца, а не уклонением; если после прорыва герой получает столько же — мера покажет."]] }] })],
+    "n-get": ["Прочитать строки — правка существующего чтения.", "Раньше документ отдавался только целиком. Теперь — с какой строки и сколько." + J({ doc: "d-tactics", from: 636, lines: 11 }) + J({ doc: { id: "d-tactics", place: "bot/fight/tactics", rev: 4 }, total: 765, md: "- Выгода позиции за горлом при стае…\n…\n  выходом из кольца, а не уклонением; …" })],
+    "n-index": ["Оглавление проекта — уже работает.", "Строка на документ: имя и что это. Приходит сессии в начале разговора и после сжатия. По нему выбирают документ, когда знают, что ищут."],
+    "n-texts": ["Тексты документов.", "У каждого документа один текст для сессии. Первые строки — имя, описание, место и теги; дальше страница с пометками закреплённого и рабочий текст. Поиск и чтение идут по одному и тому же тексту, поэтому номер строки из поиска годится для чтения."],
+    "a-screen": ["Тот же поиск.", "Человек набирает слово — экран получает список документов. Своего поиска у экрана нет." + J({ pattern: "уклонени", mode: "docs" }) + "<span class=\"chg\" data-chg=\"arch-screen-arrow\">Человек набрал <code>c++ (бета</code> — экран шлёт его буквально:</span>" + J({ pattern: String.raw`c\+\+ \(бета`, mode: "docs" })],
+    "a-grep": ["Шаблон.", "Регулярное выражение, без учёта регистра. Можно сузить местом проекта." + J({ pattern: "кольц|прорыв", place: "bot/fight", around: 1 })],
+    "a-get": ["Отрезок.", "Номер строки сессия берёт из ответа поиска." + J({ doc: "d-tactics", from: 631, lines: 15 })],
+    "a-index": ["Оглавление в контекст.", "Без вызова: его приносит компьютер сессии."],
+    "a-scan": ["Все строки.", "Поиск просматривает текст последней версии каждого документа места."],
+    "a-range": ["Отрезок текста.", "Те же строки с теми же номерами."],
+    "a-build": ["Из чего оглавление.", "Из имён и описаний документов — тех же первых строк текста."],
+
+    "p-index": ["Индекс.", "Файл со строкой на каждую запись всегда лежит в контексте. У документов это оглавление проекта — оно уже есть и не меняется."],
+    "p-grep": ["Найти строки.", "В файлах: шаблон, папка, сколько соседних строк, строки или только имена файлов. В документах — те же четыре ручки под теми же смыслами." + J({ pattern: "лимит|предел", place: "bot", mode: "docs" })],
+    "p-read": ["Прочитать с места.", "В файлах большой файл читают кусками. Документ на 765 строк сегодня приходит только целиком и в ответ не помещается." + J({ doc: "d-tactics", from: 233 })],
+    "p-glob": ["Файлы по имени.", "Отдельный вызов не нужен. Имя документа, описание, место и теги стоят первыми строками его текста, и тот же поиск их находит. Список документов места отдаёт существующий вызов списка." + J({ pattern: "теги:.*акт 1", mode: "docs" })],
+
+    "f-pattern": ["pattern.", "Регулярное выражение. Регистр не различается."],
+    "f-place": ["place.", "Место проекта: поиск в нём и ниже. Без него — весь проект."],
+    "f-mode": ["mode.", "<code>lines</code> — строки (по умолчанию). <code>docs</code> — только документы с числом совпавших строк."],
+    "f-around": ["around.", "Сколько соседних строк отдать с каждой стороны от найденной. По умолчанию 0."],
+    "f-found": ["found.", "Найденное по документам: имя, место, название, число строк и сами строки парой «номер, текст»." + J({ doc: "d-tactics", place: "bot/fight/tactics", title: "Тактика: плановое прохождение враждебной зоны", hits: 1, lines: [[641, "  выходом из кольца, а не уклонением; …"]] })],
+    "f-more": ["more.", "Есть, когда ответ упёрся в предел 20 000 знаков: сколько документов и строк не вошло. Сессия сужает шаблон или место. <span class=\"chg\" data-chg=\"arch-more-say\">Единственный счёт сверх найденного: нет <code>more</code> — в <code>found</code> всё. Число совпавших строк везде зовётся <code>hits</code>.</span>" + J({ more: { docs: 12, hits: 240 } })],
+    "f-bad": ["bad_pattern.", "Шаблон не разобран. Отказ словом, с текстом ошибки разбора."],
+    "f-doc": ["doc.", "Имя документа. Не меняется."],
+    "f-rev": ["rev.", "Прежняя версия документа. Не меняется."],
+    "f-from": ["from.", "С какой строки читать. По умолчанию 1."],
+    "f-lines": ["lines.", "Сколько строк. Без него — до конца или до предела ответа."],
+    "f-md": ["md.", "Текст отрезка. Раньше — всегда весь документ."],
+    "f-total": ["total.", "Сколько строк в документе. <span class=\"chg\" data-chg=\"arch-total-say\">С какой строки отрезок, сессия знает сама: она это и спросила.</span>"],
+    "f-next": ["next.", "Есть, когда отрезок упёрся в предел: с какой строки читать дальше. <span class=\"chg\" data-chg=\"arch-next-say\">Хотя бы одна строка входит в ответ всегда — чтение «дальше с» обязательно доходит до конца.</span>" + J({ total: 765, next: 233 })],
+    "f-parts": ["parts — убрано.", "Части и блоки рабочего текста отдельным списком: 45 119 знаков из 111 555 у одного документа. Тот же текст уже стоит в <code>md</code>. Ни экран, ни компьютер сессии это поле не читают."],
+    "f-free": ["Состояние free — убрано.", "<span class=\"chg\" data-chg=\"arch-free-say\">Так назывались только блоки рабочего текста в поле <code>parts</code> ответа чтения. Поля нет — слова в договоре тоже нет: у части остаётся пять состояний.</span>"],
+    "f-lplace": ["place.", "Оглавление места. Не меняется."],
+    "f-code": ["code.", "Документы о куске кода. Не меняется."],
+    "f-q": ["q — убрано.", "Поиск слова переезжает в <code>doc_grep</code>: искать умеет одно место."],
+
+    "x-list": ["Найти слово сегодня.", "Проект PoE2 на проде, 1 дек.: поиск слова «уклонение» вернул 381 388 знаков. Ответ не поместился в контекст сессии и ушёл в файл." + J("docs   19 документов    10 735 знаков\nparts  277 частей     322 537 знаков   — всё закреплённое проекта\nrefs   855 связей      45 524 знака    — все связи проекта\nindex                   2 545 знаков")],
+    "x-get": ["Прочитать найденный документ сегодня.", "Один из 19 найденных — дизайн тактики: 111 555 знаков, тоже не поместился. В тексте 765 строк, слово стоит в одной."],
+    "x-new": ["По дизайну.", "Поиск — не больше 20 000 знаков по построению; 11 строк вокруг найденной — 1 099 знаков (замер на том же документе)."],
+    "x-share": ["3 %.", "10 735 знаков из 381 388 — сами найденные документы. Остальное — закреплённое и связи всего проекта, о которых не спрашивали. И ни одной строки, где слово стоит."],
+    "x-line": ["1 из 765.", "Строка 641, 115 знаков. Чтобы до неё дойти, сегодня нужны оба ответа: 492 943 знака."],
+    "x-dup": ["40 %.", "45 119 знаков из 111 555 — список частей и блоков рабочего текста. Тот же текст уже есть в ответе."],
+    "x-token": ["2,12 знака на токен.", "Опыт 1 дек.: 20 000 знаков текста документа — 9 431 токен (малая модель Claude, разность двух вызовов). Отсюда предел ответа: 20 000 знаков — под порогом 10 000 токенов, на котором Claude Code предупреждает о большом ответе инструмента; потолок 25 000 токенов — около 53 000 знаков."],
+    "x-speed": ["52 мс.", "Опыт 1 дек.: шаблон «лимит|предел» по 186 копиям самого большого документа — 12 104 322 знака, 2 232 строки найдено. Настоящий объём проекта меньше. Нынешний поиск слова уже читает весь текст на каждый запрос."],
+
+    "j-call": ["Вызов.", "Поиск или чтение — от сессии или с экрана."],
+    "j-tool": ["Строка инструмента — уже работает.", "Её пишет вход инструментов на каждый вызов сессии: кто, какой инструмент, сколько миллисекунд, сколько знаков ушло модели. Размер и время есть только здесь." + J({ tool: "doc_grep", from: "coder@server", ms: 38, ok: true, chars: 412, trace: "t-9f2" })],
+    "j-line": ["Строка документов — новая.", "Система документов пишет только своё: что искали и что нашли. Знаков и миллисекунд в ней нет — они в строке инструмента с тем же следом." + J({ msg: "doc_grep", session: "coder@server", data: { project: "poe2", pattern: "уклонени", place: "bot/fight", mode: "lines", docs: 1, hits: 1, cut: false, trace: "t-9f2" } }) + J({ msg: "doc_get", session: "coder@server", data: { project: "poe2", doc: "d-tactics", from: 631, lines: 15, total: 765, cut: false, trace: "t-a01" } })],
+    "j-store": ["История флота.", "Одна таблица журнала на весь флот: в неё уже идут строки инструментов, компьютеров и других служб. Строка документов встаёт туда тем же входом — нового журнала нет."],
+    "j-metric": ["Мера.", "Знаков на ответ инструментов документов и доля обрезанных ответов — одним запросом к истории флота, до и после выкладки."],
+    "j-a0": ["Каждый вызов инструмента.", "Строка уже пишется; у вызова с экрана её нет — он идёт мимо входа инструментов."],
+    "j-a1": ["Каждый поиск и чтение.", "Одна строка на вызов, с номером следа вызова."],
+    "j-a3": ["В историю.", "Уже работает."],
+    "j-a4": ["В историю.", "Тем же входом, каким пишут другие службы."],
+    "j-a2": ["Запрос к истории.", "Строки сводятся по номеру следа. Сегодняшнее «до» уже лежит: ответы на 381 388 и 111 555 знаков."],
+  };
+  const show = (el) => {
+    const sec = el.closest("section");
+    const [title, body] = SAY[el.dataset.i];
+    for (const x of sec.querySelectorAll("[data-i].on")) x.classList.remove("on");
+    el.classList.add("on");
+    sec.querySelector(".say").innerHTML = "<b>" + title + "</b> " + body;
+  };
+  for (const el of document.querySelectorAll("[data-i]")) {
+    el.addEventListener("click", () => show(el));
+    if (el.tagName !== "BUTTON") { el.setAttribute("tabindex", "0"); el.setAttribute("role", "button"); el.addEventListener("keydown", (e) => e.key === "Enter" && show(el)); }
+  }
+
+  // живой поиск: три документа, строки с настоящими номерами
+  const DOCS = [
+    { doc: "d-tactics", place: "bot/fight/tactics", title: "Тактика: плановое прохождение враждебной зоны", total: 765, lines: [
+      [1, "# Тактика: плановое прохождение враждебной зоны"],
+      [3, "дизайн · Один хозяин тела во враждебной зоне: живая карта местности, замысел встречи до контакта"],
+      [4, "место: bot/fight/tactics · версия 4 · теги: окружение, план тела, приёмка, встреча"],
+      [58, "🔒 **Во враждебной зоне у тела один хозяин** — на слове"],
+      [59, "  откуда: «хозяин тела один» — владелец, 28 нояб."],
+      [639, "  остаётся «в движении, стая с одной стороны», а горло — только как запрет стоять в коридоре."],
+      [640, "- Неуязвимости кувырка в журнале не видно (попаданий под кувырком 0,59 в секунду против 0,67): связка прорыва ценна"],
+      [641, "  выходом из кольца, а не уклонением; если после прорыва герой получает столько же — мера покажет."],
+      [642, "- Точки выпуска и окна блокировки — модель по файлам анимации и разбору игры, вживую доказана одна."],
+    ] },
+    { doc: "d-hazard", place: "bot/world/hazard", title: "Опасные зоны на земле", total: 310, lines: [
+      [1, "# Опасные зоны на земле"],
+      [3, "дизайн · Лужи, круги и лучи: когда выходить, когда достоять"],
+      [4, "место: bot/world/hazard · версия 2 · теги: лужи, акт 1, уклонение"],
+      [120, "- Из круга выходим шагом, кувырок — только если шаг не успевает."],
+      [121, "- Уклонение от луча считается по сектору удара, а не по дистанции."],
+      [122, "- Кольцо огня: прорыв через тонкое место, не обход."],
+    ] },
+    { doc: "n-gear", place: "bot/campaign/gear", title: "Заметка: экипировка акта 1", total: 84, lines: [
+      [1, "# Заметка: экипировка акта 1"],
+      [3, "заметка · Что надевать до первого босса и почему"],
+      [4, "место: bot/campaign/gear · версия 1 · теги: акт 1, экипировка"],
+      [40, "- Кольца на сопротивление раньше колец на урон."],
+      [41, "🟡 **Щит не берём до второго акта** — предложено: gear@server, ждёт слова человека"],
+    ] },
+  ];
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const st = { place: "", mode: "lines", around: 0 };
+  const under = (at, p) => !at || p === at || p.startsWith(at + "/");
+  const press = (attr, val) => { for (const b of document.querySelectorAll("#try [data-" + attr + "]")) b.setAttribute("aria-pressed", String(b.dataset[attr] === String(val))); };
+  function run() {
+    const pattern = $("q-pattern").value;
+    const call = { pattern, ...(st.place ? { place: st.place } : {}), ...(st.mode === "docs" ? { mode: "docs" } : {}), ...(st.around ? { around: st.around } : {}) };
+    $("q-call").textContent = "doc_grep " + JSON.stringify(call);
+    const res = $("q-res");
+    res.innerHTML = "";
+    let re;
+    try { re = new RegExp(pattern, "iu"); } catch (e) { res.innerHTML = '<span class="none">отказ bad_pattern: шаблон не разобран — ' + esc(e.message) + "</span>"; $("q-sum").textContent = ""; return; }
+    if (!pattern) { res.innerHTML = '<span class="none">Набери шаблон.</span>'; $("q-sum").textContent = ""; return; }
+    let docs = 0, lines = 0, chars = 0;
+    for (const d of DOCS.filter((x) => under(st.place, x.place))) {
+      const hit = d.lines.filter(([, t]) => re.test(t));
+      if (!hit.length) continue;
+      docs++; lines += hit.length;
+      const box = document.createElement("div");
+      box.className = "docres";
+      box.innerHTML = "<header><b>" + d.doc + "</b><span>" + d.place + " · строк: " + hit.length + "</span></header>";
+      chars += d.doc.length + d.place.length + d.title.length;
+      if (st.mode === "lines") {
+        const keep = d.lines.filter(([n]) => hit.some(([h]) => Math.abs(h - n) <= st.around));
+        for (const [n, t] of keep) {
+          const isHit = re.test(t), b = document.createElement("button");
+          b.className = "hl" + (isHit ? "" : " ctx");
+          const m = isHit ? re.exec(t) : null;
+          b.innerHTML = "<i>" + n + "</i><span>" + (m && m[0] ? esc(t.slice(0, m.index)) + "<mark>" + esc(m[0]) + "</mark>" + esc(t.slice(m.index + m[0].length)) : esc(t)) + "</span>";
+          b.addEventListener("click", () => read(d, n, b));
+          box.append(b);
+          chars += t.length + 8;
+        }
+      }
+      res.append(box);
+    }
+    if (!docs) res.innerHTML = '<span class="none">Ничего не найдено.</span>';
+    $("q-sum").textContent = docs ? "документов " + docs + " · строк " + lines + " · ответ около " + chars + " знаков" : "";
+  }
+  function read(d, n, b) {
+    for (const x of document.querySelectorAll("#q-res .hl.on")) x.classList.remove("on");
+    b.classList.add("on");
+    const from = Math.max(1, n - 2), got = d.lines.filter(([k]) => k >= from && k < from + 5);
+    $("q-get").textContent = "doc_get " + JSON.stringify({ doc: d.doc, from, lines: 5 }) + "\n→ total " + d.total;
+    $("q-text").hidden = false;
+    $("q-text").textContent = got.map(([k, t]) => String(k).padStart(4) + "  " + t).join("\n");
+  }
+  $("q-pattern").addEventListener("input", run);
+  for (const b of document.querySelectorAll("#q-presets [data-p]")) b.addEventListener("click", () => { $("q-pattern").value = b.dataset.p; run(); });
+  for (const b of document.querySelectorAll("#try [data-place]")) b.addEventListener("click", () => { st.place = b.dataset.place; press("place", st.place); run(); });
+  for (const b of document.querySelectorAll("#try [data-mode]")) b.addEventListener("click", () => { st.mode = b.dataset.mode; press("mode", st.mode); run(); });
+  for (const b of document.querySelectorAll("#try [data-around]")) b.addEventListener("click", () => { st.around = Number(b.dataset.around); press("around", st.around); run(); });
+  run();
+})();
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "docs-search.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over || e.target.tagName === "INPUT") return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>

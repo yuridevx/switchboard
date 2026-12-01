@@ -8,11 +8,12 @@
 // предложения. Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
-  BRIEF_MAX, CALL_MS, docsChanged, docsSite, type Entity, fixed, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
+  ANSWER_MAX, BRIEF_MAX, CALL_MS, docsChanged, docsSite, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
   type PlaceDef, type Ref, Refusal, type Say, SAY_WORD, under, within,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
+import { line as history } from "../analytics/contract.ts";
 import { definition, event, projectFor } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
@@ -241,19 +242,15 @@ type Store = { callsign: string; doc: string; hash: string; size: number; why: s
 export const docs: Module = {
   name: NAME,
   handlers: {
-    async "doc.list"(i: { project?: string; place?: string; q?: string; code?: string; watch?: string[] }, ctx) {
+    async "doc.list"(i: { project?: string; place?: string; code?: string; watch?: string[] }, ctx) {
       const { project, kinds, places, d } = await open(ctx, i.project);
-      const b = await book(d), at = i.place, q = i.q?.trim().toLowerCase() ?? "";
-      // слова ищутся и в тексте последней версии: он лежит рядом с документом
-      // регистр сравнивается здесь же, где у имён и частей: база понижает только латиницу
-      const inText = new Set(q ? (await d.all<{ id: string; body: string; work: string }>("SELECT id, body, work FROM doc")).filter((x) => x.body.toLowerCase().includes(q) || x.work.toLowerCase().includes(q)).map((x) => x.id) : []);
-      const hit = (r: DocRow) => inText.has(r.id) || [r.title, r.about, ...(r.tags ? (JSON.parse(r.tags) as string[]) : [])].some((x) => x.toLowerCase().includes(q)) || b.parts.some((p) => p.doc === r.id && p.text.toLowerCase().includes(q));
+      const b = await book(d), at = i.place;
       // документы о куске кода: ссылка на этот путь, папку выше или папку ниже
       const code = i.code?.replace(/\/+$/, "");
       const about = new Set(code ? b.refs.filter((x) => x.dest?.startsWith("repo/") && (x.dest === code || x.dest.startsWith(`${code}/`) || code.startsWith(`${x.dest}/`))).map((x) => x.src) : []);
       const placeOf = (p: PartRow) => b.docs.find((r) => r.id === p.doc)?.place ?? "";
       return {
-        docs: b.docs.filter((r) => (at === undefined || under(at, r.place)) && (!q || hit(r)) && (!code || about.has(r.id))).map((r) => entity(b, r)),
+        docs: b.docs.filter((r) => (at === undefined || under(at, r.place)) && (!code || about.has(r.id))).map((r) => entity(b, r)),
         // части документов этого места, всех мест выше и ниже: закреплённое действует на своём месте и ниже
         parts: b.parts.filter((p) => at === undefined || under(at, placeOf(p)) || under(placeOf(p), at)).map((p) => part(b, p)),
         refs: b.refs.map(ref),
@@ -263,7 +260,45 @@ export const docs: Module = {
       };
     },
 
-    async "doc.get"(i: { project?: string; doc: string; rev?: number }, ctx) {
+    async "doc.grep"(i: { project?: string; pattern: string; place?: string; mode?: "lines" | "docs"; around?: number }, ctx) {
+      const { project, kinds, d } = await open(ctx, i.project);
+      let re: RegExp;
+      try { re = new RegExp(i.pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
+      const b = await book(d), around = i.around ?? 0, rows = i.mode !== "docs";
+      // ищется тот же текст, что отдаёт чтение: номер найденной строки годится для doc.get
+      const texts = new Map((await d.all<{ id: string; body: string; work: string }>("SELECT id, body, work FROM doc")).map((x) => [x.id, x]));
+      const found: Found[] = [], more = { docs: 0, hits: 0 };
+      // ответ набирается до предела; что не вошло — числом
+      let room = ANSWER_MAX, hits = 0;
+      for (const r of b.docs.filter((x) => i.place === undefined || under(i.place, x.place))) {
+        const t = texts.get(r.id)!, text = mdOf(b, kinds, r, t.body, t.work).split("\n");
+        const at = text.flatMap((l, n) => (re.test(l) ? [n] : []));
+        if (!at.length) continue;
+        hits += at.length;
+        const head = r.id.length + r.place.length + r.title.length;
+        if (room < head) { more.docs++; more.hits += at.length; continue; }
+        room -= head;
+        if (!rows) { found.push({ doc: r.id, place: r.place, title: r.title, hits: at.length }); continue; }
+        const lines: Array<[number, string]> = [];
+        let last = -1, left = 0;
+        for (const n of at) {
+          const cut: Array<[number, string]> = [];
+          for (let k = Math.max(last + 1, n - around); k <= Math.min(text.length - 1, n + around); k++) cut.push([k + 1, text[k]!]);
+          const size = cut.reduce((sum, [, l]) => sum + l.length, 0);
+          if (room < size) { left = at.length - at.indexOf(n); break; }
+          room -= size;
+          lines.push(...cut);
+          last = n + around;
+        }
+        more.hits += left;
+        found.push({ doc: r.id, place: r.place, title: r.title, hits: at.length, lines });
+      }
+      const cut = more.docs + more.hits > 0;
+      ctx.after(history(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "doc_grep", session: ctx.who.addr, data: { project: project.id, pattern: i.pattern, ...(i.place !== undefined ? { place: i.place } : {}), mode: i.mode ?? "lines", docs: found.length + more.docs, hits, cut, trace: ctx.trace } }));
+      return { found, ...(cut ? { more } : {}) };
+    },
+
+    async "doc.get"(i: { project?: string; doc: string; rev?: number; from?: number; lines?: number }, ctx) {
       const { project, kinds, d } = await open(ctx, i.project);
       const b = await book(d), r = b.docs.find((x) => x.id === i.doc);
       if (!r) throw new Refusal("no_doc", `документа ${i.doc} у проекта ${project.id} нет`);
@@ -276,13 +311,14 @@ export const docs: Module = {
         text = old;
         rev = i.rev;
       } else text = (await d.first<{ body: string; work: string }>("SELECT body, work FROM doc WHERE id = ?", r.id))!;
-      const blocks = text.work ? text.work.split(/\n{2,}/) : [];
-      return {
-        doc: { ...entity(b, r), rev },
-        // части по порядку, за ними блоки рабочего текста
-        parts: [...b.parts.filter((p) => p.doc === r.id).map((p) => part(b, p)), ...blocks.map((t, n): Part => ({ id: `f-${r.id}-${n}`, doc: r.id, place: r.place, text: t, state: "free" }))],
-        md: mdOf(b, kinds, { ...r, rev }, text.body, text.work),
-      };
+      const all = mdOf(b, kinds, { ...r, rev }, text.body, text.work).split("\n");
+      // отрезок: с названной строки, сколько названо; текст длиннее предела приходит частью, первая строка входит всегда
+      const from = i.from ?? 1, end = Math.min(all.length, i.lines === undefined ? all.length : from - 1 + i.lines);
+      let to = from - 1, size = 0;
+      while (to < end && (to === from - 1 || size + all[to]!.length + 1 <= ANSWER_MAX)) size += all[to++]!.length + 1;
+      // экран опрашивает чтение сам; в историю идёт то, что прочла сессия
+      if (!ctx.who.addr.includes("~")) ctx.after(history(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "doc_get", session: ctx.who.addr, data: { project: project.id, doc: r.id, from, ...(i.lines !== undefined ? { lines: i.lines } : {}), total: all.length, cut: to < end, trace: ctx.trace } }));
+      return { doc: { ...entity(b, r), rev }, md: all.slice(from - 1, to).join("\n"), total: all.length, ...(to < end ? { next: to + 1 } : {}) };
     },
 
     async "doc.log"(i: { project?: string; place?: string; doc?: string; after?: number; for?: string[] }, ctx) {

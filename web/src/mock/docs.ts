@@ -59,8 +59,6 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   const titleOf = (s: Site, place: string, name: string) => (place ? s.places.find((p) => p.path === place)?.title ?? place : c.projects.find((p) => p.id === name)?.name ?? name);
   const docTitle = (s: Site, id: string) => s.rows.find((r) => r.id === id)?.title ?? id;
   const free = (s: Site, row: Entity) => s.said[row.id] ?? freeOf(row);
-  /** Части документа по порядку — предложенные и закреплённые, за ними свободные. */
-  const partsOf = (s: Site, row: Entity): Part[] => [...s.parts.filter((x) => x.doc === row.id).map(plain), ...free(s, row).map((t, i) => ({ id: `f-${row.id}-${i}`, doc: row.id, place: row.place, text: t, state: "free" as const }))];
   /** Документ, в котором есть предложение, ждёт слова. */
   const shown = (s: Site, r: Entity): Entity => (s.parts.some((x) => x.doc === r.id && x.state === "ask") ? { ...r, state: "ask" } : r);
 
@@ -365,13 +363,23 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
         return { rows: [] };
       },
       "doc.list": (f) => {
-        const name = String(f.project), s = project(name), at = f.place as string | undefined, q = typeof f.q === "string" ? f.q.trim().toLowerCase() : "";
-        const hit = (r: Entity) => [r.title, r.about ?? "", ...(r.tags ?? [])].some((x) => x.toLowerCase().includes(q)) || s.parts.some((p) => p.doc === r.id && p.text.toLowerCase().includes(q));
+        const name = String(f.project), s = project(name), at = f.place as string | undefined;
         return {
-          docs: s.rows.filter((r) => (at === undefined || under(at, r.place)) && (!q || hit(r))).map((r) => shown(s, r)),
+          docs: s.rows.filter((r) => at === undefined || under(at, r.place)).map((r) => shown(s, r)),
           parts: s.parts.filter((x) => at === undefined || under(at, x.place) || under(x.place, at)).map(plain),
           refs: s.refs,
           index: indexOf(s, name, at ?? ""),
+        };
+      },
+      "doc.grep": (f) => {
+        const name = String(f.project), s = project(name), at = f.place as string | undefined;
+        let re: RegExp;
+        try { re = new RegExp(String(f.pattern), "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
+        return {
+          found: s.rows.filter((r) => at === undefined || under(at, r.place)).flatMap((r) => {
+            const hit = mdOf(s, r).split("\n").flatMap((l, n): Array<[number, string]> => (re.test(l) ? [[n + 1, l]] : []));
+            return hit.length ? [{ doc: r.id, place: r.place, title: r.title, hits: hit.length, ...(f.mode === "docs" ? {} : { lines: hit }) }] : [];
+          }),
         };
       },
       "doc.get": (f) => {
@@ -379,7 +387,8 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
         if (!row) throw new Refusal("no_doc", `документа ${String(f.doc)} у проекта ${name} нет`);
         const v = f.rev ? versOf(s, row).find((x) => x.rev === f.rev) : undefined;
         if (f.rev && !v) throw new Refusal("no_doc", `версии ${String(f.rev)} у документа ${row.id} нет`);
-        return { doc: { ...shown(s, row), ...(v ? { page: v.page, rev: v.rev } : {}) }, parts: partsOf(s, row), md: v ? v.md : mdOf(s, row) };
+        const all = (v ? v.md : mdOf(s, row)).split("\n"), from = typeof f.from === "number" ? f.from : 1;
+        return { doc: { ...shown(s, row), ...(v ? { page: v.page, rev: v.rev } : {}) }, md: all.slice(from - 1, typeof f.lines === "number" ? from - 1 + f.lines : undefined).join("\n"), total: all.length };
       },
       "doc.log": (f) => {
         const s = project(f.project), at = f.place as string | undefined;
