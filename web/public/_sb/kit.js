@@ -52,6 +52,7 @@
 .sb-only.sb-at body { visibility: visible; }
 .sb-only .sb-off { display: none !important; }
 @media (pointer: coarse) { body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } #sb-kit textarea { -webkit-user-select: text; user-select: text; } }
+.sb-card, .sb-card body { touch-action: pan-y; overscroll-behavior-x: none; }
 .sb-only .sb-path { border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
 [data-block].sb-new { background-color: var(--sb-new) !important; }
 [data-block] [data-chg], [data-block][data-chg]:not(.sb-new) { background-color: transparent !important; }
@@ -151,7 +152,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   // в рамке пульта своей панели у страницы нет: комментарий включает клавиша C, накопленное отправляет пульт;
   // полосы прокрутки страницы в рамке — как у пульта: тонкие, в цвет темы
   // рамка пульта «Документы» называет себя сама: в чужой рамке страница остаётся при своей панели
-  const hosted = framed && window.name === "sb-doc";
+  // карточка разбора — рамка с именем sb-card: всё как у страницы в рамке пульта, и её ведут пальцем вбок
+  const CARD = framed && window.name === "sb-card", hosted = framed && (window.name === "sb-doc" || CARD);
+  if (CARD) document.documentElement.classList.add("sb-card");
   if (framed) document.documentElement.classList.add("sb-framed");
   kit.append(pins, ...(SB.thumb || hosted || !(SB.comments || SB.marks) ? [] : [bar]));
 
@@ -360,24 +363,39 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   // у браузера телефона нет — его мерит панель: палец стоит на месте HOLD мс. Пузырь открывается под пальцем, а курсор в поле
   // встаёт, когда палец отпущен: телефон открывает клавиатуру только по жесту человека.
   const HOLD = 500;
-  let press = 0, held = false, from = null;
+  // Карточку разбора палец ведёт вбок — вправо «Да», влево «Не закреплять»: страница сама не едет, а говорит пульту, насколько
+  // её увели ({sb: "drag", dx}), и что палец отпущен ({sb: "drop", dx}); вверх и вниз — обычная прокрутка. Место пальца берётся
+  // по экрану: карточка едет под пальцем, и место внутри неё при этом меняется.
+  let press = 0, held = false, from = null, pull = null;
   const drop = () => { clearTimeout(press); press = 0; };
   document.addEventListener("touchstart", (e) => {
-    drop(); held = false;
-    const t = e.target;
-    if (!SB.comments || mode || e.touches.length !== 1 || !(t instanceof Element) || inKit(t)) return;
+    drop(); held = false; from = pull = null;
+    const t = e.target, p = e.touches[0];
+    if (e.touches.length !== 1 || !(t instanceof Element) || inKit(t)) return;
+    from = { x: p.screenX, y: p.screenY };
+    if (!SB.comments || mode) return;
     const b = t.closest("[data-block][id]") ?? (marked.length ? null : document.body);
     if (!b) return;
-    from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     press = setTimeout(() => { press = 0; held = true; ask(b, pick(t), ""); }, HOLD);
   }, { passive: true });
-  document.addEventListener("touchmove", (e) => { const p = e.touches[0]; if (press && p && Math.hypot(p.clientX - from.x, p.clientY - from.y) > 10) drop(); }, { passive: true });
-  document.addEventListener("touchcancel", drop);
+  document.addEventListener("touchmove", (e) => {
+    const p = e.touches[0];
+    if (!from || !p) return;
+    const dx = p.screenX - from.x, dy = p.screenY - from.y;
+    if (press && Math.hypot(dx, dy) > 10) drop();
+    if (CARD && !held && pull === null && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) pull = 0;
+    if (pull === null) return;
+    // жест вбок страница забирает у браузера: иначе тот счёл бы его прокруткой и съел следующее касание
+    if (e.cancelable) e.preventDefault();
+    tell({ sb: "drag", dx: (pull = dx) });
+  }, { passive: false });
+  document.addEventListener("touchcancel", () => { drop(); if (pull !== null) tell({ sb: "drop", dx: 0 }); from = pull = null; });
   document.addEventListener("touchend", (e) => {
     drop();
+    // нажатие после жеста до страницы не доходит: оно открыло бы выноску или закрыло пузырь
+    if (pull !== null) { tell({ sb: "drop", dx: pull }); pull = null; e.preventDefault(); return; }
     if (!held) return;
     held = false;
-    // нажатие после долгого касания до страницы не доходит: оно закрыло бы пузырь
     e.preventDefault();
     pop.querySelector("textarea")?.focus();
   }, { passive: false });
@@ -391,7 +409,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (e.ctrlKey || e.metaKey || e.altKey || (t instanceof Element && t.matches("input, textarea, select, [contenteditable]"))) return;
     if (e.key === "Escape") { sel = null; setMode(null); return closePop(); }
     // клавиша узнаётся по месту на клавиатуре (code), а не по букве: раскладка любая
-    if (e.code === "KeyA" && SB.marks && over) void mark(over);
+    // в карточке разбора буквы — слова разбора: метки «прочитал» там нет
+    if (e.code === "KeyA" && SB.marks && over && !CARD) void mark(over);
     else if (e.code === "KeyC" && SB.comments) {
       e.preventDefault();
       // выделен текст — комментарий сразу к его элементу; иначе режим: следующее нажатие выбирает элемент
@@ -416,7 +435,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (!framed || e.source !== parent || !m || typeof m.sb !== "string") return;
     if (m.sb === "sel") { if (m.id && !stEl(m.id)) wanted = m.id; else select(m.id ?? null, true); }
     // клавиша A нажата в пульте: блок под курсором прочитан
-    else if (m.sb === "a") { if (SB.marks && over) void mark(over); }
+    else if (m.sb === "a") { if (SB.marks && over && !CARD) void mark(over); }
     else if (m.sb === "fresh") void load();
     // клавиша C нажата в пульте: режим комментария на странице; Esc — выйти из него
     else if (m.sb === "c") { closePop(); setMode(m.on === false || mode === "c" ? null : "c"); }

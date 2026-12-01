@@ -1,9 +1,10 @@
 // Снимки и жесты дизайна «Разбор карточками»: node docs/designs/doc-review/shots.mjs [папка=shots] [адрес=http://localhost:4891]
 // Настоящий экран «Документы» на моке флота (из web/: npx vite --port 4891 --strictPort): обзор «Ждёт слова» — разбор: одна
 // секция страницы на карточке, слово человека клавишей или кнопкой под ней, полоса плиток — весь разбор в его порядке.
+// На телефоне разбор — колода: карточку ведут пальцем вбок (вправо «Да», влево «Не закреплять»), под ней круглые кнопки.
 // «Да» закрепляет; «Перерисовать», «Не закреплять» и свои слова у элемента секции (клавиша C или долгое нажатие пальцем) —
 // комментарий рабочей сессии: секция уходит к агенту и возвращается с новой версией документа.
-// Телефон 390 — главное место разбора: пальцем, в светлой и тёмной теме; экран 1280 — мышью и клавишами. Левое меню — пять
+// Телефон 390 — главное место разбора: пальцем, в светлой и тёмной теме; экран 1280 — мышью и клавишами под левой рукой (A S D F G). Левое меню — пять
 // разделов, остальные — из «Настроек». Мок живой: ход его сессии идёт шагами, сценарий ждёт их сигнал. Каждая проверка может упасть.
 import fs from "node:fs";
 import path from "node:path";
@@ -21,7 +22,7 @@ const check = (name, ok, got) => { total++; if (!ok) { bad++; console.log(`  ✗
 
 /** Общее для обоих экранов: карточка на виду и её страница в рамке. */
 const deckOf = (page) => {
-  const card = page.frameLocator(".dkcard iframe[name='sb-doc']");
+  const card = page.frameLocator(".dkcard iframe[name='sb-card']");
   const tileOf = (id) => page.locator(`.dkstrip [data-tile='${id}']`);
   return {
     card, tileOf,
@@ -68,8 +69,10 @@ for (const theme of ["light", "dark"]) {
     check(`${tag}: в нижней панели телефона — «Документы»`, (await page.locator(".tabbar a").allInnerTexts()).map((x) => x.trim()).join() === "Работа,Документы,Ещё", await page.locator(".tabbar a").allInnerTexts());
     check(`${tag}: кому идут слова, видно в шапке разбора`, await page.locator(".tphead .tsess").isVisible(), null);
     const box = async (sel) => page.locator(sel).boundingBox();
-    const yes = await box(".dkbar [data-word='yes']"), redraw = await box(".dkbar [data-say='redraw']"), next = await box(".dkbar [data-go='next']");
-    check(`${tag}: «Да» — во всю ширину под большим пальцем, над ним готовые слова и листание`, yes.width >= 340 && yes.height >= 48 && yes.y > redraw.y && redraw.height >= 44 && next.height >= 44, { yes, redraw });
+    const row = [await box(".dkbar [data-go='prev']"), await box(".dkbar [data-say='free']"), await box(".dkbar [data-say='redraw']"), await box(".dkbar [data-word='yes']"), await box(".dkbar [data-go='next']")];
+    check(`${tag}: под карточкой — пять круглых кнопок в ряд: назад, не закреплять, перерисовать, да, дальше`, row.every((b, i) => b.height >= 44 && Math.abs(b.width - b.height) <= 1 && (i === 0 || b.x > row[i - 1].x)) && row[1].width >= 60 && row[3].width >= 60, row.map((b) => [Math.round(b.x), Math.round(b.width), Math.round(b.height)]));
+    const cardBox = await box(".dkcard"), stage = await box(".dkbody");
+    check(`${tag}: карточка занимает весь экран разбора, за ней виден край следующей`, cardBox.height >= stage.height - 24 && cardBox.height >= 420 && (await page.locator(".dknext").isVisible()), { card: cardBox.height, stage: stage.height });
     check(`${tag}: поля комментария внизу нет`, (await page.locator(".dkfield, .dkbar input, .dkbar textarea").count()) === 0, null);
     const strip = await page.locator(".dkstrip").evaluate((e) => ({ h: e.getBoundingClientRect().height, wide: e.scrollWidth > e.clientWidth }));
     check(`${tag}: полоса плиток — одной строкой`, strip.h <= 44, strip);
@@ -113,6 +116,57 @@ for (const theme of ["light", "dark"]) {
     await d.moved("about-number");
     await d.tileIs("about-number", "ask", false);
     check(`${tag}: «Да» касанием: ждёт слова на одну секцию меньше`, (await d.tiles(".ask")) === before - 1, { before, after: await d.tiles(".ask") });
+
+    /* колода: карточку ведут пальцем вбок */
+    /** Палец ведёт от точки вбок на dx; end = false — палец остаётся на экране. */
+    const drag = async (pt, dx, end = true) => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pt] });
+      for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: Math.round(pt.x + (dx * i) / 6), y: pt.y + 1 }] });
+      if (end) await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    /** Карточка встала так, как ждём: сигнал — её сдвиг (страница говорит пульту о жесте сообщением). */
+    const leans = (how) => page.waitForFunction((h) => { const t = document.querySelector(".dkcard")?.style.transform ?? "", x = +(/translateX\((-?[\d.]+)px/.exec(t)?.[1] ?? 0); return h === "none" ? t === "" : h === "right" ? x >= 140 : x <= -140; }, how);
+    const leanOf = () => page.locator(".dkcard").evaluate((e) => ({ t: e.style.transform, yes: +getComputedStyle(e.querySelector(".dkstamp.yes")).opacity, free: +getComputedStyle(e.querySelector(".dkstamp.free")).opacity }));
+    // палец стоит на странице секции (внутри рамки): короткий увод слова не говорит, карточка возвращается
+    await open("flask-55");
+    const sec = await d.card.locator("[data-part='flask-55']").boundingBox(), inside = { x: Math.round(sec.x + sec.width / 2), y: Math.round(sec.y + 24) };
+    const asks0 = await d.tiles(".ask");
+    await drag(inside, 50);
+    await leans("none");
+    const back = await leanOf();
+    check(`${tag}: короткий увод вбок слова не говорит: карточка на месте, секция ждёт`, back.t === "" && (await d.cur()) === "flask-55" && (await d.tiles(".ask")) === asks0 && (await d.card.locator(".sb-pop").count()) === 0, back);
+    // ведём вправо и держим: карточка едет под пальцем, проступает печать «Да»
+    await drag(inside, 150, false);
+    await leans("right");
+    const held = await leanOf();
+    check(`${tag}: карточку ведут вправо со страницы секции — она едет под пальцем, проступает «Да»`, held.yes === 1 && held.free === 0, held);
+    await shot("phone-swipe");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await d.moved("flask-55");
+    await d.tileIs("flask-55", "ask", false);
+    check(`${tag}: отпустил вправо — «Да»: секция закреплена, на виду следующая карточка`, (await d.tiles(".ask")) === asks0 - 1 && (await d.cur()) !== "flask-55", { before: asks0, after: await d.tiles(".ask") });
+    // влево — палец на самой карточке, ниже страницы секции: «Не закреплять»
+    await open("stuck-back");
+    const pg = await box(".dkpage");
+    await drag({ x: Math.round(pg.x + pg.width / 2), y: Math.round(pg.y + pg.height - 40) }, -150, false);
+    await leans("left");
+    const left = await leanOf();
+    check(`${tag}: карточку ведут влево — проступает «Не закреплять»`, left.free === 1 && left.yes === 0, left);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await d.moved("stuck-back");
+    await d.tileOf("stuck-back").waitFor({ state: "detached" });
+    check(`${tag}: отпустил влево — «Не закреплять»: сессия сделала секцию рабочей, из разбора она ушла`, (await d.tileOf("stuck-back").count()) === 0, null);
+    // палец ведёт вверх-вниз — это прокрутка, не слово
+    await open("about-tools");
+    const tools = await d.card.locator("[data-part='about-tools']").boundingBox(), pt = { x: Math.round(tools.x + 60), y: Math.round(tools.y + 20) };
+    // палец ведёт медленно и останавливается перед тем, как уйти с экрана: время шагов названо — иначе браузер счёл бы жест
+    // броском прокрутки и съел следующее касание как её остановку
+    const t0 = Date.now() / 1000;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [pt], timestamp: t0 });
+    for (const [i, dy] of [30, 70, 120, 120].entries()) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: pt.x + 4, y: pt.y + dy }], timestamp: t0 + 0.2 * (i + 1) + (i === 3 ? 1 : 0) });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [], timestamp: t0 + 2 });
+    await leans("none");
+    check(`${tag}: палец вверх-вниз карточку вбок не ведёт`, (await leanOf()).t === "" && (await d.cur()) === "about-tools", await leanOf());
 
     // рисунок под колонку пульта (730) на телефоне сжимается целиком: мера для развилки о ширине рисунков
     await open("boss-api");
@@ -169,11 +223,14 @@ for (const theme of ["light", "dark"]) {
   check(`${tag}: в карточке видна одна секция документа из двух, выносок нет`, only.parts.join() === "about-number" && only.pins === 0, only);
   const frameH = await page.locator(".dkframe").evaluate((e) => e.getBoundingClientRect().height);
   check(`${tag}: высота карточки — по секции, без прокрутки внутри`, Math.abs(frameH - only.h) <= 1 && only.h < 400, { frameH, h: only.h });
-  check(`${tag}: слова человека — один ряд под карточкой: Да, Перерисовать, Не закреплять и листание; поля комментария нет`, (await page.locator(".dkbar > button").count()) === 3 && (await page.locator(".dkfield, .dkbar input").count()) === 0, null);
+  const keys = await page.locator(".dkbar > button").evaluateAll((els) => els.map((e) => `${e.getAttribute("aria-label")}:${e.querySelector("kbd")?.textContent ?? ""}`));
+  check(`${tag}: под карточкой — пять круглых кнопок, у каждой клавиша под левой рукой: A S D F G`, keys.join() === "Назад:A,Не закреплять:S,Перерисовать:D,Да:F,Дальше:G" && (await page.locator(".dkfield, .dkbar input").count()) === 0, keys);
+  const round = await page.locator(".dkbar > button").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), getComputedStyle(e).borderRadius]; }));
+  check(`${tag}: кнопки круглые, «да» и «не закреплять» — крупнее`, round.every(([w, h, r]) => w === h && r === "50%") && round[1][0] >= 60 && round[3][0] >= 60, round);
   await shot("card-text");
 
-  // R — перерисовать: комментарий к секции уходит рабочей сессии, секция — у агента, разбор идёт дальше
-  await page.keyboard.press("KeyR");
+  // D — перерисовать: комментарий к секции уходит рабочей сессии, секция — у агента, разбор идёт дальше
+  await page.keyboard.press("KeyD");
   await moved("about-number");
   await page.locator(".tchat").getByText("перерисуй визуально").first().waitFor();
   check(`${tag}: «Перерисовать» — одна клавиша: сессии ушло сообщение о секции её документа`, (await page.locator(".tchat").getByText("page/about").count()) > 0 && (await page.locator(".tchat").getByText("«Сдавая работу, назови одно число").count()) > 0, null);
@@ -185,12 +242,17 @@ for (const theme of ["light", "dark"]) {
   check(`${tag}: после новой версии документа секция снова ждёт слова — рисунком`, (await card.locator("[data-part='about-number'] .ppic div").count()) === 2, null);
   await shot("card-drawn");
 
-  // Enter — «Да»: секция закреплена, карточка сменилась
+  // F — «Да»: секция закреплена, карточка сменилась
   const before = await tiles(".ask");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("KeyF");
   await moved("about-number");
   await d.tileIs("about-number", "ask", false);
   check(`${tag}: «Да» — одна клавиша: ждёт слова на одну секцию меньше`, (await tiles(".ask")) === before - 1, { before, after: await tiles(".ask") });
+  // A — назад: к карточке, о которой только что сказано
+  const after = await cur();
+  await page.keyboard.press("KeyA");
+  await moved(after);
+  check(`${tag}: A — назад, G — дальше: одна клавиша, слова нет`, (await tiles(".ask")) === before - 1, await cur());
   await open("about-number");
   check(`${tag}: у закреплённой карточки вместо «Да» — «Снять»`, (await page.locator(".dkbar [data-word='drop']").count()) === 1 && (await page.locator(".dkbar [data-word='yes']").count()) === 0, null);
 
@@ -217,10 +279,10 @@ for (const theme of ["light", "dark"]) {
   await page.locator(".tchat").getByText(`слишком общо ${tag}`).first().waitFor();
   check(`${tag}: свои слова ушли рабочей сессии, разбор пошёл дальше`, (await cur()) !== "about-tools", await cur());
 
-  // клавиша, нажатая внутри карточки, доходит до пульта: → — дальше без слова
+  // клавиша, нажатая внутри карточки, доходит до пульта: G — дальше без слова
   const here1 = await cur();
   await card.locator("body").click({ position: { x: 5, y: 5 } });
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("KeyG");
   await moved(here1);
   check(`${tag}: «дальше» слова не говорит: секция осталась ждать`, (await tileOf(here1).getAttribute("class"))?.includes("ask"), null);
 
@@ -230,7 +292,7 @@ for (const theme of ["light", "dark"]) {
   await card.locator("body").waitFor();
   check(`${tag}: документ, который ждёт слова целиком, стоит карточкой во всю страницу`, (await page.locator(".dkcard.whole").count()) === 1 && !(await page.locator(".dkframe").getAttribute("src")).includes("part="), null);
   await shot("card-whole");
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("KeyF");
   await moved(whole);
   await d.tileIs(whole, "ask", false);
   check(`${tag}: «Да» документу целиком закрепляет его`, !(await tileOf(whole).getAttribute("class")).includes("ask"), null);
