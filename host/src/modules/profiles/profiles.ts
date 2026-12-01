@@ -52,7 +52,15 @@ export function make(o: { git?: Git } = {}): Module {
     return existsSync(dir) ? dir : null;
   }
 
-  const token = async (repo: string) => (await host.call(githubToken, { repo })).token;
+  /** Токен репозитория служит до своего срока: новый берётся, когда до срока осталось меньше предела одной команды git. */
+  const tokens = new Map<string, { token: string; expires: number }>();
+  async function token(repo: string): Promise<string> {
+    const have = tokens.get(repo);
+    if (have && host.clock.now() < have.expires - CALL_MS) return have.token;
+    const fresh = await host.call(githubToken, { repo });
+    tokens.set(repo, fresh);
+    return fresh.token;
+  }
 
   /** Одно сведение репозитория за раз; запись посреди идущего — следующее после него. */
   function kick(repo: string): Promise<void> {
@@ -75,6 +83,8 @@ export function make(o: { git?: Git } = {}): Module {
         void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch((e: unknown) => host.log.warn("reload", { callsign: s.callsign, why: `кусочки ${repo} обновились, сессия не перечитала: ${(e as Error).message}` }));
       }
       if (state.state !== "ok") {
+        // сведение не прошло — следующее возьмёт токен заново: негодный токен не держим до его срока
+        tokens.delete(repo);
         host.log.warn("sync", { word: state.state, why: `${repo}: ${state.op} — ${state.error ?? state.files?.join(", ")}` });
       } else if (r.gone) {
         rmSync(clone, { recursive: true, force: true });
@@ -100,15 +110,23 @@ export function make(o: { git?: Git } = {}): Module {
 
   const clonesOnDisk = () => (existsSync(root()) ? readdirSync(root()).map((n) => n.replace("__", "/")) : []);
 
-  /** Такт сведения: свежий список флота и все его репозитории. Ключа нет или служба молчит — не значит «репозиториев нет»: клоны не трогаем. */
-  async function tick(): Promise<void> {
-    let list: unknown;
+  /** Список репозиториев, каким его назвали настройки флота; не читан или настройки не ответили — нет. */
+  let listed: { repos: unknown } | undefined;
+
+  /** Такт сведения: все репозитории списка флота. fresh — сначала перечитать список: когда связь с флотом принята, по кадру «изменилось»
+   *  и по «свести сейчас»; такт по времени читает его, только пока список не прочитан. Ключа нет или служба молчит — не значит
+   *  «репозиториев нет»: клоны не трогаем. */
+  async function tick(fresh = false): Promise<void> {
     let word: string | null = null;
-    try {
-      list = (await limited(host.clock, host.call(prefsGet, { scope: "fleet", prefix: PROFILE_REPOS }), READ_MS, () => new Refusal("timeout", "нет ответа"))).values[PROFILE_REPOS];
-    } catch (e) {
-      word = (e as Refusal).word ?? "offline";
+    if (fresh || !listed) {
+      listed = undefined;
+      try {
+        listed = { repos: (await limited(host.clock, host.call(prefsGet, { scope: "fleet", prefix: PROFILE_REPOS }), READ_MS, () => new Refusal("timeout", "нет ответа"))).values[PROFILE_REPOS] };
+      } catch (e) {
+        word = (e as Refusal).word ?? "offline";
+      }
     }
+    const list = listed?.repos;
     const skip = word ?? (Array.isArray(list) ? null : "no_repos");
     if (skip !== skipped && skip) host.log.warn("sync", { word: skip, why: word ? `настройки флота не ответили: ${word} — сведение пропущено` : `ключа ${PROFILE_REPOS} нет — сведение пропущено` });
     skipped = skip;
@@ -257,7 +275,7 @@ export function make(o: { git?: Git } = {}): Module {
       /** «Свести сейчас»: весь список флота или только репозитории кусочков одной сессии. */
       async "profile.sync"({ session }: { session?: string }) {
         if (!session) {
-          await tick();
+          await tick(true);
           if (skipped) throw new Refusal(skipped, skipped === "no_repos" ? `ключа ${PROFILE_REPOS} нет в настройках флота` : "настройки флота не ответили");
           return { repos: clones() };
         }
@@ -305,12 +323,14 @@ export function make(o: { git?: Git } = {}): Module {
       git ??= gitWithin(host.clock, CALL_MS);
       timer = host.clock.setInterval(() => void tick(), SYNC_MS);
       (timer as { unref?: () => void }).unref?.();
-      // на старте связи может ещё не быть: первое сведение пробуем сразу, следующее — по такту
-      void tick();
     },
     on: {
+      // первое сведение — когда связь с флотом принята; пока её нет, список читает такт
+      linked() {
+        void tick(true);
+      },
       changed(what) {
-        if (what === PROFILE_REPOS) void tick();
+        if (what === PROFILE_REPOS) void tick(true);
       },
     },
     async stop() {
