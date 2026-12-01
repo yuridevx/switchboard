@@ -3,27 +3,42 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 // тесты страницы идут из папки web
 const CODE = readFileSync(join(process.cwd(), "public", "_sb", "kit.js"), "utf8");
 const PAGE = `
 <section id="queue" data-block><h2>Очередь поста</h2><p>срочный встаёт <b data-chg="c1">впереди старших</b></p><input id="field"></section>
 <section id="order" data-block><h2>Порядок</h2><p id="step3">Шаг 3</p></section>`;
+// документ с частями: секции — части, вокруг — обёртка, шапка и подвал
+const DOC = `
+<main id="main"><header id="hd">Документ</header>
+<div id="wrap"><section id="queue" data-block data-part="queue-rule"><h2>Очередь поста</h2><p id="urgent">срочный встаёт впереди</p></section>
+<section id="order" data-block data-part="order-rule"><h2>Порядок</h2><p id="step3">Шаг 3</p></section></div>
+<footer id="ft">низ</footer></main>`;
+const PARTS = [{ id: "queue-rule", text: "Срочный встаёт впереди", state: "ok", doc: "doc-1" }, { id: "order-rule", text: "Шаг 3", state: "ask", doc: "doc-1" }];
 
 type Row = Record<string, unknown>;
 
-/** Страница сайта с панелью: поддельная база держит строки комментариев и меток так, как их пишет скрипт. */
-async function site(about: Record<string, unknown>, html = PAGE, was: { comments?: Row[]; marks?: Row[] } = {}) {
-  const win = new Window({ url: "https://inbox-secret-t.sites.test/" });
+/** Как открыта страница: адрес после имени сайта (например, "?part=имя"), рамка пульта — её имя окна, части документа — ответ /_sb/parts. */
+type Open = { at?: string; frame?: "sb-doc" | "sb-card"; parts?: Row[] };
+
+/** Страница сайта с панелью: поддельная база держит строки комментариев и меток так, как их пишет скрипт.
+ *  В рамке родитель — поддельный пульт: он копит сообщения страницы (msgs) и шлёт свои (host). */
+async function site(about: Record<string, unknown>, html = PAGE, was: { comments?: Row[]; marks?: Row[] } = {}, open: Open = {}) {
+  const win = new Window({ url: "https://inbox-secret-t.sites.test/" + (open.at ?? "") });
   const doc = win.document;
   doc.body.innerHTML = html;
+  const msgs: Row[] = [];
+  const pult = { postMessage: (m: Row) => void msgs.push(m) };
+  if (open.frame) win.name = open.frame;
   const base = { comments: [...(was.comments ?? [])], marks: [...(was.marks ?? [])], sent: 0, calls: [] as string[] };
   const fetch = async (path: string, init: { body: string }) => {
     const q = JSON.parse(init.body) as { sql?: string; params?: unknown[] };
     base.calls.push(path === "/_sb/db" ? q.sql! : path);
     const p = q.params ?? [];
     let rows: Row[] = [];
+    if (path === "/_sb/parts") return { json: async () => ({ rows: open.parts ?? [], own: "doc-1" }) };
     if (path === "/_sb/submit") {
       const drafts = base.comments.filter((c) => !c.ticket);
       for (const c of drafts) c.ticket = "site-1";
@@ -40,7 +55,9 @@ async function site(about: Record<string, unknown>, html = PAGE, was: { comments
     return { json: async () => ({ rows: rows.map((r) => ({ ...r })) }) };
   };
   (win as unknown as { sbSite: unknown }).sbSite = { name: "inbox", ...about };
-  new Function("window", "document", "fetch", "getSelection", "addEventListener", "scrollX", "scrollY", "Element", CODE)(win, doc, fetch, () => win.getSelection(), win.addEventListener.bind(win), 0, 0, win.Element);
+  // без рамки родитель страницы — она сама
+  const parent = open.frame ? pult : win;
+  new Function("window", "document", "fetch", "getSelection", "addEventListener", "scrollX", "scrollY", "Element", "location", "parent", CODE)(win, doc, fetch, () => win.getSelection(), win.addEventListener.bind(win), 0, 0, win.Element, win.location, parent);
   /** Дождаться, пока панель дочитает базу после действия. */
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   await settle();
@@ -49,7 +66,17 @@ async function site(about: Record<string, unknown>, html = PAGE, was: { comments
   const click = (node: { dispatchEvent(e: unknown): unknown }) => node.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }));
   const $ = <T = any>(sel: string) => doc.querySelector(sel) as unknown as T;
   const all = (sel: string) => [...doc.querySelectorAll(sel)] as unknown as any[];
-  return { win, doc, base, key, over, click, settle, $, all };
+  /** Сообщение пульта странице. */
+  const host = (data: Row) => win.dispatchEvent(new win.MessageEvent("message", { data, source: parent as never }));
+  /** Касание одним пальцем: место — по экрану; у touchend пальцев на экране уже нет. */
+  const touch = (type: "touchstart" | "touchmove" | "touchend", node: { dispatchEvent(e: unknown): unknown }, x = 0, y = 0) => {
+    const ev = new win.TouchEvent(type, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [{ screenX: x, screenY: y } as never] });
+    node.dispatchEvent(ev);
+    return ev;
+  };
+  /** Сообщения пульту одного вида. */
+  const told = (sb: string) => msgs.filter((m) => m.sb === sb);
+  return { win, doc, base, key, over, click, settle, $, all, msgs, host, touch, told };
 }
 
 describe("панель сайта: комментарии", () => {
@@ -168,5 +195,166 @@ describe("панель сайта: просмотрено и выключате�
     s.key("Enter", "Enter", s.$(".sb-pop textarea"));
     await s.settle();
     expect(s.base.comments[0]).toMatchObject({ block: "", el: "#t", label: "Отчёт" });
+  });
+});
+
+describe("панель сайта: карточка разбора", () => {
+  // чьё: дизайн „Разбор карточками“, принят 1 дек.
+  it("эталон 8 · одна секция: адрес с part=имя → видна только эта секция, соседи на пути к body спрятаны, выносок нет, нажатие пузыря не открывает", async () => {
+    const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=queue-rule", parts: PARTS });
+    const html = s.doc.documentElement.classList;
+    expect([html.contains("sb-only"), html.contains("sb-at")]).toEqual([true, true]);
+    const off = (id: string) => s.$<any>("#" + id).classList.contains("sb-off");
+    expect(["queue", "wrap", "main", "order", "hd", "ft"].map(off)).toEqual([false, false, false, true, true, true]);
+    expect(s.all(".sb-st")).toHaveLength(0);
+    s.click(s.$("#urgent"));
+    expect(s.$(".sb-pop")).toBeNull();
+
+    // та же страница без part: выноски у обеих частей, нажатие на секцию открывает её пузырь
+    const whole = await site({ comments: true, marks: true }, DOC, {}, { parts: PARTS });
+    expect(whole.doc.documentElement.classList.contains("sb-only")).toBe(false);
+    expect(whole.all(".sb-st")).toHaveLength(2);
+    whole.click(whole.$("#urgent"));
+    expect(whole.$<any>(".sb-pop")?.dataset.part).toBe("queue-rule");
+  });
+
+  // чьё: дизайн „Разбор карточками“, принят 1 дек.
+  it("эталон 9 · высота: страница одной секции в рамке пульта → родителю {sb: size, h}; без part — нет", async () => {
+    const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=queue-rule", frame: "sb-card", parts: PARTS });
+    expect(s.told("size").length).toBeGreaterThan(0);
+    expect(s.told("size")[0]).toEqual({ sb: "size", h: expect.any(Number) });
+    // у страницы в рамке пульта на <html> класс sb-hosted
+    expect(s.doc.documentElement.classList.contains("sb-hosted")).toBe(true);
+    const whole = await site({ comments: true, marks: true }, DOC, {}, { frame: "sb-card", parts: PARTS });
+    expect(whole.told("size")).toEqual([]);
+  });
+
+  // чьё: дизайн „Разбор карточками“, принят 1 дек.
+  it("эталон 10 · секции нет: part=имя, а элемента с таким data-part нет или части не пришли → страница целиком, sb-only снят, родителю {sb: size}", async () => {
+    const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=gone-rule", frame: "sb-card", parts: PARTS });
+    const html = s.doc.documentElement.classList;
+    expect([html.contains("sb-only"), html.contains("sb-at")]).toEqual([false, false]);
+    expect(s.all(".sb-off")).toEqual([]);
+    expect(s.told("size")).toEqual([{ sb: "size", h: expect.any(Number) }]);
+    // элемент есть, но служба этой части не вернула
+    const none = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=queue-rule", frame: "sb-card", parts: [] });
+    expect(none.doc.documentElement.classList.contains("sb-only")).toBe(false);
+    expect(none.told("size")).toHaveLength(1);
+  });
+
+  // чьё: дизайн „Разбор карточками“, принят 1 дек.
+  it("эталон 11 · комментарий из пульта: {sb: note, id, text} → строка sb_comments с блоком секции и её заголовком, пульту {sb: notes, new: true}; удаление — {sb: notes} без new", async () => {
+    const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=queue-rule", frame: "sb-card", parts: PARTS });
+    s.host({ sb: "note", id: "queue-rule", text: "А если срочных два?" });
+    await s.settle();
+    expect(s.base.comments).toEqual([{ id: 1, block: "queue", el: "", label: "Очередь поста", quote: null, text: "А если срочных два?", ticket: null, reply: null }]);
+    expect(s.told("notes")).toEqual([{ sb: "notes", new: true }]);
+    s.click(s.$(".sb-pin"));
+    s.click(s.$(".sb-pop button"));
+    await s.settle();
+    expect(s.base.comments).toEqual([]);
+    expect(s.told("notes")).toEqual([{ sb: "notes", new: true }, { sb: "notes" }]);
+  });
+
+  // чьё: дизайн „Разбор карточками“, принят 1 дек.
+  it("эталон 12 · клавиши в рамке пульта: не C и не A → родителю {sb: key, code}; в sb-card A тоже родителю и метку не ставит, {sb: a} — тоже; в sb-doc A ставит метку", async () => {
+    const d = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-doc" });
+    d.over("queue");
+    d.key("KeyJ", "о");
+    d.key("KeyA", "ф");
+    await d.settle();
+    d.key("KeyC", "с");
+    expect(d.told("key")).toEqual([{ sb: "key", code: "KeyJ" }]);
+    expect(d.base.marks).toEqual([{ block: "queue", seen: '["c1"]' }]);
+    expect(d.doc.body.classList.contains("sb-c")).toBe(true);
+    d.key("Escape", "Escape");
+    d.over("order");
+    d.host({ sb: "a" });
+    await d.settle();
+    expect(d.base.marks.map((m) => m.block)).toEqual(["queue", "order"]);
+
+    const c = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-card" });
+    c.over("queue");
+    c.key("KeyA", "ф");
+    c.key("KeyL", "д");
+    c.host({ sb: "a" });
+    await c.settle();
+    expect(c.told("key")).toEqual([{ sb: "key", code: "KeyA" }, { sb: "key", code: "KeyL" }]);
+    expect(c.base.marks).toEqual([]);
+    expect(c.base.calls.filter((q) => /sb_marks/.test(q) && !/^SELECT/.test(q))).toEqual([]);
+  });
+
+  // чьё: слово пользователя 1 дек. (комментарий по C или долгому нажатию; мобильная версия как Тиндер)
+  it("эталон 13 · долгое нажатие в рамке пульта: палец 500 мс на месте → пузырь с полем у элемента, отпустил — курсор в поле; раньше срока или сдвиг дальше 10 px — пузыря нет; без рамки — нет", async () => {
+    const s = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-doc" });
+    s.touch("touchstart", s.$("#step3"), 100, 100);
+    vi.advanceTimersByTime(499);
+    expect(s.$(".sb-pop")).toBeNull();
+    vi.advanceTimersByTime(1);
+    const text = s.$<any>(".sb-pop textarea");
+    expect(text).not.toBeNull();
+    expect(s.$<any>("#step3").classList.contains("sb-hot")).toBe(true);
+    // телефон без жеста клавиатуру не открывает: курсор ставит отпускание пальца
+    text.blur();
+    expect(s.doc.activeElement).not.toBe(text);
+    s.touch("touchend", s.$("#step3"));
+    expect(s.doc.activeElement).toBe(text);
+    text.value = "Шаг 3 раньше";
+    s.key("Enter", "Enter", text);
+    await s.settle();
+    expect(s.base.comments[0]).toMatchObject({ block: "order", el: "#step3", text: "Шаг 3 раньше" });
+
+    // отпустил раньше срока
+    const short = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-doc" });
+    short.touch("touchstart", short.$("#step3"), 100, 100);
+    vi.advanceTimersByTime(300);
+    short.touch("touchend", short.$("#step3"));
+    vi.advanceTimersByTime(1000);
+    expect(short.$(".sb-pop")).toBeNull();
+
+    // палец ушёл дальше 10 px до срока
+    const moved = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-doc" });
+    moved.touch("touchstart", moved.$("#step3"), 100, 100);
+    vi.advanceTimersByTime(200);
+    moved.touch("touchmove", moved.$("#step3"), 100, 111);
+    vi.advanceTimersByTime(1000);
+    expect(moved.$(".sb-pop")).toBeNull();
+
+    // страница открыта сама, не в рамке пульта
+    const own = await site({ comments: true, marks: true });
+    own.touch("touchstart", own.$("#step3"), 100, 100);
+    vi.advanceTimersByTime(1000);
+    expect(own.$(".sb-pop")).toBeNull();
+  });
+
+  // чьё: слово пользователя 1 дек. (комментарий по C или долгому нажатию; мобильная версия как Тиндер)
+  it("эталон 14 · жест вбок в карточке разбора: 150 px по экрану → {sb: drag, dx: 150}, отпустил → {sb: drop, dx: 150}; вверх-вниз и рамка sb-doc — без drag", async () => {
+    const c = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-card" });
+    c.touch("touchstart", c.$("#step3"), 100, 300);
+    c.touch("touchmove", c.$("#step3"), 250, 302);
+    expect(c.told("drag")).toEqual([{ sb: "drag", dx: 150 }]);
+    c.touch("touchend", c.$("#step3"));
+    expect(c.told("drop")).toEqual([{ sb: "drop", dx: 150 }]);
+    // прокрутка вверх-вниз — не жест
+    c.touch("touchstart", c.$("#step3"), 100, 300);
+    c.touch("touchmove", c.$("#step3"), 102, 450);
+    c.touch("touchend", c.$("#step3"));
+    expect([c.told("drag").length, c.told("drop").length]).toEqual([1, 1]);
+
+    const d = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-doc" });
+    d.touch("touchstart", d.$("#step3"), 100, 300);
+    d.touch("touchmove", d.$("#step3"), 250, 302);
+    d.touch("touchend", d.$("#step3"));
+    expect([d.told("drag"), d.told("drop")]).toEqual([[], []]);
+  });
+
+  // чьё: дизайн „Разбор карточками“, принят 1 дек.
+  it("эталон 15 · пузырь под секцией: на странице одной секции открытый комментарий → страница ещё раз называет высоту", async () => {
+    const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=queue-rule", frame: "sb-card", parts: PARTS });
+    const before = s.told("size").length;
+    s.key("KeyC", "с");
+    s.click(s.$("#urgent"));
+    expect(s.$(".sb-pop textarea")).not.toBeNull();
+    expect(s.told("size")).toHaveLength(before + 1);
   });
 });

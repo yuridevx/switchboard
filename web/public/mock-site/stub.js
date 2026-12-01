@@ -20,6 +20,14 @@
 #parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
 #parts[hidden] { display: none; }
 .pcard { border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px 11px 15px; font-weight: 600; line-height: 1.35; background: var(--card); }
+.pcard h3 { margin: 0; font: inherit; }
+.ppic { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; font-weight: 400; }
+.ppic div { display: flex; gap: 10px; align-items: flex-start; border: 1.5px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--bg); }
+.ppic b { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 14px; }
+.ppic .pno { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); } .ppic .pno b { background: var(--bad); }
+.ppic .pyes { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); } .ppic .pyes b { background: var(--good); }
+.thumb .ppic { display: none; }
+@media (max-width: 480px) { .ppic { grid-template-columns: 1fr; } }
 .thumb body:not(.cards) #parts { display: none; }
 .thumb .pcard { font-size: 26px; padding: 22px 26px; border-radius: 16px; }
 .thumb #parts { gap: 18px; grid-template-columns: 1fr 1fr; }`;
@@ -57,7 +65,9 @@
     const drawn = new Set([...document.querySelectorAll("[data-part]")].filter((e) => !box.contains(e)).map((e) => e.dataset.part));
     const rest = rows.filter((r) => !drawn.has(r.id));
     box.hidden = !rest.length;
-    box.innerHTML = rest.map((r) => `<div class="pcard" data-part="${esc(r.id)}">${esc(r.text)}</div>`).join("");
+    // секция, которую агент перерисовал, несёт рисунок: слева — как нельзя, справа — как надо
+    const pic = (p) => (p ? `<div class="ppic"><div class="pno"><b>✕</b><span>${esc(p[0])}</span></div><div class="pyes"><b>✓</b><span>${esc(p[1])}</span></div></div>` : "");
+    box.innerHTML = rest.map((r) => `<div class="pcard" data-part="${esc(r.id)}"><h3>${esc(r.text)}</h3>${pic(r.pic)}</div>`).join("");
     if (rev) box.dataset.chg = "rev-" + rev; else delete box.dataset.chg;
     window.sb?.fresh?.();
   };

@@ -1136,6 +1136,17 @@ describe("скилы из документов: что должна иметь �
     expect(await partOf(s, "r1")).toMatchObject({ state: "none" });
   });
 
+  // чьё: развилка дизайна «Разбор карточками», решена рекомендованным вариантом 1 дек. (ответа пользователя не было)
+  it("эталон 33 · «ширина» под телефон: секция ждёт слова, рисунок в ней шире 360 → замечание с частью; 360 — нет; рабочая секция и закреплённая этой версией — нет", async () => {
+    const s = await fleet();
+    const pic = (w: number) => `<svg viewBox="0 0 ${w} 200"><rect width="10" height="10"/></svg>`;
+    const wide = (r: Stored) => r.notes.filter((n) => n.sign === "ширина").map((n) => n.part);
+    expect(wide(result<Stored>(await put(s, "plan", page(el("p1", P1, "", [pic(730)])), { words: WORDS })))).toEqual(["p1"]);
+    expect(wide(result<Stored>(await put(s, "dodge", page([el("d1", P2, "", [pic(360)]), `<section data-block id="free">${pic(730)}</section>`], { title: "Уворот", place: "fight/dodge" }), { words: WORDS })))).toEqual([]);
+    const fixedNow = result<Stored>(await put(s, "rules", page(el("r1", "Бой идёт в реальном времени", "", [pic(730)]), { title: "Правила", place: "" }), { said: { who: YURI, words: "бой в реальном времени" } }));
+    expect(wide(fixedNow)).toEqual([]);
+  });
+
   it("эталон 34 · источник хранится: у части в doc.list есть src.words — слова, названные при записи; в text секции их нет", async () => {
     const s = await fleet();
     result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));

@@ -779,3 +779,74 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .tsess-item .mono { font-size: 12px; }
 .tfull { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 7px; color: var(--muted); }
 .tfull:hover, .tfull:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
+
+/* Разбор: карточки по одной секции. Полоса плиток — весь разбор в его порядке; карточка — секция страницы шириной колонки
+   документа (760); ряд слов стоит внизу и не двигается от карточки к карточке. */
+.tdeck { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dkstrip { flex: none; padding: 10px 22px; gap: 4px; border-bottom: 1px solid var(--line); }
+.dkstrip .etile { width: 14px; height: 14px; border-radius: 4px; }
+.dkstrip .etile.cur { outline: 2px solid var(--mantine-color-text); outline-offset: 2px; }
+.dkbody { flex: 1; min-height: 0; padding: 18px 22px; }
+.dkcard { max-width: 784px; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+.dkcard.whole { height: 100%; }
+.dkhead { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: 13px; min-width: 0; }
+.dkhead .gwhere { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dkhead .grow { flex: 1; }
+.dkhead .schip { flex: none; }
+.dkframe { display: block; width: 100%; border: 0; background: var(--bg); }
+.dkcard { position: relative; }
+.dkcard.whole .dkpage { flex: 1; min-height: 0; display: flex; }
+.dkcard.whole .dkframe { flex: 1; min-height: 0; }
+.dknext { display: none; }
+/* печать слова: проступает, пока карточку ведут пальцем, — вправо «Да», влево «Не закреплять» */
+.dkstamp { position: absolute; top: 58px; padding: 4px 12px; border: 3px solid; border-radius: 10px; background: var(--surface); font-size: 22px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; pointer-events: none; opacity: 0; }
+.dkstamp.yes { left: 18px; rotate: -12deg; color: var(--st-idle); opacity: clamp(0, var(--pull, 0), 1); }
+.dkstamp.free { right: 18px; rotate: 12deg; color: var(--st-failed); opacity: clamp(0, calc(-1 * var(--pull, 0)), 1); }
+/* слова о карточке — ряд круглых кнопок под ней: назад, не закреплять, перерисовать, да, дальше; на большом экране у кнопки —
+   её клавиша под левой рукой */
+.dkbar { flex: none; display: flex; justify-content: center; align-items: center; gap: 18px; padding: 10px 22px 18px; }
+.dkbar > button { position: relative; display: grid; place-items: center; flex: none; width: 46px; height: 46px; padding: 0; border-radius: 50%; border: 1.5px solid var(--line); background: var(--surface); color: var(--muted); box-shadow: 0 2px 8px rgb(0 0 0 / .1); cursor: pointer; }
+.dkbar > button:hover:not(:disabled) { border-color: var(--mantine-color-text); color: var(--mantine-color-text); }
+.dkbar > button:disabled { opacity: .4; cursor: default; }
+.dkbar > [data-say="free"] { width: 64px; height: 64px; color: var(--st-failed); border-color: var(--st-failed); }
+.dkbar > [data-say="redraw"] { width: 52px; height: 52px; color: var(--st-busy); border-color: var(--st-busy); }
+.dkbar > [data-word] { width: 64px; height: 64px; color: var(--st-idle); border-color: var(--st-idle); }
+.dkbar > [data-say="free"]:hover:not(:disabled) { background: var(--st-failed-weak); color: var(--st-failed); border-color: var(--st-failed); }
+.dkbar > [data-say="redraw"]:hover:not(:disabled) { background: var(--st-busy-weak); color: var(--st-busy); border-color: var(--st-busy); }
+.dkbar > [data-word]:hover:not(:disabled) { background: var(--st-idle-weak); color: var(--st-idle); border-color: var(--st-idle); }
+.dkbar kbd { position: absolute; right: -7px; bottom: -7px; display: grid; place-items: center; min-width: 21px; height: 21px; font: 600 11.5px var(--mantine-font-family-monospace); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--surface); color: var(--mantine-color-text); }
+
+/* телефон: «Документы» — одна колонка. Структура встаёт на весь экран по кнопке, рабочей сессии на экране нет — кому идут
+   слова, видно в шапке разбора. Разбор — колода: полоса плиток одной строкой, карточка во весь экран, её ведут
+   пальцем вбок; слова — круглые кнопки под ней. */
+@media (max-width: 860px) {
+  .tspace, .tspace.notree { grid-template-columns: minmax(0, 1fr); }
+  .tspace > .pane-edge, .tspace > .tchat, .tspace.menu > .tmain { display: none; }
+  .tspace > .pane.list { border-right: 0; }
+  .ttoggle { width: 36px; height: 36px; }
+  .ttoggle.out { top: 2px; left: 6px; }
+  .tphead .tsess { max-width: 46vw; }
+  .dkstrip { flex-wrap: nowrap; overflow-x: auto; gap: 7px; padding: 10px 14px; scrollbar-width: none; }
+  .dkstrip::-webkit-scrollbar { display: none; }
+  .dkstrip .etile { width: 20px; height: 20px; border-radius: 6px; }
+  /* колода: карточка во весь экран разбора, за ней край следующей; секция длиннее карточки листается внутри неё */
+  .dkbody { position: relative; padding: 12px 12px 6px; overflow: hidden; touch-action: pan-y; }
+  .dknext { display: block; position: absolute; inset: 22px 24px 0; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+  .dkcard { height: 100%; max-width: none; border-radius: 18px; box-shadow: 0 6px 22px rgb(0 0 0 / .14); will-change: transform; }
+  .dkpage { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); }
+  .dkbar { gap: 14px; padding: 10px 12px 12px; }
+}
+
+/* шапка страницы с вкладками: имя и разделы, в которые входят с неё, — «Настройки» ведут в «Архив», «Расход» и «Наблюдение» */
+.pagetop { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin: 0 0 10px; }
+.pagelinks { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.pagelinks a { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; text-decoration: none; font-size: 13.5px; font-weight: 600; }
+.pagelinks a:hover, .pagelinks a:focus-visible { border-color: var(--mantine-color-text); outline: none; }
+@media (max-width: 860px) { .pagelinks { margin-left: 0; flex: 1 1 100%; } .pagelinks a { flex: 1; justify-content: center; min-height: 40px; } }
+
+/* телефон: место проекта в одну колонку — имя места и число строкой, плитка под ними во всю ширину */
+@media (max-width: 860px) {
+  .thub, .tspace.notree .thub { padding: 14px 14px 36px; }
+  .egroup { grid-template-columns: minmax(0, 1fr) auto; }
+  .egroup > .etiles { grid-column: 1 / -1; }
+}

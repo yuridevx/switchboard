@@ -7,9 +7,10 @@ import { ProxyRules } from "./settings/Proxy.tsx";
 import { Device, GitHub, Names } from "./settings/Rest.tsx";
 import { TabsPage } from "./Fleet.tsx";
 
+import { REST } from "../shell/nav.ts";
 export function Settings() {
   return (
-    <TabsPage title="Настройки" base="/settings" tabs={[
+    <TabsPage title="Настройки" base="/settings" links={REST} tabs={[
       ["people", "Люди и проекты", () => <People />], ["passes", "Пропуска", () => <Passes />], ["alerts", "Уведомления", () => <Alerts />],
       ["proxy", "Правила прокси", () => <ProxyRules />], ["fleet", "Сбои и цены", () => <Fleetwide />], ["github", "GitHub", () => <GitHub />],
       ["names", "Имена", () => <Names />], ["device", "Это устройство", () => <Device />],

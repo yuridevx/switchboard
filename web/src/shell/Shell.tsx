@@ -1,7 +1,7 @@
 // Оболочка: панель разделов слева (на телефоне — снизу), горячие клавиши, полоса «нет связи», место для страницы шага.
 import { ActionIcon, Button, Tooltip, useMantineColorScheme } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
-import { IconArchive, IconDots, IconLayoutList, IconMoon, IconPlus, IconSearch, IconSun } from "@tabler/icons-react";
+import { IconDots, IconLayoutList, IconLock, IconMoon, IconPlus, IconSearch, IconSun } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Boundary, personWord, useUi } from "../common.tsx";
@@ -10,7 +10,7 @@ import { useFleet, waitsYou } from "../store/fleet.ts";
 import { Screen } from "./Busy.tsx";
 import { FailedBar } from "./FailedBar.tsx";
 import { linkWord, openPage, useLink } from "./link.ts";
-import { LAMP, NAV } from "./nav.ts";
+import { LAMP, NAV, REST } from "./nav.ts";
 import { newPath } from "./NewSession.tsx";
 import { HOST, Steps, StepUrl } from "./Page.tsx";
 import { PushBar } from "./PushBar.tsx";
@@ -70,7 +70,8 @@ export function Shell() {
   ]);
   const inTalk = /^\/(work|archive)\/.+/.test(loc.pathname);
   // экран машины — часть «Флота»: раздел в панели остаётся подсвеченным
-  const section = loc.pathname.startsWith("/machine") ? "/fleet" : "/" + (loc.pathname.split("/")[1] ?? "");
+  const path = "/" + (loc.pathname.split("/")[1] ?? "");
+  const section = path === "/machine" ? "/fleet" : REST.some(([to]) => to === path) ? "/settings" : path;
   const lamp = LAMP[picture.link] ?? "failed";
 
   return (
@@ -78,9 +79,10 @@ export function Shell() {
       <nav className="rail" aria-label="Разделы">
         <Tooltip label="Новая сессия (N)" position="right"><ActionIcon size={40} radius="md" variant="filled" aria-label="Новая сессия" onClick={() => go(newPath())} mb={6}><IconPlus size={20} /></ActionIcon></Tooltip>
         {NAV.map(([to, word, I]) => (
-          // раздел — значок; слово раздела — в подсказке и в имени ссылки
+          // раздел — значок; слово раздела — в подсказке и в имени ссылки. Подсветка — строкой: подсказка вокруг ссылки класс-функцию
+          // не передаёт, и раздел, открытый не своим адресом (машина, архив), оставался без неё
           <Tooltip key={to} label={word} position="right">
-            <NavLink to={to} aria-label={word} className={({ isActive }) => (isActive || section === to ? "active" : "")}>
+            <NavLink to={to} aria-label={word} className={section === to ? "active" : ""}>
               <I size={22} stroke={1.6} />
               {to === "/work" && waiting && <span className="dot" aria-label="ждут вас" />}
             </NavLink>
@@ -99,14 +101,14 @@ export function Shell() {
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}
         <div id={HOST} className="pagehost" />
-        <Screen><Boundary name={NAV.find(([to]) => to === section)?.[1] ?? "Экран"} key={loc.pathname.split("/")[1]}><Outlet /></Boundary></Screen>
+        <Screen><Boundary name={[...NAV, ...REST].find(([to]) => to === path)?.[1] ?? NAV.find(([to]) => to === section)?.[1] ?? "Экран"} key={loc.pathname.split("/")[1]}><Outlet /></Boundary></Screen>
         <Steps />
         <StepUrl />
       </main>
       <nav className="tabbar" aria-label="Разделы">
         <NavLink to="/work" className={({ isActive }) => (isActive ? "active" : "")}><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
-        <NavLink to="/archive" className={({ isActive }) => (isActive ? "active" : "")}><IconArchive size={21} stroke={1.6} />Архив</NavLink>
+        <NavLink to="/docs" className={({ isActive }) => (isActive ? "active" : "")}><IconLock size={21} stroke={1.6} />Документы</NavLink>
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
         <NavLink to="/more" className={({ isActive }) => (isActive ? "active" : "")}><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(picture.link)} /></NavLink>
       </nav>

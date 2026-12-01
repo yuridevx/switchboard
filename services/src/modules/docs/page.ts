@@ -6,7 +6,7 @@ import { HEAD, type Held, LINE_MAX, type Note } from "@sb/protocol";
 /** Часть на странице — секция: блок (data-block) с именем (data-part). Её слова — строки содержимого по порядку: заголовки,
  *  подписи рисунка, абзацы; block — элемент части и есть секция. Часть на элементе без data-block — показ части другого документа
  *  или часть прежнего устройства: её слова — пояснение элемента (data-tip), а без пояснения — его текст одной строкой. */
-export type PagePart = { id: string; words: string; block: boolean; held?: Held; instead?: string };
+export type PagePart = { id: string; words: string; block: boolean; held?: Held; instead?: string; /** ширина самого широкого рисунка секции (viewBox) */ wide?: number };
 /** Имя части для людей — заголовок её секции: первая строка-заголовок, а без неё — первая строка. */
 /** Строки секции без её заголовка: заголовок называют отдельно. */
 export const restOf = (words: string) => { const lines = words.split("\n"), at = Math.max(0, lines.findIndex((l) => /^#+ /.test(l))); return lines.filter((_, n) => n !== at); };
@@ -62,7 +62,10 @@ export async function readPage(html: string): Promise<Page> {
       const id = e.getAttribute("id"); if (id) ids.push(id);
       const dest = e.getAttribute("data-to"); if (dest) to.push(dest);
       const link = e.getAttribute("href"); if (link && tag === "a") href.push(link);
-      if (tag === "svg") { const w = Number((e.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/)[2]); if (w) widths.push(w); }
+      if (tag === "svg") {
+        const w = Number((e.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/)[2]);
+        if (w) { widths.push(w); for (const o of open) if (o.lines) o.part.wide = Math.max(o.part.wide ?? 0, w); }
+      }
       const src = tag === "script" ? e.getAttribute("src") : tag === "link" && /stylesheet/i.test(e.getAttribute("rel") ?? "") ? e.getAttribute("href") : null;
       if (src && /^(https?:)?\/\//i.test(src)) outside.push(src);
       const isMd = tag === "script" && e.getAttribute("type") === "text/markdown";
@@ -120,6 +123,9 @@ export function headOf(p: Page): { title: string; about: string; place: string; 
 
 /** Ширина колонки документа в пульте: рисунок шире — замечание. */
 const WIDTH = 760;
+/** Ширина карточки разбора на телефоне: секцию, которая ждёт слова, человек читает там. Рисунок под колонку пульта телефон
+ *  сжимает вдвое: подпись 11,5 px видна как 4,9 px (замер 1 дек.). */
+const PHONE = 360;
 const SIGNS: Array<[sign: string, re: RegExp, text: string]> = [
   ["нажим", /(?:^|[^\p{L}])(ВАЖНО|НИКОГДА|ВСЕГДА|ОБЯЗАТЕЛЬНО|ОБЯЗАН[АЫ]?|НЕЛЬЗЯ|КРИТИЧНО|MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)(?![\p{L}])|!!/u, "скажи ровно и с причиной"],
   ["подпорка", /думай по шагам|шаг за шагом|step by step|не ленись|будь внимател|будь тщател/i, "сильная модель делает это сама"],
@@ -166,6 +172,8 @@ export function notesOf(p: Page, o: { must: Array<{ name: string; title: string 
     const long = o.asks.includes(x.id) ? x.words.split("\n").find((l) => l.length > LINE_MAX) : undefined;
     if (long) notes.push({ sign: "длинно", text: `«${cut(long)}» — строка в ${long.length} знаков при мере ${LINE_MAX}: секцию, которая ждёт слова, человек читает глазами — заголовок, рисунок, короткие строки; подробности — в рабочую секцию`, part: x.id });
   }
+  for (const x of p.parts) if (o.asks.includes(x.id) && (x.wide ?? 0) > PHONE)
+    notes.push({ sign: "ширина", text: `рисунок шириной ${x.wide} в секции, которая ждёт слова: человек читает её с телефона — рисуй под ${PHONE} px, блоки шире ставь столбцом`, part: x.id });
   if (o.line.length > LINE_MAX) notes.push({ sign: "описание", text: `строка документа в индексе проекта — ${o.line.length} знаков при мере ${LINE_MAX}: описание (meta description) — одна строка, что документ несёт, а не его пересказ` });
   for (const tag of o.strange) notes.push({ sign: "тег", text: `тега «${tag}» в словаре устава проекта нет: по нему документ не достанется ни одной сессии — исправь тег или добавь его в устав (tags)` });
   for (const id of o.reasonless) notes.push({ sign: "причина", text: "часть предложена без слов человека: если её начали его слова, назови их дословно в words — они станут её причиной; иначе назови причину в словах самой части", part: id });
