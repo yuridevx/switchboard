@@ -75,7 +75,11 @@ await check(async (t) => {
       const res = blocks.find((b: any) => b.type === "tool_result" && b.tool_use_id === use?.id);
       const url = JSON.parse(typeof res?.content === "string" ? res.content : (res?.content ?? []).map((c: any) => c.text ?? "").join("")).url as string;
       const post = async (path: string, body: unknown) => (await fetch(url + path, { method: "POST", body: JSON.stringify(body) })).json();
-      for (const text of ["первый " + t.tag, "второй", "третий"]) await post("_sb/db", { sql: "INSERT INTO sb_comments (block, el, label, text, at) VALUES ('a', '0', 'Блок', ?, 1)", params: [text] });
+      // комментарий — как его пишет панель страницы: со страницей, к которой он оставлен; отказ базы сайта — красный шаг, а не «комментариев 0»
+      for (const text of ["первый " + t.tag, "второй", "третий"]) {
+        const put = await post("_sb/db", { sql: "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '0', 'Блок', ?, 1)", params: [text] });
+        if (put.error) throw new Error(`комментарий не записан: ${JSON.stringify(put)}`);
+      }
       const sent = await post("_sb/submit", {});
       if (!sent.ticket || sent.comments !== 3) throw new Error(`отправка комментариев: ${JSON.stringify(sent)}`);
       const made = await one(sent.ticket);
