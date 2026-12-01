@@ -1,6 +1,7 @@
 // Сводка истории прогонов CI — чистая функция: по прогонам с их работами и строками журнала шагов считает
 // красные работы по местам и плавающее: один и тот же код (дерево), одно место, один шаг — и зелёный, и красный исход.
 // «Один код» — дерево, а не коммит: у прогона запроса на слияние и прогона main после слияния коммиты разные, дерево одно.
+// Перезапуск прогона — ещё один прогон того же дерева: каждая попытка приходит сюда отдельной записью.
 
 /** Место работы: части — тесты частей; коробка — флот на раннере; флот — живой список после выкладки. */
 export function placeOf(workflow, job) {
@@ -13,6 +14,9 @@ export function placeOf(workflow, job) {
 
 const red = (c) => c === "failure" || c === "timed_out";
 const done = (c) => c === "success" || red(c);
+/** Исход работы в прогоне. Снятая работа — красная, когда сводная работа прогона дошла до конца красной: работу снял таймаут (зависла),
+ *  ворота слияния не пустили. В прогоне, вытесненном новым, снята и сводная — там снятая работа не исход. */
+const outcome = (run, job) => (job.conclusion === "cancelled" && run.jobs.some((j) => placeOf(run.workflow, j.name) === null && red(j.conclusion)) ? "timed_out" : job.conclusion);
 
 /** runs: [{ id, workflow, event, tree, conclusion, jobs: [{ name, conclusion }], steps: [строки журнала шагов] }] */
 export function summarize(runs) {
@@ -27,14 +31,15 @@ export function summarize(runs) {
   for (const r of runs) {
     for (const j of r.jobs) {
       const base = placeOf(r.workflow, j.name);
-      if (!base || !done(j.conclusion)) continue;
+      const c = outcome(r, j);
+      if (!base || !done(c)) continue;
       // у живого флота место называют строки шагов: «флот test», «флот prod»
       const place = base === "флот" ? (r.steps.find((s) => s.place?.startsWith("флот"))?.place ?? base) : base;
       const p = at(place);
       p.jobs++;
-      if (red(j.conclusion)) p.red++;
+      if (red(c)) p.red++;
       // работа частей — сама себе шаг: тест части шагов в журнал не пишет
-      if (base === "части") note(`${r.tree} · части · ${j.name}`, !red(j.conclusion), r.id, `части · ${j.name}`);
+      if (base === "части") note(`${r.tree} · части · ${j.name}`, !red(c), r.id, `части · ${j.name}`);
     }
     for (const s of r.steps) {
       const p = at(s.place);

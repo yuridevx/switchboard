@@ -303,7 +303,16 @@ func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	f.b.ring()
-	defer func() { f.locked(func() { view.over = true }); f.b.ring() }()
+	// чтение кончилось — соединения у флота больше нет: кадр в закрытое соединение пропал бы молча
+	defer func() {
+		f.locked(func() {
+			view.over = true
+			if f.conn == c {
+				f.conn = nil
+			}
+		})
+		f.b.ring()
+	}()
 	if word != "" {
 		c.Close(websocket.StatusPolicyViolation, word)
 		return
@@ -364,16 +373,17 @@ func (f *fleet) ledgerHas(what string, sub string) bool {
 	return false
 }
 
-// push — кадр keeper'у по соединению.
+// push — кадр keeper'у по живому соединению: его нет — ждёт приветствия; предел — срок теста.
 func (f *fleet) push(m map[string]any) {
+	f.t.Helper()
 	b, _ := json.Marshal(m)
+	f.b.until(f.t, "keeper на связи", f.online)
 	f.mu.Lock()
 	c := f.conn
 	f.mu.Unlock()
-	if c == nil {
-		f.t.Fatal("keeper не на связи")
+	if err := c.Write(context.Background(), websocket.MessageText, b); err != nil {
+		f.t.Fatalf("кадр %v не ушёл: %v", m["type"], err)
 	}
-	c.Write(context.Background(), websocket.MessageText, b)
 }
 
 // ask — запрос keeper'у и его ответ за срок теста.
@@ -454,6 +464,8 @@ func (s *stand) start() keeperHandle { return s.startWith(fast) }
 
 func (s *stand) startWith(tn tuning) keeperHandle {
 	tn.tap = s.tap
+	// соединение прежнего Keeper флот дочитал: кадры теста пойдут новому, а не в закрытое
+	s.until("флот дочитал прежнее соединение", func() bool { return !s.f.online() })
 	k, err := bootKeeper(s.home, tn)
 	if err != nil {
 		s.t.Fatal(err)
