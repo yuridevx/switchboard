@@ -4,8 +4,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256hex, type KeyRow, type PlanAccount, type PlanWindow } from "@sb/protocol";
 import type { Outside } from "../env.ts";
-import { type Stand, stand } from "../../test/stand.ts";
-import { fire, list } from "./clock/clock.ts";
+import { type Stand, stand, fire } from "../../test/stand.ts";
+import { list } from "./clock/clock.ts";
 import { parse } from "./strategy/bill.ts";
 import { addMonth, DAY, HOUR, layout, nextReset, offGrid, pick, WEEK } from "./strategy/model.ts";
 

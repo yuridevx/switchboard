@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CALL_MS, fail, MAX_FRAME, type ObsRow, type Reply } from "@sb/protocol";
-import { newFleet, stand } from "../test/stand.ts";
+import type { Env } from "./env.ts";
+import { env, newFleet, stand } from "../test/stand.ts";
 
 describe("вход служб", () => {
   it("не кадр и кадр без id — 400 bad_frame", async () => {
@@ -160,6 +161,50 @@ describe("вход: предел ответа", () => {
     }
     const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
     expect(rows.map((x) => [x.type, x.word])).toEqual([["message", "timeout"]]);
+  });
+});
+
+describe("расход базы в строке запроса", () => {
+  // эталон 20 дизайна «Расход Cloudflare и список документов» — факт: расход базы был виден только в счёте Cloudflare
+  it("20 · строка запроса несёт счёт строк базы, прочитанных и записанных за запрос — вместе с работой после ответа", async () => {
+    // что объекты базы сами назвали в ответах
+    const told = { read: 0, written: 0 };
+    const RECORDS = {
+      idFromName: (name: string) => env.RECORDS.idFromName(name),
+      get(id: DurableObjectId) {
+        const stub = env.RECORDS.get(id);
+        return {
+          run: async (schema: string[], ops: never[]) => {
+            const r = await stub.run(schema, ops);
+            told.read += r.read;
+            told.written += r.written;
+            return r;
+          },
+        };
+      },
+    } as unknown as Env["RECORDS"];
+    const s = stand(undefined, { env: { RECORDS } });
+    for (let i = 0; i < 40; i++) await s.ask("prefs.set", { scope: "me", name: "k" + i, value: i });
+    const lineOf = async (level: "log" | "warn", type: string, ask: () => Promise<unknown>) => {
+      told.read = told.written = 0;
+      const said = vi.spyOn(console, level).mockImplementation(() => {});
+      try {
+        await ask();
+        return said.mock.calls.map(([l]) => JSON.parse(String(l))).find((l) => l.type === type);
+      } finally {
+        said.mockRestore();
+      }
+    };
+    const read = await lineOf("log", "prefs.get", () => s.ask("prefs.get", { scope: "me" }));
+    expect(read).toMatchObject({ msg: "запрос", ok: true, read: told.read, written: 0 });
+    expect(read.read).toBeGreaterThanOrEqual(40);
+    const wrote = await lineOf("log", "prefs.set", () => s.ask("prefs.set", { scope: "me", name: "k0", value: "новое" }));
+    expect(wrote).toMatchObject({ msg: "запрос", written: told.written });
+    expect(wrote.written).toBeGreaterThanOrEqual(1);
+    // отказ: его строка наблюдения пишется после ответа и входит в счёт
+    const refused = await lineOf("warn", "message", () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1"));
+    expect(refused).toMatchObject({ msg: "отказ", word: "forbidden", read: told.read, written: told.written });
+    expect(refused.written).toBeGreaterThanOrEqual(1);
   });
 });
 

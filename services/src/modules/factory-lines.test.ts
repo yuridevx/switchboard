@@ -5,7 +5,8 @@ import { fail, type FactoryState, ok, type Ticket } from "@sb/protocol";
 import type { Env, Outside } from "../env.ts";
 import { appliedFleet, factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
-import { drop, fire, list } from "./clock/clock.ts";
+import { drop, list } from "./clock/clock.ts";
+import { fire } from "../../test/stand.ts";
 
 const POST = (at: string, extra: Record<string, unknown> = {}) => ({ at, cwd: "~/work/post", key: "claude", model: "claude-opus-5-5", for: "1d", ...extra });
 /** Определение проекта «site»: пост с ролью, пост cto из одной сессии и пост coders из двух. */
