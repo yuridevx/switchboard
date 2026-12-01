@@ -23,7 +23,8 @@ export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <Ic
 /** Правка канала аккаунта: новый режим или «все сюда». */
 export type Patch = { channels: Partial<Record<Channel, { mode?: ChannelMode; pull?: true }>> };
 
-/** Числа аккаунта одной строкой: окно по двум каналам, черта темпа и отставание до неё, процент, сколько до конца окна, пятичасовое окно. */
+/** Числа аккаунта одной строкой: окно по двум каналам, черта темпа и отставание до неё, процент, сколько до конца окна;
+ *  пятичасовое окно — сколько потрачено и через сколько оно сбросится. */
 function Status({ c, now }: { c: Column; now: number }) {
   const { week, five } = meterOf(c.limits);
   const used = week?.used ?? 0, f = Math.min(used, week?.fable ?? 0);
@@ -40,7 +41,7 @@ function Status({ c, now }: { c: Column; now: number }) {
       <b className={`cp-num ${week ? limitTone(used) : ""}`}>{week ? Math.round(used * 100) : "—"}</b>
       <span className="cp-left">{c.due && c.due > now ? leftWord(c.due, now) : ""}</span>
       <span className={`cp-five${full ? " full" : ""}`} data-five={five ? (full ? "full" : "open") : "none"}>
-        {five && <><span className="wbar thin"><i className="seg five" style={{ width: pct(five.used) }} /></span><b>{full && five.resets ? leftWord(five.resets, now) : Math.round(five.used * 100)}</b></>}
+        {five && <><span className="wbar thin"><i className="seg five" style={{ width: pct(five.used) }} /></span><b>{Math.round(five.used * 100)}</b>{five.resets && five.resets > now ? <i data-five-left>{leftWord(five.resets, now)}</i> : null}</>}
       </span>
     </>
   );
