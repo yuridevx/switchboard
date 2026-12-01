@@ -10,10 +10,14 @@ const WEAK = process.env.SB2_WEAK ?? "claude-haiku-5-5", STRONG = process.env.SB
 
 await check(async (t) => {
   const machine = "@" + t.machine;
-  // кусочек с памятью и его папка на машине: клон называет машина
-  const listed = await t.must("profile.list", { to: machine });
-  const piece = listed.pieces.find((p) => p.ok && (p.has?.memory ?? 0) > 0 && listed.repos?.some((r) => r.repo === p.repo && r.state === "ok" && r.dir));
-  if (!piece) throw new Error(`на машине ${t.machine} нет сведённого кусочка с памятью`);
+  // кусочек с памятью и его папка на машине: клон называет машина. После перезапуска машины клон сводится заново — ждём,
+  // пока он сведён: проверка идёт сразу за выкладкой машин
+  let listed, piece;
+  await t.wait(`на машине ${t.machine} сведён кусочек с памятью`, async () => {
+    listed = await t.must("profile.list", { to: machine });
+    piece = listed.pieces.find((p) => p.ok && (p.has?.memory ?? 0) > 0 && listed.repos?.some((r) => r.repo === p.repo && r.state === "ok" && r.dir));
+    return !!piece;
+  });
   const clone = listed.repos.find((r) => r.repo === piece.repo).dir;
   const sep = clone.includes("\\") ? "\\" : "/";
   const memory = [clone, piece.id.split("/").pop(), "memory"].join(sep);
