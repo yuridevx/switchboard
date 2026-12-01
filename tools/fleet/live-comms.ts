@@ -156,7 +156,8 @@ await check(async (t: any) => {
     const summary = h.findLastIndex((e: any) => e.isCompactSummary);
     if (summary < 0 || summary > h.findIndex((e: any) => e.uuid === uuid)) throw new Error("сжатия до вопроса в разговоре нет");
     // инструмент модель называет как видит его сама — mcp__fleet__message — или коротким именем message
-    if (!a.includes(child.callsign) || !/(?:\b|_)message\b/.test(a)) throw new Error("ответ: " + a.slice(0, 120));
+    // позывной модель называет с машиной или без неё (1 дек. 2026: «cm-kid-7a49d2»): шаг закрепляет, что сессия помнит своё имя, — оно до «@»
+    if (!a.includes(child.callsign.split("@")[0]!) || !/(?:\b|_)message\b/.test(a)) throw new Error("ответ: " + a.slice(0, 120));
     return short(a, 90);
   });
 
