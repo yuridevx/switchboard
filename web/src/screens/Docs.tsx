@@ -25,7 +25,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { newPath } from "../shell/NewSession.tsx";
 import { act } from "../api.ts";
 import { api } from "../api.ts";
-import { Failed, Lamp, useCall, useLabels } from "../common.tsx";
+import { Failed, Lamp, useCall, useLabels, useWide } from "../common.tsx";
 import { STATE_LAMP } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
 import { useSplit } from "../lib/Split.tsx";
@@ -272,11 +272,13 @@ function TextThumb({ v }: { v: Overview }) {
 }
 
 /** Обзор на месте документа: шапка — только место и имя. Ни замка, ни версий, ни вида для агента у обзора нет. */
-function OverviewPage({ v, bind, onNotes }: { v: Overview; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void }) {
+function OverviewPage({ v, bind, onNotes, side }: { v: Overview; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void; /** справа в шапке: на телефоне — кому идут слова человека */ side?: React.ReactNode }) {
   return (
     <>
       <PageHead up={[v.place]} title={v.title}>
         <span className="tkindw">обзор</span>
+        <span className="grow" />
+        {side}
       </PageHead>
       {v.spec.view === "list" ? <Deck spec={v.spec} row={v} bind={bind} onNotes={onNotes} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : <LogPage row={v} />}
     </>
@@ -551,13 +553,15 @@ export function Docs() {
   const { project, page: pageId, tag, "*": splat } = useParams() as { project?: string; page?: string; tag?: string; "*"?: string };
   const go = useNavigate();
   const qc = useQueryClient();
+  // телефон — главное место разбора: одна колонка, раздел открывается сразу разбором «Ждёт слова»
+  const wide = useWide();
   const all = useCall(factoryGet, {});
   const people = useCall(peopleList, {});
   const have = all.data?.projects ?? [];
   const [last, setLast] = useLocal("docs.project", "");
   const pick = project ?? (have.find((x) => x.project === last) ?? have[0])?.project;
   useEffect(() => {
-    if (!project && pick) go(`/docs/${pick}`, { replace: true });
+    if (!project && pick) go(wide ? `/docs/${pick}` : `/docs/${pick}/page/wait`, { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
   const fac = useCall(factoryGet, pick ? { project: pick } : null);
@@ -589,12 +593,17 @@ export function Docs() {
     seen.current = now;
     fresh();
   }, [news.data, line, fresh]);
-  const [tree, setTree] = useLocal("docs.tree", true);
+  const [panel, setPanel] = useLocal("docs.tree", true);
+  // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
+  const [menu, setMenu] = useState(false);
+  const here = useLocation().pathname;
+  useEffect(() => setMenu(false), [here]);
+  const tree = wide ? panel : menu, setTree = wide ? setPanel : setMenu;
   const [find, setFind] = useState("");
   // границы трёх панелей тянутся; ширины хранятся долями экрана — при смене окна отношение сохраняется
   const space = useRef<HTMLDivElement>(null);
-  const left = useSplit({ key: "docs.w.tree", initial: 0.17, min: 190, rest: 660, ratio: true, cssVar: "--ttree", label: "Ширина структуры" }, tree, space);
-  const right = useSplit({ key: "docs.w.chat", initial: 0.26, min: 320, rest: 540, right: true, ratio: true, cssVar: "--tchat", label: "Ширина рабочей сессии" }, true, space);
+  const left = useSplit({ key: "docs.w.tree", initial: 0.17, min: 190, rest: 660, ratio: true, cssVar: "--ttree", label: "Ширина структуры" }, wide && tree, space);
+  const right = useSplit({ key: "docs.w.chat", initial: 0.26, min: 320, rest: 540, right: true, ratio: true, cssVar: "--tchat", label: "Ширина рабочей сессии" }, wide, space);
   // вход открытой страницы: ей говорят, что комментарии ушли
   const page = useRef<((m: object) => void) | null>(null);
   const bind = useCallback((tell: ((m: object) => void) | null) => void (page.current = tell), []);
@@ -692,13 +701,13 @@ export function Docs() {
   const main = docs.data && !has ? <div className="hole">У проекта пока нет документов.</div>
     : docs.error ? <Failed error={docs.error} retry={() => void docs.refetch()} />
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
-    : view ? <OverviewPage key={view.id} v={view} bind={bind} onNotes={fresh} />
+    : view ? <OverviewPage key={view.id} v={view} bind={bind} onNotes={fresh} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} onNotes={fresh} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
     : <Place key={at} at={at} tickets={list.data?.tickets ?? []} posts={def.posts} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
-      <div ref={space} className={`tspace${tree ? "" : " notree"}${left.pulling || right.pulling ? " pulling" : ""}`} style={{ ...left.style, ...right.style }}>
+      <div ref={space} className={`tspace${tree ? "" : " notree"}${!wide && tree ? " menu" : ""}${left.pulling || right.pulling ? " pulling" : ""}`} style={{ ...left.style, ...right.style }}>
         {left.edge}
         {right.edge}
         {!tree && <button type="button" className="ttoggle out" aria-label="Показать структуру" title="Показать структуру" onClick={() => setTree(true)}><IconLayoutSidebarLeftExpand size={18} stroke={1.6} /></button>}
@@ -734,7 +743,8 @@ export function Docs() {
           )} />
         </section>}
         <section className="pane detail tmain">{main}</section>
-        <aside className="pane tchat" aria-label="Рабочая сессия">
+        {/* на телефоне разговора на экране нет: рабочая сессия названа в шапке разбора */}
+        {wide && <aside className="pane tchat" aria-label="Рабочая сессия">
           {chat && sessions[chat] ? (
             <Chat key={chat} callsign={chat} slot={{
               wrap,
@@ -750,7 +760,7 @@ export function Docs() {
               <Link to={newPath({ project: pick })} className="tnew" data-new-session>Новая сессия</Link>
             </div>
           )}
-        </aside>
+        </aside>}
       </div>
     </DocsProvider>
   );

@@ -1,16 +1,17 @@
-// «Документы» — разбор: всё, что ждёт слова человека, карточками по одной секции, в случайном порядке. На карточке — сама
-// секция страницы документа (страница с part=имя в адресе показывает только её), под ней — слово человека одним нажатием или
-// клавишей: «Да» закрепляет; «Перерисовать» и «Не закреплять» — готовые комментарии к секции; свои слова — в поле рядом.
-// Комментарий идёт тем же путём, что и со страницы документа: строка базы сайта, сообщение рабочей сессии. Секция, о которой
-// человек сказал, уходит из разбора до новой версии её документа — она у агента; вернулась с новой версией — снова ждёт слова.
+// «Документы» — разбор: всё, что ждёт слова человека, карточками по одной секции, в случайном порядке. Главное место разбора —
+// телефон: карточка во всю ширину, слова человека — под большим пальцем. На карточке — сама секция страницы документа
+// (страница с part=имя в адресе показывает только её), под ней — слово одним нажатием или клавишей: «Да» закрепляет;
+// «Перерисовать» и «Не закреплять» — готовые комментарии к секции. Свои слова человек говорит у самого элемента секции:
+// долгим нажатием пальцем или клавишей C — так же, как на странице документа. Комментарий идёт тем же путём: строка базы
+// сайта, сообщение рабочей сессии. Секция, о которой человек сказал, уходит из разбора до новой версии её документа — она
+// у агента; вернулась с новой версией — снова ждёт слова.
 // Полоса сверху — весь разбор плиткой в его порядке: что ждёт, что у агента, что закреплено; плитка открывает свою карточку.
-import { PART_WORD, fixed, type Part } from "@sb/protocol";
+import { PART_WORD, fixed, type Entity, type Part } from "@sb/protocol";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocal } from "../../lib/local.ts";
 import { listOf } from "./pages.tsx";
 import { follow, useDocs, type FromPage, type ListSpec } from "./shared.tsx";
-import type { Entity } from "@sb/protocol";
 
 /** Готовые слова о секции: комментарий, который человек иначе писал бы руками. */
 const REDRAW = "перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи";
@@ -49,6 +50,9 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
   // карточка вернулась от агента, а разбор стоял в конце — она встаёт на вид
   const first = order.findIndex((id) => waits(id));
   useEffect(() => { if (!cur && first >= 0) setAt(first); }, [cur, first]);
+  // плитка карточки, что на виду, — в полосе на виду: на телефоне полоса идёт одной строкой и листается
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => { strip.current?.querySelector(".cur")?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [at, order]);
 
   /** Дальше — к следующей секции, что ждёт слова; круг пройден — оставшиеся заново, в новом порядке. done — секция, о которой только что сказано. */
   const step = (done?: string) => {
@@ -61,10 +65,6 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
 
   const frame = useRef<HTMLIFrameElement>(null);
   const [h, setH] = useState(0);
-  const field = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState("");
-  // комментарий, который страница ещё пишет в базу сайта: карточка сменится, когда он записан
-  const saving = useRef<string | null>(null);
   const tell = useCallback((m: object) => frame.current?.contentWindow?.postMessage(m, "*"), []);
   const url = useMemo(() => {
     const base = doc?.page ? t.urlOf(doc.page) : undefined;
@@ -77,16 +77,14 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
 
   const part = cur && (cur.whole ? { doc: cur.doc } : { part: cur.id });
   const yes = () => { if (!cur || cur.state !== "ask") return; t.say([{ ...part!, word: "yes" }]); step(cur.id); };
-  const note = (words: string) => { if (!cur || saving.current || !words.trim()) return; saving.current = cur.id; tell({ sb: "note", id: cur.whole ? null : cur.id, text: words.trim() }); };
+  /** Готовое слово — комментарий к секции: страница карточки пишет его в базу сайта и говорит о нём, как о любом другом. */
+  const note = (words: string) => { if (cur) tell({ sb: "note", id: cur.whole ? null : cur.id, text: words }); };
+  /** На карточке появился комментарий — готовое слово или свои слова у элемента: секция у агента, разбор идёт дальше. */
   const said = () => {
-    const id = saving.current, s = id ? byId.get(id) : undefined;
-    saving.current = null;
     onNotes();
-    if (!s) return;
-    setSent({ ...sent, [s.id]: docOf(s)?.rev ?? 1 });
-    setText("");
-    field.current?.blur();
-    step(s.id);
+    if (!cur) return;
+    setSent({ ...sent, [cur.id]: docOf(cur)?.rev ?? 1 });
+    step(cur.id);
   };
   const key = (code: string) => {
     if (code === "Enter" || code === "NumpadEnter") yes();
@@ -94,30 +92,28 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
     else if (code === "KeyN") note(FREE);
     else if (code === "ArrowRight") step();
     else if (code === "ArrowLeft") setAt(Math.max(0, at - 1));
-    else if (code === "Slash") field.current?.focus();
   };
   // то, что зовут слушатели, — всегда нынешнее
   const live = useRef({ key, said });
   live.current = { key, said };
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
-      const m = e.data as (FromPage & { h?: number; code?: string }) | null;
+      const m = e.data as (FromPage & { h?: number; code?: string; new?: boolean }) | null;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
       if (m.sb === "size" && m.h) setH(m.h);
-      else if (m.sb === "notes") live.current.said();
+      else if (m.sb === "notes") (m.new ? live.current.said() : onNotes());
       else if (m.sb === "key" && m.code) live.current.key(m.code);
       else if (m.sb === "to") follow(now.current, m);
     };
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as Element | null;
       if (e.ctrlKey || e.metaKey || e.altKey || el?.closest("input, textarea, select, button, a, [contenteditable]")) return;
-      if (e.code === "Slash") e.preventDefault();
       live.current.key(e.code);
     };
     addEventListener("message", onMsg);
     addEventListener("keydown", onKey);
     return () => { removeEventListener("message", onMsg); removeEventListener("keydown", onKey); };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!list.length && !order.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
   // нажатая кнопка не держит фокус: следующая клавиша — снова слово о карточке
@@ -126,7 +122,7 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
   const signs = cur && doc ? (doc.notes ?? []).filter((n) => n.part === cur.id) : [];
   return (
     <div className="tdeck" data-list data-deck={cur?.id ?? ""}>
-      <nav className="dkstrip etiles" aria-label="Разбор">
+      <nav ref={strip} className="dkstrip etiles" aria-label="Разбор">
         {order.flatMap((id, n) => { const s = byId.get(id); return s ? [<button key={id} type="button" className={`etile ${tileOf(s)}${n === at ? " cur" : ""}`} data-tile={id} title={s.title} aria-label={s.title} aria-current={n === at} onClick={press(() => setAt(n))} />] : []; })}
       </nav>
       {cur && doc ? (
@@ -148,12 +144,10 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
           : <button type="button" className="dkyes" data-word="yes" title="Закрепить — Enter" disabled={!cur} onClick={press(yes)}>Да</button>}
         <button type="button" data-say="redraw" title="Перерисовать визуально — R" disabled={!cur} onClick={press(() => note(REDRAW))}>Перерисовать</button>
         <button type="button" data-say="free" title="Оставить рабочей секцией — N" disabled={!cur} onClick={press(() => note(FREE))}>Не закреплять</button>
-        <input ref={field} className="dkfield" value={text} disabled={!cur} placeholder="Комментарий" aria-label="Комментарий к секции" title="Свои слова о секции — /, отправить — Enter"
-          onChange={(e) => setText(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") note(text); else if (e.key === "Escape") e.currentTarget.blur(); }} />
+        <span className="grow" />
         <span className="tpager" role="group" aria-label="Листать">
-          <button type="button" aria-label="Предыдущая" title="Предыдущая — ←" disabled={at <= 0} onClick={press(() => setAt(Math.max(0, at - 1)))}><IconChevronLeft size={16} stroke={1.8} /></button>
-          <button type="button" aria-label="Дальше" title="Дальше без слова — →" disabled={!cur} onClick={press(() => step())}><IconChevronRight size={16} stroke={1.8} /></button>
+          <button type="button" data-go="prev" aria-label="Предыдущая" title="Предыдущая — ←" disabled={at <= 0} onClick={press(() => setAt(Math.max(0, at - 1)))}><IconChevronLeft size={18} stroke={1.8} /></button>
+          <button type="button" data-go="next" aria-label="Дальше" title="Дальше без слова — →" disabled={!cur} onClick={press(() => step())}><IconChevronRight size={18} stroke={1.8} /></button>
         </span>
       </footer>
     </div>

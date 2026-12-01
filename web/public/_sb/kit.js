@@ -11,7 +11,7 @@
 // узнаёт, какую часть показать ({sb: "sel"}) и что закреплённое изменилось ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь:
 // нажатие просит пульт открыть это место или документ ({sb: "to"}). Комментарии в рамке пульта пишутся так же — у самого
 // элемента; пульт сразу отправляет их сессии, которую выбрал человек. Своей панели у страницы в рамке нет: комментарий
-// включает клавиша C, «прочитано» ставит клавиша A — на самой странице или в пульте, который их передаёт ({sb: "c"},
+// включает клавиша C или долгое нажатие пальцем на элемент, «прочитано» ставит клавиша A — на самой странице или в пульте, который их передаёт ({sb: "c"},
 // {sb: "a"}); о каждой перемене в комментариях страница говорит пульту ({sb: "notes"}). Ссылку на другую страницу того же
 // сайта в рамке тоже открывает пульт ({sb: "to", href}).
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель перечитывает части.
@@ -51,6 +51,7 @@
 .sb-only body { visibility: hidden; min-height: 0 !important; height: auto !important; margin: 0 !important; padding: 12px !important; }
 .sb-only.sb-at body { visibility: visible; }
 .sb-only .sb-off { display: none !important; }
+@media (pointer: coarse) { body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } #sb-kit textarea { -webkit-user-select: text; user-select: text; } }
 .sb-only .sb-path { border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
 [data-block].sb-new { background-color: var(--sb-new) !important; }
 [data-block] [data-chg], [data-block][data-chg]:not(.sb-new) { background-color: transparent !important; }
@@ -156,7 +157,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
 
   const light = (e) => { hot?.classList.remove("sb-hot"); hot = e; hot?.classList.add("sb-hot"); };
   const setMode = (m) => { mode = m; document.body.classList.toggle("sb-c", m === "c"); if (!m) light(null); draw(); };
-  const closePop = () => { pop.remove(); delete pop.dataset.part; light(null); };
+  const closePop = () => { pop.remove(); delete pop.dataset.part; light(null); if (ONLY) height(); };
   /** Место элемента на странице: метка — у его правого верхнего угла. */
   const spot = (e) => { const r = e.getBoundingClientRect(); return { x: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY }; };
   /** Пузырь встаёт у элемента и целиком остаётся в окне: под элементом; не помещается — над ним; не помещается и там — у нижнего
@@ -169,14 +170,16 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh), right = Math.min(Math.max(r.right, 0), vw);
     const y = bottom + 8 + h <= vh - 8 ? bottom + 8 : top - 8 - h >= 8 ? top - 8 - h : Math.max(8, vh - h - 8);
     pop.style.left = Math.max(8, Math.min(right - w / 2, vw - w - 8)) + scrollX + "px";
-    pop.style.top = y + scrollY + "px";
+    // в карточке одной секции места над и под элементом нет: пузырь встаёт под секцией, и карточка вырастает на него
+    pop.style.top = (ONLY ? Math.ceil(document.body.getBoundingClientRect().bottom) : y) + scrollY + "px";
+    if (ONLY) height();
   };
   const fail = (e) => { error = e.message; draw(); };
   /** Комментарий к элементу — строка базы сайта; пульт узнаёт о ней и отправляет сессии. */
   const note = async (b, e, quote, t) => {
     await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), nameOf(e), quote || null, t, Date.now(), PAGE).catch(fail);
     await load();
-    tell({ sb: "notes" });
+    tell({ sb: "notes", new: true });
   };
   const ask = (b, e, quote) => {
     const text = el("textarea"); text.setAttribute("aria-label", "Комментарий");
@@ -186,7 +189,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       if (t) await note(b, e, quote, t);
     };
     text.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); void keep(); } });
-    pop.replaceChildren(...(quote ? [el("div", "sb-dim", "«" + quote + "»")] : []), text);
+    // под пальцем клавиши Enter может не быть: отправляет кнопка
+    const go = el("button", "sb-yes sb-send", "Отправить"); go.type = "button"; go.onclick = () => void keep();
+    pop.replaceChildren(...(quote ? [el("div", "sb-dim", "«" + quote + "»")] : []), text, ...(navigator.maxTouchPoints > 0 ? [go] : []));
     place(e); text.focus();
   };
   /** Место выноски: точка, названная страницей (data-part-pin), иначе левый верхний угол элемента. */
@@ -296,7 +301,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   };
   /** Одна секция на странице: её элемент остаётся, остальное прячется, обёртки на пути к ней теряют рамки и поля. Часть
    *  на элементе рисунка показывается своим блоком: линия без рисунка ничего не говорит. */
-  const height = () => tell({ sb: "size", h: Math.ceil(document.body.getBoundingClientRect().height) });
+  const height = () => { const h = Math.ceil(document.body.getBoundingClientRect().height); tell({ sb: "size", h: pop.isConnected ? Math.max(h, pop.offsetTop + pop.offsetHeight + 8) : h }); };
   const focus = () => {
     const e = stEl(ONLY);
     if (!e) return;
@@ -351,6 +356,33 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const m = mode; setMode(null);
     if (m === "a") void mark(b); else ask(b, pick(t), "");
   }, true);
+  // Долгое нажатие пальцем на элемент — комментарий к нему: то же, что клавиша C и нажатие. Своего события долгого нажатия
+  // у браузера телефона нет — его мерит панель: палец стоит на месте HOLD мс. Пузырь открывается под пальцем, а курсор в поле
+  // встаёт, когда палец отпущен: телефон открывает клавиатуру только по жесту человека.
+  const HOLD = 500;
+  let press = 0, held = false, from = null;
+  const drop = () => { clearTimeout(press); press = 0; };
+  document.addEventListener("touchstart", (e) => {
+    drop(); held = false;
+    const t = e.target;
+    if (!SB.comments || mode || e.touches.length !== 1 || !(t instanceof Element) || inKit(t)) return;
+    const b = t.closest("[data-block][id]") ?? (marked.length ? null : document.body);
+    if (!b) return;
+    from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    press = setTimeout(() => { press = 0; held = true; ask(b, pick(t), ""); }, HOLD);
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => { const p = e.touches[0]; if (press && p && Math.hypot(p.clientX - from.x, p.clientY - from.y) > 10) drop(); }, { passive: true });
+  document.addEventListener("touchcancel", drop);
+  document.addEventListener("touchend", (e) => {
+    drop();
+    if (!held) return;
+    held = false;
+    // нажатие после долгого касания до страницы не доходит: оно закрыло бы пузырь
+    e.preventDefault();
+    pop.querySelector("textarea")?.focus();
+  }, { passive: false });
+  // своё меню долгого нажатия телефон поверх пузыря не открывает
+  document.addEventListener("contextmenu", (e) => { if (press || held) e.preventDefault(); });
   bC.onclick = () => setMode(mode === "c" ? null : "c");
   bA.onclick = () => (marked.length ? setMode(mode === "a" ? null : "a") : void mark(document.body));
   bGo.onclick = () => void send();

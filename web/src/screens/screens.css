@@ -798,7 +798,48 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .dkbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 22px; border-top: 1px solid var(--line); background: var(--surface); }
 .dkbar > button { flex: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--mantine-color-text); font: inherit; font-size: 13.5px; font-weight: 600; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
 .dkbar > button:hover:not(:disabled) { border-color: var(--mantine-color-text); }
-.dkbar > button:disabled, .dkfield:disabled { opacity: .45; cursor: default; }
+.dkbar > button:disabled { opacity: .45; cursor: default; }
 .dkbar > button.dkyes { background: var(--mantine-color-text); color: var(--surface); border-color: var(--mantine-color-text); padding: 7px 26px; }
-.dkfield { flex: 1; min-width: 80px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--mantine-color-text); font: inherit; font-size: 13.5px; padding: 7px 10px; }
-.dkfield:focus { outline: none; border-color: var(--mantine-color-text); }
+.dkbar .grow { flex: 1; }
+.dkbar .tpager button { width: 32px; height: 32px; display: grid; place-items: center; }
+.dkbar .tpager button:disabled { opacity: .35; cursor: default; }
+
+/* телефон: «Документы» — одна колонка. Структура встаёт на весь экран по кнопке, рабочей сессии на экране нет — кому идут
+   слова, видно в шапке разбора. Разбор: полоса плиток одной строкой, карточка во всю ширину, слова — под большим пальцем:
+   «Да» во всю ширину внизу, над ним готовые слова и листание. */
+@media (max-width: 860px) {
+  .tspace, .tspace.notree { grid-template-columns: minmax(0, 1fr); }
+  .tspace > .pane-edge, .tspace > .tchat, .tspace.menu > .tmain { display: none; }
+  .tspace > .pane.list { border-right: 0; }
+  .ttoggle { width: 36px; height: 36px; }
+  .ttoggle.out { top: 2px; left: 6px; }
+  .tphead .tsess { max-width: 46vw; }
+  .dkstrip { flex-wrap: nowrap; overflow-x: auto; gap: 7px; padding: 10px 14px; scrollbar-width: none; }
+  .dkstrip::-webkit-scrollbar { display: none; }
+  .dkstrip .etile { width: 20px; height: 20px; border-radius: 6px; }
+  .dkbody { padding: 10px; }
+  .dkbar { display: grid; grid-template-columns: 46px minmax(0, 1fr) minmax(0, 1fr) 46px; grid-template-areas: "prev redraw free next" "word word word word"; gap: 8px; padding: 10px 12px; }
+  .dkbar .grow { display: none; }
+  .dkbar .tpager { display: contents; }
+  .dkbar > button, .dkbar .tpager button { min-height: 46px; width: auto; height: auto; padding: 0 6px; font-size: 14px; }
+  .dkbar .tpager button { border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+  .dkbar [data-word] { grid-area: word; min-height: 52px; font-size: 16px; }
+  .dkbar [data-say="redraw"] { grid-area: redraw; }
+  .dkbar [data-say="free"] { grid-area: free; }
+  .dkbar [data-go="prev"] { grid-area: prev; }
+  .dkbar [data-go="next"] { grid-area: next; }
+}
+
+/* шапка страницы с вкладками: имя и разделы, в которые входят с неё, — «Настройки» ведут в «Архив», «Расход» и «Наблюдение» */
+.pagetop { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; margin: 0 0 10px; }
+.pagelinks { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.pagelinks a { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; text-decoration: none; font-size: 13.5px; font-weight: 600; }
+.pagelinks a:hover, .pagelinks a:focus-visible { border-color: var(--mantine-color-text); outline: none; }
+@media (max-width: 860px) { .pagelinks { margin-left: 0; flex: 1 1 100%; } .pagelinks a { flex: 1; justify-content: center; min-height: 40px; } }
+
+/* телефон: место проекта в одну колонку — имя места и число строкой, плитка под ними во всю ширину */
+@media (max-width: 860px) {
+  .thub, .tspace.notree .thub { padding: 14px 14px 36px; }
+  .egroup { grid-template-columns: minmax(0, 1fr) auto; }
+  .egroup > .etiles { grid-column: 1 / -1; }
+}

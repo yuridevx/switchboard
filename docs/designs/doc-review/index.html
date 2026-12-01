@@ -1,7 +1,7 @@
 <title>Разбор карточками</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
-/* Раскладка: одна колонка 860 px; сверху схема круга «колода → карточка → слово», ниже — снимки прототипа и доказательства. */
+/* Раскладка: одна колонка 860 px; сверху схема круга «колода → карточка → слово», ниже — телефон, снимки прототипа и доказательства. */
 :root {
   --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
   --ask: #c77700; --ask-soft: #fff3b0; --work: #2f6fde; --work-soft: #dfe9fb; --good: #1f7a63; --good-soft: #dcefe8; --bad: #cf3a34;
@@ -21,6 +21,10 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 650; }
 .lead { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
 section.read > h2::after { content: " ✓"; color: var(--good); }
+/* правка, которой человек ещё не принял, — жёлтая */
+.chg { background: var(--ask-soft); }
+section.chg { border-color: var(--ask); }
+span.chg, b.chg { border-radius: 5px; padding: 0 4px; }
 #top { background: none; border: 0; padding: 4px 0 0; }
 .work { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
 svg { display: block; width: 100%; height: auto; }
@@ -31,6 +35,7 @@ svg text.c { text-anchor: middle; }
 .node.ask rect { fill: var(--ask-soft); stroke: var(--ask); }
 .node.work rect { fill: var(--work-soft); stroke: var(--work); }
 .node.good rect { fill: var(--good-soft); stroke: var(--good); }
+.node.soft rect { fill: var(--soft); }
 .arrow path.ln { fill: none; stroke: var(--muted); stroke-width: 1.8; }
 .arrow path.hit { fill: none; stroke: transparent; stroke-width: 20; }
 [data-tip] { cursor: pointer; }
@@ -44,17 +49,22 @@ svg text.c { text-anchor: middle; }
 .shot { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
 .shot img { display: block; width: 100%; height: auto; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.pair figure, figure.one { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-figcaption { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.phones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.phones .shot { border-radius: 18px; }
+.pair figure, .phones figure, figure.one { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+figcaption { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom-width: 2.5px; border-radius: 6px; background: var(--card); padding: 2px 7px; color: var(--fg); white-space: nowrap; }
+.rowt { font-size: 13px; color: var(--muted); margin: 12px 0 6px; }
+.rowt:first-of-type { margin-top: 0; }
 .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
 .key { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; border: 1.6px solid var(--line); border-radius: 10px; background: var(--card); padding: 10px 12px; font: inherit; color: inherit; text-align: left; }
 .key:hover, .key.on { border-color: var(--fg); }
 .key b { font-size: 14px; }
 .key.yes { background: var(--good-soft); border-color: var(--good); }
 .key.say { background: var(--work-soft); border-color: var(--work); }
+.key.chg { background: var(--ask-soft); border-color: var(--ask); }
 .proto { display: inline-flex; gap: 8px; align-items: center; margin-top: 10px; font-weight: 600; color: var(--fg); }
-.bars { display: grid; grid-template-columns: 150px 1fr 54px; gap: 8px 12px; align-items: center; font-size: 14px; }
+.bars { display: grid; grid-template-columns: 170px 1fr 54px; gap: 8px 12px; align-items: center; font-size: 14px; }
 .bar { height: 20px; border-radius: 6px; background: var(--soft); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 6px; background: var(--muted); }
 .bar i.now { background: var(--good); }
@@ -66,31 +76,37 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { border: 1.6px solid var(--line); border-radius: 999px; background: var(--card); padding: 6px 12px; font: inherit; font-size: 13.5px; color: inherit; }
 .chip:hover, .chip.on { border-color: var(--fg); }
+.chip.chg { background: var(--ask-soft); border-color: var(--ask); }
 .chip i { font-style: normal; color: var(--muted); margin-right: 6px; font-family: var(--mono); font-size: 12px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
 .dec { border: 1.6px solid var(--line); border-radius: 10px; padding: 11px 13px; display: flex; flex-direction: column; gap: 6px; background: var(--card); font: inherit; color: inherit; text-align: left; }
 .dec:hover, .dec.on { border-color: var(--fg); }
 .dec b { font-size: 14px; }
 .dec span { font-size: 13px; color: var(--muted); }
-.dec.fork { border-color: var(--ask); background: var(--ask-soft); }
+.dec.fork { border-color: var(--ask); border-style: dashed; }
+.dec.chg { background: var(--ask-soft); }
+.forkpic { display: grid; grid-template-columns: 200px 1fr; gap: 14px; align-items: center; margin-top: 12px; }
+.forkpic .shot { border-radius: 14px; }
+.big { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 .gate { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
 .g { border-radius: 10px; background: var(--soft); padding: 9px 12px; display: flex; justify-content: space-between; gap: 10px; align-items: baseline; font-size: 13.5px; }
 .g b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .g.hit b { color: var(--good); }
 .steps { display: flex; flex-direction: column; gap: 8px; }
 .step { display: grid; grid-template-columns: 30px 1fr; gap: 4px 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.step.chg { border-color: var(--ask); }
 .step > i { grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; background: var(--fg); color: var(--card); display: grid; place-items: center; font-style: normal; font-weight: 650; font-size: 13px; }
 .step b { font-size: 14px; }
 .step span { font-size: 13px; color: var(--muted); }
 .step code, .tipbox code { font: 12.5px var(--mono); background: var(--soft); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
-@media (max-width: 620px) { .pair { grid-template-columns: 1fr; } .bars { grid-template-columns: 110px 1fr 44px; } }
+@media (max-width: 620px) { .pair, .forkpic { grid-template-columns: 1fr; } .phones { grid-template-columns: repeat(2, minmax(0, 1fr)); } .bars { grid-template-columns: 120px 1fr 44px; } }
 </style>
 
 <main>
 <section id="top" data-block>
   <h1>Разбор карточками</h1>
-  <p class="lead">Всё, что ждёт слова человека, идёт по одной секции на карточке, в случайном порядке. Слово — одна клавиша.</p>
-  <span class="work">работа: маленькая — внутри экрана «Документы» и панели страницы; запросы служб и хранилища те же</span>
+  <p class="lead">Всё, что ждёт слова человека, идёт по одной секции на карточке, в случайном порядке. <span class="chg" data-chg="lead-phone">Главное место разбора — телефон: слово — одно касание.</span></p>
+  <span class="work">работа: маленькая — внутри веб-приложения и панели страницы; запросы служб и хранилища те же</span>
 </section>
 
 <section id="loop" data-block>
@@ -113,27 +129,55 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   <div class="tipbox" id="tip-loop"><span class="hint">Нажмите на блок или стрелку.</span></div>
 </section>
 
-<section id="card" data-block>
-  <h2>Карточка</h2>
-  <figure class="one">
-    <div class="shot"><picture><source srcset="shots/card-pic-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-pic-1280-light.jpg" alt="Разбор: полоса плиток, карточка с одной секцией документа, ряд слов под ней" width="1412" height="1240" loading="lazy"></picture></div>
-    <figcaption>Снимок прототипа: настоящий экран «Документы», средняя колонка</figcaption>
-  </figure>
+<section id="phone" data-block class="chg" data-chg="phone">
+  <h2>Телефон</h2>
+  <div class="phones">
+    <figure><div class="shot"><picture><source srcset="shots/phone-card-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-card-390-light.jpg" alt="Телефон: карточка во всю ширину, внизу «Да» во всю ширину" width="780" height="1688" loading="lazy"></picture></div><figcaption>карточка</figcaption></figure>
+    <figure><div class="shot"><picture><source srcset="shots/phone-comment-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-comment-390-light.jpg" alt="Телефон: комментарий у элемента после долгого нажатия" width="780" height="1688" loading="lazy"></picture></div><figcaption>долгое нажатие на элемент</figcaption></figure>
+    <figure><div class="shot"><picture><source srcset="shots/phone-menu-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-menu-390-light.jpg" alt="Телефон: структура проекта на весь экран" width="780" height="1688" loading="lazy"></picture></div><figcaption>структура — по кнопке</figcaption></figure>
+  </div>
+  <div class="chips" style="margin-top:12px">
+    <button type="button" class="chip" data-tip="p-enter" data-box="tip-phone">вход сразу в разбор</button>
+    <button type="button" class="chip" data-tip="p-thumb" data-box="tip-phone">слова под большим пальцем</button>
+    <button type="button" class="chip" data-tip="p-hold" data-box="tip-phone">долгое нажатие</button>
+    <button type="button" class="chip" data-tip="p-who" data-box="tip-phone">кому идут слова</button>
+    <button type="button" class="chip" data-tip="p-menu" data-box="tip-phone">структура</button>
+    <button type="button" class="chip" data-tip="p-tab" data-box="tip-phone">нижняя панель</button>
+    <button type="button" class="chip" data-tip="p-side" data-box="tip-phone">не едет вбок</button>
+  </div>
+  <div class="tipbox" id="tip-phone"><span class="hint">Нажмите, чтобы увидеть, как это устроено.</span></div>
   <a class="proto" href="http://localhost:4891/?mock#/docs/bot/page/wait">Живой прототип: localhost:4891 → Документы → «Ждёт слова»</a>
 </section>
 
 <section id="words" data-block>
-  <h2>Слово — одна клавиша</h2>
+  <h2>Слово — одно касание или клавиша</h2>
+  <div class="rowt">пальцем</div>
+  <div class="keys">
+    <button type="button" class="key yes" data-tip="t-yes" data-box="tip-words"><kbd>касание</kbd><b>Да</b></button>
+    <button type="button" class="key say" data-tip="t-redraw" data-box="tip-words"><kbd>касание</kbd><b>Перерисовать</b></button>
+    <button type="button" class="key say" data-tip="t-free" data-box="tip-words"><kbd>касание</kbd><b>Не закреплять</b></button>
+    <button type="button" class="key chg" data-chg="hold" data-tip="t-hold" data-box="tip-words"><kbd>долгое нажатие</kbd><b>Комментарий</b></button>
+    <button type="button" class="key" data-tip="t-nav" data-box="tip-words"><kbd>‹ ›</kbd><b>Листать</b></button>
+    <button type="button" class="key" data-tip="t-tile" data-box="tip-words"><kbd>плитка</kbd><b>К карточке</b></button>
+  </div>
+  <div class="rowt">клавишей</div>
   <div class="keys">
     <button type="button" class="key yes" data-tip="k-yes" data-box="tip-words"><kbd>Enter</kbd><b>Да</b></button>
     <button type="button" class="key say" data-tip="k-redraw" data-box="tip-words"><kbd>R</kbd><b>Перерисовать</b></button>
     <button type="button" class="key say" data-tip="k-free" data-box="tip-words"><kbd>N</kbd><b>Не закреплять</b></button>
-    <button type="button" class="key say" data-tip="k-own" data-box="tip-words"><kbd>/</kbd><b>Свои слова</b></button>
+    <button type="button" class="key chg" data-chg="key-c" data-tip="k-point" data-box="tip-words"><kbd>C</kbd><b>Комментарий</b></button>
     <button type="button" class="key" data-tip="k-next" data-box="tip-words"><kbd>→</kbd><b>Дальше</b></button>
     <button type="button" class="key" data-tip="k-prev" data-box="tip-words"><kbd>←</kbd><b>Назад</b></button>
-    <button type="button" class="key" data-tip="k-point" data-box="tip-words"><kbd>C</kbd><b>К элементу</b></button>
   </div>
-  <div class="tipbox" id="tip-words"><span class="hint">Нажмите на клавишу.</span></div>
+  <div class="tipbox" id="tip-words"><span class="hint">Нажмите на жест или клавишу.</span></div>
+</section>
+
+<section id="card" data-block>
+  <h2>Карточка на большом экране</h2>
+  <figure class="one">
+    <div class="shot"><picture><source srcset="shots/card-pic-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-pic-1280-light.jpg" alt="Разбор: полоса плиток, карточка с одной секцией документа, ряд слов под ней" width="1412" height="1240" loading="lazy"></picture></div>
+    <figcaption>Снимок прототипа: настоящий экран «Документы», средняя колонка</figcaption>
+  </figure>
 </section>
 
 <section id="agent" data-block>
@@ -143,9 +187,9 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <figure><div class="shot"><picture><source srcset="shots/card-drawn-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-drawn-1280-light.jpg" alt="Та же секция вернулась рисунком" width="1412" height="1240" loading="lazy"></picture></div><figcaption>вернулась рисунком <kbd>Enter</kbd></figcaption></figure>
   </div>
   <div class="chips" style="margin-top:12px">
-    <button type="button" class="chip" data-tip="t-ask" data-box="tip-agent"><i style="color:var(--ask)">■</i>ждёт слова</button>
-    <button type="button" class="chip" data-tip="t-work" data-box="tip-agent"><i style="color:var(--work)">■</i>у агента</button>
-    <button type="button" class="chip" data-tip="t-fixed" data-box="tip-agent"><i style="color:var(--good)">■</i>закреплено</button>
+    <button type="button" class="chip" data-tip="s-ask" data-box="tip-agent"><i style="color:var(--ask)">■</i>ждёт слова</button>
+    <button type="button" class="chip" data-tip="s-work" data-box="tip-agent"><i style="color:var(--work)">■</i>у агента</button>
+    <button type="button" class="chip" data-tip="s-fixed" data-box="tip-agent"><i style="color:var(--good)">■</i>закреплено</button>
   </div>
   <div class="tipbox" id="tip-agent"><span class="hint">Нажмите на цвет плитки.</span></div>
 </section>
@@ -158,18 +202,41 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   </figure>
 </section>
 
+<section id="menu" data-block class="chg" data-chg="menu">
+  <h2>Левое меню — пять разделов</h2>
+  <svg viewBox="0 0 820 190" role="img" aria-label="Левое меню: Работа, Документы, Флот, Фабрика, Настройки; остальные разделы открываются из Настроек">
+    <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
+    <g class="node" data-tip="m-work" data-box="tip-menu"><rect x="20" y="14" width="150" height="28" rx="8"/><text x="34" y="33">Работа</text></g>
+    <g class="node" data-tip="m-docs" data-box="tip-menu"><rect x="20" y="48" width="150" height="28" rx="8"/><text x="34" y="67">Документы</text></g>
+    <g class="node" data-tip="m-fleet" data-box="tip-menu"><rect x="20" y="82" width="150" height="28" rx="8"/><text x="34" y="101">Флот</text></g>
+    <g class="node" data-tip="m-factory" data-box="tip-menu"><rect x="20" y="116" width="150" height="28" rx="8"/><text x="34" y="135">Фабрика</text></g>
+    <g class="node soft" data-tip="m-settings" data-box="tip-menu"><rect x="20" y="150" width="150" height="28" rx="8"/><text x="34" y="169">Настройки</text></g>
+    <g class="arrow" data-tip="m-go" data-box="tip-menu"><path class="hit" d="M170,164 L296,164"/><path class="ln" d="M170,164 L296,164" marker-end="url(#ar2)"/></g>
+    <g class="node soft" data-tip="m-page" data-box="tip-menu"><rect x="300" y="96" width="500" height="82" rx="11"/><text x="316" y="120">Страница «Настройки»</text></g>
+    <g class="node" data-tip="m-archive" data-box="tip-menu"><rect x="316" y="134" width="140" height="30" rx="8"/><text class="c" x="386" y="154">Архив</text></g>
+    <g class="node" data-tip="m-spend" data-box="tip-menu"><rect x="466" y="134" width="140" height="30" rx="8"/><text class="c" x="536" y="154">Расход</text></g>
+    <g class="node" data-tip="m-observe" data-box="tip-menu"><rect x="616" y="134" width="168" height="30" rx="8"/><text class="c" x="700" y="154">Наблюдение</text></g>
+  </svg>
+  <figure class="one" style="margin-top:12px">
+    <div class="shot"><picture><source srcset="shots/settings-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/settings-1280-light.jpg" alt="Левое меню из пяти значков и страница «Настройки» со ссылками на Архив, Расход и Наблюдение" width="2560" height="600" loading="lazy"></picture></div>
+    <figcaption>Снимок прототипа</figcaption>
+  </figure>
+  <div class="tipbox" id="tip-menu"><span class="hint">Нажмите на раздел или стрелку.</span></div>
+</section>
+
 <section id="facts" data-block>
   <h2>Числа</h2>
   <div class="facts">
     <div class="fact"><b>46</b><span>секций ждут слова у PoE2 — 22 документа, прод, 1 дек.</span></div>
     <div class="fact"><b>3</b><span>секции закреплено</span></div>
-    <div class="fact"><b>44 из 44</b><span>жестов прототипа в настоящем Chrome</span></div>
+    <div class="fact"><b class="chg" data-chg="n-gestures">88 из 88</b><span>жестов прототипа в настоящем Chrome: телефон пальцем и экран 1280</span></div>
+    <div class="fact"><b class="chg" data-chg="n-side">50 из 50</b><span>16 экранов на телефоне: палец влево ничего не сдвигает</span></div>
   </div>
   <div class="bars">
     <span>действий на «Да»</span><div class="bar"><i style="width:100%"></i></div><b>3</b>
     <span>в разборе</span><div class="bar"><i class="now" style="width:33.3%"></i></div><b>1</b>
     <span>на комментарий</span><div class="bar"><i style="width:100%"></i></div><b>4</b>
-    <span>в разборе</span><div class="bar"><i class="now" style="width:50%"></i></div><b>2</b>
+    <span class="chg" data-chg="n-comment">в разборе пальцем</span><div class="bar"><i class="now" style="width:50%"></i></div><b>2</b>
   </div>
   <div class="chips" style="margin-top:12px">
     <button type="button" class="chip" data-tip="f-before" data-box="tip-facts">как считал «сейчас»</button>
@@ -185,11 +252,19 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <button type="button" class="chip" data-tip="e-size" data-box="tip-etalons"><i>страница</i>высота по секции</button>
     <button type="button" class="chip" data-tip="e-note" data-box="tip-etalons"><i>страница</i>комментарий из пульта</button>
     <button type="button" class="chip" data-tip="e-key" data-box="tip-etalons"><i>страница</i>клавиша доходит до пульта</button>
+    <button type="button" class="chip chg" data-chg="e-hold" data-tip="e-hold" data-box="tip-etalons"><i>страница</i>долгое нажатие — комментарий</button>
+    <button type="button" class="chip chg" data-chg="e-tap" data-tip="e-tap" data-box="tip-etalons"><i>страница</i>короткое касание — нет</button>
+    <button type="button" class="chip chg" data-chg="e-pop" data-tip="e-pop" data-box="tip-etalons"><i>страница</i>пузырь под секцией</button>
     <button type="button" class="chip" data-tip="e-yes" data-box="tip-etalons"><i>разбор</i>«Да» — и следующая</button>
     <button type="button" class="chip" data-tip="e-away" data-box="tip-etalons"><i>разбор</i>сказано — у агента</button>
     <button type="button" class="chip" data-tip="e-return" data-box="tip-etalons"><i>разбор</i>новая версия — снова ждёт</button>
     <button type="button" class="chip" data-tip="e-next" data-box="tip-etalons"><i>разбор</i>«дальше» слова не говорит</button>
     <button type="button" class="chip" data-tip="e-quiet" data-box="tip-etalons"><i>экран</i>вести в чат нет</button>
+    <button type="button" class="chip chg" data-chg="e-narrow" data-tip="e-narrow" data-box="tip-etalons"><i>экран</i>телефон: вход в разбор</button>
+    <button type="button" class="chip chg" data-chg="e-side" data-tip="e-side" data-box="tip-etalons"><i>экран</i>телефон не едет вбок</button>
+    <button type="button" class="chip chg" data-chg="e-rail" data-tip="e-rail" data-box="tip-etalons"><i>меню</i>пять разделов по порядку</button>
+    <button type="button" class="chip chg" data-chg="e-rest" data-tip="e-rest" data-box="tip-etalons"><i>меню</i>остальные — из «Настроек»</button>
+    <button type="button" class="chip chg" data-chg="e-lit" data-tip="e-lit" data-box="tip-etalons"><i>меню</i>подсветка по чужому адресу</button>
   </div>
   <div class="tipbox" id="tip-etalons"><span class="hint">Нажмите на эталон: вход и свойство.</span></div>
 </section>
@@ -201,7 +276,14 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <button type="button" class="dec" data-tip="d-presets" data-box="tip-forks"><b>Готовых слов два</b><span>перерисовать · не закреплять</span></button>
     <button type="button" class="dec" data-tip="d-away" data-box="tip-forks"><b>«У агента» помнит браузер</b><span>новых таблиц нет</span></button>
     <button type="button" class="dec" data-tip="d-quiet" data-box="tip-forks"><b>Без вести и всплывашек</b><span>«Да» видно на месте</span></button>
+    <button type="button" class="dec chg" data-chg="d-go" data-tip="d-go" data-box="tip-forks"><b>Комментарий ведёт дальше</b><span>сказал — следующая карточка</span></button>
+    <button type="button" class="dec chg" data-chg="d-tab" data-tip="d-tab" data-box="tip-forks"><b>Нижняя панель телефона</b><span>«Документы» на месте «Архива»</span></button>
     <button type="button" class="dec fork" data-tip="d-who" data-box="tip-forks"><b>Развилка: кому идут слова</b><span>рекомендую — рабочей сессии, как сейчас</span></button>
+    <button type="button" class="dec fork chg" data-chg="d-width" data-tip="d-width" data-box="tip-forks"><b>Развилка: рисунки под телефон</b><span>рекомендую — секция, что ждёт слова, рисуется под 360 px</span></button>
+  </div>
+  <div class="forkpic">
+    <div class="shot"><picture><source srcset="shots/phone-svg-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-svg-390-light.jpg" alt="Рисунок шириной 730 на телефоне: подписи не читаются" width="780" height="1688" loading="lazy"></picture></div>
+    <div><div class="big chg" data-chg="n-svg">4,9 px</div><p class="lead" style="margin-top:6px">Такой видна подпись 11,5 px на телефоне: рисунок под колонку 730 px сжимается до 314.</p></div>
   </div>
   <div class="tipbox" id="tip-forks"><span class="hint">Нажмите на решение.</span></div>
 </section>
@@ -213,7 +295,7 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <div class="g"><span>состояния</span><b>0 → 0</b></div>
     <div class="g"><span>логики</span><b>0 → 0</b></div>
     <div class="g"><span>смысла</span><b>0 → 0</b></div>
-    <div class="g hit"><span>других: два вида одного отбора</span><b>1 → 0</b></div>
+    <div class="g hit"><span>других: два вида отбора, второй способ комментария</span><b>2 → 0</b></div>
     <div class="g hit"><span>лишние коммуникации</span><b>2 → 0</b></div>
     <div class="g"><span>циклы</span><b>0 → 0</b></div>
   </div>
@@ -222,13 +304,15 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <div class="g"><span>таблицы и хранилища</span><b>0 новых</b></div>
     <div class="g"><span>сообщения страница ↔ пульт</span><b>8 → 11</b></div>
     <div class="g"><span>виды обзора-отбора</span><b>2 → 1</b></div>
+    <div class="g"><span>разделы в левом меню</span><b>8 → 5</b></div>
     <div class="g"><span>настройки браузера</span><b>+1</b></div>
-    <div class="g"><span>эталоны</span><b>+9, −1</b></div>
   </div>
   <div class="chips" style="margin-top:12px">
     <button type="button" class="chip" data-tip="g-view" data-box="tip-gate">два вида отбора</button>
+    <button type="button" class="chip chg" data-chg="g-field" data-tip="g-field" data-box="tip-gate">второй способ комментария</button>
     <button type="button" class="chip" data-tip="g-news" data-box="tip-gate">весть «Закреплено»</button>
     <button type="button" class="chip" data-tip="g-toast" data-box="tip-gate">всплывающее подтверждение</button>
+    <button type="button" class="chip chg" data-chg="g-bug" data-tip="g-bug" data-box="tip-gate">находка: подсветка раздела</button>
     <button type="button" class="chip" data-tip="g-skip" data-box="tip-gate">не трогал</button>
   </div>
   <div class="tipbox" id="tip-gate"><span class="hint">Нажмите на находку.</span></div>
@@ -237,57 +321,93 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 <section id="order" data-block>
   <h2>Порядок реализации</h2>
   <div class="steps">
-    <div class="step"><i>1</i><b>Панель страницы: одна секция, высота, комментарий из пульта, клавиши</b><span>Готово: <code>node tools/test/run.mjs web</code> — эталонов панели +4, красных 0</span></div>
-    <div class="step"><i>2</i><b>Разбор на месте списка; весть и всплывающие подтверждения убраны</b><span>Готово: тесты фронта — +5 эталонов разбора, эталон вести заменён, красных 0; <code>node docs/designs/doc-review/shots.mjs</code> — 44 из 44</span></div>
-    <div class="step"><i>3</i><b>Слияние: проверяет и выкладывает CI, тестовый флот</b><span>Готово: живой список в коробке — красных 0; снимки «Ждёт слова» настоящего кода, 1280, обе темы</span></div>
-    <div class="step"><i>4</i><b>Прод — по слову; замер на PoE2</b><span>Готово: секций «ждёт слова» у PoE2 46 → 0 за один проход; действий на «Да» 3 → 1</span></div>
+    <div class="step"><i>1</i><b>Панель страницы: одна секция, высота, комментарий из пульта, клавиши, долгое нажатие</b><span>Готово: <code>node tools/test/run.mjs web</code> — эталонов панели +7, красных 0</span></div>
+    <div class="step"><i>2</i><b>Разбор на месте списка; весть и всплывающие подтверждения убраны</b><span>Готово: тесты фронта — +4 эталона разбора, 2 эталона прежнего списка и вести заменены, красных 0</span></div>
+    <div class="step chg" data-chg="o-phone"><i>3</i><b>Телефон: одна колонка, вход в разбор, структура по кнопке, экран не едет вбок; левое меню — пять разделов</b><span>Готово: тесты фронта — +4 эталона, красных 0; <code>node docs/designs/doc-review/shots.mjs</code> — 88 из 88; <code>node docs/designs/doc-review/sideways.mjs</code> — 50 из 50</span></div>
+    <div class="step"><i>4</i><b>Слияние: проверяет и выкладывает CI, тестовый флот</b><span>Готово: живой список в коробке — красных 0; снимки «Ждёт слова» настоящего кода, 390 и 1280, обе темы</span></div>
+    <div class="step"><i>5</i><b>Прод — по слову; замер на PoE2 с телефона</b><span>Готово: секций «ждёт слова» у PoE2 46 → 0 за один проход; действий на «Да» 3 → 1</span></div>
   </div>
 </section>
 </main>
 
 <script>
-// пояснения к блокам, стрелкам, клавишам, эталонам и решениям: у каждого нажимаемого элемента — своё
+// пояснения к блокам, стрелкам, жестам, клавишам, эталонам и решениям: у каждого нажимаемого элемента — своё
 const TIPS = {
   "n-deck": ["Колода", "Все секции проекта, которые ждут слова. Плитка — секция: жёлтая ждёт, синяя у агента, зелёная закреплена. Порядок случайный, один на проход; нажатие на плитку открывает её карточку."],
   "n-card": ["Карточка", "Одна секция — так, как её нарисовал агент на странице документа: заголовок, рисунок, короткие строки. Остальная страница спрятана. Имя документа в шапке открывает его целиком."],
   "n-fixed": ["Закреплено", "Секция под замком: агент меняет её только по слову человека. Сессии проекта получают её сверкой документов — в системный промпт или заметкой."],
-  "n-session": ["Рабочая сессия", "Сессия, выбранная в правой колонке экрана. Получает комментарий сообщением о секции её документа, правит файл страницы и кладёт новую версию."],
+  "n-session": ["Рабочая сессия", "Сессия, которую человек выбрал для работы с документами. Получает комментарий сообщением о секции её документа, правит файл страницы и кладёт новую версию."],
   "n-free": ["Рабочая секция", "Секция без замка и без вопроса: агент толкует и меняет её сам. Слова человека она больше не ждёт."],
   "a-pick": ["Случайная секция", "Колода тасуется один раз на проход. Секции, что у агента или уже закреплены, пропускаются."],
-  "a-yes": ["«Да» — Enter", "Секция закрепляется сразу, разбор показывает следующую.", 'doc.say {"project":"poe2","says":[{"part":"secrets-and-paths","word":"yes"}]}'],
-  "a-say": ["Комментарий к секции", "«Перерисовать», «Не закреплять» и свои слова — один путь: строка комментария у секции, сообщение рабочей сессии. Тот же путь, что у комментария со страницы документа.", 'странице:  {"sb":"note","id":"secrets-and-paths","text":"перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи"}\n\nсессии:    [POE2 / Устав: запреты · page/charter-bans]\n           «Секреты и пути»: перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи'],
+  "a-yes": ["«Да»", "Секция закрепляется сразу, разбор показывает следующую.", 'doc.say {"project":"poe2","says":[{"part":"secrets-and-paths","word":"yes"}]}'],
+  "a-say": ["Комментарий к секции", "«Перерисовать», «Не закреплять» и свои слова у элемента — один путь: строка комментария у секции, сообщение рабочей сессии. Тот же путь, что у комментария со страницы документа.", 'странице:  {"sb":"note","id":"secrets-and-paths","text":"перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи"}\n\nсессии:    [POE2 / Устав: запреты · page/charter-bans]\n           «Секреты и пути»: перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи'],
   "a-back": ["Новая версия — снова в колоду", "Пока документ в той же версии, секция «у агента» и в разборе не показывается. Агент положил новую версию — секция снова жёлтая и встаёт в проход."],
   "a-free": ["Сделала рабочей", "По «не закрепляй» сессия снимает с секции имя части. В списке ждущих её больше нет — плитка исчезает."],
-  "a-next": ["Дальше — →", "Слова нет: секция остаётся ждать и придёт снова в следующем проходе."],
-  "k-yes": ["Enter — Да", "Закрепить секцию. У карточки, к которой вернулись после «Да», на этом месте «Снять».", 'doc.say {"says":[{"part":"…","word":"yes"}]}'],
-  "k-redraw": ["R — Перерисовать", "Секция не читается с одного взгляда. Смысл не меняется.", "«Секреты и пути»: перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи"],
-  "k-free": ["N — Не закреплять", "Это решает агент сам: секция остаётся рабочей.", "«Секреты и пути»: не закрепляй: оставь секцию рабочей"],
-  "k-own": ["/ — Свои слова", "Курсор встаёт в поле ряда; Enter отправляет и ведёт дальше. Неверно по сути, устарело, дубликат — сюда.", "«Секреты и пути»: stat тоже не нужен — только ls"],
+  "a-next": ["Дальше", "Слова нет: секция остаётся ждать и придёт снова в следующем проходе."],
+  "p-enter": ["Вход сразу в разбор", "«Документы» на телефоне открываются колодой «Ждёт слова». На большом экране — как прежде, корнем проекта."],
+  "p-thumb": ["Слова под большим пальцем", "«Да» — во всю ширину внизу. Над ним «Перерисовать», «Не закреплять» и листание. Поля комментария внизу нет."],
+  "p-hold": ["Долгое нажатие", "Палец стоит на элементе секции полсекунды — у элемента открывается поле комментария, под секцией. «Отправить» — и на виду следующая карточка. Короткое касание ничего не открывает."],
+  "p-who": ["Кому идут слова", "Разговора на телефоне нет. Рабочая сессия названа в шапке разбора; нажатие на имя меняет её."],
+  "p-menu": ["Структура", "Кнопка слева в шапке открывает структуру проекта на весь экран: поиск, обзоры, места и документы. Выбор закрывает её."],
+  "p-tab": ["Нижняя панель", "Работа · Новая · Документы · Ещё. «Архив» открывается из «Настроек»."],
+  "p-side": ["Не едет вбок", "Как в приложении: экран листается только вверх и вниз, за край не тянется, двойное касание и ввод текста его не увеличивают. Вбок листается только то, что для этого сделано: таблица, блок кода, полоса плиток. Найдено и исправлено одно место — страница места проекта была шире телефона на 48 px. Проверено в Chrome в режиме телефона; на самом iPhone — после выкладки."],
+  "e-side": ["Телефон не едет вбок", "Вход: каждый из 16 экранов на телефоне 390, палец ведёт влево по середине. Свойство: страница не шире окна, ни одна область не сдвинулась."],
+  "t-yes": ["Касание — Да", "Закрепить секцию. У карточки, к которой вернулись после «Да», на этом месте «Снять».", 'doc.say {"says":[{"part":"…","word":"yes"}]}'],
+  "t-redraw": ["Касание — Перерисовать", "Секция не читается с одного взгляда. Смысл не меняется.", "«Секреты и пути»: перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи"],
+  "t-free": ["Касание — Не закреплять", "Это решает агент сам: секция остаётся рабочей.", "«Секреты и пути»: не закрепляй: оставь секцию рабочей"],
+  "t-hold": ["Долгое нажатие — Комментарий", "На элемент секции: заголовок, строку, узел рисунка. Поле встаёт у элемента, комментарий запоминает, к чему он. Неверно по сути, устарело, дубликат — сюда.", "«Секреты и пути»: stat тоже не нужен — только ls"],
+  "t-nav": ["‹ › — Листать", "› — дальше без слова: секция вернётся в следующем проходе. ‹ — предыдущая карточка в нынешнем состоянии."],
+  "t-tile": ["Плитка — к карточке", "Полоса плиток на телефоне идёт одной строкой и листается; плитка открывает свою карточку."],
+  "k-yes": ["Enter — Да", "Закрепить секцию.", 'doc.say {"says":[{"part":"…","word":"yes"}]}'],
+  "k-redraw": ["R — Перерисовать", "Тот же готовый комментарий, что у касания."],
+  "k-free": ["N — Не закреплять", "Тот же готовый комментарий, что у касания."],
+  "k-point": ["C — Комментарий", "Как на странице документа: следующее нажатие выбирает элемент секции, поле встаёт у него; Enter отправляет и ведёт дальше. Выделенный текст и C — комментарий с цитатой."],
   "k-next": ["→ — Дальше", "Без слова. Секция вернётся в следующем проходе."],
-  "k-prev": ["← — Назад", "Предыдущая карточка в нынешнем состоянии: закреплённую можно снять, отправленную — увидеть."],
-  "k-point": ["C — К элементу", "Как на странице документа: следующее нажатие выбирает элемент секции, комментарий пишется у него. Карточка остаётся на месте — можно оставить несколько."],
-  "t-ask": ["Ждёт слова", "Секция предложена и стоит в проходе."],
-  "t-work": ["У агента", "Человек сказал о секции, новой версии документа ещё нет. Браузер помнит версию, при которой сказано."],
-  "t-fixed": ["Закреплено", "Сказано «Да» в этом проходе. Плитка остаётся в полосе: к карточке можно вернуться."],
-  "f-before": ["Сейчас: 3 и 4", "«Да»: строка в списке «Ждёт слова» → «Да» в выноске на странице → следующий документ. Комментарий: строка → клавиша C → нажатие на элемент → текст и Enter → следующий."],
-  "f-after": ["В разборе: 1 и 2", "«Да», «Перерисовать», «Не закреплять» — одна клавиша, карточка меняется сама. Свои слова — «/» и текст с Enter. Прогнано жестами в Chrome."],
-  "e-only": ["Одна секция на виду", "Вход: страница с тремя секциями, в адресе part=вторая. Свойство: видна только вторая, выносок и пузыря нет."],
+  "k-prev": ["← — Назад", "Предыдущая карточка в нынешнем состоянии: закреплённую можно снять."],
+  "s-ask": ["Ждёт слова", "Секция предложена и стоит в проходе."],
+  "s-work": ["У агента", "Человек сказал о секции, новой версии документа ещё нет. Браузер помнит версию, при которой сказано."],
+  "s-fixed": ["Закреплено", "Сказано «Да» в этом проходе. Плитка остаётся в полосе: к карточке можно вернуться."],
+  "m-work": ["Работа", "Первый раздел: сессии и разговоры."],
+  "m-docs": ["Документы", "Второй раздел: разбор, структура и страницы документов."],
+  "m-fleet": ["Флот", "Третий раздел: машины. Экран машины подсвечивает его же."],
+  "m-factory": ["Фабрика", "Четвёртый раздел."],
+  "m-settings": ["Настройки", "Пятый раздел. Подсвечен и тогда, когда открыт «Архив», «Расход» или «Наблюдение»."],
+  "m-go": ["Из «Настроек» — в остальное", "Три ссылки в шапке страницы «Настройки». Адреса разделов прежние, поиск по Ctrl K находит их, как раньше."],
+  "m-page": ["Страница «Настройки»", "Вкладки настроек — как были. Справа от имени страницы — три раздела, которых больше нет в меню."],
+  "m-archive": ["Архив", "Прежний экран по прежнему адресу."],
+  "m-spend": ["Расход", "Прежний экран по прежнему адресу."],
+  "m-observe": ["Наблюдение", "Прежний экран по прежнему адресу."],
+  "f-before": ["Сейчас: 3 и 4", "«Да»: строка в списке «Ждёт слова» → «Да» в выноске на странице → следующий документ. Комментарий: строка → клавиша C → нажатие на элемент → текст и Enter. С телефона экран «Документы» сейчас не работает вовсе."],
+  "f-after": ["В разборе: 1 и 2", "«Да», «Перерисовать», «Не закреплять» — одно касание, карточка меняется сама. Комментарий пальцем — долгое нажатие и текст с «Отправить»; клавишами — C, элемент, текст с Enter: три."],
+  "e-only": ["Одна секция на виду", "Вход: страница с тремя секциями, в адресе part=вторая. Свойство: видна только вторая, выносок и пузыря части нет."],
   "e-size": ["Высота по секции", "Вход: та же страница в рамке пульта. Свойство: страница называет пульту высоту секции."],
   "e-note": ["Комментарий из пульта", "Вход: пульт называет странице секцию и текст. Свойство: в базе сайта — строка комментария с блоком секции, её заголовком и текстом."],
   "e-key": ["Клавиша доходит до пульта", "Вход: Enter нажат внутри страницы в рамке. Свойство: страница передаёт пульту клавишу; C и A — как прежде, сама."],
-  "e-yes": ["«Да» — и следующая", "Вход: колода из трёх секций, Enter. Свойство: ушёл один doc.say с этой секцией, на виду другая карточка."],
-  "e-away": ["Сказано — у агента", "Вход: «Перерисовать» у секции документа версии 4. Свойство: секция пропускается в проходе, пока версия 4."],
+  "e-hold": ["Долгое нажатие — комментарий", "Вход: палец стоит на элементе, часы теста проходят полсекунды. Свойство: у элемента открыт пузырь с полем; после отпускания курсор в поле."],
+  "e-tap": ["Короткое касание — нет", "Вход: палец отпущен раньше или сдвинулся на 10 px. Свойство: пузыря нет."],
+  "e-pop": ["Пузырь под секцией", "Вход: страница одной секции, открыт комментарий. Свойство: высота, названная пульту, включает пузырь."],
+  "e-yes": ["«Да» — и следующая", "Вход: колода из трёх секций, «Да». Свойство: ушёл один doc.say с этой секцией, на виду другая карточка."],
+  "e-away": ["Сказано — у агента", "Вход: комментарий к секции документа версии 4. Свойство: секция пропускается в проходе, пока версия 4; на виду следующая."],
   "e-return": ["Новая версия — снова ждёт", "Вход: тот же документ стал версии 5. Свойство: секция снова в проходе."],
-  "e-next": ["«Дальше» слова не говорит", "Вход: → на карточке. Свойство: запросов нет, секция остаётся ждать."],
+  "e-next": ["«Дальше» слова не говорит", "Вход: «дальше» на карточке. Свойство: запросов нет, секция остаётся ждать."],
   "e-quiet": ["Вести в чат нет", "Вход: «Да» на странице документа и в разборе. Свойство: рабочей сессии сообщение не уходит. Заменяет прежний эталон «сообщение [Закреплено]» — чьё: код."],
+  "e-narrow": ["Телефон: вход в разбор", "Вход: узкий экран, адрес раздела без проекта. Свойство: открыт разбор «Ждёт слова»; структуры и разговора на экране нет."],
+  "e-rail": ["Пять разделов по порядку", "Вход: оболочка. Свойство: в меню — Работа, Документы, Флот, Фабрика, Настройки. Источник — слово пользователя 1 дек."],
+  "e-rest": ["Остальные — из «Настроек»", "Вход: страница «Настройки». Свойство: в шапке ссылки на Архив, Расход и Наблюдение."],
+  "e-lit": ["Подсветка по чужому адресу", "Вход: открыт «Архив» или экран машины. Свойство: в меню подсвечены «Настройки» или «Флот»."],
   "d-list": ["Разбор вместо списка", "Список строк «Ждёт слова» убран: те же секции строками стоят на страницах своих мест, а к любой карточке ведёт плитка. Иначе — оставить оба вида."],
-  "d-presets": ["Готовых слов два", "«Перерисовать» и «Не закреплять» — общие для любой фабрики. Всё остальное — поле. Ещё одно готовое слово — одна кнопка с текстом."],
-  "d-away": ["«У агента» помнит браузер", "Запоминается версия документа, при которой сказано слово. На другом устройстве секция покажется ещё раз — это не ломает ничего."],
-  "d-quiet": ["Без вести и всплывашек", "Сообщение «[Закреплено]» рабочей сессии на каждое «Да» и всплывающие «Документы изменены» больше не шлются: закреплённое сессии получают сверкой, человек видит замок и плитку."],
-  "d-who": ["Кому идут слова", "Рекомендую: рабочей сессии из правой колонки — как комментарии сейчас, сразу, по одному. Иначе: тикетом роли фабрики. Не скажете иначе — рабочей сессии."],
+  "d-presets": ["Готовых слов два", "«Перерисовать» и «Не закреплять» — общие для любой фабрики. Всё остальное — комментарий у элемента. Ещё одно готовое слово — одна кнопка с текстом."],
+  "d-away": ["«У агента» помнит браузер", "Запоминается версия документа, при которой сказано слово. На другом устройстве секция покажется ещё раз — это ничего не ломает."],
+  "d-quiet": ["Без вести и всплывашек", "Сообщение «[Закреплено]» рабочей сессии на каждое «Да» и всплывающие подтверждения больше не шлются: закреплённое сессии получают сверкой, человек видит замок и плитку."],
+  "d-go": ["Комментарий ведёт дальше", "Отправил комментарий — секция у агента, на виду следующая карточка. Второй комментарий к той же секции — вернуться кнопкой «назад». Иначе: карточка остаётся, пока человек сам не листнёт."],
+  "d-tab": ["Нижняя панель телефона", "«Документы» встали на место «Архива»: телефон — главное место разбора, а «Архив» теперь в «Настройках». Иначе: оставить панель как была, «Документы» — через «Ещё»."],
+  "d-who": ["Кому идут слова", "Рекомендую: рабочей сессии — как комментарии сейчас, сразу, по одному. Иначе: тикетом роли фабрики. Не скажете иначе — рабочей сессии."],
+  "d-width": ["Рисунки под телефон", "Страницы рисуются под колонку 760 px; на телефоне такой рисунок не читается. Рекомендую: секция, которая ждёт слова, рисуется под 360 px — служба ставит замечание «ширина» предложенной секции с рисунком шире, правило — в скил автора страниц. На большом экране такой рисунок крупнее. Иначе: оставить 760 и листать рисунок пальцем вбок. Не скажете иначе — под 360."],
   "g-view": ["Два вида одного отбора", "Список строк и разбор показывали бы одни и те же секции. Оставлен один — разбор."],
+  "g-field": ["Второй способ комментария", "Поле внизу и комментарий у элемента делали одно. Оставлен один — у элемента: клавиша C или долгое нажатие, как на странице документа."],
   "g-news": ["Весть «Закреплено»", "Второй путь того же сообщения: сессии уже получают закреплённое сверкой документов. За проход в 46 секций это было бы 46 лишних ходов сессии. Убрана."],
   "g-toast": ["Всплывающее подтверждение", "Второй сигнал того, что видно на месте, — и он закрывал ряд слов. Убрано."],
+  "g-bug": ["Находка: подсветка раздела", "Раздел, открытый не своим адресом (экран машины), в меню не подсвечивался: подсказка вокруг ссылки теряла класс. В прототипе исправлено — без этого «Настройки» не подсвечивались бы в «Архиве»."],
   "g-skip": ["Не трогал как редакторское", "Слово «обзор» в шапке, имена классов прежнего списка в стилях."],
 };
 (() => {

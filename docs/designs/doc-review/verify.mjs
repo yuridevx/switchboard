@@ -20,6 +20,8 @@ const ids = [...document.querySelectorAll("[id]")].map((e) => e.id);
 check("id не повторяются", new Set(ids).size === ids.length, ids.filter((x, i) => ids.indexOf(x) !== i));
 const blocks = [...document.querySelectorAll("[data-block]")];
 check("у каждого блока свой id", blocks.length >= 10 && blocks.every((b) => b.id), blocks.length);
+const chg = [...document.querySelectorAll(".chg")].map((e) => e.dataset.chg);
+check("у каждой жёлтой правки свой data-chg", chg.length > 0 && chg.every(Boolean) && new Set(chg).size === chg.length, chg);
 check("есть блоки «Гейт» и «Порядок реализации»", !!document.querySelector("#gate[data-block]") && !!document.querySelector("#order[data-block]"), null);
 
 const tips = [...document.querySelectorAll("[data-tip]")];
@@ -35,7 +37,7 @@ for (const e of tips) {
   if (box?.querySelector("b")?.textContent === TIPS[e.dataset.tip][0] && e.classList.contains("on")) shown++;
 }
 check("нажатие ставит пояснение в панель своего блока", shown === tips.length, { shown, all: tips.length });
-const calls = tips.filter((e) => /^(a-yes|a-say|k-yes)$/.test(e.dataset.tip));
+const calls = tips.filter((e) => /^(a-yes|a-say|t-yes)$/.test(e.dataset.tip));
 check("у вызовов — пример JSON", calls.length === 3 && calls.every((e) => TIPS[e.dataset.tip][2]?.includes("{")), calls.map((e) => e.dataset.tip));
 
 const first = blocks[1];

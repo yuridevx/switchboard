@@ -27,6 +27,7 @@
 .ppic .pno { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); } .ppic .pno b { background: var(--bad); }
 .ppic .pyes { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); } .ppic .pyes b { background: var(--good); }
 .thumb .ppic { display: none; }
+@media (max-width: 480px) { .ppic { grid-template-columns: 1fr; } }
 .thumb body:not(.cards) #parts { display: none; }
 .thumb .pcard { font-size: 26px; padding: 22px 26px; border-radius: 16px; }
 .thumb #parts { gap: 18px; grid-template-columns: 1fr 1fr; }`;
