@@ -2,7 +2,7 @@
 // Часть документа закреплена (замок), предложена (жёлтая, ждёт слова) или свободна. Слово человека — «да», «нет», «снять» — не
 // уходит сразу: оно копится в изменениях рабочей сессии (words) и применяется разом. Говорит он его у элемента страницы
 // документа; здесь — то же слово в строках пульта: в закреплённом места и в списках. Слова состояний части — из договора.
-import { HELD_WORD, PART_WORD, SAY_WORD, under, type Entity, type EntityState, type KindDef, type LogEntry, type Part, type PartState, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
+import { HELD_WORD, PART_WORD, under, type Entity, type EntityState, type KindDef, type LogEntry, type Part, type PartState, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { IconLayoutList, IconPhoto } from "@tabler/icons-react";
 import { createContext, useContext } from "react";
 
@@ -23,9 +23,6 @@ export const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === 
 export const Tile = ({ state }: { state: EntityState }) => <i className={`etile ${state}`} />;
 /** Место выше по дереву: «fight/dodge» → «fight», у места верхнего уровня — корень. */
 export const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-/** Под каким именем слово ждёт в изменениях: о части — по её имени, о документе целиком — по имени документа. */
-export const wholeKey = (doc: string) => `doc:${doc}`;
-export const wordKey = (s: Part) => (s.whole ? wholeKey(s.doc) : s.id);
 
 /** Обзор — страница, которую пульт собирает сам из реестра документов: что ждёт слова, журнал, карта мест, документы на ревью.
  *  Своего содержания у обзора нет, в реестре документов его нет, закрепить в нём нечего: ни замка, ни версий, ни вида для
@@ -70,8 +67,6 @@ export function DocRow({ doc, cls = "", open, mark, sub, thumb, fresh, attrs, ch
 
 /** Комментарий человека к элементу страницы, который он ещё не отправил сессии: строка базы сайта. */
 export type Note = { id: number; page: string; label: string; text: string };
-/** Слова человека, которые ещё не применены: часть или документ целиком → слово. */
-export type Words = Record<string, Say>;
 export type DocsCtx = {
   project: string;
   /** документы проекта и его места — места называет устав фабрики */
@@ -86,7 +81,8 @@ export type DocsCtx = {
   refs: Ref[];
   /** журнал проекта: что рисовали, предлагали и закрепляли */
   log: LogEntry[];
-  words: Words; word: (key: string, w: Say | null) => void;
+  /** слово человека о секции или о документе целиком — применяется сразу */
+  say: (says: Array<{ part?: string; doc?: string; word: Say }>) => void;
   toPlace: (place: string) => void;
   /** among — список, из которого открыт документ: по нему его листают; sel — часть, которую показать на его странице;
    *  rev — прежняя версия документа */
@@ -103,8 +99,6 @@ export type DocsCtx = {
   kindOf: (e: Entity) => string;
   /** документов этого вида сотни: в структуре они не стоят по одному */
   many: (kind: string) => boolean;
-  /** комментарии, что ждут отправки: их список — своей страницей; человек убирает лишний и оттуда */
-  notes: Note[]; toNotes: () => void; dropNote: (id: number) => void;
 };
 const Ctx = createContext<DocsCtx | null>(null);
 export const DocsProvider = Ctx.Provider;
@@ -112,20 +106,13 @@ export const useDocs = (): DocsCtx => useContext(Ctx)!;
 
 const stop = (run: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); run(); };
 
-/** Слово человека говорится на странице документа, у секции: там она видна рисунком. В списках пульта кнопок слова нет —
- *  строка называет секцию и ведёт к ней; уже сказанное, но ещё не применённое слово показано словом. */
-export function Said({ s }: { s: Part }) {
-  const w = useDocs().words[wordKey(s)];
-  return w ? <span className="sact" data-pend={w}><b>{SAY_WORD[w]}</b></span> : null;
-}
 
 /** Часть документа строкой пульта. Закреплённая — с замком в цвет состояния, словом состояния и тем, чем держится;
  *  у неблагополучной — что видит проверка. Предложенная — жёлтая, с тем, кто предложил. where — её документ. */
 export function Line({ s, open, where }: { s: Part; open?: () => void; where?: { title: string; go: () => void } }) {
-  const { words } = useDocs();
   const whole = !!s.whole && s.state !== "ask";
   return (
-    <div className={`gline ${s.state}${open ? " link" : ""}`} data-part={s.id} data-pend={words[wordKey(s)]} role={open ? "button" : "listitem"} tabIndex={open ? 0 : undefined} onClick={open} onKeyDown={open && onKey(open)}>
+    <div className={`gline ${s.state}${open ? " link" : ""}`} data-part={s.id} role={open ? "button" : "listitem"} tabIndex={open ? 0 : undefined} onClick={open} onKeyDown={open && onKey(open)}>
       <span className="gmark">{s.state === "ask" ? <i className="tmark ask" /> : <span className="tlock" />}</span>
       <div className="gbody">
         <p className="gtext">{s.title}</p>
@@ -137,7 +124,6 @@ export function Line({ s, open, where }: { s: Part; open?: () => void; where?: {
           {where && <button type="button" className="gwhere" onClick={stop(where.go)}>{where.title}</button>}
         </div>
       </div>
-      <Said s={s} />
     </div>
   );
 }

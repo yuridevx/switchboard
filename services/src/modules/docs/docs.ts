@@ -10,7 +10,7 @@
 // заводит эта служба, устав его не называет.
 import {
   ANSWER_MAX, CALL_MS, docsChanged, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
-  type PlaceDef, type Ref, Refusal, type Say, SAY_WORD, under, within,
+  type PlaceDef, type Ref, Refusal, type Say, under, within,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -537,10 +537,9 @@ export const docs: Module = {
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-/** Страница сайта спрашивает свои части: POST /_sb/parts {ids, page} на адресе сайта. В ответе всё, что нужно пузырю части, — её
- *  заголовок и текст, состояние словами, чем держится, откуда она, имя её документа, где ещё показана и замечания службы к ней;
- *  own — документ самой страницы. Адрес не сайта или другой путь —
- *  null: запрос идёт дальше. */
+/** Страница сайта спрашивает свои части: POST /_sb/parts {ids, page} на адресе сайта. В ответе то, что нужно выноске части, — её
+ *  имя и текст, состояние, что видит проверка и имя её документа; own — документ самой страницы. Адрес не сайта или другой
+ *  путь — null: запрос идёт дальше. */
 export async function page(req: Request, env: Env): Promise<Response | null> {
   const url = new URL(req.url);
   if (url.pathname !== "/_sb/parts" || req.method !== "POST") return null;
@@ -557,14 +556,9 @@ export async function page(req: Request, env: Env): Promise<Response | null> {
   }
   const ids = Array.isArray(q.ids) ? q.ids.filter((x): x is string => typeof x === "string") : [];
   // сайт без проекта документов не держит
-  if (!s.project) return json({ rows: [], own: null, say: SAY_WORD });
+  if (!s.project) return json({ rows: [], own: null });
   const d = db(env, s.fleet, s.project), b = await book(d);
   const own = b.docs.find((r) => r.page === q.page);
-  const notes = own?.notes ? (JSON.parse(own.notes) as Note[]) : [];
-  const rows = b.parts.filter((p) => ids.includes(p.id)).map((p) => ({
-    ...part(b, p), word: p.whole && fixed(p) ? "закреплён целиком" : PART_WORD[p.state], ...(p.held ? { heldWord: HELD_WORD[p.held] } : {}),
-    docTitle: docTitle(b, p.doc), shown: b.refs.filter((x) => x.part === p.id).map((x) => ({ id: x.src, title: docTitle(b, x.src) })),
-    notes: notes.filter((n) => n.part === p.id).map((n) => n.text),
-  }));
-  return json({ rows, own: own?.id ?? null, say: SAY_WORD });
+  const rows = b.parts.filter((p) => ids.includes(p.id)).map((p) => ({ ...part(b, p), docTitle: docTitle(b, p.doc) }));
+  return json({ rows, own: own?.id ?? null });
 }

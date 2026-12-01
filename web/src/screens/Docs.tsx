@@ -18,8 +18,7 @@ import {
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
 const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
 import { Menu } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMap2, IconMarkdown, IconMessage, IconPhoto, IconRobot, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMap2, IconMarkdown, IconPhoto, IconRobot, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -28,13 +27,14 @@ import { act } from "../api.ts";
 import { api } from "../api.ts";
 import { Failed, Lamp, useCall, useLabels } from "../common.tsx";
 import { STATE_LAMP } from "../lib/factory.ts";
-import { getLocal, setLocal, useLocal } from "../lib/local.ts";
+import { useLocal } from "../lib/local.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
 import { Chat } from "../session/Conversation.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { ListPage, LogPage, LogRows, MapPage, NotesPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
-import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, onKey, overviewsOf, parentOf, stateWord, useDocs, wholeKey, wordKey, type Note, type Overview, type DocsCtx, type Words } from "./docs/shared.tsx";
+import { MdText, SourceToggle } from "./docs/md.tsx";
+import { ListPage, LogPage, LogRows, MapPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
+import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, onKey, overviewsOf, parentOf, stateWord, useDocs, type Note, type Overview, type DocsCtx } from "./docs/shared.tsx";
 
 /** Значки обзоров проекта в шапке структуры. */
 const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot };
@@ -155,8 +155,6 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
   const docs = t.rows.filter((r) => !t.many(r.kind)).sort((a, b) => rank(a) - rank(b));
   // полоска состояний места — по первому виду, которого сотни
   const mass = t.kinds.find((k) => k.many)?.name, things = t.rows.filter((r) => r.kind === mass);
-  // где лежат комментарии, что ждут отправки: документ и его место
-  const noted = t.notes.flatMap((n) => { const r = t.rows.find((x) => x.id === n.page); return r ? [{ page: r.id, place: r.place }] : []; });
   const out: React.ReactNode[] = [];
   const docRow = (p: Entity, level: number, where?: boolean) => {
     const mine = t.said.filter((s) => s.doc === p.id);
@@ -165,7 +163,6 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
         <Glyph data={p.kind === OVERVIEW} />
         <span className="trunc">{p.title}</span>
         {where && <span className="tpath trunc">{t.titleOf(p.place)}</span>}
-        {noted.some((n) => n.page === p.id) && <IconMessage size={13} stroke={1.8} className="tnoted" />}
         {mine.some((s) => s.state === "bad") && <i className="tmark bad" />}
         {p.state === "ask" && <i className="tmark ask" />}
         {mine.some(fixed) && <span className="tlock" />}
@@ -186,7 +183,6 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
     const fold = place !== "" && (t.places.some((g) => parentOf(g.path) === place) || docs.some((p) => p.place === place)), on = opened.includes(place);
     const signs = (
       <>
-        {noted.some((x) => under(place, x.place)) && <IconMessage size={13} stroke={1.8} className="tnoted" />}
         {mine.some((s) => s.state === "bad") && <i className="tmark bad" />}
         {mine.some((s) => s.state === "ask") && <i className="tmark ask" />}
         {mine.some((s) => s.place === place && fixed(s)) && <span className="tlock" />}
@@ -255,8 +251,9 @@ function Views({ value, pick, info }: { value: View; pick: (v: View) => void; /*
     </span>
   );
 }
-/** То, что читает агент: текст как есть. Человек его только смотрит — слово он говорит на странице. */
-const AgentText = ({ id, md }: { id: string; md: string | undefined }) => <div className="scroll tagent"><pre data-agent={id}>{md ?? ""}</pre></div>;
+/** То, что читает агент: отрисованным Markdown, а по кнопке — исходником, как в редакторе. Человек его только смотрит — слово он
+ *  говорит на странице. */
+const AgentText = ({ id, md }: { id: string; md: string | undefined }) => <div className="scroll tagent"><SourceToggle /><MdText id={id} md={md ?? ""} /></div>;
 
 /** Текст без разметки — для миниатюры. */
 const bare = (md: string) => md.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^#+\s*/gm, "").replace(/\|[-| ]+\|/g, " ").replace(/[*`|]/g, " ").replace(/\s+/g, " ").trim();
@@ -465,22 +462,15 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
   // прежняя версия открывается страницей, из какого бы вида её ни позвали
   useEffect(() => { if (old) setView("page"); }, [old]);
   const tell = (m: object) => frame.current?.contentWindow?.postMessage(m, "*");
-  /** Что знает только экран: какие слова человек уже сказал (о документе целиком — на его части) и какие разговоры можно открыть. */
-  const pend = () => {
-    const { words, said, talks } = now.current;
-    const mine = Object.fromEntries(Object.entries(words).flatMap(([key, w]) => { const id = key.startsWith("doc:") ? said.find((s) => s.whole && wordKey(s) === key)?.id : key; return id ? [[id, w]] : []; }));
-    return { sb: "pend", words: mine, talks };
-  };
   useEffect(() => {
     const on = (e: MessageEvent) => {
       const m = e.data as FromPage;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
-      const { toPage, toPlace, toTalk, word, said, rows, urlOf } = now.current;
+      const { toPage, toPlace, toTalk, say, said, rows, urlOf } = now.current;
       if (m.sb === "ready") {
-        tell(pend());
         if (want.current) { tell({ sb: "sel", id: want.current }); want.current = undefined; }
       }
-      else if (m.sb === "word" && m.id) { const p = said.find((s) => s.id === m.id); word(p ? wordKey(p) : m.id, m.word ?? null); }
+      else if (m.sb === "word" && m.id && m.word) { const p = said.find((s) => s.id === m.id); say([{ ...(p?.whole ? { doc: p.doc } : { part: m.id }), word: m.word }]); }
       else if (m.sb === "to" && m.to?.startsWith("talk/")) toTalk(m.to.slice(5));
       else if (m.sb === "to" && m.to) (m.to.startsWith("page/") ? toPage(m.to.slice(5)) : toPlace(m.to.replace(/^at\/?/, "")));
       else if (m.sb === "to" && m.href) {
@@ -498,17 +488,16 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
     bind(tell);
     return () => bind(null);
   }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
-  // страница узнаёт, что человек решил и что закреплённое или связи изменились
-  useEffect(() => tell(pend()), [t.words, t.talks]); // eslint-disable-line react-hooks/exhaustive-deps
+  // страница узнаёт, что закреплённое или связи изменились
   useEffect(() => tell({ sb: "fresh" }), [t.said, t.refs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const k = t.kinds.find((x) => x.name === row.kind), i = among?.indexOf(row.id) ?? -1;
   const mine = t.said.filter((s) => s.doc === row.id);
   // что ждёт слова в этом документе: его предложения и те, что его страница показывает из других документов
-  const asks = t.said.filter((s) => s.state === "ask" && !t.words[wordKey(s)] && (s.doc === row.id || t.refs.some((r) => r.from === row.id && r.part === s.id)));
-  // замок «целиком»: документ — источник, агент его только уточняет. Слово о нём копится и применяется со всеми
-  const locked = mine.some((s) => s.whole && fixed(s)), key = wholeKey(row.id), said = t.words[key];
-  const lock = () => t.word(key, said ? null : locked ? "drop" : "yes");
+  const asks = t.said.filter((s) => s.state === "ask" && (s.doc === row.id || t.refs.some((r) => r.from === row.id && r.part === s.id)));
+  // замок «целиком»: документ — источник, агент его только уточняет
+  const locked = mine.some((s) => s.whole && fixed(s));
+  const lock = () => t.say([{ doc: row.id, word: locked ? "drop" : "yes" }]);
   return (
     <>
       <PageHead up={[row.place]} title={row.title}>
@@ -529,8 +518,8 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
             <button type="button" aria-label="Следующий" disabled={i === among.length - 1} onClick={() => t.toPage(among[i + 1]!, among)}>›</button>
           </span>
         )}
-        {asks.length > 1 && <button type="button" className="tall" onClick={() => asks.forEach((s) => t.word(wordKey(s), "yes"))}>Да на все: {asks.length}</button>}
-        <button type="button" className="twhole" aria-pressed={locked} data-pend={said} aria-label={locked ? "Снять замок с документа" : "Закрепить документ целиком"} title={locked ? "Документ закреплён целиком: агент его только уточняет. Нажмите, чтобы снять" : "Закрепить документ целиком: агент сможет только уточнять"} onClick={lock}>{locked ? <IconLock size={16} stroke={1.7} /> : <IconLockOpen size={16} stroke={1.6} />}</button>
+        {asks.length > 1 && <button type="button" className="tall" onClick={() => t.say(asks.map((s) => ({ ...(s.whole ? { doc: s.doc } : { part: s.id }), word: "yes" as const })))}>Да на все: {asks.length}</button>}
+        <button type="button" className="twhole" aria-pressed={locked} aria-label={locked ? "Снять замок с документа" : "Закрепить документ целиком"} title={locked ? "Документ закреплён целиком: агент его только уточняет. Нажмите, чтобы снять" : "Закрепить документ целиком: агент сможет только уточнять"} onClick={lock}>{locked ? <IconLock size={16} stroke={1.7} /> : <IconLockOpen size={16} stroke={1.6} />}</button>
         {!old && <Views value={view} pick={setView} info />}
       </PageHead>
       {old && <div className="tver" data-rev={old}><span>Версия {old} из {row.rev ?? 1}</span><button type="button" className="gwhere" onClick={() => t.toPage(row.id)}>К текущей</button></div>}
@@ -567,64 +556,8 @@ function SessionPick({ value, project, onPick }: { value: string; project: strin
   );
 }
 
-/** Изменения рабочей сессии — всё, что накоплено и ещё не ушло: комментарии человека к страницам (уйдут сессии одним разом)
- *  и его слова о секциях документов и о документах целиком — «да», «снять» (применятся одним разом; у каждого подписан
- *  документ). Сообщения сессии шлёт только экран:
- *  и комментарии, и весть о закреплённом — одной формой: первая строка говорит, о чём оно.
- *  about — первая строка сообщения о документе. */
-function Tray({ chat, site, about, onDone }: { chat: string; site: string; about: (row: Entity) => string; onDone: () => void }) {
-  const t = useDocs(), notes = t.notes, noted = new Set(notes.map((n) => n.page)).size;
-  // слово о части — по её имени; слово о документе целиком — по имени документа
-  type Mine = { key: string; w: Say; text: string; doc: string; sel: string | undefined; send: { part?: string; doc?: string; word: Say } };
-  const mine = Object.entries(t.words).flatMap(([key, w]): Mine[] => {
-    if (key.startsWith("doc:")) { const r = t.rows.find((x) => x.id === key.slice(4)); return r ? [{ key, w, text: "Документ целиком", doc: r.id, sel: undefined, send: { doc: r.id, word: w } }] : []; }
-    const s = t.said.find((x) => x.id === key);
-    return s ? [{ key, w, text: s.title, doc: s.doc, sel: s.id, send: { part: s.id, word: w } }] : [];
-  });
-  if (!mine.length && !notes.length) return null;
-  const title = (id: string) => t.rows.find((r) => r.id === id)?.title ?? id;
-  // комментарии — сессии: по сообщению на документ; отправленные помечаются в базе сайта именем сессии
-  const send = async () => {
-    for (const page of [...new Set(notes.map((n) => n.page))]) {
-      const row = t.rows.find((r) => r.id === page);
-      if (!(await act(message, { to: chat, text: `[${row ? about(row) : page}]\n${notes.filter((n) => n.page === page).map((n) => `«${n.label}»: ${n.text}`).join("\n")}` }))) return;
-    }
-    await act(siteDb, { name: site, sql: "UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL", params: [chat] });
-    notifications.show({ message: "Комментарии ушли сессии", color: "teal" });
-    onDone();
-  };
-  // слова — службе документов; весть о них — сессии: что закреплено, что снято, каким тикетом ушло то, что надо свести
-  const fix = async () => {
-    const r = await act(docSay, { project: t.project, says: mine.map((x) => x.send) }, "Документы изменены");
-    if (!r) return;
-    const lines = mine.map((x) => `${SIGN[x.w]} ${x.sel ? x.text : `${title(x.doc)} — целиком`}`);
-    for (const x of mine) t.word(x.key, null);
-    onDone();
-    await act(message, { to: chat, text: `[Закреплено]\n${lines.join("\n")}${r.ticket ? `\nтикет: ${r.ticket}` : ""}` });
-  };
-  return (
-    <div className="tray" role="group" aria-label="Изменения">
-      {notes.length > 0 && (
-        <div className="tnotes" data-notes={notes.length}>
-          <button type="button" className="tnotes-open" onClick={t.toNotes}><IconMessage size={14} stroke={1.7} /><span className="trunc">Комментарии: {notes.length}{noted > 1 ? `, страниц ${noted}` : ""}</span></button>
-          <button type="button" className="tsend" data-send aria-label={`Отправить комментарии сессии ${chat}`} title={`Отправить комментарии сессии ${chat}`} onClick={() => void send()}>Отправить</button>
-        </div>
-      )}
-      {mine.map((x) => (
-        <div key={x.key} className="tword" data-word={x.w} data-for={x.key}>
-          <span className="tlock" /><i>{SIGN[x.w]}</i>
-          <span className="tword-t" role="button" tabIndex={0} onClick={() => t.toPage(x.doc, undefined, x.sel)} onKeyDown={onKey(() => t.toPage(x.doc, undefined, x.sel))}>{x.text}<small>{title(x.doc)}</small></span>
-          <button type="button" aria-label="Вернуть" onClick={() => t.word(x.key, null)}>×</button>
-        </div>
-      ))}
-      {mine.length > 0 && <button type="button" className="tgo" onClick={() => void fix()}>Закрепить изменения</button>}
-    </div>
-  );
-}
-
 export function Docs() {
   const { project, page: pageId, tag, "*": splat } = useParams() as { project?: string; page?: string; tag?: string; "*"?: string };
-  const { pathname } = useLocation();
   const go = useNavigate();
   const qc = useQueryClient();
   const all = useCall(factoryGet, {});
@@ -665,8 +598,6 @@ export function Docs() {
     seen.current = now;
     fresh();
   }, [news.data, line, fresh]);
-  const wordsKey = `docs.words.${pick ?? ""}`;
-  const [words] = useLocal<Words>(wordsKey, {});
   const [tree, setTree] = useLocal("docs.tree", true);
   const [find, setFind] = useState("");
   // границы трёх панелей тянутся; ширины хранятся долями экрана — при смене окна отношение сохраняется
@@ -703,8 +634,16 @@ export function Docs() {
     const kinds: KindDef[] = def?.kinds ?? [], places = def?.places ?? [];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: def?.tags ?? [], words, talks,
-      word: (id, w) => { const next = { ...getLocal<Words>(wordsKey, {}) }; if (w) next[id] = w; else delete next[id]; setLocal(wordsKey, next); },
+      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: def?.tags ?? [], talks,
+      // слово человека применяется сразу; весть о нём — рабочей сессии: что закреплено, что снято, каким тикетом ушло то, что надо свести
+      say: (says) => void (async () => {
+        const r = await act(docSay, { project: pick ?? "", says }, "Документы изменены");
+        if (!r) return;
+        fresh();
+        page.current?.({ sb: "fresh" });
+        const lines = says.map((x) => `${SIGN[x.word]} ${x.part ? said.find((s) => s.id === x.part)?.title ?? x.part : `${rows.find((d) => d.id === x.doc)?.title ?? x.doc} — целиком`}`);
+        if (chat) await act(message, { to: chat, text: `[Закреплено]\n${lines.join("\n")}${r.ticket ? `\nтикет: ${r.ticket}` : ""}` });
+      })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toPage: (id, among, sel, rev) => go(`${base}/page/${id}`, among || sel || rev ? { state: { among, sel, rev } } : undefined),
       toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
@@ -713,10 +652,29 @@ export function Docs() {
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
       kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),
       many: (kind) => !!kinds.find((k) => k.name === kind)?.many,
-      notes, toNotes: () => go(`${base}/notes`),
-      dropNote: (id) => void act(siteDb, { name: siteName, sql: "DELETE FROM sb_comments WHERE id = ? AND ticket IS NULL", params: [id] }).then(() => { fresh(); page.current?.({ sb: "fresh" }); }),
     };
-  }, [pick, rows, said, refs, log, def, words, talks, chat, name, site.data, base, notes]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pick, rows, said, refs, log, def, talks, chat, name, site.data, base]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // комментарий человека к странице сразу уходит рабочей сессии — сообщением о своём документе; отправленное помечается в базе
+  // сайта её именем. Сессии нет — комментарий ждёт, пока её выберут
+  const sending = useRef(false);
+  useEffect(() => {
+    if (!chat || !notes.length || sending.current) return;
+    sending.current = true;
+    void (async () => {
+      const ids = notes.map((n) => n.id);
+      let sent = true;
+      for (const id of new Set(notes.map((n) => n.page))) {
+        const r = rows.find((x) => x.id === id);
+        sent = !!(await act(message, { to: chat, text: `[${r ? `${ctx.pathOf(r.place)} / ${r.title} · page/${r.id}` : id}]\n${notes.filter((n) => n.page === id).map((n) => `«${n.label}»: ${n.text}`).join("\n")}` }, "Комментарий ушёл сессии"));
+        if (!sent) break;
+      }
+      if (sent) await act(siteDb, { name: siteName, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
+      sending.current = false;
+      fresh();
+      page.current?.({ sb: "fresh" });
+    })();
+  }, [chat, notes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // документ, который рабочая сессия только что нарисовала, открывается сам: сессия его показывает. Узнаётся по журналу:
   // новая строка «нарисовал» первой версии от этой сессии
@@ -739,14 +697,11 @@ export function Docs() {
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) ?? view : undefined;
   const at = pageId ? row?.place ?? "" : splat ?? "";
-  const listing = !pageId && splat === undefined && pathname.endsWith("/notes");
   // о чём сообщение сессии: открытое место или документ — первой строкой; одна форма у реплик человека, комментариев и вести о закреплённом
-  const aboutDoc = (r: Entity) => `${ctx.pathOf(r.place)} / ${r.title} · page/${r.id}`;
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : ctx.pathOf(at);
-  const head = row ? aboutDoc(row) : `${about}${at ? ` · at/${at}` : ""}`;
+  const head = row ? `${about} · page/${row.id}` : `${about}${at ? ` · at/${at}` : ""}`;
   const main = docs.data && !has ? <div className="hole">У проекта пока нет документов.</div>
     : docs.error ? <Failed error={docs.error} retry={() => void docs.refetch()} />
-    : listing ? <><PageHead up={[""]} title="Комментарии" /><NotesPage /></>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} onNotes={fresh} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
@@ -780,7 +735,7 @@ export function Docs() {
               })}
             </nav>
           </div>
-          <Tree at={at} sel={listing || tag ? "" : row && !ctx.many(row.kind) ? "page:" + row.id : "at:" + at} name={name} find={find.trim().toLowerCase()} pick={have.length > 1 && (
+          <Tree at={at} sel={tag ? "" : row && !ctx.many(row.kind) ? "page:" + row.id : "at:" + at} name={name} find={find.trim().toLowerCase()} pick={have.length > 1 && (
             <Menu position="bottom-start" withinPortal>
               <Menu.Target><button type="button" className="tswitch" aria-label="Проект" title="Другой проект"><IconSelector size={14} stroke={1.8} /></button></Menu.Target>
               <Menu.Dropdown>
@@ -796,7 +751,6 @@ export function Docs() {
               wrap,
               title: <SessionPick value={chat} project={pick} onPick={setPicked} />,
               more: <Link to={`/work/${chat}`} className="tfull" aria-label="Весь разговор" title="Весь разговор на экране «Работа»"><IconArrowUpRight size={18} stroke={1.6} /></Link>,
-              above: <Tray chat={chat} site={siteName} about={aboutDoc} onDone={() => { fresh(); page.current?.({ sb: "fresh" }); }} />,
               top: <div className="tabout" data-about={row ? `page/${row.id}` : at ? `at/${at}` : "at/"}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
               asks: def.asks,
             }} />

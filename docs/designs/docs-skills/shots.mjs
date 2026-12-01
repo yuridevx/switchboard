@@ -2,7 +2,8 @@
 // Настоящий экран «Документы» на моке флота (из web/: npx vite --port 4883 --strictPort): обзор «Сессия» — что документы
 // проекта кладут в сессию (системный промпт, скилы, индекс строками), строки промпта и скила открывают свои документы;
 // обзоры проекта — значками в шапке структуры; документ-скил стоит в структуре и показывает страницу и текст для агента;
-// слово человека говорится только на странице; теги сессии выбираются в ряду значков под полем чата.
+// слово человека говорится только на странице и применяется сразу, комментарий сразу уходит рабочей сессии — окна изменений
+// над чатом нет; текст для агента отрисован Markdown, исходник — по кнопке; теги сессии — в ряду значков под полем чата.
 // Экран 1280, мышью, светлая и тёмная тема: под телефон экран «Документы» не раскладывался (слово пользователя 29 нояб.). Каждая проверка может упасть.
 import fs from "node:fs";
 import path from "node:path";
@@ -30,15 +31,26 @@ for (const theme of ["light", "dark"]) {
 
   // обзор «Сессия»: что получит сессия с выбранными тегами — три слоя в порядке прихода
   await page.goto(`${base}/?mock&still#/docs/bot/page/session`);
-  await page.waitForSelector("[data-session] [data-layer='index'] .spre");
+  await page.waitForSelector("[data-session] [data-layer='index'] .mdshow .md");
   await page.evaluate(() => document.fonts.ready);
   const layers = await page.locator("[data-session] [data-layer]").evaluateAll((els) => els.map((e) => e.getAttribute("data-layer")));
   check(`${tag}: слои идут в порядке прихода в сессию`, layers.join() === "prompt,skills,index", layers);
   const chips = await page.locator("[data-session] [data-tag]").evaluateAll((els) => els.map((e) => e.getAttribute("data-tag")));
   check(`${tag}: теги — из словаря устава, ни один не выбран`, chips.includes("бой") && chips.includes("процесс") && (await page.locator("[data-tag][aria-pressed='true']").count()) === 0, chips);
-  const indexOf = async () => (await page.locator("[data-layer='index'] .spre").allTextContents()).join("\n");
-  const fixedOf = () => page.locator("[data-layer='prompt'] .sfix").allTextContents();
+  // текст индекса читается исходником: кнопка у текста переключает вид на весь экран
+  const source = page.locator("[data-layer='prompt'] [data-md-source]");
+  const indexOf = async () => {
+    await source.click();
+    await page.waitForSelector("[data-layer='index'] .mdcode");
+    const text = (await page.locator("[data-layer='index'] .mdcode").allTextContents()).join("\n");
+    await source.click();
+    await page.waitForSelector("[data-layer='index'] .mdshow .md");
+    return text;
+  };
+  const fixedOf = async () => (await page.locator("[data-layer='prompt'] [data-prompt]:not([data-prompt='~system']) .sfix").allTextContents()).map((x) => x.trim());
+  await page.waitForSelector("[data-layer='prompt'] .sfix .md");
   const fix0 = await fixedOf(), index0 = await indexOf();
+  check(`${tag}: индекс отрисован: документ — ссылка с именем, сырой разметки нет`, (await page.locator("[data-layer='index'] .md a[href='page/charter']").count()) === 1 && !(await page.locator("[data-layer='index'] .mdshow").innerText()).includes("](page/"), null);
   check(`${tag}: без тегов в системном промпте — закреплённое корня проекта и описание системы документов`, fix0.includes("Проект — бот, который проходит кампанию игры без человека") && fix0.includes("Работа кончается вердиктом знатока, а не кодера") && (await page.locator("[data-prompt='~system']").count()) === 1, fix0);
   check(`${tag}: закреплённого места «Бой» без тега в промпте нет`, !fix0.includes("Бой не зависит от кампании"), null);
   check(`${tag}: предложенное в системный промпт не идёт`, !fix0.includes("Сдавая работу, назови одно число: что было и что стало"), null);
@@ -86,11 +98,26 @@ for (const theme of ["light", "dark"]) {
   await page.screenshot({ path: path.join(out, `skill-${tag}.png`) });
   await crop(page, `crop-skill-${tag}.jpg`, 250);
   await page.locator("[role='tab'][aria-label='Версия для агента']").click();
-  await page.waitForSelector("[data-agent='triage']");
-  const md = await page.locator("[data-agent='triage']").textContent();
-  check(`${tag}: текст скила — версия документа для агента: закреплённое, предложенное и шаги`, md.includes("🔒") && md.includes("🟡") && md.includes("## Шаги"), md.slice(0, 200));
+  await page.waitForSelector("[data-agent='triage'][data-view='shown'] .md h1");
+  const shown = await page.locator("[data-agent='triage']").innerText();
+  check(`${tag}: текст скила отрисован: заголовок «Шаги» — заголовком, знаков разметки нет; закреплённое и предложенное на месте`, shown.includes("🔒") && shown.includes("🟡") && !shown.includes("## ") && (await page.locator("[data-agent='triage'] .md :is(h1,h2,h3)", { hasText: "Шаги" }).count()) === 1, shown.slice(0, 200));
   await page.screenshot({ path: path.join(out, `skill-agent-${tag}.png`) });
   await crop(page, `crop-agent-${tag}.jpg`, 640);
+  // исходник, как в редакторе: по кнопке у текста — те же строки с номерами
+  await page.locator(".tagent [data-md-source]").click();
+  await page.waitForSelector("[data-agent='triage'][data-view='source']");
+  const md = await page.locator("[data-agent='triage']").textContent(), lines = await page.locator("[data-agent='triage'] .mdline").count();
+  check(`${tag}: исходник — текст документа для агента строками: закреплённое, предложенное и шаги`, md.startsWith("# ") && md.includes("🔒") && md.includes("🟡") && md.includes("## Шаги") && lines === md.trimEnd().split("\n").length, { lines, head: md.slice(0, 80) });
+  await crop(page, `crop-source-${tag}.jpg`, 640);
+  await page.locator(".tagent [data-md-source]").click();
+  await page.waitForSelector("[data-agent='triage'][data-view='shown'] .md");
+
+  // адрес документа в тексте — ссылка: открывает его в пульте
+  await page.goto(`${base}/?mock&still#/docs/bot/page/deps-fight`);
+  await page.locator("[role='tab'][aria-label='Версия для агента']").click();
+  await page.locator("[data-agent='deps-fight'] .md a[href='page/flow-bug']").click();
+  await page.waitForFunction(() => location.hash.endsWith("/docs/bot/page/flow-bug"));
+  check(`${tag}: ссылка в тексте открыла документ в пульте, новой вкладки нет`, page.context().pages().length === 1, page.context().pages().length);
 
   // скил стоит в структуре проекта рядом с остальными документами
   await page.goto(`${base}/?mock&still#/docs/bot`);
@@ -118,8 +145,7 @@ for (const theme of ["light", "dark"]) {
   // изменённых документов над полем чата нет; длинной секции, что ждёт слова, — замечание «длинно»
   await page.goto(`${base}/?mock&still#/docs/bot/page/wait`);
   await page.waitForSelector("[data-list] .lrow[data-part='about-number']");
-  check(`${tag}: в списке «Ждёт слова» кнопок слова нет`, (await page.locator("[data-list] .sact button, [data-all]").count()) === 0, await page.locator("[data-list] .sact button, [data-all]").count());
-  check(`${tag}: над полем чата ничего нет, пока человек ничего не сказал`, (await page.locator(".tray").count()) === 0, await page.locator(".tray").innerText().catch(() => null));
+  check(`${tag}: в списке «Ждёт слова» кнопок слова нет`, (await page.locator("[data-list] .lrow button, [data-all]").count()) === 0 && (await page.locator("[data-list] .lrow").count()) > 3, await page.locator("[data-list] .lrow button, [data-all]").count());
   const tall = await page.locator("[data-list] .lrow").evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().height)));
   check(`${tag}: строка списка — одна строка, какой бы длинной ни была секция`, tall < 48, tall);
   await crop(page, `crop-wait-${tag}.jpg`, 560);
@@ -129,17 +155,40 @@ for (const theme of ["light", "dark"]) {
   check(`${tag}: строка списка открывает страницу на своей секции; у предложенной — только «Да»`, (await doc.locator(".sb-pop [data-word]").count()) === 1 && (await doc.locator(".sb-pop [data-word='no']").count()) === 0, await doc.locator(".sb-pop [data-word]").evaluateAll((els) => els.map((e) => e.dataset.word)));
   const long = (await page.locator("[data-notes]").getAttribute("title")) ?? "";
   check(`${tag}: длинной секции, что ждёт слова, — замечание «длинно»`, /секция ждёт слова текстом в \d+ знаков/.test(long), long);
+  // «Да» применяется сразу: окна изменений над чатом нет, секция уходит из «Ждёт слова», рабочей сессии — весть в чат
   await doc.locator(".sb-pop [data-word='yes']").click();
-  await page.waitForSelector(".tray [data-word='yes']");
-  check(`${tag}: слово, сказанное на странице, встаёт в изменения`, (await page.locator(".tray .tword").count()) === 1, await page.locator(".tray .tword").count());
+  await page.locator(".tchat").getByText("[Закреплено]").first().waitFor();
+  await page.goto(`${base}/?mock&still#/docs/bot/page/wait`);
+  await page.waitForSelector("[data-list] .lrow");
+  check(`${tag}: «Да» на странице применено сразу: секция больше не ждёт слова`, (await page.locator("[data-list] .lrow[data-part='about-number']").count()) === 0 && (await page.locator("[data-list] .lrow[data-part='about-tools']").count()) === 1, null);
+  check(`${tag}: над полем чата окна изменений нет — справа только чат`, (await page.locator(".tray, .tword, .tnotes").count()) === 0 && (await page.locator(".tchat").getByText("Сдавая работу, назови одно число").count()) > 0, null);
+  // комментарий к элементу страницы сразу уходит рабочей сессии
+  await page.goto(`${base}/?mock&still#/docs/bot/page/about`);
+  const noted = page.frameLocator("iframe[name='sb-doc']");
+  await noted.locator("[data-part='about-goal']").waitFor();
+  await page.locator(".tphead h2").click();
+  await page.keyboard.press("KeyC");
+  await noted.locator("[data-part='about-goal']").click();
+  await noted.locator(".sb-pop textarea").fill(`поправь формулировку ${tag}`);
+  await noted.locator(".sb-pop textarea").press("Enter");
+  await page.locator(".tchat").getByText(`поправь формулировку ${tag}`).first().waitFor();
+  check(`${tag}: комментарий ушёл рабочей сессии сообщением о своём документе`, (await page.locator(".tchat").getByText("page/about").count()) > 0, null);
   // слова, с которых секция началась, — данные: в выноске секции и в журнале их нет
   await page.goto(`${base}/?mock&still#/docs/bot/page/about`);
   const about = page.frameLocator("iframe[name='sb-doc']");
   await about.locator("[data-part='about-goal']").waitFor();
-  await about.locator(".sb-st").first().click();
-  await about.locator(".sb-pop .sb-state").waitFor();
-  const popText = await about.locator(".sb-pop").innerText();
-  check(`${tag}: в выноске закреплённой секции нет цитаты слов и ссылки на разговор`, !popText.includes("мы строим бота") && (await about.locator(".sb-pop [data-go^='talk/']").count()) === 0, popText);
+  await about.locator("[data-part='about-goal']").click();
+  await about.locator(".sb-pop [data-word='drop']").waitFor();
+  const popLines = (await about.locator(".sb-pop").innerText()).split("\n").map((x) => x.trim()).filter(Boolean);
+  check(`${tag}: выноска закреплённой части — её имя и «Снять», больше ничего: ни состояния словом, ни автора с датой, ни цитаты`, popLines.length === 2 && popLines[0] === "Проект — бот, который проходит кампанию игры без человека" && popLines[1] === "Снять", popLines);
+  // у нарушенной части выноска называет, что видит проверка
+  await page.goto(`${base}/?mock&still#/docs/bot/at/fight`);
+  await page.locator(".gist [data-part='move-no-fight']").click();
+  const broken = page.frameLocator("iframe[name='sb-doc']");
+  await broken.locator(".sb-pop [data-word='drop']").waitFor();
+  const badLines = (await broken.locator(".sb-pop").innerText()).split("\n").map((x) => x.trim()).filter(Boolean);
+  check(`${tag}: выноска нарушенной части — имя, «нарушено» с фактом проверки и «Снять»`, badLines.length === 3 && badLines[1] === "нарушено: move/map → fight/threat: импорт с 26 ноя." && badLines[2] === "Снять", badLines);
+  await page.screenshot({ path: path.join(out, `crop-pop-${tag}.jpg`), type: "jpeg", quality: 84, clip: { x: 256, y: 32, width: 706, height: 420 } });
   await page.goto(`${base}/?mock&still#/docs/bot/page/log`);
   await page.waitForSelector("[data-journal] .jrow");
   check(`${tag}: в строках журнала цитат нет`, (await page.locator("[data-journal] .jrow q").count()) === 0, await page.locator("[data-journal] .jrow q").count());
