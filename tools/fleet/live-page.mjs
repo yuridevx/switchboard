@@ -55,9 +55,13 @@ await check(async (t) => {
     await list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).waitFor({ state: "detached" });
     await shot("5-root");
   });
-  await t.step("экран «Наблюдение» показывает запросы", async () => {
+  await t.step("экран «Наблюдение» показывает отказ запросу", async () => {
+    // отказ делает сама проверка — сообщением сессии, которой нет: строка наблюдения есть только у отказа
+    const to = `nobody${t.tag}@${t.machine}`;
+    const r = await t.call("message", { to, text: "?" });
+    if (r.ok) throw new Error(`сообщение несуществующей сессии ${to} принято`);
     await page.goto(t.base + "/#/observe");
-    await page.getByText("message").first().waitFor();
+    await page.getByText(to).first().waitFor();
     await shot("6-observe");
   });
 });

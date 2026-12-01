@@ -332,16 +332,6 @@ export function createMock(o: MockOptions = {}) {
   ].map(([what, who, machine, textOf, agoMs], i) => ({ id: "e" + i, at: T - (agoMs as number), what: what as string, who: who as string, ...(machine ? { machine: machine as string } : {}), text: textOf as string, trace: "t" + (0x51a7 + i * 733).toString(36) }));
 
   const obs: ObsRow[] = [];
-  const TYPES: Array<[string, string, Span[]]> = [
-    ["message", "site@laptop", [{ part: "services", ms: 4 }, { part: "platform", ms: 3 }, { part: "host", ms: 21 }]],
-    ["session.history", "docs@laptop", [{ part: "services", ms: 3 }, { part: "platform", ms: 2 }, { part: "host", ms: 64 }]],
-    ["points.list", "", [{ part: "services", ms: 6 }, { part: "archive", ms: 38 }]],
-    ["prefs.get", "", [{ part: "services", ms: 2 }, { part: "prefs", ms: 5 }]],
-    ["account.list", "@server", [{ part: "services", ms: 3 }, { part: "platform", ms: 2 }, { part: "host", ms: 180 }]],
-    ["session.update", "ingest@server", [{ part: "services", ms: 3 }, { part: "platform", ms: 3 }, { part: "host", ms: 44 }]],
-    ["analytics.query", "", [{ part: "services", ms: 4 }, { part: "analytics", ms: 420 }]],
-    ["ledger.read", "", [{ part: "services", ms: 2 }, { part: "ledger", ms: 9 }]],
-  ];
   const FAILS: Array<[string, string, string, string, Span[]]> = [
     ["message", "crawler@base2", "offline", "машина base2 не на связи", [{ part: "services", ms: 3 }, { part: "platform", ms: 2 }]],
     ["builds.deploy", "", "forbidden", "нужен админ флота", [{ part: "services", ms: 2 }]],
@@ -350,16 +340,10 @@ export function createMock(o: MockOptions = {}) {
     ["shell.run", "@server", "timeout", "Host не ответил за 120 с", [{ part: "services", ms: 3 }, { part: "platform", ms: 120_000 }]],
   ];
   const FROM = ["pult" + ME, "pult" + ME, "phone" + ME, "pult" + ANYA, "site@laptop", "lead@laptop", "@server"];
-  for (let i = 0; i < 90; i++) {
-    const failed = i % 11 === 4;
-    if (failed) {
-      const [type, to, word, why, spans] = FAILS[(i / 11) % FAILS.length | 0];
-      obs.push({ trace: "t" + (0x9c41 + i * 977).toString(36), at: T - i * 97_000, type, from: FROM[i % FROM.length], ...(to ? { to } : {}), ok: false, word, why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
-    } else {
-      const [type, to, base] = TYPES[i % TYPES.length];
-      const spans = base.map((s, j) => ({ part: s.part, ms: Math.max(1, Math.round(s.ms * (0.6 + ((i * 7 + j * 3) % 10) / 8))) }));
-      obs.push({ trace: "t" + (0x9c41 + i * 977).toString(36), at: T - i * 97_000, type, from: FROM[i % FROM.length], ...(to ? { to } : {}), ok: true, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
-    }
+  // строка наблюдения есть только у отказа: восемь за последний час, дальше — раз в 26 минут на сутки назад
+  for (let i = 0; i < 60; i++) {
+    const [type, to, word, why, spans] = FAILS[i % FAILS.length];
+    obs.push({ trace: "t" + (0x9c41 + i * 977).toString(36), at: T - (i < 8 ? i * 7 * MIN : (i - 5) * 26 * MIN), type, from: FROM[i % FROM.length], ...(to ? { to } : {}), word, why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
   }
   const journal = (machine: string) => {
     const parts = ["host", "host", "keeper", "holder", "host"];
@@ -835,24 +819,20 @@ export function createMock(o: MockOptions = {}) {
       return { rows: KEYS[f.by].map(([k, w], i) => mk(k, (w * days) / 7, i)) };
     },
     "obs.recent": (f) => {
-      const all = obs.filter((r) => (!f.name || r.type.startsWith(f.name)) && (!f.failed || !r.ok) && (!f.of || r.trace === f.of));
+      const all = obs.filter((r) => (!f.name || r.type.startsWith(f.name)) && (!f.of || r.trace === f.of));
       const p = page(all, f.before, f.limit ?? 60, (r) => r.at);
       return { rows: p.items, more: p.more };
     },
     "obs.stats": (f) => {
-      const inRange = obs.filter((r) => r.at >= f.since && r.at <= f.until);
-      const by = new Map<string, number[]>(), bad = new Map<string, number>();
-      for (const r of inRange) {
-        (by.get(r.type) ?? (by.set(r.type, []), by.get(r.type)!)).push(r.ms);
-        if (!r.ok) bad.set(r.type, (bad.get(r.type) ?? 0) + 1);
-      }
-      const q = (a: number[], p: number) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))];
+      const inRange = obs.filter((r) => r.at >= f.since && r.at <= f.until && r.type !== "report");
+      const by = new Map<string, number>();
+      for (const r of inRange) by.set(r.type, (by.get(r.type) ?? 0) + 1);
       const step = Math.max(MIN, (f.until - f.since) / 24);
       const buckets = Array.from({ length: 24 }, (_, i) => {
-        const a = f.since + i * step, rows = inRange.filter((r) => r.at >= a && r.at < a + step);
-        return { at: a, n: rows.length, failed: rows.filter((r) => !r.ok).length };
+        const a = f.since + i * step;
+        return { at: a, failed: inRange.filter((r) => r.at >= a && r.at < a + step).length };
       });
-      return { types: [...by].map(([type, ms]) => ({ type, n: ms.length, failed: bad.get(type) ?? 0, p50: q(ms, 0.5), p95: q(ms, 0.95) })).sort((a, b) => b.n - a.n), buckets };
+      return { types: [...by].map(([type, failed]) => ({ type, failed })).sort((a, b) => b.failed - a.failed), buckets };
     },
   };
 
@@ -889,7 +869,7 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
-    if (!f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), ok: r.ok, ...(r.ok ? {} : { word: r.error, why: r.why }), ms: spans.reduce((a, s) => a + s.ms, 0), spans });
+    if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
     return r;
   };
 

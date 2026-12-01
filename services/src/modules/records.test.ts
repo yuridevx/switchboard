@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { LedgerEvent, ObsRow } from "@sb/protocol";
+import { fail, type LedgerEvent, type ObsRow } from "@sb/protocol";
 import { note } from "./obs/obs.ts";
 import { stand } from "../../test/stand.ts";
 
@@ -86,23 +86,23 @@ describe("журнал флота", () => {
 });
 
 describe("наблюдение", () => {
-  it("сводка: число, отказы, медиана и 95-й процентиль по именам; строки старше недели убираются", async () => {
+  it("отказы за период — числом по именам и по времени; один отказ находится по номеру запроса", async () => {
     const s = stand();
     const now = Date.now();
-    const row = (ms: number, ok: boolean, at = now, type = "message"): ObsRow => ({ trace: "t" + ms, at, type, from: "pult~yuri@example.com", to: "site@laptop", ok, ms, ...(ok ? {} : { word: "offline" }) });
-    await note(s.env, s.fleet, row(1, true, now - 8 * 24 * 3600 * 1000));
-    for (let i = 1; i <= 20; i++) await note(s.env, s.fleet, row(i * 10, i !== 20, now - i));
-    const stats = (await s.ask("obs.stats", { since: now - 60_000, until: now + 1 })).result as { types: Record<string, unknown>[]; buckets: { n: number; failed: number }[] };
-    expect(stats.types).toEqual([{ type: "message", n: 20, failed: 1, p50: 110, p95: 200 }]);
-    expect(stats.buckets.reduce((n, b) => n + b.n, 0)).toBe(20);
-    const failed = (await s.ask("obs.recent", { failed: true })).result as { rows: ObsRow[] };
-    expect(failed.rows).toMatchObject([{ ms: 200, word: "offline", ok: false }]);
-    expect(((await s.ask("obs.recent", { of: "t1" })).result as { rows: ObsRow[] }).rows).toHaveLength(0);
-    expect(((await s.ask("obs.recent", { of: "t50" })).result as { rows: ObsRow[] }).rows).toMatchObject([{ ms: 50 }]);
+    const row = (ms: number, type = "message", at = now - ms): ObsRow => ({ trace: "t" + ms, at, type, from: "pult~yuri@example.com", to: "site@laptop", ms, word: "offline" });
+    await note(s.env, s.fleet, row(1, "message", now - 120_000));
+    for (let i = 1; i <= 3; i++) await note(s.env, s.fleet, row(i * 10));
+    await note(s.env, s.fleet, row(50, "shell.run"));
+    const stats = (await s.ask("obs.stats", { since: now - 60_000, until: now + 1 })).result as { types: Record<string, unknown>[]; buckets: { failed: number }[] };
+    expect(stats.types).toEqual([{ type: "message", failed: 3 }, { type: "shell.run", failed: 1 }]);
+    expect(stats.buckets.reduce((n, b) => n + b.failed, 0)).toBe(4);
+    expect(((await s.ask("obs.recent", { of: "t7" })).result as { rows: ObsRow[] }).rows).toHaveLength(0);
+    expect(((await s.ask("obs.recent", { of: "t50" })).result as { rows: ObsRow[] }).rows).toMatchObject([{ ms: 50, type: "shell.run", word: "offline" }]);
   });
 
   it("строку о чужой машине видит только тот, кто до неё достаёт; ошибка страницы принимается", async () => {
     const s = stand();
+    s.state.answer = (f) => fail(f.id!, "busy", "машина занята");
     await s.ask("shell.info", { to: "@oleg-mac" }, "koleg1");
     expect(((await s.ask("obs.recent", {}, "kanya1")).result as { rows: ObsRow[] }).rows).toHaveLength(0);
     expect(((await s.ask("obs.recent", {}, "koleg1")).result as { rows: ObsRow[] }).rows).toMatchObject([{ type: "shell.info", to: "@oleg-mac" }]);

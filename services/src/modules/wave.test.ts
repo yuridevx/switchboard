@@ -1,14 +1,16 @@
 // Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, страницы разговора,
 // вызовы модели, хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ArchPoint, type ArchSession, type KeyRow, type LedgerEvent, type ModelCall, type ObsRow, type SdkEvent, type SessionRow, sha256hex } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, type HostMetrics, type KeyRow, type LedgerEvent, type ModelCall, type ObsRow, type SdkEvent, type SessionRow, sha256hex } from "@sb/protocol";
 import type { Env, Outside, PointNote } from "../env.ts";
 import { consume } from "./analytics/analytics.ts";
+import { drop, fire } from "./clock/clock.ts";
+import { type Op, records } from "../records.ts";
 import { lead } from "./keys/contract.ts";
 import { blockKey, costOf, expiries } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
-import { type Stand, stand } from "../../test/stand.ts";
+import { env, type Stand, stand } from "../../test/stand.ts";
 
 const DAY = 86_400_000;
 afterEach(() => vi.useRealTimers());
@@ -853,21 +855,90 @@ describe("наблюдение: оповещение о сбоях", () => {
     expect(pushes(s)).toEqual(["kanya11", "kyura11"]);
   });
 
-  it("доля отказов выше порога — одно оповещение; ниже числа запросов — молчит", async () => {
+});
+
+/* Эталоны дизайна «Расход Cloudflare и список документов», шаг «Строка — только об отказе». Номер эталона — номер теста. */
+describe("наблюдение: строка только об отказе", () => {
+  /** Записи флота с подслушанными запросами к базе: имя объекта и текст каждого запроса. */
+  const spied = (seen: { name: string; sql: string }[]) => {
+    const names = new Map<string, string>();
+    return {
+      idFromName(name: string) {
+        const id = env.RECORDS.idFromName(name);
+        names.set(id.toString(), name);
+        return id;
+      },
+      get(id: DurableObjectId) {
+        const stub = env.RECORDS.get(id), name = names.get(id.toString())!;
+        return {
+          run: (schema: string[], ops: Op[]) => (seen.push(...ops.map(([sql]) => ({ name, sql }))), stub.run(schema, ops)),
+          wake: (n: string, at: number | null) => stub.wake(n, at),
+          wipe: () => stub.wipe(),
+        };
+      },
+    } as unknown as Env["RECORDS"];
+  };
+  const metrics = (at: number): HostMetrics => ({ at, build: 5, sessions: { idle: 2, busy: 1 }, queue: 1, provider: { n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 }, crashes: 0, resumes: 0 });
+  const watch = (s: Stand) => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
+
+  // эталон 11 — факт: замер прода 24 нояб. — 1 дек., 24 тыс. прочитанных строк на каждый запрос служб
+  it("11 · удачный запрос в базу наблюдения не ходит; число машины — одна запись без чистки и счёта", async () => {
+    const seen: { name: string; sql: string }[] = [];
+    const s = stand(undefined, { env: { RECORDS: spied(seen) } });
+    const obs = () => seen.filter((x) => x.name === `${s.fleet}/obs`).map((x) => x.sql.split(" ")[0]);
+    expect((await s.ask("prefs.set", { scope: "me", name: "a", value: 1 })).ok).toBe(true);
+    expect((await s.ask("message", { to: "site@laptop", text: "привет" })).ok).toBe(true);
+    expect(obs()).toEqual([]);
+    expect((await s.ask("obs.metrics", metrics(Date.now()), "klaptop")).ok).toBe(true);
+    expect(obs()).toEqual(["INSERT"]);
+    await drop(s.env, s.fleet, { id: "obs.watch" });
+  });
+
+  // эталон 12 — слово пользователя 1 дек.: «пишет зачем, если всё норм?»; порог по умолчанию — замер прода, здесь он задан настройкой
+  it("12 · отказ — строка: что, кто, слово, причина, путь; отказов набралось — одно оповещение, до порога тихо", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
     await subscribe(s, "kyura1");
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { rate: 0.5, min: 6 } });
-    const refused = () => s.ask("keys.set", { name: "k", protocol: "p", value: "v" }, "kanya1");
-    // до порога числа запросов (subscribe, prefs.set и три отказа — пять строк)
+    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { min: 5 } });
+    const refused = () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1");
+    const first = await refused();
+    const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
+    expect(rows).toMatchObject([{ trace: first.trace, type: "message", from: "pult~anya@example.com", word: "forbidden", why: "до машины oleg-mac вы не достаёте", spans: [{ part: "services" }] }]);
     for (let i = 0; i < 3; i++) await refused();
     expect(pushes(s)).toHaveLength(0);
-    for (let i = 0; i < 4; i++) await refused();
+    await refused();
     expect(pushes(s)).toHaveLength(1);
+    // та же причина в пределах получаса — молчит
+    await refused();
+    expect(pushes(s)).toHaveLength(1);
+  });
+
+  // эталон 13 — чьё: код (срок хранения — неделя)
+  it("13 · минутный срок убирает строки старше недели во всех пяти таблицах наблюдения; свежие остаются", async () => {
+    const s = stand();
+    const now = Date.now(), old = now - 8 * DAY;
+    await s.ask("obs.metrics", metrics(now), "klaptop");
+    const db = records(s.env, s.fleet, "obs", []);
+    for (const at of [old, now - DAY])
+      await db.batch([
+        ["INSERT INTO refused (trace, at, type, src, ms) VALUES ('t', ?, 'message', 'a', 1)", at],
+        ["INSERT INTO reports (at, part, level, msg, who) VALUES (?, 'web', 'error', 'm', 'a')", at],
+        ["INSERT INTO fails (id, at, what, who) VALUES (?, ?, 'host.failed', '@laptop')", "f" + at, at],
+        ["INSERT INTO alerts (kind, at) VALUES (?, ?)", "k" + at, at],
+        ["INSERT INTO hosts (machine, at, data) VALUES ('server', ?, '{}')", at],
+      ]);
+    const TABLES = ["refused", "reports", "fails", "alerts", "hosts"];
+    const count = async (where: string) => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, (await db.first<{ n: number }>(`SELECT count(*) AS n FROM ${t} WHERE ${where}`, now - 7 * DAY))!.n])));
+    expect(await count("at < ?")).toEqual({ refused: 1, reports: 1, fails: 1, alerts: 1, hosts: 1 });
+    expect(await fire(s.env, s.fleet, watch(s), now + 61_000)).toBe(1);
+    expect(await count("at < ?")).toEqual({ refused: 0, reports: 0, fails: 0, alerts: 0, hosts: 0 });
+    // свежее на месте: по строке на таблицу, у чисел машин — ещё число laptop, у оповещений — отметка сверки
+    expect(await count("at >= ?")).toEqual({ refused: 1, reports: 1, fails: 1, alerts: 2, hosts: 2 });
+    await drop(s.env, s.fleet, { id: "obs.watch" });
   });
 });
 
 describe("наблюдение: сводка и поиск", () => {
-  it("здоровье флота одним ответом: машины, сессии, отказы, медленные запросы, сбои частей, ошибки с места", async () => {
+  it("здоровье флота одним ответом: машины, сессии, отказы за час, сбои частей, ошибки с места", async () => {
     const s = stand();
     s.state.sessions = [
       { callsign: "a@laptop", state: "failed", spec: { name: "a", cwd: "~" }, by: "~yuri@example.com", since: 1 },
@@ -881,8 +952,7 @@ describe("наблюдение: сводка и поиск", () => {
     const h = (await s.ask("obs.health")).result as any;
     expect(h.machines).toEqual({ total: 4, online: 3, offline: [{ name: "oleg-mac", since: s.machines[3]!.since }] });
     expect(h.sessions).toEqual({ total: 3, failed: ["a@laptop", "c@oleg-mac"], waiting: 1 });
-    expect(h.requests).toMatchObject({ n: 3, failed: 1 });
-    expect(h.slow.length).toBeGreaterThan(0);
+    expect(h.refused).toBe(1);
     expect(h.failures).toMatchObject([{ what: "host.failed", machine: "laptop", text: "второе падение", who: "@laptop" }]);
     expect(h.reports).toMatchObject([{ part: "web", level: "error", msg: "экран «Работа» упал", who: "pult~anya@example.com" }]);
     // Аня не достаёт до oleg-mac: его машины и сессии в её сводке нет
@@ -891,17 +961,18 @@ describe("наблюдение: сводка и поиск", () => {
     expect(anya.sessions.failed).toEqual(["a@laptop"]);
   });
 
-  it("ошибка с места видна в списке запросов строкой report; поиск по началу имени запроса", async () => {
+  it("ошибка с места видна в списке отказов строкой report; поиск по началу имени запроса", async () => {
     const s = stand();
-    await s.ask("prefs.get", { scope: "me" });
-    await s.ask("prefs.set", { scope: "me", name: "a", value: 1 });
-    await s.ask("ledger.read", {});
+    await s.ask("prefs.get", { scope: "nobody" });
+    await s.ask("prefs.set", { scope: "nobody", name: "a", value: 1 });
+    await s.ask("ledger.read", { limit: "много" });
     await s.ask("obs.report", { part: "host", level: "warn", msg: "сведение кусочков не прошло" }, "klaptop");
     const recent = async (f: Record<string, unknown>) => ((await s.ask("obs.recent", f)).result as { rows: ObsRow[] }).rows;
     expect((await recent({ name: "prefs." })).map((r) => r.type).sort()).toEqual(["prefs.get", "prefs.set"]);
-    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", ok: false, word: "warn", why: "host: сведение кусочков не прошло" }]);
+    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", word: "warn", why: "host: сведение кусочков не прошло" }]);
     // в сводке по именам ошибок с места нет: это не запросы
-    const stats = (await s.ask("obs.stats", { since: 0, until: Date.now() + 1 })).result as { types: { type: string }[] };
-    expect(stats.types.map((t) => t.type)).not.toContain("report");
+    const stats = (await s.ask("obs.stats", { since: 0, until: Date.now() + 1 })).result as { types: { type: string; failed: number }[]; buckets: { failed: number }[] };
+    expect(stats.types.map((t) => [t.type, t.failed]).sort()).toEqual([["ledger.read", 1], ["prefs.get", 1], ["prefs.set", 1]]);
+    expect(stats.buckets.reduce((n, b) => n + b.failed, 0)).toBe(3);
   });
 });

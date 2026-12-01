@@ -220,12 +220,15 @@ describe("мок флота", () => {
     await expect(api.call(analyticsQuery, { by: "day", since: "2026-11-01", until: "2026-11-07" })).rejects.toMatchObject({ word: "analytics_unavailable" });
     await expect(api.call(pointsList, {})).resolves.toBeDefined();
   });
-  it("каждый запрос оставляет строку наблюдения с отрезками пути и исходом", async () => {
+  it("отказ оставляет строку наблюдения с отрезками пути и словом; удачный запрос — нет", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     await api.call(message, { to: "crawler@base2", text: "?" }).catch(() => {});
-    const { rows } = await api.call(obsRecent, { failed: true, limit: 1 });
-    expect(rows[0]).toMatchObject({ type: "message", to: "crawler@base2", ok: false, word: "offline" });
+    const before = (await api.call(obsRecent, { limit: 500 })).rows.length;
+    await api.call(prefsGet, { scope: "me" });
+    expect((await api.call(obsRecent, { limit: 500 })).rows).toHaveLength(before);
+    const { rows } = await api.call(obsRecent, { limit: 1 });
+    expect(rows[0]).toMatchObject({ type: "message", to: "crawler@base2", word: "offline" });
     expect(rows[0].spans!.map((s) => s.part)).toEqual(["services", "platform", "host"]);
   });
 });

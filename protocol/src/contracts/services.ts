@@ -389,32 +389,33 @@ export const logQuery = request("log.query", {
 
 /* ===== Наблюдение (obs) ===== */
 
+/** Строка наблюдения — отказ запросу или ошибка, пойманная на месте (type report). Об удачном запросе строки нет: его хранит журнал Worker'ов. */
 export const ObsRow = z.object({
-  trace: z.string(), at: z.number(), type: z.string(), from: z.string(), to: z.string().optional(), ok: z.boolean(), word: z.string().optional(), why: z.string().optional(),
+  trace: z.string(), at: z.number(), type: z.string(), from: z.string(), to: z.string().optional(), word: z.string().optional(), why: z.string().optional(),
   ms: z.number(), spans: z.array(z.object({ part: z.string(), ms: z.number() })).optional(),
 });
 export type ObsRow = z.infer<typeof ObsRow>;
 export const obsRecent = request("obs.recent", {
-  owner: "obs", target: "service", tool: "Последние запросы флота с исходом и временем по частям. name — имя запроса (или его начало), failed — только отказы, of — один запрос по его trace.", example: {"failed":true,"limit":20}, reads: true,
+  owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace.", example: {"limit":20}, reads: true,
   // of — строки одного запроса по его trace. Поле trace здесь не работает: это имя занято конвертом кадра.
   // name — имя запроса. Поле type здесь не работает: это имя занято конвертом кадра.
-  input: z.object({ type: z.string().optional(), name: z.string().optional(), failed: z.boolean().optional(), trace: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
+  input: z.object({ type: z.string().optional(), name: z.string().optional(), trace: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(ObsRow), more: z.boolean() }),
 });
 export const obsStats = request("obs.stats", {
-  owner: "obs", target: "service", tool: "Сводка запросов флота за период: число, отказы, медиана и 95-й процентиль времени по именам.", example: {"since":1794700000000,"until":1794786400000}, reads: true,
+  owner: "obs", target: "service", tool: "Отказы флота за период: число по именам запросов и по времени.", example: {"since":1794700000000,"until":1794786400000}, reads: true,
   input: z.object({ since: z.number(), until: z.number() }),
-  output: z.object({ types: z.array(z.object({ type: z.string(), n: z.number(), failed: z.number(), p50: z.number(), p95: z.number() })), buckets: z.array(z.object({ at: z.number(), n: z.number(), failed: z.number() })) }),
+  output: z.object({ types: z.array(z.object({ type: z.string(), failed: z.number() })), buckets: z.array(z.object({ at: z.number(), failed: z.number() })) }),
 });
-/** Сводка здоровья флота одним ответом: машины, отказы за час, медленные запросы, последние сбои частей и ошибки, пойманные на месте. */
+/** Сводка здоровья флота одним ответом: машины, отказы за час, последние сбои частей и ошибки, пойманные на месте. */
 export const obsHealth = request("obs.health", {
-  owner: "obs", target: "service", tool: "Здоровье флота: машины на связи и без связи, доля отказов за час, самые медленные запросы, последние сбои частей и ошибки страницы и Host.", example: {}, reads: true,
+  owner: "obs", target: "service", tool: "Здоровье флота: машины на связи и без связи, число отказов за час, последние сбои частей и ошибки страницы и Host.", example: {}, reads: true,
   input: Empty,
   output: z.object({
     machines: z.object({ total: z.number(), online: z.number(), offline: z.array(z.object({ name: z.string(), since: z.number() })) }),
     sessions: z.object({ total: z.number(), failed: z.array(z.string()), waiting: z.number() }),
-    requests: z.object({ n: z.number(), failed: z.number(), rate: z.number() }),
-    slow: z.array(z.object({ type: z.string(), p95: z.number(), n: z.number() })),
+    /** отказов за час */
+    refused: z.number(),
     failures: z.array(LedgerEvent),
     reports: z.array(z.object({ at: z.number(), part: z.string(), level: z.string(), msg: z.string(), who: z.string() })),
     /** последние числа Host каждой машины */

@@ -1,0 +1,572 @@
+<title>Расход Cloudflare и список документов</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху вся система одной схемой; ниже — та же привычка, что у поиска по файлам памяти; живой поиск на трёх документах; вызовы и ответы; числа с прода; журнал; эталоны; развилки; гейт; порядок */
+:root {
+  --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7; --chg: #fff3b0;
+  --hit: #ffe27a; --hit-fg: #1c211f; --fail: #c0392b; --fail-soft: #f9e2df;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --hit: #7a6412; --hit-fg: #fff6d0; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --hit: #7a6412; --hit-fg: #fff6d0; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 Inter, system-ui, sans-serif; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 96px; }
+main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+h1, h2 { font-family: "Space Grotesk", Inter, sans-serif; text-wrap: balance; margin: 0; }
+h1 { font-size: 34px; line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { margin: 0; font: 600 14px Inter, sans-serif; }
+.lead { color: var(--muted); max-width: 66ch; margin: 8px 0 0; }
+section { display: flex; flex-direction: column; gap: 14px; border-radius: 14px; scroll-margin-top: 16px; padding: 14px; margin: -14px; }
+section.read > h2::after { content: " ✓ прочитал"; font: 500 12px Inter, sans-serif; color: var(--accent); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+.chg { background: var(--chg); border-radius: 4px; }
+.say { border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 10px 10px 0; padding: 10px 14px; min-height: 44px; }
+.say b { font-weight: 600; }
+.say pre { margin: 8px 0 0; }
+pre { font: 12.5px/1.45 "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 4px; padding: 1px 5px; }
+
+.dia { overflow-x: auto; }
+.dia svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.dia text { font: 500 13px Inter, sans-serif; fill: var(--fg); }
+.dia text.s { font-size: 11.5px; fill: var(--muted); font-weight: 400; }
+.dia text.z { font: 600 12px Inter, sans-serif; fill: var(--accent); }
+.dia marker path { fill: var(--muted); }
+.zone { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 5; opacity: .55; }
+.n, .a { cursor: pointer; }
+.n rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.n.new rect { fill: var(--new-soft); stroke: var(--new); }
+.n:hover rect, .n.on rect, .n:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+.a path { stroke: var(--muted); stroke-width: 1.8; fill: none; }
+.a path.hit { stroke: transparent; stroke-width: 18; }
+.a:hover path:not(.hit), .a.on path:not(.hit) { stroke: var(--accent); stroke-width: 2.8; }
+.a:hover text, .a.on text { fill: var(--accent); }
+.n:focus, .a:focus { outline: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--line); background: var(--card); vertical-align: -2px; margin-right: 5px; }
+.legend i.new { background: var(--new-soft); border-color: var(--new); }
+
+/* пары «память — документы» */
+.pairs { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 6px; align-items: stretch; font: inherit; color: var(--fg); background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+.pair > span { background: var(--card); border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 12px; min-width: 0; }
+.pair > span small { display: block; color: var(--muted); font-size: 12px; }
+.pair > i { align-self: center; text-align: center; color: var(--muted); font-style: normal; font-size: 18px; }
+.pair > span.new { background: var(--new-soft); border-color: var(--new); }
+.pair > span.none { border-style: dashed; color: var(--muted); }
+.pair:hover > span, .pair.on > span, .pair:focus-visible > span { border-color: var(--accent); }
+.pair:focus { outline: none; }
+.heads { display: grid; grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr); gap: 6px; color: var(--muted); font: 500 12.5px Inter, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+
+/* живой поиск */
+.try { display: flex; flex-direction: column; gap: 12px; }
+.ctl { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.ctl label { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ctl input[type="text"] { font: 13px "JetBrains Mono", ui-monospace, monospace; color: var(--fg); background: var(--code); border: 1.5px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 220px; max-width: 100%; }
+.ctl input[type="text"]:focus-visible { outline: none; border-color: var(--accent); }
+.chip { font: 12.5px Inter, sans-serif; color: var(--fg); background: var(--card); border: 1.5px solid var(--line); border-radius: 99px; padding: 4px 11px; cursor: pointer; }
+.chip.mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); outline: none; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.col > h3 { color: var(--muted); font-weight: 500; font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; }
+.res { display: flex; flex-direction: column; gap: 8px; }
+.docres { border: 1.5px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+.docres header { padding: 7px 10px; background: var(--soft); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 4px 10px; justify-content: space-between; }
+.docres header b { font: 500 12.5px "JetBrains Mono", ui-monospace, monospace; }
+.docres header span { color: var(--muted); }
+.hl { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; width: 100%; font: 12.5px/1.45 "JetBrains Mono", ui-monospace, monospace; color: var(--fg); background: none; border: none; border-top: 1px solid var(--line); padding: 5px 10px; text-align: left; cursor: pointer; white-space: pre-wrap; word-break: break-word; }
+.hl > i { color: var(--muted); font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.hl.ctx { color: var(--muted); }
+.hl:hover, .hl.on, .hl:focus-visible { background: var(--accent-soft); outline: none; }
+.hl mark { background: var(--hit); color: var(--hit-fg); border-radius: 2px; }
+.none { color: var(--muted); font-size: 13px; }
+.sum { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* числа */
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.tile b { display: block; font: 600 24px "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: 13px; }
+.tile { cursor: pointer; font: inherit; color: var(--fg); text-align: left; }
+.tile:hover, .tile.on, .tile:focus-visible { border-color: var(--accent); outline: none; }
+.bars { display: flex; flex-direction: column; gap: 14px; }
+.bar { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 13px; }
+.track { position: relative; height: 30px; background: var(--soft); border-radius: 6px; }
+.track > button { position: absolute; top: 0; bottom: 0; border: none; padding: 0; cursor: pointer; min-width: 3px; }
+.track > button.b1 { background: var(--fail); border-radius: 6px 0 0 6px; }
+.track > button.b2 { background: var(--new); }
+.track > button.g1 { background: var(--accent); border-radius: 6px 0 0 6px; }
+.track > button:hover, .track > button.on, .track > button:focus-visible { outline: 2.5px solid var(--fg); outline-offset: 1px; }
+.track > .lim { position: absolute; top: -5px; bottom: -5px; width: 0; border-left: 2px dashed var(--fg); pointer-events: none; }
+.barnote { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); padding-left: 106px; font-variant-numeric: tabular-nums; }
+.barnote i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+@media (max-width: 520px) { .bar { grid-template-columns: 1fr; gap: 4px; } .barnote { padding-left: 0; } }
+
+/* вызовы */
+.calls { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.call { display: flex; flex-direction: column; gap: 8px; }
+.call h3 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.call h3 small { font: 500 11px Inter, sans-serif; color: var(--new); border: 1px solid var(--new); border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.fld { display: flex; flex-wrap: wrap; gap: 6px; }
+.fld button { font: 12px "JetBrains Mono", ui-monospace, monospace; color: var(--fg); background: var(--code); border: 1.5px solid transparent; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+.fld button.new { background: var(--new-soft); border-color: var(--new); }
+.fld button.gone { text-decoration: line-through; color: var(--muted); }
+.fld button:hover, .fld button.on, .fld button:focus-visible { border-color: var(--accent); outline: none; }
+.fld > span { font-size: 12px; color: var(--muted); align-self: center; }
+
+/* эталоны */
+.et { display: flex; flex-direction: column; gap: 8px; }
+.et h3 { display: flex; justify-content: space-between; gap: 8px; }
+.et h3 small { font: 500 11px Inter, sans-serif; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; white-space: nowrap; height: fit-content; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+.flow span { background: var(--soft); border-radius: 6px; padding: 3px 8px; font-family: "JetBrains Mono", monospace; font-size: 12px; }
+.flow span.ok { background: var(--accent-soft); color: var(--accent); }
+.flow span.no { background: var(--fail-soft); color: var(--fail); }
+.flow i { color: var(--muted); font-style: normal; }
+
+/* развилки */
+.fork { display: flex; flex-direction: column; gap: 10px; }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.opt { border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+.opt.rec { border-color: var(--accent); background: var(--accent-soft); }
+.opt b { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+.opt.rec b { color: var(--accent); }
+
+.steps { display: flex; flex-direction: column; gap: 10px; }
+.step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; }
+.step > b { width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font: 600 15px "Space Grotesk", sans-serif; }
+.step h3 { margin: 4px 0 4px; font-size: 15px; }
+.step p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.step p.done { color: var(--fg); margin-top: 6px; }
+.step p.done::before { content: "Готово: "; font-weight: 600; color: var(--accent); }
+/* правки архитектора: жёлтое там, где у элемента свой фон */
+.fld button.chg, .opt.chg, .card.chg { background: var(--chg); }
+.n.chg rect { fill: var(--chg); }
+.a.chg path.hit { stroke: var(--chg); }
+.pair > span.chg, .flow span.chg, .meter.chg, .step p.chg { background: var(--chg); }
+.step p.chg { border-radius: 4px; padding: 2px 6px; margin-left: -6px; }
+.meter { display: grid; grid-template-columns: 150px minmax(0, 1fr) 150px; gap: 10px; align-items: center; font-size: 13px; width: 100%; background: none; border: none; color: var(--fg); font-family: inherit; padding: 4px 0; cursor: pointer; text-align: left; }
+.meter .track { height: 22px; overflow: hidden; }
+.meter .track > i { position: absolute; top: 0; bottom: 0; left: 0; display: block; }
+.meter .track > i.was { background: var(--fail); opacity: .85; }
+.meter .track > i.now { background: var(--accent); }
+.meter .track > .lim { top: 0; bottom: 0; }
+.meter b { font: 600 13px "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; text-align: right; }
+.meter:hover .track, .meter.on .track, .meter:focus-visible .track { outline: 2px solid var(--accent); outline-offset: 1px; }
+.meter:focus { outline: none; }
+@media (max-width: 560px) { .meter { grid-template-columns: 1fr; gap: 2px; } .meter b { text-align: left; } }
+</style>
+
+<main>
+<header>
+  <h1>Расход Cloudflare и список документов</h1>
+  <p class="lead">Система платит Cloudflare за работу, которую никто не просил: пять мест, пять правок. Одна из них — список документов: сессии — текст, экрану — реестр, и только когда в нём есть новое.</p>
+</header>
+
+<section id="bill" data-block>
+  <h2>Счёт за месяц</h2>
+  <div class="card bars">
+    <button class="meter" data-i="b-read"><span>чтение строк базы</span><span class="track"><i class="was" style="width:99.3%"></i><i class="now" style="width:0.7%"></i><span class="lim" style="left:37.0%"></span></span><b>268 % → ~2 %</b></button>
+    <button class="meter" data-i="b-doreq"><span>запросы к объектам</span><span class="track"><i class="was" style="width:100.0%"></i><i class="now" style="width:100.0%"></i><span class="lim" style="left:37.0%"></span></span><b>1 250 % → <span class="chg" data-chg="u-meter-doreq">~760 %</span></b></button>
+    <button class="meter" data-i="b-dur"><span>время объектов в памяти</span><span class="track"><i class="was" style="width:39.3%"></i><i class="now" style="width:10.0%"></i><span class="lim" style="left:37.0%"></span></span><b>106 % → ~27 %</b></button>
+    <button class="meter" data-i="b-req"><span>запросы к Worker'ам</span><span class="track"><i class="was" style="width:26.3%"></i><i class="now" style="width:18.5%"></i><span class="lim" style="left:37.0%"></span></span><b>71 % → ~50 %</b></button>
+    <button class="meter" data-i="b-write"><span>запись строк базы</span><span class="track"><i class="was" style="width:11.9%"></i><i class="now" style="width:2.2%"></i><span class="lim" style="left:37.0%"></span></span><b>32 % → <span class="chg" data-chg="u-meter-write">~6 %</span></b></button>
+    <button class="meter chg" data-chg="arch-bill-queue" data-i="b-queue"><span>операции очереди</span><span class="track"><i class="now" style="width:11.1%"></i><span class="lim" style="left:37.0%"></span></span><b>+ ~30 %</b></button>
+    <div class="barnote"><span><i style="background:var(--fail)"></i>сегодня</span><span><i style="background:var(--accent)"></i>по дизайну</span><span>┆ включено в подписку — 100 %</span></div>
+  </div>
+  <div class="grid">
+    <button class="card tile" data-i="b-money"><b>$44 → <span class="chg" data-chg="u-money">~$1</span></b><span>в месяц сверх подписки</span></button>
+    <button class="card tile chg" data-chg="arch-bill-one" data-i="b-one"><b>95 %</b><span>переплаты — чистка без индекса на каждый запрос: две строки кода</span></button>
+  </div>
+  <div class="say">Нажми на полосу или число.</div>
+</section>
+
+<section id="where" data-block>
+  <h2>Пять мест — пять правок</h2>
+  <div class="heads"><span>Где теряем</span><span></span><span>Что делаем</span></div>
+  <div class="pairs">
+    <button class="pair" data-i="c-obs"><span>Запись о каждом запросе<small>89 тыс. строк в сутки, читают их единицы раз; заодно чистит и считает: 24 тыс. прочитанных строк на запрос</small></span><i>→</i><span class="new chg" data-chg="u-fail">строка — только об отказе<small>удачный запрос в базу наблюдения не ходит; <span class="chg" data-chg="arch-clean">чистка всех пяти таблиц наблюдения — в одном месте, раз в минуту</span></small></span></button>
+    <button class="pair" data-i="c-clock"><span>Часы флота<small>работа по сроку идёт внутри объекта базы: он в памяти 97 % времени</small></span><i>→</i><span class="new chg" data-chg="arch-clock-pair">объект отмечает срок и кладёт правило в очередь<small>работу правила делает Worker; к объекту часов он не возвращается</small></span></button>
+    <button class="pair" data-i="c-loop"><span>Машины каждую минуту<small>новый токен GitHub и настройки флота: 43 % всех запросов к службам</small></span><i>→</i><span class="new">токен — на свой час, настройки — по сигналу</span></button>
+    <button class="pair" data-i="c-static"><span>Файлы страницы<small>каждый открытый экран перепроверяет каждый файл: треть обращений к Worker'у служб</small></span><i>→</i><span class="new">файл с хэшем в имени не перепроверяется</span></button>
+    <button class="pair" data-i="c-book"><span>Экран документов<small>477 тыс. знаков реестра каждые 15 секунд</small></span><i>→</i><span class="new">реестр — когда есть новое<small>подробно ниже</small></span></button>
+  </div>
+  <div class="card dia chg" data-chg="arch-clock-dia">
+    <svg viewBox="0 0 1000 150" role="img" aria-label="Схема: срок пришёл — объект часов отмечает правила и кладёт их в очередь, Worker исполняет">
+      <g class="n" data-i="q-obj"><rect x="20" y="40" width="270" height="74" rx="12"/><text x="155" y="68" text-anchor="middle">Объект часов</text><text class="s" x="155" y="88" text-anchor="middle">берёт пришедшие правила,</text><text class="s" x="155" y="103" text-anchor="middle">ставит следующий срок · меньше секунды</text></g>
+      <g class="n new" data-i="q-queue"><rect x="400" y="40" width="200" height="74" rx="12"/><text x="500" y="72" text-anchor="middle">Очередь</text><text class="s" x="500" y="92" text-anchor="middle">одно сообщение — одно правило</text></g>
+      <g class="n" data-i="q-worker"><rect x="710" y="40" width="270" height="74" rx="12"/><text x="845" y="68" text-anchor="middle">Worker</text><text class="s" x="845" y="88" text-anchor="middle">зовёт хозяина правила:</text><text class="s" x="845" y="103" text-anchor="middle">сеть, флот, до 60 с</text></g>
+      <g class="a" data-i="q-put"><path d="M290 77 L398 77" marker-end="url(#ah)"/><path class="hit" d="M290 77 L398 77"/><text class="s" x="344" y="68" text-anchor="middle">правило</text></g>
+      <g class="a" data-i="q-take"><path d="M600 77 L708 77" marker-end="url(#ah)"/><path class="hit" d="M600 77 L708 77"/><text class="s" x="654" y="68" text-anchor="middle">правило</text></g>
+    </svg>
+  </div>
+  <div class="say">Нажми на строку, блок или стрелку.</div>
+</section>
+
+<section id="cache" data-block>
+  <h2>Кеш: три разрешённых вида</h2>
+  <div class="grid">
+    <button class="card tile" data-i="k-ttl"><b>срок от источника</b><span>токен GitHub годен час — машина держит его этот час</span></button>
+    <button class="card tile" data-i="k-line"><b>«нового нет»</b><span>по номеру, который система уже ведёт: реестр документов</span></button>
+    <button class="card tile" data-i="k-name"><b>неизменяемое имя</b><span>хэш содержимого в имени файла страницы</span></button>
+    <button class="card tile" data-i="k-no"><b>не кешируем</b><span>пропуск, настройки, ответы служб «на всякий случай»</span></button>
+  </div>
+  <div class="say">Нажми на плитку.</div>
+</section>
+
+<section id="map" data-block>
+  <h2>Список документов: кому что</h2>
+  <div class="card dia">
+    <svg viewBox="0 0 1000 395" role="img" aria-label="Схема: сессия и её компьютер получают оглавление текстом; экран одним опросом спрашивает журнал, что нового, и берёт реестр, когда номер строки вырос">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+      </defs>
+      <rect class="zone" x="300" y="20" width="680" height="360" rx="14"/>
+      <text class="z" x="316" y="42">система документов проекта</text>
+
+      <g class="n" data-i="n-session"><rect x="20" y="40" width="190" height="64" rx="12"/><text x="115" y="67" text-anchor="middle">Сессия</text><text class="s" x="115" y="86" text-anchor="middle">что действует в этом месте?</text></g>
+      <g class="n" data-i="n-host"><rect x="20" y="136" width="190" height="64" rx="12"/><text x="115" y="163" text-anchor="middle">Компьютер сессии</text><text class="s" x="115" y="182" text-anchor="middle">оглавление в начало разговора</text></g>
+      <g class="n" data-i="n-screen"><rect x="20" y="246" width="190" height="64" rx="12"/><text x="115" y="273" text-anchor="middle">Экран документов</text><text class="s" x="115" y="292" text-anchor="middle">дерево, части, связи</text></g>
+
+      <g class="n new" data-i="n-list"><rect x="340" y="76" width="260" height="84" rx="12"/><text x="470" y="108" text-anchor="middle">Оглавление текстом</text><text class="s" x="470" y="128" text-anchor="middle">doc_list · только текст для сессии</text></g>
+      <g class="n new chg" data-chg="arch-map-book" data-i="n-book"><rect x="340" y="226" width="260" height="84" rx="12"/><text x="470" y="258" text-anchor="middle">Реестр проекта</text><text class="s" x="470" y="278" text-anchor="middle">doc.book · только экрану, не инструмент</text><text class="s" x="470" y="295" text-anchor="middle">без входа · один вид ответа</text></g>
+      <g class="n" data-i="n-records"><rect x="740" y="66" width="210" height="104" rx="12"/><text x="845" y="100" text-anchor="middle">Записи проекта</text><text class="s" x="845" y="122" text-anchor="middle">192 документа · 277 частей</text><text class="s" x="845" y="140" text-anchor="middle">855 связей</text></g>
+      <g class="n chg" data-chg="arch-map-journal" data-i="n-journal"><rect x="740" y="246" width="210" height="84" rx="12"/><text x="845" y="273" text-anchor="middle">Журнал документов</text><text class="s" x="845" y="292" text-anchor="middle">номер последней строки</text><text class="s" x="845" y="309" text-anchor="middle">любое изменение — строка</text></g>
+
+      <g class="a" data-i="a-place"><path d="M210 72 C270 72 280 100 338 102" marker-end="url(#ah)"/><path class="hit" d="M210 72 C270 72 280 100 338 102"/><text class="s" x="268" y="64" text-anchor="middle">место · код</text></g>
+      <g class="a" data-i="a-brief"><path d="M210 168 C270 168 280 138 338 136" marker-end="url(#ah)"/><path class="hit" d="M210 168 C270 168 280 138 338 136"/><text class="s" x="268" y="186" text-anchor="middle">подписки</text></g>
+      <g class="a chg" data-chg="arch-map-news" data-i="a-news"><path class="hit" d="M210 296 C250 296 262 352 310 352 L650 352 C704 352 696 312 738 312"/><path d="M210 296 C250 296 262 352 310 352 L650 352 C704 352 696 312 738 312" marker-end="url(#ah)"/><text class="s" x="480" y="370" text-anchor="middle">единственный опрос: «что нового после строки N»</text></g>
+      <g class="a chg" data-chg="arch-map-grew" data-i="a-book"><path class="hit" d="M210 262 L338 262"/><path d="M210 262 L338 262" marker-end="url(#ah)"/><text class="s" x="274" y="254" text-anchor="middle">номер вырос</text></g>
+      <g class="a" data-i="a-read"><path d="M600 118 L738 118" marker-end="url(#ah)"/><path class="hit" d="M600 118 L738 118"/></g>
+      <g class="a chg" data-chg="arch-map-all" data-i="a-all"><path class="hit" d="M600 244 C660 244 680 160 740 150"/><path d="M600 244 C660 244 680 160 740 150" marker-end="url(#ah)"/><text class="s" x="640" y="200">всё</text></g>
+    </svg>
+  </div>
+  <div class="legend"><span><i class="new"></i>новое и изменённое</span><span><i></i>уже работает</span></div>
+  <div class="say">Нажми на блок или стрелку.</div>
+</section>
+
+<section id="who" data-block>
+  <h2>Один ответ на троих — три ответа по делу</h2>
+  <div class="heads"><span>Кто спрашивает</span><span></span><span>Что получает</span></div>
+  <div class="pairs">
+    <button class="pair" data-i="w-session"><span>Сессия<small>сегодня: 47–477 тыс. знаков, в ответ инструмента не помещается ни одно место</small></span><i>→</i><span class="new">оглавление места текстом<small>0,3–21 тыс. знаков</small></span></button>
+    <button class="pair" data-i="w-code"><span>Сессия: «что написано об этом коде?»<small>сегодня: документы + всё закреплённое и все связи проекта</small></span><i>→</i><span class="new">тот же текст: найденные документы строками</span></button>
+    <button class="pair" data-i="w-host"><span>Компьютер сессии<small>сегодня: 126 тыс. знаков ради 39 тыс.</small></span><i>→</i><span class="new">страницы оглавления и номер строки журнала</span></button>
+    <button class="pair" data-i="w-screen"><span>Экран документов<small>сегодня: 477 тыс. знаков каждые 15 секунд</small></span><i>→</i><span class="new chg" data-chg="arch-who-screen">один опрос: строки журнала после номера<small>номер вырос — экран перечитывает реестр и то, что открыто</small></span></button>
+  </div>
+  <div class="say">Нажми на строку.</div>
+</section>
+
+<section id="try" data-block>
+  <h2>Места проекта: ответ сессии до и после</h2>
+  <div class="card try">
+    <div class="ctl" id="pl-chips"></div>
+    <div class="bars">
+      <div class="bar"><span>сегодня</span><div class="track"><button class="b1" id="pl-before" style="left:0;width:0" aria-label="ответ сегодня"></button><span class="lim" style="left:11.1%"></span></div></div>
+      <div class="bar"><span>по дизайну</span><div class="track"><button class="g1" id="pl-after" style="left:0;width:0" aria-label="ответ по дизайну"></button><span class="lim" style="left:11.1%"></span></div></div>
+      <div class="barnote"><span id="pl-note"></span><span>┆ потолок одного ответа инструмента — около 53 000 знаков</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="calls" data-block>
+  <h2>Вызовы</h2>
+  <div class="calls">
+    <div class="card call">
+      <h3>doc_list <small>изменён</small></h3>
+      <div class="fld"><span>вход</span><button data-i="f-place">place</button><button data-i="f-code">code</button><button data-i="f-watch">watch</button></div>
+      <div class="fld"><span>ответ</span><button data-i="f-index">index</button><button data-i="f-brief">brief</button><button data-i="f-line">line</button><button class="gone" data-i="f-docs">docs</button><button class="gone" data-i="f-parts">parts</button><button class="gone" data-i="f-refs">refs</button></div>
+    </div>
+    <div class="card call">
+      <h3>doc.book <small>новый · не инструмент</small></h3>
+      <div class="fld"><span>вход</span><button class="chg" data-chg="arch-book-in" data-i="f-bin">только проект</button></div>
+      <div class="fld"><span>ответ</span><button class="new" data-i="f-bdocs">docs</button><button class="new" data-i="f-bparts">parts</button><button class="new" data-i="f-brefs">refs</button></div>
+    </div>
+    <div class="card call chg" data-chg="arch-log-card">
+      <h3>doc_log <small>как есть · теперь и экрану</small></h3>
+      <div class="fld"><span>вход</span><button data-i="f-lafter">after</button></div>
+      <div class="fld"><span>ответ</span><button data-i="f-llog">log</button><button data-i="f-lline">line</button></div>
+    </div>
+  </div>
+  <div class="say">Нажми на поле.</div>
+</section>
+
+<section id="facts" data-block>
+  <h2>Числа с прода</h2>
+  <div class="grid">
+    <button class="card tile" data-i="x-none"><b>0 из 28</b><span>мест проекта помещаются в ответ инструмента сегодня</span></button>
+    <button class="card tile" data-i="x-refs"><b>45 524</b><span>знака связей всего проекта — в каждом ответе, при любом месте</span></button>
+    <button class="card tile" data-i="x-poll"><b>477 246</b><span>знаков экран запрашивает каждые 15 секунд</span></button>
+    <button class="card tile" data-i="x-host"><b>31 %</b><span>ответа компьютеру сессии — то, что он читает</span></button>
+    <button class="card tile" data-i="x-words"><b>5×</b><span>слова человека повторены в частях</span></button>
+  </div>
+  <div class="say">Нажми на число.</div>
+</section>
+
+<section id="log" data-block>
+  <h2>Расход на виду</h2>
+  <div class="grid">
+    <button class="card tile chg" data-chg="arch-log-rows" data-i="j-rows"><b>два поля</b><span>в строке каждого запроса и каждого срока: строк базы прочитано и записано</span></button>
+    <button class="card tile" data-i="j-bill"><b>счёт одной командой</b><span>расход по статьям против включённого — в проверке после выкладки</span></button>
+  </div>
+  <div class="card dia">
+    <svg viewBox="0 0 1000 120" role="img" aria-label="Схема: размер ответов виден в существующих строках журнала">
+      <g class="n" data-i="j-tool"><rect x="20" y="30" width="270" height="60" rx="12"/><text x="155" y="56" text-anchor="middle">Строка инструмента</text><text class="s" x="155" y="74" text-anchor="middle">doc_list · знаков · мс — уже пишется</text></g>
+      <g class="n" data-i="j-req"><rect x="365" y="30" width="270" height="60" rx="12"/><text x="500" y="56" text-anchor="middle">Строка запроса службы</text><text class="s" x="500" y="74" text-anchor="middle">doc.book · мс — уже пишется</text></g>
+      <g class="n" data-i="j-metric"><rect x="760" y="30" width="220" height="60" rx="12"/><text x="870" y="56" text-anchor="middle">Мера</text><text class="s" x="870" y="74" text-anchor="middle">знаков на ответ doc_list</text></g>
+      <g class="a" data-i="j-a1"><path d="M635 60 L758 60" marker-end="url(#ah)"/><path class="hit" d="M635 60 L758 60"/></g>
+    </svg>
+  </div>
+  <div class="say">Нажми на блок или стрелку.</div>
+</section>
+
+<section id="etalons" data-block>
+  <h2>Эталоны</h2>
+  <div class="grid">
+    <div class="card et"><h3>1 · Место — только текст <small>слово</small></h3><div class="flow"><span>список места</span><i>→</i><span class="ok">оглавление с 🔒 · полей документов, частей и связей нет</span></div></div>
+    <div class="card et"><h3>2 · Весь проект <small>слово</small></h3><div class="flow"><span>список без места</span><i>→</i><span class="ok">места числами · ответ короче одной страницы оглавления</span></div></div>
+    <div class="card et"><h3>3 · О коде — строками <small>чьё: код</small></h3><div class="flow"><span>путь файла · документ ссылается на его папку</span><i>→</i><span class="ok">документ строкой в тексте</span><span class="no">документ без ссылки — нет</span></div></div>
+    <div class="card et"><h3>4 · Подписки <small>чьё: код</small></h3><div class="flow"><span>подписки сессии</span><i>→</i><span class="ok">страницы оглавления · номер строки</span></div></div>
+    <div class="card et"><h3>5 · Пустой проект <small>чьё: код</small></h3><div class="flow"><span>документов нет</span><i>→</i><span class="ok">страниц оглавления 0</span></div></div>
+    <div class="card et chg" data-chg="arch-et-6"><h3>6 · Реестр <small>слово</small></h3><div class="flow"><span>реестр проекта</span><i>→</i><span class="ok">документы · части · связи</span></div></div>
+    <div class="card et chg" data-chg="arch-et-7"><h3>7 · Нового нет <small>чьё: код</small></h3><div class="flow"><span>журнал «после строки N» · журнал на N</span><i>→</i><span class="ok">строк 0 · номер N</span></div></div>
+    <div class="card et chg" data-chg="arch-et-8"><h3>8 · Новое есть <small>факт</small></h3><div class="flow"><span>положен документ</span><i>→</i><span>журнал «после строки N»</span><i>→</i><span class="ok">одна строка · номер больше N</span></div></div>
+    <div class="card et chg" data-chg="arch-et-9"><h3>9 · Экран спрашивает реестр по номеру <small>факт</small></h3><div class="flow"><span>номер не вырос</span><i>→</i><span class="ok">запросов реестра 0 · дерево и части на месте</span><span>номер вырос</span><i>→</i><span class="ok">запрос реестра 1</span></div></div>
+    <div class="card et"><h3>10 · Реестр — не инструмент <small>слово</small></h3><div class="flow"><span>список инструментов сессии</span><i>→</i><span class="ok">doc_book в нём нет</span></div></div>
+    <div class="card et"><h3>11 · Запись без чтения <small>факт</small></h3><div class="flow chg" data-chg="u-et-11"><span>удачный запрос к службам</span><i>→</i><span class="ok">обращений к базе наблюдения 0</span></div><div class="flow"><span class="chg" data-chg="arch-et-11">70 000 строк чисел машин · новое число машины</span><i>→</i><span class="ok chg" data-chg="arch-et-11b">прочитано строк 0</span></div></div>
+    <div class="card et"><h3>12 · Отказ записан и посчитан <small>слово</small></h3><div class="flow chg" data-chg="u-et-12"><span>отказ</span><i>→</i><span class="ok">строка: что, кто, слово отказа, причина, путь</span></div><div class="flow chg" data-chg="u-et-12b"><span><span class="chg" data-chg="u-min-et">порог 5 ·</span> 4 отказа за 5 минут · пятый отказ</span><i>→</i><span class="ok">оповещение «много отказов»</span><span>4 отказа</span><i>→</i><span class="ok">тихо</span></div></div>
+    <div class="card et"><h3>13 · Чистка по минуте <small>чьё: код</small></h3><div class="flow"><span>строки старше срока хранения · минутный срок</span><i>→</i><span class="ok">старых строк 0</span><span class="ok chg" data-chg="arch-et-13">во всех пяти таблицах наблюдения</span></div></div>
+    <div class="card et"><h3>14 · Срок не ждёт работу <small>факт</small></h3><div class="flow"><span>работа по сроку идёт 30 с</span><i>→</i><span class="ok">объект часов занят меньше секунды</span><i>→</i><span class="ok">работа сделана один раз</span></div><div class="flow"><span class="chg" data-chg="arch-et-14">будильник сработал снова, пока работа идёт</span><i>→</i><span class="ok chg" data-chg="arch-et-14b">то же правило в очередь не кладётся · следующий срок уже стоит</span></div></div>
+    <div class="card et"><h3>15 · Работа упала <small>чьё: код</small></h3><div class="flow"><span>работа по сроку бросила ошибку</span><i>→</i><span class="ok">строка журнала с причиной · следующий срок на месте</span></div></div>
+    <div class="card et"><h3>16 · Токен на свой час <small>факт</small></h3><div class="flow"><span>60 сведений подряд · токен годен час</span><i>→</i><span class="ok">запросов токена 1</span><span>срок вышел</span><i>→</i><span class="ok">запросов 2</span></div></div>
+    <div class="card et"><h3>17 · Настройки по сигналу <small>чьё: код</small></h3><div class="flow"><span>60 сведений подряд</span><i>→</i><span class="ok">запросов настроек 1</span><span>сигнал «изменилось»</span><i>→</i><span class="ok">запросов 2</span><span class="chg" data-chg="arch-et-17">связь с флотом оборвалась и вернулась</span><i>→</i><span class="ok chg" data-chg="arch-et-17b">запросов 3</span></div></div>
+    <div class="card et"><h3>18 · Файл с хэшем <small>факт</small></h3><div class="flow"><span>файл страницы с хэшем в имени</span><i>→</i><span class="ok">хранить год, не перепроверять</span><span>главная страница</span><i>→</i><span class="ok">перепроверять всегда</span></div></div>
+    <div class="card et chg" data-chg="arch-et-19"><h3>19 · Убран — тоже строка журнала <small>факт</small></h3><div class="flow"><span>документ убран · журнал был на N</span><i>→</i><span class="ok">строка «убран» · номер больше N</span><i>→</i><span class="ok">экран перечитал реестр: документа нет</span></div></div>
+    <div class="card et chg" data-chg="arch-et-20"><h3>20 · Расход в строке запроса <small>факт</small></h3><div class="flow"><span>запрос прочитал 40 строк базы и записал 2</span><i>→</i><span class="ok">в его строке журнала: прочитано 40 · записано 2</span></div></div>
+  </div>
+</section>
+
+<section id="forks" data-block>
+  <h2>Решено и открыто</h2>
+  <div class="card fork"><h3>Решил сам — отменить дёшево</h3>
+    <div class="opts">
+      <div class="opt rec"><b>документы о коде</b>строками того же текста, а не отдельным списком: у сессии один вид ответа</div>
+      <div class="opt rec chg" data-chg="arch-fork-line"><b>«нового нет»</b>по номеру строки журнала, который система уже ведёт; своего счётчика версий нет. Экран узнаёт номер вопросом к журналу, который уже есть в договоре, — у реестра нет ни входа, ни второго вида ответа. Убрать документ — тоже строка журнала</div>
+      <div class="opt rec"><b>оглавление места не режется</b>самое длинное на проде — 21 191 знак, в ответ помещается</div>
+    </div>
+  </div>
+  <div class="card fork"><h3>Решил сам — расход</h3>
+    <div class="opts">
+      <div class="opt rec chg" data-chg="arch-fork-queue"><b>как объект отдаёт работу</b>очередью Cloudflare: объект сам берёт пришедшие правила и ставит следующий срок — как сегодня, одним коротким действием, — а в очередь кладёт уже правило. Worker исполняет его и к объекту часов не возвращается</div>
+      <div class="opt rec chg" data-chg="arch-fork-spend"><b>где виден расход</b>два поля в строке запроса и срока, которые уже пишутся; расход по модулям считает сам Cloudflare — его печатает счёт одной командой</div>
+      <div class="opt rec"><b>опросы экранов наблюдения</b>не трогаю: по замеру это доли процента запросов</div>
+      <div class="opt rec chg" data-chg="u-fork-fail"><b>строка о запросе — только об отказе</b>ваш ответ 1 дек.: «пишет зачем, если всё норм?». Оповещение — <span class="chg" data-chg="u-min-fork">от 50 отказов за пять минут</span> вместо доли; сводка по удачным запросам уходит с экрана «Наблюдение»</div>
+    </div>
+  </div>
+  <div class="card fork chg" data-chg="arch-fork-free"><h3>Открыто · запросы к объектам остаются выше включённого</h3>
+    <div class="opts">
+      <div class="opt rec"><b>рекомендую</b>принять <span class="chg" data-chg="u-fork-free">около $1 в месяц: каждый запрос проверяет пропуск — это вы оставили («проверяет — то ладно»)</span>. После выкладки расход по запросам виден в журнале — решать по замеру</div>
+      <div class="opt"><b>иначе</b>отдельный дизайн «вход без объекта на каждый запрос»: проверка пропуска и строка о запросе меняют устройство; кеш пропуска — второй источник правды о допуске</div>
+    </div>
+    <p class="none">Не скажете иначе — остаётся <span class="chg" data-chg="u-fork-free2">около $1</span> в месяц сверх подписки.</p>
+  </div>
+  <div class="card fork"><h3>Открыто · слова человека в частях повторены пятикратно</h3>
+    <div class="opts">
+      <div class="opt rec"><b>рекомендую</b>не трогать: после этой работы реестр читает только экран и только при изменениях</div>
+      <div class="opt"><b>иначе</b>слова — отдельным списком в реестре, у части — ссылка: реестр 477 → около 367 тыс. знаков, правка экрана и страниц документов</div>
+    </div>
+    <p class="none">Не скажете иначе — не трогаю.</p>
+  </div>
+</section>
+
+<section id="gate" data-block>
+  <h2>Гейт</h2>
+  <div class="grid">
+    <div class="card tile"><b>$44 → <span class="chg" data-chg="u-money-gate">~$1</span></b><span>в месяц сверх подписки Cloudflare</span></div>
+    <div class="card tile"><b>67 → ~0,5 млрд</b><span>прочитанных строк базы в месяц</span></div>
+    <div class="card tile"><b>477 246 → 2 527</b><span>знаков сессии на список всего проекта</span></div>
+    <div class="card tile"><b>0 → 28 из 28</b><span>мест помещаются в ответ инструмента</span></div>
+    <div class="card tile"><b>3 → 0</b><span>лишних обменов: чужие поля сессии, чужие поля её компьютеру, опрос реестра без изменений</span></div>
+    <div class="card tile"><b>11 → 12</b><span>запросов документов; полей ответа списка 6 → 3</span></div>
+    <div class="card tile chg" data-chg="arch-gate-polls"><b>4 → 1</b><span>опросов экрана документов каждые 15 секунд</span></div>
+    <div class="card tile chg" data-chg="arch-gate-clock"><b>0</b><span>обращений Worker'а к объекту часов на один срок; чистка наблюдения — в одном месте вместо трёх</span></div>
+  </div>
+  <pre><span class="chg" data-chg="arch-gate-1">Гейт: дубликаты ответственности 2 → 0 · состояния 1 → 0 · логики 2 → 0 · смысла 2 → 0 · других 1 → 0 · лишние коммуникации 11 → 0 · циклы 0 → 0
+Числа: модули 0 → 0 · имена контракта: запросы документов 11 → 12 (+ doc.book), инструменты 9 → 9 · doc_list: выходов 6 → 3 (− docs, − parts, − refs) · doc.book: вход — только проект, 3 выхода · вид строки журнала документов + 1 («убран») · событие модулей машины + 1 («связь с флотом принята») · каналы: очереди 1 → 2 (+ «срок правила») · строки журнала + 0; поля строки запроса и строки срока + 2 (прочитано, записано) · секреты 0 → 0 · настройки 0 → 0 · эталоны + 20</span>
+Счёт в месяц (замер 24 нояб. — 1 дек., тест и прод вместе, × 4,35): чтение строк 67,1 млрд при включённых 25 → ~0,5 · запросы к объектам 12,5 млн при 1 → <span class="chg" data-chg="u-gate-doreq">~7,6</span> · время объектов 424 тыс. ГБ·с при 400 → ~106 · запросы к Worker'ам 7,1 млн при 10 → ~5 · запись строк 15,8 млн при 50 → <span class="chg" data-chg="u-gate-write">~3</span><span class="chg" data-chg="arch-gate-2"> · операции очереди: + ~0,3 млн при 1 (сроки прода; сроки теста и очередь истории не замерены)</span>
+Работа: большая — меняет ответ запроса, которым живут сессии, их компьютеры и экран, добавляет запрос и переносит работу по сроку из объекта базы в Worker
+Сделано:
+  1. Дубликат ответственности · список документов отвечал на три разных вопроса трёх читателей одним ответом · оглавление текстом — сессии и её компьютеру, реестр — экрану · выигрыш: сессии 477 246 → 2 527 знаков (проект), 86 953 → 8 089 (место)
+  2. Лишняя коммуникация · связи всего проекта (45 524 знака) в каждом ответе при любом месте · сессии они не идут вовсе · выигрыш: 45 524 → 0
+  3. Лишняя коммуникация · компьютер сессии получал документы, части и связи ради страниц оглавления и одного числа · выигрыш: 125 907 → 38 852 знака
+<span class="chg" data-chg="arch-gate-4">  4. Опрос там, где хватает номера · экран каждые 15 секунд брал реестр целиком, а рядом — журнал проекта целиком, журнал открытого документа и оглавление места · один опрос: журнал «после строки N» тем вопросом, что уже есть в договоре; номер вырос — экран перечитывает реестр и открытое · выигрыш: 477 246 знаков реестра и весь журнал → около 30 знаков на опрос без изменений; опросов 4 → 1; у реестра нет входа и второго вида ответа</span>
+  5. Дубликат смысла · «документы о коде» приходили и списком, и оглавлением рядом · один текст · форм ответа сессии 2 → 1
+  6. Дубликат логики · «проект пуст — оглавление не нужно» решал компьютер сессии по длине чужих списков · решает система: страниц 0 · мест правила 2 → 1
+  7. Юнификация · «есть ли новое» — номер строки журнала документов, которым уже считаются заметки сессиям; нового счётчика нет<span class="chg" data-chg="arch-gate-7"> · номер растёт при любом изменении реестра: «убрать документ» строки журнала не писал — экран держал бы убранное; теперь пишет</span>
+<span class="chg" data-chg="arch-gate-8">  8. Дубликат логики и опрос · наблюдение · правило «хранить неделю» исполнялось в трёх местах: при записи о каждом запросе (три таблицы и счёт окна отказов), при каждом числе машины и при сбое части; у сообщений об ошибках и у чисел машин чистка шла полным проходом таблицы · запись — только запись, чистка всех пяти таблиц — в минутном сроке часов, индекс по времени у двух таблиц, окно — при отказе · выигрыш: 14,9 млрд прочитанных строк в неделю → меньше 0,1; из них число машины — порядка 0,7 млрд в сутки по плану запроса и 10,4 тыс. вызовов
+<span class="chg" data-chg="u-gate-8">  По ответу пользователя 1 дек. («пишет зачем, если всё норм?»): удаление раньше добавления · строка об удачном запросе — второй журнал того же, что уже пишет журнал Worker'ов Cloudflare (тип, от кого, время, исход, след); пишется 89 тыс. раз в сутки, читается единицы раз · строка — только об отказе · выигрыш: запросов к объектам ещё − 2,7 млн в месяц, запись строк 15,8 → около 3 млн; правило оповещения «доля отказов» заменено числом отказов: настроек оповещения 2 → 1</span>
+  9. Граница нарушена · часы флота · объект базы «исполняет только короткие запросы», а работа по сроку шла в нём: медиана 10 с, до 60 с, 137 раз в час · объект берёт пришедшие правила, кладёт каждое в очередь и ставит следующий срок; Worker зовёт хозяина правила и к объекту часов не возвращается · выигрыш: 73 тыс. ГБ·с в неделю → меньше 1 тыс.; правило уходит в работу один раз без сверок между Worker'ом и объектом; часы не останавливаются, если работа упала
+  10. Опрос там, где есть событие и срок · машины · каждая машина раз в минуту брала новый токен GitHub (два похода в GitHub, 580 мс) и настройки флота, хотя срок токена назван в ответе, а сигнал об изменении настроек уже приходит · сигнал при обрыве связи не догоняется — настройки перечитываются и по событию «связь с флотом принята» · выигрыш: 20 тыс. из 47 тыс. запросов к службам в сутки → около 170</span>
+  11. Платформа раньше своего · файлы страницы · имя с хэшем содержимого отдавалось с «перепроверять всегда» · правило заголовков Cloudflare для папки файлов · выигрыш: треть обращений к Worker'у служб
+<span class="chg" data-chg="arch-gate-12">  12. Явное и юнификация · расход · два поля — прочитано и записано строк — в строке запроса и строке срока, которые уже пишутся, и счёт одной командой с самыми дорогими объектами по данным Cloudflare; отдельной строки, таймера и сети у объекта базы нет · следующий такой случай виден по имени запроса в журнале, а не по счёту Cloudflare</span>
+Развилки пользователю:
+  1. Слова человека в частях повторены (136 603 знака при 26 110 разных) · рекомендую: не трогать · иначе: отдельным списком в реестре · не скажете иначе — не трогаю
+<span class="chg" data-chg="arch-gate-fork">  2. Запросы к объектам остаются выше включённого (<span class="chg" data-chg="u-gate-fork">около 7,6 млн при 1 млн, около $1 в месяц</span>) при слове «работать во включённом объёме» · рекомендую: принять и решать по замеру после выкладки · иначе: отдельный дизайн «вход без объекта на каждый запрос» · не скажете иначе — остаётся около $1,4 в месяц</span>
+Не трогал как редакторское: поле хэша файла в строках реестра, которое экран не читает</pre>
+</section>
+
+<section id="order" data-block>
+  <h2>Порядок реализации</h2>
+  <div class="steps">
+    <div class="step"><b>1</b><div><h3><span class="chg" data-chg="u-step-1h">Строка — только об отказе</span></h3><p class="chg" data-chg="arch-step-1">Чистка всех пяти таблиц наблюдения — в минутном сроке часов и больше нигде: ни при записи о запросе, ни при числе машины, ни при сбое части. Индекс по времени — у сообщений об ошибках и у чисел машин. Окно отказов считается только при отказе.</p><p class="chg" data-chg="u-step-1">Удачный запрос строки не пишет и в базу наблюдения не ходит. Оповещение «много отказов» — <span class="chg" data-chg="u-min-step">от 50 отказов за пять минут; порог — настройка флота. Замер прода 24 нояб. — 1 дек.: 28,9 тыс. отказов, из них 27,8 тыс. — один цикл сообщений несуществующему адресату; порог 5 дал бы 155 оповещений за неделю, порог 50 — одно</span>. Экран «Наблюдение» показывает отказы, сбои частей и числа машин; сводка по удачным запросам с него уходит.</p><p class="done">эталоны 11–13 зелёные — <code>node tools/test/run.mjs services</code>; на проде через сутки чтение строк объекта наблюдения — 2,1 млрд в сутки → меньше 20 млн<span class="chg" data-chg="u-step-1d">; запросов «записать строку о запросе» — 89 тыс. в сутки → меньше 1 тыс.; снимки экрана «Наблюдение» на 1280 и 390 в двух темах</span>.</p></div></div>
+    <div class="step"><b>2</b><div><h3>Расход на виду</h3><p class="chg" data-chg="arch-step-2">Объект базы возвращает с ответом, сколько строк прочитал и записал; служба складывает это за запрос и пишет двумя полями в его строку журнала, у срока часов — в строку срока. Сценарий счёта печатает расход по статьям против включённого и самые дорогие объекты — по данным Cloudflare.</p><p class="done chg" data-chg="arch-step-2d">эталон 20 зелёный; <code>node tools/cost/cloudflare.mjs 7</code> печатает шесть статей с процентом включённого и первые пять объектов по чтению строк.</p></div></div>
+    <div class="step"><b>3</b><div><h3>Срок не ждёт работу</h3><p class="chg" data-chg="arch-step-3">По будильнику объект часов берёт пришедшие правила, кладёт каждое сообщением в очередь и после этого ставит им следующий срок и себе — следующий будильник. Получатель очереди в Worker'е зовёт хозяина правила; его сбой — строка журнала, сообщение не повторяется. Будильник есть только у часов.</p><p class="done">эталоны 14 и 15 зелёные; живая проверка «часы флота» зелёная; на проде через сутки время объекта часов — 10,4 тыс. ГБ·с в сутки → меньше 200.</p></div></div>
+    <div class="step"><b>4</b><div><h3>Машины без минутных опросов</h3><p>Машина держит токен GitHub до его срока и перечитывает настройки по сигналу и после переподключения.</p><p class="chg" data-chg="arch-step-4">Сигналы при обрыве связи не догоняются, поэтому у модулей машины появляется событие «связь с флотом принята»: по нему настройки перечитываются.</p><p class="done">эталоны 16 и 17 зелёные — <code>node tools/test/run.mjs host</code>; на проде запросов токена и настроек — по 10 тыс. в сутки → меньше 300.</p></div></div>
+    <div class="step"><b>5</b><div><h3>Файлы страницы</h3><p>Папка файлов с хэшем в имени отдаётся с правилом «хранить год, не перепроверять»; главная страница и служебные файлы — как сейчас.</p><p class="done">эталон 18: <code>curl -I</code> файла из папки — <code>immutable</code>, главной — <code>must-revalidate</code>; повторное открытие экрана — обращений за файлами страницы 0.</p></div></div>
+    <div class="step"><b>6</b><div><h3>Договор</h3><p>У списка остаются оглавление, страницы оглавления и номер строки; реестр — новый запрос без инструмента.</p><p class="done"><code>node tools/test/run.mjs protocol</code> зелёный; полей ответа списка 6 → 3.</p></div></div>
+    <div class="step"><b>7</b><div><h3>Система документов</h3><p>Список отдаёт только текст; документы о коде — строками этого текста; пустому проекту — ноль страниц оглавления.</p><p class="chg" data-chg="arch-step-7">Реестр — отдельный запрос без входа. Вопрос журналу «после строки N» читает только строки после N. Убрать документ — строка журнала, как у любого изменения.</p><p class="done chg" data-chg="arch-step-7d">эталоны 1–8 и 19 зелёные — <code>node tools/test/run.mjs services</code>; эталонов документов + 9.</p></div></div>
+    <div class="step"><b>8</b><div><h3>Компьютер сессии</h3><p>Берёт страницы оглавления как есть; длины чужих списков не читает.</p><p class="done">тесты модуля документов зелёные — <code>node tools/test/run.mjs host</code>.</p></div></div>
+    <div class="step"><b>9</b><div><h3>Экран документов</h3><p class="chg" data-chg="arch-step-9">Один опрос — журнал «после строки N»: новые строки дописываются к показанным. Номер вырос — экран перечитывает реестр и то, что открыто: оглавление места, текст и журнал документа; своих таймеров у них нет. Вид экрана не меняется.</p><p class="done">эталон 9 зелёный — <code>npm test -w web</code>; жесты экрана документов — 6 из 6.</p></div></div>
+    <div class="step"><b>10</b><div><h3>Справка и живая проверка</h3><p>Справка и описание инструмента называют ответ текстом; живой шаг читает части из реестра, а оглавление — из списка.</p><p class="done">эталон 10 зелёный; <code>node tools/fleet/live.mjs</code>, строка «документы» зелёная; на проде список всего проекта PoE2 — 477 246 → около 2 600 знаков, место bot/fight/tactics — 86 953 → около 8 200.</p></div></div>
+  </div>
+</section>
+</main>
+
+<script>
+(() => {
+  const J = (o) => "<pre>" + (typeof o === "string" ? o : JSON.stringify(o, null, 1)).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</pre>";
+  const INDEX = "# Тактика (bot/fight/tactics)\n## Действует здесь\n🔒 Во враждебной зоне у тела один хозяин — на слове; документ «Тактика» (page/d-tactics)\n## Ждёт слова\n🟡 Замысел встречи выбирается до контакта\n## Документы\n- **Тактика: плановое прохождение враждебной зоны** (page/d-tactics) — дизайн: Один хозяин тела во враждебной зоне…\n- заметок: 9";
+  const SAY = {
+    "n-session": ["Сессия.", "Перед работой в месте проекта спрашивает, что в нём закреплено и какие документы лежат. Ей нужен текст — его она и читает."],
+    "n-host": ["Компьютер сессии.", "В начале разговора и после сжатия кладёт сессии оглавление проекта по её подпискам. Ему нужны готовые страницы оглавления и номер строки журнала, от которого потом считаются заметки об изменениях."],
+    "n-screen": ["Экран документов.", "Рисует дерево мест, документы, закреплённое и связи между страницами. Ему нужен реестр проекта целиком — структурой, а не текстом."],
+    "n-list": ["Оглавление текстом.", "Один вид ответа: текст для сессии. Полей с документами, частями и связями в нём больше нет." + J({ place: "bot/fight/tactics" }) + J({ index: INDEX, line: 4120 })],
+    "n-book": ["Реестр проекта — новый запрос.", "Документы, части и связи всего проекта одним ответом. Инструментом сессий не является: его зовёт только экран — когда открылся и когда номер строки журнала вырос. Входа, кроме проекта, нет; вид ответа один." + J({ project: "poe2" }) + J({ docs: ["…192"], parts: ["…277"], refs: ["…855"] })],
+    "n-records": ["Записи проекта.", "Замер на проде, PoE2: 192 документа, 277 частей, 855 связей — 477 тыс. знаков, если отдать всё."],
+    "n-journal": ["Журнал документов.", "Каждая версия документа, предложение и слово человека — строка с номером. Номер последней строки уже ведётся: от него компьютер сессии считает заметки. Он же отвечает экрану на вопрос «есть ли новое» — тем же вопросом «что после строки N», который уже задаёт компьютер сессии. Чтобы номер не лгал, строкой становится любое изменение реестра: сегодня «убрать документ» строки не пишет — по дизайну пишет."],
+    "a-place": ["Место или код.", "Место — оглавление места. Код — документы, которые говорят об этом куске кода, строками того же текста." + J({ code: "repo/owner/bot/src/fight/ring.ts" }) + J({ index: "# Документы о repo/owner/bot/src/fight/ring.ts\n- **Тактика: плановое прохождение враждебной зоны** (page/d-tactics) — дизайн, bot/fight/tactics: Один хозяин тела…\n- **Прорыв кольца** (page/d-tactics-breakout) — дизайн, bot/fight/tactics: …" })],
+    "a-brief": ["Подписки.", "В ответе — страницы оглавления, каждая в пределе одной добавки к разговору, и номер строки журнала." + J({ watch: ["at/bot/fight"] }) + J({ brief: ["# Документы проекта «PoE2»…", "…"], line: 4120 })],
+    "a-book": ["Номер вырос.", "Экран берёт реестр, когда открылся и когда опрос журнала принёс номер больше прежнего. Пока номер тот же, запроса нет — показанное остаётся на месте." + J({ project: "poe2" })],
+    "a-news": ["Единственный опрос экрана.", "Раз в 15 секунд экран спрашивает журнал, что появилось после строки, которую он уже видел. В ответе — новые строки и номер последней; нового нет — строк ноль. Сегодня тот же экран каждые 15 секунд берёт журнал проекта целиком и рядом — реестр целиком." + J({ project: "poe2", after: 4120 }) + J({ log: [], line: 4120 })],
+    "a-read": ["Записи для текста.", "Оглавление складывается из записей места: закреплённое своё и сверху, что ждёт слова, документы по строке."],
+    "a-all": ["Реестр целиком.", "Документы, части и связи читаются и отдаются все: запрос приходит, только когда в журнале появилась строка."],
+
+    "w-session": ["Сессия.", "Замер на проде: самое маленькое место — 46 296 знаков ответа, самое большое — 299 367, проект целиком — 477 246. Оглавления тех же мест — от 266 до 21 191 знака."],
+    "w-code": ["О коде.", "Сегодня ответ — список документов и рядом оглавление всего проекта, все части и все связи. По дизайну — найденные документы строками: имя, адрес, вид, место, описание."],
+    "w-host": ["Компьютер сессии.", "Замер: ответ 125 907 знаков, из них страницы оглавления — 38 849. Остальное он не читает, кроме одного: пусты ли списки документов и частей. Это правило уходит в систему: пустому проекту — ноль страниц."],
+    "w-screen": ["Экран.", "Открытая вкладка экрана берёт весь реестр каждые 15 секунд — около 114 млн знаков в час, хотя документы меняются редко; рядом с тем же периодом идут ещё опросы: журнал проекта целиком, журнал открытого документа, оглавление места. По дизайну опрос один — журнал «после строки N»; номер вырос — экран перечитывает реестр и то, что открыто."],
+
+    "f-place": ["place.", "Место проекта. Не меняется."],
+    "f-code": ["code.", "Кусок кода: репозиторий и путь. Не меняется; меняется вид ответа — строки в <code>index</code>."],
+    "f-watch": ["watch.", "Подписки сессии. Не меняется."],
+    "f-index": ["index.", "Текст для сессии: оглавление места или документы о коде. Не меняется для места."],
+    "f-brief": ["brief.", "Страницы оглавления проекта для подписок. Пустому проекту — пустой список."],
+    "f-line": ["line.", "Номер последней строки журнала документов. Не меняется."],
+    "f-docs": ["docs — убрано из списка.", "Документы структурой уходят в реестр. У PoE2 это 106 593 знака на весь проект."],
+    "f-parts": ["parts — убрано из списка.", "Части структурой уходят в реестр. 322 537 знаков на весь проект; сессии они нужны текстом, и он уже в <code>index</code>."],
+    "f-refs": ["refs — убрано из списка.", "Связи уходят в реестр. Сегодня все 855 связей проекта — 45 524 знака — шли в каждом ответе при любом месте."],
+    "f-bin": ["Только проект.", "У реестра нет своего вопроса «есть ли новое»: его задают журналу. Поэтому вход — один проект, а ответ всегда одного вида."],
+    "f-lafter": ["after.", "Номер строки журнала, которую спрашивающий уже видел. Поле уже есть: им пользуется компьютер сессии. Теперь им пользуется и экран."],
+    "f-llog": ["log.", "Строки журнала после названной, новые сверху. Нового нет — пусто."],
+    "f-lline": ["line.", "Номер последней строки журнала. Вырос — экран перечитывает реестр."],
+    "f-bdocs": ["docs.", "Документы проекта — те же строки, что сегодня в списке."],
+    "f-bparts": ["parts.", "Части документов — закреплённые и предложенные, те же строки."],
+    "f-brefs": ["refs.", "Связи между страницами — те же строки."],
+
+    "x-none": ["0 из 28.", "Замер 1 дек., прод, PoE2: по каждому из 28 мест проекта ответ списка — от 46 296 до 299 367 знаков. Claude Code отдаёт модели ответ инструмента примерно до 53 000 знаков; помещаются три самых маленьких места — и то вплотную. С оглавлением и поиском места рабочие инструменты сессии — поиск строк и чтение; список мест им не замена."],
+    "x-refs": ["45 524.", "Связи отдаются все и всегда: отбор по месту на них не действует. У самого маленького места это 98 % ответа."],
+    "x-poll": ["477 246.", "Экран перечитывает реестр по таймеру. За час одной открытой вкладки — 240 ответов, около 114 млн знаков; документы за этот час меняются считаные разы."],
+    "x-host": ["31 %.", "38 849 знаков страниц оглавления из 125 907. Документы, части и связи компьютер сессии получает и выбрасывает."],
+    "x-words": ["5×.", "Слова человека, с которых началась часть, записаны у каждой части: 136 603 знака при 26 110 знаках разных слов (75 разных). Это видит только экран — развилка ниже."],
+
+
+    "b-read": ["Чтение строк базы.", "Замер за неделю 24 нояб. — 1 дек.: 15,4 млрд прочитанных строк, в пересчёте на месяц 67,1 млрд при включённых 25 млрд. 99,7 % читает один объект — записи модуля наблюдения на проде. Это $42 из $44 переплаты."],
+    "b-doreq": ["Запросы к объектам.", "12,5 млн в месяц при включённом 1 млн — около $1,7. На один запрос к службам приходится 2,3 обращения к объектам базы и 1,7 — к объекту флота за проверкой пропуска. Минутные опросы машин убирают около 2 млн; остальное остаётся — развилка в «Решено и открыто». <span class=\"chg\" data-chg=\"u-say-doreq\">Строка только об отказе убирает ещё около 2,7 млн: остаётся около 7,6 млн, почти все — проверка пропуска и свои записи модулей.</span>"],
+    "b-dur": ["Время объектов в памяти.", "424 тыс. ГБ·с в месяц при включённых 400 тыс. Три четверти — один объект: часы флота на проде в памяти 97 % недели."],
+    "b-req": ["Запросы к Worker'ам.", "7,1 млн в месяц при включённых 10 млн — в пределе, но 43 % запросов к службам делают минутные опросы машин, а треть обращений к Worker'у служб — перепроверка файлов страницы."],
+    "b-write": ["Запись строк базы.", "15,8 млн в месяц при включённых 50 млн. Строка о каждом запросе — основная часть. <span class=\"chg\" data-chg=\"u-say-write\">Пишем её только об отказе: около 3 млн в месяц.</span>"],
+    "b-money": ["Деньги.", "По прайсу Cloudflare: чтение строк $0,001 за миллион сверх 25 млрд — $42; запросы к объектам $0,15 за миллион сверх 1 млн — $1,7; время объектов $12,5 за миллион ГБ·с сверх 400 тыс. — $0,3. После правок остаются запросы к объектам: <span class=\"chg\" data-chg=\"u-say-money\">около $1 — 7,6 млн при включённом 1 млн</span>. Включённый объём общий на весь аккаунт — с соседними проектами."],
+    "b-one": ["Две строки.", "Чистка «старше недели» на каждый запрос, без индекса по времени: таблица читается целиком. Так чистятся сообщения об ошибках — при каждом запросе к службам — и числа машин: при каждом числе, а это самый частый запрос прода. План обоих запросов проверен на SQLite: полный проход таблицы. Доли двух строк в 14,9 млрд не разделены замером: нужен счёт строк в обеих таблицах." + J("DELETE FROM reports WHERE at < ?   -- на каждый запрос к службам, индекса по at нет\nDELETE FROM hosts WHERE at < ?     -- на каждое число машины: 10,4 тыс. в сутки;\n                                   -- в таблице до 10 080 строк на машину, индекс (machine, at) не помогает")],
+    "b-queue": ["Операции очереди.", "Новая статья: её вводит правка часов. Одно сообщение — три операции (положить, взять, убрать); включён 1 млн операций в месяц. Замер прода: 137 сроков в час — около 100 тыс. сообщений и 300 тыс. операций в месяц. Сверху — сроки тестового флота и очередь истории, которая уже работает: их расход не замерен, замерить до реализации."],
+
+    "c-obs": ["Запись о каждом запросе.", "<span class=\"chg\" data-chg=\"u-say-obs\">По дизайну строка пишется только об отказе: об удачном запросе то же самое — тип, от кого, время, исход, след — уже хранит журнал Worker'ов Cloudflare. Строку об удачном запросе читали экран «Наблюдение» (сводка по типам) и правило «доля отказов»; сводка уходит с экрана, правило считает число отказов.</span> Служба пишет строку о каждом своём запросе — и в той же пачке чистит три таблицы и считает отказы за пять минут. Счёт нужен, только когда запрос отказан. Замер: 14,9 млрд прочитанных строк за неделю на 625 тыс. запросов." + J("сегодня, на каждый запрос:\n  INSERT строка о запросе\n  DELETE старые запросы\n  DELETE старые сообщения об ошибках   ← без индекса\n  SELECT счёт отказов за 5 минут\n  DELETE старые оповещения\n\nпо дизайну:\n  INSERT строка о запросе\n  при отказе — SELECT счёт отказов\n  раз в минуту — чистка всех пяти таблиц наблюдения, в одном месте") + " Правило «хранить неделю» сегодня исполняется в трёх местах: при записи о запросе, при каждом числе машины и при сбое части. Число машины приходит 10,4 тыс. раз в сутки и каждый раз читает всю таблицу чисел — до 70 тыс. строк на семи машинах: порядка 0,7 млрд строк в сутки. Без этой правки чтение строк осталось бы у края включённого."],
+    "c-clock": ["Часы флота.", "Срок пришёл — объект базы сам запускает работу модуля и ждёт её: проверку флота раз в минуту, правила фабрики проекта. Замер за час: 137 сроков, медиана 10 с, до 60 с — объект в памяти 97 % времени, и это время оплачивается. По дизайну объект делает только короткое: берёт пришедшие правила, кладёт каждое в очередь, ставит следующий срок. Работу делает Worker, у которого ожидание сети бесплатно; за правилами к объекту он не возвращается — правило лежит в сообщении." + J({ queue: "срок правила", body: { fleet: "prod", id: "obs.watch", kind: "obs.watch", late: 40 } })],
+    "q-obj": ["Объект часов.", "Знает правила и их сроки. По будильнику — одно короткое действие без ожидания сети: взять правила, чей срок пришёл, положить их в очередь, записать каждому следующий срок и поставить будильник на ближайший. Взять и сдвинуть — в одном месте, поэтому правило уходит в работу один раз, даже если будильник сработал снова. Часы идут дальше, что бы ни случилось с работой."],
+    "q-queue": ["Очередь Cloudflare.", "Вторая очередь системы; первая возит историю. Одно сообщение — одно правило. Очередь доставляет «хотя бы один раз» и по умолчанию копит сообщения до 5 секунд: получателю ставится доставка без ожидания, иначе срок опаздывает на эти секунды."],
+    "q-worker": ["Worker.", "Получатель очереди зовёт хозяина правила — того, кто его поставил: проверка флота, правила фабрики, план аккаунтов. Предел работы прежний. Сбой хозяина — строка журнала с причиной; сообщение не повторяется, следующий срок правила уже стоит."],
+    "q-put": ["Правило в очередь.", "Объект кладёт сообщения раньше, чем сдвигает сроки: очередь не приняла — сроки на месте, будильник повторит сам Cloudflare. Разовое правило при этом не теряется." + J({ fleet: "prod", id: "factory.term/poe2/412", kind: "factory.term", input: { project: "poe2", n: 412 }, late: 12 })],
+    "q-take": ["Правило хозяину.", "Worker получает сообщение и исполняет его. К объекту часов он не ходит: ни за списком правил, ни чтобы сдвинуть срок, ни чтобы поставить будильник."],
+    "c-loop": ["Минутные опросы машин.", "Замер за сутки на проде: 47 тыс. запросов к службам, из них 10 тыс. — «дай токен GitHub» и 10 тыс. — «дай настройки флота»: каждая из семи машин раз в минуту. Токен при этом каждый раз выпускается заново двумя походами в GitHub, хотя ответ называет его срок — час. Сигнал об изменении настроек машина уже получает." + J({ token: "ghs_…", expires: 1796118000000 })],
+    "c-static": ["Файлы страницы.", "Замер за 30 минут на проде: из 789 обращений браузеров к Worker'у служб 284 — за файлами страницы. Имя файла содержит хэш содержимого, но отдаётся он с правилом «перепроверять всегда»." + J("сегодня:    Cache-Control: public, max-age=0, must-revalidate\nпо дизайну: Cache-Control: public, max-age=31536000, immutable")],
+    "c-book": ["Экран документов.", "Одна открытая вкладка — 240 ответов по 477 тыс. знаков в час, и на каждый читаются все записи проекта. По дизайну опрос несёт номер последней строки журнала; записи читаются, только когда он вырос."],
+
+    "k-ttl": ["Срок от источника.", "Источник сам сказал, до какого времени ответ годен. Машина держит токен в памяти до этого срока и берёт новый после. Угадывать свежесть не нужно."],
+    "k-line": ["«Нового нет».", "Спрашивающий называет номер, на котором у него данные; отвечающий сверяет его с номером, который и так ведёт. Копии данных на стороне нет — есть короткий ответ."],
+    "k-name": ["Неизменяемое имя.", "Имя файла — хэш его содержимого: изменилось содержимое — изменилось имя. Такой файл можно хранить вечно, это делает сам Cloudflare и браузер."],
+    "k-no": ["Чего не кешируем.", "Копию, свежесть которой пришлось бы угадывать: пропуск (его отзывают), настройки (есть сигнал), ответы служб. Такая копия — второе место хранения того же самого."],
+
+    "j-rows": ["Расход — два поля.", "Сегодня переплату видно только в счёте Cloudflare. Объект базы знает, сколько строк прочитал и записал каждый его ответ, и возвращает эти числа вместе с ответом. Служба складывает их за запрос — вместе с записью о самом запросе — и пишет в строку запроса, которая уже есть; у срока часов — в строку срока. Виден сам виновник — имя запроса, а не модуль: в модуле наблюдения читали и запись о запросе, и число машины. Своего таймера и своей строки у объекта нет." + J({ msg: "запрос", type: "obs.metrics", ms: 14, ok: true, read: 70560, written: 1 })],
+    "j-bill": ["Счёт одной командой.", "Сценарий берёт расход за период у Cloudflare и печатает шесть статей против включённого объёма и самые дорогие объекты: расход по модулям Cloudflare считает сам. Этими же числами сняты «до» в этом дизайне."],
+    "j-tool": ["Строка инструмента.", "Каждый вызов инструмента сессией уже пишет в историю флота, сколько знаков ушло модели. Сегодняшнее «до» там лежит." + J({ tool: "doc_list", from: "coder@server", ms: 61, ok: true, chars: 86953 })],
+    "j-req": ["Строка запроса.", "Каждый запрос к службе уже пишется в её журнал с временем ответа. Новых строк дизайн не добавляет: к этой — два поля расхода." + J({ type: "doc.book", from: "pult~…", ms: 4, ok: true, read: 1324, written: 0 })],
+    "j-metric": ["Мера.", "Знаков на ответ <code>doc_list</code> — запросом к истории флота до и после выкладки."],
+    "j-a1": ["Запрос к истории.", "По строкам инструмента: среднее и наибольшее число знаков ответа списка."],
+  };
+  const show = (el) => {
+    const sec = el.closest("section");
+    const [title, body] = SAY[el.dataset.i];
+    for (const x of sec.querySelectorAll("[data-i].on")) x.classList.remove("on");
+    el.classList.add("on");
+    sec.querySelector(".say").innerHTML = "<b>" + title + "</b> " + body;
+  };
+  for (const el of document.querySelectorAll("[data-i]")) {
+    el.addEventListener("click", () => show(el));
+    if (el.tagName !== "BUTTON") { el.setAttribute("tabindex", "0"); el.setAttribute("role", "button"); el.addEventListener("keydown", (e) => e.key === "Enter" && show(el)); }
+  }
+
+  // места проекта: ответ списка сегодня и оглавление места — замер на проде 1 дек.
+  const PLACES = [["весь проект", 477246, 2527], ["bot", 299367, 2177], ["bot/fight", 190805, 16696], ["bot/fight/plan", 122865, 15775], ["process/flow", 120594, 21191], ["stands", 118041, 4786], ["bot/campaign", 105082, 16641], ["charter", 83930, 15001], ["bot/fight/tactics", 86953, 8089], ["bot/world/hazard", 63910, 5940], ["verify", 63518, 6510], ["infra/tools", 46296, 266]];
+  const MAX = 477246, fmt = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, " ");
+  const chips = document.getElementById("pl-chips");
+  const pick = (i) => {
+    const [name, before, after] = PLACES[i];
+    for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.n === String(i)));
+    document.getElementById("pl-before").style.width = (before / MAX * 100).toFixed(1) + "%";
+    document.getElementById("pl-after").style.width = Math.max(0.4, after / MAX * 100).toFixed(1) + "%";
+    document.getElementById("pl-note").textContent = name + ": " + fmt(before) + " → " + fmt(after) + " знаков · в " + Math.round(before / after) + " раз меньше";
+  };
+  PLACES.forEach(([name], i) => {
+    const b = document.createElement("button");
+    b.className = "chip mono"; b.dataset.n = String(i); b.textContent = name; b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => pick(i));
+    chips.append(b);
+  });
+  pick(8);
+})();
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "docs-list.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over || e.target.tagName === "INPUT") return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>

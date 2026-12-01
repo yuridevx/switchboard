@@ -508,16 +508,15 @@ describe("настройки", () => {
 });
 
 describe("наблюдение и журнал", () => {
-  it("сводка здоровья одним ответом; ошибка страницы видна в сводке и строкой запросов", async () => {
+  it("сводка здоровья одним ответом; ошибка страницы видна в сводке и строкой отказов", async () => {
     const api = ask(quiet());
     const h = await api.call(obsHealth, {});
     expect(h.machines).toMatchObject({ total: 5, online: 4, offline: [{ name: "base2" }] });
     expect(h.sessions.failed).toEqual(["hotfix@laptop"]);
-    expect(h.requests.rate).toBeGreaterThan(0);
-    expect(h.slow[0]!.p95).toBeGreaterThanOrEqual(h.slow.at(-1)!.p95);
+    expect(h.refused).toBe(8);
     await api.call(obsReport, { part: "web", level: "error", msg: "Работа: Cannot read properties of undefined" });
     expect((await api.call(obsHealth, {})).reports[0]).toMatchObject({ part: "web", msg: expect.stringContaining("Работа") });
-    expect((await api.call(obsRecent, { name: "report" })).rows[0]).toMatchObject({ type: "report", ok: false });
+    expect((await api.call(obsRecent, { name: "report" })).rows[0]).toMatchObject({ type: "report", word: "error" });
   });
   it("журнал флота: новые подтягиваются по after, повторы не дублируются; поиск по тексту, событию и машине", async () => {
     const api = ask(quiet());

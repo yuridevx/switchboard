@@ -1,7 +1,7 @@
-// «Наблюдение»: здоровье флота, последние запросы с путём по частям, журнал флота и журнал машины.
+// «Наблюдение»: здоровье флота, последние отказы с путём по частям, журнал флота и журнал машины.
 import { analyticsFill, analyticsState, ledgerRead, machineJournal, obsHealth, obsRecent, obsStats, type LedgerEvent, type ObsRow, type OutputOf } from "@sb/protocol";
 import { BarChart } from "@mantine/charts";
-import { Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
+import { Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconSearch } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -16,11 +16,11 @@ import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { TabsPage } from "./Fleet.tsx";
 
 const ms = (n: number) => (n >= 1000 ? duration(n) : `${n} мс`);
-/** Исход словами: причина по-русски, код — мелко рядом. Строка report — ошибка, пойманная на месте. */
-const outcome = (r: ObsRow) => (r.type === "report" ? "ошибка" : r.ok ? "принят" : sayWord(r.word).toLowerCase());
+/** Отказ словами: причина по-русски, код — мелко рядом. Строка report — ошибка, пойманная на месте. */
+const outcome = (r: ObsRow) => (r.type === "report" ? "ошибка" : sayWord(r.word).toLowerCase());
 const PART_OF: Record<string, string> = { web: "страница", host: "Host", keeper: "Keeper" };
 
-/** Путь запроса: причина первой строкой, отрезки по частям — подписанной полосой; отказ — у последней части. */
+/** Путь отказанного запроса: причина первой строкой, отрезки по частям — подписанной полосой; отказ — у последней части. */
 function Path({ r }: { r: ObsRow }) {
   const go = useNavigate();
   const spans = r.spans ?? [];
@@ -29,11 +29,11 @@ function Path({ r }: { r: ObsRow }) {
   if (r.type === "report") return <Stack gap={4} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}><Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{r.why}</Text><Text size="xs" className="muted">прислал <span className="mono">{r.from}</span></Text></Stack>;
   return (
     <Stack gap={8} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}>
-      {!r.ok && <Text size="sm" fw={600}>{r.why ? r.why[0]!.toUpperCase() + r.why.slice(1) : sayWord(r.word)} <span className="mono muted" style={{ fontWeight: 400 }}>{r.word}</span></Text>}
+      <Text size="sm" fw={600}>{r.why ? r.why[0]!.toUpperCase() + r.why.slice(1) : sayWord(r.word)} <span className="mono muted" style={{ fontWeight: 400 }}>{r.word}</span></Text>
       <div className="span-bar" role="img" aria-label="Время по частям">{spans.map((s, i) => <i key={i} style={{ width: `${(s.ms / total) * 100}%` }} />)}</div>
       <Group gap="lg">
         {spans.map((s, i) => {
-          const refused = !r.ok && i === spans.length - 1;
+          const refused = i === spans.length - 1;
           return (
             <Group key={i} gap={6} wrap="nowrap" align="center">
               <span className={`sw sw-${i % 4}`} />
@@ -51,21 +51,17 @@ function Path({ r }: { r: ObsRow }) {
   );
 }
 
-function Requests() {
+function Refused() {
   const [type, setType] = useState("");
-  const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const rows = useCall(obsRecent, { ...(type.trim() ? { name: type.trim() } : {}), ...(failed ? { failed: true } : {}), limit: 80 }, { refetch: 5000 });
+  const rows = useCall(obsRecent, { ...(type.trim() ? { name: type.trim() } : {}), limit: 80 }, { refetch: 5000 });
   if (rows.error) return <Failed error={rows.error} retry={rows.refetch} />;
   return (
     <Stack gap="sm">
-      <Group gap="md">
-        <TextInput size="xs" w={220} placeholder="Имя запроса" aria-label="Имя запроса" className="mono" value={type} onChange={(e) => setType(e.currentTarget.value)} />
-        <Switch size="sm" label="Только отказы" checked={failed} onChange={(e) => setFailed(e.currentTarget.checked)} />
-      </Group>
+      <TextInput size="xs" w={220} placeholder="Имя запроса" aria-label="Имя запроса" className="mono" value={type} onChange={(e) => setType(e.currentTarget.value)} />
       <div className="table-wrap">
         <Table verticalSpacing={5} horizontalSpacing="md" highlightOnHover className="stack">
-          <Table.Thead><Table.Tr><Table.Th>Когда</Table.Th><Table.Th>Запрос</Table.Th><Table.Th>От кого → кому</Table.Th><Table.Th ta="right">Время</Table.Th><Table.Th>Исход</Table.Th></Table.Tr></Table.Thead>
+          <Table.Thead><Table.Tr><Table.Th>Когда</Table.Th><Table.Th>Запрос</Table.Th><Table.Th>От кого → кому</Table.Th><Table.Th ta="right">Время</Table.Th><Table.Th>Отказ</Table.Th></Table.Tr></Table.Thead>
           <Table.Tbody>
             {(rows.data?.rows ?? []).map((r) => (
               <Fragment key={r.trace + r.at}>
@@ -74,7 +70,7 @@ function Requests() {
                   <Table.Td className="mono" fw={500}>{r.type === "report" ? "ошибка на месте" : r.type}</Table.Td>
                   <Table.Td className="mono" style={{ overflowWrap: "anywhere" }} data-l="От кого → кому">{r.from}{r.to ? ` → ${r.to}` : ""}</Table.Td>
                   <Table.Td ta="right" style={{ whiteSpace: "nowrap" }} data-l="Время">{r.type === "report" ? "" : ms(r.ms)}</Table.Td>
-                  <Table.Td data-l="Исход"><Badge color={r.ok && r.type !== "report" ? "teal" : "red"}>{outcome(r)}</Badge></Table.Td>
+                  <Table.Td data-l="Отказ"><Badge color="red">{outcome(r)}</Badge></Table.Td>
                 </Table.Tr>
                 {open === r.trace && <Table.Tr className="full"><Table.Td colSpan={5}><Path r={r} /></Table.Td></Table.Tr>}
               </Fragment>
@@ -213,7 +209,7 @@ function MachineLog() {
   );
 }
 
-/** Ряды за период: запросы и отказы флота и числа Host выбранной машины. */
+/** Ряды за период: отказы флота и числа Host выбранной машины. */
 function Series() {
   const wide = useWide();
   const machines = useFleet((f) => f.machines);
@@ -233,9 +229,9 @@ function Series() {
         <Select size="xs" w={200} aria-label="Машина" allowDeselect={false} data={names.map((m) => ({ value: m, label: nameOf(m) }))} value={machine} onChange={(v) => v && setSp({ m: v }, { replace: true })} />
       </Group>
       <div className="card" style={{ gap: 4 }}>
-        <Text size="sm" fw={600}>Запросы флота</Text>
+        <Text size="sm" fw={600}>Отказы флота</Text>
         {stats.error ? <Failed error={stats.error} retry={stats.refetch} /> : (
-          <BarChart h={wide ? 150 : 110} data={(stats.data?.buckets ?? []).map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), ok: b.n - b.failed, bad: b.failed }))} dataKey="t" type="stacked" series={[{ name: "ok", label: "Приняты", color: "#869f96" }, { name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="y" withXAxis={wide} withLegend legendProps={{ verticalAlign: "bottom", height: 28 }} />
+          <BarChart h={wide ? 150 : 110} data={(stats.data?.buckets ?? []).map((b) => ({ t: long ? `${day(b.at)} ${hhmm(b.at)}` : hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="y" withXAxis={wide} />
         )}
       </div>
       {machine ? <HostSeries machine={machine} period={period} /> : <Text size="sm" className="muted">Машин нет</Text>}
@@ -249,21 +245,18 @@ function Health() {
   const wide = useWide();
   const range = useMemo(() => ({ until: Date.now(), since: Date.now() - 2 * 3_600_000 }), []);
   const stats = useCall(obsStats, range, { refetch: 15_000 });
-  // сводка здоровья — одним запросом: машины, отказы, медленные запросы, сбои частей и ошибки, пойманные на месте
+  // сводка здоровья — одним запросом: машины, отказы за час, сбои частей и ошибки, пойманные на месте
   const h = useCall(obsHealth, {}, { refetch: 15_000 });
   const d = h.data;
   const off = d?.machines.offline ?? [];
-  const slow = d?.slow[0];
   return (
     <Stack gap="sm" mb="md">
       <div className="stats">
         <button type="button" className="stat" onClick={() => go(off[0] ? `/machine/${off[0].name}` : "/fleet/machines")}><b style={off.length ? { color: "var(--st-failed)" } : undefined}>{d ? `${d.machines.online} из ${d.machines.total}` : "…"}</b><span>машин на связи{off.length ? ` · нет ${off.map((m) => m.name).join(", ")}` : ""}</span></button>
-        <div className="stat"><b>{d ? d.requests.n : "…"}</b><span>запросов за час</span></div>
-        <div className="stat"><b style={d && d.requests.rate > 0.05 ? { color: "var(--st-failed)" } : undefined}>{d ? `${(d.requests.rate * 100).toFixed(1).replace(".", ",")}%` : "…"}</b><span>отказов{d?.sessions.failed.length ? ` · сессии со сбоем: ${d.sessions.failed.join(", ")}` : ""}</span></div>
-        <div className="stat"><b>{slow ? ms(slow.p95) : "—"}</b><span>{slow ? <>самый медленный · <span className="mono">{slow.type}</span></> : "самый медленный"}</span></div>
+        <div className="stat"><b>{d ? d.refused : "…"}</b><span>отказов за час{d?.sessions.failed.length ? ` · сессии со сбоем: ${d.sessions.failed.join(", ")}` : ""}</span></div>
       </div>
       <div className="card" style={{ padding: "10px 10px 4px" }}>
-        <BarChart h={wide ? 110 : 70} data={(stats.data?.buckets ?? []).map((b) => ({ t: hhmm(b.at), ok: b.n - b.failed, bad: b.failed }))} dataKey="t" type="stacked" series={[{ name: "ok", label: "Запросы", color: "#869f96" }, { name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withYAxis={false} withXAxis={wide} />
+        <BarChart h={wide ? 110 : 70} data={(stats.data?.buckets ?? []).map((b) => ({ t: hhmm(b.at), bad: b.failed }))} dataKey="t" series={[{ name: "bad", label: "Отказы", color: "#c5352b" }]} tickLine="none" gridAxis="none" withYAxis={false} withXAxis={wide} />
       </div>
       {d?.hosts && d.hosts.length > 0 && (
         <div className="card" style={{ gap: 2 }}>
@@ -346,7 +339,7 @@ export function Analytics() {
 export function Observe() {
   return (
     <TabsPage title="Наблюдение" base="/observe" tabs={[
-      ["requests", "Запросы", () => <><Health /><Requests /></>],
+      ["refused", "Отказы", () => <><Health /><Refused /></>],
       ["series", "Ряды", () => <Series />],
       ["ledger", "Журнал флота", () => <Ledger />],
       ["analytics", "ClickHouse", () => <Analytics />],

@@ -80,7 +80,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     ] satisfies ProxyRule[],
     "profiles.repos": ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research"],
     prices: { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } },
-    "obs.alerts": { rate: 0.25, min: 20 },
+    "obs.alerts": { min: 50 },
   });
   let bot: { bot: string; on: boolean } = { bot: "switchboard_fleet_bot", on: true };
   const reports: Array<{ at: number; part: string; level: string; msg: string; who: string }> = [{ at: T - 26 * MIN, part: "host", level: "error", msg: "host-profiles: сведение example/sb-research не прошло: нет доступа", who: "@laptop" }];
@@ -368,23 +368,18 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
 
     /* наблюдение */
     "obs.health": () => {
-      const hour = obs.filter((r) => r.at >= now() - HOUR);
-      const failed = hour.filter((r) => !r.ok).length;
-      const by = new Map<string, number[]>();
-      for (const r of hour) (by.get(r.type) ?? (by.set(r.type, []), by.get(r.type)!)).push(r.ms);
       const all = Object.values(machines);
       return {
         machines: { total: all.length, online: all.filter((m) => m.online).length, offline: all.filter((m) => !m.online).map((m) => ({ name: m.name, since: m.since })) },
         sessions: { total: Object.keys(sessions).length, failed: Object.values(sessions).filter((s) => s.state === "failed").map((s) => s.callsign), waiting: Object.values(sessions).filter((s) => s.state === "waiting").length },
-        requests: { n: hour.length, failed, rate: hour.length ? failed / hour.length : 0 },
-        slow: [...by].map(([type, ms]) => ({ type, n: ms.length, p95: [...ms].sort((a, b) => a - b)[Math.min(ms.length - 1, Math.floor(ms.length * 0.95))]! })).sort((a, b) => b.p95 - a.p95).slice(0, 5),
+        refused: obs.filter((r) => r.at >= now() - HOUR && r.type !== "report").length,
         failures: ledger.filter((e) => /^(host|keeper|analytics)\.(failed|restarted)$/.test(e.what)).slice(0, 5),
         reports: reports.slice(0, 10),
       };
     },
     "obs.report": (f) => {
       reports.unshift({ at: now(), part: f.part, level: f.level, msg: f.msg, who: MY_ADDR });
-      obs.unshift({ trace: "t" + newId(), at: now(), type: "report", from: MY_ADDR, ok: false, word: f.level, why: f.msg, ms: 0 });
+      obs.unshift({ trace: "t" + newId(), at: now(), type: "report", from: MY_ADDR, word: f.level, why: f.msg, ms: 0 });
       return {};
     },
   };

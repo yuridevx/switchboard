@@ -107,9 +107,10 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   const line = { type: f.type, trace, fleet, from, to, ms, ok: reply.ok, word: reply.error, why: reply.why };
   if (reply.ok) log.info("запрос", line);
   else log.warn("отказ", line);
-  if (fleet && !f.type.startsWith("obs."))
+  // об удачном запросе хватает строки журнала выше; в наблюдение идёт только отказ
+  if (fleet && !reply.ok && !f.type.startsWith("obs."))
     exec.waitUntil(
-      note(env, fleet, { trace, at: Date.now(), type: f.type, from, to, ok: reply.ok, word: reply.error, why: reply.why, ms, spans: reply.spans }, { platform, fetch: deps.fetch ?? outbound, log }).catch((e) =>
+      note(env, fleet, { trace, at: Date.now(), type: f.type, from, to, word: reply.error, why: reply.why, ms, spans: reply.spans }, { platform, fetch: deps.fetch ?? outbound, log }).catch((e) =>
         log.error("строка наблюдения не записалась", { trace, fleet, ...errFields(e) }),
       ),
     );
