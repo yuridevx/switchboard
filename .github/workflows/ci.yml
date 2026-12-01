@@ -106,7 +106,9 @@ jobs:
         with:
           name: logs-box-linux-${{ strategy.job-index }}
           # журналы частей и разговоры сессий: без сборок и клонов, которые лежат там же
+          # дела и следы красных шагов со снимками страниц — рядом (dist/live)
           path: |
+            dist/live
             dist/box/*/*.log
             dist/box/*/m*/journal
             dist/box/*/m*/host/data/claude/projects
@@ -161,6 +163,18 @@ jobs:
         with:
           name: steps-box-windows-${{ strategy.job-index }}
           path: ${{ runner.temp }}/steps.jsonl
+          if-no-files-found: ignore
+      # красная коробка: дела и следы красных шагов, журналы частей и разговоры сессий — как на Linux
+      - uses: actions/upload-artifact@v4
+        if: ${{ !success() }}
+        with:
+          name: logs-box-windows-${{ strategy.job-index }}
+          path: |
+            dist/live
+            dist/box/*/*.log
+            dist/box/*/m*/journal
+            dist/box/*/m*/host/data/claude/projects
+          retention-days: 3
           if-no-files-found: ignore
 
   # одна обязательная проверка ветки main: зелёная, когда зелёные все части и коробка

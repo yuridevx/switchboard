@@ -73,7 +73,8 @@ function fleet({ mode = "instant" } = {}) {
 /** Обвязка на поддельном флоте: строки вывода и строки журнала — в массивы. */
 function stand(o = {}) {
   const f = fleet(o), clock = new FakeClock(), out = [], lines = [];
-  const t = kit({ title: "эталон", slug: "et", transport: f.transport, clock, tag: "abc123", machine: "m1", seat: { key: "box", model: "box-1" }, budgetMs: 5000, out: (l) => out.push(l), journal: (l) => lines.push(l), ...o.kit });
+  const cases = [];
+  const t = kit({ title: "эталон", slug: "et", transport: f.transport, clock, tag: "abc123", machine: "m1", seat: { key: "box", model: "box-1" }, budgetMs: 5000, out: (l) => out.push(l), journal: (l) => lines.push(l), leave: (c) => cases.push(c), ...o.kit });
   /** Довести прогон до конца: часы идут по секунде, пока прогон не кончился; ms — сколько времени дать. */
   const finish = async (running, ms = 0) => {
     let done = false, code;
@@ -85,7 +86,7 @@ function stand(o = {}) {
       clock.advance(1000);
     }
   };
-  return { ...f, t, clock, out, lines, finish };
+  return { ...f, t, clock, out, lines, cases, finish };
 }
 
 // чьё: факт — в коробке модель отвечает мгновенно, короткий ход проскакивает между опросами (дизайн, эталон «Ход короче опроса»)
@@ -234,4 +235,31 @@ test("человек не на связи: без соединения карт�
   assert.equal(code, 0);
   assert.equal(opened, false);
   assert.equal(reply.text, "ответ 2");
+});
+
+// чьё: слово пользователя 1 дек. 2026 — «чтоб сразу все следующие фейлы были чётко ясными и прослеживались»
+test("дело красного шага: шаг и причина, запросы шага с trace и исходом, своя сессия с хвостом разговора; у зелёной проверки дела нет", async () => {
+  const s = stand({ mode: "never" });
+  await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "rw" });
+    await t.step("зелёный шаг со своим запросом", () => t.must("whoami", {}));
+    await t.step("ход записал файл", async () => {
+      await t.call("нет такого запроса", {});
+      await x.turn("пиши");
+    });
+  }), 5000);
+  assert.equal(s.cases.length, 1);
+  const c = s.cases[0];
+  assert.equal(c.step, "ход записал файл");
+  assert.match(c.why, /^ждал: итог хода rw-abc123@m1/);
+  assert.deepEqual([c.check, c.tag, c.machines], ["эталон", "abc123", ["m1"]]);
+  // запросы — только упавшего шага; trace у каждого тот, что ушёл флоту
+  assert.deepEqual(c.calls.map((q) => [q.type, q.ok, q.word]).slice(0, 2), [["нет такого запроса", false, "unknown_type"], ["message", true, undefined]]);
+  assert.ok(!c.calls.some((q) => q.type === "whoami"));
+  for (const q of c.calls) assert.ok(s.calls.some((f) => f.type === q.type && f.trace === q.trace), `trace запроса ${q.type} не тот, что ушёл флоту`);
+  assert.deepEqual(c.sessions.map((x) => [x.callsign, x.row.state, x.tail.at(-1).type]), [["rw-abc123@m1", "busy", "user"]]);
+
+  const green = stand();
+  await green.finish(green.t.run(async (t) => { await t.step("шаг", async () => {}); }));
+  assert.equal(green.cases.length, 0);
 });

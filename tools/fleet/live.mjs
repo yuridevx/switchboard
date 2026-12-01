@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import os from "node:os";
 import { lacks, local, newTag } from "./harness.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
+import { trails } from "./trace.mjs";
 import { appendSteps, readSteps, stamp } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -51,6 +52,7 @@ const journal = { place: place === BOX ? `коробка ${process.platform === 
 const t00 = Date.now();
 const table = [];
 let failed = 0, okAll = 0, badAll = 0;
+const fell = []; // метки красных проверок: по ним собираются следы
 /** Проверка от запуска до своего блока в журнале: блок печатается целиком, когда она кончилась. */
 async function check([title, file, args, env, , laneOf]) {
   // название, дорожку, метку и файл для шагов проверке называет список: проверка на входе check (harness.mjs) отдаёт шаги строками журнала
@@ -78,7 +80,7 @@ async function check([title, file, args, env, , laneOf]) {
   console.log(block.join("\n"));
   okAll += ok;
   badAll += bad;
-  if (r.status !== 0) failed++;
+  if (r.status !== 0) (failed++, fell.push(tag));
   table.push(`| ${r.status === 0 ? "✓" : "✗"} | ${title} | ${ok} из ${ok + bad} | ${sec} с |`);
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
@@ -88,6 +90,8 @@ await Promise.all([...lane(QUIET).map(check), inTurn(lane(NOISY))]);
 
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 console.log(failed ? `\n${total} · проверок со сбоями: ${failed}` : `\n${total} · живой флот прошёл весь список`);
+// красная проверка оставила дело — след её шага в журналах частей собирается сразу: причина читается из журнала прогона, без повтора
+if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${total}\n\n| | проверка | шагов | время |\n|---|---|---|---|\n${table.join("\n")}\n`);
 process.exit(failed ? 1 : 0);

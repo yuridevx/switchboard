@@ -1,0 +1,263 @@
+<title>Красный со следом</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху числа и карта «где запрос на слияние краснел не по коду»; ниже по одной причине на блок: гонка стенда, лесенка пределов, история с перезапусками; в конце эталоны, гейт, порядок */
+:root {
+  --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --warn: #a8620a; --warn-soft: #fbecd2; --bad: #b3362b; --bad-soft: #f7e1de; --code: #f0eee7; --chg: #fff3b0;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --text: Inter, "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26; --chg: #4a4318; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26; --chg: #4a4318; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 400 15px/1.5 var(--text); padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 30px; }
+h1 { font: 600 30px/1.15 var(--display); margin: 0; text-wrap: balance; }
+h2 { font: 600 19px/1.25 var(--display); margin: 0 0 12px; text-wrap: balance; }
+.lead { color: var(--muted); margin: 6px 0 0; max-width: 66ch; }
+section[data-block] { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; position: relative; }
+section[data-block].read::after { content: "прочитал"; position: absolute; top: 12px; right: 14px; font: 500 11px var(--mono); color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 99px; }
+.nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.num { background: var(--soft); border-radius: 8px; padding: 12px 14px; }
+.num b { font: 600 24px/1.1 var(--display); font-variant-numeric: tabular-nums; display: block; }
+.num b i { font-style: normal; color: var(--muted); font-weight: 500; }
+.num span { color: var(--muted); font-size: 13px; }
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+.node { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 13.5px; cursor: pointer; min-width: 0; flex: 1 1 130px; text-align: left; color: var(--fg); font-family: var(--text); }
+.node:hover, .node:focus-visible, .arr:hover, .arr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.node.on, .arr.on { background: var(--accent-soft); border-color: var(--accent); }
+.node.bad { background: var(--bad-soft); border-color: var(--bad); }
+.node.ok { background: var(--accent-soft); border-color: var(--accent); }
+.node.warn { background: var(--warn-soft); border-color: var(--warn); }
+.node small { display: block; color: var(--muted); font: 400 12px var(--mono); margin-top: 2px; overflow-wrap: anywhere; }
+.arr { align-self: center; border: 1px solid transparent; background: none; color: var(--muted); font: 500 18px var(--mono); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.lane { display: grid; grid-template-columns: 88px 1fr; gap: 8px; align-items: center; margin-top: 8px; }
+.lane > span { font: 500 12px var(--mono); color: var(--muted); }
+.tip { margin-top: 12px; background: var(--code); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; min-height: 42px; }
+.tip:empty::before { content: "Нажмите на блок или стрелку"; color: var(--muted); }
+.tip code, code { font: 400 12.5px var(--mono); background: var(--code); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+.bars { display: grid; grid-template-columns: minmax(150px, 250px) 1fr 44px; gap: 6px 10px; align-items: center; font-size: 13.5px; }
+.bar { height: 14px; border-radius: 3px; background: var(--bad); }
+.bar.done { background: var(--accent); } .bar.wait { background: var(--warn); }
+.bars b { font: 500 13px var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.ladder { display: flex; flex-direction: column; gap: 5px; }
+.rung { height: 30px; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font: 500 12.5px var(--mono); border: 1px solid var(--line); background: var(--soft); cursor: pointer; color: var(--fg); white-space: nowrap; overflow: hidden; }
+.rung.new { background: var(--accent-soft); border-color: var(--accent); }
+.rung.on { outline: 2px solid var(--accent); }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.two h3 { font: 600 13px var(--mono); color: var(--muted); margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+pre { font: 400 12.5px/1.5 var(--mono); background: var(--code); border-radius: 8px; padding: 10px 12px; margin: 0; overflow-x: auto; }
+.et { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.et div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
+.et div b { display: block; font-weight: 600; margin-bottom: 4px; }
+.et div span { color: var(--muted); font: 400 12px var(--mono); }
+ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+ol.steps .done { color: var(--muted); font: 400 12.5px var(--mono); display: block; margin-top: 2px; }
+.x { color: var(--bad); } .v { color: var(--accent); }
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Красный со следом</h1>
+  <p class="lead">Красный шаг проверки сам приносит причину: что спросил, что ответила каждая часть, что было с его сессиями. Повтор прогона для разбора не нужен. Работа: маленькая — инструменты проверки и четыре проверки, контракты частей не меняются.</p>
+</header>
+
+<section id="b-nums" data-block>
+  <h2>Что изменится</h2>
+  <div class="nums">
+    <div class="num"><b>0 <i>из 3 → 3</i></b><span>мест проверки, где красный шаг оставляет след: коробка Linux, коробка Windows, живой флот</span></div>
+    <div class="num"><b>260 <i>знаков → вся</i></b><span>причина красного: строка в журнале прогона обрезалась</span></div>
+    <div class="num"><b>4 <i>→ 0</i></b><span>известных плавающих причин: чужая сеть, общий репозиторий, общее имя, немой красный на Windows</span></div>
+    <div class="num"><b>1 запуск</b><span>до причины сегодняшнего красного «оповещения»: служба пуши отправила, приняты 4</span></div>
+  </div>
+</section>
+
+<section id="b-map" data-block>
+  <h2>Путь красного шага</h2>
+  <div class="flow" data-tips="map">
+    <button class="node bad" data-tip="red">красный шаг<small>ждал · видел</small></button>
+    <button class="arr" data-tip="a1">→</button>
+    <button class="node" data-tip="case">дело<small>запросы шага с trace, свои сессии, страницы</small></button>
+    <button class="arr" data-tip="a2">→</button>
+    <button class="node" data-tip="trail">след<small>строки всех частей по trace и метке</small></button>
+    <button class="arr" data-tip="a3">→</button>
+    <button class="node ok" data-tip="log">журнал прогона<small>первые 40 строк следа</small></button>
+    <button class="arr" data-tip="a4">→</button>
+    <button class="node ok" data-tip="art">артефакт прогона<small>дело, след, снимки, журналы</small></button>
+  </div>
+  <div class="tip" id="tip-map"></div>
+</section>
+
+<section id="b-sources" data-block>
+  <h2>Три места — один след</h2>
+  <div class="lane"><span>коробка</span><div class="flow" data-tips="src">
+    <button class="node" data-tip="box1">журналы частей<small>файлы в папке коробки</small></button>
+    <button class="node" data-tip="box2">журналы машин<small>файлы в папке коробки</small></button>
+    <button class="arr" data-tip="box3">→</button>
+    <button class="node ok" data-tip="one">след</button>
+  </div></div>
+  <div class="lane"><span>живой флот</span><div class="flow" data-tips="src">
+    <button class="node" data-tip="fl1">журнал служб и платформы<small>Cloudflare Workers Logs</small></button>
+    <button class="node" data-tip="fl2">журналы машин<small>запрос флоту</small></button>
+    <button class="arr" data-tip="fl3">→</button>
+    <button class="node ok" data-tip="one">след</button>
+  </div></div>
+  <div class="tip" id="tip-src"></div>
+</section>
+
+<section id="b-example" data-block>
+  <h2>Пример: красный 1 дек., «оповещение админу показано уведомлением»</h2>
+<pre>уведомления · <span class="x">✗ оповещение админу показано уведомлением</span>
+причина: ждал: уведомление с меткой проверки · видел: уведомлений с меткой нет (всего 0) · бюджет 210 с вышел
+метка c7912c · окно 08:00:40 — 08:04:11
+08:00:48.620 services · запрос {"type":"reach.key","ok":true,"ms":87}
+08:00:53.601 services · запрос {"type":"reach.subscribe","ok":true,"ms":506}
+<span class="v">08:00:55.213 services warn · оповещение о сбое {"kind":"host.failed/probe-c7912c","to":"~owner@fleet.test","sent":4}</span>
+08:01:13.427 services warn · отказ {"type":"session.unwatch","word":"not_found"}</pre>
+  <div class="tip" style="margin-top:12px">Собрано сборщиком следа с живого тестового флота. Служба позвала админа, служба пушей приняла 4 пуша. До Chrome на раннере пуш не дошёл за 210 с — это сеть между Google и раннером, не наш код.</div>
+</section>
+
+<section id="b-rest" data-block>
+  <h2>Четыре остатка — четыре причины</h2>
+  <div class="flow" data-tips="rest" style="align-items:stretch">
+    <button class="node warn" data-tip="r1">уведомления на флоте<small>вход проверки — чужая сеть</small></button>
+    <button class="node warn" data-tip="r2">очередь поста<small>пишет в общий репозиторий</small></button>
+    <button class="node warn" data-tip="r3">два поста «watch»<small>одно имя сессии у двух проектов</small></button>
+    <button class="node warn" data-tip="r4">коробка Windows<small>красный без журналов</small></button>
+  </div>
+  <div class="flow" data-tips="rest" style="margin-top:6px;align-items:stretch">
+    <button class="node ok" data-tip="f1">две половины до границы системы<small>пуш принят · пуш показан</small></button>
+    <button class="node ok" data-tip="f2">второе определение лежит рядом<small>записей в репозиторий 2 → 0</small></button>
+    <button class="node ok" data-tip="f3">у надзирателя очереди своё имя</button>
+    <button class="node ok" data-tip="f4">дело, след и журналы — артефактом<small>как на Linux</small></button>
+  </div>
+  <div class="tip" id="tip-rest"></div>
+</section>
+
+<section id="b-push" data-block>
+  <h2>Уведомления: две половины вместо чужой сети</h2>
+  <div class="flow" data-tips="push">
+    <button class="node" data-tip="p1">служба флота<small>шифрует и шлёт пуш</small></button>
+    <button class="arr" data-tip="p2">→</button>
+    <button class="node ok" data-tip="p3">служба пушей браузера<small>приняла: шаг 1</small></button>
+    <button class="arr" data-tip="p4" style="color:var(--bad)">⇢</button>
+    <button class="node ok" data-tip="p5">Chrome проверки<small>пуш от самого браузера</small></button>
+    <button class="arr" data-tip="p6">→</button>
+    <button class="node ok" data-tip="p7">уведомление показано<small>шаг 2</small></button>
+  </div>
+  <div class="tip" id="tip-push"></div>
+</section>
+
+<section id="b-etalons" data-block>
+  <h2>Эталоны</h2>
+  <div class="et">
+    <div><b>Красный шаг оставляет дело</b>шаг, причина, запросы только этого шага с тем trace, что ушёл флоту, своя сессия с хвостом разговора; у зелёной проверки дела нет<br><span>чьё: слово пользователя 1 дек.</span></div>
+    <div><b>След — строки шага из всех частей</b>по trace в любое время, по метке в окне шага; чужое и вне окна не идёт; по времени, без повторов<br><span>чьё: факт — красный 1 дек., строка «sent 4»</span></div>
+    <div><b>Строка файла журнала коробки</b>JSON общей формы с именем части перед ним; прочее — не строка<br><span>чьё: факт — формат wrangler dev</span></div>
+    <div><b>Очередь поста в коробке</b>шаг «уборка сессии» зелёный, записей в репозиторий 0<br><span>чьё: факт — отказ git push 27 нояб.</span></div>
+    <div><b>Уведомления на флоте</b>пуш принят службой пушей; пуш от браузера показан сервис-воркером<br><span>чьё: факт — 5 красных из 16 на чужой доставке</span></div>
+  </div>
+</section>
+
+<section id="b-gate" data-block>
+  <h2>Гейт</h2>
+<pre>Гейт: дубликаты ответственности 0 → 0 · состояния 0 → 0 · логики 0 → 0 · смысла 1 → 0 · других 0 → 0 · лишние коммуникации 1 → 0 · циклы 0 → 0
+Числа: модули 0 → 0 · имена контракта 0 → 0 · каналы 0 → 0 · секреты 0 → 0 · настройки 0 → 0 · инструменты проверки +1 (сборщик следа) · записи в общий репозиторий из тихой проверки 2 → 0
+Работа: маленькая
+Сделано:
+  1. Явное · обвязка проверок · красный шаг оставляет дело; причина целиком · выигрыш: мест со следом 0 → 3
+  2. Юнификация · след · один сборщик на три места, связь строк — trace, который журналы частей уже несут · выигрыш: новых полей журнала 0
+  3. Лишняя коммуникация · проверка уведомлений · путь через чужую сеть убран, остались две половины до границы системы · выигрыш: красных на чужой доставке 8 из 52 → 0
+  4. Дубликат смысла · коробка · имя «watch» у постов двух проектов на одной машине — у надзирателя очереди своё · выигрыш: спор за позывной 1 → 0
+  5. Удаление раньше добавления · очередь поста · скрипт правки репозитория (клон, коммит, push) убран, второе определение лежит рядом · выигрыш: −20 строк, гонка с соседями 1 → 0
+Не трогал: «формы аккаунтов» и «сообщения в истории нет» на Windows — причина не поймана; следующий красный принесёт след</pre>
+</section>
+
+<section id="b-order" data-block>
+  <h2>Порядок реализации</h2>
+  <ol class="steps">
+    <li>Обвязка: дело красного шага.<span class="done">Готово: эталон «дело красного шага» зелёный; тестов обвязки 9 → 10</span></li>
+    <li>Сборщик следа и его запуск списком проверок.<span class="done">Готово: эталоны следа 4 из 4; красный в коробке печатает «== след» с причиной целиком; след красного 1 дек. с тестового флота содержит строку «sent 4»</span></li>
+    <li>CI: дело, след, снимки и журналы — артефактом красного прогона в трёх местах.<span class="done">Готово: у красной коробки Windows артефактов с журналами 0 → 1</span></li>
+    <li>Очередь поста: второе определение рядом, своё имя надзирателя.<span class="done">Готово: «очередь поста» в коробке 9 из 9, в полном списке без долей — без «name_taken»</span></li>
+    <li>Уведомления: две половины.<span class="done">Готово: «уведомления» на тестовом флоте после слияния — 3 из 3</span></li>
+    <li>Замер через 30 прогонов: красных шагов без названной причины — 0.<span class="done">Готово: каждый красный шаг разбора истории имеет след</span></li>
+  </ol>
+</section>
+</div>
+
+<script>
+const TIPS = {
+  map: {
+    red: "Строка шага: чего ждал и что видел последним. Она остаётся, но теперь не единственное свидетельство.",
+    a1: "Сразу после красного, до уборки: сессии проверки ещё живы.",
+    "case": "Файл рядом со снимками страниц. Пример: <code>{\"step\":\"ход записал файл\",\"why\":\"ждал: итог хода…\",\"tag\":\"c7912c\",\"calls\":[{\"type\":\"message\",\"trace\":\"t7aa\",\"ok\":true,\"ms\":41}],\"sessions\":[{\"callsign\":\"rw-c7912c@m1\",\"row\":{\"state\":\"busy\"},\"tail\":[{\"type\":\"user\"}]}]}</code>",
+    a2: "Список проверок запускает сборщик для каждой красной проверки, когда все кончились.",
+    trail: "Каждая строка журнала любой части уже несёт trace запроса. Сборщик берёт строки с trace запросов шага и строки с меткой проверки в окне шага, ставит по времени. Источник не ответил — в следе так и сказано.",
+    a3: "Первые 40 строк следа — прямо в журнал прогона.",
+    log: "Причина читается там же, где красная строка: открывать артефакты и повторять прогон не нужно.",
+    a4: "Красный прогон сохраняет папку целиком на 3 дня.",
+    art: "Дело, полный след, снимки страниц, журналы частей и разговоры сессий. С прода артефакт не снимается: в нём разговоры сессий.",
+  },
+  src: {
+    box1: "Платформа и службы в коробке пишут журнал в файлы. Сборщик читает строки общей формы, остальное пропускает.",
+    box2: "Журналы Host и службы машины обеих машин коробки — файлы рядом.",
+    box3: "Отбор по trace и метке, порядок по времени.",
+    fl1: "Журнал Worker'ов хранит Cloudflare. Сборщик спрашивает его по метке проверки и по trace запросов шага — тем же ключом, что у выкладки.",
+    fl2: "Последние строки журнала Host и службы машины — запросом флоту, пропуском устройства проверки.",
+    fl3: "Тот же отбор и тот же вид строки, что в коробке.",
+    one: "Один вид следа в трёх местах: время, часть, уровень, имя строки, поля.",
+  },
+  rest: {
+    r1: "Проверка ждала, что пуш дойдёт от службы пушей Google до Chrome на раннере GitHub. 1 дек.: служба приняла пуши, уведомления за 210 с нет. Красных 8 из 52 прогонов.",
+    r2: "Шаг «уборка сессии» клонировал общий репозиторий ролей, правил определение и делал push. Соседняя проверка пишет туда же: 27 нояб. push отклонён.",
+    r3: "У первого и второго проекта коробки пост назван «watch» на одной машине. В CI их разводят доли списка; в одном прогоне без долей сессии спорят за позывной: «name_taken: watch@m1 уже есть». Найдено следом в первом же красном.",
+    r4: "Пять красных шагов трёх проверок за 12 дней с одним признаком: сессия свободна, сообщения в истории нет. Журналы красной коробки на Windows не сохранялись — причину назвать нечем.",
+    f1: "Шаг 1: служба пушей приняла наш пуш настоящей подписке. Шаг 2: сервис-воркер показывает пуш, который отдал ему сам браузер. Что сбой части зовёт админа, держит тест служб.",
+    f2: "Определение с постом на одну сессию коробка кладёт в соседнюю папку заранее. Шаг применяет его и возвращает первое. Проверка в репозиторий не пишет.",
+    f3: "Имя сессии надзирателя очереди — своё; проверки двух проектов идут вместе и в одном прогоне без долей.",
+    f4: "Красная коробка на Windows сохраняет то же, что на Linux. Следующий такой красный покажет, дошло ли сообщение до Host.",
+  },
+  push: {
+    p1: "Служба флота шифрует текст ключом подписки и отправляет службе пушей.",
+    p2: "Запрос «позвать человека». Пример: <code>{\"type\":\"reach.send\",\"to\":\"~owner@fleet.test\",\"title\":\"Проверка уведомлений\",\"force\":true}</code> → <code>{\"sent\":1,\"online\":true}</code>",
+    p3: "Настоящая служба пушей браузера ответила «принято». Подписку, которой она не знает, флот убирает — проверка видит, что своя осталась.",
+    p4: "Доставка от службы пушей до браузера — чужая сеть. Входом проверки она больше не бывает.",
+    p5: "Тот же Chrome с той же подпиской получает пуш от самого браузера — его штатным входом для сервис-воркера.",
+    p6: "Тело пуша — той же формы, что у службы флота: заголовок, текст, вид.",
+    p7: "Сервис-воркер страницы показал уведомление с меткой проверки.",
+  },
+};
+for (const box of document.querySelectorAll("[data-tips]")) {
+  const set = box.dataset.tips, tip = document.getElementById("tip-" + set);
+  for (const b of box.querySelectorAll("[data-tip]")) b.addEventListener("click", () => {
+    for (const x of document.querySelectorAll(`[data-tips="${set}"] .on`)) x.classList.remove("on");
+    b.classList.add("on");
+    tip.innerHTML = TIPS[set][b.dataset.tip];
+  });
+}
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "red-trail.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over) return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>
