@@ -8,7 +8,7 @@
 // Мок играет за рабочую сессию и за проверку: по словам человека сессия рисует срез (пока в нём ничего не закреплено, он
 // одноразовый), по комментариям к странице перерисовывает её — это новая версия — и вписывает предложения, по «закрепи: …»
 // рисует предложение на странице открытого документа или правил места; всё это она делает через doc.put. Сообщения сессии шлёт
-// только пульт: и комментарии человека, и весть о закреплённом. Комментарии и метки «прочитано» лежат в базе сайта; страницу
+// только пульт: комментарии человека к секциям. Комментарии и метки «прочитано» лежат в базе сайта; страницу
 // к ним мок знает сам — у базы настоящего сайта её в ключе ещё нет. Страницы сайта говорят с моком сообщениями окна.
 import { DOCS_SITE, type DocsFixed, type DocsLine, type DocsSkill, LINE_MAX, HELD_WORD, PART_WORD, Refusal, fixed, under, type Entity, type KindDef, type LogEntry, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
@@ -246,7 +246,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     return /баг|тикет|рол|процесс|ревью|работа|идёт|идет|запрос/i.test(title) ? `../flow.html?${new URLSearchParams({ site: name, page: id, flow: "bug" })}` : `../deps.html?${new URLSearchParams({ site: name, page: id, place: place.split("/")[0] || "fight" })}`;
   };
   /** Ход рабочей сессии по словам человека. Первая строка сообщения — о чём речь: «[Бой / Уклонение · at/fight/dodge]» — место,
-   *  «[… · page/flow-bug]» — документ; «[Закреплено]» — весть пульта о словах человека. uuid — само сообщение: на него
+   *  «[… · page/flow-bug]» — документ. uuid — само сообщение: на него
    *  ссылается журнал. Дела хода случаются на его шагах; документы сессия кладёт через doc.put. */
   const turn = (callsign: string, raw: string): Step[] | undefined => {
     const name = siteOf(callsign);
@@ -258,11 +258,6 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     const where = titleOf(s, place, name);
     // откуда: слова человека и разговор, в котором они сказаны
     const talk: Talk = { words, session: callsign };
-    // весть о закреплённом: сессия принимает к сведению
-    if (ctx === "Закреплено") {
-      const ticket = /^тикет: (\S+)/m.exec(words)?.[1];
-      return [() => [reply([text(ticket ? `Принял. Закреплённому ещё надо соответствовать — это ушло тикетом **${ticket}**. Страницы документов перерисую под новое.` : "Принял. Страницы документов перерисую под новое.")], now()), done(now(), 3_000, 0.01, 1, 34_000)]];
-    }
     // «закрепи: …» — предложение на странице открытого документа; открыто место — на странице его правил. Закрепит его человек
     const fix = /^закрепи(?:ть)?[:,]?\s+(.+)/i.exec(words)?.[1];
     if (fix) return [() => {

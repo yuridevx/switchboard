@@ -51,7 +51,7 @@
 .sb-only body { visibility: hidden; min-height: 0 !important; height: auto !important; margin: 0 !important; padding: 12px !important; }
 .sb-only.sb-at body { visibility: visible; }
 .sb-only .sb-off { display: none !important; }
-@media (pointer: coarse) { body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } #sb-kit textarea { -webkit-user-select: text; user-select: text; } }
+@media (pointer: coarse) { .sb-hosted body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } .sb-hosted #sb-kit textarea { -webkit-user-select: text; user-select: text; } }
 .sb-card, .sb-card body { touch-action: pan-y; overscroll-behavior-x: none; }
 .sb-only .sb-path { border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
 [data-block].sb-new { background-color: var(--sb-new) !important; }
@@ -155,6 +155,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   // карточка разбора — рамка с именем sb-card: всё как у страницы в рамке пульта, и её ведут пальцем вбок
   const CARD = framed && window.name === "sb-card", hosted = framed && (window.name === "sb-doc" || CARD);
   if (CARD) document.documentElement.classList.add("sb-card");
+  if (hosted) document.documentElement.classList.add("sb-hosted");
   if (framed) document.documentElement.classList.add("sb-framed");
   kit.append(pins, ...(SB.thumb || hosted || !(SB.comments || SB.marks) ? [] : [bar]));
 
@@ -307,7 +308,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   const height = () => { const h = Math.ceil(document.body.getBoundingClientRect().height); tell({ sb: "size", h: pop.isConnected ? Math.max(h, pop.offsetTop + pop.offsetHeight + 8) : h }); };
   const focus = () => {
     const e = stEl(ONLY);
-    if (!e) return;
+    // секции с таким именем на странице нет — страница показывается целиком: пустая карточка ничего бы не сказала
+    if (!e) { document.documentElement.classList.remove("sb-only"); return height(); }
     const keep = (e.namespaceURI ?? "").endsWith("/svg") ? e.closest("[data-block]") ?? e : e;
     for (let x = keep; x.parentElement && x !== document.body; x = x.parentElement) {
       x.classList.toggle("sb-path", x !== keep);
@@ -359,7 +361,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const m = mode; setMode(null);
     if (m === "a") void mark(b); else ask(b, pick(t), "");
   }, true);
-  // Долгое нажатие пальцем на элемент — комментарий к нему: то же, что клавиша C и нажатие. Своего события долгого нажатия
+  // Долгое нажатие пальцем на элемент — комментарий к нему: то же, что клавиша C и нажатие. Только у страницы в рамке пульта:
+  // у сайта, открытого самим, долгое нажатие остаётся телефону (выделение текста), а комментарий включает кнопка панели.
+  // Своего события долгого нажатия
   // у браузера телефона нет — его мерит панель: палец стоит на месте HOLD мс. Пузырь открывается под пальцем, а курсор в поле
   // встаёт, когда палец отпущен: телефон открывает клавиатуру только по жесту человека.
   const HOLD = 500;
@@ -373,7 +377,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const t = e.target, p = e.touches[0];
     if (e.touches.length !== 1 || !(t instanceof Element) || inKit(t)) return;
     from = { x: p.screenX, y: p.screenY };
-    if (!SB.comments || mode) return;
+    if (!SB.comments || !hosted || mode) return;
     const b = t.closest("[data-block][id]") ?? (marked.length ? null : document.body);
     if (!b) return;
     press = setTimeout(() => { press = 0; held = true; ask(b, pick(t), ""); }, HOLD);

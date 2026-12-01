@@ -279,6 +279,15 @@ for (const theme of ["light", "dark"]) {
   await page.locator(".tchat").getByText(`слишком общо ${tag}`).first().waitFor();
   check(`${tag}: свои слова ушли рабочей сессии, разбор пошёл дальше`, (await cur()) !== "about-tools", await cur());
 
+  // у оболочки G начинает переход по разделам (G, потом F — «Флот»): в разборе G и F — «дальше» и «да», с экрана они не уводят
+  const stay = await cur();
+  await page.keyboard.press("KeyG");
+  await moved(stay);
+  const asksG = await tiles(".ask"), onG = await cur();
+  await page.keyboard.press("KeyF");
+  await moved(onG);
+  await d.tileIs(onG, "ask", false);
+  check(`${tag}: «дальше», затем «да» подряд — слово сказано, экран тот же`, (await page.evaluate(() => location.hash)).includes("/docs/bot/page/wait") && (await tiles(".ask")) === asksG - 1, await page.evaluate(() => location.hash));
   // клавиша, нажатая внутри карточки, доходит до пульта: G — дальше без слова
   const here1 = await cur();
   await card.locator("body").click({ position: { x: 5, y: 5 } });

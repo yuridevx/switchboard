@@ -115,12 +115,14 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
     void (fly ? fly.finished : Promise.resolve()).then(word === "yes" ? yes : () => note(FREE));
   };
   /** Клавиши разбора — буквы под пальцами левой руки, в том же порядке, что кнопки под карточкой. */
-  const key = (code: string) => {
+  const key = (code: string): boolean => {
     if (code === "KeyF") yes();
     else if (code === "KeyD") note(REDRAW);
     else if (code === "KeyS") note(FREE);
     else if (code === "KeyG") step();
     else if (code === "KeyA") setAt(Math.max(0, at - 1));
+    else return false;
+    return true;
   };
   // то, что зовут слушатели, — всегда нынешнее
   const live = useRef({ key, said, lean, drop });
@@ -164,11 +166,13 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as Element | null;
       if (e.ctrlKey || e.metaKey || e.altKey || el?.closest("input, textarea, select, button, a, [contenteditable]")) return;
-      live.current.key(e.code);
+      // свою клавишу разбор забирает раньше остальных: у оболочки G начинает переход по разделам (G, потом A — «Архив»),
+      // и «дальше, назад» увело бы с экрана
+      if (live.current.key(e.code)) e.stopPropagation();
     };
     addEventListener("message", onMsg);
-    addEventListener("keydown", onKey);
-    return () => { removeEventListener("message", onMsg); removeEventListener("keydown", onKey); };
+    addEventListener("keydown", onKey, true);
+    return () => { removeEventListener("message", onMsg); removeEventListener("keydown", onKey, true); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!list.length && !order.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
