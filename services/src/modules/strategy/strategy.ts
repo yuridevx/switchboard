@@ -1,11 +1,11 @@
 // Стратегия подписок аккаунтов Claude: ведёт аккаунты, поставленные в план. Человек загружает счета и нажимает апгрейд в биллинге Claude — остальное её.
 // Вход — три вещи: поля счетов (свои записи), окно недели аккаунта (его называет Claude, хранит служба ключей) и время. План из них считается на каждый
 // запрос и нигде не хранится: новый счёт или новый час сброса — и окна уже другие.
-// Ведение — одна сверка «что должно стоять сейчас»: аккаунту в плане служба ключей получает его идущее окно и режим обоих каналов («выжечь» в окне,
-// обрезанном биллингом, иначе «по счёту»). Сверку зовут смена входа (счёт, «в плане») и один будильник на ближайшую границу окна или шаг человека.
+// Ведение — одна сверка «что должно стоять сейчас»: службе ключей названа граница идущего окна аккаунта в плане — срок, к которому флот тратит его лимит.
+// Режимы каналов стратегия не трогает: их ставит человек. Сверку зовут смена входа (счёт, «в плане») и один будильник на ближайшую границу окна или шаг человека.
 // Перед шагом человека — пуш админам: за час и в час. После апгрейда сверка смотрит, остался ли сброс недели на своей сетке: от этого зависит час
 // следующего апгрейда — ветку расписания план выбирает сам.
-import { CHANNELS, errFields, Refusal, type Bill, type ChannelMode, type PlanAccount, type StrategyWindow } from "@sb/protocol";
+import { errFields, Refusal, type Bill, type PlanAccount, type StrategyWindow } from "@sb/protocol";
 import type { Ctx, Env, Module, Outside } from "../../env.ts";
 import { records, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -56,18 +56,19 @@ async function read(env: Env, fleet: string): Promise<Seen> {
   return { accounts, led: new Map(led.map((r) => [r.account, r])), last: new Map(bills.map((b) => [b.account, b])), shift: !!fact?.shift };
 }
 
-/** План аккаунта на этот час. В плане — аккаунт, который туда поставили и у которого есть счёт. */
+/** План аккаунта на этот час. Окна и шаги — у каждого аккаунта со счётом: биллинг идёт и вне плана. В плане — аккаунт, который туда поставили
+ *  и у которого есть счёт. */
 function planOf(s: Seen, a: ClaudeAccount, now: number): PlanAccount {
   const b = s.last.get(a.name), row = s.led.get(a.name);
-  const { windows, steps } = b && row ? layout(periodOf(b), a.week?.resets, s.shift, now) : { windows: [], steps: [] };
+  const { windows, steps } = b ? layout(periodOf(b), a.week?.resets, s.shift, now) : { windows: [], steps: [] };
   return { account: a.name, on: !!b && !!row, bill: !b ? "missing" : periodOf(b).end > now ? "ok" : "stale", windows, steps, ...(row?.note ? { check: row.note } : {}) };
 }
 
-/** Сверка: что должно стоять сейчас. Пишет службе ключей окна и режимы аккаунтов в плане, зовёт человека к его шагу, ставит будильник на ближайшую границу. */
+/** Сверка: что должно стоять сейчас. Пишет службе ключей сроки аккаунтов в плане, зовёт человека к его шагу, ставит будильник на ближайшую границу. */
 export async function apply(env: Env, fleet: string, w: Outside, now = Date.now()): Promise<void> {
   const d = db(env, fleet), s = await read(env, fleet);
   const ops: Op[] = [], due: number[] = [], calls: string[] = [];
-  const changes: Array<{ name: string; window: StrategyWindow | null; mode?: ChannelMode }> = [];
+  const changes: Array<{ name: string; window: StrategyWindow | null }> = [];
 
   // после апгрейда: остался ли сброс недели на прежней сетке. Факт один на флот, верно последнее наблюдение
   for (const a of s.accounts) {
@@ -95,8 +96,7 @@ export async function apply(env: Env, fleet: string, w: Outside, now = Date.now(
     const p = planOf(s, a, now);
     const cur = p.on ? p.windows.find((x) => x.from <= now && x.to > now) : undefined;
     if (cur) {
-      const mode: ChannelMode = cur.burn ? "burn" : "auto";
-      if (a.strategy?.from !== cur.from || a.strategy?.to !== cur.to || CHANNELS.some((ch) => a.channels[ch].mode !== mode)) changes.push({ name: a.name, window: { from: cur.from, to: cur.to }, mode });
+      if (a.strategy?.to !== cur.to) changes.push({ name: a.name, window: { to: cur.to } });
       due.push(cur.to);
     } else if (a.strategy) changes.push({ name: a.name, window: null });
     // шаг человека: пуш за час и в час; о каждом счёте — не больше двух
@@ -131,7 +131,7 @@ export const strategy: Module = {
       return { accounts: s.accounts.map((a) => planOf(s, a, now)) };
     },
 
-    /** Аккаунт в плане или вне его. Из плана режимы каналов остаются как стоят — дальше их ставит человек. */
+    /** Аккаунт в плане или вне его. Режимы каналов план не трогает. */
     async "strategy.set"(i: { account: string; on: boolean }, ctx) {
       const d = db(ctx.env, ctx.fleet);
       if (!(await claudeAccounts(ctx.env, ctx.fleet)).some((a) => a.name === i.account)) throw new Refusal("not_found", `аккаунта Claude ${i.account} у флота нет`);

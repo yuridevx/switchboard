@@ -3,17 +3,17 @@
 // сессия то работает, то молчит; счётчик аккаунта правило видит так же, как в ответе Claude, — с шагом в процент. Часы — часы модели.
 // Источник свойства — над каждым эталоном; сравнение идёт с тем же правилом без переноса («липкие» сессии) и с переносом всех на верхний аккаунт.
 import { describe, expect, it } from "vitest";
-import { behind, choose, lag, open, pace, steer, GAP, type Account, type Ask } from "../src/modules/accounts/limits.ts";
+import { choose, open, pace, steer, GAP, type Account, type Ask } from "../src/modules/accounts/limits.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
-type Mode = "off" | "auto" | "first" | "burn";
+type Mode = "off" | "auto" | "first";
 /** Запись аккаунта на часах T0: неделя потрачена на week, до сброса hours часов; five — пятичасовое окно; fable — окно Fable;
- *  led — аккаунт под стратегией: окно от и до, часов от T0. */
-type Preset = { week?: number; hours?: number; fable?: number; five?: number; mode?: Mode; fableMode?: Mode; led?: [number, number] };
+ *  led — аккаунт под стратегией: часов от T0 до срока его окна. */
+type Preset = { week?: number; hours?: number; fable?: number; five?: number; mode?: Mode; fableMode?: Mode; led?: number };
 const record = (p: Preset): Account => ({
-  ok: true, channels: { fable: { mode: p.fableMode ?? p.mode ?? "auto" }, other: { mode: p.mode ?? "auto" } }, ...(p.led ? { strategy: { from: T0 + p.led[0] * HOUR, to: T0 + p.led[1] * HOUR } } : {}),
+  ok: true, channels: { fable: { mode: p.fableMode ?? p.mode ?? "auto" }, other: { mode: p.mode ?? "auto" } }, ...(p.led !== undefined ? { strategy: { to: T0 + p.led * HOUR } } : {}),
   limits: {
     ...(p.week !== undefined ? { seven_day: { used: p.week, resets: T0 + (p.hours ?? 84) * HOUR, at: T0 } } : {}),
     ...(p.fable !== undefined ? { seven_day_overage_included: { used: p.fable, resets: T0 + (p.hours ?? 84) * HOUR, at: T0 } } : {}),
@@ -24,30 +24,35 @@ const book = (all: Record<string, Preset>) => Object.fromEntries(Object.entries(
 const OTHER: Ask = { channel: "other" }, FABLE: Ask = { channel: "fable" };
 const pick = (all: Record<string, Preset>, ask: Ask = OTHER, warm: Record<string, number> = {}) => choose(book(all), ask, warm, T0).account;
 const move = (all: Record<string, Preset>, bound: string, ask: Ask = OTHER, warm: Record<string, number> = {}) => steer(book(all), ask, bound, warm, T0)?.account;
+/** Кандидаты выбора: имя и поле field, округлённое до сотых. */
+const cands = (all: Record<string, Preset>, field: "pressure" | "score", ask: Ask = OTHER, warm: Record<string, number> = {}) =>
+  choose(book(all), ask, warm, T0).candidates.map((c) => [c.account, Math.round(c[field] * 100) / 100]);
 
 describe("лестница выбора аккаунта", () => {
-  // слово пользователя 30 нояб.: у канала режимы — выключен, по счёту, первым, выжечь
-  it("«выжечь», «первым» и «по счёту» с растущим отставанием — берётся «выжечь»; он закрыт — «первым»", () => {
-    const all = { [A]: { week: 0.9, mode: "burn" }, [B]: { week: 0.5, mode: "first" }, [C]: { week: 0.1 } } satisfies Record<string, Preset>;
+  // слово пользователя 30 нояб.: у канала режимы — выключен, по счёту, первым
+  it("«первым» и «по счёту» с давлением выше — берётся «первым»; он закрыт — «по счёту»", () => {
+    const all = { [A]: { week: 0.9, mode: "first" }, [B]: { week: 0.1 } } satisfies Record<string, Preset>;
     expect(pick(all)).toBe(A);
-    expect(pick({ ...all, [A]: { week: 1, mode: "burn" } })).toBe(B);
+    expect(pick({ ...all, [A]: { week: 1, mode: "first" } })).toBe(B);
   });
 
   // слово пользователя 1 дек.: контроллер саморегулирующийся — отстающий от темпа раньше идущего по темпу
-  it("половина недели прошла: у A потрачено 20 %, у B — 70 % — берётся A; к этому часу должно быть потрачено 62 %", () => {
+  it("половина недели прошла: у A потрачено 20 %, у B — 70 % — берётся A; к этому часу должно быть потрачено 62 %: недобирает A, B — нет", () => {
     const all = { [A]: { week: 0.2 }, [B]: { week: 0.7 } };
     expect(pace(record(all[A]), T0)).toBeCloseTo(0.615, 2);
-    expect([behind(record(all[A]), T0), behind(record(all[B]), T0)]).toEqual([true, false]);
+    expect(choose(book(all), OTHER, {}, T0).candidates.map((c) => [c.account, !!c.behind])).toEqual([[A, true], [B, false]]);
     expect(pick(all)).toBe(A);
   });
 
-  // слово пользователя 1 дек.: и аккаунты плана, и обычные — в порядке приоритета
-  it("оба отстают одинаково, один под стратегией — сессия без проекта берёт его", () => {
-    expect(pick({ [A]: { week: 0.2 }, [B]: { week: 0.2, led: [-84, 84] } })).toBe(B);
+  // эталон 8 · слово пользователя 1 дек.: и аккаунты плана, и обычные — в порядке приоритета
+  it("давление и тёплые сессии равны, один под стратегией — сессия без проекта берёт его", () => {
+    const all = { [A]: { week: 0.2 }, [B]: { week: 0.2, led: 84 } };
+    expect(cands(all, "pressure")).toEqual([[A, 1.6], [B, 1.6]]);
+    expect(pick(all)).toBe(B);
   });
 
   // слово пользователя 30 нояб.: сортировка — ручная либо по стратегии
-  it("ручной порядок C, A, B — берётся C, хотя отстаёт меньше всех; C закрыт — A", () => {
+  it("ручной порядок C, A, B — берётся C, хотя давление у него ниже всех; C закрыт — A", () => {
     const all = { [A]: { week: 0.3 }, [B]: { week: 0.1 }, [C]: { week: 0.6 } };
     const ask: Ask = { channel: "other", order: [C, A, B] };
     expect(pick(all, ask)).toBe(C);
@@ -56,7 +61,7 @@ describe("лестница выбора аккаунта", () => {
 
   // слово пользователя 1 дек.: проект подключается к плану целиком или к аккаунтам вне плана
   it("проект подключён к стратегии — аккаунт без неё не берётся, даже когда плановый закрыт: открытых нет, ждать сброса планового", () => {
-    const all = { [A]: { week: 0.1 }, [B]: { week: 1, led: [-163, 5], hours: 5 } } satisfies Record<string, Preset>;
+    const all = { [A]: { week: 0.1 }, [B]: { week: 1, led: 5, hours: 5 } } satisfies Record<string, Preset>;
     const r = choose(book(all), { channel: "other", route: { strategy: true, accounts: [] } }, {}, T0);
     expect(r.account).toBeUndefined();
     expect(r.wait).toBe(T0 + 5 * HOUR);
@@ -88,46 +93,98 @@ describe("лестница выбора аккаунта", () => {
   });
 
   // слово пользователя 30 нояб.: план — окно в сутки-двое на весь лимит недели
-  it("стратегия назвала аккаунту окно в 40 часов, прошло 20, потрачено 30 % — отстаёт: отставание 1,4", () => {
-    const a = record({ week: 0.3, led: [-20, 20] });
-    expect(lag(a, "other", T0)).toBeCloseTo(1.4);
-    expect(behind(a, T0)).toBe(true);
+  it("стратегия назвала аккаунту срок через 20 часов, потрачено 30 % — давление 0,7 × 168 ÷ 20 = 5,88: аккаунт недобирает", () => {
+    const r = choose(book({ [A]: { week: 0.3, led: 20 } }), OTHER, {}, T0).candidates[0]!;
+    expect(r.pressure).toBeCloseTo(5.88);
+    expect(r.behind).toBe(true);
   });
 
   // чьё: код — сессии, открытые разом, расходятся по аккаунтам сами
-  it("отставание двух аккаунтов 1,6 и 1,2, на первом уже сидит тёплая сессия — новая берёт второй", () => {
+  it("давление двух аккаунтов 1,6 и 1,2, на первом уже сидит тёплая сессия — новая берёт второй", () => {
     expect(pick({ [A]: { week: 0.2 }, [B]: { week: 0.4 } }, OTHER, { [A]: 1 })).toBe(B);
+  });
+});
+
+describe("давление: эталоны выбора", () => {
+  // эталон 1 · слово пользователя 1 дек.: длина окна не переворачивает порядок
+  it("неделя с остатком 40 % на 18 ч и аккаунт под стратегией с остатком 90 % на 36 ч — давление 3,73 и 4,2: берётся второй", () => {
+    const all = { [A]: { week: 0.6, hours: 18 }, [B]: { week: 0.1, hours: 100, led: 36 } };
+    expect(cands(all, "pressure")).toEqual([[A, 3.73], [B, 4.2]]);
+    expect(pick(all)).toBe(B);
+  });
+
+  // эталон 2 · факт прода 1 дек.: окно перед откатом
+  it("нетронутый аккаунт под стратегией со сроком через 27 ч и неделя с остатком 60 % на 60 ч — давление 6,22 против 1,68: берётся первый", () => {
+    const all = { [A]: { week: 0, hours: 100, led: 27 }, [B]: { week: 0.4, hours: 60 } };
+    expect(cands(all, "pressure")).toEqual([[A, 6.22], [B, 1.68]]);
+    expect(pick(all)).toBe(A);
+  });
+
+  // эталон 3 · слово пользователя 1 дек.: дожжённое окно не держит флот
+  it("под стратегией потрачено 92 % за 12 ч до срока, неделя потрачена на 15 % за 36 ч до сброса — новая сессия берёт неделю; тёплая с первого уходит на неделю, с недели на первый — нет", () => {
+    const all = { [A]: { week: 0.92, hours: 100, led: 12 }, [B]: { week: 0.15, hours: 36 } };
+    expect(pick(all)).toBe(B);
+    expect(steer(book(all), OTHER, A, {}, T0)).toEqual({ account: B, why: "давление выше" });
+    expect(move(all, B)).toBeUndefined();
+  });
+
+  // эталон 4 · слово пользователя 1 дек.: 5x перед апгрейдом не голодает
+  it("остаток 40 % на 4 ч и остаток 100 % на 150 ч — давление 16,8 и 1,12: берётся первый", () => {
+    const all = { [A]: { week: 0.6, hours: 100, led: 4 }, [B]: { week: 0, hours: 150 } };
+    expect(cands(all, "pressure")).toEqual([[A, 16.8], [B, 1.12]]);
+    expect(pick(all)).toBe(A);
+  });
+
+  // эталон 5 · слово пользователя 1 дек.: перегруз
+  it("остаток 45 % на 19 ч с шестью тёплыми сессиями и остаток 50 % на 36 ч без тёплых — счёт 2,26 против 5,44: берётся второй", () => {
+    const all = { [A]: { week: 0.55, hours: 19 }, [B]: { week: 0.5, hours: 36 } };
+    expect(cands(all, "score", OTHER, { [A]: 6 })).toEqual([[A, 2.26], [B, 5.44]]);
+    expect(pick(all, OTHER, { [A]: 6 })).toBe(B);
+  });
+
+  // эталон 6 · слово пользователя 1 дек.: канал Fable считается по своему остатку
+  it("сессия Fable: у A неделя потрачена на 20 %, окно Fable на 96 %; у B неделя на 65 %, Fable не тронут; срок один — берётся B; обычной модели — A", () => {
+    const all = { [A]: { week: 0.2, fable: 0.96 }, [B]: { week: 0.65, fable: 0 } };
+    expect(choose(book(all), FABLE, {}, T0).candidates.map((c) => [c.account, Math.round(c.rem * 100) / 100])).toEqual([[A, 0.02], [B, 0.35]]);
+    expect(pick(all, FABLE)).toBe(B);
+    expect(pick(all, OTHER)).toBe(A);
+  });
+
+  // эталон 7 · чьё: код — сессия стоит в ручном порядке, аккаунт вне порядка ниже неё
+  it("тёплая сессия на аккаунте из ручного порядка не уходит на аккаунт вне порядка, даже если его давление в сотни раз выше", () => {
+    const all = { [A]: { week: 0.95 }, [B]: { week: 0, hours: 2 }, [C]: { week: 0, hours: 100, led: 2 } };
+    expect(move(all, A, { channel: "other", order: [A] })).toBeUndefined();
   });
 });
 
 describe("контроллер: перенос тёплой сессии", () => {
   // слово пользователя 1 дек.: контроллер сам переводит сессии и действует агрессивно
-  it("сессия на аккаунте «по счёту», другому поставили «выжечь» — уходит на него", () => {
-    expect(move({ [A]: { week: 0.2 }, [B]: { week: 0.9, mode: "burn" } }, A)).toBe(B);
+  it("сессия на аккаунте «по счёту», другому поставили «первым» — уходит на него; причина — «режим «первым»»", () => {
+    expect(steer(book({ [A]: { week: 0.2 }, [B]: { week: 0.9, mode: "first" } }), OTHER, A, {}, T0)).toEqual({ account: B, why: "режим «первым»" });
   });
 
-  it("сессия на аккаунте, идущем по темпу; другой отстаёт втрое сильнее — уходит; причина — «отстаёт от темпа»", () => {
-    expect(steer(book({ [A]: { week: 0.7 }, [B]: { week: 0.1 } }), OTHER, A, {}, T0)).toEqual({ account: B, why: "отстаёт от темпа" });
+  it("сессия на аккаунте, идущем по темпу; давление другого втрое выше — уходит; причина — «давление выше»", () => {
+    expect(steer(book({ [A]: { week: 0.7 }, [B]: { week: 0.1 } }), OTHER, A, {}, T0)).toEqual({ account: B, why: "давление выше" });
   });
 
   // решение агента 1 дек.: порог в полтора раза — без него сессии качаются; проверено моделью ниже
-  it(`отставание другого больше меньше чем в ${GAP} раза — сессия остаётся`, () => {
+  it(`давление другого выше меньше чем в ${GAP} раза — сессия остаётся`, () => {
     expect(move({ [A]: { week: 0.5 }, [B]: { week: 0.3 } }, A)).toBeUndefined();
   });
 
-  // решение агента 1 дек.: перенос стоит перезаписи кэша, а лимит аккаунта, идущего по темпу, не сгорит и так
-  it("другой аккаунт идёт по темпу — на него не переводят, хотя его счёт вдвое выше", () => {
+  // эталон 8 · решение агента 1 дек.: перенос стоит перезаписи кэша, а лимит аккаунта, идущего по темпу, не сгорит и так
+  it("давление другого аккаунта ниже черты темпа — на него не переводят, хотя оно вдвое выше, чем у аккаунта сессии", () => {
     expect(move({ [A]: { week: 0.85 }, [B]: { week: 0.7 } }, A)).toBeUndefined();
   });
 
   // решение агента 1 дек.: счёт переноса тот же, что у выбора, — толпой на один аккаунт сессии не уходят
-  it("отстающий уже занят тремя тёплыми сессиями машины — четвёртая на него не уходит; свободен — уходит", () => {
+  it("недобирающий уже занят тремя тёплыми сессиями машины — четвёртая на него не уходит; свободен — уходит", () => {
     const all = { [A]: { week: 0.5 }, [B]: { week: 0.1 } };
     expect(move(all, A, OTHER, { [B]: 3 })).toBeUndefined();
     expect(move(all, A, OTHER, { [B]: 0 })).toBe(B);
   });
 
-  it("вниз по лестнице сессия не уходит: её аккаунт «первым», у другого «по счёту» отставание вдесятеро больше", () => {
+  it("вниз по лестнице сессия не уходит: её аккаунт «первым», у другого «по счёту» давление в девятнадцать раз выше", () => {
     expect(move({ [A]: { week: 0.95, mode: "first" }, [B]: { week: 0.05 } }, A)).toBeUndefined();
   });
 
@@ -165,7 +222,7 @@ const FLEET = (): Acc[] => ([
 
 /** Запись аккаунта, как её видит машина: счётчик недели с шагом в процент, пятичасовое окно — пока идёт. */
 const seen = (a: Acc, t: number): Account => ({
-  ok: true, channels: AUTO, ...(a.led ? { strategy: { from: T0 + a.from, to: T0 + a.due } } : {}),
+  ok: true, channels: AUTO, ...(a.led ? { strategy: { to: T0 + a.due } } : {}),
   limits: {
     seven_day: { used: a.left <= 1e-9 ? 1 : Math.floor(((a.size - a.left) / a.size) * 100) / 100, resets: T0 + a.due, at: T0 + t },
     ...(a.cap < Infinity && t - a.win < 5 * HOUR ? { five_hour: { used: a.five >= a.cap - 1e-9 ? 1 : a.five / a.cap, resets: T0 + a.win + 5 * HOUR, at: T0 + t } } : {}),

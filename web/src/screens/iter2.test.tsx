@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
 // архив (сводка, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
-import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, keysList, pointsCalls, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
+import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, keysList, keysSet, pointsCalls, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -120,24 +120,35 @@ describe("аккаунты", () => {
     const cols = columns([key("a@b.c"), key("b@b.c"), key("c@b.c"), key("d@b.c")], [acc("c@b.c", { ok: false, why: "Claude не принял токен", limits: week(T + 10) }), acc("b@b.c", { limits: week(T + 5000) }), acc("a@b.c", { limits: week(T + 1000) })]);
     expect(cols.map((c) => c.name)).toEqual(["b@b.c", "a@b.c", "d@b.c", "c@b.c"]);
   });
-  it("аккаунт — ключ флота: в строки идут только ключи с протоколом claude; режимы каналов — из ключа, канал не назван — по счёту; темп и «полон» — от машины", () => {
-    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, due: T + 5000, pace: 0.4, behind: true }), acc("gone@b.c")]);
-    expect(cols).toEqual([{ name: "a@b.c", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, due: T + 5000, pace: 0.4, behind: true, full: true, limits: [] }]);
-    // окно от стратегии в записи ключа — аккаунт ведёт план подписок
-    expect(columns([key("p@b.c", { strategy: { from: T, to: T + 1000 } })], [acc("p@b.c")])[0]!.led).toBe(true);
+  it("аккаунт — ключ флота: в строки идут только ключи с протоколом claude; режимы каналов — из ключа, канал не назван — по счёту; срок, темп и «полон» — от машины", () => {
+    // чьё: код — строки экрана собирает columns из ключей и ответа машины
+    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, due: T + 5000, pace: 0.4 }), acc("gone@b.c")]);
+    expect(cols).toEqual([{ name: "a@b.c", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, due: T + 5000, pace: 0.4, full: true, limits: [] }]);
+    // срок от стратегии в записи ключа — аккаунт ведёт план подписок
+    expect(columns([key("p@b.c", { strategy: { to: T + 1000 } })], [acc("p@b.c")])[0]!.led).toBe(true);
   });
-  it("мок отдаёт через машину все аккаунты флота в порядке траты: «выжечь» первым; у каждого — конец окна и темп; окна недели и Fable со временем замера", async () => {
+  it("мок отдаёт через машину все аккаунты флота в порядке траты: «первым» сверху, дальше — по давлению; у каждого — срок и темп; окна недели и Fable со временем замера", async () => {
     // чьё: код — правило порядка мока
     const api = ask(quiet());
+    const keys = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);
+    // в моке «первым» нет ни у кого: последний в очереди получает его — и встаёт сверху
+    expect(keys.every((k) => (k.channels?.other?.mode ?? "auto") === "auto")).toBe(true);
+    const last = (await api.call(accountList, { to: "@laptop" })).accounts.at(-1)!.name;
+    await api.call(keysSet, { name: last, protocol: CLAUDE, channels: { other: { mode: "first" } } });
     const r = await api.call(accountList, { to: "@laptop" });
     // аккаунты — ключи флота: машина знает все, а не только те, на которых у неё шли сессии
-    expect(r.accounts.map((a) => a.name).sort()).toEqual((await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE).map((k) => k.name).sort());
+    expect(r.accounts.map((a) => a.name).sort()).toEqual(keys.map((k) => k.name).sort());
     expect(r.accounts).toHaveLength(20);
-    // сверху — аккаунт в «выжечь»: какой именно, решает план подписок мока
-    const modes = new Map((await api.call(keysList, {})).keys.map((k) => [k.name, k.channels?.other?.mode ?? "auto"]));
-    expect(modes.get(r.accounts[0]!.name)).toBe("burn");
-    expect([...modes.values()].filter((m) => m !== "burn").length).toBeGreaterThan(0);
+    expect(r.accounts[0]!.name).toBe(last);
+    // остальные — по давлению: остаток недели на оставшиеся до срока часы, больший — выше
+    const HOUR = 3_600_000, DAY = 24 * HOUR;
+    const need = (a: Account) => ((1 - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, a.due! - T);
+    const rest = r.accounts.slice(1).map(need);
+    expect(rest).toEqual([...rest].sort((x, y) => y - x));
+    // давление различает аккаунты: порядок не совпадает с порядком имён
+    expect(r.accounts.slice(1).map((a) => a.name)).not.toEqual(r.accounts.slice(1).map((a) => a.name).sort());
     for (const a of r.accounts) expect(a).toMatchObject({ due: expect.any(Number), pace: expect.any(Number) });
+    expect(r.accounts.some((a) => "behind" in a)).toBe(false);
     const yuri = r.accounts.find((a) => a.name === "yuri@example.com")!;
     expect(yuri.limits.map((l) => l.name)).toEqual(["seven_day", "seven_day_overage_included", "five_hour"]);
     expect(yuri.limits[0]!.at).toBeLessThan(T);

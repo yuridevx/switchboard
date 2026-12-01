@@ -1,6 +1,7 @@
 // Мок стратегии подписок: план аккаунтов Claude по договору strategy.*. Цикл аккаунта здесь упрощён: апгрейд на 10x за 40 часов до сброса недели,
 // четыре полные недели, последнее окно 32 часа, откат в день оплаты, четыре дня на 5x. Настоящая служба считает час апгрейда моделью.
-// Аккаунту в плане мок ставит то же, что служба: окно в записи ключа и режим обоих каналов — «выжечь» в коротком окне, иначе «по счёту».
+// Аккаунту в плане мок ставит то же, что служба: срок идущего окна в записи ключа. Окна и шаги есть у каждого аккаунта со счётом:
+// биллинг идёт и у аккаунта вне плана — вне плана стратегия только не называет флоту его окно.
 import { CLAUDE, Refusal, type LogRow, type PlanAccount, type PlanStep, type PlanWindow } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
@@ -24,31 +25,28 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   const planOf = (name: string): PlanAccount => {
     const up0 = cycles[name];
     if (up0 === undefined) return { account: name, on: false, bill: "missing", windows: [], steps: [] };
-    if (!on.has(name)) return { account: name, on: false, bill: stale.has(name) ? "stale" : "ok", windows: [], steps: [] };
     const windows: PlanWindow[] = [], steps: PlanStep[] = [];
     // прошлый, идущий и следующий циклы: календарю хватает двух недель вперёд
     for (let up = up0 - CYCLE; up < now() + 45 * DAY; up += CYCLE) {
       const reset = up + 40 * HOUR, down = up + MONTH;
-      windows.push({ from: up - 4 * DAY, to: up, tier: "5x" }, { from: up, to: reset, tier: "10x", burn: true });
+      windows.push({ from: up - 4 * DAY, to: up, tier: "5x" }, { from: up, to: reset, tier: "10x" });
       for (let i = 0; i < 4; i++) windows.push({ from: reset + i * 7 * DAY, to: reset + (i + 1) * 7 * DAY, tier: "10x" });
-      windows.push({ from: reset + 28 * DAY, to: down, tier: "10x", burn: true });
+      windows.push({ from: reset + 28 * DAY, to: down, tier: "10x" });
       steps.push({ at: up, kind: "up" }, { at: down, kind: "down" });
     }
     const t = now();
     return {
-      account: name, on: true, bill: stale.has(name) ? "stale" : "ok", windows: windows.filter((w) => w.to > t - 2 * DAY && w.from < t + 45 * DAY),
+      account: name, on: on.has(name), bill: stale.has(name) ? "stale" : "ok", windows: windows.filter((w) => w.to > t - 2 * DAY && w.from < t + 45 * DAY),
       steps: steps.filter((s) => s.at > t && s.at < t + 45 * DAY), ...(notes[name] ? { check: notes[name] } : {}),
     };
   };
-  /** Ведение: аккаунту в плане — окно и режим каналов; вне плана окно снято, режимы остаются. */
+  /** Ведение: аккаунту в плане — срок идущего окна; вне плана срок снят. */
   const lead = (name: string) => {
     const k = keys.find((x) => x.name === name);
     if (!k) return;
-    const cur = planOf(name).windows.find((w) => w.from <= now() && w.to > now());
+    const p = planOf(name), cur = p.on ? p.windows.find((w) => w.from <= now() && w.to > now()) : undefined;
     if (!cur) return void delete k.strategy;
-    const mode = cur.burn ? ("burn" as const) : ("auto" as const);
-    k.strategy = { from: cur.from, to: cur.to };
-    k.channels = { fable: { ...k.channels?.fable, mode }, other: { ...k.channels?.other, mode } };
+    k.strategy = { to: cur.to };
   };
   for (const name of on) lead(name);
 

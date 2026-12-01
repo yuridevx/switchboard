@@ -148,7 +148,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (f.protocol === CLAUDE) {
         // аккаунт Claude: годовой токен виден каждой машине; новый токен — аккаунт снова годен
         const short = String(f.name).split("@")[0];
-        if (k?.strategy && CHANNELS.some((ch) => f.channels?.[ch]?.mode !== undefined)) throw new Refusal("led", `${f.name} — в плане подписок: режимы его каналов ставит стратегия. Чтобы вести руками, уберите аккаунт из плана`);
         const was = k?.channels ?? {};
         // «все сюда»: час нажатия ставит служба
         const merged = (ch: "fable" | "other") => ({ mode: f.channels?.[ch]?.mode ?? was[ch]?.mode ?? ("auto" as const), ...(f.channels?.[ch]?.pull ? { pull: now() } : was[ch]?.pull ? { pull: was[ch]!.pull } : {}) });

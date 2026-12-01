@@ -12,8 +12,6 @@ export const BURN_5X = 36 * HOUR;
 export const BURN_10X = 36 * HOUR;
 /** Минимальная выдержка после отката до перебора часов апгрейда (одно 5ч окно). */
 export const MIN_WAIT = 5 * HOUR;
-/** Предел длины обрезанного окна 10x, при котором включается режим «выжечь» (burn): окна длиннее 48ч спокойно ведёт auto-темп через span(). */
-export const BURN_WINDOW = 48 * HOUR;
 /** Месяц подписки, $: день на 5x стоит тридцатую часть. */
 const PRICE = { "5x": 100, "10x": 200 };
 /** Цена доллара в единицах лимита — мерило «стоит ли ждать на 5x»: единицы на доллар у чистого 10x с запасом в четверть (опыт: при запасе от 15 до 50 % выбор тот же). */
@@ -71,35 +69,37 @@ export function pick(down: number, anchor: number, shift: boolean, from: number)
   return top;
 }
 
-/** Последний счёт аккаунта глазами модели: план и период, мс. */
+/** Последний счёт аккаунта глазами модели: план и период, мс. У счёта 10x end — конец дня оплаты: в счёте назван день, откат срабатывает в какой-то его час. */
 export type Period = { tier: "5x" | "10x"; start: number; end: number };
 
 /** План аккаунта от последнего счёта: окна и шаги до now + AHEAD_MS. anchor — час сброса недели, как его называет Claude; не назван — сетка от начала периода счёта.
- *  Идёт период 10x — окна до дня оплаты, там откат; дальше дни на 5x до часа апгрейда, который выбирает модель, и следующий цикл. */
+ *  Идёт период 10x — окна до дня оплаты, там откат; дальше дни на 5x до часа апгрейда, который выбирает модель, и следующий цикл.
+ *  Окно перед откатом кончается в начале дня оплаты — в самый ранний час, когда откат может сработать: к нему и надо потратить лимит;
+ *  дни на 5x идут с того же часа — окно у аккаунта есть всегда. Шаг «откат» и выбор часа апгрейда — от конца дня: раньше апгрейд не назначить. */
 export function layout(last: Period, anchor: number | undefined, shift: boolean, now: number): { windows: PlanWindow[]; steps: PlanStep[] } {
   const windows: PlanWindow[] = [], steps: PlanStep[] = [], horizon = now + AHEAD_MS;
   let grid = anchor ?? last.start;
   const lay = (from: number, to: number, tier: "5x" | "10x") => {
     for (let a = from; a < to; ) {
       const b = Math.min(nextReset(grid, a), to);
-      // режим «выжечь» — только на реально короткое (<= 48ч) обрезанное окно 10x; окна 3–6 дней спокойно ведёт auto-темп по span()
-      windows.push({ from: a, to: b, tier, ...(tier === "10x" && b - a <= BURN_WINDOW ? { burn: true } : {}) });
+      windows.push({ from: a, to: b, tier });
       a = b;
     }
   };
   const on10 = last.tier === "10x" && last.end > now;
   // счёт 10x называет день оплаты концом периода; счёт 5x выписан в день отката — его начало
   let down = last.tier === "10x" ? last.end : last.start;
-  if (on10) (lay(last.start, last.end, "10x"), steps.push({ at: last.end, kind: "down" }));
+  let low = last.tier === "10x" ? last.end - DAY : last.start;
+  if (on10) (lay(last.start, low, "10x"), steps.push({ at: last.end, kind: "down" }));
   while (down < horizon) {
     const up = pick(down, grid, shift, now);
-    lay(down, up, "5x");
+    lay(low, up, "5x");
     steps.push({ at: up, kind: "up" });
     if (shift) grid = up;
     const next = addMonth(up);
     lay(up, next, "10x");
     steps.push({ at: next, kind: "down" });
-    down = next;
+    down = low = next;
   }
   return { windows: windows.filter((w) => w.to > now - 2 * DAY && w.from < horizon), steps: steps.filter((s) => s.at < horizon) };
 }

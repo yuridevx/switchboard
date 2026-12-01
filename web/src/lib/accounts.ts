@@ -10,12 +10,11 @@ export type Column = {
   why?: string;
   /** режимы двух каналов аккаунта */
   channels: Record<Channel, ChannelUse>;
-  /** аккаунт ведёт стратегия подписок: режимы его каналов ставит она */
+  /** аккаунт ведёт стратегия подписок: срок его окна называет она */
   led: boolean;
-  /** итог правила машины: до какого часа идёт окно аккаунта, сколько к этому часу должно быть потрачено и отстаёт ли он от темпа */
+  /** итог правила машины: срок аккаунта и сколько к этому часу должно быть потрачено; потрачено меньше — аккаунт недобирает */
   due?: number;
   pace?: number;
-  behind: boolean;
   /** Claude ответил этой машине «аккаунт полон» */
   full: boolean;
   /** до какого времени действует токен, мс */
@@ -41,7 +40,7 @@ export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
     const bad = a && !a.ok;
     return {
       name: k.name, ok: !bad, ...(bad ? { why: a.why ?? "Claude не принял токен" } : {}), channels: { fable: k.channels?.fable ?? { mode: "auto" }, other: k.channels?.other ?? { mode: "auto" } }, led: !!k.strategy,
-      ...(a?.due !== undefined ? { due: a.due } : {}), ...(a?.pace !== undefined ? { pace: a.pace } : {}), behind: !!a?.behind, full: !!a?.full, ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
+      ...(a?.due !== undefined ? { due: a.due } : {}), ...(a?.pace !== undefined ? { pace: a.pace } : {}), full: !!a?.full, ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
     };
   }).sort((x, y) => Number(y.ok) - Number(x.ok) || at(x.name) - at(y.name) || x.name.localeCompare(y.name));
 }
