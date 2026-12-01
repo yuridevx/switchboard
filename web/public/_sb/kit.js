@@ -119,9 +119,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
 
   let seen = new Map(), notes = [], over = null, mode = null, hot = null, error = "";
   // части документов на странице — от службы: слова, состояние словами, документ части, где ещё показана; own — документ самой
-  // страницы; gone — что человек отклонил: такой элемент спрятан; say — слова для ещё не применённого слова человека.
+  // страницы; say — слова для ещё не применённого слова человека.
   // sel — выбранная часть; pend — что человек решил в пульте, но ещё не применил; talks — разговоры, которые пульт может открыть
-  let parts = new Map(), own = null, gone = new Set(), say = {}, sel = null, pend = {}, talks = [], told = null;
+  let parts = new Map(), own = null, say = {}, sel = null, pend = {}, talks = [], told = null;
   // loaded — части уже спрошены у службы; wanted — часть, которую пульт просил показать, пока её элемента ещё не было
   let loaded = false, wanted = null;
   const framed = parent !== window;
@@ -248,9 +248,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     // панель встаёт на страницу, когда ей есть что держать: комментарии, метки или части документа
     if (!kit.isConnected && (SB.comments || SB.marks || parts.size)) document.body.append(kit);
     if (SB.marks) for (const b of marked) b.classList.toggle("sb-new", !viewed(b));
-    // часть сняли — элемент снова обычный; предложение человек отклонил — элемент спрятан: «нет» убирает блок целиком
+    // часть сняли — элемент снова обычный
     for (const e of document.querySelectorAll("[data-part-state]")) if (!inKit(e) && !parts.has(e.dataset.part)) delete e.dataset.partState;
-    for (const e of document.querySelectorAll("[data-part]")) if (!inKit(e)) e.style.display = gone.has(e.dataset.part) ? "none" : "";
     const nums = stNums();
     if (sel && !nums.has(sel)) sel = null;
     const marks = stEls().flatMap((e) => {
@@ -296,7 +295,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       const ids = [...new Set([...document.querySelectorAll("[data-part]")].filter((e) => !inKit(e)).map((e) => e.dataset.part))];
       const got = ids.length ? await post("/_sb/parts", { ids, page: PAGE }) : { rows: [] };
       parts = new Map(got.rows.map((r) => [r.id, r]));
-      own = got.own ?? null; gone = new Set(got.gone ?? []); say = got.say ?? {};
+      own = got.own ?? null; say = got.say ?? {};
       loaded = true;
     } catch (e) { error = e.message; }
     draw();

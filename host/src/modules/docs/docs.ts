@@ -35,8 +35,6 @@ export type Has = { tags: string[]; parts: Record<string, { at: number; title: s
 export const NOTHING = (tags: string[]): Has => ({ tags: [...tags], parts: {}, skills: {}, docs: {} });
 
 const same = (a: string[], b: string[]) => [...a].sort().join("\n") === [...b].sort().join("\n");
-/** Текст секции без её заголовка: заголовок уже назван строкой выше. */
-const bodyOf = (p: DocsFixed) => { const lines = p.text.split("\n"), at = Math.max(0, lines.findIndex((l) => /^#+ /.test(l))); return lines.filter((_, n) => n !== at); };
 
 /** Закреплённое проекта для системного промпта: дословно, у каждой секции — её документ и тег, по которому она пришла. */
 export function fixedText(prompt: DocsFixed[]): string {
@@ -44,7 +42,7 @@ export function fixedText(prompt: DocsFixed[]): string {
   return [
     "## Закреплено в проекте",
     "Эти секции закреплены словом человека и действуют дословно. В скобках — документ секции: остальное в нём читай через doc_get.",
-    ...prompt.map((p) => [`### ${p.title} (документ ${p.doc}${p.tag ? `, тег «${p.tag}»` : ""})`, ...bodyOf(p)].join("\n")),
+    ...prompt.map((p) => [`### ${p.title} (документ ${p.doc}${p.tag ? `, тег «${p.tag}»` : ""})`, ...(p.text ? [p.text] : [])].join("\n")),
   ].join("\n\n");
 }
 
@@ -79,7 +77,7 @@ export function diffOf(has: Has, want: Want, tags: string[], self: string, index
     const was = has.parts[p.part];
     if (was?.at === p.at) continue;
     fixed++;
-    lines.push([`- ${was ? "Закреплённое изменено" : "Теперь действует"} (${p.tag ? `тег «${p.tag}», ` : ""}документ ${p.doc}): ${p.title}`, ...bodyOf(p).map((l) => `  ${l}`)].join("\n"));
+    lines.push([`- ${was ? "Закреплённое изменено" : "Теперь действует"} (${p.tag ? `тег «${p.tag}», ` : ""}документ ${p.doc}): ${p.title}`, ...(p.text ? p.text.split("\n").map((l) => `  ${l}`) : [])].join("\n"));
   }
   for (const [id, was] of Object.entries(has.parts)) if (!parts[id]) { gone++; lines.push(`- Больше не действует: «${was.title}».`); }
   if (indexed) {
@@ -117,8 +115,6 @@ export function make(): Module {
   let host: HostApi;
   /** сколько сигналов «изменилось» пришло по проекту: сессия сверяется, когда её счёт отстал */
   const signals = new Map<string, number>();
-  /** запись папки скилов проекта идёт по одной: сессии проекта, стартующие вместе, пишут её друг за другом */
-  const writing = new Map<string, Promise<void>>();
   /** Положить и взять документ можно только от себя: файл лежит в папке своей сессии. */
   function own(to: string, ctx: Ctx): SessionApi {
     if (ctx.from !== to) throw new Refusal("not_self", `${to}: документ кладёт и берёт сама сессия — to должен быть твоим позывным (${ctx.from})`);
@@ -133,18 +129,15 @@ export function make(): Module {
   };
   /** Папка-плагин со скилами проекта: одна на проект на этой машине. */
   const skillsDir = (project: string) => join(host.dataDir, "docs-skills", project);
-  /** Папка скилов проекта переписывается целиком из ответа службы: источником она не читается. Содержимое то же — не трогается. */
-  const putSkills = (project: string, skills: DocsSkill[]): Promise<void> => {
-    const run = (writing.get(project) ?? Promise.resolve()).then(() => {
-      const dir = skillsDir(project), want = skillFiles(skills);
-      const have = existsSync(join(dir, "skills")) ? readdirSync(join(dir, "skills")).sort() : [];
-      const fresh = [...want].every(([f, text]) => existsSync(join(dir, f)) && readFileSync(join(dir, f), "utf8") === text) && have.join("\n") === skills.map((k) => k.doc).sort().join("\n");
-      if (fresh) return;
-      rmSync(join(dir, "skills"), { recursive: true, force: true });
-      for (const [f, text] of want) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
-    });
-    writing.set(project, run.catch(() => undefined));
-    return run;
+  /** Папка скилов проекта переписывается целиком из ответа службы: источником она не читается. Содержимое то же — не трогается.
+   *  Запись синхронная: сессии проекта, стартующие вместе, пишут её по одной. */
+  const putSkills = (project: string, skills: DocsSkill[]): void => {
+    const dir = skillsDir(project), want = skillFiles(skills);
+    const have = existsSync(join(dir, "skills")) ? readdirSync(join(dir, "skills")).sort() : [];
+    const fresh = [...want].every(([f, text]) => existsSync(join(dir, f)) && readFileSync(join(dir, f), "utf8") === text) && have.join("\n") === skills.map((k) => k.doc).sort().join("\n");
+    if (fresh) return;
+    rmSync(join(dir, "skills"), { recursive: true, force: true });
+    for (const [f, text] of want) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
   };
   return {
     name: "host-docs",
@@ -209,7 +202,7 @@ export function make(): Module {
       let first: Want | null = null, fixed = "";
       try {
         first = await ask();
-        await putSkills(project, first.skills);
+        putSkills(project, first.skills);
         has.parts = Object.fromEntries(first.prompt.map((p) => [p.part, { at: p.at, title: p.title }]));
         has.skills = Object.fromEntries(first.skills.map((k) => [k.doc, k.rev]));
         fixed = fixedText(first.prompt);
@@ -218,7 +211,7 @@ export function make(): Module {
       } catch (e) {
         warn(e, "сверка на старте не прошла: сессия стартует без скилов и закреплённого документов");
         // плагин называется в опциях всегда: папка должна быть, скилы в неё придут следующей сверкой
-        await putSkills(project, []).catch((x: unknown) => warn(x, "папка скилов не записана"));
+        try { putSkills(project, []); } catch (x) { warn(x, "папка скилов не записана"); }
       }
       s.store<Has>().set(has);
 
@@ -258,7 +251,7 @@ export function make(): Module {
           heard = now;
           const d = diffOf(given, want, tags, s.callsign, indexed);
           if (d.skills) {
-            await putSkills(project, want.skills);
+            putSkills(project, want.skills);
             // «перечитать плагины» — документированный вызов Claude Code; ждать его внутри хука нельзя: хук держит ход
             void s.sdk("reloadPlugins").catch((e: unknown) => warn(e, "плагины не перечитаны"));
           }

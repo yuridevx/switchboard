@@ -94,7 +94,7 @@ const docsUrl = async (s: Stand) => result<{ url: string }>(await s.ask("site.ge
 const asked = async (s: Stand, url: string, body: unknown) => {
   const r = await s.http(new URL("/_sb/parts", url).href, { method: "POST", body: JSON.stringify(body) });
   expect(r.status).toBe(200);
-  return (await r.json()) as { rows: (Part & { word: string; docTitle: string; heldWord?: string; shown: { id: string; title: string }[]; notes: string[] })[]; own: string | null; gone: string[] };
+  return (await r.json()) as { rows: (Part & { word: string; docTitle: string; heldWord?: string; shown: { id: string; title: string }[]; notes: string[] })[]; own: string | null };
 };
 
 /** Документ plan с частью p1, закреплённой словом Юры; ответ doc.say. */
@@ -504,12 +504,11 @@ describe("документы: оглавление, текст для агент
     expect(got.rows).toHaveLength(1);
     expect(got.rows[0]).toMatchObject({ id: "p1", doc: "plan", title: P1, text: textOf(P1), state: "work", word: "сводят", heldWord: "проверка кода", docTitle: "План боя", shown: [{ id: "view1", title: "Срез" }] });
     expect(got.own).toBe("view1");
-    expect(got.gone).toEqual([]);
     expect((await asked(s, url, { ids: ["p1"], page: "plan.html" })).own).toBe("plan");
     // сайт сессии без проекта документов не держит
     const f = await store(s.env, s.fleet, "index.html", new TextEncoder().encode(page(el("p1", P1))));
     const lone = result<{ url: string }>(await s.ask("sites.put", { name: "lone", callsign: LONER, files: [{ path: "index.html", hash: f.hash, size: f.size }] }, "klaptop")).url;
-    expect(await asked(s, lone, { ids: ["p1"], page: "index.html" })).toMatchObject({ rows: [], own: null, gone: [] });
+    expect(await asked(s, lone, { ids: ["p1"], page: "index.html" })).toMatchObject({ rows: [], own: null });
   });
 
   // чьё: код
@@ -905,7 +904,7 @@ describe("скилы из документов: что должна иметь �
     result(await put(s, "review", skill("Ревью", "Как делать ревью", el("k1", "Ревью — до слияния")), { words: WORDS }));
     result(await say(s, [{ part: "r1", word: "yes" }, { part: "p1", word: "yes" }, { part: "k1", word: "yes" }]));
     const { prompt } = await brief(s);
-    expect(prompt).toEqual([{ doc: "rules", part: "r1", title: R1, place: "", at: expect.any(Number), text: textOf(R1, [R1LINE]) }]);
+    expect(prompt).toEqual([{ doc: "rules", part: "r1", title: R1, place: "", at: expect.any(Number), text: R1LINE }]);
     const all = JSON.stringify(prompt);
     expect(all).not.toContain(R2);
     expect(all).not.toContain(WORK);
@@ -918,7 +917,7 @@ describe("скилы из документов: что должна иметь �
     result(await put(s, "screen", tagged("screen", "fight", "ui", el("u1", U1)), { words: WORDS }));
     result(await say(s, [{ part: "p1", word: "yes" }, { part: "u1", word: "yes" }]));
     const fight = (await brief(s, ["бой"])).prompt;
-    expect(fight).toEqual([expect.objectContaining({ doc: "plan", part: "p1", title: P1, place: "fight", tag: "бой", text: textOf(P1) })]);
+    expect(fight).toEqual([expect.objectContaining({ doc: "plan", part: "p1", title: P1, place: "fight", tag: "бой", text: "" })]);
     // без тега сессии закреплённое места ниже корня не приходит
     expect((await brief(s)).prompt).toEqual([]);
   });

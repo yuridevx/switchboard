@@ -225,7 +225,8 @@ export const docSay = request("doc.say", {
 });
 
 /** Закреплённая секция, которая действует на сессию: документа корня проекта (tag нет) или документа с её тегом (tag — по какому).
- *  at — когда закреплена или изменена словом человека: по нему видно, что секция новая для сессии. */
+ *  title — заголовок секции, text — её строки под заголовком. at — когда закреплена или изменена словом человека: по нему
+ *  видно, что секция новая для сессии. */
 export const DocsFixed = z.object({ doc: z.string(), part: z.string(), title: z.string(), place: z.string(), tag: z.string().optional(), at: z.number(), text: z.string() });
 export type DocsFixed = z.infer<typeof DocsFixed>;
 /** Скил-документ: doc — имя скила, about — его описание, text — текст скила (текст документа для агента); by — кто положил версию. */

@@ -25,10 +25,10 @@ type Put = { doc: string; place: string; kind: string; title: string; about: str
 type Talk = { words?: string; session?: string };
 /** Проект в модуле docs и сайт его фабрики: rows — документы; places — места из устава; parts — закреплённые и предложенные
  *  части; said — свободная часть документов, написанная агентами; refs — что показывают страницы; log — журнал; vers — версии:
- *  страница и текст каждой; gone — отклонённые предложения: страница прячет их элементы; thens — что скажет проверка о части
+ *  страница и текст каждой; thens — что скажет проверка о части
  *  (мок играет и за неё); kinds — виды из устава; notes и marks — база сайта: комментарии и «прочитано» (страница → блок →
  *  правки); revs — сколько раз сессия дорисовывала страницу; by — сессия, что ведёт сайт. */
-type Site = { rows: Entity[]; places: PlaceDef[]; tags: TagDef[]; parts: Seed[]; said: Record<string, string[]>; refs: Ref[]; log: LogEntry[]; vers: Record<string, Array<{ rev: number; page: string; md: string }>>; gone: Set<string>; thens: Record<string, Seed["then"]>; kinds: KindDef[]; notes: Note[]; marks: Record<string, Record<string, string>>; revs: Record<string, number>; by: string; redraw: typeof BOT_REDRAW; commit: string };
+type Site = { rows: Entity[]; places: PlaceDef[]; tags: TagDef[]; parts: Seed[]; said: Record<string, string[]>; refs: Ref[]; log: LogEntry[]; vers: Record<string, Array<{ rev: number; page: string; md: string }>>; thens: Record<string, Seed["then"]>; kinds: KindDef[]; notes: Note[]; marks: Record<string, Record<string, string>>; revs: Record<string, number>; by: string; redraw: typeof BOT_REDRAW; commit: string };
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -38,7 +38,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   // документы Switchboard, которых мало, несут общий тег проекта
   const bot = botRows(c.T), sb = sbRows(c.T).map((r) => (r.kind === "test" ? r : { ...r, tags: [...(r.tags ?? []), "проект"] }));
   // сайт фабрики зовётся как её проект
-  const fresh = () => ({ log: [], vers: {}, gone: new Set<string>(), thens: {}, marks: {}, revs: {}, notes: [] });
+  const fresh = () => ({ log: [], vers: {}, thens: {}, marks: {}, revs: {}, notes: [] });
   const sites: Record<string, Site> = {
     bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, parts: botParts(c.T, bot), said: botFree(bot), refs: botRefs(bot), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20" },
     sb: { ...fresh(), rows: sb, places: SB_PLACES, tags: SB_TAG_DEFS, parts: sbParts(c.T, sb), said: { ...SB_FREE }, refs: [...SB_REFS], kinds: SB_KINDS, by: "show@laptop", redraw: {}, commit: "32a02bc" },
@@ -151,7 +151,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     const r = s.rows.find((x) => x.id === p.doc), k = r && s.kinds.find((x) => x.name === r.kind);
     if (!r || k?.many || k?.skill) return [];
     const by = r.place === "" ? "" : (r.tags ?? []).find((t) => tags.includes(t));
-    return by === undefined ? [] : [{ doc: r.id, part: p.id, title: p.title ?? p.text, place: r.place, at: p.src?.at ?? c.T, text: p.text, ...(by ? { tag: by } : {}) }];
+    return by === undefined ? [] : [{ doc: r.id, part: p.id, title: p.title ?? p.text, place: r.place, at: p.src?.at ?? c.T, text: p.title ? p.text : "", ...(by ? { tag: by } : {}) }];
   });
   /** Версии документа: страница и текст каждой публикации; первая — та, с которой документ пришёл. */
   const versOf = (s: Site, row: Entity) => (s.vers[row.id] ??= [{ rev: 1, page: row.page ?? "", md: mdOf(s, { ...row, rev: 1 }) }]);
@@ -372,7 +372,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       const s = sites[m.site]!, page = String(m.page);
       const answer = m.db ? { rows: siteDb(s, page, m.db.sql, m.db.params) }
         : m.own ? { rows: s.parts.filter((x) => x.doc === page && !x.whole).map(plain), rev: s.revs[page] ?? 0 }
-        : { rows: s.parts.filter((x) => m.ids?.includes(x.id)).map((x) => bubble(s, plain(x))), own: page, gone: (m.ids ?? []).filter((id) => s.gone.has(id)), say: SAY_WORD };
+        : { rows: s.parts.filter((x) => m.ids?.includes(x.id)).map((x) => bubble(s, plain(x))), own: page, say: SAY_WORD };
       (e.source as Window | null)?.postMessage({ sbReply: m.sbAsk, ...answer }, "*");
     });
 
