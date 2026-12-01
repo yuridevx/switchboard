@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ArchPoint, type ArchSession, type HostMetrics, type KeyRow, type LedgerEvent, type ModelCall, type ObsRow, type SdkEvent, type SessionRow, sha256hex } from "@sb/protocol";
 import type { Env, Outside, PointNote } from "../env.ts";
 import { consume } from "./analytics/analytics.ts";
-import { drop, fire } from "./clock/clock.ts";
+import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
 import { lead } from "./keys/contract.ts";
 import { blockKey, costOf, expiries } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
-import { env, type Stand, stand } from "../../test/stand.ts";
+import { env, type Stand, stand, fire } from "../../test/stand.ts";
 
 const DAY = 86_400_000;
 afterEach(() => vi.useRealTimers());

@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { fail, type Frame, ok, type SessionRow, type Ticket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
-import { type Stand, stand } from "../../test/stand.ts";
-import { fire, list } from "./clock/clock.ts";
+import { type Stand, stand, fire } from "../../test/stand.ts";
+import { list } from "./clock/clock.ts";
 
 const session = (callsign: string, project = "site"): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project }, by: "~yuri@example.com", since: 1 });
 

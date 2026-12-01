@@ -1,7 +1,8 @@
 // Стенд служб: подделка платформы по её договору и короткий вызов входа. Каждый тест берёт свой флот — записи не пересекаются.
 import { createExecutionContext, env as base, waitOnExecutionContext } from "cloudflare:test";
 import { type Frame, machineOf, type MachineRow, newId, ok, type Reply, type SessionRow, type Who } from "@sb/protocol";
-import type { Deps, Env, Platform } from "../src/env.ts";
+import type { Deps, Env, Outside, Platform, Tick } from "../src/env.ts";
+import { fire as due, work } from "../src/modules/clock/clock.ts";
 import { serve } from "../src/index.ts";
 
 export const env = base as unknown as Env;
@@ -9,6 +10,15 @@ export const env = base as unknown as Env;
 let n = 0;
 /** Имя флота, которого ещё не было. */
 export const newFleet = () => `f${Date.now().toString(36)}${n++}`;
+
+/** Срок часов на стенде: пришедшие правила берутся, как по будильнику объекта, и работа каждого идёт, как у получателя очереди, — после того как
+ *  следующие сроки поставлены. Ответ — сколько правил сработало. */
+export async function fire(env: Env, fleet: string, w: Outside, now = Date.now()): Promise<number> {
+  const ticks: Tick[] = [];
+  const n = await due(env, fleet, now, async (t) => void ticks.push(...t));
+  await Promise.all(ticks.map((t) => work(env, t, w)));
+  return n;
+}
 
 const secret = "s".repeat(20);
 

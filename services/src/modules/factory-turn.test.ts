@@ -5,7 +5,7 @@ import type { SessionRow, Ticket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
-import { fire } from "./clock/clock.ts";
+import { fire } from "../../test/stand.ts";
 import { raise } from "./factory/contract.ts";
 import { b64u } from "./reach/webpush.ts";
 
