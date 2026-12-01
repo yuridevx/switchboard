@@ -779,3 +779,26 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .tsess-item .mono { font-size: 12px; }
 .tfull { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 7px; color: var(--muted); }
 .tfull:hover, .tfull:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
+
+/* Разбор: карточки по одной секции. Полоса плиток — весь разбор в его порядке; карточка — секция страницы шириной колонки
+   документа (760); ряд слов стоит внизу и не двигается от карточки к карточке. */
+.tdeck { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dkstrip { flex: none; padding: 10px 22px; gap: 4px; border-bottom: 1px solid var(--line); }
+.dkstrip .etile { width: 14px; height: 14px; border-radius: 4px; }
+.dkstrip .etile.cur { outline: 2px solid var(--mantine-color-text); outline-offset: 2px; }
+.dkbody { flex: 1; min-height: 0; padding: 18px 22px; }
+.dkcard { max-width: 784px; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+.dkcard.whole { height: 100%; }
+.dkhead { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: 13px; min-width: 0; }
+.dkhead .gwhere { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dkhead .grow { flex: 1; }
+.dkhead .schip { flex: none; }
+.dkframe { display: block; width: 100%; border: 0; background: var(--bg); }
+.dkcard.whole .dkframe { flex: 1; min-height: 0; }
+.dkbar { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 22px; border-top: 1px solid var(--line); background: var(--surface); }
+.dkbar > button { flex: none; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--mantine-color-text); font: inherit; font-size: 13.5px; font-weight: 600; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
+.dkbar > button:hover:not(:disabled) { border-color: var(--mantine-color-text); }
+.dkbar > button:disabled, .dkfield:disabled { opacity: .45; cursor: default; }
+.dkbar > button.dkyes { background: var(--mantine-color-text); color: var(--surface); border-color: var(--mantine-color-text); padding: 7px 26px; }
+.dkfield { flex: 1; min-width: 80px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--mantine-color-text); font: inherit; font-size: 13.5px; padding: 7px 10px; }
+.dkfield:focus { outline: none; border-color: var(--mantine-color-text); }

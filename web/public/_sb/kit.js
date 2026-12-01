@@ -33,6 +33,11 @@
   const PAGE = (() => { const p = decodeURIComponent(location.pathname.slice(1)); return p === "" || p.endsWith("/") ? p + "index.html" : p; })();
   if (new URLSearchParams(location.search).get("thumb") === "1") SB.thumb = true;
   if (SB.thumb) document.documentElement.classList.add("sb-thumb");
+  // Одна секция: страница с part=имя в адресе показывает только эту часть — карточкой разбора в пульте. Всё, что не на пути
+  // к её элементу, спрятано; выносок и пузыря нет — слово человек говорит кнопками пульта; высоту карточки страница говорит
+  // пульту ({sb: "size"}).
+  const ONLY = new URLSearchParams(location.search).get("part");
+  if (ONLY) document.documentElement.classList.add("sb-only");
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const style = el("style");
@@ -43,6 +48,10 @@
 .sb-framed ::-webkit-scrollbar-track, .sb-framed ::-webkit-scrollbar-corner { background: transparent; }
 .sb-framed ::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--sb-muted) 30%, transparent); border: 3px solid transparent; border-radius: 999px; background-clip: content-box; min-height: 36px; }
 .sb-framed ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--sb-muted) 58%, transparent); }
+.sb-only body { visibility: hidden; min-height: 0 !important; height: auto !important; margin: 0 !important; padding: 12px !important; }
+.sb-only.sb-at body { visibility: visible; }
+.sb-only .sb-off { display: none !important; }
+.sb-only .sb-path { border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
 [data-block].sb-new { background-color: var(--sb-new) !important; }
 [data-block] [data-chg], [data-block][data-chg]:not(.sb-new) { background-color: transparent !important; }
 body.sb-c, body.sb-c * { cursor: crosshair !important; }
@@ -163,15 +172,18 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     pop.style.top = y + scrollY + "px";
   };
   const fail = (e) => { error = e.message; draw(); };
+  /** Комментарий к элементу — строка базы сайта; пульт узнаёт о ней и отправляет сессии. */
+  const note = async (b, e, quote, t) => {
+    await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), nameOf(e), quote || null, t, Date.now(), PAGE).catch(fail);
+    await load();
+    tell({ sb: "notes" });
+  };
   const ask = (b, e, quote) => {
     const text = el("textarea"); text.setAttribute("aria-label", "Комментарий");
     const keep = async () => {
       const t = text.value.trim();
       closePop();
-      if (!t) return;
-      await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), nameOf(e), quote || null, t, Date.now(), PAGE).catch(fail);
-      await load();
-      tell({ sb: "notes" });
+      if (t) await note(b, e, quote, t);
     };
     text.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); void keep(); } });
     pop.replaceChildren(...(quote ? [el("div", "sb-dim", "«" + quote + "»")] : []), text);
@@ -238,7 +250,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       const id = e.dataset.part, at = stSpot(e), b = el("button", "sb-st" + (sel === id ? " sb-sel" : ""), String(nums.get(id))); b.type = "button";
       e.dataset.partState = b.dataset.partState = parts.get(id).state;
       b.dataset.for = id;
-      if (!stSeen(e, at)) return [];
+      if (ONLY || !stSeen(e, at)) return [];
       b.title = parts.get(id).text;
       b.style.left = at.x + "px"; b.style.top = at.y + "px";
       b.onclick = () => select(id, false);
@@ -279,8 +291,24 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       own = got.own ?? null;
       loaded = true;
     } catch (e) { error = e.message; }
+    if (ONLY) focus();
     draw();
   };
+  /** Одна секция на странице: её элемент остаётся, остальное прячется, обёртки на пути к ней теряют рамки и поля. Часть
+   *  на элементе рисунка показывается своим блоком: линия без рисунка ничего не говорит. */
+  const height = () => tell({ sb: "size", h: Math.ceil(document.body.getBoundingClientRect().height) });
+  const focus = () => {
+    const e = stEl(ONLY);
+    if (!e) return;
+    const keep = (e.namespaceURI ?? "").endsWith("/svg") ? e.closest("[data-block]") ?? e : e;
+    for (let x = keep; x.parentElement && x !== document.body; x = x.parentElement) {
+      x.classList.toggle("sb-path", x !== keep);
+      for (const s of x.parentElement.children) s.classList.toggle("sb-off", s !== x && s !== kit && !/^(SCRIPT|STYLE|LINK)$/.test(s.tagName));
+    }
+    document.documentElement.classList.add("sb-at");
+    height();
+  };
+  if (ONLY && typeof ResizeObserver !== "undefined") new ResizeObserver(() => document.documentElement.classList.contains("sb-at") && height()).observe(document.body);
   const mark = async (b) => {
     if (!SB.marks) return;
     await (viewed(b) ? db("DELETE FROM sb_marks WHERE block = ? AND page = ?", idOf(b), PAGE) : db("INSERT INTO sb_marks (block, seen, page) VALUES (?, ?, ?) ON CONFLICT (page, block) DO UPDATE SET seen = excluded.seen", idOf(b), JSON.stringify(chgOf(b)), PAGE)).catch(fail);
@@ -308,7 +336,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (!(t instanceof Element) || inKit(t)) return;
     if (!mode) {
       const st = t.closest("[data-part]");
-      if (st && parts.has(st.dataset.part)) { e.preventDefault(); e.stopPropagation(); return select(st.dataset.part, false); }
+      if (!ONLY && st && parts.has(st.dataset.part)) { e.preventDefault(); e.stopPropagation(); return select(st.dataset.part, false); }
       // ссылка вглубь: место или страница, которые стоят за элементом
       const to = t.closest("[data-to]");
       if (to && framed) { e.preventDefault(); e.stopPropagation(); return tell({ sb: "to", to: to.dataset.to }); }
@@ -341,6 +369,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       const b = at && !inKit(at) ? at.closest("[data-block][id]") ?? (marked.length ? null : document.body) : null;
       if (b) ask(b, pick(at), quote); else setMode(mode === "c" ? null : "c");
     }
+    // остальные клавиши — пульту: в разборе слово говорится клавишей, где бы ни стоял курсор
+    else if (hosted) tell({ sb: "key", code: e.code });
   });
   let frame = 0;
   document.addEventListener("scroll", (e) => {
@@ -358,6 +388,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     else if (m.sb === "fresh") void load();
     // клавиша C нажата в пульте: режим комментария на странице; Esc — выйти из него
     else if (m.sb === "c") { closePop(); setMode(m.on === false || mode === "c" ? null : "c"); }
+    // слово человека о части из пульта: комментарий к её секции; части нет — ко всей странице
+    else if (m.sb === "note" && m.text) { const e = (m.id && stEl(m.id)) || blocks[0]; void note(e.closest("[data-block][id]") ?? blocks[0], e, "", m.text); }
 
   });
   addEventListener("load", draw);

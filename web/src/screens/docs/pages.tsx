@@ -1,9 +1,8 @@
 // «Документы» — обзоры: страницы, которые пульт собирает сам из реестра документов; в реестре документов их нет.
-// Список — отбор по частям документов («Ждёт слова», «Эталоны на ревью»): что ждёт слова, человек решает прямо в списке,
-// решения копятся в изменениях сессии. Карта — места проекта на два уровня с погружением. Журнал — что с документами делали
+// Отбор по частям документов («Ждёт слова», «Эталоны на ревью») человек проходит разбором — карточками (deck.tsx). Карта — места проекта на два уровня с погружением. Журнал — что с документами делали
 // и откуда это взялось: строки журналов документов подряд, у каждой — разговор, где сказано. Здесь же — список комментариев,
 // что ждут отправки, и документы проекта по тегу.
-import { DOCS_BRIEF, SKILLS_PLUGIN, docLog, docSession, fixed, under, type Entity, type LogEntry, type LogWhat, type Part } from "@sb/protocol";
+import { DOCS_BRIEF, SKILLS_PLUGIN, docLog, docSession, fixed, under, type Entity, type LogEntry, type LogWhat } from "@sb/protocol";
 import { useState } from "react";
 import { Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
@@ -144,43 +143,6 @@ export function TagPage({ tag }: { tag: string }) {
 export const listOf = (t: DocsCtx, spec: ListSpec, row: Entity) => t.said
   .filter((s) => under(row.place, s.place) && (!spec.state || spec.state.includes(s.state)) && (!spec.kind || t.rows.find((r) => r.id === s.doc)?.kind === spec.kind))
   .sort((a, b) => a.place.localeCompare(b.place) || byPart(a, b));
-
-export function ListPage({ spec, row }: { spec: ListSpec; row: Entity }) {
-  const t = useDocs();
-  const list = listOf(t, spec, row);
-  // документы списка листаются подряд: человек проходит их один за другим
-  const among = [...new Set(list.map((s) => s.doc))];
-  // строка открывает документ и показывает свою часть на его странице
-  const open = (s: Part) => t.toPage(s.doc, among, s.id);
-  const docOf = (s: Part) => t.rows.find((r) => r.id === s.doc);
-  if (!list.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
-  if (spec.thumbs) {
-    return (
-      <div className="scroll tlistp" data-list>
-        <div className="drows lcards">
-          {list.map((s) => { const e = docOf(s); return e && <DocRow key={s.id} doc={e} cls="lcard" attrs={{ "data-part": s.id }} open={() => open(s)} sub={t.pathOf(s.place)} />; })}
-        </div>
-      </div>
-    );
-  }
-  const places = [...new Set(list.map((s) => s.place))];
-  return (
-    <div className="scroll tlistp" data-list>
-      {places.map((place) => (
-        <section key={place || "~"} className="lgroup">
-          <button type="button" className="lwhere" onClick={() => t.toPlace(place)}>{t.pathOf(place)}</button>
-          {list.filter((s) => s.place === place).map((s) => (
-            <div key={s.id} className="lrow" data-part={s.id} role="button" tabIndex={0} onClick={() => open(s)} onKeyDown={onKey(() => open(s))}>
-              <Tile state={s.state} />
-              <span className="lrow-t">{s.title}</span>
-              <span className="muted lrow-by trunc">{docOf(s)?.title ?? ""}</span>
-            </div>
-          ))}
-        </section>
-      ))}
-    </div>
-  );
-}
 
 /* ===== Карта: место, что в нём и что в том — с погружением ===== */
 const RH = 34, NH = 26, X = [14, 236, 492] as const, W = [176, 206, 214] as const, MW = 724;

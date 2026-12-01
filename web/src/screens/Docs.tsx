@@ -13,7 +13,7 @@
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
   PART_WORD, docBook, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
-  type Entity, type EntityState, type KindDef, type Part, type Say, type SessionRow, type Ticket,
+  type Entity, type EntityState, type KindDef, type Part, type SessionRow, type Ticket,
 } from "@sb/protocol";
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
 const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
@@ -33,14 +33,14 @@ import { ago } from "../lib/time.ts";
 import { Chat } from "../session/Conversation.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { MdText, SourceToggle } from "./docs/md.tsx";
-import { ListPage, LogPage, LogRows, MapPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
-import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, onKey, overviewsOf, parentOf, stateWord, useDocs, type Note, type Overview, type DocsCtx } from "./docs/shared.tsx";
+import { Deck } from "./docs/deck.tsx";
+import { LogPage, LogRows, MapPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
+import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, follow, onKey, overviewsOf, parentOf, stateWord, useDocs, type FromPage, type Note, type Overview, type DocsCtx } from "./docs/shared.tsx";
 
 /** Значки обзоров проекта в шапке структуры. */
 const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot };
 /** Работа места — тикеты: показана рядом с видами сущностей. */
 const WORK = "~work";
-const SIGN: Record<Say, string> = { yes: "+", drop: "−" };
 const pathUp = (place: string) => (place ? place.split("/").map((_, i, a) => a.slice(0, i + 1).join("/")) : []);
 const Tiles = ({ list, kind, open }: { list: Entity[]; kind: KindDef | undefined; open: (e: Entity) => void }) => (
   <span className="etiles">{list.map((r) => <button key={r.id} type="button" className={`etile ${r.state}`} title={`${r.title}: ${stateWord(kind, r.state)}`} aria-label={r.title} onClick={() => open(r)} />)}</span>
@@ -272,13 +272,13 @@ function TextThumb({ v }: { v: Overview }) {
 }
 
 /** Обзор на месте документа: шапка — только место и имя. Ни замка, ни версий, ни вида для агента у обзора нет. */
-function OverviewPage({ v }: { v: Overview }) {
+function OverviewPage({ v, bind, onNotes }: { v: Overview; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void }) {
   return (
     <>
       <PageHead up={[v.place]} title={v.title}>
         <span className="tkindw">обзор</span>
       </PageHead>
-      {v.spec.view === "list" ? <ListPage spec={v.spec} row={v} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : <LogPage row={v} />}
+      {v.spec.view === "list" ? <Deck spec={v.spec} row={v} bind={bind} onNotes={onNotes} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : <LogPage row={v} />}
     </>
   );
 }
@@ -396,11 +396,8 @@ function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: R
   );
 }
 
-type FromPage = { sb?: string; id?: string | null; to?: string; href?: string; word?: Say | null } | null;
 /** Комментарии человека к элементам страниц, которые он ещё не отправил сессии: строки базы сайта. */
 const NOTES_SQL = "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id";
-/** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
-const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
 
 /** Связи и журнал документа — сведениями, не картинкой: что это за документ, схема его вида (какие блоки обязаны быть на
  *  странице и каких нет), что его страница показывает из других документов и где показаны его части, на что он ссылается
@@ -466,18 +463,12 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
     const on = (e: MessageEvent) => {
       const m = e.data as FromPage;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
-      const { toPage, toPlace, toTalk, say, said, rows, urlOf } = now.current;
+      const { say, said } = now.current;
       if (m.sb === "ready") {
         if (want.current) { tell({ sb: "sel", id: want.current }); want.current = undefined; }
       }
       else if (m.sb === "word" && m.id && m.word) { const p = said.find((s) => s.id === m.id); say([{ ...(p?.whole ? { doc: p.doc } : { part: m.id }), word: m.word }]); }
-      else if (m.sb === "to" && m.to?.startsWith("talk/")) toTalk(m.to.slice(5));
-      else if (m.sb === "to" && m.to) (m.to.startsWith("page/") ? toPage(m.to.slice(5)) : toPlace(m.to.replace(/^at\/?/, "")));
-      else if (m.sb === "to" && m.href) {
-        // обычная ссылка страницы на другую страницу сайта: открывается документом реестра, незнакомая — в новой вкладке
-        const to = new URL(m.href), hit = rows.find((r) => { const u = r.page ? urlOf(r.page) : undefined; return !!u && samePage(new URL(u), to); });
-        if (hit) toPage(hit.id); else window.open(m.href, "_blank", "noopener");
-      }
+      else if (m.sb === "to") follow(now.current, m);
       else if (m.sb === "notes") onNotes();
     };
     addEventListener("message", on);
@@ -635,14 +626,12 @@ export function Docs() {
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
       project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: def?.tags ?? [], talks,
-      // слово человека применяется сразу; весть о нём — рабочей сессии: что закреплено, что снято, каким тикетом ушло то, что надо свести
+      // слово человека применяется сразу, и его видно на месте — замком у секции, плиткой в разборе: всплывающего подтверждения нет;
+      // сессиям закреплённое доходит сверкой документов — своего сообщения о нём экран не шлёт
       say: (says) => void (async () => {
-        const r = await act(docSay, { project: pick ?? "", says }, "Документы изменены");
-        if (!r) return;
+        if (!(await act(docSay, { project: pick ?? "", says }))) return;
         fresh();
         page.current?.({ sb: "fresh" });
-        const lines = says.map((x) => `${SIGN[x.word]} ${x.part ? said.find((s) => s.id === x.part)?.title ?? x.part : `${rows.find((d) => d.id === x.doc)?.title ?? x.doc} — целиком`}`);
-        if (chat) await act(message, { to: chat, text: `[Закреплено]\n${lines.join("\n")}${r.ticket ? `\nтикет: ${r.ticket}` : ""}` });
       })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toPage: (id, among, sel, rev) => go(`${base}/page/${id}`, among || sel || rev ? { state: { among, sel, rev } } : undefined),
@@ -666,7 +655,7 @@ export function Docs() {
       let sent = true;
       for (const id of new Set(notes.map((n) => n.page))) {
         const r = rows.find((x) => x.id === id);
-        sent = !!(await act(message, { to: chat, text: `[${r ? `${ctx.pathOf(r.place)} / ${r.title} · page/${r.id}` : id}]\n${notes.filter((n) => n.page === id).map((n) => `«${n.label}»: ${n.text}`).join("\n")}` }, "Комментарий ушёл сессии"));
+        sent = !!(await act(message, { to: chat, text: `[${r ? `${ctx.pathOf(r.place)} / ${r.title} · page/${r.id}` : id}]\n${notes.filter((n) => n.page === id).map((n) => `«${n.label}»: ${n.text}`).join("\n")}` }));
         if (!sent) break;
       }
       if (sent) await act(siteDb, { name: siteName, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
@@ -703,7 +692,7 @@ export function Docs() {
   const main = docs.data && !has ? <div className="hole">У проекта пока нет документов.</div>
     : docs.error ? <Failed error={docs.error} retry={() => void docs.refetch()} />
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
-    : view ? <OverviewPage key={view.id} v={view} />
+    : view ? <OverviewPage key={view.id} v={view} bind={bind} onNotes={fresh} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} onNotes={fresh} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
     : <Place key={at} at={at} tickets={list.data?.tickets ?? []} posts={def.posts} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);

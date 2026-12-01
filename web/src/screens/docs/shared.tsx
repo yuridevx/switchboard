@@ -101,6 +101,21 @@ export type DocsCtx = {
   many: (kind: string) => boolean;
 };
 const Ctx = createContext<DocsCtx | null>(null);
+
+/** Что страница документа в рамке говорит экрану. */
+export type FromPage = { sb?: string; id?: string | null; to?: string; href?: string; word?: Say | null } | null;
+/** Одна ли это страница сайта: тот же файл и то же имя страницы в адресе. */
+const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParams.get("page") ?? a.search) === (b.searchParams.get("page") ?? b.search);
+/** Страница ведёт вглубь ({sb: "to"}): разговор, документ, место или обычная ссылка на другую страницу того же сайта —
+ *  она открывается документом реестра, незнакомая — в новой вкладке. */
+export function follow(t: DocsCtx, m: NonNullable<FromPage>) {
+  if (m.to?.startsWith("talk/")) t.toTalk(m.to.slice(5));
+  else if (m.to) (m.to.startsWith("page/") ? t.toPage(m.to.slice(5)) : t.toPlace(m.to.replace(/^at\/?/, "")));
+  else if (m.href) {
+    const to = new URL(m.href), hit = t.rows.find((r) => { const u = r.page ? t.urlOf(r.page) : undefined; return !!u && samePage(new URL(u), to); });
+    if (hit) t.toPage(hit.id); else window.open(m.href, "_blank", "noopener");
+  }
+}
 export const DocsProvider = Ctx.Provider;
 export const useDocs = (): DocsCtx => useContext(Ctx)!;
 
