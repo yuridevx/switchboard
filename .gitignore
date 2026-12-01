@@ -3,3 +3,6 @@ node_modules/
 .wrangler/
 dist/
 .dev.vars
+
+# снимки сценария этого дизайна: в репо — только два, что стоят на его странице
+docs/designs/account-scope/shots/

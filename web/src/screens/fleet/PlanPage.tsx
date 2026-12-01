@@ -75,7 +75,7 @@ function Calendar({ rows, admin, onPlan, onBill }: { rows: Array<{ c: Column; p:
               <span />
               <span className="cal-lane" ref={lane}>
                 {days.map((d, i) => <i key={d} className={`cal-day${i === 0 ? " today" : ""}${[0, 6].includes(new Date(d).getDay()) ? " rest" : ""}${hover !== null && hover >= d && hover < d + DAY ? " over" : ""}`} style={{ left: pct(i / DAYS), width: pct(1 / DAYS) }}><b>{new Date(d).getDate()}</b>{new Date(d).toLocaleDateString("ru", { weekday: "short" })}</i>)}
-                <i className="cal-nowword" style={{ left: pct(x(now)) }}>сейчас</i>
+                <i className={`cal-nowword${x(now) < 0.08 ? " edge" : ""}`} style={{ left: pct(x(now)) }}>сейчас</i>
               </span>
             </div>
             {on.map(({ c, p }) => {

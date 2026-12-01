@@ -179,6 +179,8 @@
 .cal-cell { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
 .cal-nowword, .cal-cross-word { position: absolute; top: 0; z-index: 4; padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-style: normal; line-height: 14px; white-space: nowrap; transform: translateX(-50%); }
 .cal-nowword { background: var(--st-busy); color: #fff; }
+/* начало суток: подпись не уходит за левый край */
+.cal-nowword.edge { transform: none; margin-left: -1px; }
 .cal-cross-word { z-index: 5; background: var(--mantine-color-text); color: var(--mantine-color-body); font-variant-numeric: tabular-nums; }
 /* подпись наведения: рядом с указателем, поверх всего; у правого края встаёт слева от него */
 .cal-tip { position: fixed; z-index: 400; margin: -30px 0 0 12px; padding: 2px 7px; border-radius: 5px; background: var(--mantine-color-text); color: var(--mantine-color-body); font-size: 11.5px; font-style: normal; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
