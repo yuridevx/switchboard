@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
 import { EFFORTS, MODES, useCall, useMyPrefs } from "../common.tsx";
+import { useTags } from "../session/DocFields.tsx";
 import { ModelPicker, offerId, PINS, useOffers, type Offer } from "../session/ModelPicker.tsx";
 import { ago } from "../lib/time.ts";
 import { RoutePage } from "./Page.tsx";
@@ -89,6 +90,7 @@ export function NewForm() {
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [pieces, setPieces] = useState<string[] | null>(null);
+  const [tags, setTags] = useState<string[]>([]);
   const [chosen, setChosen] = useState<Offer | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
   const [mode, setMode] = useState("all");
@@ -130,12 +132,14 @@ export function NewForm() {
   const finalName = name || freeName(nameOf(cwd), machine, sessions);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, sessions, machine, (prefs.values[PINS] as string[] | undefined) ?? []);
+  // теги — из словаря устава выбранного проекта: у другого проекта свои
+  const dict = useTags(project || undefined), tagged = tags.filter((x) => dict.some((t) => t.name === x));
   const start = async () => {
     if (!machine || !cwd || !model) return;
     setBusy(true);
     const r = await act(sessionOpen, {
       to: "@" + machine,
-      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(effort ? { effort: effort as never } : {}), mode: mode as never, pieces: picked, backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
+      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(effort ? { effort: effort as never } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(pair ? { pair: true } : {}), ...(number ? { number: true } : {}), ...(resume.trim() ? { resume: resume.trim(), ...(fork || held(talks.data?.conversations) ? { fork: true } : {}) } : {}),
     });
     setBusy(false);
@@ -187,6 +191,14 @@ export function NewForm() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+      {dict.length > 0 && (
+        <div>
+          <Text size="sm" fw={500} mb={4}>Теги</Text>
+          <Chip.Group multiple value={tagged} onChange={setTags}>
+            <Group gap={6}>{dict.map((t) => <Chip key={t.name} value={t.name} size="xs" variant="outline" title={t.about}>{t.title ?? t.name}</Chip>)}</Group>
+          </Chip.Group>
         </div>
       )}
       <div>

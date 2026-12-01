@@ -3,11 +3,13 @@
 // решения копятся в изменениях сессии. Карта — места проекта на два уровня с погружением. Журнал — что с документами делали
 // и откуда это взялось: строки журналов документов подряд, у каждой — разговор, где сказано. Здесь же — список комментариев,
 // что ждут отправки, и документы проекта по тегу.
-import { docLog, fixed, under, type Entity, type LogEntry, type LogWhat, type Part } from "@sb/protocol";
+import { DOCS_BRIEF, SKILLS_PLUGIN, docLog, docSession, fixed, under, type Entity, type LogEntry, type LogWhat, type Part } from "@sb/protocol";
 import { IconMessage, IconX } from "@tabler/icons-react";
 import { useState } from "react";
 import { Failed, useCall } from "../../common.tsx";
-import { Act, DocRow, EVERY, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, wordKey, type DocsCtx } from "./shared.tsx";
+import { useLocal } from "../../lib/local.ts";
+import { count } from "../../lib/time.ts";
+import { Said, DocRow, EVERY, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, wordKey, type DocsCtx } from "./shared.tsx";
 
 /* ===== Комментарии, что ждут отправки: их бывает много и на разных страницах ===== */
 export function NotesPage() {
@@ -39,7 +41,7 @@ const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "пр
 const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
 const timeOf = (at: number) => new Date(at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
 
-/** Строки журнала по дням. У строки: кто и что сделал, слова части или что нарисовано, слова, с которых это началось, и ссылки —
+/** Строки журнала по дням. У строки: кто и что сделал, слова части или что нарисовано и ссылки —
  *  на документ (и часть на его странице), на версию, на разговор. own — журнал одного документа: его имя в строках не нужно. */
 export function LogRows({ log, own }: { log: LogEntry[]; own?: boolean }) {
   const t = useDocs();
@@ -56,7 +58,6 @@ export function LogRows({ log, own }: { log: LogEntry[]; own?: boolean }) {
               <span className="jbody">
                 <span className="jwhat">{e.what === "drew" && (e.rev ?? 1) > 1 ? "перерисовал" : WHAT[e.what]}</span>
                 {e.part ? <b>{e.text}</b> : <span>{e.text}</span>}
-                {e.words && <q>{e.words}</q>}
               </span>
               <span className="jlinks">
                 {!own && <button type="button" className="gwhere" data-to-doc={e.doc} onClick={() => t.toPage(e.doc, undefined, e.part)}>{t.rows.find((r) => r.id === e.doc)?.title ?? e.doc}</button>}
@@ -77,6 +78,66 @@ export function LogPage({ row }: { row: Entity }) {
   const q = useCall(docLog, { project: t.project, place: row.place }, { refetch: EVERY });
   if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
   return <div className="scroll tlistp" data-journal>{q.data && <LogRows log={q.data.log} />}</div>;
+}
+
+/* ===== Сессия: что документы проекта кладут в сессию — тем же текстом и в том же порядке, как его получит модель ===== */
+const nChars = (n: number) => count(n, "знак", "знака", "знаков").replace(/^\d+/, n.toLocaleString("ru"));
+
+/** Что получит сессия проекта с выбранными тегами — три слоя по порядку прихода. Системный промпт стоит с запуска процесса:
+ *  закреплённое документов корня проекта (всем) и документов с тегами сессии — дословно, и описание системы документов, одно
+ *  на все проекты. Список скилов Claude Code называет перед первым ходом. Индекс приходит в первый ход и после сжатия. Всё это — один ответ системы документов: его же получает компьютер сессии; экран только показывает. Теги — из
+ *  словаря устава проекта: здесь их выбирают, как у сессии. */
+export function SessionPage() {
+  const t = useDocs();
+  const [tags, setTags] = useLocal<string[]>(`docs.session.tags.${t.project}`, []);
+  const on = tags.filter((x) => t.tagDefs.some((d) => d.name === x));
+  const q = useCall(docSession, { project: t.project, tags: on }, { refetch: EVERY });
+  if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
+  const prompt = q.data?.prompt ?? [], skills = q.data?.skills ?? [], index = (q.data?.index ?? []).map((l) => l.text).join("\n");
+  const line = (s: { doc: string; about: string }) => `- ${SKILLS_PLUGIN}:${s.doc}: ${s.about}`;
+  const listed = skills.reduce((n, s) => n + line(s).length + 1, 0);
+  const titleOf = (doc: string) => t.rows.find((r) => r.id === doc)?.title ?? doc;
+  const flip = (x: string) => setTags(on.includes(x) ? on.filter((y) => y !== x) : [...on, x].sort());
+  return (
+    <div className="scroll tlistp tsess" data-session>
+      <div className="ttags" role="group" aria-label="Теги сессии">
+        {t.tagDefs.map((d) => <button key={d.name} type="button" aria-pressed={on.includes(d.name)} data-tag={d.name} title={d.about} onClick={() => flip(d.name)}>{d.title ?? d.name}</button>)}
+      </div>
+      <section className="lgroup" data-layer="prompt">
+        <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.text.length, 0) + DOCS_BRIEF.length)}</span>
+        {[...new Set(prompt.map((p) => p.doc))].map((doc) => {
+          const mine = prompt.filter((p) => p.doc === doc), by = mine[0]!.tag;
+          return (
+            <div key={doc} className="spage" data-prompt={doc}>
+              <div className="lrow sdoc" role="button" tabIndex={0} onClick={() => t.toPage(doc)} onKeyDown={onKey(() => t.toPage(doc))}>
+                <span className="lrow-t">{titleOf(doc)}</span>
+                <span className="muted lrow-by">{by ?? t.pathOf(mine[0]!.place)}</span>
+              </div>
+              {mine.map((p) => <p key={p.part} className="sfix" data-part={p.part}><span className="tlock" />{p.text}</p>)}
+            </div>
+          );
+        })}
+        <div className="spage" data-prompt="~system">
+          <div className="lrow sdoc sfixed"><span className="lrow-t">Система документов</span><span className="muted lrow-by">{nChars(DOCS_BRIEF.length)}</span></div>
+          <pre className="spre">{DOCS_BRIEF}</pre>
+        </div>
+      </section>
+      <section className="lgroup" data-layer="skills">
+        <span className="lwhere"><b>Скилы</b>{skills.length ? `${skills.length} · ${nChars(listed)} в списке` : "нет"}</span>
+        {skills.map((s) => (
+          <div key={s.doc} className="lrow skrow" data-skill={s.doc} role="button" tabIndex={0} onClick={() => t.toPage(s.doc)} onKeyDown={onKey(() => t.toPage(s.doc))}>
+            <span className="mono">{SKILLS_PLUGIN}:{s.doc}</span>
+            <span className="skabout">{s.about}</span>
+            <span className="muted lrow-by">версия {s.rev} · {nChars(s.text.length)}</span>
+          </div>
+        ))}
+      </section>
+      <section className="lgroup" data-layer="index">
+        <span className="lwhere"><b>Индекс</b>{index ? nChars(index.length) : "нет"}</span>
+        {index && <div className="spage"><pre className="spre">{index}</pre></div>}
+      </section>
+    </div>
+  );
 }
 
 /* ===== Тег: документы всего проекта поперёк дерева ===== */
@@ -122,7 +183,7 @@ export function ListPage({ spec, row }: { spec: ListSpec; row: Entity }) {
     return (
       <div className="scroll tlistp" data-list>
         <div className="drows lcards">
-          {list.map((s) => { const e = docOf(s); return e && <DocRow key={s.id} doc={e} cls="lcard" attrs={{ "data-part": s.id, "data-pend": t.words[wordKey(s)] }} open={() => open(s)} sub={t.pathOf(s.place)}><Act s={s} /></DocRow>; })}
+          {list.map((s) => { const e = docOf(s); return e && <DocRow key={s.id} doc={e} cls="lcard" attrs={{ "data-part": s.id, "data-pend": t.words[wordKey(s)] }} open={() => open(s)} sub={t.pathOf(s.place)}><Said s={s} /></DocRow>; })}
         </div>
       </div>
     );
@@ -136,9 +197,9 @@ export function ListPage({ spec, row }: { spec: ListSpec; row: Entity }) {
           {list.filter((s) => s.place === place).map((s) => (
             <div key={s.id} className="lrow" data-part={s.id} data-pend={t.words[wordKey(s)]} role="button" tabIndex={0} onClick={() => open(s)} onKeyDown={onKey(() => open(s))}>
               <Tile state={s.state} />
-              <span className="lrow-t">{s.text}</span>
+              <span className="lrow-t">{s.title}</span>
               <span className="muted lrow-by trunc">{docOf(s)?.title ?? ""}</span>
-              <Act s={s} />
+              <Said s={s} />
             </div>
           ))}
         </section>

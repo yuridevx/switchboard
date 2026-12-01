@@ -6,13 +6,16 @@ import type { Meter } from "./meter.ts";
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
 
-/** Вклад модуля в опции запуска сессии. env, mcpServers, settings и остальные ключи — у ключа один хозяин. */
+/** Вклад модуля в опции запуска сессии. env, mcpServers, settings и остальные ключи — у ключа один хозяин; добавка к системному
+ *  промпту, хуки и плагины складываются от всех модулей. */
 export type QueryPart = {
   env?: Record<string, string>;
   mcpServers?: Record<string, unknown>;
   settings?: Record<string, unknown>;
   /** добавка к системному промпту */
   append?: string;
+  /** плагины Claude Code — папки на диске: кусочки профиля, скилы документов проекта */
+  plugins?: unknown[];
   /** timeout — предел хуков этого отбора в секундах: его держит Claude Code */
   hooks?: Record<string, Array<{ matcher?: string; timeout?: number; hooks: Array<(...a: any[]) => Promise<unknown>> }>>;
   /** данные ниже по силе: уступают тому же ключу env и settings у любого модуля и в конфликт не идут */

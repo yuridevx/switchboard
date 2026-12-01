@@ -195,25 +195,22 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   };
   const stSpot = (e) => { const pin = e.querySelector("[data-part-pin]"), r = (pin ?? e).getBoundingClientRect(); return pin ? { x: r.left + r.width / 2 + scrollX, y: r.top + r.height / 2 + scrollY } : { x: r.left + scrollX + 2, y: r.top + scrollY + 2 }; };
   /** Пузырь части у её элемента: слова, состояние и чем держится, что видит проверка, чей документ; в рамке пульта — слово
-   *  человека: «Да» и «Нет» предложенному, «Снять» закреплённому; уже сказанное слово возвращается. */
+   *  человека: «Да» предложенному, «Снять» закреплённому; неверное человек просит переделать комментарием (клавиша C); уже
+   *  сказанное слово возвращается. */
   const openSt = (id) => {
     const r = parts.get(id), e = stEl(id);
     if (!r || !e) return;
     const state = el("div", "sb-dim sb-state");
     state.dataset.partState = r.state;
     state.append(el("b", "", r.word ?? r.state), [r.heldWord ?? "", r.state === "ask" ? r.src?.who : ""].filter(Boolean).map((x) => " · " + x).join(""));
-    const kids = [el("p", "sb-b", r.text), state];
+    // секция видна на странице целиком: пузырь называет её заголовком
+    const kids = [el("p", "sb-b", r.title ?? r.text), state];
     if (r.note && r.state !== "ok" && r.state !== "ask") kids.push(el("div", "sb-dim", r.note));
     // замечания службы к словам части: человек видит их до своего «Да»
     for (const n of r.notes ?? []) { const row = el("div", "sb-dim sb-note", n); row.dataset.partNote = ""; kids.push(row); }
     const link = (text, to) => { const a = el("button", "sb-link", text); a.type = "button"; a.dataset.go = to; a.onclick = (ev) => { ev.stopPropagation(); tell({ sb: "to", to }); }; return a; };
-    // закреплённое и есть источник: чьё слово, какими словами и в каком разговоре
-    if (r.src && (r.src.words || r.state !== "ask")) {
-      const src = el("div", "sb-links sb-src");
-      src.append((r.src.words ? "«" + r.src.words + "» — " : "") + r.src.who + ", " + new Date(r.src.at).toLocaleDateString("ru", { day: "numeric", month: "short" }));
-      if (hosted && r.src.session && talks.includes(r.src.session)) src.append(link("в разговоре", "talk/" + r.src.session));
-      kids.push(src);
-    }
+    // кто и когда закрепил; слова, с которых секция началась, — данные для аналитики: система их хранит, человеку они не показаны
+    if (r.src && r.state !== "ask") kids.push(el("div", "sb-dim sb-src", r.src.who + ", " + new Date(r.src.at).toLocaleDateString("ru", { day: "numeric", month: "short" })));
     if (hosted && r.doc && own && r.doc !== own) kids.push(link(r.docTitle ?? r.doc, "page/" + r.doc));
     // где ещё часть показана: кого заденет её снятие
     const seen = hosted ? (r.shown ?? []).filter((d) => d.id !== own) : [];
@@ -222,7 +219,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
       const row = el("div", "sb-acts"), w = pend[id];
       const btn = (text, word, cls) => { const b = el("button", cls ?? "", text); b.type = "button"; b.dataset.word = word ?? "back"; b.onclick = () => { closePop(); tell({ sb: "word", id, word }); }; row.append(b); };
       if (w) { row.append(el("b", "", say[w] ?? w)); btn("Вернуть", null); }
-      else if (r.state === "ask") { btn("Да", "yes", "sb-yes"); btn("Нет", "no"); }
+      else if (r.state === "ask") btn("Да", "yes", "sb-yes");
       else btn("Снять", "drop");
       kids.push(row);
     }

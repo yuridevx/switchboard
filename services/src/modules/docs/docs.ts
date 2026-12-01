@@ -1,14 +1,16 @@
 // Документы проекта и закреплённое в них. Документ — один файл страницы: его читает человек, а текст для агента служба складывает
-// из того же файла сама (page.ts). Часть документа закреплена (её меняет только слово человека) или предложена (ждёт слова);
-// всё остальное в файле — рабочее. Замок держит служба: версия, в которой элемента закреплённой части нет или её слова изменены,
-// не принимается. Слово человека приходит двумя путями: с его устройства («да», «нет», «снять») и вместе с версией, которую сессия
+// из того же файла сама (page.ts). Часть документа — секция страницы: закреплена (её меняет только слово человека) или предложена
+// (ждёт слова); всё остальное в файле — рабочее. Замок держит служба: версия, в которой закреплённой секции нет или её текст изменён,
+// не принимается. Слово человека приходит двумя путями: с его устройства («да», «снять») и вместе с версией, которую сессия
 // кладёт в ходе, куда взято его сообщение, — тогда изменения закреплённого в этой версии и есть его слово. Закреплённое, к которому
 // жизнь ещё надо свести, уходит фабрике событием правила входа fixed; исход проверки пишет тот, кто часть держит.
+// Сессии проекта служба отвечает, что та должна иметь по своим тегам (doc.session): закреплённое, скилы, индекс; что из этого
+// сессии уже дано, знает её компьютер.
 // Записи — объект на проект: документы с текстом последней версии, части, связи, журнал, версии (номер и хэш файла) и отклонённые
 // предложения. Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
-  ANSWER_MAX, BRIEF_MAX, CALL_MS, docsChanged, docsSite, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
+  ANSWER_MAX, CALL_MS, docsChanged, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
   type PlaceDef, type Ref, Refusal, type Say, SAY_WORD, under, within,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
@@ -17,7 +19,7 @@ import { line as history } from "../analytics/contract.ts";
 import { definition, event, projectFor } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
-import { headOf, MARK, notesOf, type Page, type PagePart, readPage, same } from "./page.ts";
+import { headOf, MARK, notesOf, type Page, type PagePart, readPage, restOf, same, titleOf } from "./page.ts";
 
 const NAME = "docs";
 /** Адрес автора у события правила fixed. */
@@ -55,7 +57,7 @@ const entity = (b: Book, r: DocRow): Entity => ({
   ...(r.made ? { made: JSON.parse(r.made) as Entity["made"] } : {}), ...(r.notes ? { notes: JSON.parse(r.notes) as Note[] } : {}),
 });
 const part = (b: Book, p: PartRow): Part => ({
-  id: p.id, doc: p.doc, place: b.docs.find((r) => r.id === p.doc)?.place ?? "", text: p.text, state: p.state,
+  id: p.id, doc: p.doc, place: b.docs.find((r) => r.id === p.doc)?.place ?? "", title: titleOf(p.text), text: p.text, state: p.state,
   ...(p.held ? { held: p.held } : {}), ...(p.whole ? { whole: true } : {}), ...(p.note ? { note: p.note } : {}), ...(p.ticket ? { ticket: p.ticket } : {}),
   src: { who: p.who, at: p.at, ...(p.words ? { words: p.words } : {}), ...(p.session ? { session: p.session } : {}) },
 });
@@ -70,8 +72,10 @@ const docTitle = (b: Book, id: string) => b.docs.find((r) => r.id === id)?.title
 function partLine(b: Book, p: PartRow, own: string): string {
   const from = `${p.words ? `«${p.words}» — ` : ""}${p.who}, ${day(p.at)}${p.session ? `, разговор ${p.session}` : ""}`;
   const other = p.doc !== own ? ` · из документа «${docTitle(b, p.doc)}» (page/${p.doc})` : "";
-  if (p.state === "ask") return `🟡 **${p.text}** — предложено: ${p.who}, ждёт слова человека${other}`;
-  return `🔒 **${p.text}** — ${PART_WORD[p.state]}${p.held ? `, ${HELD_WORD[p.held]}` : ""}${p.note && p.state !== "ok" ? `: ${p.note}` : ""}${other}\n  откуда: ${from}`;
+  // секция: заголовок с пометкой, под ним её строки; у части прежнего устройства строка одна — она и заголовок
+  const rest = restOf(p.text).map((l) => `\n${l}`).join("");
+  if (p.state === "ask") return `🟡 **${titleOf(p.text)}** — предложено: ${p.who}, ждёт слова человека${other}${rest}`;
+  return `🔒 **${titleOf(p.text)}** — ${PART_WORD[p.state]}${p.held ? `, ${HELD_WORD[p.held]}` : ""}${p.note && p.state !== "ok" ? `: ${p.note}` : ""}${other}${rest}\n  откуда: ${from}`;
 }
 
 /** Версия документа для агента — из текста его страницы: блоки по порядку, части на своих местах с пометкой, рабочий текст, связи. */
@@ -87,7 +91,7 @@ function mdOf(b: Book, kinds: KindDef[], r: DocRow, body: string, work: string):
     return p ? [partLine(b, p, r.id)] : [];
   });
   const links = [
-    ...b.refs.filter((x) => x.part && mine.some((p) => p.id === x.part) && x.src !== r.id).map((x) => `часть «${mine.find((p) => p.id === x.part)!.text}» показана в «${docTitle(b, x.src)}» (page/${x.src})`),
+    ...b.refs.filter((x) => x.part && mine.some((p) => p.id === x.part) && x.src !== r.id).map((x) => `часть «${titleOf(mine.find((p) => p.id === x.part)!.text)}» показана в «${docTitle(b, x.src)}» (page/${x.src})`),
     ...b.refs.filter((x) => x.src === r.id && x.dest).map((x) => `ссылается на: ${x.dest}`),
     ...b.refs.filter((x) => x.dest === `page/${r.id}`).map((x) => `на него ссылается: «${docTitle(b, x.src)}» (page/${x.src})`),
   ];
@@ -101,21 +105,24 @@ function mdOf(b: Book, kinds: KindDef[], r: DocRow, body: string, work: string):
   ].join("\n\n");
 }
 
-/** Оглавление места для агента — то, что сессия получает в память на старте работы: что здесь действует (своё и сверху) —
+/** Строка документа в оглавлении места и в индексе проекта — одна: где он и что несёт. */
+const docLine = (r: { id: string; title: string; about: string }) => `- [${r.title}](page/${r.id}) — ${r.about}`;
+
+/** Оглавление места для агента — его сессия берёт перед работой в месте: что здесь действует (своё и сверху) —
  *  дословно; что ждёт слова; документы места — по строке, из имени и описания; места внутри — со всем закреплённым в них, тоже
  *  дословно. Отбор — по виду из устава: вид, которого сотни (many), — числом; одноразовый (once) — строкой, только пока в документе
  *  есть закреплённое или предложение; остальные — всегда. Что не вошло, названо числом. */
 function indexOf(b: Book, kinds: KindDef[], places: PlaceDef[], name: string, at: string): string {
   const kindOfDoc = (r: DocRow) => kinds.find((k) => k.name === r.kind), placeOf = (p: PartRow) => b.docs.find((r) => r.id === p.doc)?.place ?? "";
-  const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place : name);
+  const placeTitle = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place : name);
   const bound = (r: DocRow) => b.parts.some((p) => p.doc === r.id);
   const few = b.docs.filter((r) => r.place === at && !kindOfDoc(r)?.many), listed = few.filter((r) => !kindOfDoc(r)?.once || bound(r));
   const act = b.parts.filter((p) => fixed(p) && !p.whole && under(placeOf(p), at));
   const asks = b.parts.filter((p) => p.state === "ask" && placeOf(p) === at && !kinds.find((k) => k.name === b.docs.find((r) => r.id === p.doc)?.kind)?.many);
   const here = places.find((p) => p.path === at);
-  const marks = (r: DocRow) => { const mine = b.parts.filter((p) => p.doc === r.id); return `${mine.some(fixed) ? " 🔒" : ""}${mine.some((p) => p.state === "ask") ? " 🟡" : ""}`; };
   const mass = kinds.filter((k) => k.many).flatMap((k) => { const mine = b.docs.filter((r) => r.kind === k.name && under(at, r.place)), off = mine.filter((r) => r.state === "bad").length; return mine.length ? [`- ${k.title}: ${mine.length}${off ? `, ${k.states?.bad ?? "не в порядке"} — ${off}` : ""}${k.about ? ` — ${k.about.charAt(0).toLowerCase()}${k.about.slice(1)}` : ""}`] : []; });
-  const said = (p: PartRow) => `🔒 ${p.text} — ${PART_WORD[p.state]}; документ «${docTitle(b, p.doc)}» (page/${p.doc})`;
+  // закреплённая секция дословно: заголовок, под ним её строки
+  const said = (p: PartRow) => [`🔒 ${titleOf(p.text)}`, ...restOf(p.text), `— ${PART_WORD[p.state]}; документ «${docTitle(b, p.doc)}» (page/${p.doc})`].join("\n  ");
   // места внутри: прямые — всегда, глубже — те, где есть закреплённое; под местом — закреплённое в нём, дословно
   const inside = (parent: string, level: number): string[] => places.filter((g) => g.path.startsWith(parent ? `${parent}/` : "") && !g.path.slice(parent ? parent.length + 1 : 0).includes("/")).flatMap((g) => {
     const own = b.parts.filter((p) => fixed(p) && !p.whole && placeOf(p) === g.path), deep = inside(g.path, level + 1);
@@ -125,57 +132,12 @@ function indexOf(b: Book, kinds: KindDef[], places: PlaceDef[], name: string, at
   });
   const kids = inside(at, 0), left = few.length - listed.length;
   return [
-    `# ${titleOf(at)}${here?.about ? `\n${here.about}` : ""}`,
-    ...(act.length ? [`## Действует здесь\n${act.map((p) => `${said(p)}${placeOf(p) !== at ? `, сверху: ${titleOf(placeOf(p))}` : ""}`).join("\n")}`] : []),
-    ...(asks.length ? [`## Ждёт слова\n${asks.map((p) => `🟡 ${p.text} — документ «${docTitle(b, p.doc)}» (page/${p.doc})`).join("\n")}`] : []),
-    ...(listed.length || mass.length || left ? [`## Документы\n${[...listed.map((r) => `- **${r.title}** (page/${r.id}) — ${kindWord(kinds, r.kind)}: ${r.about}${marks(r)}`), ...mass, ...(left ? [`- вне оглавления: ${left} — одноразовые без закреплённого; найти: doc_list {place: "${at}"}`] : [])].join("\n")}`] : []),
+    `# ${placeTitle(at)}${here?.about ? `\n${here.about}` : ""}`,
+    ...(act.length ? [`## Действует здесь\n${act.map((p) => `${said(p)}${placeOf(p) !== at ? `, сверху: ${placeTitle(placeOf(p))}` : ""}`).join("\n")}`] : []),
+    ...(asks.length ? [`## Ждёт слова\n${asks.map((p) => `🟡 ${titleOf(p.text)} — документ «${docTitle(b, p.doc)}» (page/${p.doc})`).join("\n")}`] : []),
+    ...(listed.length || mass.length || left ? [`## Документы\n${[...listed.map(docLine), ...mass, ...(left ? [`- вне оглавления: ${left} — одноразовые без закреплённого; найти: doc_list {place: "${at}"}`] : [])].join("\n")}`] : []),
     ...(kids.length ? [`## Внутри\n${kids.join("\n")}`] : []),
   ].join("\n\n");
-}
-
-/** Подписка покрывает документ: сам документ («page/имя») или место, в котором он лежит («at/путь» и ниже; «at/» — весь проект). */
-const watched = (watch: string[], doc: string, place: string) => watch.some((w) => (w.startsWith("page/") ? w.slice(5) === doc : under(w.slice(3), place)));
-
-/** Оглавление проекта для контекста сессии — страницами не длиннее предела добавки. Дословно, с местом действия и словами
- *  человека, — закреплённое, которое касается сессии: документов видов «всем», корня проекта и мест из её подписок (самого
- *  места, мест ниже и выше него). Остальные места — строкой с числами: их оглавление сессия берёт сама. */
-function briefOf(b: Book, kinds: KindDef[], places: PlaceDef[], name: string, watch: string[]): string[] {
-  const docOf = (p: PartRow) => b.docs.find((r) => r.id === p.doc)!;
-  const titleOf = (place: string) => (place ? places.find((g) => g.path === place)?.title ?? place : "весь проект");
-  const all = new Set(kinds.filter((k) => k.all).map((k) => k.name));
-  const near = (place: string) => watch.some((w) => w.startsWith("at/") && (under(w.slice(3), place) || under(place, w.slice(3))));
-  const mine = (p: PartRow) => { const r = docOf(p); return all.has(r.kind) || r.place === "" || near(r.place) || watch.includes(`page/${r.id}`); };
-  const held = b.parts.filter((p) => fixed(p) && !p.whole);
-  // слова человека в строке оглавления — одной строкой и началом: сообщение целиком лежит в журнале документа
-  const brief = (words: string) => { const one = words.replace(/\s+/g, " ").trim(); return one.length > 200 ? `${one.slice(0, 200)}…` : one; };
-  const said = (p: PartRow) => `🔒 ${p.text} — действует: ${titleOf(docOf(p).place)}${docOf(p).place ? " и ниже" : ""}; ${PART_WORD[p.state]}; сказал ${p.who}, ${day(p.at)}${p.words ? `: «${brief(p.words)}»` : ""} (page/${p.doc})`;
-  const blocks: string[] = [
-    `# Документы проекта «${name}»\nОглавление на этот момент. Что изменится после него, придёт заметкой; оглавление любого места — doc_list {place}.`,
-  ];
-  const own = held.filter(mine);
-  if (own.length) blocks.push("## Закреплено", ...own.map(said));
-  const asks = b.parts.filter((p) => p.state === "ask" && mine(p));
-  if (asks.length) blocks.push("## Ждёт слова человека", ...asks.map((p) => `🟡 ${p.text} (page/${p.doc})`));
-  const tops = ["", ...places.filter((g) => !g.path.includes("/")).map((g) => g.path)];
-  const rows = tops.flatMap((path) => {
-    const inside = (place: string) => (path ? under(path, place) : place === "");
-    const docs = b.docs.filter((r) => inside(r.place)).length;
-    if (!docs) return [];
-    const fix = held.filter((p) => inside(docOf(p).place)).length, ask = b.parts.filter((p) => p.state === "ask" && inside(docOf(p).place)).length;
-    return [`- ${path ? `${titleOf(path)} (at/${path})` : "Корень проекта (at/)"}: документов ${docs}, закреплено ${fix}, ждёт слова ${ask}`];
-  });
-  if (rows.length) blocks.push("## Места", ...rows);
-  blocks.push(`## Подписки\n${watch.length ? watch.join(", ") : "нет"}${all.size ? `\nвсем без подписки — виды: ${kinds.filter((k) => k.all).map((k) => k.title).join(", ")}` : ""}`);
-  // страницы набираются из блоков подряд; блок длиннее страницы режется по пределу
-  const pages: string[] = [];
-  let page = "";
-  for (const raw of blocks) for (let block = raw; block; block = block.slice(BRIEF_MAX)) {
-    const piece = block.slice(0, BRIEF_MAX);
-    if (page && page.length + 1 + piece.length > BRIEF_MAX) { pages.push(page); page = ""; }
-    page = page ? `${page}\n${piece}` : piece;
-  }
-  pages.push(page);
-  return pages;
 }
 
 /** Путь файла сайта, на который ведёт ссылка страницы; ссылка наружу или якорь — null. */
@@ -193,10 +155,8 @@ async function open(ctx: Ctx, named?: string) {
 }
 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
-/** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они спросят журналом. */
+/** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они узнают сверкой (doc.session). */
 const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: docsChanged(project), trace: ctx.trace }, "host");
-/** Номер последней строки журнала проекта. */
-const lineOf = async (d: Db) => (await d.first<{ n: number | null }>("SELECT max(n) AS n FROM log"))?.n ?? 0;
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
@@ -207,7 +167,7 @@ const fresh = (held: Held | null | undefined): PartState => (held ? "work" : "no
 async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: string; doc: string; text: string; held?: Held | null }>): Promise<string | undefined> {
   if (!fix.length) return undefined;
   try {
-    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${p.text}${p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
+    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
     await d.run(`UPDATE parts SET ticket = ? WHERE id IN (${fix.map(() => "?").join(",")})`, id, ...fix.map((p) => p.id));
     return id;
   } catch (e) {
@@ -242,7 +202,7 @@ type Store = { callsign: string; doc: string; hash: string; size: number; why: s
 export const docs: Module = {
   name: NAME,
   handlers: {
-    async "doc.list"(i: { project?: string; place?: string; code?: string; watch?: string[] }, ctx) {
+    async "doc.list"(i: { project?: string; place?: string; code?: string }, ctx) {
       const { project, kinds, places, d } = await open(ctx, i.project);
       const b = await book(d), at = i.place;
       // документы о куске кода: ссылка на этот путь, папку выше или папку ниже
@@ -255,8 +215,6 @@ export const docs: Module = {
         parts: b.parts.filter((p) => at === undefined || under(at, placeOf(p)) || under(placeOf(p), at)).map((p) => part(b, p)),
         refs: b.refs.map(ref),
         index: indexOf(b, kinds, places, project.name, at ?? ""),
-        line: await lineOf(d),
-        ...(i.watch ? { brief: briefOf(b, kinds, places, project.name, i.watch) } : {}),
       };
     },
 
@@ -321,17 +279,13 @@ export const docs: Module = {
       return { doc: { ...entity(b, r), rev }, md: all.slice(from - 1, to).join("\n"), total: all.length, ...(to < end ? { next: to + 1 } : {}) };
     },
 
-    async "doc.log"(i: { project?: string; place?: string; doc?: string; after?: number; for?: string[] }, ctx) {
-      const { d, kinds } = await open(ctx, i.project);
-      const all = new Set(kinds.filter((k) => k.all).map((k) => k.name));
-      // «что нового»: строки после названной — о документах из подписок и о документах видов, которые устав шлёт всем
-      const news = (e: { n: number; doc: string; place: string | null; kind: string | null }) => (i.after === undefined || e.n > i.after) && (!i.for || all.has(e.kind ?? "") || watched(i.for, e.doc, e.place ?? ""));
+    async "doc.log"(i: { project?: string; place?: string; doc?: string }, ctx) {
+      const { d } = await open(ctx, i.project);
       const rows = await d.all<{ n: number; at: number; doc: string; part: string | null; who: string; what: LogWhat; text: string; words: string | null; session: string | null; rev: number | null; place: string | null; kind: string | null }>(
         "SELECT l.*, d.place, d.kind FROM log l LEFT JOIN doc d ON d.id = l.doc ORDER BY l.at DESC, l.n DESC",
       );
       return {
-        line: await lineOf(d),
-        log: rows.filter((e) => news(e) && (i.doc ? e.doc === i.doc : i.place === undefined || under(i.place, e.place ?? ""))).map((e): LogEntry => ({
+        log: rows.filter((e) => (i.doc ? e.doc === i.doc : i.place === undefined || under(i.place, e.place ?? ""))).map((e): LogEntry => ({
           id: `log-${e.n}`, at: e.at, doc: e.doc, who: e.who, what: e.what, text: e.text,
           ...(e.part ? { part: e.part } : {}), ...(e.words ? { words: e.words } : {}), ...(e.session ? { session: e.session } : {}), ...(e.rev !== null ? { rev: e.rev } : {}),
         })),
@@ -371,14 +325,17 @@ export const docs: Module = {
       if (!said) {
         // замок: закреплённое меняет только слово человека
         if (moved) throw new Refusal("whole", `документ ${i.doc} закреплён целиком: слова его страницы менять нельзя, рабочий текст — можно`);
-        if (lost.length) throw new Refusal("fixed_missing", `на странице нет элемента закреплённой части: ${lost.map((x) => `${x.id} — «${x.text}»`).join("; ")}. Верни элемент с data-part или предложи замену: новый элемент с data-instead`);
-        if (changed.length) throw new Refusal("fixed_changed", `слова закреплённой части на странице изменены: ${changed.map((x) => `${x.id} — «${x.text}»`).join("; ")}. Верни слова или предложи замену: новый элемент с data-instead="${changed[0]!.id}"`);
+        if (lost.length) throw new Refusal("fixed_missing", `на странице нет закреплённой секции: ${lost.map((x) => `${x.id} — «${titleOf(x.text)}»`).join("; ")}. Верни секцию с data-part или предложи замену: новую секцию с data-instead`);
+        if (changed.length) throw new Refusal("fixed_changed", `текст закреплённой секции на странице изменён: ${changed.map((x) => `${x.id} — «${titleOf(x.text)}»`).join("; ")}. Верни текст (он в doc_get) или предложи замену: новую секцию с data-instead="${changed[0]!.id}"`);
       }
       for (const x of own) if (x.instead && !held.some((h) => h.id === x.instead)) throw new Refusal("bad_page", `закреплённой части ${x.instead} в документе ${i.doc} нет: data-instead называет часть, которую предложение заменит`);
-      for (const x of own) if (!x.words) throw new Refusal("bad_page", `у части ${x.id} нет слов: дай её элементу пояснение data-tip или текст`);
+      for (const x of own) if (!x.words) throw new Refusal("bad_page", `у части ${x.id} нет текста: секции с data-part нужны заголовок и содержимое`);
 
       const session = kindOf(by) === "session" ? by : null;
       const born = own.filter((x) => !mine.some((m) => m.id === x.id)), again = own.filter((x) => mine.some((m) => m.id === x.id && m.state === "ask"));
+      // часть — секция страницы: новая часть на простом элементе не принимается; прежние такие части живут, пока их не перенесут
+      const loose = born.filter((x) => !x.block);
+      if (loose.length) throw new Refusal("bad_page", `часть — секция страницы: data-part ставится на блок с data-block, id и заголовком, а не на отдельный элемент (${loose.map((x) => x.id).join(", ")}). Человек закрепляет секцию целиком`);
       const ops: Op[] = [], fix: Array<{ id: string; doc: string; text: string; held?: Held | null }> = [];
       // новый документ начинается с чистого листа: строки под его именем — от убранного документа с тем же именем — уходят,
       // а новая часть вытесняет одноимённую часть документа, которого нет
@@ -389,20 +346,20 @@ export const docs: Module = {
       // предложение с новыми словами — снова строка журнала: её читают подписчики и по ней задаются вопросы проверки
       const reworded = again.filter((x) => !same(x.words, mine.find((m) => m.id === x.id)!.text));
       for (const x of again) ops.push(["UPDATE parts SET text = ?, held = ?, instead = ? WHERE id = ?", x.words, x.held ?? null, x.instead ?? null, x.id]);
-      for (const x of reworded) ops.push(line(now, { doc: i.doc, part: x.id, who: by, what: "offer", text: x.words, words: i.words, session, rev }));
+      for (const x of reworded) ops.push(line(now, { doc: i.doc, part: x.id, who: by, what: "offer", text: titleOf(x.words), words: i.words, session, rev }));
       if (said) {
         // слово человека из сообщения, взятого в ход: новые части закреплены, изменённые слова заменяют прежние, часть без элемента снята
         for (const x of born) {
           ops.push(["INSERT INTO parts (id, doc, text, state, held, whole, who, at, words, session) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)", x.id, i.doc, x.words, fresh(x.held), x.held ?? null, said.who, now, said.words, session],
-            ["DELETE FROM gone WHERE id = ?", x.id], line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: x.words, words: said.words, session, rev }));
+            ["DELETE FROM gone WHERE id = ?", x.id], line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: titleOf(x.words), words: said.words, session, rev }));
           fix.push({ id: x.id, doc: i.doc, text: x.words, held: x.held });
           const old = x.instead ? held.find((h) => h.id === x.instead) : undefined;
-          if (old) ops.push(["DELETE FROM parts WHERE id = ?", old.id], ["DELETE FROM refs WHERE part = ?", old.id], line(now, { doc: i.doc, part: old.id, who: said.who, what: "drop", text: old.text, words: said.words, session, rev }));
+          if (old) ops.push(["DELETE FROM parts WHERE id = ?", old.id], ["DELETE FROM refs WHERE part = ?", old.id], line(now, { doc: i.doc, part: old.id, who: said.who, what: "drop", text: titleOf(old.text), words: said.words, session, rev }));
         }
         for (const x of changed) {
           const next = onPage.get(x.id)!;
           ops.push(["UPDATE parts SET text = ?, state = ?, held = ?, who = ?, at = ?, words = ?, session = ?, note = NULL WHERE id = ?", next.words, fresh(next.held ?? x.held), next.held ?? x.held, said.who, now, said.words, session, x.id],
-            line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: next.words, words: said.words, session, rev }));
+            line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: titleOf(next.words), words: said.words, session, rev }));
           fix.push({ id: x.id, doc: i.doc, text: next.words, held: next.held ?? x.held });
         }
         // предложения, которые человек закрепил своим словом: их называет поле yes
@@ -410,30 +367,34 @@ export const docs: Module = {
           const x = again.find((a) => a.id === id);
           if (!x) { if (born.some((n) => n.id === id)) continue; throw new Refusal("no_part", `предложения ${id} на странице документа ${i.doc} нет: yes называет части, которые ждут слова`); }
           ops.push(["UPDATE parts SET state = ?, who = ?, at = ?, words = ?, session = ? WHERE id = ?", fresh(x.held), said.who, now, said.words, session, x.id],
-            line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: x.words, words: said.words, session, rev }));
+            line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: titleOf(x.words), words: said.words, session, rev }));
           fix.push({ id: x.id, doc: i.doc, text: x.words, held: x.held });
           const old = x.instead ? held.find((h) => h.id === x.instead) : undefined;
-          if (old) ops.push(["DELETE FROM parts WHERE id = ?", old.id], ["DELETE FROM refs WHERE part = ?", old.id], line(now, { doc: i.doc, part: old.id, who: said.who, what: "drop", text: old.text, words: said.words, session, rev }));
+          if (old) ops.push(["DELETE FROM parts WHERE id = ?", old.id], ["DELETE FROM refs WHERE part = ?", old.id], line(now, { doc: i.doc, part: old.id, who: said.who, what: "drop", text: titleOf(old.text), words: said.words, session, rev }));
         }
         // часть, которую в этой же версии заменили, уже снята заменой
-        for (const x of lost.filter((l) => !born.some((n) => n.instead === l.id))) ops.push(["DELETE FROM parts WHERE id = ?", x.id], ["DELETE FROM refs WHERE part = ?", x.id], line(now, { doc: i.doc, part: x.id, who: said.who, what: "drop", text: x.text, words: said.words, session, rev }));
+        for (const x of lost.filter((l) => !born.some((n) => n.instead === l.id))) ops.push(["DELETE FROM parts WHERE id = ?", x.id], ["DELETE FROM refs WHERE part = ?", x.id], line(now, { doc: i.doc, part: x.id, who: said.who, what: "drop", text: titleOf(x.text), words: said.words, session, rev }));
         if (moved) ops.push(line(now, { doc: i.doc, part: whole!.id, who: said.who, what: "yes", text: "Документ целиком: слова страницы изменены", words: said.words, session, rev }));
       } else {
         for (const x of born) ops.push(
           ["INSERT INTO parts (id, doc, text, state, held, whole, instead, who, at, words, session) VALUES (?, ?, ?, 'ask', ?, 0, ?, ?, ?, ?, ?)", x.id, i.doc, x.words, x.held ?? null, x.instead ?? null, by, now, i.words ?? null, session],
-          ["DELETE FROM gone WHERE id = ?", x.id], line(now, { doc: i.doc, part: x.id, who: by, what: "offer", text: x.words, words: i.words, session, rev }));
+          ["DELETE FROM gone WHERE id = ?", x.id], line(now, { doc: i.doc, part: x.id, who: by, what: "offer", text: titleOf(x.words), words: i.words, session, rev }));
       }
 
       // связи: части других документов, которые страница показывает, и документы, места и код, на которые она ссылается
       const page = `${i.doc}.html`, pages = new Map(b.docs.map((r) => [r.page, r.id]));
       const to = [...new Set([...p.to.filter((x) => /^(page|at|repo)\//.test(x)).map((x) => x.replace(/\/+$/, "")), ...p.href.flatMap((h) => { const f = linked(page, h), id = f ? pages.get(f) : undefined; return id && id !== i.doc ? [`page/${id}`] : []; })])];
+      const tags = (p.meta.keywords ?? "").split(",").map((x) => x.trim()).filter(Boolean), dict = new Set((def?.tags ?? []).map((t) => t.name));
       const notes = notesOf(p, {
         must: kind.must ?? [],
         known: (dest) => (dest.startsWith("page/") ? dest.slice(5) === i.doc || b.docs.some((r) => r.id === dest.slice(5)) : dest === "at/" || places.some((x) => x.path === dest.slice(3))),
         otherFixed: b.parts.filter((x) => fixed(x) && !x.whole && x.doc !== i.doc).map((x) => ({ id: x.id, doc: x.doc, text: x.text })),
         reasonless: !said && !i.words ? born.map((x) => x.id) : [],
+        // что после этой версии ждёт слова человека: новое без его слова и прежние предложения, которые он этим словом не закрепил
+        asks: (said ? again.filter((x) => !(i.yes ?? []).includes(x.id)) : [...born, ...again]).map((x) => x.id),
+        line: docLine({ id: i.doc, title: head.title, about: head.about }),
+        strange: tags.filter((t) => !dict.has(t)),
       });
-      const tags = (p.meta.keywords ?? "").split(",").map((x) => x.trim()).filter(Boolean);
       const made = p.meta[HEAD.from] && p.meta[HEAD.by] ? { from: p.meta[HEAD.from]!, by: p.meta[HEAD.by]!, ...(p.meta[HEAD.commit] ? { commit: p.meta[HEAD.commit] } : {}) } : null;
       const state = (["ok", "bad", "ask", "work", "none"] as const).find((x) => x === p.meta[HEAD.state]) ?? "ok";
       const quality = p.meta[HEAD.quality] !== undefined && p.meta[HEAD.quality] !== "" ? Number(p.meta[HEAD.quality]) : null;
@@ -468,6 +429,37 @@ export const docs: Module = {
       return { rev, notes };
     },
 
+    async "doc.session"(i: { project?: string; tags?: string[] }, ctx) {
+      const { project, def, kinds, places, d } = await open(ctx, i.project);
+      const b = await book(d), dict = def?.tags ?? [], known = new Set(dict.map((t) => t.name));
+      const mine = (i.tags ?? []).filter((t) => known.has(t)), unknown = (i.tags ?? []).filter((t) => !known.has(t));
+      const tagsOf = (r: DocRow) => (r.tags ? (JSON.parse(r.tags) as string[]) : []), kindOfDoc = (r: DocRow) => kinds.find((k) => k.name === r.kind);
+      // кто положил последнюю версию документа: по автору компьютер сессии не шлёт сессии её собственные изменения
+      const by = new Map((await d.all<{ doc: string; who: string }>("SELECT doc, who FROM log WHERE what = 'drew' ORDER BY n")).map((x) => [x.doc, x.who]));
+      // закреплённое документов корня действует на весь проект — его получает любая сессия; остальное — по тегу сессии
+      const prompt = b.docs.flatMap((r): DocsFixed[] => {
+        const k = kindOfDoc(r), tag = r.place === "" ? undefined : tagsOf(r).find((t) => mine.includes(t));
+        if (k?.many || k?.skill || (r.place !== "" && !tag)) return [];
+        return b.parts.filter((p) => p.doc === r.id && fixed(p) && !p.whole).map((p) => ({ doc: r.id, part: p.id, title: titleOf(p.text), place: r.place, ...(tag ? { tag } : {}), at: p.at, text: p.text }));
+      });
+      // скилы — документы вида с пометкой skill: текст скила — текст документа для агента
+      const made = b.docs.filter((r) => kindOfDoc(r)?.skill);
+      const texts = new Map(made.length ? (await d.all<{ id: string; body: string; work: string }>(`SELECT id, body, work FROM doc WHERE id IN (${made.map(() => "?").join(",")})`, ...made.map((r) => r.id))).map((x) => [x.id, x]) : []);
+      const skills = made.map((r): DocsSkill => ({ doc: r.id, about: r.about, rev: r.rev, by: by.get(r.id) ?? "", text: mdOf(b, kinds, r, texts.get(r.id)!.body, texts.get(r.id)!.work) }));
+      // индекс — указатель: документы тегов сессии и тегов, которым устав поставил «в индекс»; вид «сотнями», скилы и
+      // одноразовые без частей в него не идут — они находятся оглавлением места и поиском
+      const common = new Set(dict.filter((t) => t.index).map((t) => t.name));
+      const listed = (r: DocRow) => { const k = kindOfDoc(r); return !k?.many && !k?.skill && (!k?.once || b.parts.some((p) => p.doc === r.id)) && tagsOf(r).some((t) => mine.includes(t) || common.has(t)); };
+      const index: DocsLine[] = [];
+      for (const place of ["", ...places.map((g) => g.path)]) {
+        const here = b.docs.filter((r) => r.place === place && listed(r)), g = places.find((x) => x.path === place);
+        if (!here.length) continue;
+        index.push({ text: g ? `## ${g.title} (at/${g.path})${g.about ? ` — ${g.about}` : ""}` : "## Корень проекта (at/)" }, ...here.map((r): DocsLine => ({ text: docLine(r), doc: r.id, rev: r.rev, by: by.get(r.id) ?? "" })));
+      }
+      if (index.length) index.unshift({ text: `# Документы проекта «${project.name}»\nИндекс: где что лежит и что несёт. Текст документа — doc_get, оглавление места — doc_list {place}.` });
+      return { prompt, skills, index, unknown };
+    },
+
     async "doc.remove"(i: { project?: string; doc: string }, ctx) {
       const { project, d } = await open(ctx, i.project);
       const held = await d.all<{ id: string; state: PartState }>("SELECT id, state FROM parts WHERE doc = ?", i.doc);
@@ -493,10 +485,10 @@ export const docs: Module = {
     },
 
     async "doc.say"(i: { project?: string; says: Array<{ part?: string; doc?: string; word: Say }> }, ctx) {
-      if (kindOf(ctx.who.addr) !== "device") throw new Refusal("no_word", "закрепляет, отклоняет и снимает человек: со своего устройства — у элемента страницы, а через сессию — сообщением ей (она положит документ по слову)");
+      if (kindOf(ctx.who.addr) !== "device") throw new Refusal("no_word", "закрепляет и снимает человек: со своего устройства — у секции страницы, а через сессию — сообщением ей (она положит документ по слову)");
       const { project, d } = await open(ctx, i.project);
       const b = await book(d), now = Date.now(), who = ctx.who.person, ops: Op[] = [], fix: PartRow[] = [];
-      const noted = (p: Pick<PartRow, "id" | "doc" | "text" | "whole" | "words" | "session">, what: "yes" | "no" | "drop") => line(now, { doc: p.doc, part: p.id, who, what, text: p.whole ? "Документ целиком" : p.text, words: p.words, session: p.session });
+      const noted = (p: Pick<PartRow, "id" | "doc" | "text" | "whole" | "words" | "session">, what: "yes" | "drop") => line(now, { doc: p.doc, part: p.id, who, what, text: p.whole ? "Документ целиком" : titleOf(p.text), words: p.words, session: p.session });
       const gone = (p: PartRow) => ops.push(["DELETE FROM parts WHERE id = ?", p.id], ["DELETE FROM refs WHERE part = ?", p.id]);
       for (const s of i.says) {
         const p = s.part ? b.parts.find((x) => x.id === s.part) : b.parts.find((x) => x.doc === s.doc && x.whole);
@@ -507,11 +499,11 @@ export const docs: Module = {
           if (!r || s.word !== "yes") throw new Refusal("no_doc", `документа ${String(s.doc)} у проекта ${project.id} нет`);
           const whole = { id: `whole-${r.id}`, doc: r.id, text: "Документ закреплён целиком", whole: 1, words: null, session: null };
           ops.push(["INSERT INTO parts (id, doc, text, state, whole, who, at) VALUES (?, ?, ?, 'ok', 1, ?, ?)", whole.id, whole.doc, whole.text, who, now], noted(whole, "yes"));
-        } else if (s.word !== "yes") {
-          // «нет» убирает предложение — страница прячет его элемент; «снять» снимает замок — элемент снова рабочий
+        } else if (s.word === "drop") {
+          // «снять» снимает замок — секция снова рабочая; предложение не снимают: его возвращают автору комментарием
+          if (p.state === "ask") throw new Refusal("no_part", `часть ${p.id} не закреплена: снять можно закреплённое, а предложение человек возвращает комментарием к секции`);
           gone(p);
-          if (s.word === "no") ops.push(["INSERT OR IGNORE INTO gone (id) VALUES (?)", p.id]);
-          ops.push(noted(p, s.word));
+          ops.push(noted(p, "drop"));
         } else if (p.state === "ask") {
           // закреплённое и есть источник: слово человека, слова, с которых часть началась, и разговор
           ops.push(["UPDATE parts SET state = ?, who = ?, at = ?, instead = NULL WHERE id = ?", p.whole ? "ok" : fresh(p.held), who, now, p.id], noted(p, "yes"));
@@ -532,8 +524,8 @@ export const docs: Module = {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 /** Страница сайта спрашивает свои части: POST /_sb/parts {ids, page} на адресе сайта. В ответе всё, что нужно пузырю части, — её
- *  слова, состояние словами, чем держится, откуда она, имя её документа, где ещё показана и замечания службы к ней; own — документ
- *  самой страницы; gone — предложения, которые человек отклонил: страница прячет их элементы. Адрес не сайта или другой путь —
+ *  заголовок и текст, состояние словами, чем держится, откуда она, имя её документа, где ещё показана и замечания службы к ней;
+ *  own — документ самой страницы; gone — предложения, отклонённые словом «нет» прежнего устройства: страница прячет их элементы. Адрес не сайта или другой путь —
  *  null: запрос идёт дальше. */
 export async function page(req: Request, env: Env): Promise<Response | null> {
   const url = new URL(req.url);

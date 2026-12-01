@@ -223,6 +223,7 @@ export class Kernel {
     const options: Record<string, unknown> = {};
     const hooks: Record<string, unknown[]> = {};
     const append: string[] = [];
+    const plugins: unknown[] = [];
     const holders = new Map<string, string>();
     const claim = (word: string, target: Record<string, unknown>, from: Record<string, unknown> | undefined, who: string) => {
       for (const [k, v] of Object.entries(from ?? {})) {
@@ -249,7 +250,7 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, mcpServers: servers, settings: st, append: text, hooks: h, defaults, ...rest } = part;
+      const { env: e, mcpServers: servers, settings: st, append: text, hooks: h, plugins: plugs, defaults, ...rest } = part;
       if (defaults) lower.push(defaults);
       const core = Object.keys(rest).find((k) => CORE_OPTIONS.has(k));
       if (core) return void conflicts.push(`${m.name}: опция ${core} — её держит ядро`);
@@ -258,6 +259,7 @@ export class Kernel {
       claim("settings", settings, st, m.name);
       claim("опция", options, rest, m.name);
       if (text) append.push(text);
+      if (plugs) plugins.push(...plugs);
       for (const [event, matchers] of Object.entries(h ?? {})) (hooks[event] ??= []).push(...matchers);
     });
     for (const d of lower) {
@@ -272,6 +274,7 @@ export class Kernel {
       env: { ...this.env(env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
       mcpServers,
       hooks,
+      ...(plugins.length ? { plugins } : {}),
       ...(Object.keys(settings).length ? { settings } : {}),
       systemPrompt: { type: "preset", preset: "claude_code", ...(append.length ? { append: append.join("\n\n") } : {}) },
       pathToClaudeCodeExecutable: this.sdk.bin,

@@ -19,7 +19,7 @@ import {
 const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
 import { Menu } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMarkdown, IconMessage, IconPhoto, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
+import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMap2, IconMarkdown, IconMessage, IconPhoto, IconRobot, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -33,13 +33,14 @@ import { useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
 import { Chat } from "../session/Conversation.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { ListPage, LogPage, LogRows, MapPage, NotesPage, TagPage, listOf } from "./docs/pages.tsx";
+import { ListPage, LogPage, LogRows, MapPage, NotesPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
 import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, onKey, overviewsOf, parentOf, stateWord, useDocs, wholeKey, wordKey, type Note, type Overview, type DocsCtx, type Words } from "./docs/shared.tsx";
 
+/** Значки обзоров проекта в шапке структуры. */
+const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot };
 /** Работа места — тикеты: показана рядом с видами сущностей. */
 const WORK = "~work";
-const HOUR = 3_600_000;
-const SIGN: Record<Say, string> = { yes: "+", no: "×", drop: "−" };
+const SIGN: Record<Say, string> = { yes: "+", drop: "−" };
 const pathUp = (place: string) => (place ? place.split("/").map((_, i, a) => a.slice(0, i + 1).join("/")) : []);
 const Tiles = ({ list, kind, open }: { list: Entity[]; kind: KindDef | undefined; open: (e: Entity) => void }) => (
   <span className="etiles">{list.map((r) => <button key={r.id} type="button" className={`etile ${r.state}`} title={`${r.title}: ${stateWord(kind, r.state)}`} aria-label={r.title} onClick={() => open(r)} />)}</span>
@@ -182,7 +183,7 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
   const placeRow = (place: string, title: string, level: number) => {
     const mine = t.said.filter((s) => under(place, s.place)), n: Partial<Record<EntityState, number>> = {};
     for (const e of things) if (under(place, e.place)) n[e.state] = (n[e.state] ?? 0) + 1;
-    const fold = place !== "" && (t.places.some((g) => parentOf(g.path) === place) || docs.some((p) => p.place === place) || t.views.some((v) => v.place === place)), on = opened.includes(place);
+    const fold = place !== "" && (t.places.some((g) => parentOf(g.path) === place) || docs.some((p) => p.place === place)), on = opened.includes(place);
     const signs = (
       <>
         {noted.some((x) => under(place, x.place)) && <IconMessage size={13} stroke={1.8} className="tnoted" />}
@@ -206,7 +207,6 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
   };
   const walk = (parent: string, level: number) => {
     for (const p of docs) if (p.place === parent) out.push(docRow(p, level));
-    for (const v of t.views) if (v.place === parent) out.push(docRow(v, level));
     for (const g of t.places) {
       if (parentOf(g.path) !== parent) continue;
       out.push(placeRow(g.path, g.title, level));
@@ -266,7 +266,7 @@ function TextThumb({ v }: { v: Overview }) {
   const t = useDocs();
   const spec = v.spec.view === "list" ? v.spec : undefined, listed = spec ? listOf(t, spec, v) : [];
   // список документов (эталоны на ревью) называет документы, список частей — сами части
-  const word = (s: Part) => (spec?.thumbs ? t.rows.find((r) => r.id === s.doc)?.title ?? s.text : bare(s.text).slice(0, 110));
+  const word = (s: Part) => (spec?.thumbs ? t.rows.find((r) => r.id === s.doc)?.title ?? s.title : bare(s.title).slice(0, 110));
   return (
     <div className="vtext">
       {listed.length ? listed.slice(0, 7).map((s) => <p key={s.id} className={s.state}><i className="tmark ask" />{word(s)}</p>) : <p className="free">{v.about}</p>}
@@ -276,17 +276,12 @@ function TextThumb({ v }: { v: Overview }) {
 
 /** Обзор на месте документа: шапка — только место и имя. Ни замка, ни версий, ни вида для агента у обзора нет. */
 function OverviewPage({ v }: { v: Overview }) {
-  const t = useDocs();
-  // всё, что в обзоре ждёт слова и ещё не отвечено: перенесённое из прежнего устава закрепляется разом
-  const asks = v.spec.view === "list" ? listOf(t, v.spec, v).filter((s) => s.state === "ask" && !t.words[wordKey(s)]) : [];
   return (
     <>
       <PageHead up={[v.place]} title={v.title}>
         <span className="tkindw">обзор</span>
-        <span className="grow" />
-        {asks.length > 1 && <button type="button" className="tall" data-all onClick={() => asks.forEach((s) => t.word(wordKey(s), "yes"))}>Да на все: {asks.length}</button>}
       </PageHead>
-      {v.spec.view === "list" ? <ListPage spec={v.spec} row={v} /> : v.spec.view === "map" ? <MapPage row={v} /> : <LogPage row={v} />}
+      {v.spec.view === "list" ? <ListPage spec={v.spec} row={v} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : <LogPage row={v} />}
     </>
   );
 }
@@ -333,7 +328,7 @@ function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: R
   const shown = tagOn ? ofKind.filter((e) => e.tags?.includes(tagOn)) : ofKind;
   const kids = t.places.filter((g) => parentOf(g.path) === at);
   const here = shown.filter((e) => e.place === at);
-  const docs = [...t.rows.filter((r) => !t.many(r.kind) && r.place === at).sort((a, b) => rank(a) - rank(b)), ...t.views.filter((v) => v.place === at)];
+  const docs = [...t.rows.filter((r) => !t.many(r.kind) && r.place === at).sort((a, b) => rank(a) - rank(b)), ...t.views.filter((v) => v.place !== "" && v.place === at)];
   // целиком закреплённый документ виден замком на своей карточке; строками стоят части
   const own = t.said.filter((s) => s.place === at && !s.whole && !t.many(t.rows.find((r) => r.id === s.doc)?.kind ?? "")).sort(byPart);
   const up = at ? ["", ...pathUp(at).slice(0, -1)] : [];
@@ -356,7 +351,7 @@ function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: R
             {ups.map(([place, held]) => (
               <button key={place || "~"} type="button" data-up={place || "~"} onClick={() => t.toPlace(place)}>
                 {t.titleOf(place)}
-                <span className="etiles">{held.map((s) => <i key={s.id} className={`etile ${s.state}`} title={`${s.text}: ${PART_WORD[s.state]}`} />)}</span>
+                <span className="etiles">{held.map((s) => <i key={s.id} className={`etile ${s.state}`} title={`${s.title}: ${PART_WORD[s.state]}`} />)}</span>
               </button>
             ))}
           </div>
@@ -434,8 +429,8 @@ function InfoView({ row }: { row: Entity }) {
       )}
       {shows.length + shownIn.length + to.length + back.length > 0 && (
         <section className="tlinks" aria-label="Связи">
-          {group("Показывает из других документов", "shows", shows.map((p) => <button key={p.id} type="button" className="tlink" onClick={() => t.toPage(p.doc, undefined, p.id)}><span className="tlock" /><span className="tlink-t">{p.text}</span><span className="muted">{title(p.doc)}</span></button>))}
-          {group("Его части показаны в", "shown", shownIn.map(({ from, p }) => <button key={from + p.id} type="button" className="tlink" onClick={() => t.toPage(from, undefined, p.id)}><span className="tlink-t">{title(from)}</span><span className="muted">{p.text}</span></button>))}
+          {group("Показывает из других документов", "shows", shows.map((p) => <button key={p.id} type="button" className="tlink" onClick={() => t.toPage(p.doc, undefined, p.id)}><span className="tlock" /><span className="tlink-t">{p.title}</span><span className="muted">{title(p.doc)}</span></button>))}
+          {group("Его части показаны в", "shown", shownIn.map(({ from, p }) => <button key={from + p.id} type="button" className="tlink" onClick={() => t.toPage(from, undefined, p.id)}><span className="tlink-t">{title(from)}</span><span className="muted">{p.title}</span></button>))}
           {group("Ссылается на", "to", to.map((a) => <button key={a} type="button" className="tlink" onClick={() => jump(a)}><span className="tlink-t">{name(a)}</span></button>))}
           {group("На него ссылаются", "back", back.map((id) => <button key={id} type="button" className="tlink" onClick={() => t.toPage(id)}><span className="tlink-t">{title(id)}</span></button>))}
         </section>
@@ -572,25 +567,21 @@ function SessionPick({ value, project, onPick }: { value: string; project: strin
   );
 }
 
-/** Изменения рабочей сессии — всё, что накоплено и ещё не ушло: что сессия сделала сама (уже сделано, слова не ждёт — берётся
- *  из журнала), комментарии человека к страницам (уйдут сессии одним разом) и его слова о частях документов и о документах
- *  целиком — «да», «нет», «снять» (применятся одним разом; у каждого подписан документ). Сообщения сессии шлёт только экран:
+/** Изменения рабочей сессии — всё, что накоплено и ещё не ушло: комментарии человека к страницам (уйдут сессии одним разом)
+ *  и его слова о секциях документов и о документах целиком — «да», «снять» (применятся одним разом; у каждого подписан
+ *  документ). Сообщения сессии шлёт только экран:
  *  и комментарии, и весть о закреплённом — одной формой: первая строка говорит, о чём оно.
  *  about — первая строка сообщения о документе. */
 function Tray({ chat, site, about, onDone }: { chat: string; site: string; about: (row: Entity) => string; onDone: () => void }) {
   const t = useDocs(), notes = t.notes, noted = new Set(notes.map((n) => n.page)).size;
-  const [since, setSince] = useLocal(`docs.since.${t.project}`, 0);
-  const from = Math.max(since, Date.now() - 6 * HOUR);
-  // что сессия нарисовала сама — строки журнала «нарисовал» от неё: кто нарисовал, пишет служба
-  const did = [...new Set(t.log.filter((e) => e.what === "drew" && e.who === chat && e.at > from).map((e) => e.doc))].flatMap((id) => { const r = t.rows.find((x) => x.id === id); return r ? [r] : []; });
   // слово о части — по её имени; слово о документе целиком — по имени документа
   type Mine = { key: string; w: Say; text: string; doc: string; sel: string | undefined; send: { part?: string; doc?: string; word: Say } };
   const mine = Object.entries(t.words).flatMap(([key, w]): Mine[] => {
     if (key.startsWith("doc:")) { const r = t.rows.find((x) => x.id === key.slice(4)); return r ? [{ key, w, text: "Документ целиком", doc: r.id, sel: undefined, send: { doc: r.id, word: w } }] : []; }
     const s = t.said.find((x) => x.id === key);
-    return s ? [{ key, w, text: s.text, doc: s.doc, sel: s.id, send: { part: s.id, word: w } }] : [];
+    return s ? [{ key, w, text: s.title, doc: s.doc, sel: s.id, send: { part: s.id, word: w } }] : [];
   });
-  if (!did.length && !mine.length && !notes.length) return null;
+  if (!mine.length && !notes.length) return null;
   const title = (id: string) => t.rows.find((r) => r.id === id)?.title ?? id;
   // комментарии — сессии: по сообщению на документ; отправленные помечаются в базе сайта именем сессии
   const send = async () => {
@@ -608,13 +599,11 @@ function Tray({ chat, site, about, onDone }: { chat: string; site: string; about
     if (!r) return;
     const lines = mine.map((x) => `${SIGN[x.w]} ${x.sel ? x.text : `${title(x.doc)} — целиком`}`);
     for (const x of mine) t.word(x.key, null);
-    setSince(Date.now());
     onDone();
     await act(message, { to: chat, text: `[Закреплено]\n${lines.join("\n")}${r.ticket ? `\nтикет: ${r.ticket}` : ""}` });
   };
   return (
     <div className="tray" role="group" aria-label="Изменения">
-      {did.map((r) => <button key={r.id} type="button" className="tdid" data-did={r.id} onClick={() => t.toPage(r.id)}><Glyph /><span className="trunc">{r.title}</span><span className="fwhen">{r.at ? ago(r.at) : ""}</span></button>)}
       {notes.length > 0 && (
         <div className="tnotes" data-notes={notes.length}>
           <button type="button" className="tnotes-open" onClick={t.toNotes}><IconMessage size={14} stroke={1.7} /><span className="trunc">Комментарии: {notes.length}{noted > 1 ? `, страниц ${noted}` : ""}</span></button>
@@ -703,7 +692,7 @@ export function Docs() {
     const kinds: KindDef[] = def?.kinds ?? [], places = def?.places ?? [];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, words, talks,
+      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: def?.tags ?? [], words, talks,
       word: (id, w) => { const next = { ...getLocal<Words>(wordsKey, {}) }; if (w) next[id] = w; else delete next[id]; setLocal(wordsKey, next); },
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
       toPage: (id, among, sel, rev) => go(`${base}/page/${id}`, among || sel || rev ? { state: { among, sel, rev } } : undefined),
@@ -762,11 +751,23 @@ export function Docs() {
           {/* шапка структуры — сам поиск: раздел виден в панели слева, проект — корнем структуры */}
           <div className="ttop">
             <button type="button" className="ttoggle" aria-label="Убрать структуру" title="Убрать структуру" onClick={() => setTree(false)}><IconLayoutSidebarLeftCollapse size={18} stroke={1.6} /></button>
-            <div className="tfind">
+            <label className="tfind">
               <IconSearch size={15} stroke={1.7} />
               <input value={find} onChange={(e) => setFind(e.currentTarget.value)} placeholder="Найти" aria-label="Найти в документах" />
               {find && <button type="button" aria-label="Сбросить поиск" onClick={() => setFind("")}><IconX size={14} /></button>}
-            </div>
+            </label>
+            {/* обзоры проекта — страницы, которые пульт собирает сам: значками в шапке структуры, в самой структуре — только места и документы */}
+            <nav className="tviews" aria-label="Обзоры">
+              {ctx.views.filter((v) => v.place === "").map((v) => {
+                const I = VIEW_ICON[v.id] ?? IconHistory;
+                return (
+                  <button key={v.id} type="button" className="ttoggle" data-page={v.id} aria-label={v.title} title={v.title} aria-pressed={pageId === v.id} onClick={() => ctx.toPage(v.id)}>
+                    <I size={17} stroke={1.6} />
+                    {v.id === "wait" && said.some((s) => s.state === "ask") && <i className="tmark ask" />}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
           <Tree at={at} sel={listing || tag ? "" : row && !ctx.many(row.kind) ? "page:" + row.id : "at:" + at} name={name} find={find.trim().toLowerCase()} pick={have.length > 1 && (
             <Menu position="bottom-start" withinPortal>

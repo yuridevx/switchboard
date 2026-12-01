@@ -1,5 +1,5 @@
 // Документ сессии: что выбрать в каждом значении ряда под полем ввода.
-import { CLAUDE, profileList, type SessionRow } from "@sb/protocol";
+import { CLAUDE, factoryGet, profileList, type SessionRow, type TagDef } from "@sb/protocol";
 import { EFFORTS, useCall } from "../common.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc, useLater } from "./doc.ts";
@@ -11,7 +11,12 @@ export function useDoc(s: SessionRow) {
   const pieces = useCall(profileList, offline ? null : { to: "@" + machine });
   const list = pieces.data?.pieces ?? [];
   const title = (id: string) => list.find((p) => p.id === id)?.title ?? id;
-  return { pieces: list, title, efforts: EFFORTS, later: useLater(s) };
+  return { pieces: list, title, tags: useTags(s.spec.project), efforts: EFFORTS, later: useLater(s) };
+}
+
+/** Словарь тегов проекта — из его устава: по тегам сессия получает от документов закреплённое, заметки и индекс. */
+export function useTags(project: string | undefined): TagDef[] {
+  return useCall(factoryGet, project ? { project } : null).data?.factory?.def.tags ?? [];
 }
 
 /** Провайдер и модель меняются вместе, одним запросом: сессия не остаётся с моделью одного провайдера на ключе другого. */

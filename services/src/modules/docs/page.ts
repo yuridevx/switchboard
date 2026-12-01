@@ -1,10 +1,16 @@
 // Файл страницы документа глазами службы: что в нём читается без модели. Разбор — средствами площадки (HTMLRewriter), своего
 // разборщика HTML нет. Из одного прохода выходит всё: шапка, части со словами, блоки текста по порядку, рабочий текст агента,
 // ссылки и то, по чему служба называет замечания.
-import { HEAD, type Held, type Note } from "@sb/protocol";
+import { HEAD, type Held, LINE_MAX, type Note } from "@sb/protocol";
 
-/** Часть на странице: слова — пояснение её элемента, а без пояснения — его текст. */
-export type PagePart = { id: string; words: string; held?: Held; instead?: string };
+/** Часть на странице — секция: блок (data-block) с именем (data-part). Её слова — строки содержимого по порядку: заголовки,
+ *  подписи рисунка, абзацы; block — элемент части и есть секция. Часть на элементе без data-block — показ части другого документа
+ *  или часть прежнего устройства: её слова — пояснение элемента (data-tip), а без пояснения — его текст одной строкой. */
+export type PagePart = { id: string; words: string; block: boolean; held?: Held; instead?: string };
+/** Имя части для людей — заголовок её секции: первая строка-заголовок, а без неё — первая строка. */
+/** Строки секции без её заголовка: заголовок называют отдельно. */
+export const restOf = (words: string) => { const lines = words.split("\n"), at = Math.max(0, lines.findIndex((l) => /^#+ /.test(l))); return lines.filter((_, n) => n !== at); };
+export const titleOf = (words: string) => { const lines = words.split("\n"), head = lines.find((l) => /^#+ /.test(l)) ?? lines[0] ?? ""; return head.replace(/^#+ /, "").trim(); };
 export type Page = {
   title: string; meta: Record<string, string>;
   parts: PagePart[];
@@ -37,17 +43,21 @@ export async function readPage(html: string): Promise<Page> {
   // счётчики вложенности: текст внутри style и script в страницу не идёт; блок рабочего текста собирается отдельно;
   // title вне рисунка — имя документа, внутри рисунка — подпись для читалок, в текст не идёт
   let skip = 0, md = 0, inTitle = 0, svg = 0;
-  // части, чей элемент ещё открыт и у которого нет пояснения: их слова — текст элемента
-  const open: Array<{ part: PagePart }> = [];
+  // части, чей элемент ещё открыт: секция копит свои строки (lines), часть на простом элементе без пояснения — свой текст
+  const open: Array<{ part: PagePart; lines?: string[] }> = [];
+  // строка страницы: внутри открытой секции-части она — строка её слов, иначе — строка текста страницы
+  const emit = (line: string) => { const secs = open.filter((o) => o.lines); if (secs.length) for (const o of secs) o.lines!.push(line); else out.push(line); };
   const flush = (tag?: string) => {
     const t = flat(buf);
     buf = "";
-    if (t) out.push(tag && /^h[1-4]$/.test(tag) ? `${"#".repeat(Number(tag[1]))} ${t}` : tag === "li" ? `- ${t}` : t);
+    if (t) emit(tag && /^h[1-4]$/.test(tag) ? `${"#".repeat(Number(tag[1]))} ${t}` : tag === "li" ? `- ${t}` : t);
   };
   const rw = new HTMLRewriter().on("*", {
     element(e) {
       const tag = e.tagName.toLowerCase();
-      if (BLOCK.has(tag)) flush();
+      // блок страницы (data-block) — граница строк на любом теге
+      const edge = BLOCK.has(tag) || e.getAttribute("data-block") !== null;
+      if (edge) flush();
       if (tag === "meta") { const n = e.getAttribute("name"); if (n) meta[n.toLowerCase()] = e.getAttribute("content") ?? ""; }
       const id = e.getAttribute("id"); if (id) ids.push(id);
       const dest = e.getAttribute("data-to"); if (dest) to.push(dest);
@@ -60,23 +70,25 @@ export async function readPage(html: string): Promise<Page> {
       if (isSvg) svg++;
       if (isMd) md++; else if (isTitle) inTitle++; else if (hidden) skip++;
       const name = e.getAttribute("data-part"), tip = e.getAttribute("data-tip");
-      let mine: { part: PagePart } | null = null;
+      let mine: { part: PagePart; lines?: string[] } | null = null;
       // одно имя части на нескольких элементах (узел и его стрелки) — одна часть: её место и слова даёт первый элемент
       const seen = name ? parts.find((x) => x.id === name) : undefined;
       if (name && !skip && seen) {
         if (!seen.words && tip) seen.words = flat(tip);
       } else if (name && !skip) {
-        const held = e.getAttribute("data-held"), instead = e.getAttribute("data-instead");
-        const part: PagePart = { id: name, words: flat(tip ?? ""), ...(held && HELD.has(held) ? { held: held as Held } : {}), ...(instead ? { instead } : {}) };
+        const held = e.getAttribute("data-held"), instead = e.getAttribute("data-instead"), block = e.getAttribute("data-block") !== null;
+        const part: PagePart = { id: name, words: block ? "" : flat(tip ?? ""), block, ...(held && HELD.has(held) ? { held: held as Held } : {}), ...(instead ? { instead } : {}) };
         parts.push(part);
         out.push(MARK + name);
-        if (!tip) open.push((mine = { part }));
-      } else if (tip && !skip) out.push(`  · ${flat(tip)}`);
+        // секция копит строки всего содержимого; пояснение самой секции — её строка
+        if (block) open.push((mine = { part, lines: tip ? [`· ${flat(tip)}`] : [] }));
+        else if (!tip) open.push((mine = { part }));
+      } else if (tip && !skip) emit(`  · ${flat(tip)}`);
       const close = () => {
-        if (BLOCK.has(tag)) flush(tag);
+        if (edge) flush(tag);
         if (isSvg) svg--;
         if (isMd) md--; else if (isTitle) inTitle--; else if (hidden) skip--;
-        if (mine) open.splice(open.indexOf(mine), 1);
+        if (mine) { if (mine.lines) mine.part.words = mine.lines.join("\n"); open.splice(open.indexOf(mine), 1); }
       };
       // у элемента без закрывающего тега (meta, br, img) обработчик конца не ставится: он закрыт сразу
       try { e.onEndTag(close); } catch { close(); }
@@ -85,15 +97,17 @@ export async function readPage(html: string): Promise<Page> {
       if (md) work += t.text;
       else if (inTitle) title += t.text;
       else if (!skip) {
-        // текст элемента-части без пояснения — её слова; строкой страницы он второй раз не идёт
-        if (open.length) for (const o of open) o.part.words += t.text;
+        // текст простого элемента-части без пояснения — её слова; строкой страницы он второй раз не идёт. Внутри секции-части
+        // текст копится строками: их раскладывает flush
+        const plainParts = open.filter((o) => !o.lines);
+        if (plainParts.length) for (const o of plainParts) o.part.words += t.text;
         else buf += t.text;
       }
     },
   });
   await rw.transform(new Response(html)).arrayBuffer();
   flush();
-  for (const p of parts) p.words = flat(p.words);
+  for (const p of parts) if (!p.block) p.words = flat(p.words);
   return { title: flat(title), meta, parts, body: out.join("\n"), work: work.trim(), ids, to, href, widths, outside };
 }
 
@@ -114,7 +128,7 @@ const SIGNS: Array<[sign: string, re: RegExp, text: string]> = [
 const cut = (s: string) => (s.length > 90 ? `${s.slice(0, 90)}…` : s);
 
 /** Замечания к версии: механика страницы и признаки текста. Запись они не останавливают. */
-export function notesOf(p: Page, o: { must: Array<{ name: string; title: string }>; known: (dest: string) => boolean; otherFixed: Array<{ id: string; doc: string; text: string }>; reasonless: string[] }): Note[] {
+export function notesOf(p: Page, o: { must: Array<{ name: string; title: string }>; known: (dest: string) => boolean; otherFixed: Array<{ id: string; doc: string; text: string }>; reasonless: string[]; /** части, которые после этой версии ждут слова человека */ asks: string[]; /** строка документа в индексе проекта */ line: string; /** теги документа, которых нет в словаре устава */ strange: string[] }): Note[] {
   const notes: Note[] = [];
   for (const m of o.must) if (!p.ids.includes(m.name)) notes.push({ sign: "блок", text: `нет блока «${m.title}»: элемент с id="${m.name}"`, block: m.name });
   for (const id of new Set(p.ids.filter((x, i) => p.ids.indexOf(x) !== i))) notes.push({ sign: "имя", text: `id="${id}" стоит у двух элементов` });
@@ -147,6 +161,13 @@ export function notesOf(p: Page, o: { must: Array<{ name: string; title: string 
     const dup = o.otherFixed.find((f) => f.id !== x.id && same(f.text, x.words));
     if (dup) notes.push({ sign: "повтор", text: `те же слова уже закреплены в документе ${dup.doc} (часть ${dup.id}): покажи ту часть, а не повторяй`, part: x.id });
   }
+  // секцию, которая ждёт слова, человек читает глазами: длинная строка в ней ему не читается
+  for (const x of p.parts) {
+    const long = o.asks.includes(x.id) ? x.words.split("\n").find((l) => l.length > LINE_MAX) : undefined;
+    if (long) notes.push({ sign: "длинно", text: `«${cut(long)}» — строка в ${long.length} знаков при мере ${LINE_MAX}: секцию, которая ждёт слова, человек читает глазами — заголовок, рисунок, короткие строки; подробности — в рабочую секцию`, part: x.id });
+  }
+  if (o.line.length > LINE_MAX) notes.push({ sign: "описание", text: `строка документа в индексе проекта — ${o.line.length} знаков при мере ${LINE_MAX}: описание (meta description) — одна строка, что документ несёт, а не его пересказ` });
+  for (const tag of o.strange) notes.push({ sign: "тег", text: `тега «${tag}» в словаре устава проекта нет: по нему документ не достанется ни одной сессии — исправь тег или добавь его в устав (tags)` });
   for (const id of o.reasonless) notes.push({ sign: "причина", text: "часть предложена без слов человека: если её начали его слова, назови их дословно в words — они станут её причиной; иначе назови причину в словах самой части", part: id });
   return notes;
 }
