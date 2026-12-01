@@ -40,6 +40,22 @@ test("части: работа одной части с двумя исхода�
 });
 
 // чьё: код — место живого флота называют его строки шагов
+// чьё: факт — пять зависаний «keeper · linux» в запросах на слияние (20–30 нояб.): работу снял таймаут, прогон перезапустили — в плавающем их не было
+test("перезапуск: попытки одного прогона — два исхода на одном дереве; снятая работа при красной сводной — красная", () => {
+  const sum = summarize([
+    { id: "7/1", workflow: "ci", event: "pull_request", tree: "t3", conclusion: "cancelled", jobs: [{ name: "keeper · linux", conclusion: "cancelled" }, { name: "проверка", conclusion: "failure" }], steps: [] },
+    { id: 7, workflow: "ci", event: "pull_request", tree: "t3", conclusion: "success", jobs: [{ name: "keeper · linux", conclusion: "success" }, { name: "проверка", conclusion: "success" }], steps: [] },
+  ]);
+  assert.deepEqual(sum.places["части"], { jobs: 2, red: 1, steps: 0, redSteps: 0 });
+  assert.deepEqual(sum.flaky, [{ title: "части · keeper · linux", ok: 1, bad: 1, runs: ["7/1", 7] }]);
+});
+
+// чьё: код — прогон, вытесненный новым, отменён целиком: его снятые работы — не сбой
+test("отменённый прогон: снятые работы в счёт не идут", () => {
+  const sum = summarize([{ id: 8, workflow: "ci", event: "pull_request", tree: "t4", conclusion: "cancelled", jobs: [{ name: "keeper · linux", conclusion: "cancelled" }, { name: "web · linux", conclusion: "success" }, { name: "проверка", conclusion: "cancelled" }], steps: [] }]);
+  assert.deepEqual(sum.places["части"], { jobs: 1, red: 0, steps: 0, redSteps: 0 });
+});
+
 test("места: коробка по названию работы, живой флот — по строкам шагов; сводка называет каждое место строкой", () => {
   assert.equal(placeOf("ci", "коробка · windows 2/3"), "коробка windows");
   assert.equal(placeOf("ci", "коробка 1/2"), "коробка linux");

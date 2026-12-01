@@ -1,0 +1,247 @@
+<title>Стабильные тесты</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху числа и карта «где запрос на слияние краснел не по коду»; ниже по одной причине на блок: гонка стенда, лесенка пределов, история с перезапусками; в конце эталоны, гейт, порядок */
+:root {
+  --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --warn: #a8620a; --warn-soft: #fbecd2; --bad: #b3362b; --bad-soft: #f7e1de; --code: #f0eee7; --chg: #fff3b0;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --text: Inter, "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26; --chg: #4a4318; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26; --chg: #4a4318; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 400 15px/1.5 var(--text); padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 30px; }
+h1 { font: 600 30px/1.15 var(--display); margin: 0; text-wrap: balance; }
+h2 { font: 600 19px/1.25 var(--display); margin: 0 0 12px; text-wrap: balance; }
+.lead { color: var(--muted); margin: 6px 0 0; max-width: 66ch; }
+section[data-block] { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; position: relative; }
+section[data-block].read::after { content: "прочитал"; position: absolute; top: 12px; right: 14px; font: 500 11px var(--mono); color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 99px; }
+.nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.num { background: var(--soft); border-radius: 8px; padding: 12px 14px; }
+.num b { font: 600 24px/1.1 var(--display); font-variant-numeric: tabular-nums; display: block; }
+.num b i { font-style: normal; color: var(--muted); font-weight: 500; }
+.num span { color: var(--muted); font-size: 13px; }
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+.node { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 13.5px; cursor: pointer; min-width: 0; flex: 1 1 130px; text-align: left; color: var(--fg); font-family: var(--text); }
+.node:hover, .node:focus-visible, .arr:hover, .arr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.node.on, .arr.on { background: var(--accent-soft); border-color: var(--accent); }
+.node.bad { background: var(--bad-soft); border-color: var(--bad); }
+.node.ok { background: var(--accent-soft); border-color: var(--accent); }
+.node.warn { background: var(--warn-soft); border-color: var(--warn); }
+.node small { display: block; color: var(--muted); font: 400 12px var(--mono); margin-top: 2px; overflow-wrap: anywhere; }
+.arr { align-self: center; border: 1px solid transparent; background: none; color: var(--muted); font: 500 18px var(--mono); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.lane { display: grid; grid-template-columns: 88px 1fr; gap: 8px; align-items: center; margin-top: 8px; }
+.lane > span { font: 500 12px var(--mono); color: var(--muted); }
+.tip { margin-top: 12px; background: var(--code); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; min-height: 42px; }
+.tip:empty::before { content: "Нажмите на блок или стрелку"; color: var(--muted); }
+.tip code, code { font: 400 12.5px var(--mono); background: var(--code); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+.bars { display: grid; grid-template-columns: minmax(150px, 250px) 1fr 44px; gap: 6px 10px; align-items: center; font-size: 13.5px; }
+.bar { height: 14px; border-radius: 3px; background: var(--bad); }
+.bar.done { background: var(--accent); } .bar.wait { background: var(--warn); }
+.bars b { font: 500 13px var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.ladder { display: flex; flex-direction: column; gap: 5px; }
+.rung { height: 30px; border-radius: 6px; display: flex; align-items: center; padding: 0 10px; font: 500 12.5px var(--mono); border: 1px solid var(--line); background: var(--soft); cursor: pointer; color: var(--fg); white-space: nowrap; overflow: hidden; }
+.rung.new { background: var(--accent-soft); border-color: var(--accent); }
+.rung.on { outline: 2px solid var(--accent); }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.two h3 { font: 600 13px var(--mono); color: var(--muted); margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+pre { font: 400 12.5px/1.5 var(--mono); background: var(--code); border-radius: 8px; padding: 10px 12px; margin: 0; overflow-x: auto; }
+.et { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.et div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
+.et div b { display: block; font-weight: 600; margin-bottom: 4px; }
+.et div span { color: var(--muted); font: 400 12px var(--mono); }
+ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+ol.steps .done { color: var(--muted); font: 400 12.5px var(--mono); display: block; margin-top: 2px; }
+.x { color: var(--bad); } .v { color: var(--accent); }
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Стабильные тесты</h1>
+  <p class="lead">Запрос на слияние краснеет только от своего кода. Работа: маленькая — правки внутри стенда службы машины и инструментов проверки, контракты частей не меняются.</p>
+</header>
+
+<section id="b-nums" data-block>
+  <h2>Что изменится</h2>
+  <div class="nums">
+    <div class="num"><b>7 <i>из 68 → 0</i></b><span>прогонов запросов на слияние красных не по коду, 20 нояб. — 1 дек.</span></div>
+    <div class="num"><b>5 <i>→ 0</i></b><span>зависаний тестов службы машины на Linux, снятых по таймауту работы</span></div>
+    <div class="num"><b>0 <i>→ все</i></b><span>перезапусков красной работы, которые видит разбор истории</span></div>
+    <div class="num"><b>5 мин <i>→ 3 мин</i></b><span>молчания до красной строки с именем зависшего теста</span></div>
+  </div>
+</section>
+
+<section id="b-map" data-block>
+  <h2>Где запрос на слияние краснел не по коду</h2>
+  <div class="bars">
+    <span>тесты службы машины · Linux зависли</span><div><div class="bar" style="width:100%"></div></div><b>5</b>
+    <span>очередь поста · конец хода</span><div><div class="bar done" style="width:40%"></div></div><b>2</b>
+    <span>страница · формы аккаунтов</span><div><div class="bar wait" style="width:20%"></div></div><b>1</b>
+  </div>
+  <div class="legend"><span><i style="background:var(--bad)"></i>чинит этот дизайн</span><span><i style="background:var(--accent)"></i>починено 30 нояб., с тех пор 0</span><span><i style="background:var(--warn)"></i>причина не найдена: с 1 дек. красная строка называет, где стояла страница</span></div>
+  <div class="tip" style="margin-top:14px">Источник: 68 прогонов проверки запросов на слияние, первые попытки каждого прогона. Пять зависаний в «плавающее» не попали ни разу: работу перезапускали, а разбор читал только последнюю попытку.</div>
+</section>
+
+<section id="b-race" data-block>
+  <h2>Причина зависания: кадр ушёл в закрытое соединение</h2>
+  <div class="lane"><span>сейчас</span><div class="flow" data-tips="race">
+    <button class="node" data-tip="stop">первая служба остановлена<small>соединение закрыто</small></button>
+    <button class="arr" data-tip="a1">→</button>
+    <button class="node" data-tip="start">вторая служба запущена<small>спросила план</small></button>
+    <button class="arr" data-tip="a2">→</button>
+    <button class="node bad" data-tip="push">тест шлёт «план сменился»<small>в прежнее соединение</small></button>
+    <button class="arr" data-tip="a3">→</button>
+    <button class="node bad" data-tip="hang">ждёт вопроса о плане<small>10 мин, работу снимают на 5-й</small></button>
+  </div></div>
+  <div class="lane"><span>станет</span><div class="flow" data-tips="race">
+    <button class="node" data-tip="stop2">первая служба остановлена<small>стенд забыл соединение</small></button>
+    <button class="arr" data-tip="b1">→</button>
+    <button class="node ok" data-tip="wait">запуск ждёт: прежнее дочитано</button>
+    <button class="arr" data-tip="b2">→</button>
+    <button class="node ok" data-tip="push2">кадр ждёт живое соединение<small>сигнал: приветствие</small></button>
+    <button class="arr" data-tip="b3">→</button>
+    <button class="node ok" data-tip="done">вопрос о плане пришёл</button>
+  </div></div>
+  <div class="tip" id="tip-race"></div>
+</section>
+
+<section id="b-ladder" data-block>
+  <h2>Зависший тест называет себя сам</h2>
+  <div class="two">
+    <div><h3>пределы, от внутреннего к внешнему</h3>
+      <div class="ladder" data-tips="ladder">
+        <button class="rung new" style="width:60%" data-tip="go">тест · 3 мин — новый</button>
+        <button class="rung" style="width:80%" data-tip="cmd">команда части · 4 мин</button>
+        <button class="rung" style="width:100%" data-tip="job">работа CI · 5 мин</button>
+      </div>
+      <div class="tip" id="tip-ladder"></div>
+    </div>
+    <div><h3>красная строка</h3>
+<pre><span class="x">сейчас</span>
+✓ keeper · vet · 5.4 с
+##[error]The operation was canceled.
+
+<span class="v">станет</span>
+✗ keeper · тесты · 180.2 с
+panic: test timed out after 3m0s
+  running tests: TestStopLeavesHost… (2m59s)
+keeper_test.go:251: не дождался: вопрос о плане</pre>
+    </div>
+  </div>
+</section>
+
+<section id="b-history" data-block>
+  <h2>Перезапуск красной работы — находка, а не лекарство</h2>
+  <div class="flow" data-tips="hist">
+    <button class="node bad" data-tip="h1">попытка 1<small>keeper · linux — снята</small></button>
+    <button class="arr" data-tip="h2">→</button>
+    <button class="node" data-tip="h3">попытка 2<small>зелёная</small></button>
+    <button class="arr" data-tip="h4">→</button>
+    <button class="node ok" data-tip="h5">разбор истории<small>один код, два исхода</small></button>
+    <button class="arr" data-tip="h6">→</button>
+    <button class="node ok" data-tip="h7">«плавает: части · keeper · linux»<small>красных 5</small></button>
+  </div>
+  <div class="tip" id="tip-hist"></div>
+</section>
+
+<section id="b-etalons" data-block>
+  <h2>Эталоны</h2>
+  <div class="et">
+    <div><b>Тесты службы машины на Linux по кругу под нагрузкой</b>160 прогонов, 8 разом — красных 0<br><span>чьё: факт — до правки 1 из 48, тот же тест</span></div>
+    <div><b>Команда части за предел — снята со всем деревом</b>внук процесса мёртв, в выводе «предел вышел»<br><span>чьё: факт — на Linux предел снимал только оболочку</span></div>
+    <div><b>Две попытки одного прогона — два исхода</b>работа части названа плавающей<br><span>чьё: факт — 5 перезапусков, в списке 0</span></div>
+    <div><b>Снятая работа в красной попытке — красная</b>снятая в зелёном или отменённом прогоне — в счёт не идёт<br><span>чьё: код — отмена вытесненного прогона не сбой</span></div>
+  </div>
+</section>
+
+<section id="b-gate" data-block>
+  <h2>Гейт</h2>
+<pre>Гейт: дубликаты ответственности 0 → 0 · состояния 1 → 0 · логики 0 → 0 · смысла 0 → 0 · других 0 → 0 · лишние коммуникации 0 → 0 · циклы 0 → 0
+Числа: модули 0 → 0 · имена контракта 0 → 0 · каналы 0 → 0 · секреты 0 → 0 · настройки 0 → 0 · пределы команды тестов 2 → 3
+Работа: маленькая
+Сделано:
+  1. Дубликат состояния · стенд службы машины · «соединение флота» хранилось и после его конца — стенд забывает его в момент конца · выигрыш: зависаний 5 → 0
+  2. Платформа раньше своего · тесты службы машины · свой срок теста — ключом -timeout самого go test, он же печатает зависший тест · выигрыш: молчание 5 мин → строка за 3 мин
+  3. Лимит у каждой операции · команда части · предел снимает всё дерево процессов и на Linux · выигрыш: предел 4 мин работает, раньше не срабатывал
+  4. Явное · разбор истории · попытка прогона — отдельный прогон · выигрыш: перезапусков видно 0 → все
+Не трогал: «формы аккаунтов» (причина не найдена, красная строка назовёт место), коробка на Windows после слияния — в списке находок</pre>
+</section>
+
+<section id="b-order" data-block>
+  <h2>Порядок реализации</h2>
+  <ol class="steps">
+    <li>Стенд службы машины: соединение забывается при конце, запуск ждёт «прежнее дочитано», кадр ждёт живое соединение.<span class="done">Готово: 160 прогонов тестов на Linux, 8 разом — красных 0 (до: 1 из 48)</span></li>
+    <li>Предел теста 3 мин ключом go test; команда части снимается всем деревом.<span class="done">Готово: эталон «команда за предел» зелёный; `node tools/test/run.mjs tools keeper` — сбоев 0</span></li>
+    <li>Разбор истории читает каждую попытку прогона; снятая работа красной попытки — красная.<span class="done">Готово: `node tools/test/history.mjs 160` называет «части · keeper · linux» плавающей (до: 0 строк)</span></li>
+    <li>Замер после 30 прогонов запросов на слияние.<span class="done">Готово: перезапусков и красных не по коду — 0 из 30</span></li>
+  </ol>
+</section>
+</div>
+
+<script>
+const TIPS = {
+  race: {
+    stop: "Штатная остановка: служба закрывает соединение с причиной. Стенд теста при этом продолжал считать его соединением флота.",
+    a1: "Тест сразу запускает вторую службу — так проверяется, что она подхватит работающий Host.",
+    start: "Вторая служба подключается и спрашивает план отдельным запросом. Запрос может прийти раньше, чем стенд дочитал её приветствие.",
+    a2: "Тест видит вопрос о плане и считает, что служба на связи.",
+    push: "Стенд пишет кадр в то соединение, которое помнит, — прежнее, уже закрытое. Ошибку записи никто не читал.",
+    a3: "Кадр потерян: вторая служба о смене плана не узнала.",
+    hang: "Ожидание кончается по сроку теста — 10 минут по умолчанию. Работу CI снимают на пятой, красной строки нет. У себя воспроизведено: 1 из 48 прогонов, тот же тест, то же ожидание.",
+    stop2: "Чтение соединения кончилось — стенд в тот же момент забывает его. «Соединение флота» теперь либо живое, либо его нет.",
+    b1: "Запуск следующей службы — после сигнала стенда «прежнее соединение дочитано».",
+    wait: "Сигнал, а не время: конец чтения прежнего соединения звонит в звонок стенда, запуск ждёт его.",
+    b2: "Вторая служба подключается; её приветствие — сигнал «на связи».",
+    push2: "Кадр уходит только в живое соединение: нет его — отправка ждёт приветствия, предел — срок теста.",
+    b3: "Кадр доходит до второй службы.",
+    done: "Служба спрашивает план — тест идёт дальше.",
+  },
+  ladder: {
+    go: "Срок самого теста — ключом <code>go test -timeout</code>: на минуту короче предела команды. Вышел — Go печатает имя идущего теста и стеки, ожидания стенда успевают сказать «не дождался: …».",
+    cmd: "Предел команды части в общем списке тестов. Сейчас на Linux он снимал только оболочку: тест жил дальше и держал вывод. Станет: снимается вся группа процессов.",
+    job: "Таймаут работы CI — последний рубеж: срабатывает молча, без причины. До него дело больше не доходит.",
+  },
+  hist: {
+    h1: "Первая попытка прогона: тесты службы машины зависли, работу сняли по таймауту.",
+    h2: "Человек или агент нажимает «перезапустить красные».",
+    h3: "Вторая попытка зелёная — прогон в списке зелёный, следа от первой нет.",
+    h4: "Разбор истории читает работы каждой попытки, а не только последней.",
+    h5: "Попытка — отдельный прогон того же кода. Снятая работа в красной попытке — красный исход.",
+    h6: "Один код, одно место, два исхода — плавает.",
+    h7: "Строка сводки с номерами прогонов: плавающее идёт в список находок сразу, а не после пятого перезапуска.",
+  },
+};
+for (const box of document.querySelectorAll("[data-tips]")) {
+  const set = box.dataset.tips, tip = document.getElementById("tip-" + set);
+  for (const b of box.querySelectorAll("[data-tip]")) b.addEventListener("click", () => {
+    for (const x of document.querySelectorAll(`[data-tips="${set}"] .on`)) x.classList.remove("on");
+    b.classList.add("on");
+    tip.innerHTML = TIPS[set][b.dataset.tip];
+  });
+}
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "stable-tests.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over) return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>
