@@ -1,9 +1,9 @@
 /// <reference types="node" />
 // Эталоны дизайна «Скилы из документов» — экран «Документы» на моке флота (проект «Бот»): обзор «Сессия» по тегам, обзоры
-// значками в шапке структуры, слово человека — только на странице документа и применяется сразу, окна изменений над чатом нет,
-// журнал без цитаты слов; текст для агента — отрисованным Markdown или исходником; комментарий сразу уходит рабочей сессии;
+// значками в шапке структуры, «Ждёт слова» — разбор карточками (его эталоны — docs.deck.test.tsx), слово человека применяется
+// сразу и сообщением сессии не уходит, окна изменений над чатом нет, журнал без цитаты слов; текст для агента — отрисованным Markdown или исходником; комментарий сразу уходит рабочей сессии;
 // теги сессии — в ряду значков под полем чата и в форме открытия сессии.
-import { Say, docBook, docGet, docLog, docRemove, docSay, docSession, docsSite, message, sessionOpen, sessionUpdate, siteDb } from "@sb/protocol";
+import { docBook, docGet, docLog, docRemove, docSay, docSession, docsSite, message, sessionOpen, sessionUpdate, siteDb } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -46,11 +46,6 @@ const docs = (to: string) => wrap(
   </Routes>, to);
 const page = (ui: ReactNode, to = "/") => wrap(<Routes><Route path="*" element={ui} /></Routes>, to);
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
-/** Подменить ответ одного запроса, взяв за основу настоящий ответ мока. */
-function remap(name: string, reply: (real: any) => unknown) {
-  const real = apiModule.api.call.bind(apiModule.api);
-  return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def.name === name ? real(def, input).then(reply) : real(def, input))) as never);
-}
 const one = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T & HTMLElement>(sel);
 const all = <T extends Element = HTMLElement>(sel: string) => [...document.querySelectorAll<T & HTMLElement>(sel)];
 const SAY_BUTTONS = /^(Да|Нет|Снять)$/;
@@ -167,30 +162,24 @@ describe("эталоны «Скилы из документов» — экран
     expect(skills()).toEqual(before);
   });
 
-  it("эталон 30 · слово только на странице: в списке «Ждёт слова» кнопок слова нет, строка открывает документ на своей части", async () => {
-    // чьё: код — в списках пульта кнопок слова нет: строка называет секцию заголовком и ведёт к ней
-    // у части заголовок отдельно от её слов: строка показывает заголовок
-    remap("doc.book", (r) => ({ ...r, parts: r.parts.map((p: any) => (p.id === "bug-place" ? { ...p, title: "Баг без места — не кодерам" } : p)) }));
-    // отложенных слов нет: прежний локальный ключ слов экран не читает
-    setLocal("docs.words.bot", { "boss-api": "yes" });
+  it("эталон 30 · «Ждёт слова» — разбор: одна карточка, по плитке на каждую ждущую секцию, пять кнопок под карточкой, строк списка нет", async () => {
+    // чьё: дизайн «Разбор карточками», принят 1 дек. (заменил эталон «чьё: код»)
+    const asks = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.filter((p) => p.state === "ask").map((p) => p.id);
+    expect(asks.length).toBeGreaterThan(1);
     docs("/docs/bot/page/wait");
-    const row = await waitFor(() => { const el = one<HTMLElement>('[data-list] .lrow[data-part="bug-place"]'); expect(el).toBeTruthy(); return el!; });
-    expect(row.querySelector(".lrow-t")!.textContent).toBe("Баг без места — не кодерам");
-    expect(row.textContent).not.toContain("Баг без места в коде к кодерам не идёт");
-    const rows = all("[data-list] .lrow");
-    expect(rows.length).toBeGreaterThan(1);
-    for (const r of rows) expect(within(r).queryAllByRole("button", { name: SAY_BUTTONS })).toHaveLength(0);
-    expect(one("[data-all]")).toBeNull();
+    const deck = await waitFor(() => { const el = one("[data-deck]"); expect(el?.dataset.deck).toMatch(/.+/); return el!; });
+    // плитки — все ждущие секции проекта, каждая по разу; на виду одна карточка, её плитка — текущая
+    const tiles = all(".dkstrip .etile");
+    expect(tiles.map((x) => x.dataset.tile).sort()).toEqual([...asks].sort());
+    expect(tiles.every((x) => x.classList.contains("ask"))).toBe(true);
+    expect(all(".dkstrip .etile.cur").map((x) => x.dataset.tile)).toEqual([deck.dataset.deck]);
+    expect(all(".dkcard")).toHaveLength(1);
+    expect(one(".dkcard")!.dataset.part).toBe(deck.dataset.deck);
+    // под карточкой — пять слов о ней по порядку
+    expect(all(".dkbar button").map((b) => b.getAttribute("aria-label"))).toEqual(["Назад", "Не закреплять", "Перерисовать", "Да", "Дальше"]);
+    // строк прежнего списка и «Да на все» нет
+    expect(all(".lrow")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /^Да на все/ })).toBeNull();
-    // строка части, о которой в локальном ключе лежит слово, — такая же, как остальные: только заголовок и документ
-    const said = one('[data-list] .lrow[data-part="boss-api"]')!;
-    expect(said.querySelector(".lrow-t")!.textContent).toBe("Боссы ходят в бой только через его API");
-    expect(one("[data-list]")!.textContent).not.toContain("закрепится");
-    fireEvent.click(row);
-    await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/charter"));
-    expect(at().dataset.sel).toBe("bug-place");
-    // слов человека два, оба объявлены в договоре один раз
-    expect(Say.options).toEqual(["yes", "drop"]);
   });
 
   it("эталон 30 · закреплённое места: строки без кнопок слова, строка открывает документ на своей части", async () => {
@@ -209,8 +198,9 @@ describe("эталоны «Скилы из документов» — экран
     expect(at().dataset.sel).toBe("fight-no-campaign");
   });
 
-  it("эталон 33 · окна изменений нет: сессия нарисовала документ — над полем чата пусто; слово человека применяется сразу и уходит вестью сессии", async () => {
-    // чьё: код — над полем ввода ни списка нарисованного, ни слов; слово — сразу doc.say, рабочей сессии — сообщение [Закреплено]
+  it("эталон 33 · окна изменений нет: сессия нарисовала документ — над полем чата пусто; слово человека применяется сразу, рабочей сессии сообщение не уходит", async () => {
+    // чьё: дизайн «Разбор карточками», принят 1 дек. (заменил эталон «чьё: код»)
+    // над полем ввода ни списка нарисованного, ни слов; слово — сразу doc.say; сессиям закреплённое доходит сверкой документов
     docs("/docs/bot");
     await screen.findByLabelText("Сообщение сессии");
     await waitFor(() => expect(one('nav.ttree [data-page="charter"]')).toBeTruthy());
@@ -235,12 +225,11 @@ describe("эталоны «Скилы из документов» — экран
     fireEvent.click(yesAll);
     await waitFor(() => expect(called(spy, docSay)).toHaveLength(1));
     expect(called(spy, docSay)[0]).toEqual({ project: "bot", says: asks.map((p) => ({ part: p.id, word: "yes" })) });
-    // части закрепились: кнопки больше нет, рабочей сессии ушла весть со строкой на каждую часть
+    // части закрепились: кнопки больше нет — экран перечитал реестр после слова; сообщений сессии не было
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Да на все/ })).toBeNull());
     const said = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.filter((p) => asks.some((a) => a.id === p.id));
     expect(said.map((p) => p.state)).toEqual(["none", "none"]);
-    const news = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]!; });
-    expect(news.split("\n").slice(0, 3)).toEqual(["[Закреплено]", ...asks.map((p) => `+ ${p.title}`)]);
+    expect(called(spy, message)).toEqual([]);
     // замок шапки — слово о документе целиком: тот же путь
     const lock = screen.getByRole("button", { name: "Закрепить документ целиком" });
     expect(lock.getAttribute("aria-pressed")).toBe("false");
@@ -248,9 +237,7 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(called(spy, docSay)).toHaveLength(2));
     expect(called(spy, docSay)[1]).toEqual({ project: "bot", says: [{ doc: "about", word: "yes" }] });
     await waitFor(() => expect(screen.getByRole("button", { name: "Снять замок с документа" }).getAttribute("aria-pressed")).toBe("true"));
-    const title = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).docs.find((d) => d.id === "about")!.title;
-    await waitFor(() => expect(toChat(spy)).toHaveLength(2));
-    expect(toChat(spy)[1]!.split("\n").slice(0, 2)).toEqual(["[Закреплено]", `+ ${title} — целиком`]);
+    expect(called(spy, message)).toEqual([]);
     // окна изменений не стало и после слова; поле чата на месте
     expect(one(".tray")).toBeNull();
     expect(screen.getByLabelText("Сообщение сессии")).toBeTruthy();
