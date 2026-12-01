@@ -10,7 +10,9 @@
 //   — ожидание кончается по сигналу: кадр картины флота (соединение page общего клиента) или перечитанный факт; пауз и своих пределов у шага нет;
 //   — предел один — бюджет проверки: вышел — обвязка сама печатает красный шаг («ждал», «видел»), убирает своё и выходит;
 //   — сессии, папки и устройства выдаёт обвязка и убирает их при любом исходе; запрос, задевающий общее, проходит только по объявленной дорожке;
-//   — первый красный шаг останавливает проверку: следующие шаги стоят на том, что создал упавший.
+//   — первый красный шаг останавливает проверку: следующие шаги стоят на том, что создал упавший;
+//   — красный шаг оставляет дело — файл рядом со снимками: запросы шага с их trace, свои сессии с хвостом разговора, где стояли страницы.
+//     По trace и метке след шага в журналах частей собирает tools/fleet/trace.mjs.
 // Название, дорожку и метку проверке даёт список (live.mjs) при запуске; одна своя проверка запускается через него же, по названию.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -55,6 +57,8 @@ export const BUDGET_MS = 210_000;
 const REREAD_MS = 1000;
 /** Страница сдаётся на секунду раньше бюджета: красный шаг называет элемент, которого она ждала, а не один только бюджет. */
 const PAGE_EDGE_MS = 1000;
+/** Предел сбора дела красного шага: он идёт после бюджета, до жёсткого выхода списка, и оставляет время уборке. */
+const CASE_MS = 10_000;
 
 export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
 /** Запросы, которые задевают общее. fleet — общее для флота: такой проверке нужна дорожка «одна»; machine — программу машины: «шумная» или «одна». */
@@ -90,11 +94,12 @@ const textOf = (events) => events.filter((e) => e.type === "assistant").flatMap(
 
 /** Обвязка одной проверки. o: title — название; transport — провод общего клиента; clock — часы; budgetMs; lane — дорожка; part — часть (SB2_PART);
  *  tag — метка; machine, second — машины; base и key — адрес флота и пропуск устройства (серверу инструментов, странице); seat — { key, model } пробных сессий; away — человек проверки не на связи: без соединения картины;
- *  out — куда печатать строки; journal — куда отдать строку шага. */
+ *  out — куда печатать строки; journal — куда отдать строку шага; leave — куда отдать дело красного шага (по умолчанию — файл рядом со снимками). */
 export function kit(o) {
   const clock = o.clock ?? realClock;
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
+  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
   const tag = o.tag ?? newTag();
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
@@ -102,6 +107,9 @@ export function kit(o) {
   const slug = String(o.slug ?? "check").replace(/[^a-z0-9-]/gi, "").slice(0, 12) || "check";
   let picture = emptyPicture, link = null, linkWhy = null, frames = 0;
   let ok = 0, bad = 0, current = null, over = false, stopped = false;
+  let stepAt = clock.now(), fallen = null; // начало идущего шага; первый красный шаг — для дела
+  const calls = []; // запросы идущего шага: по их trace шаг находится в журналах частей
+  const mine = []; // свои сессии — для дела
   const waiters = new Set();
   const cleanups = [];
   let outside; // бюджет вышел, когда проверка стояла не в ожидании обвязки
@@ -137,7 +145,7 @@ export function kit(o) {
   });
 
   /* --- запросы флоту --- */
-  const raw = async (type, fields = {}) => o.transport.call({ ...fields, type, id: newId("r"), trace: newId("t") });
+  const raw = async (type, fields = {}, trace = newId("t")) => o.transport.call({ ...fields, type, id: newId("r"), trace });
   /** Запрос флоту: ответ целиком. Запрос, задевающий общее, проходит только по объявленной дорожке. */
   async function call(type, fields) {
     // имя запроса — словом или определением договора (@sb/protocol)
@@ -145,7 +153,12 @@ export function kit(o) {
     const shakes = SHAKES[type];
     if (shakes === "fleet" && lane !== ALONE) throw new Error(`запрос ${type} трясёт флот: объявите проверке дорожку «${ALONE}» в списке`);
     if (shakes === "machine" && lane === QUIET) throw new Error(`запрос ${type} трясёт машину: объявите проверке дорожку «${NOISY}» в списке`);
-    return within(raw(type, fields), `ответ на ${type}`);
+    // запрос записан до ответа: в деле виден и тот, что не ответил
+    const c = { type, trace: newId("t"), at: clock.now() };
+    calls.push(c);
+    const r = await within(raw(type, fields, c.trace), `ответ на ${type}`);
+    Object.assign(c, { ms: clock.now() - c.at, ok: r.ok, ...(r.ok ? {} : { word: r.error }) });
+    return r;
   }
   /** Запрос флоту: результат или отказ словом. */
   async function must(type, fields) {
@@ -201,6 +214,7 @@ export function kit(o) {
     stopped = true;
     bad++;
     const why = words(e);
+    fallen = { step: label, why, from: stepAt, to: clock.now(), calls: calls.slice(-40) };
     out(`✗ ${label} · ${why}`);
     journal({ t: clock.now(), level: "error", part: "check", module: o.title, msg: label, ok: false, why: why.slice(0, 300) });
   };
@@ -208,8 +222,9 @@ export function kit(o) {
   async function step(label, fn) {
     if (stopped) throw STOP;
     if (over) throw new Waited(`шаг «${label}»`, "бюджет вышел до шага");
-    const t0 = clock.now();
+    const t0 = (stepAt = clock.now());
     current = label;
+    calls.length = 0;
     // ожидания страницы — без своих чисел: предел каждого — остаток бюджета на начало шага; предел стоит на всём окне: его наследуют и вкладки, открытые проверкой
     for (const p of pages) (p.context().setDefaultTimeout(left()), p.context().setDefaultNavigationTimeout(left()));
     try {
@@ -300,6 +315,7 @@ export function kit(o) {
   /** Сессия, которую проверка завела не запросом session.open (копия из архива, дочь своей сессии), — тоже своя: уборка — обвязки. */
   function own(cs, cwd) {
     defer(`сессия ${cs}`, (go) => go("session.remove", { to: cs }));
+    mine.push(cs);
     return handle(cs, cwd);
   }
   function handle(cs, cwd) {
@@ -421,6 +437,25 @@ export function kit(o) {
       return picture.you !== null;
     }, () => "кадра картины нет");
   }
+  /** Дело красного шага — файл case-<метка>.json рядом со снимками: шаг и причина, окно времени, запросы шага с trace и исходом, свои сессии
+   *  (строка и хвост разговора), где стояли страницы. Собирается до уборки: сессии ещё есть. Чтения флота — за один предел. */
+  async function leaveCase() {
+    const tail = (events) => events.slice(-8).map((e) => ({ type: e.type, ...(e.subtype ? { subtype: e.subtype } : {}), ...(e.uuid ? { uuid: e.uuid } : {}), text: (saidBy(e) || textOf([e])).slice(0, 160) }));
+    const read = Promise.all([
+      Promise.all(mine.map(async (cs) => {
+        const h = await raw("session.history", { to: cs, limit: 200 });
+        return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events) } : { history: `${h.error} ${h.why ?? ""}`.trim() }) };
+      })),
+      whereOnPages(),
+    ]);
+    let limit;
+    const late = new Promise((res) => (limit = clock.setTimeout(() => res(null), CASE_MS)));
+    const got = await Promise.race([read, late]).catch((e) => [[{ error: String(e?.message ?? e).split("\n")[0] }], ""]);
+    clock.clearTimeout(limit);
+    const [sessions, pagesAt] = got ?? [[{ error: `чтения дела не ответили за ${CASE_MS / 1000} с` }], ""];
+    leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });
+  }
+
   /** Уборка: сначала сессии и прочее своё, потом папки — процессы сессий к тому времени папки отпустили. */
   async function cleanup() {
     clock.clearTimeout(timer);
@@ -459,6 +494,7 @@ export function kit(o) {
     // страница, которая бросила ошибку, — красный, даже когда все шаги зелёные
     if (pageErrors.length) red("страница без ошибок", new Error([...new Set(pageErrors)].slice(0, 2).join(" | ").slice(0, 1200)));
     stopped = true;
+    if (fallen) await leaveCase().catch((e) => out(`  дело не записано: ${String(e?.message ?? e).split("\n")[0]}`));
     await cleanup();
     return bad ? 1 : 0;
   };

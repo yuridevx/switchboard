@@ -33,7 +33,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["документы", "live-docs.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["страница в браузере", "live-page.mjs", [fleet, device, machine], {}, "коробка флот прод", QUIET],
   ["разделы страницы", "live-bar.mjs", [fleet, device, machine], {}, "коробка руками прод", QUIET],
-  ["оповещение о сбое", "live-alert.mjs", [fleet, device], {}, "флот", QUIET, ["push"]],
+  // шов со службой пушей браузера: она приняла пуш настоящей подписке; показ уведомления — пушем от самого браузера
+  ["уведомления", "live-alert.mjs", [fleet, device], {}, "флот", QUIET, ["push"]],
   ["флоу без окон", "live-flows.mjs", [fleet, device, machine], { SB2_PART: "rest" }, "коробка руками", QUIET],
   ["комментарии к странице", "live-comments.mjs", [fleet, device], {}, "коробка руками", QUIET],
   // длинные проверки идут частями (SB2_PART): у каждой части свои сессии, части идут разом

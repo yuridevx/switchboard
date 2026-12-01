@@ -149,7 +149,7 @@ async function up() {
   githubApi = await github.serve(pGithub, (line) => fs.appendFileSync(path.join(state, "github.log"), line + "\n"), state);
   // в том же репозитории — определения фабрик двух проектов коробки: в корне — его применяет проверка «правила входа», в папке кусочка — «очередь поста»
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
-  const gitconfig = github.seed(state, { "factory.json": JSON.stringify(definition(defs), null, 2), [`${queue.FOLDER}/factory.json`]: JSON.stringify(queue.definition(defs), null, 2), [`${docs.FOLDER}/factory.json`]: JSON.stringify(docs.definition(defs), null, 2) });
+  const gitconfig = github.seed(state, { "factory.json": JSON.stringify(definition(defs), null, 2), [`${queue.FOLDER}/factory.json`]: JSON.stringify(queue.definition(defs), null, 2), [`${queue.FOLDER_ONE}/factory.json`]: JSON.stringify(queue.definition(defs, 1), null, 2), [`${docs.FOLDER}/factory.json`]: JSON.stringify(docs.definition(defs), null, 2) });
   await call("github.setup", { code: "box" }, admin);
   await call("prefs.set", { scope: "fleet", name: "profiles.repos", value: [github.REPO] }, admin);
   // сборка идёт в каталог флота тем же шагом, которым её доводит выкладка; машины ставит и держит служба машины из этой сборки
