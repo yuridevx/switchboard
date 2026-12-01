@@ -112,56 +112,56 @@ await check(async (t: any) => {
   /** Причина последнего перехода сессии на аккаунт. */
   const movedTo = async (s: any, account: string) => String((await journal("account.moved", s.callsign)).find((l) => l.account === account)?.why ?? "");
   const channel = (name: string, set: Record<string, unknown>) => t.must("keys.set", { name, protocol: CLAUDE, channels: { other: set } });
-  let burnt = "", guest: any;
-  if (real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken("режим «выжечь»: тёплую сессию соседнего аккаунта контроллер переводит со следующего вызова; новая сессия идёт туда же; в строке выбора — режим", async () => {
+  let firstAt = "", guest: any;
+  if (real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken("режим «первым»: тёплую сессию соседнего аккаунта контроллер переводит со следующего вызова; новая сессия идёт туда же; в строке выбора — режим", async () => {
     guest = await open("mode", { key: CLAUDE, model: cheap });
     const home = (await settled(guest, "аккаунт", (r) => r.account)).account;
-    burnt = real.find((n) => n !== home)!;
-    await channel(burnt, { mode: "burn" });
-    t.defer(`режим канала ${burnt}`, (go: any) => go("keys.set", { name: burnt, protocol: CLAUDE, channels: { other: { mode: "auto" } } }));
+    firstAt = real.find((n) => n !== home)!;
+    await channel(firstAt, { mode: "first" });
+    t.defer(`режим канала ${firstAt}`, (go: any) => go("keys.set", { name: firstAt, protocol: CLAUDE, channels: { other: { mode: "auto" } } }));
     // машина перечитала аккаунты: её ответ на список аккаунтов ждёт чтения
     await t.must("account.list", { to: machine });
-    const word = `burn-${t.tag}`;
+    const word = `first-${t.tag}`;
     await guest.turn(turn(say(word)));
-    const row = await settled(guest, `ответ «${word}» на аккаунте «выжечь»`, (r) => String(r.result).includes(word));
-    if (row.account !== burnt) throw new Error(`тёплая сессия осталась на ${row.account}, «выжечь» стоит у ${burnt}`);
-    const why = await movedTo(guest, burnt);
-    if (!why.includes("контроллер") || !why.includes("выжечь")) throw new Error("причины перехода «контроллер: режим „выжечь“» нет: " + why);
+    const row = await settled(guest, `ответ «${word}» на аккаунте «первым»`, (r) => String(r.result).includes(word));
+    if (row.account !== firstAt) throw new Error(`тёплая сессия осталась на ${row.account}, «первым» стоит у ${firstAt}`);
+    const why = await movedTo(guest, firstAt);
+    if (!why.includes("контроллер") || !why.includes("первым")) throw new Error("причины перехода «контроллер: режим „первым“» нет: " + why);
     const fresh = await open("mode2", { key: CLAUDE, model: cheap });
     const on = (await settled(fresh, "аккаунт", (r) => r.account)).account;
-    if (on !== burnt) throw new Error(`новая сессия на ${on}, «выжечь» стоит у ${burnt}`);
+    if (on !== firstAt) throw new Error(`новая сессия на ${on}, «первым» стоит у ${firstAt}`);
     const route = await routeOf(fresh);
-    if (route.candidates.find((c) => c.account === burnt)?.mode !== "burn") throw new Error("у кандидата нет режима «выжечь»: " + JSON.stringify(route.candidates));
-    return `${home} → ${burnt}: ${why.split(" · ").at(-1)}; новая сессия — на нём же`;
+    if (route.candidates.find((c) => c.account === firstAt)?.mode !== "first") throw new Error("у кандидата нет режима «первым»: " + JSON.stringify(route.candidates));
+    return `${home} → ${firstAt}: ${why.split(" · ").at(-1)}; новая сессия — на нём же`;
   });
 
-  if (burnt) await stepToken("канал выключен: следующий вызов сессии идёт другим аккаунтом, причина названа; выключенным каналом вызовов нет; смены режима — в истории флота", async () => {
-    const spent = (await journal("call", guest.callsign)).filter((l) => l.account === burnt).length;
-    await channel(burnt, { mode: "off" });
+  if (firstAt) await stepToken("канал выключен: следующий вызов сессии идёт другим аккаунтом, причина названа; выключенным каналом вызовов нет; смены режима — в истории флота", async () => {
+    const spent = (await journal("call", guest.callsign)).filter((l) => l.account === firstAt).length;
+    await channel(firstAt, { mode: "off" });
     await t.must("account.list", { to: machine });
     const word = `off-${t.tag}`;
     await guest.turn(turn(say(word)));
     const row = await settled(guest, `ответ «${word}» на другом аккаунте`, (r) => String(r.result).includes(word));
-    if (row.account === burnt || !real.includes(row.account)) throw new Error(`ход кончился на ${row.account}, канал выключен у ${burnt}`);
-    const calls = (await journal("call", guest.callsign)).filter((l) => l.account === burnt).length;
+    if (row.account === firstAt || !real.includes(row.account)) throw new Error(`ход кончился на ${row.account}, канал выключен у ${firstAt}`);
+    const calls = (await journal("call", guest.callsign)).filter((l) => l.account === firstAt).length;
     if (calls !== spent) throw new Error(`аккаунтом с выключенным каналом сделано вызовов: ${calls - spent}`);
     const why = await movedTo(guest, row.account);
     if (!why.includes("канал выключен")) throw new Error("причины перехода «канал выключен» нет: " + why);
     // режим возвращён: следующим шагам нужны оба аккаунта
-    await channel(burnt, { mode: "auto" });
+    await channel(firstAt, { mode: "auto" });
     await t.must("account.list", { to: machine });
     // истории флота у флота нет (коробка без контейнера ClickHouse) — шаг кончается журналом машины
-    if (t.lacks("clickhouse")) return `${burnt} → ${row.account}: канал выключен`;
+    if (t.lacks("clickhouse")) return `${firstAt} → ${row.account}: канал выключен`;
     let seen = "строк нет";
     await t.wait("строки о сменах режима в ClickHouse", async () => {
-      const kinds = (await t.must("log.query", { msg: "account.use", account: burnt, limit: 20 })).lines.map((l: any) => l.kind);
+      const kinds = (await t.must("log.query", { msg: "account.use", account: firstAt, limit: 20 })).lines.map((l: any) => l.kind);
       seen = kinds.join(", ") || "строк нет";
-      return kinds.includes("burn") && kinds.includes("off");
+      return kinds.includes("first") && kinds.includes("off");
     }, () => seen);
-    return `${burnt} → ${row.account}: канал выключен; в истории — ${seen}`;
+    return `${firstAt} → ${row.account}: канал выключен; в истории — ${seen}`;
   });
 
-  if (burnt) await stepToken("«все сюда»: сессия канала переведена на аккаунт сразу, без своего вызова; следующий ход идёт на нём", async () => {
+  if (firstAt) await stepToken("«все сюда»: сессия канала переведена на аккаунт сразу, без своего вызова; следующий ход идёт на нём", async () => {
     const from = (await guest.row()).account;
     const to = real.find((n) => n !== from)!;
     await channel(to, { pull: true });

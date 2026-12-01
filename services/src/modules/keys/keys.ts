@@ -136,27 +136,23 @@ export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAcc
   });
 }
 
-/** Стратегия ведёт аккаунты: window — идущее окно аккаунта (null — аккаунт больше не под стратегией, режимы остаются как стоят),
- *  mode — режим обоих каналов. Все правки — одной пачкой, машинам — один кадр; смена режима — строка истории. */
-export async function lead(env: Env, fleet: string, w: Outside, changes: Array<{ name: string; window: StrategyWindow | null; mode?: ChannelMode }>): Promise<void> {
+/** Стратегия ведёт аккаунты: window — срок идущего окна аккаунта (null — аккаунт больше не под стратегией). Режимы каналов она не трогает.
+ *  Все правки — одной пачкой, машинам — один кадр. */
+export async function lead(env: Env, fleet: string, w: Outside, changes: Array<{ name: string; window: StrategyWindow | null }>): Promise<void> {
   if (!changes.length) return;
   const d = db(env, fleet);
   const rows = await d.all<Stored>(`${SELECT} WHERE keys.provider = ?`, CLAUDE);
-  const ops: Op[] = [], turns: Array<{ file: string; msg: string; account: string; kind: string; text: string; data: unknown }> = [];
+  const ops: Op[] = [];
   for (const c of changes) {
     const s = rows.find((x) => x.name === c.name);
     if (!s) continue;
     const { strategy: _was, ...rest } = optsOf(s);
-    const had = channelsOf(s);
-    const channels = c.mode ? (Object.fromEntries(CHANNELS.map((ch) => [ch, { ...had[ch], mode: c.mode! }])) as Record<Channel, ChannelUse>) : rest.channels;
-    const opts: Opts = { ...rest, ...(channels ? { channels } : {}), ...(c.window ? { strategy: c.window } : {}) };
+    const opts: Opts = { ...rest, ...(c.window ? { strategy: c.window } : {}) };
     ops.push(["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", c.name, JSON.stringify(opts)]);
-    if (c.mode) for (const ch of CHANNELS) if (had[ch].mode !== c.mode) turns.push({ file: NAME, msg: "account.use", account: c.name, kind: c.mode, text: `${c.name.split("@")[0]} · ${CHANNEL_WORD[ch]}: ${MODE_WORD[c.mode]} · план`, data: { by: ".strategy", channel: ch } });
   }
   if (!ops.length) return;
   await d.batch(ops);
   await told({ platform: w.platform, fleet });
-  if (turns.length) await line(env, w.fetch, fleet, turns).catch((e: unknown) => w.log.warn("строка истории о канале аккаунта не записалась", { module: NAME, ...errFields(e) }));
 }
 
 /** Сессии флота, которые сейчас идут на ключе: провайдер — по документу сессии, аккаунт Claude — по строке сессии. */
@@ -249,8 +245,6 @@ export const keys: Module = {
       // аккаунт ChatGPT: значение — refresh-токен входа; обмен сразу — негодный вход виден при записи, ключ не записан
       const login = i.protocol === CHATGPT && i.value !== undefined ? await exchange(ctx, i.name, i.value) : undefined;
       const before = was ? optsOf(was) : {};
-      // режимы каналов аккаунта в плане ставит стратегия: руками — сначала убрать его из плана
-      if (before.strategy && CHANNELS.some((ch) => i.channels?.[ch]?.mode !== undefined)) throw new Refusal("led", `${i.name} — в плане подписок: режимы его каналов ставит стратегия. Чтобы вести руками, уберите аккаунт из плана`);
       const now = Date.now();
       // канал: новый режим и (или) «все сюда» — час нажатия ставит служба; не названный канал остаётся как был
       const had = was && was.provider === CLAUDE ? channelsOf(was) : undefined;

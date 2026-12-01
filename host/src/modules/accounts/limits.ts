@@ -1,10 +1,10 @@
 // Правила выбора аккаунта Claude: чистые функции над записью аккаунта. Время — мс, доли — 0..1.
 // Числа окон — только из заголовков ответа Claude: в них весь расход аккаунта, и флота, и вне флота. Порога ниже ста нет: аккаунт работает до отказа.
 // Аккаунт — два канала, Fable и обычные модели: оба тратят одну неделю, у Fable в ней свой потолок. У канала режим — ступень аккаунта в выборе.
-// Лестница выбора: режим канала → хочет ли аккаунт тратиться (стоит в ручном порядке или отстаёт от темпа) → аккаунт под стратегией раньше остальных →
-// ручной порядок либо отставание. Отставание — одна величина: остаток, делённый на оставшуюся долю окна аккаунта; выше порога — аккаунт отстаёт от темпа.
+// Лестница выбора: режим канала → ручной порядок → счёт. Счёт стоит на одной величине — давлении: остаток канала на оставшиеся часы окна, в неделях;
+// 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7. Длина окна в давление не входит: срочность — это сколько осталось и на сколько часов.
 // Контроллер (steer) — то же правило для тёплой сессии: она уходит на аккаунт выше по лестнице. Своего учёта расхода у него нет:
-// потратили — счётчик Claude вырос — аккаунт догнал темп — ступень снята. Так он сам подстраивается и под расход вне флота.
+// потратили — счётчик Claude вырос — давление упало. Так он сам подстраивается и под расход вне флота.
 import { channelOf, type Channel, type ChannelMode, type ChannelUse } from "@sb/protocol";
 
 export { channelOf };
@@ -12,9 +12,9 @@ export { channelOf };
 /** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. */
 export type Window = { used: number; resets: number; at: number };
 /** Запись аккаунта; имя записи — почта. tail — хвост значения ключа: сменился — токен новый. channels — режимы каналов из списка ключей.
- *  strategy — аккаунт ведёт стратегия подписок: окно, за которое надо потратить его лимит (от последнего обнуления счётчика до ближайшего);
- *  не названо — аккаунт ведёт человек, окно — неделя по часу сброса. */
-export type Account = { ok: boolean; why?: string; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: { from: number; to: number }; limits: Record<string, Window> };
+ *  strategy — аккаунт ведёт стратегия подписок: срок его идущего окна — час ближайшего обнуления счётчика; не названо — аккаунт ведёт человек,
+ *  срок — час сброса недели. */
+export type Account = { ok: boolean; why?: string; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: { to: number }; limits: Record<string, Window> };
 /** К каким аккаунтам подключён проект: под стратегией целиком либо названные. */
 export type Route = { strategy?: boolean; accounts: string[] };
 
@@ -27,11 +27,11 @@ export const CAP = 0.5;
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 168 * HOUR_MS;
 const EPS = 1e-9;
-/** Порог отставания: аккаунт отстаёт от темпа, пока его остаток больше трёх четвертей оставшейся доли окна, — то есть он должен идти на треть
+/** Черта темпа: аккаунт недобирает, пока его давление выше трёх четвертей давления нетронутой обычной недели, — то есть он должен идти на треть
  *  быстрее ровной траты: работа приходит неровно, а несгоревший остаток дороже ранней траты. Решение агента 1 дек. (слово пользователя — «агрессивно»,
  *  без числа); проверено моделью host/test/controller.test.ts. */
 export const LATE = 1 / 1.3;
-/** Порог переноса тёплой сессии при равной ступени: тот аккаунт отстаёт в полтора раза сильнее. Без порога сессии качались бы между аккаунтами,
+/** Порог переноса тёплой сессии: давление того аккаунта выше в полтора раза (счёт — в GAP² раз). Без порога сессии качались бы между аккаунтами,
  *  идущими вровень, и каждый перенос стоил бы перезаписи кэша разговора. Решение агента 1 дек., проверено той же моделью. */
 export const GAP = 1.5;
 
@@ -94,66 +94,62 @@ export function usableAt(a: Account, channel: Channel, now: number): number {
   return Math.max(used(a, FIVE, now) >= 1 ? at(FIVE) : 0, used(a, WEEK, now) >= 1 ? at(WEEK) : 0, channel === "fable" && used(a, FABLE, now) >= 1 ? at(FABLE) : 0);
 }
 
-/** Окно аккаунта — отрезок, за который надо потратить его лимит: названное стратегией, иначе неделя по часу сброса;
- *  неделя не начата или машина ещё не видела ответа аккаунта — полные 168 часов от сейчас. */
-export function span(a: Account, now: number): { from: number; to: number } {
-  if (a.strategy && a.strategy.to > now) return a.strategy;
+/** Срок аккаунта — час, к которому надо потратить его лимит: конец окна, названного стратегией, иначе час сброса недели;
+ *  неделя не начата или машина ещё не видела ответа аккаунта — 168 часов от сейчас. */
+export function due(a: Account, now: number): number {
+  if (a.strategy && a.strategy.to > now) return a.strategy.to;
   const w = live(a, WEEK, now);
-  return w && w.resets ? { from: w.resets - WEEK_MS, to: w.resets } : { from: now, to: now + WEEK_MS };
+  return w && w.resets ? w.resets : now + WEEK_MS;
 }
 
-/** Отставание канала: остаток, делённый на оставшуюся долю окна. 1 — тратится ровно; больше — медленнее; меньше — с опережением.
+/** Давление канала: остаток на оставшиеся до срока часы, в неделях: 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7.
  *  Счётчик — из ответа Claude, поэтому расход вне флота уже в нём. */
-export function lag(a: Account, channel: Channel, now: number): number {
-  const { from, to } = span(a, now);
-  return (remainder(a, channel, now) * (to - from)) / Math.max(HOUR_MS, to - now);
-}
+export const pressure = (a: Account, channel: Channel, now: number): number => (remainder(a, channel, now) * WEEK_MS) / Math.max(HOUR_MS, due(a, now) - now);
 
-/** Аккаунт отстаёт от темпа: его неделя тратится медленнее порога. */
-export const behind = (a: Account, now: number): boolean => lag(a, "other", now) > LATE + EPS;
-
-/** Темп — та же граница долей недели: сколько должно быть потрачено к этому часу, чтобы аккаунт не отставал. Для страницы: она рисует черту. */
-export function pace(a: Account, now: number): number {
-  const { from, to } = span(a, now);
-  return Math.max(0, 1 - (LATE * Math.max(HOUR_MS, to - now)) / (to - from));
-}
+/** Темп — черта долей недели: сколько должно быть потрачено к этому часу, чтобы давление недели не было выше LATE. Для страницы: она рисует черту
+ *  и недобор до неё. */
+export const pace = (a: Account, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, due(a, now) - now)) / WEEK_MS);
 
 /** Открыт ли аккаунт проекту сессии: подключения нет — любой; «стратегия» — только аккаунты под ней; список — только названные аккаунты без стратегии. */
 export const routed = (a: Account, name: string, route?: Route): boolean => !route || (route.strategy ? !!a.strategy : !a.strategy && route.accounts.includes(name));
 
 /** Чья сессия спрашивает: её канал, подключение её проекта и ручной порядок аккаунтов вне плана. */
 export type Ask = { channel: Channel; route?: Route; order?: string[] };
-/** Кандидат — строка решения: остаток, часы до конца окна, тёплые сессии аккаунта на машине; lag — отставание; score — оно же, делённое на (1 + тёплые):
- *  по нему выбирает новая сессия. step — ступень лестницы; mode, behind, led (аккаунт под стратегией) и rank — из чего она сложена. */
-export type Candidate = { account: string; rem: number; hours: number; warm: number; lag: number; score: number; step: number; mode: ChannelMode; behind?: true; led?: true; rank?: number };
+/** Кандидат — строка решения: остаток, часы до срока, тёплые сессии аккаунта на машине; pressure — давление канала; score — его квадрат,
+ *  делённый на (1 + тёплые): вдвое теснее — вчетверо важнее, занятый уступает свободному. mode — режим канала; behind — давление выше черты темпа;
+ *  led — аккаунт под стратегией; rank — место в ручном порядке. */
+export type Candidate = { account: string; rem: number; hours: number; warm: number; pressure: number; score: number; mode: ChannelMode; behind?: true; led?: true; rank?: number };
 /** Решение: лучший аккаунт; wait — открытых нет: когда ближайший откроется, мс. */
 export type Choice = { account?: string; candidates: Candidate[]; wait?: number };
 
-const TIER: Record<ChannelMode, number> = { off: -1, auto: 0, first: 1, burn: 2 };
-/** Ступени одного режима: по ним видно, что перенос между аккаунтами не меняет режим. */
+const TIER: Record<ChannelMode, number> = { off: -1, auto: 0, first: 1 };
+/** Ступень режима. */
 const tier = (c: Candidate) => TIER[c.mode];
 
 /** Кандидаты сессии: открытые её каналу и проекту, не пропущенные вызовом. */
 function candidates(all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number, skip: (name: string) => boolean): Candidate[] {
   return Object.keys(all).sort().filter((n) => !skip(n) && routed(all[n]!, n, ask.route) && open(all[n], ask.channel, now)).map((n) => {
-    const a = all[n]!, mode = useOf(a, ask.channel).mode, w = warm[n] ?? 0, l = lag(a, ask.channel, now), late = behind(a, now);
+    const a = all[n]!, mode = useOf(a, ask.channel).mode, w = warm[n] ?? 0, p = pressure(a, ask.channel, now);
     // ручной порядок — только у аккаунтов, которые ведёт человек
     const rank = a.strategy || !ask.order ? -1 : ask.order.indexOf(n);
     return {
-      account: n, rem: remainder(a, ask.channel, now), hours: Math.max(1, (span(a, now).to - now) / HOUR_MS), warm: w, lag: l, score: l / (1 + w), mode,
-      step: TIER[mode] * 4 + (rank >= 0 || late ? 2 : 0) + (a.strategy ? 1 : 0), ...(late ? { behind: true as const } : {}), ...(a.strategy ? { led: true as const } : {}), ...(rank >= 0 ? { rank } : {}),
+      account: n, rem: remainder(a, ask.channel, now), hours: Math.max(1, (due(a, now) - now) / HOUR_MS), warm: w, pressure: p, score: (p * p) / (1 + w), mode,
+      ...(p > LATE + EPS ? { behind: true as const } : {}), ...(a.strategy ? { led: true as const } : {}), ...(rank >= 0 ? { rank } : {}),
     };
   });
 }
 
-/** Стоит ли x выше y на лестнице: ступень; при равной — ручной порядок, затем счёт; при равном счёте — у кого меньше тёплых. */
+/** Стоит ли x выше y на лестнице: режим; при равном — аккаунт из ручного порядка раньше остальных, двое из него — по месту; затем счёт;
+ *  при равном счёте — аккаунт под стратегией, затем у кого меньше тёплых. */
 function above(x: Candidate, y: Candidate): boolean {
-  if (x.step !== y.step) return x.step > y.step;
+  if (tier(x) !== tier(y)) return tier(x) > tier(y);
   if (x.rank !== undefined || y.rank !== undefined) return (x.rank ?? Infinity) < (y.rank ?? Infinity);
-  return x.score > y.score + EPS || (Math.abs(x.score - y.score) <= EPS && x.warm < y.warm);
+  if (Math.abs(x.score - y.score) > EPS) return x.score > y.score;
+  if (!x.led !== !y.led) return !!x.led;
+  return x.warm < y.warm;
 }
 
-/** Выбор аккаунта новой или остывшей сессии: верхний на лестнице. Счёт — отставание, делённое на (1 + тёплые сессии): занятый аккаунт уступает свободному,
+/** Выбор аккаунта новой или остывшей сессии: верхний на лестнице. В счёте давление делится на (1 + тёплые сессии): занятый аккаунт уступает свободному,
  *  и сессии, открытые разом, расходятся по аккаунтам сами. */
 export function choose(all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number, skip: (name: string) => boolean = () => false): Choice {
   const list = candidates(all, ask, warm, now, skip);
@@ -171,8 +167,8 @@ export function ladder(all: Record<string, Account>, ask: Ask, warm: Record<stri
 }
 
 /** Контроллер: куда перевести тёплую сессию с аккаунта bound — или никуда. Сессия уходит вверх по лестнице и никогда вниз:
- *  на аккаунт с режимом выше; при том же режиме — на стоящий выше в ручном порядке либо на отстающий от темпа, чей счёт больше в GAP раз.
- *  Счёт тот же, что у выбора новой сессии, — отставание, делённое на занятость: иначе выбор расселял бы сессии, а перенос сгонял обратно.
+ *  на аккаунт с режимом выше; при том же режиме — на стоящий выше в ручном порядке либо на недобирающий, чей счёт больше в GAP² раз.
+ *  Счёт тот же, что у выбора новой сессии: иначе выбор расселял бы сессии, а перенос сгонял обратно.
  *  На аккаунт, который идёт по темпу, сессию не переводят: его лимит не сгорит и так, а перенос стоит перезаписи кэша.
  *  Толпой на один аккаунт сессии не уйдут: каждая перенесённая занимает его в счёте, и следующей он уже не так выгоден.
  *  Ответ — аккаунт и причина словами для строки истории. */
@@ -181,9 +177,11 @@ export function steer(all: Record<string, Account>, ask: Ask, bound: string, war
   const me = list.find((c) => c.account === bound);
   if (!me) return undefined;
   const better = (x: Candidate): string | undefined => {
-    if (tier(x) !== tier(me)) return tier(x) > tier(me) ? `режим «${x.mode === "burn" ? "выжечь" : "первым"}»` : undefined;
+    if (tier(x) !== tier(me)) return tier(x) > tier(me) ? "режим «первым»" : undefined;
     if (x.rank !== undefined && me.rank !== undefined) return x.rank < me.rank ? "выше в порядке траты" : undefined;
-    return x.behind && x.step >= me.step && x.score > GAP * me.score + EPS ? "отстаёт от темпа" : undefined;
+    // сессия стоит в ручном порядке, тот аккаунт — нет: он ниже
+    if (me.rank !== undefined) return undefined;
+    return x.behind && x.score > GAP * GAP * me.score + EPS ? "давление выше" : undefined;
   };
   const to = list.filter((c) => c.account !== bound && better(c)).reduce<Candidate | undefined>((b, c) => (!b || above(c, b) ? c : b), undefined);
   return to ? { account: to.account, why: better(to)! } : undefined;

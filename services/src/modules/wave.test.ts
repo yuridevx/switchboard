@@ -299,14 +299,14 @@ describe("ключи флота: свойства и сессии", () => {
     expect(await row("orca")).not.toHaveProperty("channels");
   });
 
-  // слово пользователя 30 нояб.: режимы канала — выключен, по счёту, первым, выжечь
-  it("режим «выжечь» у канала хранится и отдаётся списком; негодный режим договор не принимает", async () => {
+  // слово пользователя 30 нояб.: режимы канала — выключен, по счёту, первым; слово пользователя 1 дек.: режима, который выжигает окно, больше нет
+  it("режим «первым» у канала хранится и отдаётся списком; негодный режим договор не принимает", async () => {
     const s = stand();
     await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", value: "sk-ant-oat01-aaaa1111" });
-    expect((await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", channels: { fable: { mode: "burn" } } })).ok).toBe(true);
-    expect((await list(s))[0]!.channels).toEqual({ fable: { mode: "burn" }, other: { mode: "auto" } });
+    expect((await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", channels: { fable: { mode: "first" } } })).ok).toBe(true);
+    expect((await list(s))[0]!.channels).toEqual({ fable: { mode: "first" }, other: { mode: "auto" } });
     expect(await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", channels: { fable: { mode: "last" } } })).toMatchObject({ ok: false });
-    expect((await list(s))[0]!.channels!.fable).toEqual({ mode: "burn" });
+    expect((await list(s))[0]!.channels!.fable).toEqual({ mode: "first" });
   });
 
   // слово пользователя 22 нояб.: выключить аккаунт Claude; слово пользователя 30 нояб. — аккаунт выключен, когда выключены оба канала
@@ -351,9 +351,9 @@ describe("ключи флота: свойства и сессии", () => {
     await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", env: { X: "1" } });
     expect(turns()).toHaveLength(1);
     // второй канал — своя строка со своим словом
-    await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", channels: { other: { mode: "burn" } } });
+    await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", channels: { other: { mode: "first" } } });
     expect(turns()).toHaveLength(2);
-    expect(turns()[1]).toMatchObject({ kind: "burn", text: expect.stringContaining("обычные: выжечь") });
+    expect(turns()[1]).toMatchObject({ kind: "first", text: expect.stringContaining("обычные: первым") });
     // история отвечает ошибкой: запись режима не срывается, режим — у ключа
     h.down = true;
     expect((await s.ask("keys.set", { name: "yuri@example.com", protocol: "claude", channels: { fable: { mode: "off" } } })).ok).toBe(true);
@@ -434,31 +434,32 @@ describe("ключи флота: свойства и сессии", () => {
     expect(((await s.ask("keys.list", {}, "kanya1")).result as { routes?: unknown }).routes).toEqual([{ project: "app", accounts: ["b@example.com"] }, { project: "plan", accounts: [], strategy: true }]);
   });
 
-  // слово пользователя 1 дек.: «в режиме по плану он сам будет переключать режимы»; одна пачка и один кадр — чьё: код
-  it("стратегия ведёт аккаунты: окно и режим обоих каналов — одной пачкой, машинам один кадр, «все сюда» остаётся; window null снимает окно, режимы прежние; новый токен окна не стирает", async () => {
+  // слово пользователя 1 дек.: план называет флоту срок окна, режимы каналов ставит человек — и в плане; одна пачка и один кадр — чьё: код
+  it("стратегия ведёт аккаунты: срок { to } — одной пачкой, машинам один кадр, режимы и «все сюда» не тронуты; window null снимает срок, режимы прежние; новый токен срока не стирает", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.UTC(2026, 11, 1, 12));
     const s = stand();
     const A = "a@example.com", B = "b@example.com";
     for (const n of [A, B]) await s.ask("keys.set", { name: n, protocol: "claude", value: `sk-ant-oat01-${n}` });
-    await s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { pull: true } } });
+    await s.ask("keys.set", { name: A, protocol: "claude", channels: { fable: { mode: "first" }, other: { pull: true } } });
     const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
     const row = async (name: string) => (await list(s)).find((k) => k.name === name)!;
     const w: Outside = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never };
-    const WA = { from: Date.UTC(2026, 11, 1), to: Date.UTC(2026, 11, 3, 5) }, WB = { from: Date.UTC(2026, 10, 30, 7), to: Date.UTC(2026, 11, 7, 7) };
+    const WA = { to: Date.UTC(2026, 11, 3, 5) }, WB = { to: Date.UTC(2026, 11, 7, 7) };
+    const channelsA = { fable: { mode: "first" }, other: { mode: "auto", pull: Date.UTC(2026, 11, 1, 12) } };
     const base = told();
-    await lead(s.env, s.fleet, w, [{ name: A, window: WA, mode: "burn" }, { name: B, window: WB, mode: "auto" }]);
+    await lead(s.env, s.fleet, w, [{ name: A, window: WA }, { name: B, window: WB }]);
     expect(told()).toBe(base + 1);
-    expect(await row(A)).toMatchObject({ strategy: WA, channels: { fable: { mode: "burn" }, other: { mode: "burn", pull: Date.UTC(2026, 11, 1, 12) } } });
+    expect(await row(A)).toMatchObject({ strategy: WA, channels: channelsA });
     expect(await row(B)).toMatchObject({ strategy: WB, channels: { fable: { mode: "auto" }, other: { mode: "auto" } } });
-    // новый токен: окно и режимы на месте
+    // новый токен: срок и режимы на месте
     await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new1" });
-    expect(await row(A)).toMatchObject({ strategy: WA, tail: "new1", channels: { fable: { mode: "burn" }, other: { mode: "burn" } } });
-    // аккаунт больше не под стратегией: окна нет, режимы как стояли
+    expect(await row(A)).toMatchObject({ strategy: WA, tail: "new1", channels: channelsA });
+    // аккаунт больше не под стратегией: срока нет, режимы как стояли
     await lead(s.env, s.fleet, w, [{ name: A, window: null }]);
     const a = await row(A);
     expect(a.strategy).toBeUndefined();
-    expect(a.channels).toEqual({ fable: { mode: "burn" }, other: { mode: "burn", pull: Date.UTC(2026, 11, 1, 12) } });
+    expect(a.channels).toEqual(channelsA);
     expect(told()).toBe(base + 3);
   });
 

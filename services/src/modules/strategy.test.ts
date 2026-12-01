@@ -2,12 +2,12 @@
 // Время: сверка и срабатывание часов берут «сейчас» параметром, обработчики запросов — часы теста (подменён только Date).
 // Часы теста стоят впереди настоящих: будильник объекта записей на стенде сам не сработает — срок отдаёт только fire.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sha256hex, type KeyRow, type PlanAccount, type PlanWindow } from "@sb/protocol";
+import { sha256hex, type KeyRow, type PlanAccount, type PlanStep, type PlanWindow } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
 import { list } from "./clock/clock.ts";
 import { parse } from "./strategy/bill.ts";
-import { addMonth, BURN_5X, BURN_WINDOW, DAY, HOUR, layout, MIN_WAIT, nextReset, offGrid, pick, WEEK } from "./strategy/model.ts";
+import { addMonth, BURN_5X, DAY, HOUR, layout, MIN_WAIT, nextReset, offGrid, pick, WEEK } from "./strategy/model.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -114,7 +114,7 @@ describe("стратегия: модель цикла подписки", () => {
     expect(offGrid(a + 3 * DAY, a)).toBe(true);
   });
 
-  // эталон 6 — опыт 1 дек. 2026 · чьё: код — сброс недели на месте: первое окно 10x короткое, флот его выжигает
+  // эталон 6 — опыт 1 дек. 2026 · чьё: код — сброс недели на месте: первое окно 10x короткое
   it("6 · pick без сдвига сброса: целый час, не раньше MIN_WAIT после отката, первое окно 10x короче недели; не раньше часа, в котором лежит from", () => {
     for (const h of [10, 40, 80, 120, 160]) {
       const anchor = DOWN + h * HOUR;
@@ -130,8 +130,8 @@ describe("стратегия: модель цикла подписки", () => {
     }
   });
 
-  // эталон 7 — опыт 1 дек. 2026 · чьё: код — апгрейд сдвигает сброс: выжечь неделю 5x (36ч) и подняться
-  it("7 · pick со сдвигом сброса: апгрейд после выжигания 5x либо после очередного сброса недели", () => {
+  // эталон 7 — опыт 1 дек. 2026 · чьё: код — апгрейд сдвигает сброс: потратить неделю 5x (36ч) и подняться
+  it("7 · pick со сдвигом сброса: апгрейд после траты недели 5x либо после очередного сброса недели", () => {
     for (const h of [10, 40, 80, 120, 160]) {
       const anchor = DOWN + h * HOUR;
       const up = pick(DOWN, anchor, true, DOWN);
@@ -140,28 +140,25 @@ describe("стратегия: модель цикла подписки", () => {
     }
   });
 
-  /** Окна без дыр и наложений; burn — только у окна 10x длиной <= BURN_WINDOW (48ч); шаги — на границах окон. */
-  const sound = (windows: PlanWindow[], steps: Array<{ at: number }>) => {
+  /** Окна без дыр и наложений, у окна — только from, to и tier; апгрейд — на границе 5x → 10x;
+   *  откат — на границе 10x → 5x либо в конце дня оплаты, который начинается этой границей. */
+  const sound = (windows: PlanWindow[], steps: PlanStep[]) => {
     expect(windows.length).toBeGreaterThan(3);
     for (let i = 1; i < windows.length; i++) expect(windows[i]!.from).toBe(windows[i - 1]!.to);
-    for (const w of windows) {
-      if (w.tier === "5x" || w.to - w.from > BURN_WINDOW) expect(w.burn).toBeUndefined();
-      if (w.tier === "10x" && w.to - w.from <= BURN_WINDOW) expect(w.burn).toBe(true);
-    }
-    const edges = new Set(windows.flatMap((w) => [w.from, w.to]));
-    for (const s of steps) expect(edges.has(s.at)).toBe(true);
+    for (const w of windows) expect(Object.keys(w).sort()).toEqual(["from", "tier", "to"]);
+    const turn = (a: string, b: string) => new Set(windows.slice(1).filter((w, i) => windows[i]!.tier === a && w.tier === b).map((w) => w.from));
+    const ups = turn("5x", "10x"), downs = turn("10x", "5x");
+    for (const s of steps) expect(s.kind === "up" ? ups.has(s.at) : downs.has(s.at) || downs.has(s.at - DAY)).toBe(true);
   };
 
   // эталон 8 — опыт 1 дек. 2026 · чьё: код
-  it("8 · layout: окна подряд, короткие (<=48ч) 10x — burn, длинные (5 дн) — без burn; идёт 10x — сначала down в конце периода, за ним up; счёт 5x — сначала up", () => {
+  it("8 · layout: окна подряд; первое окно 10x обрезано часом сброса недели; идёт 10x — сначала down в конце периода, за ним up; счёт 5x — сначала up", () => {
     const S = Date.UTC(2026, 11, 3), end = addMonth(S) + DAY, anchor = S + 36 * HOUR;
     const on10 = layout({ tier: "10x", start: S, end }, anchor, false, S + DAY);
     sound(on10.windows, on10.steps);
     expect(on10.steps.slice(0, 2)).toMatchObject([{ kind: "down", at: end }, { kind: "up" }]);
-    expect(on10.windows[0]).toEqual({ from: S, to: anchor, tier: "10x", burn: true });
+    expect(on10.windows[0]).toEqual({ from: S, to: anchor, tier: "10x" });
     expect(on10.windows[1]).toEqual({ from: anchor, to: anchor + WEEK, tier: "10x" });
-    const longClip = layout({ tier: "10x", start: S, end }, S + 5 * DAY, false, S + DAY);
-    expect(longClip.windows[0]).toEqual({ from: S, to: S + 5 * DAY, tier: "10x" });
     const on5 = layout({ tier: "5x", start: S, end: addMonth(S) }, S + 40 * HOUR, false, S + HOUR);
     sound(on5.windows, on5.steps);
     expect(on5.steps[0]!.kind).toBe("up");
@@ -180,6 +177,27 @@ describe("стратегия: модель цикла подписки", () => {
     const after = moved.windows.filter((w) => w.from >= up);
     expect(after.length).toBeGreaterThan(1);
     after.forEach((w, i) => expect(w).toEqual({ from: up + i * WEEK, to: up + (i + 1) * WEEK, tier: "10x" }));
+  });
+
+  // эталон 19 — факт: в счёте назван день оплаты, часа нет; решение дизайна «Давление аккаунта» 1 дек.
+  it("19 · layout: окно 10x перед откатом кончается в начале дня оплаты, дни на 5x идут с того же часа; шаг down — в конце дня и окно не режет, апгрейд — не раньше MIN_WAIT после него; откат следующего цикла — на границе окон", () => {
+    const S = Date.UTC(2026, 11, 3), pay = addMonth(S), end = pay + DAY, anchor = S + 36 * HOUR;
+    const { windows, steps } = layout({ tier: "10x", start: S, end }, anchor, false, S + DAY);
+    sound(windows, steps);
+    const i = windows.findIndex((w) => w.to === pay);
+    expect(windows[i]).toMatchObject({ tier: "10x" });
+    expect(windows[i + 1]).toMatchObject({ from: pay, tier: "5x" });
+    expect(windows[i + 1]!.to).toBeGreaterThan(end);
+    expect(windows.some((w) => w.from === end)).toBe(false);
+    expect(steps[0]).toEqual({ kind: "down", at: end });
+    expect(steps[1]!.kind).toBe("up");
+    expect(steps[1]!.at - end).toBeGreaterThanOrEqual(MIN_WAIT);
+    // следующий цикл — как прежде: откат = месяц от апгрейда, окно и шаг в один час
+    const on5 = layout({ tier: "5x", start: S, end: addMonth(S) }, S + 40 * HOUR, false, S + HOUR);
+    const up = on5.steps.find((x) => x.kind === "up")!.at, down = on5.steps.find((x) => x.kind === "down")!.at;
+    expect(down).toBe(addMonth(up));
+    expect(on5.windows.find((w) => w.to === down)).toMatchObject({ tier: "10x" });
+    expect(on5.windows.find((w) => w.from === down)).toMatchObject({ tier: "5x" });
   });
 });
 
@@ -225,20 +243,24 @@ describe("стратегия: ведение аккаунтов", () => {
     expect((await plan(s)).on).toBe(false);
   });
 
-  // эталон 10 — слово пользователя: «опция, какие аккаунты держать в плане»; «MCP для загрузки счетов из чата»
-  it("10 · счёт загружен — bill ok, вне плана окон нет; в плане — окна и шаги, идущее окно покрывает «сейчас»; счёт с тем же номером заменяет запись", async () => {
+  // эталон 10 — слово пользователя: «опция, какие аккаунты держать в плане»; «MCP для загрузки счетов из чата»;
+  // слово пользователя 1 дек.: выключенный из плана остаётся в графике с информацией
+  it("10 · без счёта окон нет; счёт загружен — bill ok, окна и шаги есть и вне плана; в плане — идущее окно покрывает «сейчас»; счёт с тем же номером заменяет запись", async () => {
     const s = await fleet();
     now(D0 + HOUR);
     expect(await plan(s)).toEqual({ account: A, on: false, bill: "missing", windows: [], steps: [] });
     expect((await bill(s, { no: "OWL0001-0001", tier: "10x", since: D0 })).result).toEqual({
       bill: { account: A, invoice: "OWL0001-0001", tier: "10x", start: new Date(D0).toISOString().slice(0, 10), end: new Date(addMonth(D0)).toISOString().slice(0, 10), amount: 200, currency: "USD" },
     });
-    expect(await plan(s)).toEqual({ account: A, on: false, bill: "ok", windows: [], steps: [] });
+    const off = await plan(s);
+    expect(off).toMatchObject({ on: false, bill: "ok" });
+    expect(off.windows.length).toBeGreaterThan(0);
+    expect(off.steps.length).toBeGreaterThan(0);
     await ok(s.ask("strategy.set", { account: A, on: true }));
     const p = await plan(s);
     expect(p).toMatchObject({ on: true, bill: "ok" });
-    expect(p.windows.length).toBeGreaterThan(0);
-    expect(p.steps.length).toBeGreaterThan(0);
+    expect(p.windows).toEqual(off.windows);
+    expect(p.steps).toEqual(off.steps);
     expect(going(p, D0 + HOUR)).toBeDefined();
     expect(p.steps[0]).toEqual({ kind: "down", at: addMonth(D0) + DAY });
     // тот же номер, период пятью днями раньше: запись заменена — второй записи с более поздним периодом нет
@@ -262,55 +284,40 @@ describe("стратегия: ведение аккаунтов", () => {
     expect(going(p, D1 + 2 * HOUR)).toBeDefined();
   });
 
-  // эталон 12 — слово пользователя: «в режиме по плану он сам будет переключать режимы»
-  it("12 · аккаунт в плане: keys.list называет идущее окно; режимы обоих каналов — burn в окне burn, иначе auto", async () => {
+  // эталон 12 — слово пользователя 1 дек.: план называет флоту срок окна аккаунта, режима, который выжигает окно, нет; «делай» по дизайну «Давление аккаунта»
+  it("12 · аккаунт в плане: keys.list называет срок — конец идущего окна; окно сменилось — срок новый", async () => {
     const s = await fleet();
     const R = D0 + 36 * HOUR;
     await ok(bill(s, { no: "OWL0001-0001", tier: "10x", since: D0 }));
     await ok(week(s, R, D0));
     now(D0 + 20 * HOUR);
     await ok(s.ask("strategy.set", { account: A, on: true }));
-    const short = going(await plan(s), D0 + 20 * HOUR)!;
-    expect(short).toEqual({ from: D0, to: R, tier: "10x", burn: true });
-    expect(await key(s)).toMatchObject({ strategy: { from: D0, to: R }, channels: { fable: { mode: "burn" }, other: { mode: "burn" } } });
-    // неделя после сброса — полная: «по счёту»
+    expect(going(await plan(s), D0 + 20 * HOUR)).toEqual({ from: D0, to: R, tier: "10x" });
+    expect((await key(s)).strategy).toEqual({ to: R });
+    // неделя после сброса — полная
     now(R + HOUR);
     await ok(s.ask("strategy.set", { account: A, on: true }));
     expect(going(await plan(s), R + HOUR)).toEqual({ from: R, to: R + WEEK, tier: "10x" });
-    expect(await key(s)).toMatchObject({ strategy: { from: R, to: R + WEEK }, channels: { fable: { mode: "auto" }, other: { mode: "auto" } } });
+    expect((await key(s)).strategy).toEqual({ to: R + WEEK });
   });
 
-  // эталон 13 — слово пользователя: «в режиме по плану он сам будет переключать режимы»
-  it("13 · режим канала аккаунта в плане человек не меняет — отказ led; «все сюда» — можно, режим прежний", async () => {
+  // эталон 14 — слово пользователя: «опция, какие аккаунты держать в плане»; слово пользователя 1 дек.: режимы каналов ставит человек — и в плане
+  it("14 · из плана: срока стратегии у аккаунта нет, режимы каналов, поставленные человеком в плане, остались как стояли", async () => {
     const s = await fleet();
     await ok(bill(s, { no: "OWL0001-0001", tier: "10x", since: D0 }));
     await ok(week(s, D0 + 36 * HOUR, D0));
     now(D0 + 20 * HOUR);
     await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect(await s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "first" } } })).toMatchObject({ ok: false, error: "led" });
-    expect(await s.ask("keys.set", { name: A, protocol: "claude", channels: { fable: { mode: "off" } } })).toMatchObject({ ok: false, error: "led" });
-    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { pull: true } } }));
-    expect((await key(s)).channels).toEqual({ fable: { mode: "burn" }, other: { mode: "burn", pull: D0 + 20 * HOUR } });
-  });
-
-  // эталон 14 — слово пользователя: «опция, какие аккаунты держать в плане»
-  it("14 · из плана: окна стратегии у аккаунта нет, режимы каналов остались как стояли", async () => {
-    const s = await fleet();
-    await ok(bill(s, { no: "OWL0001-0001", tier: "10x", since: D0 }));
-    await ok(week(s, D0 + 36 * HOUR, D0));
-    now(D0 + 20 * HOUR);
-    await ok(s.ask("strategy.set", { account: A, on: true }));
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "first" } } }));
     await ok(s.ask("strategy.set", { account: A, on: false }));
     const k = await key(s);
     expect(k.strategy).toBeUndefined();
-    expect(k.channels).toEqual({ fable: { mode: "burn" }, other: { mode: "burn" } });
+    expect(k.channels).toEqual({ fable: { mode: "auto" }, other: { mode: "first" } });
     expect((await plan(s)).on).toBe(false);
-    // режимы снова ставит человек
-    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "auto" } } }));
   });
 
-  // эталон 15 — слово пользователя: «он сам будет переключать режимы»; будильник один — чьё: код
-  it("15 · будильник — на ближайшей границе; срок пришёл — аккаунт в следующем окне: burn → auto; аккаунтов в плане нет — правила нет", async () => {
+  // эталон 15 — будильник один, срок пришёл — следующее окно — чьё: код
+  it("15 · будильник — на ближайшей границе; срок пришёл — у аккаунта срок следующего окна; аккаунтов в плане нет — правила нет", async () => {
     const s = await fleet();
     const R = D0 + 36 * HOUR;
     await ok(bill(s, { no: "OWL0001-0001", tier: "10x", since: D0 }));
@@ -322,7 +329,7 @@ describe("стратегия: ведение аккаунтов", () => {
     expect(await timers(s)).toEqual([{ id: "strategy", kind: "strategy", at: Math.min(going(p, D0 + 20 * HOUR)!.to, up - HOUR) }]);
     expect((await timers(s))[0]!.at).toBe(R);
     expect(await fire(s.env, s.fleet, outside(s), R)).toBe(1);
-    expect(await key(s)).toMatchObject({ strategy: { from: R, to: R + WEEK }, channels: { fable: { mode: "auto" }, other: { mode: "auto" } } });
+    expect((await key(s)).strategy).toEqual({ to: R + WEEK });
     expect(await timers(s)).toMatchObject([{ id: "strategy", at: R + WEEK }]);
     await ok(s.ask("strategy.set", { account: A, on: false }));
     expect(await timers(s)).toEqual([]);
@@ -339,7 +346,7 @@ describe("стратегия: ведение аккаунтов", () => {
     await ok(bill(s, { no: "OWL0001-0002", tier: "5x", since: D0 }));
     const p = await plan(s), cur = going(p, D0 + 3 * HOUR);
     expect(cur).toMatchObject({ tier: "5x", from: D0 });
-    expect((await key(s)).strategy).toEqual({ from: cur!.from, to: cur!.to });
+    expect((await key(s)).strategy).toEqual({ to: cur!.to });
     expect(p.steps[0]!.kind).toBe("up");
   });
 
@@ -413,7 +420,6 @@ describe("стратегия: ведение аккаунтов", () => {
     // следующий цикл — на прежней сетке: первое окно 10x короткое
     const w = firstTen(p);
     expect(w.to - w.from).toBeLessThan(WEEK - HOUR);
-    expect(w.burn).toBe(true);
   });
 
   // эталон 17 — слово пользователя: «план сам выбирает ветку»
@@ -430,6 +436,47 @@ describe("стратегия: ведение аккаунтов", () => {
     // следующий цикл: окна 10x идут от часа апгрейда шагом в неделю
     const w = firstTen(p);
     expect(w.to - w.from).toBe(WEEK);
-    expect(w.burn).toBeUndefined();
+  });
+
+  // эталон 20 — слово пользователя 1 дек.: режима, который выжигает окно, нет — режимы каналов ставит человек, и в плане; «делай» по дизайну «Давление аккаунта»
+  it("20 · сверка называет ключам только срок { to } идущего окна и режимы не трогает: стоял «первым» — остался; человек ставит аккаунту в плане режим — запись принята, срок на месте", async () => {
+    const s = await fleet();
+    const R = D0 + 36 * HOUR;
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "first" } } }));
+    await ok(bill(s, { no: "OWL0001-0001", tier: "10x", since: D0 }));
+    await ok(week(s, R, D0));
+    now(D0 + 20 * HOUR);
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    expect(await key(s)).toMatchObject({ strategy: { to: R }, channels: { fable: { mode: "auto" }, other: { mode: "first" } } });
+    // будильник на границе окна: срок новый, режимы прежние
+    expect(await fire(s.env, s.fleet, outside(s), R)).toBe(1);
+    expect(await key(s)).toMatchObject({ strategy: { to: R + WEEK }, channels: { fable: { mode: "auto" }, other: { mode: "first" } } });
+    // человек ставит режим аккаунту в плане
+    now(R + HOUR);
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { fable: { mode: "off" } } }));
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { pull: true } } }));
+    const k = await key(s);
+    expect(k.strategy).toEqual({ to: R + WEEK });
+    expect(k.channels).toEqual({ fable: { mode: "off" }, other: { mode: "first", pull: R + HOUR } });
+    // следующая сверка режимы человека не трогает
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    expect((await key(s)).channels).toEqual(k.channels);
+  });
+
+  // эталон 21 — слово пользователя 1 дек.: выключенный из плана остаётся в графике с информацией
+  it("21 · аккаунт со счётом выключен из плана: в strategy.get on: false, окна и шаги не пусты; срока в keys.list нет", async () => {
+    const s = await fleet();
+    await ok(bill(s, { no: "OWL0001-0001", tier: "10x", since: D0 }));
+    await ok(week(s, D0 + 36 * HOUR, D0));
+    now(D0 + 20 * HOUR);
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    expect((await key(s)).strategy).toBeDefined();
+    await ok(s.ask("strategy.set", { account: A, on: false }));
+    const p = await plan(s);
+    expect(p).toMatchObject({ on: false, bill: "ok" });
+    expect(p.windows.length).toBeGreaterThan(0);
+    expect(p.steps.length).toBeGreaterThan(0);
+    expect(going(p, D0 + 20 * HOUR)).toEqual({ from: D0, to: D0 + 36 * HOUR, tier: "10x" });
+    expect((await key(s)).strategy).toBeUndefined();
   });
 });

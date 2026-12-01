@@ -53,11 +53,11 @@ export function createMock(o: MockOptions = {}) {
   };
 
   /** Аккаунт Claude для новой сессии машины: первый с принятым токеном. */
-  /** Выбор аккаунта новой сессии обычной модели: выключенный канал не берётся, «выжечь» и «первым» — раньше остальных. */
+  /** Выбор аккаунта новой сессии обычной модели: выключенный канал не берётся, «первым» — раньше остальных. */
   const pickAccount = (m: string): string | undefined => {
     const mode = (name: string) => keys.find((k) => k.name === name)?.channels?.other?.mode ?? "auto";
     const fit = (accounts[m] ?? []).filter((a) => a.ok && mode(a.name) !== "off");
-    return (fit.find((a) => mode(a.name) === "burn") ?? fit.find((a) => mode(a.name) === "first") ?? fit[0])?.name;
+    return (fit.find((a) => mode(a.name) === "first") ?? fit[0])?.name;
   };
 
   /* ===== Сессии ===== */
@@ -298,10 +298,10 @@ export function createMock(o: MockOptions = {}) {
     { id: "d2", kind: "telegram", person: ME, label: "Telegram: Switchboard", at: T - 20 * DAY },
   ];
   const YEAR = 365 * DAY;
-  const claudeKey = (name: string, daysAgo: number, mode: "auto" | "first" | "burn" = "auto"): KeyRow => ({ name, protocol: CLAUDE, at: T - daysAgo * DAY, tail: "…" + name.slice(0, 2) + "AA", channels: { fable: { mode }, other: { mode } }, expires: T - daysAgo * DAY + YEAR });
+  const claudeKey = (name: string, daysAgo: number, mode: "auto" | "first" = "auto"): KeyRow => ({ name, protocol: CLAUDE, at: T - daysAgo * DAY, tail: "…" + name.slice(0, 2) + "AA", channels: { fable: { mode }, other: { mode } }, expires: T - daysAgo * DAY + YEAR });
   /** Ключи флота: аккаунты Claude (годовые токены) и провайдеры. */
   const keys: KeyRow[] = [
-    claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3, "burn"), claudeKey("anya@example.com", 200), ...MORE.map((n, k) => claudeKey(`${n}@example.com`, 5 + k * 9)),
+    claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3), claudeKey("anya@example.com", 200), ...MORE.map((n, k) => claudeKey(`${n}@example.com`, 5 + k * 9)),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
     { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
@@ -316,7 +316,7 @@ export function createMock(o: MockOptions = {}) {
     ["account.token", "server", 2 * DAY, undefined, "team@example.com", "team: Claude не принял токен"],
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
-  moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "night@example.com", kind: "burn", text: `night · обычные: выжечь · ${ME}` });
+  moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
   const prefs: Record<"me" | "fleet", Record<string, unknown>> = {
     me: { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] },
     fleet: {
@@ -732,20 +732,21 @@ export function createMock(o: MockOptions = {}) {
             if (!was) limits.push({ ...l });
             else if ((l.at ?? 0) > (was.at ?? 0) || ((l.at ?? 0) === (was.at ?? 0) && l.used > was.used)) Object.assign(was, l);
           }
-          // пятичасовое окно: при выжигании упирается первым — night на 62%, у yuri выбрано до сброса
+          // пятичасовое окно: в тесном окне упирается первым — night на 62%, у yuri выбрано до сброса
           const five = ({ "night@example.com": [0.62, 130], "yuri@example.com": [1, 100], "ops@example.com": [0.18, 240], "anya@example.com": [0.4, 45] } as Record<string, [number, number]>)[k.name];
           if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
-          // темп — итог правила машины: окно — названное стратегией, иначе неделя до сброса; отстаёт — потрачено меньше, чем должно быть к этому часу
-          const week = limits.find((l) => l.name === "seven_day"), due = k.strategy?.to ?? week?.resets ?? T + 7 * DAY, span = k.strategy ? k.strategy.to - k.strategy.from : 7 * DAY;
-          const pace = Math.max(0, 1 - Math.max(HOUR, due - now()) / span / 1.3), behind = (week?.used ?? 0) < pace;
-          return { ...mine, limits, due, pace, ...(behind ? { behind } : {}) };
+          // темп — итог правила машины: срок — конец окна, названного стратегией, иначе сброс недели; черта темпа — сколько должно быть потрачено к этому часу,
+          // чтобы остаток шёл не быстрее обычной недели с запасом в треть
+          const week = limits.find((l) => l.name === "seven_day"), due = k.strategy?.to ?? week?.resets ?? T + 7 * DAY;
+          const pace = Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3);
+          return { ...mine, limits, due, pace };
         })
-          // строки — в порядке траты: ручной порядок, иначе «выжечь», «первым», отстающие — по тому, сколько им не хватает до темпа
+          // строки — в порядке траты: ручной порядок, иначе «первым», дальше — по давлению: остаток на оставшиеся часы
           .sort((x, y) => {
             const rank = (n: string) => { const i = spend.order?.indexOf(n) ?? -1; return i < 0 ? 1e9 : i; };
-            const tier = (n: string) => ({ off: -1, auto: 0, first: 1, burn: 2 })[keys.find((k) => k.name === n)?.channels?.other?.mode ?? "auto"];
-            const gap = (a: typeof x) => (a.pace ?? 0) - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0);
-            return spend.order ? rank(x.name) - rank(y.name) : tier(y.name) - tier(x.name) || Number(!!y.behind) - Number(!!x.behind) || gap(y) - gap(x);
+            const tier = (n: string) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === n)?.channels?.other?.mode ?? "auto"];
+            const need = (a: typeof x) => ((1 - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (a.due ?? 0) - now());
+            return spend.order ? rank(x.name) - rank(y.name) : tier(y.name) - tier(x.name) || need(y) - need(x);
           }),
       };
     },

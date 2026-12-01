@@ -16,7 +16,7 @@ import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_
 import { limited } from "../../core/clock.ts";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
-import { behind, channelOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, pace, read, refusalHeaders, routed as inRoute, shown, span, steer, useOf, WEEK, type Account, type Ask, type Candidate, type Route as Reach } from "./limits.ts";
+import { channelOf, choose, closed, due, FABLE, FIVE, isOff, ladder, nextReset, open, pace, read, refusalHeaders, routed as inRoute, shown, steer, useOf, WEEK, type Account, type Ask, type Candidate, type Route as Reach } from "./limits.ts";
 
 /** Запись машины: окна и годность аккаунтов переживают подмену Host. order — ручной порядок траты; routes — к каким аккаунтам подключён проект: оба — из списка ключей. */
 type Book = { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, Reach> };
@@ -250,7 +250,7 @@ export function make(): Module {
     // годного аккаунта нет — беда сессии: строка уровня warn уходит в её ленту, человек видит причину и час сброса сразу, а не после всех повторов claude
     host.log[account ? "info" : "warn"]("route", {
       callsign: s.callsign, ...(account ? { account } : {}), model: s.spec.model, why,
-      candidates: candidates.map((c) => ({ account: c.account, rem: pct(c.rem), hours: Math.round(c.hours * 10) / 10, warm: c.warm, score: Math.round(c.score * 100) / 100, ...(c.mode !== "auto" ? { mode: c.mode } : {}), ...(c.behind ? { behind: true } : {}), ...(c.rank !== undefined ? { rank: c.rank + 1 } : {}) })),
+      candidates: candidates.map((c) => ({ account: c.account, rem: pct(c.rem), hours: Math.round(c.hours * 10) / 10, warm: c.warm, pressure: Math.round(c.pressure * 100) / 100, score: Math.round(c.score * 100) / 100, ...(c.mode !== "auto" ? { mode: c.mode } : {}), ...(c.rank !== undefined ? { rank: c.rank + 1 } : {}) })),
     });
   }
 
@@ -510,7 +510,7 @@ export function make(): Module {
       : !hot ? "кэш остыл, выбран заново" : !was.ok ? "токен не принят" : isFull(seat.account) && skipped.has(seat.account) ? "аккаунт полон" : "лимит";
     const top = pick.candidates.find((c) => c.account === to)!;
     seatOf(s).update((x) => ({ ...x, cut: undefined }));
-    routed(s, to, `${reason}${top.mode === "burn" ? " · выжечь" : top.mode === "first" ? " · первым" : ""}`, pick.candidates);
+    routed(s, to, `${reason}${top.mode === "first" ? " · первым" : ""}`, pick.candidates);
     moved(s, to, reason, t);
     return go(s.callsign, to);
   }
@@ -784,7 +784,7 @@ export function make(): Module {
         // темп — итог правила выбора: страница его только рисует
         // строки — в порядке лестницы: так их возьмёт новая сессия обычной модели без проекта
         const all = book(), order = shelf().get()?.order;
-        const accounts: AccountOut[] = ladder(all, { channel: "other", ...(order ? { order } : {}) }, warmBy(t), t).map((name) => [name, all[name]!] as const).map(([name, a]) => ({ name, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: shown(a, t), due: span(a, t).to, pace: pace(a, t), ...(behind(a, t) ? { behind: true } : {}), ...(isFull(name) ? { full: true } : {}) }));
+        const accounts: AccountOut[] = ladder(all, { channel: "other", ...(order ? { order } : {}) }, warmBy(t), t).map((name) => [name, all[name]!] as const).map(([name, a]) => ({ name, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: shown(a, t), due: due(a, t), pace: pace(a, t), ...(isFull(name) ? { full: true } : {}) }));
         return { accounts };
       },
     },

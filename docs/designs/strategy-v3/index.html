@@ -1,0 +1,464 @@
+<title>Давление аккаунта</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху вся система одной схемой; ниже — одна величина на шкале, живое сравнение двух аккаунтов, что убрано, числа опытов, экраны, журнал, эталоны, развилки, гейт, порядок */
+:root {
+  --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --hot: #c0392b; --hot-soft: #f9e2df; --warn: #b8590f; --warn-soft: #fbe9d7; --code: #f0eee7; --chg: #fff3b0; --bar: #9aa39e;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --hot: #ef8a80; --hot-soft: #43201d; --warn: #f0a25c; --warn-soft: #40291a; --code: #232a26; --chg: #4a4318; --bar: #6f7a74; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --hot: #ef8a80; --hot-soft: #43201d; --warn: #f0a25c; --warn-soft: #40291a; --code: #232a26; --chg: #4a4318; --bar: #6f7a74; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 Inter, system-ui, sans-serif; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 96px; }
+main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+h1, h2 { font-family: "Space Grotesk", Inter, sans-serif; text-wrap: balance; margin: 0; }
+h1 { font-size: 34px; line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { margin: 0; font: 600 14px Inter, sans-serif; }
+p { margin: 0; }
+.lead { color: var(--muted); max-width: 66ch; margin-top: 8px; }
+section { display: flex; flex-direction: column; gap: 14px; border-radius: 14px; scroll-margin-top: 16px; padding: 14px; margin: -14px; }
+section.read > h2::after { content: " ✓ прочитал"; font: 500 12px Inter, sans-serif; color: var(--accent); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+.chg { background: var(--chg); border-radius: 4px; }
+.say { border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 10px 10px 0; padding: 10px 14px; min-height: 44px; }
+.say b { display: block; }
+.say pre { margin: 8px 0 0; }
+pre, code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.5px; }
+pre { background: var(--code); border-radius: 10px; padding: 12px 14px; overflow-x: auto; white-space: pre-wrap; margin: 0; }
+code { background: var(--code); border-radius: 4px; padding: 1px 5px; }
+.scroll { overflow-x: auto; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+.tag { display: inline-block; font: 500 11.5px Inter, sans-serif; padding: 1px 8px; border-radius: 99px; background: var(--soft); color: var(--muted); white-space: nowrap; }
+.tag.user { background: var(--accent-soft); color: var(--accent); } .tag.fact { background: var(--warn-soft); color: var(--warn); }
+.num { font-variant-numeric: tabular-nums; }
+/* схема */
+svg text { font-family: Inter, system-ui, sans-serif; fill: var(--fg); }
+.n rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.n.core rect { fill: var(--accent-soft); stroke: var(--accent); }
+.n text.sub { fill: var(--muted); font-size: 11px; }
+.a path { fill: none; stroke: var(--muted); stroke-width: 1.6; }
+.a text { font-size: 11px; fill: var(--muted); }
+.mk { fill: var(--muted); }
+.a.gone path { stroke: var(--hot); stroke-dasharray: 5 4; } .a.gone text { fill: var(--hot); text-decoration: line-through; }
+.n, .a { cursor: pointer; }
+.n:hover rect, .n.on rect, .n:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+.a:hover path, .a.on path, .a:focus-visible path { stroke: var(--accent); stroke-width: 2.6; } .a:hover text, .a.on text { fill: var(--accent); }
+.n:focus-visible, .a:focus-visible { outline: none; }
+/* шкала давления */
+.axis { position: relative; height: 96px; margin: 26px 10px 4px; }
+.axis .track { position: absolute; left: 0; right: 0; top: 40px; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--soft), var(--hot)); }
+.axis .tick { position: absolute; top: 34px; width: 1px; height: 24px; background: var(--fg); opacity: .35; }
+.axis .tick span { position: absolute; top: 28px; left: 0; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.axis .mark { position: absolute; top: 0; transform: translateX(-50%); font-size: 11.5px; white-space: nowrap; text-align: center; color: var(--muted); }
+.axis .mark::after { content: ""; display: block; width: 1px; height: 16px; margin: 2px auto 0; background: var(--muted); }
+.axis .mark.lo { top: 14px; } .axis .mark.lo::after { height: 4px; }
+.axis .me { position: absolute; top: 30px; width: 14px; height: 32px; margin-left: -7px; border-radius: 7px; background: var(--fg); border: 2px solid var(--card); box-sizing: border-box; }
+.axis .pace { position: absolute; top: 30px; height: 32px; border-left: 2px dashed var(--fg); }
+.knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 22px; align-items: end; }
+.knob { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; color: var(--muted); }
+.knob b { color: var(--fg); font-variant-numeric: tabular-nums; }
+.knob input { width: 100%; accent-color: var(--accent); }
+.big { font: 600 30px "Space Grotesk", Inter, sans-serif; font-variant-numeric: tabular-nums; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { font: 500 13px Inter, sans-serif; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+.chips button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.chips button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* сравнение двух аккаунтов */
+.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.acc { display: flex; flex-direction: column; gap: 10px; }
+.acc.win { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.acc header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.meter { display: grid; grid-template-columns: 76px minmax(0, 1fr) 54px; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.meter i { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--bar); min-width: 2px; } .acc.win .meter i.s { background: var(--accent); }
+.meter b { color: var(--fg); text-align: right; font-variant-numeric: tabular-nums; }
+.verdict { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.verdict > div { border-radius: 10px; padding: 10px 12px; background: var(--soft); font-size: 13.5px; }
+.verdict > div b { display: block; font-size: 15px; }
+.verdict > div.was { background: var(--hot-soft); } .verdict > div.was.same { background: var(--soft); }
+.verdict > div[hidden] { display: none; }
+/* полосы опытов */
+.bars { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 7px 10px; align-items: center; font-size: 13px; }
+.bars i { display: block; height: 14px; border-radius: 0 4px 4px 0; background: var(--bar); }
+.bars .pick, .bars i.pick { font-weight: 600; } .bars i.pick { background: var(--accent); }
+.bars b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.bars span { color: var(--muted); } .bars span.pick { color: var(--fg); }
+.cap { font-size: 12.5px; color: var(--muted); }
+.fact { display: flex; flex-direction: column; gap: 2px; }
+.fact b { font: 600 24px "Space Grotesk", Inter, sans-serif; font-variant-numeric: tabular-nums; }
+.fact span { font-size: 13px; color: var(--muted); }
+.gone-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.gone-list span { font-size: 13px; padding: 5px 10px; border-radius: 8px; background: var(--hot-soft); color: var(--hot); text-decoration: line-through; text-decoration-thickness: 1px; }
+.gone-list span b { font-weight: 500; text-decoration: none; display: inline-block; margin-left: 6px; color: var(--muted); }
+.gone-list.keep span { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.shots figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.shots img { border: 1px solid var(--line); border-radius: 10px; background: #fff; max-width: 100%; }
+.shots figcaption { font-size: 13px; color: var(--muted); }
+.et { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+.et > div { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 10px; align-items: start; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13.5px; }
+.et > div > b { font: 600 15px "Space Grotesk", Inter, sans-serif; color: var(--accent); }
+.et > div .tag { justify-self: start; grid-column: 2; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; min-width: 640px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { font-weight: 500; color: var(--muted); font-size: 12.5px; }
+td.rec { background: var(--accent-soft); }
+.steps { display: flex; flex-direction: column; gap: 10px; }
+.step { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.step > b { font: 600 18px "Space Grotesk", Inter, sans-serif; color: var(--accent); }
+.step p { font-size: 13.5px; } .step p.done { margin-top: 4px; color: var(--muted); }
+a { color: var(--accent); }
+</style>
+
+<main>
+<header>
+  <h1>Давление аккаунта</h1>
+  <p class="lead">Какой аккаунт Claude берёт сессия, решает одно число: остаток лимита на оставшиеся часы. Режим «выжечь», порог 48 часов и ранги не нужны.</p>
+</header>
+
+<section id="map" data-block>
+  <h2>Вся система</h2>
+  <div class="card scroll">
+    <svg viewBox="0 0 1000 250" width="1000" height="250" role="img" aria-label="Схема: счёт, план подписок, ключи флота, машина, сессии, Claude и два экрана" style="max-width:none">
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk"/></marker></defs>
+      <g class="a" data-say="Счёт → план|Человек загружает счёт подписки. Из него берутся только день начала и день конца оплаченного месяца и тариф."><path d="M150 63H216" marker-end="url(#ar)"/><text x="183" y="55" text-anchor="middle">дни оплаты</text></g>
+      <g class="a" data-say="План → ключи: конец окна|План называет каждому своему аккаунту один час — конец идущего окна: ближайшее обнуление счётчика (сброс недели, начало дня оплаты, апгрейд). Начало окна флоту не нужно: в давление входят только часы до конца. Больше план ничего не ставит."><path d="M370 63H426" marker-end="url(#ar)"/><rect class="chg" data-chg="arch-arrow-plan-keys" x="366" y="43" width="64" height="16" rx="3" style="fill:var(--chg)"/><text x="398" y="55" text-anchor="middle">конец окна</text></g>
+      <g class="a gone" data-say="Убрано: план ставил режим «выжечь»|На каждой границе окна план переписывал режим обоих каналов аккаунта: «выжечь» для окна 10x до 48 часов, иначе «по счёту». Срочность окна теперь выходит из его срока сама, а режим канала ставит только человек — и у аккаунта в плане."><path d="M295 40C295 8 505 8 505 36" marker-end="url(#ar)"/><text x="400" y="12" text-anchor="middle">режим «выжечь»</text></g>
+      <g class="a" data-say="Ключи → машина|Каждая машина получает список аккаунтов: конец окна, названный планом, режимы каналов и ручной порядок. Этот обмен уже есть — из режимов уходит одно значение, из окна — его начало."><path d="M580 63H636" marker-end="url(#ar)"/><rect class="chg" data-chg="arch-arrow-keys-machine" x="566" y="43" width="84" height="16" rx="3" style="fill:var(--chg)"/><text x="608" y="55" text-anchor="middle">конец · режим</text></g>
+      <g class="a" data-say="Claude → машина: счётчики|В каждом ответе Claude называет, сколько потрачено: неделя, пять часов, Fable. В них весь расход аккаунта — и флота, и вне флота. Своего учёта расхода у флота нет."><path d="M725 166V90" marker-end="url(#ar)"/><text x="733" y="132">счётчики</text></g>
+      <g class="a" data-say="Машина → сессия|Новая или остывшая сессия получает аккаунт с самым высоким счётом. Тёплую сессию машина переводит, только если счёт другого аккаунта выше в 2,25 раза: перенос стоит перезаписи кэша разговора."><path d="M810 63H856" marker-end="url(#ar)"/><text x="833" y="55" text-anchor="middle">аккаунт</text></g>
+      <g class="a" data-say="План → экран «План»|Окна и шаги каждого аккаунта со счётом — и того, что выключен из плана: биллинг у него идёт так же."><path d="M295 86V166" marker-end="url(#ar)"/><text x="303" y="132">окна · шаги</text></g>
+      <g class="a" data-say="Машина → экраны|Черту темпа и порядок траты считает машина; оба экрана их только рисуют: недобор до черты — штриховкой, порядок — местом строки на «Claude» и номером очереди на «Плане». Само давление остаётся в машине и в журнале: страница его не считает и числом не получает. Аккаунты в ответе стоят в порядке траты." data-json='{"name":"night@example.com","ok":true,"due":1796378400000,"pace":0.68,"limits":[{"name":"seven_day","used":0.15}]}'><path d="M650 86C600 130 590 150 584 170" marker-end="url(#ar)"/><path d="M640 80C520 120 420 150 372 176" marker-end="url(#ar)"/><rect class="chg" data-chg="arch-arrow-machine-screens" x="455" y="106" width="90" height="16" rx="3" style="fill:var(--chg)"/><text x="500" y="118" text-anchor="middle">темп · порядок</text></g>
+      <g class="n" data-say="Счёт подписки|PDF из биллинга Claude. В счёте есть день оплаты, часа нет."><rect x="20" y="40" width="130" height="46" rx="10"/><text x="85" y="68" text-anchor="middle" font-size="13">Счёт</text></g>
+      <g class="n" data-say="План подписок|Служба флота: из счетов и часа сброса недели считает окна аккаунта и час, когда человеку нажать апгрейд. Выбор часа апгрейда не меняется. Меняется одно: окно перед откатом кончается в начале дня оплаты — это самый ранний час, когда откат может сработать. Дни на 5x начинаются с того же часа: лента окон не рвётся, и у аккаунта в плане конец окна назван всегда."><rect x="220" y="40" width="150" height="46" rx="10"/><text x="295" y="60" text-anchor="middle" font-size="13">План подписок</text><text class="sub" x="295" y="76" text-anchor="middle">окна и час апгрейда</text><circle class="chg" data-chg="arch-node-plan" cx="362" cy="48" r="5" style="fill:var(--chg);stroke:var(--warn)"/></g>
+      <g class="n" data-say="Ключи флота|Хранят аккаунты: токен, режимы двух каналов (выключен, по счёту, первым), окно от плана, ручной порядок. Режим канала ставит только человек."><rect x="430" y="40" width="150" height="46" rx="10"/><text x="505" y="60" text-anchor="middle" font-size="13">Ключи флота</text><text class="sub" x="505" y="76" text-anchor="middle">режимы — от человека</text></g>
+      <g class="n core" data-say="Машина: выбор аккаунта|Здесь живёт всё правило. Давление = остаток × 168 ч ÷ часы до конца окна. Счёт = давление² ÷ (1 + тёплые сессии машины на аккаунте). Сравнение одно и в одном порядке: режим «первым» → ручной порядок → счёт. Аккаунт, названный в ручном порядке, стоит раньше любого неназванного — и аккаунта плана. Перенос тёплой сессии идёт по тому же порядку."><rect x="640" y="40" width="170" height="46" rx="10"/><text x="725" y="60" text-anchor="middle" font-size="13" font-weight="600">Машина</text><text class="sub" x="725" y="76" text-anchor="middle">давление → счёт → выбор</text><circle class="chg" data-chg="arch-node-machine" cx="802" cy="48" r="5" style="fill:var(--chg);stroke:var(--warn)"/></g>
+      <g class="n" data-say="Сессии|Сессия держится за аккаунт, пока её кэш тёплый: у аккаунта свой кэш разговора, смена аккаунта — перезапись."><rect x="860" y="40" width="120" height="46" rx="10"/><text x="920" y="68" text-anchor="middle" font-size="13">Сессии</text></g>
+      <g class="n" data-say="Claude|Лимиты аккаунта: неделя, внутри неё потолок Fable — половина, и пятичасовое окно. На проде 1 дек. одно пятичасовое окно — это 12,5–16 % недели."><rect x="640" y="170" width="170" height="46" rx="10"/><text x="725" y="198" text-anchor="middle" font-size="13">Claude</text></g>
+      <g class="n" data-say="Экран «План»|Календарь окон на две недели. Новое: номер аккаунта в очереди траты у идущего окна; аккаунт, выключенный из плана, остаётся строкой на месте. Срочность идущего окна видна штриховкой недобора до черты темпа; тона по давлению нет."><rect x="220" y="170" width="150" height="46" rx="10"/><text x="295" y="198" text-anchor="middle" font-size="13">Экран «План»</text><circle class="chg" data-chg="arch-node-plan-screen" cx="362" cy="178" r="5" style="fill:var(--chg);stroke:var(--warn)"/></g>
+      <g class="n" data-say="Экран «Claude»|Строки аккаунтов в порядке траты. Рычаг канала — три режима вместо четырёх; у аккаунта в плане рычаг открыт."><rect x="430" y="170" width="150" height="46" rx="10"/><text x="505" y="198" text-anchor="middle" font-size="13">Экран «Claude»</text></g>
+    </svg>
+  </div>
+  <div class="say" id="map-say"><b>Нажмите на блок или стрелку</b>Красная пунктирная стрелка — единственное, что уходит из потоков.</div>
+</section>
+
+<section id="pressure" data-block>
+  <h2>Одна величина</h2>
+  <div class="card">
+    <div style="display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline">
+      <span class="big" id="p-out">4,7</span>
+      <span><code>давление = остаток × 168 ч ÷ часы до конца окна</code></span>
+    </div>
+    <div class="axis" id="p-axis" aria-hidden="true"></div>
+    <div class="knobs">
+      <label class="knob" for="p-rem">остаток недели <b id="p-rem-out">100 %</b><input id="p-rem" type="range" min="0" max="100" value="100"></label>
+      <label class="knob" for="p-left">часов до конца окна <b id="p-left-out">36 ч</b><input id="p-left" type="range" min="1" max="168" value="36"></label>
+    </div>
+  </div>
+  <div class="card scroll chg" data-chg="arch-window-end">
+    <svg viewBox="0 0 1000 178" width="1000" height="178" role="img" aria-label="Где конец окна: у аккаунта в плане — сброс недели, начало дня оплаты и апгрейд; у аккаунта вне плана — сброс недели" style="max-width:none">
+      <text x="10" y="60" font-size="12.5" font-weight="600">в плане</text>
+      <text x="10" y="142" font-size="12.5" font-weight="600">вне плана</text>
+      <!-- день оплаты: столбец суток -->
+      <rect x="470" y="22" width="90" height="62" rx="4" style="fill:var(--warn-soft)"/>
+      <text x="515" y="16" text-anchor="middle" font-size="11" style="fill:var(--warn)">день оплаты</text>
+      <!-- лента аккаунта в плане -->
+      <rect x="110" y="40" width="220" height="30" style="fill:var(--card);stroke:var(--muted)"/><text x="220" y="60" text-anchor="middle" font-size="11.5">неделя 10x</text>
+      <rect x="330" y="40" width="140" height="30" style="fill:var(--card);stroke:var(--muted)"/><text x="400" y="60" text-anchor="middle" font-size="11.5">окно 10x</text>
+      <rect x="470" y="54" width="230" height="16" style="fill:var(--card);stroke:var(--warn)"/><text x="585" y="66" text-anchor="middle" font-size="11">дни на 5x</text>
+      <rect x="700" y="40" width="280" height="30" style="fill:var(--card);stroke:var(--muted)"/><text x="840" y="60" text-anchor="middle" font-size="11.5">окно 10x</text>
+      <!-- концы окон -->
+      <path d="M330 34V78M470 34V78M700 34V78" style="stroke:var(--accent);stroke-width:2.5;fill:none"/>
+      <text x="330" y="96" text-anchor="middle" font-size="11" style="fill:var(--accent)">сброс недели</text>
+      <text x="470" y="96" text-anchor="middle" font-size="11" style="fill:var(--accent)">00:00 дня оплаты</text>
+      <text x="700" y="96" text-anchor="middle" font-size="11" style="fill:var(--accent)">▲ апгрейд</text>
+      <text x="566" y="36" font-size="11">◆ откат в конце дня</text>
+      <!-- лента аккаунта вне плана -->
+      <rect x="110" y="122" width="290" height="30" style="fill:var(--card);stroke:var(--muted)"/><text x="255" y="142" text-anchor="middle" font-size="11.5">неделя</text>
+      <rect x="400" y="122" width="290" height="30" style="fill:var(--card);stroke:var(--muted)"/><text x="545" y="142" text-anchor="middle" font-size="11.5">неделя</text>
+      <rect x="690" y="122" width="290" height="30" style="fill:var(--card);stroke:var(--muted)"/><text x="835" y="142" text-anchor="middle" font-size="11.5">неделя</text>
+      <path d="M400 116V160M690 116V160" style="stroke:var(--accent);stroke-width:2.5;fill:none"/>
+      <text x="400" y="174" text-anchor="middle" font-size="11" style="fill:var(--accent)">сброс недели</text>
+      <text x="690" y="174" text-anchor="middle" font-size="11" style="fill:var(--accent)">сброс недели</text>
+    </svg>
+    <p class="cap">Зелёная черта — конец окна: единственное, что план называет флоту. В день оплаты лента не рвётся: окно 10x кончается в его начале, дни на 5x начинаются там же.</p>
+  </div>
+  <p class="cap">1 — нетронутая обычная неделя. Пунктир — черта темпа 0,77: выше неё аккаунт недобирает, и на него можно переводить тёплые сессии. Длина окна в формулу не входит: сейчас она входит, и поэтому неделя с 40 % на 18 часов обгоняет окно 5x с 90 % на 36 часов.</p>
+</section>
+
+<section id="choice" data-block>
+  <h2>Кто берёт сессию</h2>
+  <div class="chips" id="c-presets" role="group" aria-label="Случаи"></div>
+  <div class="duo">
+    <div class="card acc" id="c-A">
+      <header><h3>Аккаунт A</h3><span class="tag" id="c-A-tag"></span></header>
+      <label class="knob" for="c-A-rem">остаток <b id="c-A-rem-out"></b><input id="c-A-rem" type="range" min="0" max="100"></label>
+      <label class="knob" for="c-A-left">часов до конца окна <b id="c-A-left-out"></b><input id="c-A-left" type="range" min="1" max="168"></label>
+      <label class="knob" for="c-A-warm">тёплых сессий машины на нём <b id="c-A-warm-out"></b><input id="c-A-warm" type="range" min="0" max="8"></label>
+      <div class="meter"><span>давление</span><i id="c-A-p"></i><b id="c-A-pn"></b></div>
+      <div class="meter"><span>счёт</span><i class="s" id="c-A-s"></i><b id="c-A-sn"></b></div>
+    </div>
+    <div class="card acc" id="c-B">
+      <header><h3>Аккаунт B</h3><span class="tag" id="c-B-tag"></span></header>
+      <label class="knob" for="c-B-rem">остаток <b id="c-B-rem-out"></b><input id="c-B-rem" type="range" min="0" max="100"></label>
+      <label class="knob" for="c-B-left">часов до конца окна <b id="c-B-left-out"></b><input id="c-B-left" type="range" min="1" max="168"></label>
+      <label class="knob" for="c-B-warm">тёплых сессий машины на нём <b id="c-B-warm-out"></b><input id="c-B-warm" type="range" min="0" max="8"></label>
+      <div class="meter"><span>давление</span><i id="c-B-p"></i><b id="c-B-pn"></b></div>
+      <div class="meter"><span>счёт</span><i class="s" id="c-B-s"></i><b id="c-B-sn"></b></div>
+    </div>
+  </div>
+  <div class="verdict">
+    <div id="c-new"></div>
+    <div id="c-warm"></div>
+    <div class="was" id="c-was"></div>
+  </div>
+  <div class="card chg" data-chg="arch-ladder" style="display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;font-size:13.5px">
+    <span class="tag user">режим «первым»</span><b aria-hidden="true">›</b>
+    <span class="tag fact">ручной порядок: 1 · 2 · 3</span><b aria-hidden="true">›</b>
+    <span class="tag">счёт: остальные аккаунты и аккаунты плана</span>
+    <span class="cap" style="flex-basis:100%">Сравнение — слева направо, одно для новой и для тёплой сессии; порог 2,25 и черта темпа действуют только внутри счёта.</span>
+  </div>
+  <p class="cap"><code>счёт = давление² ÷ (1 + тёплые сессии)</code>. Квадрат: вдвое теснее — вчетверо важнее. Тёплая сессия уходит на аккаунт с недобором, чей счёт выше в 2,25 раза — это прежний порог «в полтора раза», только по давлению.</p>
+</section>
+
+<section id="removed" data-block>
+  <h2>Что уходит и что не берётся</h2>
+  <div class="grid2">
+    <div class="card" style="display:flex;flex-direction:column;gap:10px">
+      <h3>Уходит из системы</h3>
+      <div class="gone-list"><span>режим канала «выжечь»</span><span>порог окна 48 ч</span><span>пометка окна «выжечь»</span><span>ступень «под стратегией»</span><span>ступень «отстаёт»</span><span>запертый рычаг аккаунта в плане</span><span>блок «Без плана»</span><span class="chg" data-chg="arch-gone-from" style="background:var(--chg)">начало окна в записи аккаунта</span><span class="chg" data-chg="arch-gone-behind" style="background:var(--chg)">признак «отстаёт» в ответе машины</span></div>
+      <h3>Остаётся как есть</h3>
+      <div class="gone-list keep"><span>выключен · по счёту · первым</span><span>«все сюда»</span><span>ручной порядок</span><span>проект → план или аккаунты</span><span>выбор часа апгрейда</span></div>
+    </div>
+    <div class="card" style="display:flex;flex-direction:column;gap:10px">
+      <h3>Из исходного задания не берётся — и что показал опыт</h3>
+      <div class="gone-list"><span>доля окна по тарифам 12,5 % и 15 %, 3,5 ч на окно<b>потери те же: 8,2 против 8,6 %</b></span><span>демпфер пяти часов<b class="chg" data-chg="arch-num-damper">0 пунктов, 1 перенос в сутки</b></span><span>защита срока<b class="chg" data-chg="arch-num-guard">0 пунктов, 0 переносов</b></span><span>ранги R0–R4 и их пороги<b>на выбор не влияют</b></span><span>интеграл по ±12 ч и пометка окна<b>+0,4 % единиц на доллар</b></span><span>надбавка 1,08 за закрытый Fable<b>нет замера</b></span></div>
+      <div class="bars" style="margin-top:4px">
+        <span>чисел в правиле: исходное задание</span><i style="width:100%"></i><b>26</b>
+        <span class="pick">дизайн</span><i class="pick" style="width:11.5%"></i><b>3</b>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="proof" data-block>
+  <h2>Опыт на модели флота</h2>
+  <div class="grid2">
+    <div class="card">
+      <h3>Сгорело лимита, % от всего лимита</h3>
+      <div class="bars" style="margin-top:10px" id="b-lost"></div>
+    </div>
+    <div class="card">
+      <h3>Смен аккаунта тёплой сессией в сутки</h3>
+      <div class="bars" style="margin-top:10px" id="b-moves"></div>
+    </div>
+  </div>
+  <p class="cap">Семь аккаунтов с окнами плана (14, 36, 51 час, дни на 5x, обычные недели), сорок сессий, четырнадцать дней; работы 60, 90 и 150 % от лимитов; сессии короткие и многочасовые; восемь прогонов на условие. Правило каждого варианта — целиком, как написано.</p>
+  <div class="grid3">
+    <div class="card fact"><b>+26,1 → +26,7 %</b><span>единиц лимита на доллар к чистому 10x: выбор часа апгрейда сейчас и с интегралом по ±12 ч. Разница — 0,6 пункта при случайном часе отката и 0,5 при известном.</span></div>
+    <div class="card fact"><b>12,5 % и 16 %</b><span>недели за одно пятичасовое окно — два аккаунта прода, оба на 5x, история 16 часов. Для 10x замеров нет: число «15 %» из задания снято с аккаунта, который по плану стоит на 5x.</span></div>
+    <div class="card fact"><b>4 из 7</b><span>аккаунтов прода 1 дек. выбраны на 100 % за 7–52 часа до сброса: работы больше, чем лимитов. Теряется лимит только в коротких окнах.</span></div>
+  </div>
+</section>
+
+<section id="screens" data-block>
+  <h2>Экраны</h2>
+  <p class="cap">Настоящий интерфейс на подставном флоте: <a href="http://localhost:4897/?mock#/fleet/plan">живой прототип</a>.</p>
+  <div class="shots">
+    <figure><img src="plan-1280-light.png" alt="Экран «План»: календарь окон, у идущих окон номера очереди траты" loading="lazy"><figcaption>«План»: номер у идущего окна — место аккаунта в очереди траты; штриховка — недобор до черты темпа.</figcaption></figure>
+    <figure><img src="plan-off-1280-light.png" alt="Экран «План»: аккаунт anya выключен из плана и остался строкой" loading="lazy"><figcaption>anya выключена из плана: строка на месте, окна и флажки приглушены.</figcaption></figure>
+    <figure><img src="claude-1280-light.png" alt="Экран «Claude»: строки аккаунтов, рычаг из трёх режимов" loading="lazy"><figcaption>«Claude»: рычаг из трёх режимов, открыт и у аккаунта в плане; строки в порядке давления.</figcaption></figure>
+  </div>
+</section>
+
+<section id="log" data-block>
+  <h2>Журнал</h2>
+  <div class="grid2">
+    <div class="card"><h3>Строка выбора аккаунта</h3><pre>{"msg":"route","callsign":"site@laptop","account":"infirex","why":"новая сессия",
+ "candidates":[
+  {"account":"infirex","rem":100,"hours":27,"warm":0,<b>"pressure":6.22</b>,"score":38.7},
+  {"account":"4kb5","rem":56,"hours":89,"warm":2,<b>"pressure":1.06</b>,"score":0.37}]}</pre></div>
+    <div class="card"><h3>Строка переноса</h3><pre>{"msg":"account.moved","callsign":"site@laptop",
+ "why":"контроллер: <b>давление выше</b>","text":"site: 4kb5 → infirex"}</pre></div>
+  </div>
+  <p class="cap">Обе строки уже идут в историю флота. В строке выбора у кандидата появляется давление и уходит признак «отстаёт»; причина переноса — новым словом.</p>
+</section>
+
+<section id="etalons" data-block>
+  <h2>Эталоны</h2>
+  <div class="et">
+    <div><b>1</b><span>Неделя с 40 % на 18 ч и окно с 90 % на 36 ч: давление 3,7 и 4,2 — берётся второе.</span><span class="tag user">задание: длина окна не должна переворачивать порядок</span></div>
+    <div><b>2</b><span>Нетронутое окно на 27 ч рядом с неделей (60 % на 60 ч): давление 6,2 против 1,7 — берётся окно, с первой минуты, без порога длины.</span><span class="tag fact">прод: infirex, окно перед откатом</span></div>
+    <div><b>3</b><span>Окно потрачено на 92 %, до конца 12 ч; у недели потрачено 15 %, до конца 36 ч: новая сессия берёт неделю, тёплая с окна уходит на неё, обратно — нет.</span><span class="tag user">задание: дожжённое окно не держит флот</span></div>
+    <div><b>4</b><span>5x с 40 % на 4 ч и 10x со 100 % на 150 ч: давление 16,8 против 1,1 — берётся 5x.</span><span class="tag user">задание: 5x перед апгрейдом не голодает</span></div>
+    <div><b>5</b><span>45 % на 19 ч с шестью тёплыми сессиями и 50 % на 36 ч без них: счёт 2,3 против 5,4 — новая сессия берёт свободный.</span><span class="tag user">задание: перегруз</span></div>
+    <div><b>6</b><span>Сессия Fable: остаток Fable 2 % и 35 % при том же сроке — берётся второй, хотя неделя первого почти не тронута.</span><span class="tag user">задание: канал Fable считается по своему остатку</span></div>
+    <div><b>7</b><span>«Первым» выше любого давления; выключенный канал не берётся; ручной порядок стоит выше счёта<span class="chg" data-chg="arch-et7"> — и для переноса тёплой сессии: с аккаунта, стоящего ниже в ручном порядке, она уходит на стоящий выше</span>.</span><span class="tag user">слово пользователя 30 нояб.</span></div>
+    <div><b>8</b><span>Равное давление: при прочих равных раньше аккаунт плана; на аккаунт под чертой темпа тёплую сессию не переводят.</span><span class="tag">чьё: код</span></div>
+    <div><b>9</b><span class="chg" data-chg="arch-et9">Модель флота, правило против «липких» сессий на тех же прогонах: на аккаунтах с близким сроком сгорает меньше, полезной работы не меньше, переносов втрое меньше, чем при переносе всех на верхний аккаунт; расход вне флота уводит сессии с аккаунта.</span><span class="tag user">слова пользователя 1 дек. — нынешние эталоны модели</span></div>
+    <div><b>10</b><span>План: окно 10x перед откатом кончается в начале дня оплаты; <span class="chg" data-chg="arch-et10">дни на 5x начинаются с того же часа — в день оплаты у аккаунта в плане конец окна назван, из проектов плана он не выпадает;</span> шаг «откат» стоит в конце дня; пометки «выжечь» у окон нет.</span><span class="tag fact">в счёте есть день, часа нет</span></div>
+    <div><b>11</b><span>План называет аккаунту <span class="chg" data-chg="arch-et11">конец окна</span> и не трогает режимы; человек ставит аккаунту в плане «первым» или «выключен» — запись принята.</span><span class="tag user">задание: режима «выжечь» нет</span></div>
+    <div><b>12</b><span>Аккаунт со счётом, выключенный из плана: окна и шаги в ответе есть, окно флоту не названо; на экране строка на том же месте.</span><span class="tag user">слово пользователя 1 дек.</span></div>
+  </div>
+</section>
+
+<section id="forks" data-block>
+  <h2>Развилки</h2>
+  <div class="card scroll">
+    <table>
+      <tr><th>вопрос</th><th>рекомендую</th><th>иначе</th><th>не скажете иначе</th></tr>
+      <tr><td>Режим «выжечь» — ваше слово 30 нояб.; задание его убирает</td><td class="rec">убрать: срочность даёт давление, руками остаётся «первым»</td><td>оставить четвёртым режимом для ручного подъёма</td><td>убирается</td></tr>
+      <tr><td>Защита срока: аккаунту осталось 9 ч и 20 %, рядом 26 ч и 90 % — задание ждёт «сессию не трогать»</td><td class="rec">правила нет: единственная тёплая сессия уйдёт (счёт выше в 2,4 раза); в модели защита не меняет потерь</td><td>правило с четырьмя порогами из задания</td><td>правила нет</td></tr>
+      <tr><td>Ранги R0–R4 на экранах</td><td class="rec">нет: порядок строк, штриховка недобора <span class="chg" data-chg="arch-fork-ranks">и номер очереди</span> показывают то же без порогов</td><td>плашки рангов с пятью названиями</td><td>рангов нет</td></tr>
+      <tr><td>Рычаг аккаунта в плане</td><td class="rec">открыт: режим ставит только человек, аккаунт в плане можно выключить или поставить первым</td><td>заперт на «по счёту», как сейчас</td><td>открыт</td></tr>
+      <tr><td>Час отката внутри дня оплаты</td><td class="rec">окно кончается в начале дня; настоящий час прочитать в истории лимитов 5 дек., у первого отката</td><td>интеграл по ±12 ч и пометка окна из задания</td><td>начало дня и замер</td></tr>
+    </table>
+  </div>
+</section>
+
+<section id="gate" data-block>
+  <h2>Гейт</h2>
+  <pre>Работа: большая — меняет договор: из режимов канала уходит «выжечь», из окна плана — пометка burn; режим канала аккаунта в плане ставит человек, а не план; <span class="chg" data-chg="arch-gate-work">план называет флоту конец окна без начала; из ответа машины уходит признак behind, новых полей нет</span>
+Гейт: дубликаты ответственности 1 → 0 · состояния 0 → 0 · логики <span class="chg" data-chg="arch-gate-logic">2 → 0</span> · смысла 0 → 0 · других 1 → 0 · лишние коммуникации 1 → 0 · циклы 0 → 0
+Числа: режимы канала 4 → 3 · поля окна плана 4 → 3 · <span class="chg" data-chg="arch-gate-nums">поля окна в записи аккаунта 2 → 1 · поля аккаунта в ответе машины 8 → 7 · общие правила договора 1 → 1 (канал модели; давление живёт в машине) · вход ключей для плана: 3 поля → 2 (режима нет)</span> · отказы −1 (led) · ступени выбора 3 → 1 (остаётся режим) · числа правила 3 → 3 (ушло 48 ч, пришла степень 2) · каналы 0 → 0 · секреты 0 → 0 · настройки 0 → 0 · строки журнала 0 новых · эталоны +12, у четырёх прежних меняется ожидание
+Сделано (по убыванию выигрыша):
+  1. Дубликат логики · срочность окна считали в двух местах: план — по длине окна (до 48 ч → «выжечь»), машина — по счётчику (отставание) · одно место: давление на машине · выигрыш: порог 48 ч и пометка окна уходят, сгорает 10,6 → 8,8 % лимита в модели
+  2. Другой дубликат (механизм) · два способа поднять аккаунт: ступень режима и счёт · один: счёт · выигрыш: ступени 3 → 1, смен аккаунта 49 → 33 в сутки в модели
+  3. Дубликат ответственности · режим канала ставили двое: человек — вне плана, план — в плане · один: человек · выигрыш: отказ led и запертый рычаг уходят
+  4. Лишняя коммуникация · план писал ключам режим на каждой границе окна · остаётся одна запись — окно
+  5. KISS · из задания не взяты 23 числа, семь полей договора и интеграл: опыт — те же потери (8,8 против 8,6 %) и те же переносы (33 и 33)
+  6. Простые коммуникации · аккаунт вне плана: окна и шаги отдаёт тот же ответ плана, второго запроса и второго блока на экране нет
+<span class="chg" data-chg="arch-gate-pass">Проход слепого архитектора:
+  7. Дубликат логики · давление считали бы двое: машина и страница «План» (тон будущих окон — та же формула от длины окна, а длину уже показывает ширина блока) · считает только машина; экраны рисуют её итог — черту темпа и порядок · выигрыш: поля pressure и общего правила в договоре нет, имён договора +2 → 0
+  8. Less is More · начало окна после правки не читает никто: в давление и в черту темпа входит только конец · план называет один час · выигрыш: поле −1
+  9. Less is More · признак behind — это «потрачено меньше черты темпа»: страница уже рисует недобор разностью · поле уходит · выигрыш: поле −1, три числа об одной черте → одно
+  10. Явное · порядок при ручном порядке и аккаунтах плана не был назван: без ступеней остаётся одно сравнение — режим → ручной порядок → счёт, перенос по нему же · цена: при ручном порядке сессия без проекта берёт аккаунт плана после названных; аккаунты плана кормят проекты, подключённые к плану
+  11. Явное · день оплаты: окно 10x кончается в его начале, дни на 5x начинаются там же — конец окна у аккаунта в плане назван всегда, из проектов плана он не выпадает
+  12. Эталон 9 сравнивал с правилом, которого после правки нет · заменён прежними свойствами модели; сравнение «до и после» — число шага 2</span>
+Развилки пользователю: пять — в таблице выше; у каждой закрывающий вариант
+Не трогал как редакторское: слово «отстаёт» в подписях прежних эталонов; имя lag в коде</pre>
+</section>
+
+<section id="order" data-block>
+  <h2>Порядок реализации</h2>
+  <div class="steps">
+    <div class="step"><b>1</b><div><h3>Договор</h3><p>Три режима канала; окно плана без пометки; <span class="chg" data-chg="arch-step1">окно в записи аккаунта — один час конца; у аккаунта в ответе машины нет признака «отстаёт», новых полей нет.</span></p><p class="done">Готово: <code>node tools/test/run.mjs protocol</code> зелёный; <code>git grep -ciw burn -- protocol/src</code> — <span class="chg" data-chg="arch-step1-num">9</span> → 0.</p></div></div>
+    <div class="step"><b>2</b><div><h3>Правило машины</h3><p>Давление вместо отставания по своему окну; счёт с квадратом; порог переноса 2,25; ступеней «отстаёт» и «под стратегией» нет; <span class="chg" data-chg="arch-step2">порядок сравнения один для выбора и переноса: режим → ручной порядок → счёт;</span> давление в строке выбора.</p><p class="done">Готово: <code>node tools/test/run.mjs host</code> — эталоны 1–9 зелёные; таблица модели (<code>SB2_MODEL=1</code>, тест «таблица»): сумма «сгорело» и сумма «переносов/сутки» по шести строкам control не выше, чем до правки.</p></div></div>
+    <div class="step"><b>3</b><div><h3>План и ключи</h3><p>Окно перед откатом — до начала дня оплаты<span class="chg" data-chg="arch-step3">, дни на 5x — с того же часа</span>; окна и шаги у каждого аккаунта со счётом; план называет <span class="chg" data-chg="arch-step3-end">конец окна</span> и не пишет режим; ключи принимают режим аккаунта в плане.</p><p class="done">Готово: <code>node tools/test/run.mjs services</code> — эталоны 10–12 зелёные; <code>git grep -ciw burn -- services/src</code> — <span class="chg" data-chg="arch-step3-num">25</span> → 0.</p></div></div>
+    <div class="step"><b>4</b><div><h3>Экраны</h3><p>Прототип становится кодом: рычаг из трёх<span class="chg" data-chg="arch-step4">, открытый и у аккаунта в плане; календарь с очередью, без тона по давлению; страница давление не считает;</span> строка аккаунта вне плана.</p><p class="done">Готово: <code>npm test -w web</code> зелёный; <code>node docs/designs/strategy-v3/shots.mjs</code> — 24 из 24 на 1280 и 390, светлая и тёмная.</p></div></div>
+    <div class="step"><b>5</b><div><h3>Живая проверка в коробке</h3><p>Строки «план подписок» и «аккаунты»: аккаунт в плане получает окно; человек ставит ему «первым» — запись принята; режима «выжечь» нет.</p><p class="done">Готово: <code>node tools/fleet/live.mjs</code> — обе строки зелёные; <code>git grep -ciw burn -- tools</code> — <span class="chg" data-chg="arch-step5-num">7</span> → 0.</p></div></div>
+    <div class="step"><b>6</b><div><h3>Выкладка</h3><p><span class="chg" data-chg="arch-step6">Перед слиянием: у ключей тестового флота каналов в режиме «выжечь» — 0, иначе их переводит агент.</span> Слияние — тестовый флот выкладывает CI. Перед продом: у ключей прода каналов в режиме «выжечь» — 0 (1 дек.: 0 из 14). Прод — по слову.</p><p class="done">Готово: живой список на тестовом флоте зелёный; на проде в ответе ключей значений burn — 0.</p></div></div>
+    <div class="step"><b>7</b><div><h3>Замер</h3><p>Через семь дней после прода — по истории лимитов: сколько процентов недели сгорело в окнах плана; час первого отката (5 дек.) против дня из счёта.</p><p class="done">Готово: два числа в итоге; час отката совпал с часом апгрейда — отдельная маленькая работа «граница окна по часу».</p></div></div>
+  </div>
+</section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x, d = 1) => x.toFixed(d).replace(".", ",");
+  const pressure = (rem, left) => (rem * 168) / Math.max(1, left);
+  const LATE = 1 / 1.3, GAP = 2.25;
+
+  /* схема: нажатие — пояснение; у стрелки с данными — пример */
+  const say = $("map-say");
+  for (const el of document.querySelectorAll("#map [data-say]")) {
+    el.setAttribute("tabindex", "0"); el.setAttribute("role", "button");
+    const show = () => {
+      for (const x of document.querySelectorAll("#map .on")) x.classList.remove("on");
+      el.classList.add("on");
+      const [head, text] = el.dataset.say.split("|");
+      say.replaceChildren(Object.assign(document.createElement("b"), { textContent: head }), document.createTextNode(text));
+      if (el.dataset.json) say.append(Object.assign(document.createElement("pre"), { textContent: JSON.stringify(JSON.parse(el.dataset.json), null, 1) }));
+    };
+    el.addEventListener("click", show);
+    el.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), show()));
+  }
+
+  /* шкала: логарифмическая, от 0,5 до 16 */
+  const pos = (p) => `${Math.max(0, Math.min(1, (Math.log2(Math.max(p, 0.5)) + 1) / 5)) * 100}%`;
+  const axis = $("p-axis");
+  const add = (cls, p, text) => { const e = document.createElement("div"); e.className = cls; e.style.left = pos(p); if (text) e.innerHTML = text; axis.append(e); return e; };
+  add("track", 0.5).style.left = "0";
+  for (const t of [0.5, 1, 2, 4, 8, 16]) add("tick", t, `<span>${fmt(t, t < 1 ? 1 : 0)}</span>`);
+  add("mark", 1, "обычная неделя"); add("mark lo", 3.3, "окно 51 ч"); add("mark", 4.7, "36 ч"); add("mark lo", 6.2, "27 ч");
+  add("pace", LATE);
+  const me = add("me", 4.7);
+  const scale = () => {
+    const rem = Number($("p-rem").value) / 100, left = Number($("p-left").value), p = pressure(rem, left);
+    $("p-rem-out").textContent = `${Math.round(rem * 100)} %`; $("p-left-out").textContent = `${left} ч`;
+    $("p-out").textContent = fmt(p, p < 10 ? 2 : 1); me.style.left = pos(p);
+  };
+  $("p-rem").addEventListener("input", scale); $("p-left").addEventListener("input", scale); scale();
+
+  /* сравнение двух аккаунтов: случаи — эталоны; was — что выбирает нынешнее правило и почему */
+  const CASES = [
+    { name: "Длина окна", a: [40, 18, 0, "неделя"], b: [90, 36, 0, "5x, окно 36 ч"], was: "A", why: "отставание делится на длину своего окна: 3,7 против 0,9" },
+    { name: "Окно перед откатом", a: [100, 27, 0, "окно 27–51 ч"], b: [60, 60, 0, "неделя"], was: "B", why: "окно длиннее 48 ч — не «выжечь»; по своему окну оно идёт ровно" },
+    { name: "Дожжённое окно", a: [8, 12, 0, "окно, «выжечь»"], b: [85, 36, 0, "неделя"], was: "A", why: "режим «выжечь» стоит выше любого отставания до конца окна" },
+    { name: "Занятый аккаунт", a: [45, 19, 6, "окно 36 ч"], b: [50, 36, 0, "окно 36 ч"], was: "A", why: "A «отстаёт», B — нет: ступень выше счёта, седьмая сессия идёт туда же" },
+    { name: "Два срока", a: [20, 9, 0, "уходит через 9 ч"], b: [90, 26, 0, "окно 26 ч"], was: "", why: "" },
+    { name: "5x перед апгрейдом", a: [40, 4, 0, "5x"], b: [100, 150, 0, "10x"], was: "A", why: "тот же выбор" },
+  ];
+  const ids = ["rem", "left", "warm"];
+  let cur = 0, touched = false;
+  const read = (k) => ({ rem: Number($(`c-${k}-rem`).value) / 100, left: Number($(`c-${k}-left`).value), warm: Number($(`c-${k}-warm`).value) });
+  const draw = () => {
+    const A = read("A"), B = read("B");
+    for (const [k, x] of [["A", A], ["B", B]]) {
+      x.p = pressure(x.rem, x.left); x.s = (x.p * x.p) / (1 + x.warm);
+      $(`c-${k}-rem-out`).textContent = `${Math.round(x.rem * 100)} %`; $(`c-${k}-left-out`).textContent = `${x.left} ч`; $(`c-${k}-warm-out`).textContent = String(x.warm);
+      $(`c-${k}-pn`).textContent = fmt(x.p, x.p < 10 ? 2 : 1); $(`c-${k}-sn`).textContent = fmt(x.s, x.s < 10 ? 2 : 1);
+    }
+    const pm = Math.max(A.p, B.p, 0.01), sm = Math.max(A.s, B.s, 0.01);
+    for (const [k, x] of [["A", A], ["B", B]]) { $(`c-${k}-p`).style.width = `${(x.p / pm) * 100}%`; $(`c-${k}-s`).style.width = `${(x.s / sm) * 100}%`; }
+    const top = A.s > B.s + 1e-9 ? "A" : B.s > A.s + 1e-9 ? "B" : A.warm <= B.warm ? "A" : "B";
+    $("c-A").classList.toggle("win", top === "A"); $("c-B").classList.toggle("win", top === "B");
+    $("c-new").innerHTML = `<b>Новая сессия → ${top}</b>счёт ${fmt(A.s)} и ${fmt(B.s)}`;
+    const go = (x, y) => y.p > LATE && y.s > GAP * x.s;
+    const ab = go(A, B), ba = go(B, A);
+    $("c-warm").innerHTML = `<b>Тёплая сессия: ${ab ? "с A уходит на B" : ba ? "с B уходит на A" : "остаётся, где сидит"}</b>${ab || ba ? `счёт выше в ${fmt(ab ? B.s / Math.max(A.s, 1e-9) : A.s / Math.max(B.s, 1e-9))} раза` : `до порога 2,25 не хватает`}`;
+    const c = CASES[cur], was = $("c-was");
+    was.hidden = touched || !c.was;
+    if (!was.hidden) { was.classList.toggle("same", c.was === top); was.innerHTML = `<b>Сейчас → ${c.was}</b>${c.why}`; }
+  };
+  const load = (i) => {
+    cur = i; touched = false;
+    const c = CASES[i];
+    for (const [k, v] of [["A", c.a], ["B", c.b]]) { ids.forEach((id, j) => ($(`c-${k}-${id}`).value = v[j])); $(`c-${k}-tag`).textContent = v[3]; }
+    for (const b of document.querySelectorAll("#c-presets button")) b.setAttribute("aria-pressed", String(Number(b.dataset.i) === i));
+    draw();
+  };
+  CASES.forEach((c, i) => { const b = document.createElement("button"); b.type = "button"; b.textContent = c.name; b.dataset.i = i; b.addEventListener("click", () => load(i)); $("c-presets").append(b); });
+  for (const k of ["A", "B"]) for (const id of ids) $(`c-${k}-${id}`).addEventListener("input", () => { touched = true; draw(); });
+  load(0);
+
+  /* полосы опыта */
+  const bars = (id, rows, max, unit) => { for (const [name, v, pick] of rows) $(id).insertAdjacentHTML("beforeend", `<span class="${pick ? "pick" : ""}">${name}</span><i class="${pick ? "pick" : ""}" style="width:${(v / max) * 100}%" title="${name}: ${fmt(v, unit ? 1 : 0)}${unit}"></i><b>${fmt(v, unit ? 1 : 0)}${unit}</b>`); };
+  bars("b-lost", [["сейчас", 10.6], ["исходное задание", 8.6], ["задание без демпфера и защиты срока", 8.6], ["дизайн", 8.8, 1], ["давление без квадрата", 11.3]], 12, " %");
+  bars("b-moves", [["сейчас", 49], ["исходное задание", 33], ["задание без демпфера и защиты срока", 34], ["дизайн", 33, 1], ["давление без квадрата", 37]], 52, "");
+})();
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "strategy-v3.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over || e.target.tagName === "INPUT") return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>
