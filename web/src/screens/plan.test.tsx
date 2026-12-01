@@ -360,7 +360,8 @@ describe("аккаунты Claude", () => {
     let five: string[] = [];
     remap("account.list", (r: { accounts: Account[] }) => {
       five = r.accounts.filter((a) => a.limits.some((l) => l.name === "five_hour")).map((a) => a.name).sort();
-      return { accounts: r.accounts.map((a) => (a.name === "yuri@example.com" ? { ...a, limits: a.limits.map((l) => (l.name === "five_hour" ? { ...l, used: 1, resets: reset } : l)) } : a)) };
+      // у night окно открыто и сбросится через 2 ч 10 мин
+      return { accounts: r.accounts.map((a) => (a.name === "yuri@example.com" ? { ...a, limits: a.limits.map((l) => (l.name === "five_hour" ? { ...l, used: 1, resets: reset } : l)) } : a.name === "night@example.com" ? { ...a, limits: a.limits.map((l) => (l.name === "five_hour" ? { ...l, resets: reset + 30 * 60_000 } : l)) } : a)) };
     });
     page(<Accounts part="claude" />);
     const cell = (name: string) => row(name)?.querySelector<HTMLElement>("[data-five]");
@@ -368,9 +369,13 @@ describe("аккаунты Claude", () => {
     expect(five).toEqual(["anya@example.com", "night@example.com", "ops@example.com", "yuri@example.com"]);
     expect(rows().filter((r) => r.querySelector("[data-five] .wbar")).map((r) => r.dataset.account).sort()).toEqual(five);
     for (const r of rows()) if (!five.includes(r.dataset.account!) && r.querySelector("[data-five]")) expect(r.querySelector("[data-five]")!.getAttribute("data-five")).toBe("none");
-    expect(cell("yuri@example.com")!.textContent).toBe("1ч 40м");
+    // слово пользователя 1 дек.: «не хватает, через сколько 5 часов ресетнется» — время до сброса стоит и у открытого окна, и у выбранного
+    const left = (name: string) => cell(name)!.querySelector("[data-five-left]")?.textContent;
+    expect(cell("yuri@example.com")!.querySelector("b")!.textContent).toBe("100");
+    expect(left("yuri@example.com")).toBe("1ч 40м");
     expect(cell("night@example.com")!.dataset.five).toBe("open");
-    expect(cell("night@example.com")!.textContent).toBe("62");
+    expect(cell("night@example.com")!.querySelector("b")!.textContent).toBe("62");
+    expect(left("night@example.com")).toBe("2ч 10м");
   });
 
   it("2н · не админу рычаги, «все сюда», «выше», порядок и плашки проектов недоступны; добавить аккаунт нельзя", async () => {
