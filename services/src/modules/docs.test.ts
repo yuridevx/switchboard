@@ -74,13 +74,17 @@ const result = <T>(r: Reply): T => {
   return r.result as T;
 };
 type Stored = { rev: number; notes: Note[] };
-type Listed = { docs: Entity[]; parts: Part[]; refs: Ref[]; index: string };
-const list = async (s: Stand, fields: { place?: string; code?: string } = {}) => result<Listed>(await s.ask("doc.list", { project: "site", ...fields }));
+type Listed = { docs: Entity[]; parts: Part[]; refs: Ref[] };
+/** Реестр проекта — документы, части и связи: его берёт экран. */
+const list = async (s: Stand) => result<Listed>(await s.ask("doc.book", { project: "site" }));
+/** Оглавление места или документы о куске кода — текст: его берёт сессия. */
+const indexOf = async (s: Stand, fields: { place?: string; code?: string } = {}) => result<{ index: string }>(await s.ask("doc.list", { project: "site", ...fields })).index;
 type Got = { doc: Entity; md: string; total: number; next?: number };
 const get = async (s: Stand, doc: string, rev?: number, cut: { from?: number; lines?: number } = {}) => result<Got>(await s.ask("doc.get", { project: "site", doc, ...(rev !== undefined ? { rev } : {}), ...cut }));
 type Grep = { found: Found[]; more?: { docs: number; hits: number } };
 const grep = async (s: Stand, pattern: string, fields: { place?: string; mode?: "lines" | "docs"; around?: number } = {}) => result<Grep>(await s.ask("doc.grep", { project: "site", pattern, ...fields }));
-const logOf = async (s: Stand, fields: Record<string, unknown> = {}) => result<{ log: LogEntry[] }>(await s.ask("doc.log", { project: "site", ...fields })).log;
+const journal = async (s: Stand, fields: Record<string, unknown> = {}) => result<{ log: LogEntry[]; line: number }>(await s.ask("doc.log", { project: "site", ...fields }));
+const logOf = async (s: Stand, fields: Record<string, unknown> = {}) => (await journal(s, fields)).log;
 const partOf = async (s: Stand, id: string) => (await list(s)).parts.find((p) => p.id === id);
 type Brief = { prompt: DocsFixed[]; skills: DocsSkill[]; index: DocsLine[]; unknown: string[] };
 /** Что сессия проекта с тегами tags должна иметь от документов. */
@@ -173,7 +177,7 @@ describe("документ — один файл", () => {
     const s = await fleet();
     result(await put(s, "plan", page(`<p><a data-to="repo/acme/app/src/fight">код боя</a></p>`)));
     result(await put(s, "dodge", page("<p>Уворот.</p>", { title: "Уворот", place: "fight/dodge" })));
-    const by = async (code: string) => (await list(s, { code })).docs.map((d) => d.id);
+    const by = async (code: string) => [...(await indexOf(s, { code })).matchAll(/\(page\/([^)]+)\)/g)].map((m) => m[1]);
     expect(await by("repo/acme/app/src/fight/plan.ts")).toEqual(["plan"]);
     expect(await by("repo/acme/app/src")).toEqual(["plan"]);
     expect(await by("repo/acme/app/src/fight")).toEqual(["plan"]);
@@ -413,7 +417,7 @@ describe("документы: оглавление, текст для агент
     result(await at("e2", "etalon", "Эталон два"));
     result(await at("v1", "view", "Срез пустой"));
     result(await at("v2", "view", "Срез с предложением", el("v2a", "Срез показывает дыру")));
-    const { index } = await list(s), lines = index.split("\n");
+    const index = await indexOf(s), lines = index.split("\n");
     // строка документа — имя ссылкой и описание, без вида и значков
     expect(lines).toContain("- [Правила](page/rules) — про rules");
     expect(lines).toContain("- Эталоны: 2");
@@ -431,14 +435,14 @@ describe("документы: оглавление, текст для агент
     result(await put(s, "plan", page(el("p1", P1))));
     result(await put(s, "dodge", page(el("d1", D1), { title: "Уворот", about: "Как уворачиваться", place: "fight/dodge" })));
     result(await say(s, [{ part: "p1", word: "yes" }, { part: "d1", word: "yes" }]));
-    const root = (await list(s)).index;
+    const root = await indexOf(s);
     // под строкой места — текст его закреплённой секции, следом — состояние и документ
     const lines = root.split("\n").map((l) => l.trim()), at = (l: string) => lines.indexOf(l);
     const order = ["- Бой (at/fight)", `🔒 ${P1}`, "— на слове; документ «План боя» (page/plan)", "- Уворот (at/fight/dodge)", `🔒 ${D1}`, "— на слове; документ «Уворот» (page/dodge)"].map(at);
     expect(order.every((n) => n >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(root).not.toContain("## Действует здесь");
-    const dodge = (await list(s, { place: "fight/dodge" })).index;
+    const dodge = await indexOf(s, { place: "fight/dodge" });
     expect(dodge).toContain(`🔒 ${D1}\n  — на слове; документ «Уворот» (page/dodge)`);
     expect(dodge).toContain(`🔒 ${P1}\n  — на слове; документ «План боя» (page/plan), сверху: Бой`);
   });
@@ -662,6 +666,98 @@ describe("документы: сигнал «изменилось»", () => {
     const before = told().length;
     result(await s.ask("doc.check", { part: "p1", state: "bad", note: "удар прерван в 3 из 10" }, "klaptop", CS));
     expect(told().slice(before)).toMatchObject([{ role: "host", frame: { type: "changed", what: "docs/site" } }]);
+  });
+});
+
+/* Эталоны дизайна «Расход Cloudflare и список документов», шаг «Система документов». Номер эталона — номер теста. Эталоны 4 и 5
+   (страницы оглавления по подпискам) сняты фактом: с дизайном «Скилы из документов» сессия получает индекс сверкой doc.session. */
+describe("документы: список — текст, реестр — отдельный запрос", () => {
+  const raw = async (s: Stand, fields: Record<string, unknown>) => result<Record<string, unknown>>(await s.ask("doc.list", { project: "site", ...fields }));
+
+  // эталон 1 — слово пользователя 1 дек.: «переходи к след дизайну» — ответ списка у PoE2 381–477 тыс. знаков при любом отборе
+  it("1 · место — только текст: оглавление с закреплённым; полей документов, частей и связей в ответе нет", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const got = await raw(s, { place: "fight" });
+    expect(Object.keys(got)).toEqual(["index"]);
+    expect(got.index).toContain(`🔒 ${P1}`);
+    expect(got.index).toContain("(page/plan)");
+  });
+
+  // эталон 2 — слово пользователя 1 дек.
+  it("2 · весь проект: без места — оглавление корня, тоже только текстом", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    result(await put(s, "dodge", page("<p>Уворот.</p>", { title: "Уворот", place: "fight/dodge" })));
+    const got = await raw(s, {});
+    expect(Object.keys(got)).toEqual(["index"]);
+    // корень называет места внутри и закреплённое в них; документ вложенного места в оглавление корня строкой не идёт
+    expect(got.index).toContain("- Бой (at/fight)");
+    expect(got.index).toContain(`🔒 ${P1}`);
+    expect(got.index).not.toContain("(page/dodge) —");
+  });
+
+  // эталон 3 — чьё: код (документы о куске кода — те же, что находил список; форма строки — одна с оглавлением)
+  it("3 · о коде — строками текста по местам: документ со ссылкой на папку кода — строка, документ без ссылки — нет", async () => {
+    const s = await fleet();
+    result(await put(s, "plan", page(`<p><a data-to="repo/acme/app/src/fight">код боя</a></p>`)));
+    result(await put(s, "dodge", page("<p>Уворот.</p>", { title: "Уворот", place: "fight/dodge" })));
+    const got = await raw(s, { code: "repo/acme/app/src/fight/ring.ts" });
+    expect(Object.keys(got)).toEqual(["index"]);
+    expect(String(got.index).split("\n")).toEqual(["# Документы о repo/acme/app/src/fight/ring.ts", "", "## Бой (at/fight)", "- [План боя](page/plan) — Как идёт бой"]);
+    expect((await raw(s, { code: "repo/acme/app/web" })).index).toBe("# Документы о repo/acme/app/web\n\nДокументов со ссылкой на этот код нет.");
+  });
+
+  // эталон 6 — слово пользователя 1 дек.
+  it("6 · реестр: документы, части и связи проекта целиком — отдельным запросом", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    result(await put(s, "view1", page(shown("p1", P1), { kind: "view", title: "Срез" })));
+    const got = result<Record<string, unknown[]>>(await s.ask("doc.book", { project: "site" }));
+    expect(Object.keys(got).sort()).toEqual(["docs", "parts", "refs"]);
+    expect((got.docs as Entity[]).map((d) => d.id)).toEqual(["plan", "view1"]);
+    expect((got.parts as Part[]).map((p) => [p.id, p.doc, p.place])).toEqual([["p1", "plan", "fight"]]);
+    expect(got.refs).toEqual([{ from: "view1", part: "p1" }]);
+  });
+
+  // эталон 7 — чьё: код
+  it("7 · нового нет: журнал «после строки N», когда он на N, — строк ноль и тот же номер", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const { line, log } = await journal(s);
+    expect(line).toBe(log.length);
+    expect(await journal(s, { after: line })).toEqual({ log: [], line });
+  });
+
+  // эталон 8 — факт: номер строки журнала растёт с каждой строкой (AUTOINCREMENT)
+  it("8 · новое есть: положен документ — журнал «после строки N» отдаёт только его строки, номер больше N", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const { line } = await journal(s);
+    result(await put(s, "dodge", page("<p>Уворот.</p>", { title: "Уворот", place: "fight/dodge" })));
+    const news = await journal(s, { after: line });
+    expect(news.log.map((e) => [e.doc, e.what])).toEqual([["dodge", "drew"]]);
+    expect(news.line).toBe(line + 1);
+    // журнал одного документа и места — тем же вопросом
+    expect((await journal(s, { after: line, doc: "plan" })).log).toEqual([]);
+    expect((await journal(s, { after: line, place: "fight/dodge" })).log.map((e) => e.doc)).toEqual(["dodge"]);
+  });
+
+  // эталон 19 — факт: «убрать документ» строки журнала не писал — по номеру строки экран держал бы убранное
+  it("19 · убран — тоже строка журнала: номер вырос, в реестре документа нет, компьютерам сессий ушёл сигнал; документа нет — отказ", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    result(await put(s, "draft", page("<p>черновик</p>", { kind: "view", title: "Черновик" })));
+    const { line } = await journal(s);
+    const told = () => s.seen.broadcasts.filter((b) => (b.frame as { what?: string }).what === "docs/site").length;
+    const before = told();
+    result(await s.ask("doc.remove", { doc: "draft" }, "klaptop", CS));
+    const news = await journal(s, { after: line });
+    expect(news.log).toMatchObject([{ doc: "draft", what: "gone", who: CS, text: "убран: «Черновик»" }]);
+    expect(news.line).toBeGreaterThan(line);
+    expect((await list(s)).docs.map((d) => d.id)).toEqual(["plan"]);
+    expect(told()).toBe(before + 1);
+    expect(await s.ask("doc.remove", { doc: "draft" }, "klaptop", CS)).toMatchObject({ ok: false, error: "no_doc" });
   });
 });
 
@@ -1016,7 +1112,7 @@ describe("скилы из документов: что должна иметь �
     result(await put(s, "plan", page("<p>Бой.</p>", { keywords: "бой" })));
     const line = (await brief(s, ["бой"])).index.find((l) => l.doc === "plan")!.text;
     expect(line).toBe("- [План боя](page/plan) — Как идёт бой");
-    expect((await list(s, { place: "fight" })).index.split("\n")).toContain(line);
+    expect((await indexOf(s, { place: "fight" })).split("\n")).toContain(line);
   });
 
   it("эталон 31 · слова «нет» нет: doc.say со словом no — отказ; drop у предложенной части — no_part, часть на месте", async () => {

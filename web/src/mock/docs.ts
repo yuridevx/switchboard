@@ -182,9 +182,12 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   /** doc.remove: одноразовый документ; закреплённое снимает только человек. */
   const remove = (s: Site, doc: string) => {
     if (s.parts.some((p) => p.doc === doc && fixed(p))) throw new Refusal("has_fixed", `в документе ${doc} есть закреплённое: снять его может только человек`);
+    const was = s.rows.find((r) => r.id === doc);
+    if (!was) throw new Refusal("no_doc", `документа ${doc} нет`);
     s.rows = s.rows.filter((r) => r.id !== doc);
     s.parts = s.parts.filter((p) => p.doc !== doc);
     s.refs = s.refs.filter((r) => r.from !== doc);
+    logged(s, { at: c.now(), doc, who: YOU, what: "gone", text: `убран: «${was.title}»` });
     return {};
   };
   /** doc.check: исход проверки закреплённой части — держится или нарушена. */
@@ -393,12 +396,16 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       },
       "doc.list": (f) => {
         const name = String(f.project), s = project(name), at = f.place as string | undefined;
-        return {
-          docs: s.rows.filter((r) => at === undefined || under(at, r.place)).map((r) => shown(s, r)),
-          parts: s.parts.filter((x) => at === undefined || under(at, x.place) || under(x.place, at)).map(plain),
-          refs: s.refs,
-          index: indexOf(s, name, at ?? ""),
-        };
+        if (!f.code) return { index: indexOf(s, name, at ?? "") };
+        const code = String(f.code).replace(/\/+$/, "");
+        const about = new Set(s.refs.filter((x) => x.to?.startsWith("repo/") && (x.to === code || x.to.startsWith(`${code}/`) || code.startsWith(`${x.to}/`))).map((x) => x.from));
+        const found = s.rows.filter((r) => about.has(r.id));
+        return { index: [`# Документы о ${code}`, found.length ? found.map((r) => `- [${r.title}](page/${r.id}) — ${r.about}`).join("\n") : "Документов со ссылкой на этот код нет."].join("\n\n") };
+      },
+      // реестр проекта целиком — его берёт экран
+      "doc.book": (f) => {
+        const s = project(String(f.project));
+        return { docs: s.rows.map((r) => shown(s, r)), parts: s.parts.map(plain), refs: s.refs };
       },
       "doc.grep": (f) => {
         const name = String(f.project), s = project(name), at = f.place as string | undefined;
@@ -425,8 +432,9 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       },
       "doc.log": (f) => {
         const s = project(f.project), at = f.place as string | undefined;
-        const mine = s.log.filter((e) => (f.doc ? e.doc === f.doc : at === undefined || under(at, s.rows.find((r) => r.id === e.doc)?.place ?? "")));
-        return { log: [...mine].reverse().sort((a, b) => b.at - a.at) };
+        // номер строки журнала — её место по порядку записи: «после строки N» — всё, что записано позже
+        const mine = s.log.slice(Number(f.after ?? 0)).filter((e) => (f.doc ? e.doc === f.doc : at === undefined || under(at, s.rows.find((r) => r.id === e.doc)?.place ?? "")));
+        return { log: [...mine].reverse().sort((a, b) => b.at - a.at), line: s.log.length };
       },
       "doc.put": (f) => put(project(f.project), f, "агент"),
       "doc.remove": (f) => remove(project(f.project), String(f.doc)),
