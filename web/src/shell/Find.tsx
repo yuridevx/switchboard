@@ -54,7 +54,7 @@ export function Find() {
       { id: "a:people", label: "Люди и проекты: дать доступ", words: [], run: to("/settings/people") },
       { id: "a:passes", label: "Пропуска: отозвать устройство", words: [], run: to("/settings/passes") },
       { id: "a:alerts", label: "Уведомления на этом устройстве", words: [], run: to("/settings/alerts") },
-      { id: "a:fails", label: "Наблюдение: почему запрос отказал", words: [], run: to("/observe/requests") },
+      { id: "a:fails", label: "Наблюдение: почему запрос отказал", words: [], run: to("/observe/refused") },
       { id: "a:keys", label: "Клавиши", about: "?", words: ["горячие"], run: to("/keys") },
       { id: "a:theme", label: colorScheme === "dark" ? "Светлая тема" : "Тёмная тема", words: ["тема"], run: () => setColorScheme(colorScheme === "dark" ? "light" : "dark") },
     ];

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CALL_MS, MAX_FRAME, type ObsRow, type Reply } from "@sb/protocol";
+import { CALL_MS, fail, MAX_FRAME, type ObsRow, type Reply } from "@sb/protocol";
 import { newFleet, stand } from "../test/stand.ts";
 
 describe("вход служб", () => {
@@ -88,15 +88,16 @@ describe("вход служб", () => {
     expect(await s.ask("prefs.get", { scope: "fleet" })).toMatchObject({ ok: true });
   });
 
-  it("на каждый запрос — строка наблюдения с исходом и отрезками; сами запросы наблюдения не пишутся", async () => {
+  it("строка наблюдения — только об отказе, со словом и отрезками; удачный запрос и сами запросы наблюдения не пишутся", async () => {
     const s = stand();
-    const sent = await s.ask("message", { to: "site@laptop", text: "привет" });
-    await s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1");
+    await s.ask("message", { to: "site@laptop", text: "привет" });
+    s.state.answer = (f) => ({ ...fail(f.id!, "busy", "сессия занята"), spans: [{ part: "host", ms: 3 }] });
+    const sent = await s.ask("message", { to: "site@laptop", text: "ещё" });
     const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
-    expect(rows.map((r) => [r.type, r.ok, r.word])).toEqual([["message", false, "forbidden"], ["message", true, undefined]]);
-    expect(rows[1]).toMatchObject({ trace: sent.trace, from: "pult~yuri@example.com", to: "site@laptop" });
-    expect(rows[1]!.spans?.map((x) => x.part)).toEqual(["host", "services"]);
-    expect(((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows).toHaveLength(2);
+    expect(rows.map((r) => [r.type, r.word])).toEqual([["message", "busy"]]);
+    expect(rows[0]).toMatchObject({ trace: sent.trace, from: "pult~yuri@example.com", to: "site@laptop", why: "сессия занята" });
+    expect(rows[0]!.spans?.map((x) => x.part)).toEqual(["host", "services"]);
+    expect(((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows).toHaveLength(1);
   });
 
   it("два флота в одной выкладке не видят записей друг друга", async () => {
@@ -157,8 +158,8 @@ describe("вход: предел ответа", () => {
     } finally {
       vi.useRealTimers();
     }
-    const rows = ((await s.ask("obs.recent", { failed: true })).result as { rows: ObsRow[] }).rows;
-    expect(rows.map((x) => [x.type, x.ok, x.word])).toEqual([["message", false, "timeout"]]);
+    const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
+    expect(rows.map((x) => [x.type, x.word])).toEqual([["message", "timeout"]]);
   });
 });
 

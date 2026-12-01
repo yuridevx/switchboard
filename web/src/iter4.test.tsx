@@ -77,7 +77,7 @@ describe("числа Host", () => {
 
 describe("оповещения о сбоях", () => {
   it("в настройку идут только отличия: порог машины по умолчанию не пишется, выключенные случаи пишутся явно", () => {
-    expect(alertsToSave({ rate: 0.3, offline: 10 })).toEqual({ rate: 0.3 });
+    expect(alertsToSave({ min: 30, offline: 10 })).toEqual({ min: 30 });
     expect(alertsToSave({ offline: 0, failed: false })).toEqual({ offline: 0, failed: false });
     expect(alertsToSave({ offline: 30, failed: undefined, to: ["~a@b.c"] })).toEqual({ offline: 30, to: ["~a@b.c"] });
   });
