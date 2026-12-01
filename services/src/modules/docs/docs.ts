@@ -6,8 +6,7 @@
 // жизнь ещё надо свести, уходит фабрике событием правила входа fixed; исход проверки пишет тот, кто часть держит.
 // Сессии проекта служба отвечает, что та должна иметь по своим тегам (doc.session): закреплённое, скилы, индекс; что из этого
 // сессии уже дано, знает её компьютер.
-// Записи — объект на проект: документы с текстом последней версии, части, связи, журнал, версии (номер и хэш файла) и отклонённые
-// предложения. Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
+// Записи — объект на проект: документы с текстом последней версии, части, связи, журнал и версии (номер и хэш файла). Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
   ANSWER_MAX, CALL_MS, docsChanged, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
@@ -32,7 +31,6 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS refs (src TEXT NOT NULL, part TEXT, dest TEXT)",
   "CREATE TABLE IF NOT EXISTS log (n INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, doc TEXT NOT NULL, part TEXT, who TEXT NOT NULL, what TEXT NOT NULL, text TEXT NOT NULL, words TEXT, session TEXT, rev INTEGER)",
   "CREATE TABLE IF NOT EXISTS ver (doc TEXT NOT NULL, rev INTEGER NOT NULL, at INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (doc, rev))",
-  "CREATE TABLE IF NOT EXISTS gone (id TEXT PRIMARY KEY)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
@@ -351,7 +349,7 @@ export const docs: Module = {
         // слово человека из сообщения, взятого в ход: новые части закреплены, изменённые слова заменяют прежние, часть без элемента снята
         for (const x of born) {
           ops.push(["INSERT INTO parts (id, doc, text, state, held, whole, who, at, words, session) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)", x.id, i.doc, x.words, fresh(x.held), x.held ?? null, said.who, now, said.words, session],
-            ["DELETE FROM gone WHERE id = ?", x.id], line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: titleOf(x.words), words: said.words, session, rev }));
+            line(now, { doc: i.doc, part: x.id, who: said.who, what: "yes", text: titleOf(x.words), words: said.words, session, rev }));
           fix.push({ id: x.id, doc: i.doc, text: x.words, held: x.held });
           const old = x.instead ? held.find((h) => h.id === x.instead) : undefined;
           if (old) ops.push(["DELETE FROM parts WHERE id = ?", old.id], ["DELETE FROM refs WHERE part = ?", old.id], line(now, { doc: i.doc, part: old.id, who: said.who, what: "drop", text: titleOf(old.text), words: said.words, session, rev }));
@@ -378,7 +376,7 @@ export const docs: Module = {
       } else {
         for (const x of born) ops.push(
           ["INSERT INTO parts (id, doc, text, state, held, whole, instead, who, at, words, session) VALUES (?, ?, ?, 'ask', ?, 0, ?, ?, ?, ?, ?)", x.id, i.doc, x.words, x.held ?? null, x.instead ?? null, by, now, i.words ?? null, session],
-          ["DELETE FROM gone WHERE id = ?", x.id], line(now, { doc: i.doc, part: x.id, who: by, what: "offer", text: titleOf(x.words), words: i.words, session, rev }));
+          line(now, { doc: i.doc, part: x.id, who: by, what: "offer", text: titleOf(x.words), words: i.words, session, rev }));
       }
 
       // связи: части других документов, которые страница показывает, и документы, места и код, на которые она ссылается
@@ -440,7 +438,7 @@ export const docs: Module = {
       const prompt = b.docs.flatMap((r): DocsFixed[] => {
         const k = kindOfDoc(r), tag = r.place === "" ? undefined : tagsOf(r).find((t) => mine.includes(t));
         if (k?.many || k?.skill || (r.place !== "" && !tag)) return [];
-        return b.parts.filter((p) => p.doc === r.id && fixed(p) && !p.whole).map((p) => ({ doc: r.id, part: p.id, title: titleOf(p.text), place: r.place, ...(tag ? { tag } : {}), at: p.at, text: p.text }));
+        return b.parts.filter((p) => p.doc === r.id && fixed(p) && !p.whole).map((p) => ({ doc: r.id, part: p.id, title: titleOf(p.text), place: r.place, ...(tag ? { tag } : {}), at: p.at, text: restOf(p.text).join("\n") }));
       });
       // скилы — документы вида с пометкой skill: текст скила — текст документа для агента
       const made = b.docs.filter((r) => kindOfDoc(r)?.skill);
@@ -525,7 +523,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 /** Страница сайта спрашивает свои части: POST /_sb/parts {ids, page} на адресе сайта. В ответе всё, что нужно пузырю части, — её
  *  заголовок и текст, состояние словами, чем держится, откуда она, имя её документа, где ещё показана и замечания службы к ней;
- *  own — документ самой страницы; gone — предложения, отклонённые словом «нет» прежнего устройства: страница прячет их элементы. Адрес не сайта или другой путь —
+ *  own — документ самой страницы. Адрес не сайта или другой путь —
  *  null: запрос идёт дальше. */
 export async function page(req: Request, env: Env): Promise<Response | null> {
   const url = new URL(req.url);
@@ -543,9 +541,8 @@ export async function page(req: Request, env: Env): Promise<Response | null> {
   }
   const ids = Array.isArray(q.ids) ? q.ids.filter((x): x is string => typeof x === "string") : [];
   // сайт без проекта документов не держит
-  if (!s.project) return json({ rows: [], own: null, gone: [], say: SAY_WORD });
+  if (!s.project) return json({ rows: [], own: null, say: SAY_WORD });
   const d = db(env, s.fleet, s.project), b = await book(d);
-  const gone = ids.length ? (await d.all<{ id: string }>(`SELECT id FROM gone WHERE id IN (${ids.map(() => "?").join(",")})`, ...ids)).map((x) => x.id) : [];
   const own = b.docs.find((r) => r.page === q.page);
   const notes = own?.notes ? (JSON.parse(own.notes) as Note[]) : [];
   const rows = b.parts.filter((p) => ids.includes(p.id)).map((p) => ({
@@ -553,5 +550,5 @@ export async function page(req: Request, env: Env): Promise<Response | null> {
     docTitle: docTitle(b, p.doc), shown: b.refs.filter((x) => x.part === p.id).map((x) => ({ id: x.src, title: docTitle(b, x.src) })),
     notes: notes.filter((n) => n.part === p.id).map((n) => n.text),
   }));
-  return json({ rows, own: own?.id ?? null, gone, say: SAY_WORD });
+  return json({ rows, own: own?.id ?? null, say: SAY_WORD });
 }

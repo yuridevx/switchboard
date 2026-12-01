@@ -104,7 +104,7 @@ export function SessionPage() {
         {t.tagDefs.map((d) => <button key={d.name} type="button" aria-pressed={on.includes(d.name)} data-tag={d.name} title={d.about} onClick={() => flip(d.name)}>{d.title ?? d.name}</button>)}
       </div>
       <section className="lgroup" data-layer="prompt">
-        <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.text.length, 0) + DOCS_BRIEF.length)}</span>
+        <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.title.length + p.text.length, 0) + DOCS_BRIEF.length)}</span>
         {[...new Set(prompt.map((p) => p.doc))].map((doc) => {
           const mine = prompt.filter((p) => p.doc === doc), by = mine[0]!.tag;
           return (
@@ -113,7 +113,7 @@ export function SessionPage() {
                 <span className="lrow-t">{titleOf(doc)}</span>
                 <span className="muted lrow-by">{by ?? t.pathOf(mine[0]!.place)}</span>
               </div>
-              {mine.map((p) => <p key={p.part} className="sfix" data-part={p.part}><span className="tlock" />{p.text}</p>)}
+              {mine.map((p) => <p key={p.part} className="sfix" data-part={p.part}><span className="tlock" />{p.text ? `${p.title}\n${p.text}` : p.title}</p>)}
             </div>
           );
         })}

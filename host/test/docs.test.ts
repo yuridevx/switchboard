@@ -27,9 +27,9 @@ afterEach(async () => {
 
 const ME = "coder@laptop";
 /** Закреплённое корня проекта: действует на любую сессию проекта. */
-const ROOT: DocsFixed = { doc: "charter", part: "not-author", title: "Не автор", place: "", at: 1, text: "### Не автор\nСрез проверяет не та сессия, что его писала" };
+const ROOT: DocsFixed = { doc: "charter", part: "not-author", title: "Не автор", place: "", at: 1, text: "Срез проверяет не та сессия, что его писала" };
 /** Закреплённое документа с тегом ui. */
-const UI: DocsFixed = { doc: "d-ui", part: "buttons", title: "Кнопки", place: "ui", tag: "ui", at: 5, text: "### Кнопки\nКнопка — одно действие" };
+const UI: DocsFixed = { doc: "d-ui", part: "buttons", title: "Кнопки", place: "ui", tag: "ui", at: 5, text: "Кнопка — одно действие" };
 const SKILL: DocsSkill = { doc: "deploy", about: "Как выкладывать", rev: 1, by: "~yuri@example.com", text: "# Выкладка\nНа флот выкладывает только CI." };
 const HEAD: DocsLine = { text: "# Сайт" };
 const CHARTER: DocsLine = { text: "- charter — Устав фабрики", doc: "charter", rev: 1, by: "~yuri@example.com" };
@@ -97,7 +97,6 @@ describe("старт процесса: системный промпт, скил
     expect(brief).toBeGreaterThanOrEqual(0);
     expect(fixed).toBeGreaterThan(brief);
     expect(append.slice(fixed)).toContain("### Не автор (документ charter)\nСрез проверяет не та сессия, что его писала");
-    expect(append).not.toContain("### Не автор\n");
     expect(lines()).toMatchObject([{ level: "info", callsign: ME, project: "site", why: "start", fixed: 1, skills: 1, index: 1 }]);
   });
 
@@ -275,7 +274,7 @@ describe("сверка на ходу", () => {
 
   // эталон 14 — чьё: слово пользователя 30 нояб. («в следующий ход, строкой»); 1 дек. — закреплённое приходит по тегам сессии
   it("эталон 14 · заметка по тегам: слово человека закрепило секцию в документе тега — у сессии с тегом «Теперь действует», у сессии без него тихо", async () => {
-    const FIGHT: DocsFixed = { doc: "d-fight", part: "tail", title: "Хвост боя", place: "fight", tag: "fight", at: 7, text: "### Хвост боя\nХвост боя — 3 с после удара" };
+    const FIGHT: DocsFixed = { doc: "d-fight", part: "tail", title: "Хвост боя", place: "fight", tag: "fight", at: 7, text: "Хвост боя — 3 с после удара" };
     let pinned = false;
     const s = await fleet((f) => ({ ...EMPTY, prompt: [ROOT, ...(pinned && tagsIn(f).includes("fight") ? [FIGHT] : [])], index: [HEAD, CHARTER] }));
     const fighter = await s.open("fighter", { project: "site", tags: ["fight"] });
@@ -296,7 +295,7 @@ describe("сверка на ходу", () => {
     const { q, proc } = await s.open("coder", { project: "site" });
     const seen = reloads(q);
     await proc.hook("UserPromptSubmit", prompt);
-    root = { ...ROOT, at: 2, text: "### Не автор\nСрез проверяет другая сессия, не автор" };
+    root = { ...ROOT, at: 2, text: "Срез проверяет другая сессия, не автор" };
     changed();
     expect(texts(await proc.hook("PostToolBatch", {}))).toEqual(["Документы проекта изменились:\n- Закреплённое изменено (документ charter): Не автор\n  Срез проверяет другая сессия, не автор"]);
     expect(seen).toHaveLength(0);
