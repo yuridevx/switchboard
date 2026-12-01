@@ -9,10 +9,12 @@ import { createContext, useContext } from "react";
 /** Порядок состояний в списках: сначала то, что требует внимания. */
 export const ORDER: EntityState[] = ["ask", "bad", "work", "none", "ok"];
 export const WORD: Record<EntityState, string> = { ok: "в порядке", bad: "не в порядке", ask: "ждёт слова", work: "в работе", none: "не оценено" };
-/** Порядок частей: что ждёт слова, закреплённое — от нарушенного к тому, что держится, — и свободное. */
-const PARTS: PartState[] = ["ask", "bad", "work", "none", "ok", "free"];
+/** Порядок частей: что ждёт слова, закреплённое — от нарушенного к тому, что держится, . */
+const PARTS: PartState[] = ["ask", "bad", "work", "none", "ok"];
 /** Как часто экран перечитывает документы сам; сверх этого — по концу хода рабочей сессии. */
 export const EVERY = 15_000;
+/** Слово человека из строки поиска — шаблоном для службы: знаки шаблона в нём — просто знаки. */
+export const asPattern = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export const stateWord = (k: KindDef | undefined, s: EntityState) => k?.states?.[s] ?? WORD[s];
 export const byState = <T extends { state: EntityState }>(a: T, b: T) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state);

@@ -12,7 +12,7 @@
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
-  PART_WORD, docGet, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
+  PART_WORD, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
   type Entity, type EntityState, type KindDef, type Part, type Say, type SessionRow, type Ticket,
 } from "@sb/protocol";
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
@@ -20,11 +20,12 @@ const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.bl
 import { Menu } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMarkdown, IconMessage, IconPhoto, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { newPath } from "../shell/NewSession.tsx";
 import { act } from "../api.ts";
+import { api } from "../api.ts";
 import { Failed, Lamp, useCall, useLabels } from "../common.tsx";
 import { STATE_LAMP } from "../lib/factory.ts";
 import { getLocal, setLocal, useLocal } from "../lib/local.ts";
@@ -33,7 +34,7 @@ import { ago } from "../lib/time.ts";
 import { Chat } from "../session/Conversation.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { ListPage, LogPage, LogRows, MapPage, NotesPage, TagPage, listOf } from "./docs/pages.tsx";
-import { DocRow, EVERY, Glyph, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, onKey, overviewsOf, parentOf, stateWord, useDocs, wholeKey, wordKey, type Note, type Overview, type DocsCtx, type Words } from "./docs/shared.tsx";
+import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, onKey, overviewsOf, parentOf, stateWord, useDocs, wholeKey, wordKey, type Note, type Overview, type DocsCtx, type Words } from "./docs/shared.tsx";
 
 /** Работа места — тикеты: показана рядом с видами сущностей. */
 const WORK = "~work";
@@ -125,10 +126,26 @@ const useRank = () => {
 /** Структура проекта, как файлы: места раскрываются, документы лежат на своих местах. Знаки документа и места: комментарии ждут
  *  отправки, нарушено, ждёт слова, замок — есть закреплённое. Документ без замка свободен: агент меняет его сам.
  *  find — слова поиска: вместо дерева — найденные службой документы всего проекта: по именам, описаниям, тегам и частям. */
+/** Текст документа для агента целиком: служба отдаёт его частями в пределе ответа, экран дочитывает по «дальше с». */
+function useAgentText(input: { project: string; doc: string; rev?: number } | null, refetch?: number) {
+  return useQuery({
+    queryKey: [docGet.name, input], enabled: input !== null, refetchInterval: refetch, retry: false,
+    queryFn: async () => {
+      const md: string[] = [];
+      for (let from: number | undefined = 1; from !== undefined;) {
+        const got: { md: string; next?: number } = await api.call(docGet, { ...input!, from });
+        md.push(got.md);
+        from = got.next;
+      }
+      return md.join("\n");
+    },
+  });
+}
+
 function Tree({ at, sel, name, find, pick }: { at: string; /** выбранная строка: место или документ */ sel: string; name: string; find: string; /** смена проекта — у имени корня */ pick?: React.ReactNode }) {
   const t = useDocs(), rank = useRank();
   const [opened, setOpened] = useLocal<string[]>(`docs.open.${t.project}`, []);
-  const found = useCall(docList, find ? { project: t.project, q: find } : null);
+  const found = useCall(docGrep, find ? { project: t.project, pattern: asPattern(find), mode: "docs" } : null);
   // место на пути к открытому раскрывается само
   useEffect(() => {
     const add = pathUp(at).filter((p) => !opened.includes(p));
@@ -155,7 +172,7 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
     );
   };
   if (find) {
-    const hits = [...(found.data?.docs ?? [])].sort((a, b) => rank(a) - rank(b));
+    const hits = (found.data?.found ?? []).flatMap((f) => t.rows.find((r) => r.id === f.doc) ?? []).sort((a, b) => rank(a) - rank(b));
     return (
       <nav className="ttree scroll" aria-label="Найдено" {...(found.data ? { "data-found": hits.length } : {})}>
         {hits.length ? hits.slice(0, 80).map((p) => docRow(p, 0, true)) : found.data && <span className="tnone tnofound">Ничего не найдено</span>}
@@ -441,8 +458,8 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
   const from = useLocation().state as { among?: string[]; sel?: string; rev?: number } | null, among = from?.among;
   // прежняя версия: её страница и её текст — из службы
   const old = from?.rev && from.rev !== (row.rev ?? 1) ? from.rev : undefined;
-  const past = useCall(docGet, old ? { project: t.project, doc: row.id, rev: old } : null);
-  const agentDoc = useCall(docGet, old ? null : { project: t.project, doc: row.id }, { refetch: EVERY });
+  const past = useAgentText(old ? { project: t.project, doc: row.id, rev: old } : null);
+  const agentDoc = useAgentText(old ? null : { project: t.project, doc: row.id }, EVERY);
   const url = row.page ? t.urlOf(row.page) : undefined;
   const frame = useRef<HTMLIFrameElement>(null);
   const [view, setView] = useState<View>("page");
@@ -524,7 +541,7 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
       {old && <div className="tver" data-rev={old}><span>Версия {old} из {row.rev ?? 1}</span><button type="button" className="gwhere" onClick={() => t.toPage(row.id)}>К текущей</button></div>}
       {!url ? <div className="hole" hidden={shown !== "page"} />
         : <iframe ref={frame} key={url} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={shown !== "page"} />}
-      {shown === "agent" && ((old ? past : agentDoc).error ? <Failed error={(old ? past : agentDoc).error} retry={() => void (old ? past : agentDoc).refetch()} /> : <AgentText id={row.id} md={(old ? past : agentDoc).data?.md} />)}
+      {shown === "agent" && ((old ? past : agentDoc).error ? <Failed error={(old ? past : agentDoc).error} retry={() => void (old ? past : agentDoc).refetch()} /> : <AgentText id={row.id} md={(old ? past : agentDoc).data} />)}
       {shown === "info" && <InfoView row={row} />}
     </>
   );

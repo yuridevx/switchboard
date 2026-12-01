@@ -63,9 +63,13 @@ await check(async (t) => {
     const md = (await t.must("doc.get", { project: PROJECT, doc })).md;
     if (!md.includes(`🟡 **${rule}**`) || !md.includes(work)) throw new Error(`текст для агента не тот: ${md.slice(0, 400)}`);
     // слово из рабочего текста находит документ
-    const found = (await t.must("doc.list", { project: PROJECT, q: `граф импортов` })).docs.some((d) => d.id === doc);
-    if (!found) throw new Error("поиск по рабочему тексту документ не нашёл");
-    return `${doc} · версия 1 · предложение от ${p.src.session} · рабочий текст в тексте для агента`;
+    // слово из рабочего текста находит строку; по её номеру чтение отдаёт ту же строку
+    const hit = (await t.must("doc.grep", { project: PROJECT, pattern: "граф импортов" })).found.find((d) => d.doc === doc);
+    if (!hit?.lines?.length) throw new Error("поиск по рабочему тексту документ не нашёл");
+    const [n, text] = hit.lines[0];
+    const read = (await t.must("doc.get", { project: PROJECT, doc, from: n, lines: 1 })).md;
+    if (read !== text) throw new Error(`строка ${n} из поиска и из чтения расходятся: «${text}» и «${read}»`);
+    return `${doc} · версия 1 · предложение от ${p.src.session} · рабочий текст в тексте для агента · поиск и чтение сошлись на строке ${n}`;
   });
 
   await t.step("человек говорит «да»: часть закреплена «на слове», источник — его слово; правило fixed завело тикет своему посту", async () => {
