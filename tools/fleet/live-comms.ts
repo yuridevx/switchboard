@@ -84,6 +84,23 @@ await check(async (t: any) => {
     return `задач у дочери ${tasks.length}, итог: ${short(results[0])}`;
   });
 
+  await stepTalk("сказанное голосом: сессии — тегом <voice> с услышанным, в истории — слова человека и пометка, тега в них нет", async () => {
+    const s = await t.session({ name: "cm-voice" });
+    const heard = "Сначала посмотрю, что \"уже\" есть";
+    const words = "Стоп, сначала покажи, что там сейчас";
+    await s.turn(words, { voice: { heard } });
+    // что получила модель, говорит она сама: строка её контекста с тегом
+    const got = (await s.turn(script(say("{в контексте <voice heard=}")))).text;
+    if (!got.includes('<voice heard="Сначала посмотрю, что &quot;уже&quot; есть">')) throw new Error(`тега с услышанным у модели нет: ${short(got, 120)}`);
+    const mine = (await s.history()).find((e: any) => e.type === "user" && e.voice);
+    if (!mine) throw new Error("в истории нет сообщения с пометкой голоса");
+    if (mine.voice.heard !== heard) throw new Error(`услышанное в истории — ${JSON.stringify(mine.voice)}`);
+    if (mine.message.content !== words) throw new Error(`слова человека в истории — ${short(String(mine.message.content), 120)}`);
+    // молчание до первого слова ответа — строкой журнала машины в истории флота
+    const line = t.lacks("clickhouse") ? "без ClickHouse не читается" : await t.wait("строка журнала voice.turn", async () => (await t.must("log.query", { msg: "voice.turn", session: s.callsign, limit: 5 })).lines[0]);
+    return `модель получила: ${short(got, 70)}; строка: ${JSON.stringify(line).slice(0, 110)}`;
+  });
+
   await stepTalk("история через сервер инструментов: подписей и счётчиков нет, номер события на месте; строка о вызове — в истории флота", async () => {
     const raw = JSON.stringify(await t.must("session.history", { to: child.callsign, limit: 50 }));
     const text = (await mcp("tools/call", { name: "session_history", arguments: { to: child.callsign, limit: 50 } })).content[0].text as string;

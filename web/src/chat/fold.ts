@@ -7,7 +7,7 @@ import { API_ERRORS, FALLBACK_WHY, modelName, REFUSAL_AREAS, TASK_END } from "./
 export type Msg = Record<string, any>;
 export type Part = { k: "text"; text: string; live?: boolean } | { k: "think"; text: string; live?: boolean } | { k: "tool"; id: string };
 export type Row =
-  | { k: "me"; key: string; uuid?: string; text: string; pics: string[]; /** файлы, загруженные с сообщением: имя, хэш и размер; у документа прежнего вида — только имя */ files?: Array<{ name: string; hash?: string; size?: number }>; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string }
+  | { k: "me"; key: string; uuid?: string; text: string; pics: string[]; /** файлы, загруженные с сообщением: имя, хэш и размер; у документа прежнего вида — только имя */ files?: Array<{ name: string; hash?: string; size?: number }>; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string; /** сказано голосом; heard — на каких словах ответа человек перебил */ voice?: { heard?: string } }
   | { k: "in"; key: string; uuid?: string; via: "session" | "owner" | "service"; from: string; /** вид входящего от флота: его называет машина */ kind?: Kind; /** номер вопроса или вид и ключ обращения */ ref?: string; tag?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: Array<{ name: string; hash?: string; size?: number }> }
   | { k: "reply"; key: string; parts: Part[] }
   | { k: "cmd"; key: string; name: string; args: string; out?: string }
@@ -240,7 +240,7 @@ function text(v: View, m: Msg, body: string, pics: string[]) {
   const content = m.message?.content;
   const docs = Array.isArray(content) ? (content as Msg[]).filter((b) => b.type === "document").map((b) => String(b.title ?? "документ")) : [];
   const files = [...docs.map((name) => ({ name })), ...((m.files as Array<{ name: string; hash?: string; size?: number }> | undefined) ?? [])];
-  push(v, { k: "me", uuid: m.uuid, text: body, pics, ...(files.length ? { files } : {}), ...(typeof m.from === "string" ? { from: m.from } : {}), ...(state ? { state } : {}), ...(state === "lost" && typeof m._why === "string" ? { why: m._why } : {}) });
+  push(v, { k: "me", uuid: m.uuid, text: body, pics, ...(files.length ? { files } : {}), ...(typeof m.from === "string" ? { from: m.from } : {}), ...(state ? { state } : {}), ...(state === "lost" && typeof m._why === "string" ? { why: m._why } : {}), ...(m.voice ? { voice: m.voice } : {}) });
 }
 
 function user(v: View, m: Msg) {

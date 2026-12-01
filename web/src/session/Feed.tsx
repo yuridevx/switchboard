@@ -3,7 +3,7 @@
 import { CopyButton, Text } from "@mantine/core";
 import {
   IconAlertTriangle, IconAnchor, IconArchive, IconBell, IconBolt, IconBook, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
-  IconGitBranch, IconInfoCircle, IconMessageQuestion, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
+  IconGitBranch, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
 } from "@tabler/icons-react";
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
@@ -298,16 +298,21 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const state = r.state;
   const other = r.from && env.me && !r.from.endsWith(env.me) ? r.from : "";
   const dim = state === "queued" || state === "sending" || state === "cancelled" || state === "lost";
+  const rewind = (!state || state === "sent") && !!r.uuid && !!env.rewind && env.canAct;
+  const note = !!state && !!ME_NOTE[state];
+  // сказано голосом — значок в строке пометок сообщения; перебил — на каких словах ответа
+  const mark = r.voice && <><IconMicrophone size={13} aria-label="Сказано голосом" />{r.voice.heard && <span>перебил на «…{r.voice.heard}»</span>}</>;
   return (
     <div className={`me${dim ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-state={state}>
       {other && <div className="me-from mono">{other.replace(/^.*~/, "")}</div>}
       <Long text={r.text} />
       <Pics pics={r.pics} />
       {r.files?.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}
-      {(!state || state === "sent") && r.uuid && env.rewind && env.canAct && <div className="me-note"><button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button></div>}
-      {state && ME_NOTE[state] && (
+      {mark && !rewind && !note && <div className="me-note">{mark}</div>}
+      {rewind && <div className="me-note">{mark}<button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button></div>}
+      {note && (
         <div className="me-note">
-          {ME_NOTE[state]}{state === "lost" && r.why ? `: ${r.why}` : ""}
+          {mark}{ME_NOTE[state!]}{state === "lost" && r.why ? `: ${r.why}` : ""}
           {state === "queued" && r.uuid && env.cancel && <button type="button" className="linkbtn" onClick={() => env.cancel!(r.uuid!)}>Отменить</button>}
           {state === "lost" && r.uuid && env.resend && <button type="button" className="linkbtn" onClick={() => env.resend!(r.uuid!)}>Отправить ещё раз</button>}
           {state === "lost" && r.uuid && env.drop && <button type="button" className="linkbtn" onClick={() => env.drop!(r.uuid!)}>Убрать</button>}

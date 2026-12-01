@@ -317,3 +317,22 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
 .steppage .svgview, .steppage .filetext { max-height: none; margin-inline: auto; }
 /* кнопка-картинка на всю колонку: у SVG нет своей ширины */
 .picbtn.fill { width: 100%; box-sizing: border-box; }
+
+/* разговор голосом: кнопка микрофона показывает, чья сейчас очередь; слова человека в поле — пока он говорит */
+.mic[data-voice="hearing"] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-busy) 35%, transparent); }
+.mic[data-voice="speaking"] { background: var(--st-idle); }
+textarea[data-heard] { color: var(--muted); font-style: italic; }
+.me-note svg { flex: none; align-self: center; }
+
+/* низ разговора: рамка, в ней сверху — о чём сообщение (ставит экран-хозяин) и текст (три строки в покое, дальше растёт сам),
+   под текстом одна строка кнопок: слева скрепка и микрофон, справа прервать и отправить */
+.composer-box { border: 1.5px solid var(--line); border-radius: 13px; background: var(--surface); padding: 7px 8px; transition: border-color .12s; }
+.composer-box:focus-within { border-color: var(--mantine-color-text); }
+.composer-box > .mantine-Group-root { flex-wrap: wrap; gap: 2px 6px; align-items: center; margin-top: 0; justify-content: flex-end; }
+.composer-box > .mantine-Group-root > [aria-label="Приложить файл"] { margin-right: auto; }
+.composer-box > .mantine-Group-root:has(> .mic) > [aria-label="Приложить файл"] { margin-right: 0; }
+.composer-box > .mantine-Group-root > .mic { margin-right: auto; }
+.composer-box .mantine-Textarea-root { order: -1; flex: 1 1 100% !important; }
+.composer-box .mantine-Textarea-input { border: 0 !important; background: none; box-shadow: none; padding: 4px 6px 6px; min-height: 52px; font-size: 14.5px; line-height: 1.45; }
+.composer-box .attach { margin: 2px 4px 4px; }
+.composer-box + .composer-opts { margin: 6px 0 0; }

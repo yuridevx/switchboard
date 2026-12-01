@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история страницами, лента по подписке с номерами, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, в очереди, принято, не ушло. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { message, messageCancel, sessionCall, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type Frame, type Priority, type SdkEvent } from "@sb/protocol";
+import { message, messageCancel, sessionCall, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type Frame, type Priority, type SdkEvent, type Voice } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
@@ -53,7 +53,7 @@ export type Aside = { id: string; q: string; a?: string; state: "wait" | "done" 
 export type Talk = {
   view: View; events: SdkEvent[]; loading: boolean; error: unknown; more: boolean; loadMore(): void;
   /** отправить: сообщение сразу в ленте; отказ — оно остаётся с пометкой «не ушло» */
-  send(text: string, files?: FileOut[], priority?: Priority): Promise<boolean>;
+  send(text: string, files?: FileOut[], priority?: Priority, voice?: Voice): Promise<boolean>;
   /** снять своё сообщение с очереди сессии; снято — его текст, чтобы вернуть в поле ввода */
   cancel(id: string): Promise<string | null>;
   /** отправить ещё раз то, что не ушло */
@@ -162,12 +162,12 @@ export function useTalk(callsign: string): Talk {
     });
   }, [callsign]);
 
-  const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority) => {
+  const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice) => {
     const id = `local-${++localSeq}`;
     sent.current.set(id, { text, files, priority });
-    setEvents((e) => [...e, { type: "user", uuid: id, message: { role: "user", content: text }, _local: true, _state: "sending", ...(files?.length ? { files } : {}) } as SdkEvent]);
+    setEvents((e) => [...e, { type: "user", uuid: id, message: { role: "user", content: text }, _local: true, _state: "sending", ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) } as SdkEvent]);
     try {
-      const r = await api.call(message, { to: callsign, text, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}) });
+      const r = await api.call(message, { to: callsign, text, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
       sent.current.delete(id);
       setEvents((e) => (r.uuid ? bindLocal(e, id, r.uuid, r.queued ? "queued" : "sent") : setState(e, id, r.queued ? "queued" : "sent")));
       return true;

@@ -108,6 +108,20 @@ describe("знание о флоте", () => {
     expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/memory"))).toHaveLength(1);
     expect(RULES.length).toBeLessThanOrEqual(4096);
   });
+
+  // чьё: код — дизайн «Разговор голосом»: сказанное голосом приходит в теге <voice>; о нём говорит блок входящего, справка архитектуры называет тег
+  it("голос: тег <voice> назван только в блоке «Что приходит во ввод», строка «сказанное голосом» одна; справка архитектуры называет <voice>", () => {
+    const lines = RULES.split("\n");
+    const head = lines.indexOf("Что приходит во ввод");
+    const tail = lines.indexOf("", head);
+    expect(head).toBeGreaterThan(0);
+    const voiced = lines.flatMap((l, i) => (l.includes("<voice>") ? [i] : []));
+    expect(voiced.length).toBeGreaterThan(0);
+    for (const i of voiced) expect(i > head && i < tail, `строка ${i} о <voice> вне блока входящего`).toBe(true);
+    expect(lines.filter((l) => l.includes("сказанное голосом"))).toHaveLength(1);
+    expect(RULES.length).toBeLessThanOrEqual(4096);
+    expect(GUIDES.find((g) => g.uri === "fleet://guide/architecture")!.text).toContain("<voice>");
+  });
 });
 
 describe("ответ инструмента — только нужное модели", () => {

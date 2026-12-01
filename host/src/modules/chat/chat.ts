@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, kindOf, notice, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FileIn, type Frame, type Kind, type Peer, type Priority, type SessionState } from "@sb/protocol";
+import { findModels, kindOf, notice, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FileIn, type Frame, type Kind, type Peer, type Priority, type SessionState, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import type { AccountsApi } from "../accounts/contract.ts";
 import { split, type FilesApi } from "../files/contract.ts";
@@ -69,6 +69,10 @@ export type ChatApi = {
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
   `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v as string)}"`).join("")}>\n${text}\n</fleet>`;
 const ENVELOPE = /^<fleet ([^>]*)>\n([\s\S]*)\n<\/fleet>\s*$/;
+/** Сказанное голосом — тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
+ *  Собирает и разбирает тег только этот модуль: лента и история отдают слова человека и пометку voice. */
+export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
+const VOICE = /^<voice(?: heard="([^"]*)")?>\n([\s\S]*)\n<\/voice>\s*$/;
 
 /** Только переписка с людьми: их сообщения, сообщения им, вопросы человеку и ответы на них. */
 export function peopleOnly<T extends { type?: string; peer?: { from: string }; message?: { content?: unknown } }>(events: T[]): T[] {
@@ -90,6 +94,11 @@ export function peopleOnly<T extends { type?: string; peer?: { from: string }; m
 function seen<T extends { message?: { content?: unknown } }>(m: T): T {
   const c = m.message?.content;
   const text = typeof c === "string" ? c : Array.isArray(c) && (c[0] as Block | undefined)?.type === "text" ? ((c[0] as Block).text ?? "") : "";
+  const said = VOICE.exec(text);
+  if (said) {
+    const cut = split(said[2]!);
+    return { ...m, message: { ...m.message, content: cut?.text ?? said[2]! }, voice: said[1] === undefined ? {} : { heard: unesc(said[1]) }, ...(cut ? { files: cut.files } : {}) };
+  }
   const tag = ENVELOPE.exec(text);
   if (!tag) {
     const cut = typeof c === "string" ? split(c) : null;
@@ -145,6 +154,8 @@ export function make(): Module {
   const said = new Map<string, Array<{ who: string; words: string }>>();
   /** идущий ход уже взял своё первое сообщение */
   const begun = new Set<string>();
+  /** сказанное голосом ждёт первого слова ответа: когда принято и перебил ли человек; model — модель ответа, начатого после него */
+  const voiced = new Map<string, { at: number; cut: boolean; model?: string }>();
   /** идущий или последний ход начал человек */
   const led = new Map<string, boolean>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
@@ -359,7 +370,7 @@ export function make(): Module {
       return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(title ? { title } : {}), ...(now ? { doing: now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
-      async message({ to, text, files: attached, priority = "next" }: { to: string; text: string; files?: FileIn[]; priority?: Priority }, ctx: Ctx) {
+      async message({ to, text, files: attached, priority = "next", voice }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice }, ctx: Ctx) {
         const command = MODEL_COMMAND.exec(text.trim());
         if (command) return setModel(to, (command[1] ?? "").trim(), ctx);
         const s = session(to);
@@ -374,7 +385,9 @@ export function make(): Module {
         // человек пишет без тега
         const { people = [], unread = [] } = part(s);
         merge(s, { people: [...new Set([...people, person])], unread: unread.filter((p) => p !== person), asker: from });
-        const r = deliver(s, from, text, body, randomUUID(), priority);
+        // сказано голосом — тегом: сессия знает, что ответ слушают; молчание до первого слова ответа уйдёт строкой журнала
+        const r = deliver(s, from, text, voice ? voiceTag(body, voice) : body, randomUUID(), priority);
+        if (voice) voiced.set(to, { at: host.clock.now(), cut: priority === "now" });
         s.sync();
         return r;
       },
@@ -464,6 +477,16 @@ export function make(): Module {
       event(s, msg) {
         const cs = s.callsign;
         if (msg?.type === "result" && typeof msg.result === "string") results.set(cs, msg.result);
+        // первое слово ответа, начатого после сказанного голосом: сколько сессия молчала
+        const v = voiced.get(cs);
+        if (v && msg?.type === "stream_event" && !msg.parent_tool_use_id) {
+          const e = msg.event;
+          if (e?.type === "message_start") v.model = String(e.message?.model ?? "");
+          else if (v.model !== undefined && e?.type === "content_block_delta" && e.delta?.type === "text_delta") {
+            voiced.delete(cs);
+            host.log.info("voice.turn", { callsign: cs, cut: v.cut, model: v.model, first_ms: host.clock.now() - v.at });
+          }
+        }
         if ((msg?.type === "assistant" || msg?.type === "user") && typeof msg.uuid === "string" && !msg.parent_tool_use_id) lastUuid.set(cs, msg.uuid);
         if (msg?.type === "result") {
           // итог хода — и в историю: время, шаги, цена, токены
@@ -536,6 +559,7 @@ export function make(): Module {
         // процесса нет — очереди ввода и идущих работ у него тоже нет; принятое и не взятое ушло вместе с ним
         if (state === "stopped" || state === "failed") {
           queued.delete(s.callsign);
+          voiced.delete(s.callsign);
           if (part(s).opens?.length || part(s).open) merge(s, { opens: [], open: false });
         }
         if (state === "stopped" || state === "failed" || (state === "starting" && s.info.launch !== "attach")) running.delete(s.callsign);
@@ -556,6 +580,7 @@ export function make(): Module {
         compacting.delete(cs);
         running.delete(cs);
         results.delete(cs);
+        voiced.delete(cs);
         ask.forget(cs);
       },
     },

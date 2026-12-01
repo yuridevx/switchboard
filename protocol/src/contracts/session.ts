@@ -182,11 +182,15 @@ export type FileIn = z.infer<typeof FileIn>;
 /** Срочность сообщения занятой сессии: now — прервать ход и взять сейчас; next — после нынешнего шага (по умолчанию). Набор объявлен один раз — здесь. */
 export const Priority = z.enum(["now", "next"]);
 export type Priority = z.infer<typeof Priority>;
+/** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
+export const Voice = z.object({ heard: z.string().optional() });
+export type Voice = z.infer<typeof Voice>;
 
 export const message = request("message", {
   owner: "host-chat", target: "session",
   tool: "Написать сессии флота. Бери, чтобы дать задачу дочери, ответить соседу, сообщить новость. Человеку — reach_send. to — позывной вида site@laptop; text — сообщение; priority: next (по умолчанию) — после нынешнего шага адресата, now — прервать его ход; files — файлы из хранилища флота, каждый {name, hash, size}, как в ответе file_send: встанут в uploads/ папки адресата. Текст «/model слова» меняет модель адресата: слова — часть имени модели, семейство или провайдер. Ответ: uuid и queued — адресат занят, сообщение ждёт; model — «/model» поставило эту модель. Отказы: stopped — сессия остановлена: session_start; many_models — под слова подошло несколько моделей, в отказе список.", example: {"to":"coder@server","text":"Собери срез 2 и пришли номер коммита"},
-  input: z.object({ to: Callsign, text: z.string(), files: z.array(FileIn).optional(), priority: Priority.optional() }),
+  /** voice — человек сказал это голосом и слушает ответ; heard — последние слова ответа, которые он услышал, когда перебил. */
+  input: z.object({ to: Callsign, text: z.string(), files: z.array(FileIn).optional(), priority: Priority.optional(), voice: Voice.optional() }),
   /** queued — сессия занята, сообщение ждёт в очереди; uuid — его номер: по нему приходит статус в ленте и отмена */
   /** model — «/model слова» поставило сессии эту модель: в разговор команда не ушла */
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional(), model: z.string().optional() }).loose(),

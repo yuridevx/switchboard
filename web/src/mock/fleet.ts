@@ -653,7 +653,7 @@ export function createMock(o: MockOptions = {}) {
       const content = String(f.text);
       // от сессии — тегом с видом: отправитель — родитель адресата, значит задача; человек пишет без тега
       const sender = typeof f.from === "string" && kindOf(f.from) === "session" ? f.from : undefined;
-      const event = sender ? { ...peer(sender, String(f.text), now(), s.spec.parent === sender ? "task" : "message"), uuid } : ({ type: "user", uuid, from: MY_ADDR, timestamp: new Date(now()).toISOString(), message: { role: "user", content }, ...(files.length ? { files } : {}) } as Ev);
+      const event = sender ? { ...peer(sender, String(f.text), now(), s.spec.parent === sender ? "task" : "message"), uuid } : ({ type: "user", uuid, from: MY_ADDR, timestamp: new Date(now()).toISOString(), message: { role: "user", content }, ...(files.length ? { files } : {}), ...(f.voice ? { voice: f.voice } : {}) } as Ev);
       if (s.state === "busy" && f.priority !== "now") {
         (queue.get(c) ?? (queue.set(c, []), queue.get(c)!)).push({ uuid, text: String(f.text), from: MY_ADDR, at: now(), event });
         // сообщение в очереди видно зрителям сразу, а в разговор попадает, когда его возьмёт ход
