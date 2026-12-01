@@ -43,11 +43,12 @@ export function checkOutcome(c: { run: string; for: string }, r: { state: string
  *  тикеты из одной очереди (нет — одна); свободная берёт срочный, потом старший. check — проверка «сдал»: её запускает машина сессии
  *  перед вердиктом, {id} в команде — номер тикета. context — что с разговором сессии на границе тикетов: keep (нет — оно) — продолжается;
  *  thread — продолжается, пока у тикетов один предмет (key), перед другим начинается заново, а тикеты одного предмета идут одной сессии по
- *  очереди; fresh — заново перед каждым тикетом. givers — посты, чьи сессии вправе давать этому посту работу; нет — любой. */
+ *  очереди; fresh — заново перед каждым тикетом. givers — посты, чьи сессии вправе давать этому посту работу; нет — любой.
+ *  tags — теги проекта у сессий поста: по ним сессия получает закреплённое, заметки и индекс документов. */
 export const Context = z.enum(["keep", "thread", "fresh"]);
 export type Context = z.infer<typeof Context>;
 export const PostDef = z.strictObject({
-  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), for: Term,
+  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), for: Term,
   size: z.number().int().min(1).optional(), check: Check.optional(), context: Context.optional(), givers: z.array(Name).min(1).optional(),
 });
 /** Позывные сессий поста: первая зовётся именем поста, остальные — имя-2, имя-3. Правило одно: службы и экран берут имена отсюда. */
@@ -81,10 +82,11 @@ export type EntityState = z.infer<typeof EntityState>;
  *  many — документов этого вида сотни (эталоны, случаи): в структуре они не стоят по одному, место показывает их плиткой
  *  и списком, а в оглавление для агента идут числом. once — вид одноразовых документов (срез, разбор): такой документ стоит
  *  в оглавлении для агента, только пока в нём есть закреплённое или предложение. must — схема вида: блоки, которые обязаны
- *  быть на странице документа (name — id блока на странице). */
+ *  быть на странице документа (name — id блока на странице). skill — документы этого вида — скилы сессий проекта: имя документа —
+ *  имя скила, описание документа — описание скила, текст для агента — текст скила; сессии получают их штатным путём Claude Code. */
 export const KindDef = z.strictObject({
   name: Name, title: z.string().min(1), one: z.string().optional(), about: z.string().optional(),
-  states: z.partialRecord(EntityState, z.string()).optional(), many: z.boolean().optional(), once: z.boolean().optional(), all: z.boolean().optional(),
+  states: z.partialRecord(EntityState, z.string()).optional(), many: z.boolean().optional(), once: z.boolean().optional(), skill: z.boolean().optional(),
   must: z.array(z.strictObject({ name: z.string(), title: z.string() })).optional(),
 });
 export type KindDef = z.infer<typeof KindDef>;
@@ -92,6 +94,11 @@ export type KindDef = z.infer<typeof KindDef>;
  *  когда его предмет (key) — путь этого места или места ниже. */
 export const PlaceDef = z.strictObject({ path: z.string().min(1), title: z.string().min(1), about: z.string().optional() });
 export type PlaceDef = z.infer<typeof PlaceDef>;
+/** Тег проекта — словарь устава: имя (им помечают документы и его выбирает сессия), слово для людей и одна строка, что он значит.
+ *  Сессия с тегом получает закреплённое его документов в системный промпт и заметки об их изменениях; документы тега стоят в её
+ *  индексе. index — документы тега стоят в индексе каждой сессии проекта, и той, что тег не выбирала. */
+export const TagDef = z.strictObject({ name: z.string().min(1), title: z.string().optional(), about: z.string().optional(), index: z.boolean().optional() });
+export type TagDef = z.infer<typeof TagDef>;
 /** Правила, которые зовёт по имени сама платформа. Машина — в проекте сессии, с которой случилось событие: account — вход аккаунта или ключа
  *  провайдера не принят (ключ события — имя аккаунта); model — ответила не та модель, что в документе сессии (ключ — позывной); правила у
  *  проекта нет — событие остаётся строкой журнала машины. Служба «Фабрика»: stop — тикет встал не по слову своей сессии и не по слову
@@ -113,6 +120,8 @@ export const FactoryDef = z.strictObject({
   kinds: z.array(KindDef).default([]),
   /** места проекта: дерево, по которому лежат документы и работа */
   places: z.array(PlaceDef).default([]),
+  /** теги проекта: по ним сессии получают закреплённое, заметки и индекс */
+  tags: z.array(TagDef).default([]),
   /** проверка документов закрытыми вопросами: shadow — посты теневых исполнителей; им уходит то же задание, что ведущему
    *  (посту правила put), а их ответы только записываются — так сравнивают, кто отвечает лучше */
   probes: z.strictObject({ shadow: z.array(Name).default([]) }).optional(),

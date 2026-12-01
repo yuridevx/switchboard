@@ -322,7 +322,7 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
   // документ сессии поста — из определения поста (сессии нет — машина откроет её); сессии вне определения — без документа
   const post = def?.posts ? postOf(def.posts, session)?.post : undefined;
   const spec = post
-    ? ({ name, cwd: post.cwd, project, key: post.key, model: post.model, ...(post.pieces ? { pieces: post.pieces } : {}), ...(post.title ? { title: post.title } : {}) } as Spec)
+    ? ({ name, cwd: post.cwd, project, key: post.key, model: post.model, ...(post.pieces ? { pieces: post.pieces } : {}), ...(post.tags ? { tags: post.tags } : {}), ...(post.title ? { title: post.title } : {}) } as Spec)
     : undefined;
   // заметки, которых сессия ещё не получала: после последней выданной ей, а у новой сессии тикета — после последнего вердикта.
   // Номер последней заметки тикета запоминается в записи: что придёт позже, сессия увидит до того, как тикет закроет
@@ -710,6 +710,7 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
   for (const [name, post] of Object.entries(def.posts)) {
     place(`posts.${name}.at`, post.at);
     for (const p of post.pieces ?? []) if (!repos.includes(splitPiece(p)?.repo ?? "")) errors.push(`posts.${name}.pieces: роли ${p} нет в репозиториях флота (${REPOS})`);
+    for (const t of post.tags ?? []) if (!def.tags.some((x) => x.name === t)) errors.push(`posts.${name}.tags: тега ${t} нет в словаре tags`);
     // вторая и следующие сессии поста зовутся имя-2, имя-3: такое имя не должно быть занято
     for (const session of postSessions(name, post).slice(1).map(sessionName)) if (def.posts[session]) errors.push(`posts.${name}.size: имя сессии ${session} занято постом`);
     for (const g of post.givers ?? []) if (!def.posts[g]) errors.push(`posts.${name}.givers: поста ${g} нет в posts`);
@@ -936,7 +937,7 @@ export const factory: Module = {
           const name = sessionName(callsign);
           const r = await toMachine(w, ctx.fleet, ctx.trace, {
             type: "session.open", to: p.at, mkdir: true,
-            spec: { name, cwd: p.cwd, key: p.key, model: p.model, project: i.project, ...(p.pieces ? { pieces: p.pieces } : {}), ...(p.title ? { title: p.title } : {}) },
+            spec: { name, cwd: p.cwd, key: p.key, model: p.model, project: i.project, ...(p.pieces ? { pieces: p.pieces } : {}), ...(p.tags ? { tags: p.tags } : {}), ...(p.title ? { title: p.title } : {}) },
           });
           if (r.ok) opened.push(callsign);
           else failed.push({ post: name, why: r.why });

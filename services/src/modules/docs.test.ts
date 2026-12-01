@@ -1,10 +1,11 @@
 // Эталоны службы «Документы» (дизайн «Документ — один файл», слово пользователя 30 нояб.): документ — один файл страницы, служба
-// читает из него всё сама. Номер эталона — номер в дизайне; эталоны дизайна «Документы», чьё свойство сохранилось (слово только с
-// устройства человека, тикет правила fixed, «нет» и «снять», документ целиком, проверка, оглавление, журнал, ответ странице), идут
-// без номера, с источником над тестом. Версию кладёт машина так же, как в жизни: файл — в хранилище флота, запись — doc.store.
+// читает из него всё сама. Часть документа — секция страницы (дизайн «Скилы из документов»). Номер эталона — номер в дизайне;
+// эталоны дизайна «Документы», чьё свойство сохранилось (слово только с устройства человека, тикет правила fixed, «снять», документ
+// целиком, проверка, оглавление, журнал, ответ странице), идут без номера, с источником над тестом. Версию кладёт машина так же, как
+// в жизни: файл — в хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
-import { ANSWER_MAX, BRIEF_MAX, type Entity, type Found, type LogEntry, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
+import { ANSWER_MAX, type DocsFixed, type DocsLine, type DocsSkill, type Entity, type Found, type LogEntry, LINE_MAX, type Note, type Part, type Ref, type Reply, type SessionRow, type Ticket } from "@sb/protocol";
+import { appliedFleet, factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { type Op, records } from "../records.ts";
 import { readPage } from "./docs/page.ts";
@@ -23,14 +24,17 @@ const KINDS = [
   { name: "etalon", title: "Эталоны", one: "эталон", many: true },
   { name: "view", title: "Срезы", one: "срез", once: true },
   { name: "flow", title: "Флоу", one: "флоу", must: [{ name: "scene", title: "Картинка" }] },
+  { name: "skill", title: "Скилы", one: "скил", skill: true },
 ];
 const PLACES = [{ path: "fight", title: "Бой" }, { path: "fight/dodge", title: "Уворот" }];
+/** Словарь тегов устава: «общее» стоит в индексе каждой сессии. */
+const TAGS = [{ name: "бой", title: "Бой" }, { name: "ui", title: "Интерфейс" }, { name: "общее", index: true }];
 
 const session = (callsign: string, project?: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", ...(project ? { project } : {}) }, by: YURI, since: 1 });
 
-/** Флот с применённым уставом проекта «site»: пост lead, виды, места; сайта в уставе нет. rule — правило входа fixed. */
+/** Флот с применённым уставом проекта «site»: пост lead, виды, места, теги; сайта в уставе нет. rule — правило входа fixed. */
 async function fleet(o: { rule?: boolean } = {}): Promise<Stand> {
-  const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on: o.rule === false ? [] : [RULE], kinds: KINDS, places: PLACES });
+  const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on: o.rule === false ? [] : [RULE], kinds: KINDS, places: PLACES, tags: TAGS });
   s.state.sessions = [session(CS, "site"), session(OTHER, "site"), session(LONER)];
   return s;
 }
@@ -48,8 +52,13 @@ function page(body: string | string[], o: Head = {}): string {
   const work = o.work !== undefined ? `<script type="text/markdown">\n${o.work}\n</script>\n` : "";
   return `<!doctype html><html><head>${head.join("")}</head><body>\n${[body].flat().join("\n")}\n${work}</body></html>`;
 }
-/** Элемент части: слова — его текст; attrs — data-held, data-instead, data-tip. */
-const el = (id: string, text: string, attrs = "") => `<p data-part="${id}"${attrs}>${text}</p>`;
+/** Секция-часть: блок с именем части, заголовок h2 — её имя для людей, строки — абзацами; attrs — data-held, data-instead, data-tip. */
+const el = (id: string, title: string, attrs = "", lines: string[] = []) =>
+  `<section data-block id="${id}" data-part="${id}"${attrs}><h2>${title}</h2>${lines.map((l) => `<p>${l}</p>`).join("")}</section>`;
+/** Текст секции для агента: заголовок с «## », под ним строки. */
+const textOf = (title: string, lines: string[] = []) => [`## ${title}`, ...lines].join("\n");
+/** Показ части другого документа: имя части на простом элементе. */
+const shown = (id: string, text: string) => `<p data-part="${id}">${text}</p>`;
 
 const P1 = "Уворот не прерывает удар", P2 = "Неуязвимость — 0.3 с", WORDS = "уворот не должен прерывать удар";
 
@@ -59,7 +68,7 @@ async function put(s: Stand, doc: string, html: string, fields: Record<string, u
   return s.ask("doc.store", { callsign, doc, hash: f.hash, size: f.size, why: "первая версия", ...fields }, "klaptop");
 }
 /** Слова человека (по умолчанию — Юра со своего устройства). */
-const say = (s: Stand, says: { part?: string; doc?: string; word: "yes" | "no" | "drop" }[], as = "kyura1", sayAs?: string) => s.ask("doc.say", { project: "site", says }, as, sayAs);
+const say = (s: Stand, says: { part?: string; doc?: string; word: "yes" | "drop" }[], as = "kyura1", sayAs?: string) => s.ask("doc.say", { project: "site", says }, as, sayAs);
 const result = <T>(r: Reply): T => {
   expect(r).toMatchObject({ ok: true });
   return r.result as T;
@@ -73,6 +82,11 @@ type Grep = { found: Found[]; more?: { docs: number; hits: number } };
 const grep = async (s: Stand, pattern: string, fields: { place?: string; mode?: "lines" | "docs"; around?: number } = {}) => result<Grep>(await s.ask("doc.grep", { project: "site", pattern, ...fields }));
 const logOf = async (s: Stand, fields: Record<string, unknown> = {}) => result<{ log: LogEntry[] }>(await s.ask("doc.log", { project: "site", ...fields })).log;
 const partOf = async (s: Stand, id: string) => (await list(s)).parts.find((p) => p.id === id);
+type Brief = { prompt: DocsFixed[]; skills: DocsSkill[]; index: DocsLine[]; unknown: string[] };
+/** Что сессия проекта с тегами tags должна иметь от документов. */
+const brief = async (s: Stand, tags?: string[]) => result<Brief>(await s.ask("doc.session", { project: "site", ...(tags ? { tags } : {}) }));
+/** Документы в индексе сессии — по порядку строк. */
+const indexed = (b: Brief) => b.index.flatMap((l) => (l.doc ? [l.doc] : []));
 const ticketOf = async (s: Stand, id: string) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { ticket: id })).tickets[0]!;
 /** Адрес, на котором служба держит страницы документов проекта. */
 const docsUrl = async (s: Stand) => result<{ url: string }>(await s.ask("site.get", { name: "docs-site" })).url;
@@ -192,9 +206,10 @@ describe("документы: замок и слово человека", () => 
     const r = await put(s, "plan", page(el("p1", "Уворот прерывает удар")), { why: "поменял правило" });
     expect(r).toMatchObject({ ok: false, error: "fixed_changed" });
     expect(r.why).toContain("p1");
-    // те же слова с другими пробелами — те же слова
-    expect(result<Stored>(await put(s, "plan", page(el("p1", `  Уворот   не\nпрерывает удар `)), { why: "перенос строки" })).rev).toBe(2);
-    expect(await partOf(s, "p1")).toMatchObject({ text: P1, state: "none" });
+    // те же слова с другими пробелами и переносами — те же слова
+    const spaced = `<section data-block id="p1" data-part="p1">\n  <h2>  Уворот   не\nпрерывает удар </h2>\n</section>`;
+    expect(result<Stored>(await put(s, "plan", page(spaced), { why: "перенос строки" })).rev).toBe(2);
+    expect(await partOf(s, "p1")).toMatchObject({ title: P1, text: textOf(P1), state: "none" });
   });
 
   // эталон 4 — чьё: код
@@ -206,7 +221,7 @@ describe("документы: замок и слово человека", () => 
     expect(r.why).toContain("p1");
     const got = await get(s, "plan");
     expect(got.doc.rev).toBe(1);
-    expect((await list(s)).parts.find((p) => p.id === "p1")).toMatchObject({ text: P1, state: "none" });
+    expect((await list(s)).parts.find((p) => p.id === "p1")).toMatchObject({ text: textOf(P1), state: "none" });
   });
 
   // эталон 5 — чьё: код
@@ -215,11 +230,11 @@ describe("документы: замок и слово человека", () => 
     await fixedPlan(s);
     const NEW = "Уворот прерывает удар только в начале";
     result(await put(s, "plan", page([el("p1", P1), el("p1b", NEW, ` data-instead="p1"`)]), { why: "замена", words: "удар можно прервать в начале" }));
-    expect(await partOf(s, "p1b")).toMatchObject({ text: NEW, state: "ask" });
-    expect(await partOf(s, "p1")).toMatchObject({ text: P1, state: "none" });
+    expect(await partOf(s, "p1b")).toMatchObject({ text: textOf(NEW), state: "ask" });
+    expect(await partOf(s, "p1")).toMatchObject({ text: textOf(P1), state: "none" });
     result(await say(s, [{ part: "p1b", word: "yes" }]));
     expect(await partOf(s, "p1")).toBeUndefined();
-    expect(await partOf(s, "p1b")).toMatchObject({ text: NEW, state: "none" });
+    expect(await partOf(s, "p1b")).toMatchObject({ text: textOf(NEW), state: "none" });
     expect((await logOf(s, { doc: "plan" })).slice(0, 2).map((e) => [e.what, e.part])).toEqual(expect.arrayContaining([["yes", "p1b"], ["drop", "p1"]]));
   });
 
@@ -254,8 +269,8 @@ describe("документы: замок и слово человека", () => 
     expect(await put(s, "plan", v2, { why: "по слову" })).toMatchObject({ ok: false });
     expect(result<Stored>(await put(s, "plan", v2, { why: "по слову", said: SAID })).rev).toBe(2);
     const got = await list(s);
-    expect(got.parts.find((p) => p.id === "p1")).toMatchObject({ text: P1NEW, state: "none", src: { who: YURI, words: SAID.words, session: CS } });
-    expect(got.parts.find((p) => p.id === "p3")).toMatchObject({ text: P3, state: "none", src: { who: YURI, words: SAID.words } });
+    expect(got.parts.find((p) => p.id === "p1")).toMatchObject({ text: textOf(P1NEW), state: "none", src: { who: YURI, words: SAID.words, session: CS } });
+    expect(got.parts.find((p) => p.id === "p3")).toMatchObject({ text: textOf(P3), state: "none", src: { who: YURI, words: SAID.words } });
     expect(got.parts.find((p) => p.id === "p2")).toBeUndefined();
     const log = (await logOf(s, { doc: "plan" })).filter((e) => e.rev === 2);
     expect(log).toEqual(expect.arrayContaining([
@@ -300,19 +315,6 @@ describe("документы: замок и слово человека", () => 
     expect(await partOf(bare, "p1")).toMatchObject({ state: "none" });
     expect((await partOf(bare, "p1"))?.ticket).toBeUndefined();
     expect(result<{ tickets: Ticket[] }>(await bare.ask("ticket.list", { project: "site" })).tickets).toHaveLength(0);
-  });
-
-  // дизайн «Документы» — чьё: слово пользователя («нет» убирает блок целиком)
-  it("«нет»: части нет в doc.list, страница на адресе документов получает её в gone", async () => {
-    const s = await fleet();
-    result(await put(s, "plan", page(el("p1", P1))));
-    result(await say(s, [{ part: "p1", word: "no" }]));
-    const got = await list(s);
-    expect(got.parts.find((p) => p.id === "p1")).toBeUndefined();
-    expect(got.docs.find((d) => d.id === "plan")?.state).not.toBe("ask");
-    const r = await asked(s, await docsUrl(s), { ids: ["p1"], page: "plan.html" });
-    expect(r).toMatchObject({ gone: ["p1"], rows: [], own: "plan" });
-    expect((await logOf(s, { doc: "plan" }))[0]).toMatchObject({ what: "no", part: "p1", who: YURI });
   });
 
   // дизайн «Документы» — чьё: слово пользователя («снять»)
@@ -360,7 +362,7 @@ describe("документы: замок и слово человека", () => 
     const s = await fleet();
     result(await put(s, "plan", page([el("p1", P1), el("p2", P2)])));
     result(await put(s, "plan", page(el("p1", "Уворот не прерывает начатый удар", ` data-held="etalon"`)), { why: "уточнил" }));
-    expect((await list(s)).parts.map((p) => [p.id, p.text, p.state, p.held])).toEqual([["p1", "Уворот не прерывает начатый удар", "ask", "etalon"]]);
+    expect((await list(s)).parts.map((p) => [p.id, p.text, p.state, p.held])).toEqual([["p1", textOf("Уворот не прерывает начатый удар"), "ask", "etalon"]]);
   });
 
   // чьё: факт прода 30 нояб. — предложение с новыми словами не давало строки журнала: подписчик видел только номер версии
@@ -376,16 +378,28 @@ describe("документы: замок и слово человека", () => 
     expect((await at(3)).map((e) => e.what)).toEqual(["drew"]);
   });
 
-  // чьё: код (находка прода 30 нояб.: слова части из data-tip в несколько строк со списком)
-  it("слова части — одной строкой: data-tip с переносами и списком — переносы стали пробелами; те же слова одной строкой у закреплённой части замок пропускает", async () => {
+  // чьё: код — текст секции строками: пояснение секции, заголовок, пункты списка, пояснение вложенного элемента, абзац
+  it("текст секции строками: data-tip секции — «· …», заголовок — «## …», пункт — «- …», пояснение вложенного — «  · …»; имя — заголовок; иная разметка тех же строк замок пропускает", async () => {
     const s = await fleet();
-    const TIP = "Уворот:\n- не прерывает удар\n- длится 0.5 с", ONE = "Уворот: - не прерывает удар - длится 0.5 с";
-    const tipped = (tip: string) => page(`<p data-part="p1" data-tip="${tip}">узел</p>`);
-    result(await put(s, "plan", tipped(TIP), { words: WORDS }));
-    expect((await partOf(s, "p1"))?.text).toBe(ONE);
+    const sec = (gap: string) => page(`<section data-block id="p1" data-part="p1" data-tip="Узел боя">${gap}<h2>Уворот</h2>${gap}<ul>${gap}<li>не   прерывает ${gap}удар</li>${gap}</ul>${gap}<p data-tip="считается по кадрам">Длится 0.5 с</p>${gap}</section>`);
+    result(await put(s, "plan", sec(""), { words: WORDS }));
+    const TEXT = ["· Узел боя", "## Уворот", "- не прерывает удар", "  · считается по кадрам", "Длится 0.5 с"].join("\n");
+    expect(await partOf(s, "p1")).toMatchObject({ title: "Уворот", text: TEXT });
     result(await say(s, [{ part: "p1", word: "yes" }]));
-    expect(result<Stored>(await put(s, "plan", tipped(ONE), { why: "одной строкой" })).rev).toBe(2);
-    expect(await partOf(s, "p1")).toMatchObject({ text: ONE, state: "none" });
+    expect(result<Stored>(await put(s, "plan", sec("\n    "), { why: "разметка с отступами" })).rev).toBe(2);
+    expect(await partOf(s, "p1")).toMatchObject({ text: TEXT, state: "none" });
+  });
+
+  // чьё: код — часть есть секция страницы; показ части другого документа — на любом элементе
+  it("новая часть на элементе без data-block — bad_page, документа нет; показ закреплённой части другого документа на простом элементе — принят", async () => {
+    const s = await fleet();
+    const r = await put(s, "plan", page(`<p data-part="p1">${P1}</p>`), { words: WORDS });
+    expect(r).toMatchObject({ ok: false, error: "bad_page" });
+    expect(r.why).toContain("p1");
+    expect((await list(s)).docs).toEqual([]);
+    await fixedPlan(s);
+    result(await put(s, "view1", page(shown("p1", P1), { kind: "view", title: "Срез" })));
+    expect((await list(s)).refs).toEqual([{ from: "view1", part: "p1" }]);
   });
 });
 
@@ -399,13 +413,14 @@ describe("документы: оглавление, текст для агент
     result(await at("e2", "etalon", "Эталон два"));
     result(await at("v1", "view", "Срез пустой"));
     result(await at("v2", "view", "Срез с предложением", el("v2a", "Срез показывает дыру")));
-    const { index } = await list(s);
-    expect(index).toContain("- **Правила** (page/rules) — дизайн: про rules");
-    expect(index).toContain("- Эталоны: 2");
+    const { index } = await list(s), lines = index.split("\n");
+    // строка документа — имя ссылкой и описание, без вида и значков
+    expect(lines).toContain("- [Правила](page/rules) — про rules");
+    expect(lines).toContain("- Эталоны: 2");
     expect(index).not.toContain("(page/e1)");
     expect(index).not.toContain("(page/v1)");
     expect(index).toContain("- вне оглавления: 1");
-    expect(index).toContain("- **Срез с предложением** (page/v2)");
+    expect(lines).toContain("- [Срез с предложением](page/v2) — про v2");
     expect(index).toContain("## Ждёт слова\n🟡 Срез показывает дыру — документ «Срез с предложением» (page/v2)");
   });
 
@@ -417,11 +432,15 @@ describe("документы: оглавление, текст для агент
     result(await put(s, "dodge", page(el("d1", D1), { title: "Уворот", about: "Как уворачиваться", place: "fight/dodge" })));
     result(await say(s, [{ part: "p1", word: "yes" }, { part: "d1", word: "yes" }]));
     const root = (await list(s)).index;
-    expect(root).toContain(`- Бой (at/fight)\n  🔒 ${P1} — на слове; документ «План боя» (page/plan)\n  - Уворот (at/fight/dodge)\n    🔒 ${D1} — на слове; документ «Уворот» (page/dodge)`);
+    // под строкой места — текст его закреплённой секции, следом — состояние и документ
+    const lines = root.split("\n").map((l) => l.trim()), at = (l: string) => lines.indexOf(l);
+    const order = ["- Бой (at/fight)", `🔒 ${P1}`, "— на слове; документ «План боя» (page/plan)", "- Уворот (at/fight/dodge)", `🔒 ${D1}`, "— на слове; документ «Уворот» (page/dodge)"].map(at);
+    expect(order.every((n) => n >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(root).not.toContain("## Действует здесь");
     const dodge = (await list(s, { place: "fight/dodge" })).index;
-    expect(dodge).toContain(`🔒 ${D1} — на слове; документ «Уворот» (page/dodge)`);
-    expect(dodge).toContain(`🔒 ${P1} — на слове; документ «План боя» (page/plan), сверху: Бой`);
+    expect(dodge).toContain(`🔒 ${D1}\n  — на слове; документ «Уворот» (page/dodge)`);
+    expect(dodge).toContain(`🔒 ${P1}\n  — на слове; документ «План боя» (page/plan), сверху: Бой`);
   });
 
   // дизайн «Документы» — чьё: слово пользователя (md — версия для агента; прежняя версия читается)
@@ -464,7 +483,7 @@ describe("документы: оглавление, текст для агент
   it("связи: страница показывает часть другого документа и ссылается на документ и место; ссылка наружу — не связь", async () => {
     const s = await fleet();
     result(await put(s, "plan", page(el("p1", P1))));
-    result(await put(s, "view1", page([el("p1", P1), `<a data-to="page/plan">план</a>`, `<a href="plan.html">план ещё раз</a>`, `<a data-to="at/fight">бой</a>`, `<a href="https://example.com/">наружу</a>`], { kind: "view", title: "Срез" })));
+    result(await put(s, "view1", page([shown("p1", P1), `<a data-to="page/plan">план</a>`, `<a href="plan.html">план ещё раз</a>`, `<a data-to="at/fight">бой</a>`, `<a href="https://example.com/">наружу</a>`], { kind: "view", title: "Срез" })));
     const { refs } = await list(s);
     expect(refs).toHaveLength(3);
     expect(refs).toEqual(expect.arrayContaining([{ from: "view1", part: "p1" }, { from: "view1", to: "page/plan" }, { from: "view1", to: "at/fight" }]));
@@ -483,7 +502,7 @@ describe("документы: оглавление, текст для агент
     const url = await docsUrl(s);
     const got = await asked(s, url, { ids: ["p1", "nope"], page: "view1.html" });
     expect(got.rows).toHaveLength(1);
-    expect(got.rows[0]).toMatchObject({ id: "p1", doc: "plan", text: P1, state: "work", word: "сводят", heldWord: "проверка кода", docTitle: "План боя", shown: [{ id: "view1", title: "Срез" }] });
+    expect(got.rows[0]).toMatchObject({ id: "p1", doc: "plan", title: P1, text: textOf(P1), state: "work", word: "сводят", heldWord: "проверка кода", docTitle: "План боя", shown: [{ id: "view1", title: "Срез" }] });
     expect(got.own).toBe("view1");
     expect(got.gone).toEqual([]);
     expect((await asked(s, url, { ids: ["p1"], page: "plan.html" })).own).toBe("plan");
@@ -517,7 +536,7 @@ describe("документы: оглавление, текст для агент
     result(await s.ask("doc.remove", { doc: "draft" }, "klaptop", CS));
     const r = result<Stored>(await put(s, "draft", page(el("d1", P1), { title: "Черновик" }), { words: WORDS }));
     expect(r.rev).toBe(1);
-    expect((await list(s)).parts.filter((p) => p.doc === "draft").map((p) => p.text)).toEqual([P1]);
+    expect((await list(s)).parts.filter((p) => p.doc === "draft").map((p) => p.text)).toEqual([textOf(P1)]);
   });
 
   // чьё: факт прода 30 нояб. — часть p1 от документа, которого нет (остаток прежней системы), давала отказ
@@ -530,7 +549,7 @@ describe("документы: оглавление, текст для агент
     const left = (id: string, doc: string): Op => ["INSERT INTO parts (id, doc, text, state, whole, who, at) VALUES (?, ?, 'остаток', 'none', 0, ?, 1)", id, doc, YURI];
     await d.batch([left("p1", "ghost"), left("old1", "plan")]);
     expect(result<Stored>(await put(s, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);
-    expect(await d.all("SELECT id, doc, text FROM parts WHERE id IN ('p1', 'old1')")).toEqual([{ id: "p1", doc: "plan", text: P1 }]);
+    expect(await d.all("SELECT id, doc, text FROM parts WHERE id IN ('p1', 'old1')")).toEqual([{ id: "p1", doc: "plan", text: textOf(P1) }]);
   });
 });
 
@@ -565,9 +584,9 @@ describe("документы: замечания к версии", () => {
   // чьё: факт переноса PoE2 30 нояб. — имя части на узле и его стрелках дало отказ записей, а &lt; в словах осталось как есть
   it("страница как HTML: имя части на нескольких элементах — одна часть со словами первого; сущности в словах — знаками", async () => {
     const s = await fleet();
-    const html = page([`<p data-part="p1" data-tip="Мера &lt; 200 мс &amp; без пауз">узел</p>`, `<p data-part="p1">стрелка</p>`, `<p data-part="p1" data-tip="другое">стрелка</p>`]);
+    const html = page([el("p1", "Мера &lt; 200 мс &amp; без пауз"), `<p data-part="p1">стрелка</p>`, `<p data-part="p1" data-tip="другое">стрелка</p>`]);
     expect(result<Stored>(await put(s, "plan", html, { words: WORDS })).rev).toBe(1);
-    expect((await list(s)).parts.filter((p) => p.doc === "plan").map((p) => [p.id, p.text])).toEqual([["p1", "Мера < 200 мс & без пауз"]]);
+    expect((await list(s)).parts.filter((p) => p.doc === "plan").map((p) => [p.id, p.text])).toEqual([["p1", textOf("Мера < 200 мс & без пауз")]]);
   });
 
   // эталон 25 — чьё: слово пользователя 30 нояб.
@@ -623,79 +642,7 @@ describe("документы: замечания к версии", () => {
   });
 });
 
-describe("документы: оглавление сессии, «что нового» и сигнал", () => {
-  type Logged = { log: LogEntry[]; line: number };
-  /** Оглавление проекта для контекста сессии с подписками watch — страницы. */
-  const briefOf = async (s: Stand, watch: string[]) => result<{ brief: string[]; line: number }>(await s.ask("doc.list", { project: "site", watch })).brief;
-  const news = async (s: Stand, fields: Record<string, unknown>) => result<Logged>(await s.ask("doc.log", { project: "site", ...fields }));
-  /** Строка оглавления, которая начинается закреплённой частью со словами text. */
-  const fixedLine = (pages: string[], text: string) => pages.join("\n").split("\n").find((l) => l.startsWith(`🔒 ${text}`));
-
-  // эталон 22 — факт опыта 30 нояб. (предел 10 000 знаков — на одну добавку хука)
-  it("эталон 22 · оглавление в пределе: закреплённого в корне больше предела — страниц несколько, каждая не длиннее BRIEF_MAX, последняя часть есть", async () => {
-    const s = await fleet();
-    const long = (n: number) => `Правило ${n}: ${Array.from({ length: 150 }, (_, k) => `слово${n}x${k}`).join(" ")}`;
-    const ids = Array.from({ length: 8 }, (_, n) => `r${n}`);
-    expect(ids.reduce((a, _, n) => a + long(n).length, 0)).toBeGreaterThan(BRIEF_MAX);
-    result(await put(s, "rules", page(ids.map((id, n) => el(id, long(n))), { title: "Правила", place: "" }), { words: WORDS }));
-    result(await say(s, ids.map((part) => ({ part, word: "yes" as const }))));
-    const pages = await briefOf(s, []);
-    expect(pages.length).toBeGreaterThan(1);
-    for (const p of pages) expect(p.length).toBeLessThanOrEqual(BRIEF_MAX);
-    expect(pages.some((p) => p.includes(long(ids.length - 1)))).toBe(true);
-  });
-
-  // эталон 23 — чьё: слово пользователя 30 нояб. («следовать правилам Anthropic»: причина и место)
-  it("эталон 23 · место и слова: закреплённое корня стоит в оглавлении с местом действия и словами человека", async () => {
-    const s = await fleet();
-    const R1 = "Бой идёт в реальном времени", SAID = "бой в реальном времени";
-    result(await put(s, "rules", page(el("r1", R1), { title: "Правила", place: "" }), { words: SAID }));
-    result(await say(s, [{ part: "r1", word: "yes" }]));
-    const l = fixedLine(await briefOf(s, []), R1);
-    expect(l).toContain("действует: весь проект");
-    expect(l).toContain(`сказал ${YURI}`);
-    expect(l).toContain(`«${SAID}»`);
-    expect(l).toContain("(page/rules)");
-  });
-
-  // чьё: слово пользователя 30 нояб. (подписка на место — его закреплённое в оглавлении дословно)
-  it("подписка в оглавлении: закреплённое места fight дословно — при at/fight и page/plan; без подписки — место строкой с числами", async () => {
-    const s = await fleet();
-    await fixedPlan(s);
-    const at = fixedLine(await briefOf(s, ["at/fight"]), P1);
-    expect(at).toContain("действует: Бой и ниже");
-    expect(at).toContain(`«${WORDS}»`);
-    expect(fixedLine(await briefOf(s, ["page/plan"]), P1)).toBeDefined();
-    const bare = (await briefOf(s, [])).join("\n");
-    expect(bare).not.toContain(P1);
-    expect(bare).toContain("- Бой (at/fight): документов 1, закреплено 1, ждёт слова 0");
-  });
-
-  // эталон 14 — чьё: слово пользователя 30 нояб. («глобальные уставы»; «виды, помеченные в уставе»)
-  it("эталон 14 · всем: строки о документе вида с all приходят без подписки; о документе обычного вида — только по подписке", async () => {
-    const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on: [RULE], kinds: [...KINDS, { name: "charter", title: "Уставы", one: "устав", all: true }], places: PLACES });
-    s.state.sessions = [session(CS, "site")];
-    result(await put(s, "charter", page("<p>Устав проекта.</p>", { kind: "charter", title: "Устав", place: "" })));
-    result(await put(s, "plan", page("<p>Бой идёт по шагам.</p>")));
-    const docsOf = async (fields: Record<string, unknown>) => [...new Set((await news(s, fields)).log.map((e) => e.doc))].sort();
-    expect(await docsOf({ after: 0, for: [] })).toEqual(["charter"]);
-    expect(await docsOf({ after: 0, for: ["page/plan"] })).toEqual(["charter", "plan"]);
-    expect(await docsOf({ after: 0, for: ["at/fight"] })).toEqual(["charter", "plan"]);
-  });
-
-  // чьё: код
-  it("doc.log {after}: только строки после номера; line — номер последней строки", async () => {
-    const s = await fleet();
-    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
-    const first = await news(s, {});
-    expect(first.line).toBe(Math.max(...first.log.map((e) => Number(e.id.replace("log-", "")))));
-    result(await put(s, "dodge", page("<p>уворот</p>", { title: "Уворот", place: "fight/dodge" }), { why: "уворот" }));
-    const next = await news(s, { after: first.line });
-    expect(next.log.map((e) => [e.doc, e.what])).toEqual([["dodge", "drew"]]);
-    expect(next.line).toBe(first.line + 1);
-    expect((await news(s, { after: next.line })).log).toEqual([]);
-  });
-
+describe("документы: сигнал «изменилось»", () => {
   // чьё: слово пользователя 30 нояб. (оповещения)
   it("сигнал: после записи версии и после слова человека платформе ушёл changed docs/<проект> компьютерам сессий", async () => {
     const s = await fleet();
@@ -719,7 +666,7 @@ describe("документы: оглавление сессии, «что нов
   });
 });
 
-describe("документы: событие «положен» и слова в оглавлении", () => {
+describe("документы: событие «положен»", () => {
   const PUT = { name: "put", title: "Проверить документ", to: "lead" };
   /** Флот, у которого в уставе правило put посту lead; без put — только fixed. */
   async function putFleet(on: unknown[]): Promise<Stand> {
@@ -750,41 +697,22 @@ describe("документы: событие «положен» и слова в
     expect(result<Stored>(await put(bare, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);
     expect(await tickets(bare)).toEqual([]);
   });
-
-  // чьё: код (факт: в коробке слова оказались сообщением в несколько строк)
-  it("слова человека в оглавлении: три строки длиннее 200 знаков стоят у закреплённой части одной строкой и обрезаны с многоточием", async () => {
-    const s = await fleet();
-    const R1 = "Бой идёт в реальном времени";
-    const LONG = `Первая строка сообщения: ${"бой должен идти без пауз ".repeat(6)}\nВторая строка: ${"игрок не ждёт хода ".repeat(4)}\nТретья строка: хвост-которого-в-оглавлении-нет`;
-    expect(LONG.length).toBeGreaterThan(200);
-    result(await put(s, "rules", page(el("r1", R1), { title: "Правила", place: "" }), { words: LONG }));
-    result(await say(s, [{ part: "r1", word: "yes" }]));
-    const pages = result<{ brief: string[] }>(await s.ask("doc.list", { project: "site", watch: [] })).brief;
-    const l = pages.join("\n").split("\n").find((x) => x.startsWith(`🔒 ${R1}`))!;
-    // строка целая: от части до ссылки на документ
-    expect(l).toMatch(/\(page\/rules\)$/);
-    const words = l.slice(l.indexOf("«") + 1, l.lastIndexOf("»"));
-    expect(words.startsWith("Первая строка сообщения: бой должен идти без пауз")).toBe(true);
-    expect(words.endsWith("…")).toBe(true);
-    expect(words.length).toBeLessThanOrEqual(201);
-    expect(l).not.toContain("хвост-которого-в-оглавлении-нет");
-    // сообщение целиком лежит в журнале документа
-    expect((await logOf(s, { doc: "rules" }))[0]).toMatchObject({ what: "yes", words: LONG });
-  });
 });
 
 describe("разбор файла страницы", () => {
   // чьё: код
-  it("слова части — из data-tip, а без него — текст элемента; held и instead читаются", async () => {
+  it("секция-часть — строки содержимого, held и instead читаются; часть на простом элементе — data-tip, а без него — текст элемента одной строкой", async () => {
     const p = await readPage(page([
-      `<figure><svg viewBox="0 0 600 200"><g data-part="n1" data-tip="Узел боя ждёт уворот" data-held="etalon"><text>узел</text></g></svg></figure>`,
-      `<p data-part="p1">Уворот <b>не</b>   прерывает\n удар</p>`,
-      `<p data-part="p2" data-instead="p1" data-held="чушь">Замена</p>`,
+      `<section data-block id="s1" data-part="s1" data-held="etalon" data-instead="s0"><h2>Уворот</h2><p>Уворот <b>не</b>   прерывает\n удар</p></section>`,
+      `<figure><svg viewBox="0 0 600 200"><g data-part="n1" data-tip="Узел боя ждёт уворот"><text>узел</text></g></svg></figure>`,
+      `<p data-part="p1">Показ <b>чужой</b>\n части</p>`,
+      `<p data-part="p2" data-held="чушь">Замена</p>`,
     ]));
     expect(p.parts).toEqual([
-      { id: "n1", words: "Узел боя ждёт уворот", held: "etalon" },
-      { id: "p1", words: "Уворот не прерывает удар" },
-      { id: "p2", words: "Замена", instead: "p1" },
+      { id: "s1", words: "## Уворот\nУворот не прерывает удар", block: true, held: "etalon", instead: "s0" },
+      { id: "n1", words: "Узел боя ждёт уворот", block: false },
+      { id: "p1", words: "Показ чужой части", block: false },
+      { id: "p2", words: "Замена", block: false },
     ]);
   });
 
@@ -934,5 +862,200 @@ describe("поиск строк и чтение отрезком", () => {
     while (last.next !== undefined) { last = await get(s, "dodge", undefined, { from: last.next }); turns++; }
     expect(last.md.endsWith("конец")).toBe(true);
     expect(turns).toBeLessThan(6);
+  });
+});
+
+// Что сессия проекта получает от документов: скилы, закреплённое в промпт, индекс. Номер эталона — номер в дизайне
+// «Скилы из документов»; чьё: слово пользователя 1 дек. (дизайн), кроме помеченных.
+describe("скилы из документов: что должна иметь сессия", () => {
+  const skill = (title: string, about: string, body: string | string[] = "<p>Шаги скила.</p>", work?: string) =>
+    page(body, { kind: "skill", title, about, place: "", ...(work !== undefined ? { work } : {}) });
+  /** Документ с тегами в месте place: имя и описание — от его id. */
+  const tagged = (doc: string, place: string, keywords?: string, body: string | string[] = "<p>текст</p>", kind = "design") =>
+    page(body, { title: `Док ${doc}`, about: `про ${doc}`, place, kind, ...(keywords ? { keywords } : {}) });
+
+  it("эталон 1 · скил — документ вида с пометкой: два документа вида skill → в skills двое: имя, описание, текст", async () => {
+    const s = await fleet();
+    result(await put(s, "review", skill("Ревью", "Как делать ревью", "<p>Прочти дифф целиком.</p>")));
+    result(await put(s, "deploy", skill("Выкладка", "Как выкладывать", "<p>Выкладывает только CI.</p>")));
+    result(await put(s, "plan", page("<p>Бой.</p>")));
+    const { skills } = await brief(s);
+    expect(skills.map((x) => [x.doc, x.about, x.rev, x.by]).sort()).toEqual([["deploy", "Как выкладывать", 1, CS], ["review", "Как делать ревью", 1, CS]]);
+    expect(skills.find((x) => x.doc === "review")!.text).toContain("Прочти дифф целиком.");
+    expect(skills.find((x) => x.doc === "deploy")!.text).toContain("Выкладывает только CI.");
+  });
+
+  it("эталон 2 · текст скила: закреплённая и предложенная секции и рабочие шаги → skills[].text несёт 🔒, 🟡 и шаги — тот же текст, что doc.get", async () => {
+    const s = await fleet();
+    const STEPS = "1. прочти дифф\n2. запусти тесты";
+    result(await put(s, "review", skill("Ревью", "Как делать ревью", [el("k1", "Ревью — до слияния"), el("k2", "Ревью — двумя глазами")], STEPS), { words: WORDS }));
+    result(await say(s, [{ part: "k1", word: "yes" }]));
+    const [r] = (await brief(s)).skills;
+    expect(r!.text.split("\n")).toContain("🔒 **Ревью — до слияния** — на слове");
+    expect(r!.text.split("\n").some((l) => l.startsWith("🟡 **Ревью — двумя глазами** — предложено"))).toBe(true);
+    expect(r!.text).toContain(STEPS);
+    expect(r!.text).toBe((await get(s, "review")).md);
+  });
+
+  it("эталон 3 · промпт: корень — всем: без тегов в prompt закреплённое документов корня дословно; предложенного, рабочего текста, мест ниже и скилов нет", async () => {
+    const s = await fleet();
+    const R1 = "Бой идёт в реальном времени", R1LINE = "Пауз нет ни в одном режиме", R2 = "Сохранение — раз в минуту", WORK = "Счёт ведётся по кадрам.";
+    result(await put(s, "rules", page([el("r1", R1, "", [R1LINE]), el("r2", R2)], { title: "Правила", place: "", work: WORK }), { words: WORDS }));
+    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
+    result(await put(s, "review", skill("Ревью", "Как делать ревью", el("k1", "Ревью — до слияния")), { words: WORDS }));
+    result(await say(s, [{ part: "r1", word: "yes" }, { part: "p1", word: "yes" }, { part: "k1", word: "yes" }]));
+    const { prompt } = await brief(s);
+    expect(prompt).toEqual([{ doc: "rules", part: "r1", title: R1, place: "", at: expect.any(Number), text: textOf(R1, [R1LINE]) }]);
+    const all = JSON.stringify(prompt);
+    expect(all).not.toContain(R2);
+    expect(all).not.toContain(WORK);
+  });
+
+  it("эталон 4 · промпт по тегам: тег «бой» → закреплённое его документа есть и несёт tag; документа другого тега — нет", async () => {
+    const s = await fleet();
+    const U1 = "Кнопка уворота видна всегда";
+    result(await put(s, "plan", tagged("plan", "fight", "бой", el("p1", P1)), { words: WORDS }));
+    result(await put(s, "screen", tagged("screen", "fight", "ui", el("u1", U1)), { words: WORDS }));
+    result(await say(s, [{ part: "p1", word: "yes" }, { part: "u1", word: "yes" }]));
+    const fight = (await brief(s, ["бой"])).prompt;
+    expect(fight).toEqual([expect.objectContaining({ doc: "plan", part: "p1", title: P1, place: "fight", tag: "бой", text: textOf(P1) })]);
+    // без тега сессии закреплённое места ниже корня не приходит
+    expect((await brief(s)).prompt).toEqual([]);
+  });
+
+  it("эталон 5 · индекс — указатель: 3 места, 5 документов → шапка, 3 строки-заголовка и 5 строк «- [имя](page/id) — описание» под своим местом", async () => {
+    const s = await fleet();
+    const docs: Array<[string, string]> = [["rules", ""], ["plan", "fight"], ["plan2", "fight"], ["dodge", "fight/dodge"], ["dodge2", "fight/dodge"]];
+    for (const [doc, place] of docs) result(await put(s, doc, tagged(doc, place, "бой")));
+    const { index } = await brief(s, ["бой"]);
+    expect(index[0]!.text.startsWith("# Документы проекта «Сайт»\n")).toBe(true);
+    expect(index.slice(1).map((l) => l.doc ?? l.text)).toEqual(["## Корень проекта (at/)", "rules", "## Бой (at/fight)", "plan", "plan2", "## Уворот (at/fight/dodge)", "dodge", "dodge2"]);
+    for (const [doc] of docs) expect(index.find((l) => l.doc === doc)).toEqual({ text: `- [Док ${doc}](page/${doc}) — про ${doc}`, doc, rev: 1, by: CS });
+  });
+
+  it("эталон 6 · индекс без содержимого: слов закреплённой секции в строках индекса нет", async () => {
+    const s = await fleet();
+    const LINE = "Неуязвимость кончается до конца удара";
+    result(await put(s, "plan", tagged("plan", "fight", "бой", el("p1", P1, "", [LINE])), { words: WORDS }));
+    result(await say(s, [{ part: "p1", word: "yes" }]));
+    const b = await brief(s, ["бой"]), index = b.index;
+    expect(indexed(b)).toEqual(["plan"]);
+    const text = index.map((l) => l.text).join("\n");
+    expect(text).not.toContain(P1);
+    expect(text).not.toContain(LINE);
+  });
+
+  it("эталон 7 · индекс по тегам: документ с тегом сессии — есть; с тегом index: true — есть и без тегов сессии; без тега — нет", async () => {
+    const s = await fleet();
+    result(await put(s, "plan", tagged("plan", "fight", "бой")));
+    result(await put(s, "common", tagged("common", "", "общее")));
+    result(await put(s, "screen", tagged("screen", "fight", "ui")));
+    result(await put(s, "bare", tagged("bare", "")));
+    expect(indexed(await brief(s, ["бой"]))).toEqual(["common", "plan"]);
+    expect(indexed(await brief(s))).toEqual(["common"]);
+  });
+
+  it("эталон 8 · не идут в индекс: документ вида many, документ-скил и одноразовый без частей — строк о них нет; одноразовый с частью — есть", async () => {
+    const s = await fleet();
+    result(await put(s, "plan", tagged("plan", "fight", "бой")));
+    result(await put(s, "e1", tagged("e1", "fight", "бой", "<p>эталон</p>", "etalon")));
+    result(await put(s, "review", tagged("review", "", "бой", "<p>шаги</p>", "skill")));
+    result(await put(s, "v1", tagged("v1", "fight", "бой", "<p>срез</p>", "view")));
+    result(await put(s, "v2", tagged("v2", "fight", "бой", el("v2a", "Срез показывает дыру"), "view"), { words: WORDS }));
+    const b = await brief(s, ["бой"]), index = b.index;
+    expect(indexed(b)).toEqual(["plan", "v2"]);
+    const text = index.map((l) => l.text).join("\n");
+    for (const doc of ["e1", "review", "v1"]) expect(text).not.toContain(`page/${doc}`);
+  });
+
+  it("эталон 10 · длинная строка индекса: строка документа 151 знак — версия принята, замечание «описание»; 150 — нет", async () => {
+    const s = await fleet();
+    const head = "- [План боя](page/plan) — ", about = (n: number) => "о".repeat(n - head.length);
+    const long = result<Stored>(await put(s, "plan", page("<p>Бой.</p>", { about: about(LINE_MAX + 1) })));
+    expect(long.rev).toBe(1);
+    expect(long.notes.map((n) => n.sign)).toEqual(["описание"]);
+    const edge = result<Stored>(await put(s, "plan", page("<p>Бой.</p>", { about: about(LINE_MAX) }), { why: "короче" }));
+    expect(edge.rev).toBe(2);
+    expect(edge.notes).toEqual([]);
+  });
+
+  it("эталон 11 · тег вне словаря: версия принята, замечание «тег»; doc.session с таким тегом называет его в unknown", async () => {
+    const s = await fleet();
+    const r = result<Stored>(await put(s, "plan", page("<p>Бой.</p>", { keywords: "бой, чужой" })));
+    expect(r.rev).toBe(1);
+    const tags = r.notes.filter((n) => n.sign === "тег");
+    expect(tags).toHaveLength(1);
+    expect(tags[0]!.text).toContain("«чужой»");
+    const b = await brief(s, ["чужой", "бой"]);
+    expect(b.unknown).toEqual(["чужой"]);
+    expect(indexed(b)).toEqual(["plan"]);
+  });
+
+  it("эталон 12 · секция закрепляется: «да» у предложенной секции → часть закреплена, title — заголовок, text — строки секции", async () => {
+    const s = await fleet();
+    const html = page(`<section data-block id="p1" data-part="p1"><h2>Уворот</h2><ul><li>не прерывает удар</li><li>длится 0.5 с</li></ul><p>Так решено на прогоне.</p></section>`);
+    result(await put(s, "plan", html, { words: WORDS }));
+    expect(await partOf(s, "p1")).toMatchObject({ state: "ask" });
+    result(await say(s, [{ part: "p1", word: "yes" }]));
+    expect(await partOf(s, "p1")).toMatchObject({ state: "none", title: "Уворот", text: "## Уворот\n- не прерывает удар\n- длится 0.5 с\nТак решено на прогоне." });
+  });
+
+  it("эталон 13 · замок секции: текст закреплённой секции изменён → fixed_changed, версия прежняя; изменена соседняя рабочая секция → принято", async () => {
+    const s = await fleet();
+    const work = (line: string) => `<section data-block id="notes"><h2>Рабочее</h2><p>${line}</p></section>`;
+    result(await put(s, "plan", page([el("p1", P1, "", ["Удар идёт до конца"]), work("Счёт по кадрам.")]), { words: WORDS }));
+    result(await say(s, [{ part: "p1", word: "yes" }]));
+    expect(await put(s, "plan", page([el("p1", P1, "", ["Удар можно прервать"]), work("Счёт по кадрам.")]), { why: "поменял" })).toMatchObject({ ok: false, error: "fixed_changed" });
+    expect((await get(s, "plan")).doc.rev).toBe(1);
+    expect(result<Stored>(await put(s, "plan", page([el("p1", P1, "", ["Удар идёт до конца"]), work("Счёт по тикам.")]), { why: "рабочее" })).rev).toBe(2);
+    expect((await get(s, "plan")).md).toContain("Счёт по тикам.");
+    expect(await partOf(s, "p1")).toMatchObject({ text: textOf(P1, ["Удар идёт до конца"]), state: "none" });
+  });
+
+  it("эталон 24 · строка документа — одна форма: строка документа в doc.list.index места совпадает с его строкой в doc.session.index", async () => {
+    const s = await fleet();
+    result(await put(s, "plan", page("<p>Бой.</p>", { keywords: "бой" })));
+    const line = (await brief(s, ["бой"])).index.find((l) => l.doc === "plan")!.text;
+    expect(line).toBe("- [План боя](page/plan) — Как идёт бой");
+    expect((await list(s, { place: "fight" })).index.split("\n")).toContain(line);
+  });
+
+  it("эталон 31 · слова «нет» нет: doc.say со словом no — отказ; drop у предложенной части — no_part, часть на месте", async () => {
+    const s = await fleet();
+    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
+    expect(await s.ask("doc.say", { project: "site", says: [{ part: "p1", word: "no" }] })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await say(s, [{ part: "p1", word: "drop" }])).toMatchObject({ ok: false, error: "no_part" });
+    expect(await partOf(s, "p1")).toMatchObject({ state: "ask", text: textOf(P1) });
+    expect((await logOf(s, { doc: "plan" })).map((e) => e.what)).toEqual(["drew", "offer"]);
+  });
+
+  it("эталон 32 · «длинно»: секция ждёт слова, строка 151 знак → замечание с частью, и в следующей версии тоже; 150 знаков — нет; секция, закреплённая словом человека в этой версии, — нет", async () => {
+    const s = await fleet();
+    const LONG = "д".repeat(LINE_MAX + 1), EDGE = "д".repeat(LINE_MAX);
+    const long = (r: Stored) => r.notes.filter((n) => n.sign === "длинно").map((n) => n.part);
+    expect(long(result<Stored>(await put(s, "plan", page(el("p1", P1, "", [LONG])), { words: WORDS })))).toEqual(["p1"]);
+    expect(long(result<Stored>(await put(s, "plan", page(el("p1", P1, "", [LONG])), { why: "вторая", words: WORDS })))).toEqual(["p1"]);
+    expect(long(result<Stored>(await put(s, "dodge", page(el("d1", P2, "", [EDGE]), { title: "Уворот", place: "fight/dodge" }), { words: WORDS })))).toEqual([]);
+    const fixedNow = result<Stored>(await put(s, "rules", page(el("r1", "Бой идёт в реальном времени", "", [LONG]), { title: "Правила", place: "" }), { said: { who: YURI, words: "бой в реальном времени" } }));
+    expect(long(fixedNow)).toEqual([]);
+    expect(await partOf(s, "r1")).toMatchObject({ state: "none" });
+  });
+
+  it("эталон 34 · источник хранится: у части в doc.list есть src.words — слова, названные при записи; в text секции их нет", async () => {
+    const s = await fleet();
+    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
+    const p = await partOf(s, "p1");
+    expect(p?.src?.words).toBe(WORDS);
+    expect(p?.text).toBe(textOf(P1));
+    expect(p?.text).not.toContain(WORDS);
+  });
+
+  // чьё: код — устав проверяет теги постов по словарю
+  it("пост с тегом вне словаря — ошибка устава bad_factory: posts.<имя>.tags называет тег", async () => {
+    const s = await factoryFleet({ text: JSON.stringify({ project: "site", posts: { lead: { ...POST, tags: ["бой", "чужой"] } }, tags: [{ name: "бой" }] }), sha: "c1" });
+    const r = await s.ask("factory.apply", { project: "site", repo: "team/roles" });
+    expect(r).toMatchObject({ ok: false, error: "bad_factory" });
+    expect(r.why).toContain("posts.lead.tags: тега чужой нет в словаре tags");
+    expect(r.why).not.toContain("тега бой");
   });
 });

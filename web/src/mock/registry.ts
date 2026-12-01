@@ -5,7 +5,7 @@
 // каждой фабрики, страница о них заранее ничего не знает. У каждого документа — визуальная страница (web/public/mock-site).
 // Части документа — закреплённые и предложенные — лежат здесь (Seed); свободная часть его версии для агента — текст:
 // у главных документов он написан (botFree, SB_FREE), у сотен — складывается по виду (freeOf).
-import { under, type Entity, type EntityState, type Held, type KindDef, type Part, type PlaceDef, type Ref } from "@sb/protocol";
+import { under, type Entity, type EntityState, type Held, type KindDef, type Part, type PlaceDef, type Ref, type TagDef } from "@sb/protocol";
 
 /** Виды устава обеих фабрик, которыми пользуется рабочая сессия мока: срез она рисует по просьбе человека, правила места —
  *  когда закрепляемое не ложится ни в один документ. Платформа этих имён не знает: это слова устава. */
@@ -16,7 +16,8 @@ export const RULES = "rules";
  *  then — что будет после «да»: state — исход проверки, если она уже есть (мок играет и за неё), note — чего части ещё
  *  не хватает, row — что станет с документом;
  *  no — что станет с документом, когда человек отклонит последнее предложение в нём. */
-export type Seed = Part & { by?: string; at?: number; then?: { state?: "ok" | "bad"; note?: string; row?: Partial<Entity> }; no?: { row?: Partial<Entity> } };
+/** Часть документа в моке: заголовок секции — её слова (в моке секция — одна строка), пока его не назвали отдельно. */
+export type Seed = Omit<Part, "title"> & { title?: string; by?: string; at?: number; then?: { state?: "ok" | "bad"; note?: string; row?: Partial<Entity> } };
 /** Правила места — документ, куда встаёт закреплённое о месте, у которого нет другого документа; pic — картинка его страницы. */
 export const rulesId = (place: string) => (place ? `rules-${place.replaceAll("/", "-")}` : "rules");
 export const rulesRow = (site: string, place: string, title: string, at: number, pic?: string): Entity => {
@@ -50,7 +51,7 @@ const places = (tree: Array<[place: string, id: string, title: string, note?: st
 /** Новая запись ждёт слова человека — в её документе предложение закрепить её целиком: «эта запись — образец». */
 const etalonAsks = (rows: Entity[], T: number, by: string): Seed[] => rows.filter((e) => e.kind === "etalon" && e.note === "новая запись").map((e) => ({
   id: `et-${e.id}`, doc: e.id, place: e.place, held: "etalon", state: "ask", whole: true, text: "Эта запись — образец: так и должно быть", by, at: e.at ?? T,
-  then: { state: "ok", note: "образец по вашему слову", row: { state: "ok", note: "ваше слово" } }, no: { row: { state: "none", note: "не образец: вернулась знатоку" } },
+  then: { state: "ok", note: "образец по вашему слову", row: { state: "ok", note: "ваше слово" } },
 }));
 /** Слова «должно» у эталона — по месту: те же, что рисует его страница. */
 const shouldOf = (place: string) => (place.endsWith("/pool") ? "бот не стоит в луже дольше секунды" : place.includes("dodge") ? "из зоны удара бот выходит до его конца" : place.startsWith("fight") ? "цель — ближайший враг, который бьёт по боту" : "бот доходит до цели по прямому пути и не возвращается по пройденному");
@@ -81,6 +82,32 @@ const DAY = 86_400_000;
 const page = (file: string, o: Record<string, string>) => `../${file}?${new URLSearchParams(o)}`;
 const tagsOf = (r: () => number, tags: Array<[string, number]>) => tags.filter(([, p]) => r() < p).map(([t]) => t);
 
+/** Вид «Скилы» обеих фабрик: документы этого вида сессии проекта получают скилами. Имя вида — слово устава. */
+export const SKILL = "skill";
+/** Скилы «Бота»: имя документа — имя скила; описание — строка, по которой модель решает, брать ли скил; рабочий текст — шаги. */
+const BOT_SKILLS: Array<[id: string, place: string, title: string, about: string, work: string[], rev: number]> = [
+  ["triage", "", "Разбор случая", "Разбор случая, в котором бот сделал не так: бери, когда пришёл тикет со случаем или эталон стал красным. Итог — класс, причина с кадром записи и место в коде.",
+    ["## Шаги\n1. Открой запись случая: `node tools/render.mjs <случай>` — картинка по кадрам.\n2. Найди первый кадр, где бот ушёл от «должно», и назови его номером.\n3. Выбери класс из словаря разбора (`verify/classes.md`).\n4. Найди место в коде по журналу решений этого кадра.\n5. Сдай тикет знатоку: класс, кадр, место.", "Если запись не открывается — тикет встаёт с причиной; чинить рендер этим скилом не надо."], 4],
+  ["sign-etalon", "", "Подпись эталона", "Подпись новой записи образцом: бери, когда запись ждёт подписи знатока. Итог — слова «должно» у записи и предложение закрепить её целиком.",
+    ["## Шаги\n1. Посмотри запись целиком, не по кадрам.\n2. Напиши «должно» одной строкой — что бот обязан сделать в этой сцене.\n3. Положи документ записи с предложением «эта запись — образец».\n4. Жди слова человека: до него запись в приёмку не идёт."], 2],
+  ["dodge-check", "fight/dodge", "Проверка уклонения", "Прогон эталонов уклонения перед сдачей среза боя: бери, когда срез трогает уклонение, лужи, лучи или зоны удара. Итог — число красных и их записи.",
+    ["## Шаги\n1. `node tools/etalons.mjs fight/dodge` — прогон всех эталонов места.\n2. Красный эталон — открой запись и сравни с «должно».\n3. Число красных и их имена — в сдачу среза."], 1],
+];
+
+/** Словарь тегов «Бота» из его устава: «в индекс по умолчанию» — у тегов, которые нужны каждой сессии. */
+export const BOT_TAG_DEFS: TagDef[] = [
+  { name: "процесс", title: "Процесс", about: "Как идёт работа: роли, передачи, сроки", index: true },
+  { name: "зависимости", title: "Зависимости", about: "Кто на кого может опираться", index: true },
+  { name: "бой", title: "Бой", about: "Цель, умения, уклонение, фляги" },
+  { name: "боссы", title: "Боссы", about: "Карточки боссов и ударов, арены" },
+  { name: "движение", title: "Движение", about: "Путь, местность, застревание" },
+  { name: "кампания", title: "Кампания", about: "Маршрут актов, квесты, переходы" },
+  { name: "платформа", title: "Платформа", about: "Основа, сессия, вещи, сила персонажа, проверка" },
+];
+const BOT_PLACE_TAG: Record<string, string> = { fight: "бой", bosses: "боссы", move: "движение", campaign: "кампания" };
+/** Словарь тегов Switchboard: один общий. */
+export const SB_TAG_DEFS: TagDef[] = [{ name: "проект", title: "Проект", about: "Устав, дизайны и срезы Switchboard", index: true }];
+
 /* ===== Бот ===== */
 const BOT_TREE: Array<[place: string, id: string, title: string, note?: string]> = [
   ["", "campaign", "Кампания", "Маршрут актов, квесты, переходы, возвраты в город"], ["", "bosses", "Боссы", "Карточки боссов и ударов, решатель ударов, арены"],
@@ -104,6 +131,7 @@ export const BOT_KINDS: KindDef[] = [
   { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "принят", ask: "ждёт слова", work: "в срезах", none: "черновик" }, must: [{ name: "scene", title: "Картинка решения" }, { name: "words", title: "Как надо и как есть" }] },
   { name: "etalon", title: "Эталоны", one: "эталон", about: "Запись игры и то, как в ней должно быть", many: true, states: { ok: "держит", bad: "не держит", ask: "ждёт слова", none: "без подписи" }, must: [{ name: "scene", title: "Запись" }, { name: "words", title: "Должно и есть" }] },
   { name: "view", title: "Срезы", one: "срез", about: "Взгляд на проект, нарисованный по просьбе человека", once: true },
+  { name: "skill", title: "Скилы", one: "скил", about: "Как сессии проекта делают повторяющуюся работу", skill: true, must: [{ name: "steps", title: "Шаги" }] },
   { name: "case", title: "Случаи", one: "случай", about: "Что бот сделал не так в заходе", many: true, states: { ok: "закрыт", bad: "повторился", work: "в разборе", none: "без класса" }, must: [{ name: "scene", title: "Запись" }] },
   { name: "leg", title: "Отрезки", one: "отрезок", about: "Время бота на отрезке пути", many: true, states: { ok: "в эталоне", bad: "вдвое медленнее", none: "без эталона" } },
 ];
@@ -174,10 +202,18 @@ export function botRows(T: number): Entity[] {
     { id: "note-pool", place: "fight/dodge/pool", kind: VIEW, title: "Почему лужи красные", state: "ok", at: T - 20 * 3_600_000, page: page("note.html", { site: "bot", page: "note-pool" }), made: { from: "эталоны луж · журнал заходов", by: "cto@server", commit: "083fb20" } },
     { id: "flow-bug", place: "", kind: VIEW, title: "Как баг идёт от входа до ревью", state: "ok", at: T - 3 * 3_600_000, page: page("flow.html", { site: "bot", page: "flow-bug", flow: "bug" }), made: { from: "устав фабрики · тикеты за 7 дней", by: "show@server", commit: "5b1e0c7" } },
     { id: "deps-fight", place: "fight", kind: VIEW, title: "Кто зависит от боя", state: "ok", at: T - 26 * 3_600_000, page: page("deps.html", { site: "bot", page: "deps-fight", place: "fight" }), made: { from: "код", by: "show@server", commit: "083fb20" } },
+    // «О проекте» — обычный документ корня: закреплённое в документах корня получает каждая сессия проекта в системном промпте
+    { id: "about", place: "", kind: RULES, title: "О проекте", state: "ok", rev: 3, at: T - 6 * DAY, page: `../doc.html?${new URLSearchParams({ site: "bot", page: "about", title: "О проекте" })}`, made: { from: "слова человека", by: "cto@server" } },
+    // скилы — документы вида с пометкой skill: сессии проекта получают их как «docs:имя»
+    ...BOT_SKILLS.map(([id, place, title, , , rev], i): Entity => ({ id, place, kind: SKILL, title, state: "ok", rev, at: T - (2 + i * 3) * DAY, page: page("skill.html", { site: "bot", page: id }), made: { from: "слова человека · разборы за ноябрь", by: "cto@server" } })),
   );
+  // дизайны несут тег своей системы: по нему сессия получает их закреплённое и строки индекса
+  for (const e of out) if (e.kind === "design" || e.kind === VIEW) e.tags = [...(e.tags ?? []), BOT_PLACE_TAG[e.place.split("/")[0]!] ?? "платформа"].filter((t, i, a) => a.indexOf(t) === i);
   return dress(out, BOT_ABOUT, BOT_DOC_TAGS, { [out.find((e) => e.kind === "design" && e.title === "Эндгейм")!.id]: ["words"] });
 }
 const BOT_ABOUT: Record<string, string> = {
+  about: "Кто мы, что строим и как здесь принято работать",
+  ...Object.fromEntries(BOT_SKILLS.map(([id, , , about]) => [id, about])),
   charter: "Роли фабрики и передачи между ними: кто что кому отдаёт и при каком условии",
   rules: "Слои проекта и кто на кого может опираться",
   "words-bug": "Ваши слова о пути бага — как сказаны, без пересказа",
@@ -186,7 +222,7 @@ const BOT_ABOUT: Record<string, string> = {
   "deps-fight": "От кого зависит бой и кто зависит от него — на один шаг",
 };
 /** Теги документов, которых мало: вместе с тегами эталонов и случаев они режут весь проект поперёк дерева. */
-const BOT_DOC_TAGS: Record<string, string[]> = { charter: ["процесс"], "flow-bug": ["процесс"], "words-bug": ["процесс"], rules: ["зависимости"], "deps-fight": ["зависимости"], "note-pool": ["регрессия"], "design-2": ["босс"], "design-18": ["босс"] };
+const BOT_DOC_TAGS: Record<string, string[]> = { about: ["процесс"], charter: ["процесс"], "flow-bug": ["процесс"], "words-bug": ["процесс"], rules: ["зависимости"], "deps-fight": ["зависимости"], "note-pool": ["регрессия"], "design-2": ["босс"], "design-18": ["босс"] };
 
 const HOUR = 3_600_000;
 /** Слова человека, которыми закреплено, и разговор, где они сказаны. */
@@ -197,6 +233,9 @@ const BOT_WORDS: Record<string, [said: string, session: string]> = {
   "move-no-fight": ["движение от боя не зависит", "show@server"], "pool-1s": ["в луже дольше секунды стоять нельзя", "cto@server"],
   "out-before-end": ["из зоны удара выходим до его конца", "cto@server"], "fight-90": ["эталоны боя — не ниже девяноста процентов", "cto@server"],
   "words-bug-whole": ["это мои слова — менять нельзя, только уточнять", "show@server"],
+  "about-goal": ["мы строим бота, который сам проходит кампанию", "cto@server"], "about-ask": ["не спрашивай меня то, что можешь решить сам", "cto@server"],
+  "triage-frame": ["причину показывай кадром, догадки мне не нужны", "cto@server"], "triage-class": ["класс у случая один", "cto@server"],
+  "sign-expert": ["свою запись образцом никто не подписывает", "expert@server"], "dodge-red": ["с красным уклонением срез не сдавать", "cto@server"],
 };
 /** Связи «Бота»: что показывают страницы документов — части других документов и ссылки на документы и места. */
 export function botRefs(rows: Entity[]): Ref[] {
@@ -213,7 +252,6 @@ export function botParts(T: number, rows: Entity[]): Seed[] {
   const et = rows.filter((e) => e.kind === "etalon" && under("fight", e.place)), ok = et.filter((e) => e.state === "ok").length, pct = Math.round((ok / et.length) * 100);
   const design = (title: string) => rows.find((e) => e.kind === "design" && e.title === title)!.id;
   const s = (id: string, doc: string, held: Held | null, state: Seed["state"], text: string, more: Partial<Seed> = {}): Seed => ({ id, doc, place: rows.find((e) => e.id === doc)!.place, ...(held ? { held } : {}), state, text, at: T - (3 + (id.length * 7) % 40) * DAY, ...more });
-  const draft = { row: { state: "none" as const, note: "черновик" } };
   return sourced([
     s("words-bug-whole", "words-bug", null, "ok", "Документ закреплён целиком", { whole: true, at: T - 4 * DAY }),
     // записи, которые человек уже назвал образцом: закреплены целиком
@@ -231,15 +269,24 @@ export function botParts(T: number, rows: Entity[]): Seed[] {
     s("one-target", design("Бой: выбор цели"), null, "none", "Цель выбирает один модуль", { note: "проверку пишут кодеры", ticket: "bot-120" }),
     s("pool-1s", design("Бой: уклонение"), "etalon", "bad", "Бот не стоит в луже дольше секунды", { note: "эталонов 6, красных 4" }),
     s("out-before-end", design("Бой: уклонение"), "etalon", "ok", "Из зоны удара бот выходит до его конца", { note: "эталонов 16, все держат" }),
-    s("flask-55", design("Бой: фляги"), "etalon", "ask", "Флягу здоровья бот пьёт ниже 55 % жизни", { by: "design@server", at: T - 5 * HOUR, then: { note: "эталонов фляг 8: порог пересчитывают", row: { state: "work", note: "срезов 0 из 5" } }, no: draft }),
-    s("flask-out", design("Бой: фляги"), "etalon", "ask", "В зоне удара фляга не пьётся: сначала шаг наружу", { by: "design@server", at: T - 5 * HOUR, then: { note: "эталона ещё нет: запишет знаток", row: { state: "work", note: "срезов 0 из 5" } }, no: draft }),
+    s("flask-55", design("Бой: фляги"), "etalon", "ask", "Флягу здоровья бот пьёт ниже 55 % жизни", { by: "design@server", at: T - 5 * HOUR, then: { note: "эталонов фляг 8: порог пересчитывают", row: { state: "work", note: "срезов 0 из 5" } } }),
+    s("flask-out", design("Бой: фляги"), "etalon", "ask", "В зоне удара фляга не пьётся: сначала шаг наружу", { by: "design@server", at: T - 5 * HOUR, then: { note: "эталона ещё нет: запишет знаток", row: { state: "work", note: "срезов 0 из 5" } } }),
     s("path-owner", design("Движение"), "code", "ok", "Путь считает только движение: остальные просят точку", { note: "нарушений нет" }),
     s("no-idle", design("Движение: застревание"), "etalon", "ok", "Без врагов рядом бот не стоит дольше трёх секунд", { note: "эталонов 4, все держат" }),
-    s("stuck-back", design("Движение: застревание"), "etalon", "ask", "Застрявший бот сначала отходит назад и только потом ищет обход", { by: "design@server", at: T - 8 * HOUR, then: { note: "эталонов 4: два перезаписывают", row: { state: "work", note: "срезов 0 из 4" } }, no: draft }),
+    s("stuck-back", design("Движение: застревание"), "etalon", "ask", "Застрявший бот сначала отходит назад и только потом ищет обход", { by: "design@server", at: T - 8 * HOUR, then: { note: "эталонов 4: два перезаписывают", row: { state: "work", note: "срезов 0 из 4" } } }),
     s("step-order", design("Кампания: порядок шагов"), "etalon", "ok", "Шаг кампании не начинается, пока не сдан прошлый", { note: "эталонов 28" }),
     s("one-tick", design("Основа: уровни решений"), "etalon", "ok", "Одно решение на кадр игры: чтение, решение, команда", { note: "эталонов 8, все держат" }),
     s("exec-only", design("Основа: канал команд"), "code", "ok", "Команды в игру шлёт только исполнитель", { note: "нарушений нет" }),
     s("signed", design("Проверка"), "process", "ok", "Эталон без подписи знатока в приёмку не идёт", { note: "приёмка отказывает" }),
+    s("about-goal", "about", null, "none", "Проект — бот, который проходит кампанию игры без человека"),
+    s("about-ask", "about", null, "none", "Вопрос человеку — только когда без ответа работа стоит"),
+    s("about-number", "about", null, "ask", "Сдавая работу, назови одно число: что было и что стало", { by: "cto@server", at: T - 7 * HOUR }),
+    s("about-tools", "about", null, "ask", "Все инструменты игрока: разбор, решение и дизайн в бою, движении и прохождении отвечают на вопрос «чем живой игрок решил бы это здесь» по всему набору, а не по одной оси — умения, фляги, уклонение, место, предметы, свитки порталов, выход в город и возврат", { by: "cto@server", at: T - 6 * HOUR }),
+    s("triage-frame", "triage", "process", "ok", "Причину называет кадр записи, а не догадка: без кадра причина не пишется", { note: "тикет без кадра знаток возвращает" }),
+    s("triage-class", "triage", null, "none", "У случая один класс из словаря разбора"),
+    s("triage-repeat", "triage", "process", "ask", "Повтор закрытого случая — новый тикет знатоку, а не кодеру", { by: "cto@server", at: T - 5 * HOUR, then: { note: "устав этого ещё не требует: правит СТО" } }),
+    s("sign-expert", "sign-etalon", "process", "ok", "Запись подписывает знаток, а не её автор", { note: "автору в подписи отказ" }),
+    s("dodge-red", "dodge-check", "etalon", "work", "Срез боя не сдаётся с красным эталоном уклонения", { note: "красных 4: сводят", ticket: "bot-131" }),
     ...etalonAsks(rows, T, "expert@server"),
   ], BOT_WORDS);
 }
@@ -253,6 +300,8 @@ export function botFree(rows: Entity[]): Record<string, string[]> {
       "Кодеров на срез — до четырёх; число меняем по длине очереди.",
     ],
     rules: ["Слои: игра (кампания, боссы, бой, вещи) → решения (движение, сила персонажа) → основа. Кто в каком слое, решают кодеры."],
+    about: ["Код бота — папка `bot/`, проверка — `verify/`. Стенд поднимает `node tools/stand.mjs`.", "Журнал заходов лежит в общей истории флота; запись случая открывает `node tools/render.mjs <случай>`."],
+    ...Object.fromEntries(BOT_SKILLS.map(([id, , , , work]) => [id, work])),
     "flow-bug": ["Показывает путь бага от входа до ревью: шаги, что передаётся между ними и сколько тикет лежит на каждом.", "Собрано из устава фабрики 5b1e0c7 и тикетов за 7 дней."],
     "deps-fight": ["Показывает, от кого зависит бой и кто зависит от него, — на один шаг.", "Собрано из графа импортов на ревизии 083fb20; число на стрелке — вызовов через границу."],
     "note-pool": [
@@ -287,6 +336,7 @@ export const SB_KINDS: KindDef[] = [
   { name: "rules", title: "Правила", one: "правила", about: "Закреплённое о части системы" },
   { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "на проде", work: "в работе", ask: "ждёт «делай»", none: "черновик" }, must: [{ name: "scene", title: "Картинка решения" }, { name: "words", title: "Как надо и как есть" }] },
   { name: "view", title: "Срезы", one: "срез", about: "Взгляд на проект, нарисованный по просьбе человека", once: true },
+  { name: "skill", title: "Скилы", one: "скил", about: "Как сессии проекта делают повторяющуюся работу", skill: true, must: [{ name: "steps", title: "Шаги" }] },
   { name: "test", title: "Эталоны", one: "эталон", about: "Свойство части на зафиксированном входе", many: true, states: { ok: "зелёный", bad: "красный", none: "чьё: код" } },
 ];
 const SB_TREE: Array<[place: string, id: string, title: string, note?: string]> = [
@@ -328,6 +378,7 @@ export function sbRows(T: number): Entity[] {
     ...[["host", "Host"], ["platform", "Платформа"], ["platform/machine", "объект машины"], ["keeper", "Keeper"], ["services", "Службы"], ["tools", "Инструменты"], ["protocol", "Договор"]].map(([place, title]) => rulesRow("sb", place!, title!, T - 12 * DAY)),
     { id: "api", place: "protocol", kind: VIEW, title: "API", state: "ok", at: T - 6 * 3_600_000, page: page("api.html", { site: "sb", page: "api" }), made: { from: "protocol/src/contracts", by: "docs/designs/docs/contract.mjs", commit: "32a02bc" } },
   );
+  out.push({ id: "deliver", place: "", kind: SKILL, title: "Довести до прода", about: "Доводит принятое до конца: код с проверкой, слияние, выкладка CI, второй проход. Бери на «делай» после принятого дизайна.", state: "ok", rev: 3, at: T - 3 * DAY, page: page("skill.html", { site: "sb", page: "deliver" }), made: { from: "устав репозитория", by: "arch@laptop" } });
   out.push({ id: "flow-request", place: "", kind: VIEW, title: "Как запрос идёт от страницы до сессии", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "flow-request", flow: "request" }), made: { from: "код", by: "show@laptop", commit: "32a02bc" } });
   return dress(out, SB_ABOUT, { charter: ["процесс"], "flow-request": ["зависимости"] });
 }
@@ -351,7 +402,7 @@ export function sbParts(T: number, rows: Entity[]): Seed[] {
   const design = (title: string) => rows.find((e) => e.kind === "design" && e.title === title)!.id;
   const s = (id: string, doc: string, held: Held | null, state: Seed["state"], text: string, more: Partial<Seed> = {}): Seed => ({ id, doc, place: rows.find((e) => e.id === doc)!.place, ...(held ? { held } : {}), state, text, at: T - (5 + (id.length * 5) % 30) * DAY, ...more });
   // «делай» дизайну — слово на его предложенных частях: закреплённое уходит в работу
-  const go = (note: string) => ({ by: "show@laptop", at: T - 6 * 3_600_000, then: { note, row: { state: "work" as const, note: null } }, no: { row: { state: "none" as const, note: "черновик" } } });
+  const go = (note: string) => ({ by: "show@laptop", at: T - 6 * 3_600_000, then: { note, row: { state: "work" as const, note: null } } });
   return sourced([
     s("web-via-services", "charter", "code", "ask", "Страница не ходит в платформу мимо служб", { by: "show@laptop", at: T - 2 * DAY, then: { state: "ok", note: "гейт импортов: нарушений нет" } }),
     s("contract", "charter", "code", "ok", "Части пользуются друг другом только через контракт", { note: "гейт импортов: мимо контракта сборка падает" }),
@@ -378,6 +429,7 @@ export function sbParts(T: number, rows: Entity[]): Seed[] {
 }
 /** Свободная часть главных документов Switchboard — в их версии для агента. */
 export const SB_FREE: Record<string, string[]> = {
+  deliver: ["## Шаги\n1. Код со своей проверкой.\n2. PR и проверка в CI.\n3. Слияние — выкладка на тестовый флот.\n4. Второй проход: дизайн против результата."],
   charter: ["Пояснения под закреплённым агент уточняет сам, пока суть не меняется.", "Раскладку папок и имена модулей решает архитектор."],
   "flow-request": ["Показывает путь запроса от страницы до сессии Claude: части и что идёт между ними.", "Собрано из договора и манифестов частей, ревизия 32a02bc."],
   api: ["Показывает все команды Switchboard по хозяевам: поля ввода и ответа, пример — как их отдаёт код.", "Собрано из `protocol/src/contracts`, ревизия 32a02bc."],

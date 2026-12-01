@@ -82,6 +82,7 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
         {s.lead && !other && <><dt>Ведущий</dt><dd><Link className="mono" to={`/work/${s.lead}`}>{labels.name(s.lead)}</Link></dd></>}
         {/* у пары кусочки стоят в её двух колонках выше */}
         {!other && <><dt>Кусочки</dt><dd>{(s.spec.pieces ?? []).join(", ") || "нет"}</dd></>}
+        {!other && (s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
       </dl>
     </Stack>
   );

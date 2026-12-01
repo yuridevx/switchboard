@@ -4,7 +4,7 @@
 // заметкой от .factory в тикет-родитель и в ждущие. Пауза не выдаёт тикетов. Посты — сессии, которые уже есть в моке флота.
 // «Инфра» — плотная фабрика: тикеты во всех состояниях. «Исследования» — редкая: посты с длинными названиями, два тикета и пауза.
 import { FACTORY, postSessions, Refusal, termMs, type FactoryDef, type FactoryState, type Ticket, type TicketAct, type TicketNote, type Verdict } from "@sb/protocol";
-import { BOT_KINDS, BOT_PLACES, SB_KINDS, SB_PLACES } from "./registry.ts";
+import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -248,7 +248,7 @@ export function factoryHandlers(c: MockCtx): H {
         { name: "model", title: "Ответила не та модель", to: "nightcheck" },
         { name: "stop", title: "Тикет встал", to: "nightcheck" },
       ],
-      kinds: [], places: [], asks: [],
+      kinds: [], places: [], tags: [], asks: [],
     },
     next: { disk: T + 4 * MIN, retro: T + 4 * DAY },
     fill(add) {
@@ -316,7 +316,7 @@ export function factoryHandlers(c: MockCtx): H {
         { name: "jump", title: "Цена сегмента выросла", hook: true, to: "prices" },
         { name: "halt", title: "Сборщик остановлен", hook: true, to: "crawler" },
       ],
-      kinds: [], places: [], asks: [],
+      kinds: [], places: [], tags: [], asks: [],
     },
     next: { crawl: T + 3 * MIN, questions: T + 11 * MIN, stale: T + 11 * MIN, cycle: T + 95 * MIN },
     fill(add) {
@@ -344,7 +344,7 @@ export function factoryHandlers(c: MockCtx): H {
         // закреплённое, к которому жизнь ещё надо свести, — посту СТО: правило зовёт служба документов
         { name: "fixed", title: "Свести к закреплённому", to: "cto" },
       ],
-      kinds: BOT_KINDS, places: BOT_PLACES, asks: ["Кто от этого зависит", "Как сюда приходит работа"],
+      kinds: BOT_KINDS, places: BOT_PLACES, tags: BOT_TAG_DEFS, asks: ["Кто от этого зависит", "Как сюда приходит работа"],
     },
     next: { groom: T + 2 * HOUR, scan: T + 20 * MIN },
     fill(add) {
@@ -392,7 +392,7 @@ export function factoryHandlers(c: MockCtx): H {
   });
 
   /* ===== Switchboard: устав без ролей — сайт и виды сущностей; тикеты идут сессиям по позывному ===== */
-  const sbFloor = floor({ project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 0, def: { project: "sb", call: [ME], posts: {}, on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }], kinds: SB_KINDS, places: SB_PLACES, asks: ["Как идёт запрос"] }, next: {}, fill() {} });
+  const sbFloor = floor({ project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 0, def: { project: "sb", call: [ME], posts: {}, on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }], kinds: SB_KINDS, places: SB_PLACES, tags: SB_TAG_DEFS, asks: ["Как идёт запрос"] }, next: {}, fill() {} });
 
   const floors = [infra, research, botFloor, sbFloor];
   const own = (project: unknown) => {

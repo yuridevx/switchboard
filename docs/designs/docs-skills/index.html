@@ -1,0 +1,808 @@
+<title>Скилы из документов</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху вся система одной схемой; ниже — что из кусочка куда уходит, документ-скил изнутри, путь скила в сессию, что видит модель, тестовый рендеринг, журнал, факты, эталоны, развилки, гейт, порядок */
+:root {
+  --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7; --chg: #fff3b0;
+  --lock: #2f4fa8; --lock-soft: #e3e9f8; --ask: #a86a00; --ask-soft: #fbefd2; --fail: #c0392b; --fail-soft: #f9e2df;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --lock: #8fa8f0; --lock-soft: #222c4a; --ask: #f0b040; --ask-soft: #3a2c12; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --lock: #8fa8f0; --lock-soft: #222c4a; --ask: #f0b040; --ask-soft: #3a2c12; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 Inter, system-ui, sans-serif; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 96px; }
+main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+h1, h2 { font-family: "Space Grotesk", Inter, sans-serif; text-wrap: balance; margin: 0; }
+h1 { font-size: 34px; line-height: 1.1; }
+h2 { font-size: 21px; }
+h3 { margin: 0; font: 600 14px Inter, sans-serif; }
+.lead { color: var(--muted); max-width: 66ch; margin: 8px 0 0; }
+.work { margin: 10px 0 0; font-size: 13.5px; }
+.work b { font-weight: 600; }
+section { display: flex; flex-direction: column; gap: 14px; border-radius: 14px; scroll-margin-top: 16px; padding: 14px; margin: -14px; }
+section.read > h2::after { content: " ✓ прочитал"; font: 500 12px Inter, sans-serif; color: var(--accent); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+.chg { background: var(--chg); border-radius: 4px; }
+.say { border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 10px 10px 0; padding: 10px 14px; min-height: 44px; }
+.say b { font-weight: 600; }
+.say pre { margin: 8px 0 0; }
+pre { font: 12.5px/1.45 "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
+code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-radius: 4px; padding: 1px 5px; }
+a { color: var(--accent); }
+
+.dia { overflow-x: auto; }
+.dia svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.dia text { font: 500 13px Inter, sans-serif; fill: var(--fg); }
+.dia text.s { font-size: 11.5px; fill: var(--muted); font-weight: 400; }
+.dia marker path { fill: var(--muted); }
+.n, .a { cursor: pointer; }
+.n rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.n.new rect { fill: var(--new-soft); stroke: var(--new); }
+.n.src rect { fill: var(--accent-soft); stroke: var(--accent); }
+.n:hover rect, .n.on rect, .n:focus-visible rect { stroke: var(--accent); stroke-width: 2.5; }
+.a path { stroke: var(--muted); stroke-width: 1.8; fill: none; }
+.a.new path:not(.hit) { stroke: var(--new); }
+.a path.hit { stroke: transparent; stroke-width: 18; }
+.a:hover path:not(.hit), .a.on path:not(.hit) { stroke: var(--accent); stroke-width: 2.8; }
+.a:hover text, .a.on text { fill: var(--accent); }
+.n:focus, .a:focus { outline: none; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; border: 1.5px solid var(--line); background: var(--card); }
+.legend i.new { background: var(--new-soft); border-color: var(--new); }
+.legend i.src { background: var(--accent-soft); border-color: var(--accent); }
+
+/* рельс из шагов и стрелок */
+.rails { display: flex; flex-direction: column; gap: 12px; }
+.rail { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+.rail > span { flex: 0 0 132px; align-self: center; font: 600 13px Inter, sans-serif; }
+.rail button, .band, .ln, .tile { font: inherit; color: var(--fg); background: var(--card); border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 12px; cursor: pointer; text-align: left; min-width: 0; }
+.rail button small, .band small, .tile small { display: block; color: var(--muted); font-size: 12px; }
+.rail button.ar { border: none; background: none; color: var(--muted); padding: 9px 4px; font-size: 18px; }
+.rail button.new { background: var(--new-soft); border-color: var(--new); }
+.rail button.no { background: var(--fail-soft); border-color: var(--fail); }
+.rail button:hover, .rail button.on, .rail button:focus-visible, .band:hover, .band.on, .band:focus-visible, .ln:hover, .ln.on, .ln:focus-visible, .tile:hover, .tile.on, .tile:focus-visible { border-color: var(--accent); outline: none; }
+.rail button.ar:hover, .rail button.ar.on { color: var(--accent); font-weight: 600; }
+@media (max-width: 620px) { .rail > span { flex-basis: 100%; } }
+
+/* файл документа и файл скила */
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.file, .agent { display: flex; flex-direction: column; gap: 6px; }
+.file > h3, .agent > h3, .shot > h3 { color: var(--muted); font-weight: 500; font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; }
+.band { display: block; width: 100%; }
+.band.fix { background: var(--lock-soft); border-color: var(--lock); }
+.band.ask { background: var(--ask-soft); border-color: var(--ask); }
+.band.work { border-style: dashed; }
+.band.new { background: var(--new-soft); border-color: var(--new); }
+.inpage { display: flex; flex-direction: column; gap: 6px; border: 1.5px solid var(--line); border-radius: 12px; padding: 8px; background: var(--soft); }
+.inpage > span { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.ln { display: block; width: 100%; font: 12.5px/1.45 "JetBrains Mono", ui-monospace, monospace; background: var(--code); border-color: transparent; white-space: pre-wrap; word-break: break-word; }
+.ln.fix { background: var(--lock-soft); color: var(--lock); }
+.ln.ask { background: var(--ask-soft); color: var(--ask); }
+.ln.new { background: var(--new-soft); }
+.ln small { display: block; font: 500 11.5px Inter, sans-serif; color: var(--muted); margin-bottom: 4px; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.tile b { display: block; font: 600 24px "Space Grotesk", sans-serif; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: 13px; }
+.tile.go { background: var(--new-soft); border-color: var(--new); }
+.tile.there { background: var(--accent-soft); border-color: var(--accent); }
+.tile em { display: block; font: 600 11px Inter, sans-serif; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
+.tile.go em { color: var(--new); }
+.tile.there em { color: var(--accent); }
+
+.shot { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.shot img { border: 1px solid var(--line); border-radius: 10px; display: block; width: 100%; height: auto; }
+.proto { font-size: 13.5px; }
+
+/* эталоны */
+.et { display: flex; flex-direction: column; gap: 8px; }
+.et h3 { display: flex; justify-content: space-between; gap: 8px; }
+.et h3 small { font: 500 11px Inter, sans-serif; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; white-space: nowrap; height: fit-content; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+.flow span { background: var(--soft); border-radius: 6px; padding: 3px 8px; font-family: "JetBrains Mono", monospace; font-size: 12px; }
+.flow span.ok { background: var(--accent-soft); color: var(--accent); }
+.flow span.no { background: var(--fail-soft); color: var(--fail); }
+.flow i { color: var(--muted); font-style: normal; }
+
+/* развилки */
+.fork { display: flex; flex-direction: column; gap: 10px; }
+.opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.opt { border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+.opt.rec { border-color: var(--accent); background: var(--accent-soft); }
+.opt b { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+.opt.rec b { color: var(--accent); }
+
+.steps { display: flex; flex-direction: column; gap: 10px; }
+.step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; }
+.step > b { width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font: 600 15px "Space Grotesk", sans-serif; }
+.step h3 { margin: 4px 0 4px; font-size: 15px; }
+.step p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.step p.done { color: var(--fg); margin-top: 6px; }
+.step p.done::before { content: "Готово: "; font-weight: 600; color: var(--accent); }
+</style>
+
+<style>
+.side { display: grid; grid-template-columns: minmax(0, 190px) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 620px) { .side { grid-template-columns: 1fr; } .side .shot { max-width: 220px; } }
+</style>
+<main>
+<header>
+  <h1>Скилы из документов</h1>
+  <p class="lead"><span class="chg" data-chg="t-lead">Проектное живёт в документах, межпроектное — в кусочках. Скил проекта — документ. Сессия выбирает теги, как кусочки: закреплённое документов с её тегами встаёт в системный промпт, их изменения приходят заметками, их строки стоят в индексе. Что получит сессия, видно на одном экране до её запуска.</span></p>
+  <p class="work"><b>Работа: большая</b> — меняет договор системы документов (закрепляется секция, один запрос для сессии, подписка убрана) и доставку в сессию (одна живая сверка), устав проекта (словарь тегов) и документ сессии (ключ тегов).</p>
+</header>
+
+<section id="map" data-block class="chg" data-chg="t-map">
+  <h2>Вся система</h2>
+  <div class="card dia">
+    <svg viewBox="0 0 1000 350" role="group" aria-label="От документа до сессии">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>
+      <g class="a" data-i="a-see"><path class="hit" d="M300,62 L193,62"/><path d="M300,62 L193,62" marker-end="url(#ah)"/><text class="s" x="222" y="54">смотрит</text></g>
+      <g class="a" data-i="a-word"><path class="hit" d="M105,94 L105,170 L297,170"/><path d="M105,94 L105,170 L297,170" marker-end="url(#ah)"/><text class="s" x="150" y="162">«да» у секции</text></g>
+      <g class="a" data-i="a-put"><path class="hit" d="M105,280 L105,205 L297,205"/><path d="M105,280 L105,205 L297,205" marker-end="url(#ah)"/><text class="s" x="150" y="223">положить документ</text></g>
+      <g class="a new" data-i="a-view"><path class="hit" d="M405,140 L405,97"/><path d="M405,140 L405,97" marker-end="url(#ah)"/><text class="s" x="415" y="123">тот же ответ</text></g>
+      <g class="a new" data-i="a-tags"><path class="hit" d="M405,286 L405,233"/><path d="M405,286 L405,233" marker-end="url(#ah)"/><text class="s" x="415" y="264">словарь тегов</text></g>
+      <g class="a new" data-i="a-session"><path class="hit" d="M587,170 L513,170"/><path d="M587,170 L513,170" marker-end="url(#ah)"/><text class="s" x="517" y="162">теги сессии</text></g>
+      <g class="a new" data-i="a-changed"><path class="hit" d="M510,205 L587,205"/><path d="M510,205 L587,205" marker-end="url(#ah)"/><text class="s" x="514" y="223">изменилось</text></g>
+      <g class="a new" data-i="a-prompt"><path class="hit" d="M760,160 L847,160"/><path d="M760,160 L847,160" marker-end="url(#ah)"/><text class="s" x="764" y="153">закреплённое</text></g>
+      <g class="a new" data-i="a-plugin"><path class="hit" d="M760,187 L847,187"/><path d="M760,187 L847,187" marker-end="url(#ah)"/><text class="s" x="768" y="181">скилы</text></g>
+      <g class="a" data-i="a-index"><path class="hit" d="M760,214 L847,214"/><path d="M760,214 L847,214" marker-end="url(#ah)"/><text class="s" x="768" y="208">индекс</text></g>
+
+      <g class="n" data-i="n-human"><rect x="20" y="30" width="170" height="64" rx="12"/><text x="36" y="58">Человек</text><text class="s" x="36" y="78">страница и слово</text></g>
+      <g class="n new" data-i="n-view"><rect x="300" y="30" width="210" height="64" rx="12"/><text x="316" y="58">Обзор «Сессия»</text><text class="s" x="316" y="78">что получит сессия с тегами</text></g>
+      <g class="n src" data-i="n-docs"><rect x="300" y="140" width="210" height="90" rx="12"/><text x="316" y="170">Система документов</text><text class="s" x="316" y="190">источник: закреплённое,</text><text class="s" x="316" y="206">скилы, все документы</text></g>
+      <g class="n new" data-i="n-charter"><rect x="300" y="286" width="210" height="56" rx="12"/><text x="316" y="311">Устав проекта</text><text class="s" x="316" y="329">теги, виды, места</text></g>
+      <g class="n" data-i="n-host"><rect x="590" y="140" width="170" height="90" rx="12"/><text x="606" y="170">Компьютер сессии</text><text class="s" x="606" y="190">папка скилов проекта</text></g>
+      <g class="n new" data-i="n-claude"><rect x="850" y="140" width="140" height="90" rx="12"/><text x="866" y="170">Сессия</text><text class="s" x="866" y="190">теги: бой</text><text class="s" x="866" y="206">docs:имя скила</text></g>
+      <g class="n" data-i="n-author"><rect x="20" y="280" width="170" height="64" rx="12"/><text x="36" y="308">Сессия-автор</text><text class="s" x="36" y="328">рисует документ</text></g>
+    </svg>
+  </div>
+  <div class="legend"><span><i class="src"></i>источник</span><span><i class="new"></i>новое</span><span><i></i>есть сейчас</span></div>
+  <div class="say" aria-live="polite"><b>Источник один — система документов.</b> Что из неё получит сессия, решают её теги. Нажмите блок или стрелку.</div>
+</section>
+
+<section id="pieces" data-block class="chg" data-chg="t-pieces">
+  <h2>Что где живёт</h2>
+  <div class="two">
+    <div class="file">
+      <h3>Документы — проектное</h3>
+      <button type="button" class="band new" data-i="p-skills">скил проекта<small>один текст — документ вида «скил»</small></button>
+      <button type="button" class="band new" data-i="p-claude">инструкции проекта<small>закреплённые секции документов → системный промпт</small></button>
+      <button type="button" class="band" data-i="p-rules">устав, правила, дизайны<small>уже документы</small></button>
+    </div>
+    <div class="file">
+      <h3>Кусочки — межпроектное</h3>
+      <button type="button" class="band" data-i="p-shared">общий скил<small>сейчас 2: «своя фабрика», «доктор документов»</small></button>
+      <button type="button" class="band" data-i="p-files">скил с файлами<small>скрипты и образцы рядом с текстом</small></button>
+      <button type="button" class="band" data-i="p-memory">память, определение фабрики, настройки<small>138 записей · 2 · 1</small></button>
+    </div>
+  </div>
+  <div class="say" aria-live="polite"><b>Кусочек</b> — папка в git, которую сессия получает целиком. Числа — с боевого флота, 1 дек. Нажмите полосу.</div>
+</section>
+
+<section id="tags" data-block class="chg" data-chg="t-tags">
+  <h2>Теги: что получит сессия</h2>
+  <div class="rails">
+    <div class="rail"><span>Три места тега</span>
+      <button type="button" class="new" data-i="g-def">устав: словарь<small>имя, что значит, «в индекс по умолчанию»</small></button>
+      <button type="button" class="ar" data-i="g-a1">→</button>
+      <button type="button" data-i="g-doc">документ: его теги<small>в шапке файла</small></button>
+      <button type="button" class="ar" data-i="g-a2">→</button>
+      <button type="button" class="new" data-i="g-ses">сессия: её теги<small>несколько, как кусочки</small></button>
+    </div>
+  </div>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(250px, 1fr))">
+    <button type="button" class="band fix" data-i="g-prompt">→ системный промпт<small>закреплённое документов с её тегами — дословно</small></button>
+    <button type="button" class="band new" data-i="g-watch">→ заметки<small>изменения этих документов — в следующий ход</small></button>
+    <button type="button" class="band new" data-i="g-index">→ индекс<small>её теги и теги «по умолчанию»</small></button>
+    <button type="button" class="band" data-i="g-root">корень проекта — всем<small>закреплённое документов корня получает каждая сессия</small></button>
+    <button type="button" class="band" data-i="g-skills">скилы — всем<small>от тегов не зависят</small></button>
+    <button type="button" class="band" data-i="g-none">документ без тега<small>в индекс не идёт; находится в оглавлении места</small></button>
+  </div>
+  <div class="say" aria-live="polite"><b>Тег отвечает на один вопрос:</b> чьё это. Нажмите шаг или полосу.</div>
+  <figure class="shot"><h3>Обзор «Сессия» с тегом «Бой» — прототип</h3><img src="shots/crop-tag-1280-light.jpg" alt="Обзор «Сессия»: вверху теги проекта кнопками, выбран «Бой»; в системном промпте закреплённое документов корня и документов с тегом «бой»"></figure>
+</section>
+
+<section id="skill" data-block>
+  <h2>Скил — документ</h2>
+  <div class="two">
+    <div class="card file">
+      <h3>Файл документа</h3>
+      <button type="button" class="band" data-i="f-name">triage.html<small>имя файла</small></button>
+      <button type="button" class="band" data-i="f-about">Разбор случая… бери, когда пришёл тикет со случаем<small>описание — одна строка в шапке</small></button>
+      <button type="button" class="band new" data-i="f-kind">вид: скил<small>пометка вида в уставе проекта</small></button>
+      <div class="inpage"><span>страница для человека</span>
+        <button type="button" class="band fix" data-i="f-fix">🔒 Причину называет кадр записи, а не догадка</button>
+        <button type="button" class="band ask" data-i="f-ask">🟡 Повтор закрытого случая — знатоку, а не кодеру</button>
+      </div>
+      <button type="button" class="band work" data-i="f-work">Шаги 1–5<small>рабочий текст — в том же файле</small></button>
+    </div>
+    <div class="card agent">
+      <h3>Файл скила у сессии</h3>
+      <button type="button" class="ln new" data-i="l-head">---
+name: triage
+description: Разбор случая, в котором бот сделал не так: бери, когда пришёл тикет со случаем или эталон стал красным. Итог — класс, причина с кадром записи и место в коде.
+---</button>
+      <button type="button" class="ln fix" data-i="l-fix">🔒 **Причину называет кадр записи, а не догадка: без кадра причина не пишется** — держится, фабрика
+  откуда: «причину показывай кадром, догадки мне не нужны» — вы, 24 нояб.</button>
+      <button type="button" class="ln ask" data-i="l-ask">🟡 **Повтор закрытого случая — новый тикет знатоку, а не кодеру** — предложено: cto@server, ждёт слова человека</button>
+      <button type="button" class="ln" data-i="l-work">## Шаги
+1. Открой запись случая…
+2. Найди первый кадр, где бот ушёл от «должно»…
+5. Сдай тикет знатоку: класс, кадр, место.</button>
+    </div>
+  </div>
+  <div class="say" aria-live="polite"><b>Один файл — два читателя.</b> Нажмите полосу слева или строку справа.</div>
+  <figure class="shot"><h3>Страница скила в пульте — прототип</h3><img src="shots/crop-skill-1280-light.jpg" alt="Страница документа «Разбор случая»: пять шагов цепочкой, на втором и третьем — закреплённое, на пятом — предложение, которое ждёт слова"></figure>
+</section>
+
+<section id="call" data-block>
+  <h2>Сессия зовёт его как скил Claude Code</h2>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(290px, 1fr))">
+    <button type="button" class="ln" data-i="m-list"><small>1 · список — перед первым ходом</small>The following skills are available for use with the Skill tool:
+
+- docs:triage: Разбор случая: бери, когда пришёл тикет со случаем.</button>
+    <button type="button" class="ln new" data-i="m-tool"><small>2 · модель зовёт сама</small>Skill {"skill": "docs:triage"}
+→ Launching skill: docs:triage</button>
+    <button type="button" class="ln" data-i="m-body"><small>3 · текст документа приходит целиком</small>Base directory for this skill: …/docs/skills/triage
+
+# Разбор случая
+🔒 **Причину называет кадр записи** — держится
+## Шаги
+1. …</button>
+    <button type="button" class="ln" data-i="m-delta"><small>скил поправили — следующий ход</small>The following skills are available for use with the Skill tool:
+
+- docs:doctor: Доктор документов, ОПИСАНИЕ-ДВА.
+- docs:fresh: Свежий скил: появился после старта сессии.</button>
+  </div>
+  <div class="say" aria-live="polite"><b>Текст из опыта, дословно.</b> Запросы к модели записаны на её входе. Нажмите блок.</div>
+</section>
+
+<section id="prompt" data-block class="chg" data-chg="t-prompt">
+  <h2>Системный промпт — только закреплённое</h2>
+  <div class="two">
+    <figure class="shot"><h3>Сессия без тегов — прототип</h3><img src="shots/crop-session-1280-light.jpg" alt="Обзор «Сессия» без выбранных тегов: в системном промпте закреплённое документов корня проекта, ниже описание системы документов, скилы и оглавление"></figure>
+    <div class="file">
+      <h3>Из чего собран</h3>
+      <button type="button" class="band fix" data-i="sp-root">🔒 закреплённое корня проекта<small>каждой сессии</small></button>
+      <button type="button" class="band fix" data-i="sp-tag">🔒 закреплённое документов её тегов<small>дословно, с именем документа</small></button>
+      <button type="button" class="band" data-i="sp-sys">описание системы документов<small>одно на все проекты — в коде флота</small></button>
+      <button type="button" class="band new" data-i="sp-not">не идут<small>🟡 предложенное и рабочий текст</small></button>
+      <button type="button" class="band" data-i="sp-when">вступает: новый разговор или сжатие<small>посреди разговора текст не меняется</small></button>
+      <button type="button" class="band new" data-i="sp-note">закреплённое поправили — заметка в следующий ход<small>идущая сессия узнаёт сразу</small></button>
+      <div class="say" aria-live="polite"><b>В системном промпте только ваше слово.</b> Отдельного вида документа для него нет. Нажмите полосу.</div>
+    </div>
+  </div>
+</section>
+
+<section id="lock" data-block class="chg" data-chg="t-lock">
+  <h2>Закрепляется секция</h2>
+  <div class="two">
+    <div class="card file">
+      <h3>Страница документа</h3>
+      <button type="button" class="band fix" data-i="k-fix">🔒 секция «Запреты»<small>закреплена целиком: картинка, подписи, текст</small></button>
+      <button type="button" class="band ask" data-i="k-ask">🟡 секция «Кто проверяет срез»<small>предложена, ждёт слова</small></button>
+      <button type="button" class="band work" data-i="k-free">секция «Где что лежит»<small>рабочая: сессии правят сами</small></button>
+    </div>
+    <div class="file">
+      <h3>Что меняется</h3>
+      <button type="button" class="band new" data-i="k-unit">единица — секция страницы<small>а не отдельный элемент или стрелка</small></button>
+      <button type="button" class="band new" data-i="k-word"><span class="chg" data-chg="wd-kword" style="display:block">«да» — у секции<small>неверную просят переделать комментарием</small></span></button>
+      <button type="button" class="band" data-i="k-lock">замок: секция на месте, текст тот же<small>иначе версия не принимается</small></button>
+      <button type="button" class="band" data-i="k-prompt">в системный промпт — секция целиком<small>своим текстом для агента</small></button>
+      <div class="say" aria-live="polite"><b>Секция</b> — блок страницы с заголовком. Нажмите полосу. В прототипе этого ещё нет.</div>
+    </div>
+  </div>
+</section>
+
+<section id="word" data-block class="chg" data-chg="wd-sec">
+  <h2>Слово говорится на странице</h2>
+  <div class="rails">
+    <div class="rail"><span>Секция верна</span>
+      <button type="button" data-i="wd-see">секция на странице<small>жёлтая, видна рисунком</small></button>
+      <button type="button" class="ar" data-i="wd-a1">→</button>
+      <button type="button" class="new" data-i="wd-yes">«да» у секции<small>единственное место слова</small></button>
+      <button type="button" class="ar" data-i="wd-a2">→</button>
+      <button type="button" data-i="wd-fixed">🔒 закреплена<small>с её тегами — в системный промпт</small></button>
+    </div>
+    <div class="rail"><span>Секция неверна</span>
+      <button type="button" data-i="wd-bad">секция на странице<small>что-то в ней не так</small></button>
+      <button type="button" class="ar" data-i="wd-b1">→</button>
+      <button type="button" data-i="wd-note">комментарий — клавиша C<small>точечно: у места ошибки</small></button>
+      <button type="button" class="ar" data-i="wd-b2">→</button>
+      <button type="button" data-i="wd-redo">сессия переделывает<small>ту же секцию</small></button>
+      <button type="button" class="ar" data-i="wd-b3">→</button>
+      <button type="button" data-i="wd-again">снова ждёт слова<small>слова «нет» нет</small></button>
+    </div>
+    <div class="rail"><span>Секция длинная</span>
+      <button type="button" data-i="wd-put">сессия кладёт версию<small>секция ждёт слова</small></button>
+      <button type="button" class="ar" data-i="wd-c1">→</button>
+      <button type="button" class="new" data-i="wd-long">замечание «длинно»<small>строка длиннее 150 знаков</small></button>
+      <button type="button" class="ar" data-i="wd-c2">→</button>
+      <button type="button" data-i="wd-draw">сессия перерисовывает<small>рисунок и короткие подписи</small></button>
+    </div>
+  </div>
+  <div class="side">
+    <figure class="shot"><h3>«Ждёт слова» — прототип</h3><img src="shots/crop-wait-1280-light.jpg" alt="Обзор «Ждёт слова»: по местам стоят строки — имя секции и документ; кнопок «да» и «нет» в строках нет, длинная строка обрезана до одной"></figure>
+    <div class="file">
+      <h3>На экране</h3>
+      <button type="button" class="band new" data-i="wd-list">В списках кнопок слова нет<small>строка называет секцию и ведёт к ней на страницу</small></button>
+      <button type="button" class="band new" data-i="wd-name">Имя секции — её заголовок<small>одна строка в списке, в изменениях, в журнале</small></button>
+      <button type="button" class="band new" data-i="wd-recent">Над полем чата — только несказанное<small>списка недавно изменённых документов нет</small></button>
+      <button type="button" class="band new chg" data-chg="sr-band" data-i="wd-src">Ваши слова — данные, не экран<small>нет ни в тексте секции, ни в выноске, ни в журнале; PoE2: в тексте у 133 из 274</small></button>
+      <button type="button" class="band" data-i="wd-poe">PoE2: 257 из 274<small>ждущих слова длиннее 150 знаков; медиана 415</small></button>
+    </div>
+  </div>
+  <div class="say" aria-live="polite"><b>Три пути секции.</b> Нажмите шаг, стрелку или полосу.</div>
+</section>
+
+<section id="index" data-block class="chg" data-chg="u-index">
+  <h2>Индекс — где искать и что несёт</h2>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(250px, 1fr))">
+    <button type="button" class="band" data-i="k-rules">как CLAUDE.md<small>закреплённое корня и тегов — дословно, в системном промпте</small></button>
+    <button type="button" class="band" data-i="k-skills">как скилы<small>документы вида «скил» — имя и описание, текст при вызове</small></button>
+    <button type="button" class="band new" data-i="k-index">как MEMORY.md<small>индекс проекта — строка на документ, содержимого нет</small></button>
+  </div>
+  <div class="two">
+    <figure class="shot"><h3>Индекс сессии с тегом «Бой» — прототип</h3><img src="shots/crop-index-1280-light.jpg" alt="Слой «Оглавление»: одна страница, 1 634 знака из 10 000; места заголовками, под каждым документы по строке — имя, адрес и что несёт"></figure>
+    <div class="file">
+      <h3>Из чего сложен</h3>
+      <button type="button" class="ln" data-i="ix-place">## Бой (at/fight) — Выбор цели, умения, уклонение, фляги, смерть и возврат</button>
+      <button type="button" class="ln new" data-i="ix-doc">- [Кто зависит от боя](page/deps-fight) — От кого зависит бой и кто зависит от него</button>
+      <button type="button" class="band" data-i="ix-hook">«что несёт» — описание из шапки документа<small>одна строка: по ней решают, открывать ли</small></button>
+      <button type="button" class="band new" data-i="ix-tags">чьи документы<small>с тегами сессии и с тегами «в индекс по умолчанию»</small></button>
+      <button type="button" class="band new" data-i="ix-nofix">содержимого в индексе нет<small>ни закреплённого, ни значков, ни счётчиков</small></button>
+      <button type="button" class="band new" data-i="ix-skip">в индекс не идут<small>без тега, вид «сотнями», одноразовое, скилы</small></button>
+      <button type="button" class="band new" data-i="ix-note">длинная строка — замечание «описание»<small>от 150 знаков; запись проходит</small></button>
+      <button type="button" class="band" data-i="ix-branch"><span class="chg" data-chg="arch-branch" style="display:block">строка документа — одна форма<small>в индексе проекта и в оглавлении места</small></span></button>
+      <div class="say" aria-live="polite"><b>Правила индекса памяти:</b> указатель, а не содержимое. Нажмите строку или полосу.</div>
+    </div>
+  </div>
+  <div class="grid">
+    <button type="button" class="tile" data-i="ix-poe-now"><b>55 818</b><span>знаков — все 192 документа PoE2 строками, описания как есть: 7 страниц</span></button>
+    <button type="button" class="tile" data-i="ix-poe-long"><b>188 из 192</b><span>строк PoE2 длиннее 150 знаков: описания — пересказы</span></button>
+    <button type="button" class="tile" data-i="ix-poe-hook"><b>23 881</b><span>знак, 3 страницы — если описание сжать до первого предложения</span></button>
+    <button type="button" class="tile" data-i="ix-mock"><b>872 → 1 634</b><span>знака — проект-образец: без тегов и с тегом «Бой»</span></button>
+    <button type="button" class="tile" data-i="ix-over"><b>дальше</b><span>не вошло — последняя страница называет остаток</span></button>
+  </div>
+</section>
+
+<section id="flow" data-block class="chg" data-chg="rc-flow">
+  <h2>Живая сверка — одна доставка</h2>
+  <div class="rails">
+    <div class="rail"><span>Повод</span>
+      <button type="button" data-i="rc-start">старт процесса<small>сессии ещё ничего не дано</small></button>
+      <button type="button" data-i="rc-compact">сжатие разговора<small>индекс из контекста ушёл</small></button>
+      <button type="button" data-i="rc-sig">документы изменили<small>сигнал без данных</small></button>
+      <button type="button" class="new" data-i="rc-tags">сессии сменили теги<small>процесс тот же</small></button>
+    </div>
+    <div class="rail"><span>Сверка</span>
+      <button type="button" data-i="rc-edge">граница хода<small>перед ходом и между вызовами</small></button>
+      <button type="button" class="ar" data-i="rc-e1">→</button>
+      <button type="button" class="new" data-i="rc-want">что сессия должна иметь<small>один запрос с её тегами</small></button>
+      <button type="button" class="ar" data-i="rc-e2">→</button>
+      <button type="button" class="new" data-i="rc-has">что ей уже дано<small>хранилище сессии</small></button>
+      <button type="button" class="ar" data-i="rc-e3">→</button>
+      <button type="button" class="new" data-i="rc-diff">разница<small>пусто — сессия не тронута</small></button>
+    </div>
+    <div class="rail"><span>Закреплённое</span>
+      <button type="button" data-i="rc-fx">секция новая, изменена, снята</button>
+      <button type="button" class="ar" data-i="rc-f1">→</button>
+      <button type="button" data-i="rc-fx-start">на старте<small>в системный промпт</small></button>
+      <button type="button" data-i="rc-fx-live">на ходу<small>заметка со словами секции</small></button>
+    </div>
+    <div class="rail"><span>Скилы</span>
+      <button type="button" data-i="rc-sk">скил новый, изменён, убран</button>
+      <button type="button" class="ar" data-i="rc-s1">→</button>
+      <button type="button" class="new" data-i="rc-sk-dir">папка скилов<small>переписана целиком</small></button>
+      <button type="button" class="ar" data-i="rc-s2">→</button>
+      <button type="button" data-i="rc-sk-reload">перечитать плагины<small>процесс тот же</small></button>
+    </div>
+    <div class="rail"><span>Индекс</span>
+      <button type="button" data-i="rc-ix">документ новый, изменён, ушёл</button>
+      <button type="button" class="ar" data-i="rc-i1">→</button>
+      <button type="button" data-i="rc-ix-full">старт и сжатие<small>весь индекс страницами</small></button>
+      <button type="button" data-i="rc-ix-live">на ходу<small>заметка строками изменившихся</small></button>
+    </div>
+    <div class="rail"><span>Система молчит</span>
+      <button type="button" class="no" data-i="x-none">нет ответа в предел</button>
+      <button type="button" class="ar" data-i="x-a1">→</button>
+      <button type="button" data-i="x-log">строка журнала<small>с причиной</small></button>
+      <button type="button" class="ar" data-i="x-a2">→</button>
+      <button type="button" data-i="x-go">сессия работает<small>с тем, что ей уже дано</small></button>
+      <button type="button" class="ar" data-i="x-a3">→</button>
+      <button type="button" data-i="x-fix">следующий повод<small>сверка повторится сама</small></button>
+    </div>
+  </div>
+  <div class="say" aria-live="polite"><b>Одна сверка на четыре повода.</b> Сессии отдаётся разница между тем, что она должна иметь, и тем, что ей уже дано. Нажмите шаг или стрелку.</div>
+</section>
+
+<section id="render" data-block class="chg" data-chg="t-render">
+  <h2>Тестовый рендеринг: обзор «Сессия»</h2>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr))">
+    <button type="button" class="band new" data-i="r-tags">Теги<small>кнопками — как их выберет сессия</small></button>
+    <button type="button" class="band new" data-i="r-prompt">Системный промпт<small>закреплённое по документам + описание системы</small></button>
+    <button type="button" class="band new" data-i="r-skills">Скилы<small>строками, как их назовёт Claude Code</small></button>
+    <button type="button" class="band" data-i="r-index">Оглавление<small>страницами: знаков из 10 000, страниц из 6</small></button>
+    <button type="button" class="band new" data-i="r-same">Один источник<small>экран и компьютер сессии читают один ответ</small></button>
+  </div>
+  <div class="say" aria-live="polite"><b>Экран ничего не складывает сам.</b> Снимки — в блоках «Теги» и «Системный промпт». Нажмите полосу.</div>
+  <p class="proto">Живой прототип на настоящем экране: <a href="http://localhost:4883/?mock#/docs/bot/page/session">обзор «Сессия»</a> · <a href="http://localhost:4883/?mock#/docs/bot/page/triage">документ-скил</a> · <a href="http://localhost:4883/?mock#/docs/bot/page/about">документ корня «О проекте»</a></p>
+</section>
+
+<section id="special" data-block class="chg" data-chg="ic-sec">
+  <h2>Обзоры — значками в шапке структуры</h2>
+  <div class="side">
+    <figure class="shot"><h3>Структура — прототип</h3><img src="shots/crop-tree-1280-light.jpg" alt="Левая панель: в шапке — лупа поиска и четыре значка обзоров, у первого метка; ниже структура проекта — только документы и места"></figure>
+    <div class="file">
+      <h3>Два рода страниц</h3>
+      <button type="button" class="band" data-i="t-real">Структура<small>только места и документы</small></button>
+      <button type="button" class="band new" data-i="t-spec">Обзоры проекта — четыре значка<small>ждёт слова · журнал · карта · сессия</small></button>
+      <button type="button" class="band new" data-i="t-mark">Метка у «Ждёт слова»<small>пока что-то ждёт вашего слова</small></button>
+      <button type="button" class="band" data-i="t-place">Обзор места — в списке его документов<small>«Эталоны на ревью» — на странице «Бой»</small></button>
+      <button type="button" class="band" data-i="t-find">Пока ищете — шапка целиком поле поиска<small>значки возвращаются, когда поле пусто</small></button>
+      <div class="say" aria-live="polite"><b>Обзор</b> — страница, которую пульт собирает из документов: своего содержания, версий и замка у неё нет. Нажмите полосу.</div>
+    </div>
+  </div>
+</section>
+
+<section id="journal" data-block>
+  <h2>Журнал</h2>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(290px, 1fr))">
+    <button type="button" class="ln" data-i="j-ok"><span class="chg" data-chg="arch-j-start" style="display:block"><small>компьютер сессии · инфо · сверка на старте</small>docs {callsign: "coder@server", project: "bot", why: "start", tags: ["бой"], fixed: 13, skills: 3, index: 12, ms: 212}</span></button>
+    <button type="button" class="ln" data-i="j-sig"><span class="chg" data-chg="arch-j-signal" style="display:block"><small>компьютер сессии · инфо · сверка на ходу</small>docs {callsign: "coder@server", project: "bot", why: "tags", tags: ["бой", "боссы"], fixed: 4, gone: 0, skills: 0, index: 3, ms: 180}</span></button>
+    <button type="button" class="ln" data-i="j-no"><span class="chg" data-chg="arch-j-silent" style="display:block"><small>компьютер сессии · предупреждение</small>docs {callsign: "coder@server", project: "bot", word: "timeout", why: "не получено — сессия работает с тем, что ей дано"}</span></button>
+    <button type="button" class="ln" data-i="j-put"><small>есть сейчас · запись версии</small>doc_put {callsign: "cto@server", doc: "triage", rev: 5}</button>
+  </div>
+  <div class="say" aria-live="polite"><b>Каждая доставка — строка.</b> Строки уходят в общую историю флота, как любые другие. Нажмите строку.</div>
+</section>
+
+<section id="facts" data-block>
+  <h2>На чём стоит решение</h2>
+  <div class="grid">
+    <button type="button" class="tile" data-i="q-listed"><b>3 из 3</b><span>скилов папки — в списке сессии</span></button>
+    <button type="button" class="tile" data-i="q-call"><b>1 вызов</b><span>модель зовёт Skill — текст документа у неё</span></button>
+    <button type="button" class="tile" data-i="q-stale"><b>0 из 2</b><span>правок дошло без перечитывания</span></button>
+    <button type="button" class="tile" data-i="q-fresh"><b>2 из 2</b><span>дошло после перечитывания</span></button>
+    <button type="button" class="tile" data-i="q-body"><b>прежний</b><span>текст скила, пока плагины не перечитаны</span></button>
+    <button type="button" class="tile" data-i="q-many"><b>82 из 82</b><span>имён в списке; описание последнего отброшено</span></button>
+    <button type="button" class="tile" data-i="q-prompt"><b>после сжатия</b><span>вступает новый текст системного промпта</span></button>
+    <button type="button" class="tile" data-i="q-files"><b>3 из 6</b><span>просмотренных скилов — один файл</span></button>
+  </div>
+  <div class="say" aria-live="polite"><b>Опыты на своей сессии</b>, Claude Agent SDK 0.3.332, модель-двойник с записью её входа. Нажмите число.</div>
+</section>
+
+<section id="etalons" data-block class="chg" data-chg="t-etalons">
+  <h2>Эталоны</h2>
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(300px, 1fr))">
+    <div class="card et"><h3>1 · Скил — документ вида <small>слово</small></h3><div class="flow"><span>вид с пометкой · 2 документа</span><i>→</i><span class="ok">скилов 2: имя, описание, текст</span></div></div>
+    <div class="card et"><h3>2 · Текст скила <small>слово</small></h3><div class="flow"><span>документ: 🔒 · 🟡 · шаги</span><i>→</i><span class="ok">текст, который читает агент</span></div></div>
+    <div class="card et"><h3>3 · Промпт: корень — всем <small>слово</small></h3><div class="flow"><span>тегов нет</span><i>→</i><span class="ok">🔒 документов корня дословно · 🟡 и рабочего нет</span></div></div>
+    <div class="card et"><h3>4 · Промпт: по тегам <small>слово</small></h3><div class="flow"><span>тег «бой»</span><i>→</i><span class="ok">🔒 его документов есть · чужого тега нет</span></div></div>
+    <div class="card et"><h3>5 · Индекс — указатель <small>слово</small></h3><div class="flow"><span>3 места, 5 документов</span><i>→</i><span class="ok">3 заголовка, 5 строк: - [имя](адрес) — описание</span></div></div>
+    <div class="card et"><h3>6 · Индекс без содержимого <small>слово</small></h3><div class="flow"><span>в документе 🔒 секция</span><i>→</i><span class="ok">её слов в индексе нет</span></div></div>
+    <div class="card et"><h3>7 · Индекс по тегам <small>слово</small></h3><div class="flow"><span>тег сессии · тег «по умолчанию» · без тега</span><i>→</i><span class="ok">есть · есть · нет</span></div></div>
+    <div class="card et"><h3>8 · Не идут в индекс <small>слово</small></h3><div class="flow"><span>вид «сотнями» · скил</span><i>→</i><span class="ok">строк о них нет, счётчиков нет</span></div></div>
+    <div class="card et"><h3>9 · Предел индекса <small>чьё: код</small></h3><div class="flow"><span>страниц 9</span><i>→</i><span class="ok">отдано 6, последняя называет остаток</span></div></div>
+    <div class="card et"><h3>10 · Длинная строка <small>слово</small></h3><div class="flow"><span>строка индекса 257 знаков</span><i>→</i><span class="ok">версия принята · замечание «описание»</span></div></div>
+    <div class="card et"><h3>11 · Тег вне словаря <small>развилка</small></h3><div class="flow"><span>в шапке тег, которого нет в уставе</span><i>→</i><span class="ok">версия принята · замечание «тег»</span></div></div>
+    <div class="card et"><h3>12 · Секция закрепляется <small>слово</small></h3><div class="flow"><span>«да» у предложенной секции</span><i>→</i><span class="ok">секция 🔒 целиком</span></div></div>
+    <div class="card et"><h3>13 · Замок секции <small>слово</small></h3><div class="flow"><span>текст 🔒 секции изменён</span><i>→</i><span class="no">отказ</span><i>·</i><span>соседняя рабочая изменена</span><i>→</i><span class="ok">принято</span></div></div>
+    <div class="card et"><h3>14 · Заметка по тегам <small>слово</small></h3><div class="flow"><span>«да» в документе тега «бой»</span><i>→</i><span class="ok">сессии с «бой» — заметка · без него — тихо</span></div></div>
+    <div class="card et"><h3>15 · Заметка о корне <small>слово</small></h3><div class="flow"><span>закреплённое корня поправили</span><i>→</i><span class="ok">заметка каждой сессии проекта</span></div></div>
+    <div class="card et"><h3><span class="chg" data-chg="dl-et16">16 · Сигнал один</span> <small>факт</small></h3><div class="flow"><span>версия документа-скила · слово человека</span><i>→</i><span class="ok">сигнал о документах проекта · отдельного сигнала о скилах нет</span></div></div>
+    <div class="card et"><h3>17 · Теги — ключ сессии <small>слово</small></h3><div class="flow"><span>открыть с тегами · дочерняя без тегов</span><i>→</i><span class="ok">теги в документе сессии · у дочерней — родителя</span></div></div>
+    <div class="card et"><h3>18 · Запуск <small>слово</small></h3><div class="flow"><span>старт сессии проекта</span><i>→</i><span class="ok">файлы скилов · плагин docs · закреплённое в добавке</span></div></div>
+    <div class="card et"><h3>19 · Кусочки рядом <small>слово</small></h3><div class="flow"><span>кусочек + документы</span><i>→</i><span class="ok">оба плагина в запуске</span></div></div>
+    <div class="card et"><h3>20 · На лету <small>факт</small></h3><div class="flow"><span><span class="chg" data-chg="rc-et20">сверка нашла изменённый скил</span></span><i>→</i><span>папка переписана</span><i>→</i><span class="ok">живым сессиям проекта — перечитать</span></div></div>
+    <div class="card et"><h3>21 · Система молчит <small>чьё: код</small></h3><div class="flow"><span>нет ответа</span><i>→</i><span class="ok">старт без плагина docs и закреплённого · строка журнала</span></div></div>
+    <div class="card et"><h3>22 · Сессия без проекта <small>факт</small></h3><div class="flow"><span>проекта нет</span><i>→</i><span class="ok">запроса и плагина нет</span></div></div>
+    <div class="card et"><h3>23 · Запись папки по одной <small>чьё: код</small></h3><div class="flow"><span>3 сессии проекта стартуют вместе</span><i>→</i><span class="ok">записей папки скилов разом — 1</span></div></div>
+    <div class="card et"><h3>24 · Строка документа — одна форма <small>чьё: код</small></h3><div class="flow"><span>документ места</span><i>→</i><span class="ok">строка в индексе = строка в оглавлении места</span></div></div>
+    <div class="card et"><h3>25 · Обзор «Сессия» <small>слово</small></h3><div class="flow"><span>нажать тег</span><i>→</i><span class="ok">его закреплённое в промпте · его документы в индексе</span></div></div>
+    <div class="card et"><h3><span class="chg" data-chg="ov-et">26 · Обзоры — значками</span> <small>слово</small></h3><div class="flow"><span>структура</span><i>→</i><span class="ok">обзоров нет · четыре значка в шапке · обзор места — в списке места</span></div></div>
+    <div class="card et"><h3>27 · Живая: модель зовёт скил <small>слово</small></h3><div class="flow"><span>документ-скил положен</span><i>→</i><span>Skill docs:имя</span><i>→</i><span class="ok">текст документа у модели</span></div></div>
+    <div class="card et"><h3>28 · Живая: правка скила на лету <small>факт</small></h3><div class="flow"><span>новое описание</span><i>→</i><span class="ok">та же сессия видит его в следующий ход</span></div></div>
+    <div class="card et"><h3>29 · Живая: закреплённое тега <small>слово</small></h3><div class="flow"><span>секция закреплена · сессия с тегом</span><i>→</i><span class="ok">её слова в контексте новой сессии</span></div></div>
+    <div class="card et chg" data-chg="wd-et30"><h3>30 · Слово только на странице <small>слово</small></h3><div class="flow"><span>строка списка «Ждёт слова»</span><i>→</i><span class="ok">кнопок нет · открывает страницу на секции</span></div></div>
+    <div class="card et chg" data-chg="wd-et31"><h3>31 · Слова «нет» нет <small>слово</small></h3><div class="flow"><span>предложенная секция</span><i>→</i><span class="ok">у неё «да» · запрос со словом «нет» — отказ</span></div></div>
+    <div class="card et chg" data-chg="wd-et32"><h3>32 · Замечание «длинно» <small>слово</small></h3><div class="flow"><span>секция ждёт слова</span><i>→</i><span>строка 151 знак</span><i>→</i><span class="ok">замечание · 150 — нет</span></div></div>
+    <div class="card et chg" data-chg="rc-et35"><h3>35 · Сверка: тег добавили <small>слово</small></h3><div class="flow"><span>работающей сессии добавили тег «бой»</span><i>→</i><span class="ok">процесс тот же · в следующий ход заметка: его закреплённое и строки индекса</span></div></div>
+    <div class="card et chg" data-chg="rc-et36"><h3>36 · Сверка: тег сняли <small>слово</small></h3><div class="flow"><span>тег «бой» снят</span><i>→</i><span class="ok">заметка «больше не действует» · дальше о его документах тихо</span></div></div>
+    <div class="card et chg" data-chg="rc-et37"><h3>37 · Сверка: только разница <small>чьё: код</small></h3><div class="flow"><span>сессия сама положила версию · изменён документ чужого тега</span><i>→</i><span class="ok">заметки нет</span></div></div>
+    <div class="card et chg" data-chg="rc-et38"><h3>38 · Сверка переживает перезапуск <small>чьё: код</small></h3><div class="flow"><span>компьютер сессии перезапущен</span><i>→</i><span class="ok">данное — из хранилища · повторной заметки нет</span></div></div>
+    <div class="card et chg" data-chg="sr-et34"><h3>34 · Источник не показан <small>слово</small></h3><div class="flow"><span>секция со словами владельца</span><i>→</i><span class="ok">в ответе системы поле есть · в выноске и в журнале цитаты нет</span></div></div>
+    <div class="card et chg" data-chg="wd-et33"><h3>33 · Над чатом только несказанное <small>слово</small></h3><div class="flow"><span>сессия нарисовала документ</span><i>→</i><span class="ok">над полем чата пусто</span></div></div>
+  </div>
+</section>
+
+<section id="forks" data-block class="chg" data-chg="t-forks">
+  <h2>Решено и открыто</h2>
+  <div class="card fork"><h3>Решено — слово пользователя 1 дек.</h3>
+    <div class="opts">
+      <div class="opt rec"><b>кусочки и документы</b>Кусочки — межпроектное, документы — проектное.</div>
+      <div class="opt rec"><b>скил-документ</b>Только текст. Скил с файлами остаётся кусочком.</div>
+      <div class="opt rec"><b>имя скила</b><code>docs:имя</code>; зовётся как скил Claude Code.</div>
+      <div class="opt rec"><b>кому скилы</b>Всем сессиям проекта.</div>
+      <div class="opt rec"><b>теги сессии</b>Ключ сессии, как кусочки; несколько.</div>
+      <div class="opt rec"><b>системный промпт</b>Закреплённое корня и тегов. Отдельного вида нет.</div>
+      <div class="opt rec"><b>заметки</b>Только по тегам. Ручной подписки нет.</div>
+      <div class="opt rec"><b>правка закреплённого</b>Идущей сессии — заметкой в ход.</div>
+      <div class="opt rec"><b>индекс</b>Где искать и что несёт; свои теги и теги «по умолчанию».</div>
+      <div class="opt rec"><b>словарь тегов</b>В уставе проекта.</div>
+      <div class="opt rec"><b>строка индекса</b>Замечание от 150 знаков.</div>
+      <div class="opt rec"><b>рабочие материалы</b>Вид «сотнями» в индекс не идёт; решает устав.</div>
+      <div class="opt rec"><b>закрепление</b>Секция, а не отдельный элемент.</div>
+      <div class="opt rec chg" data-chg="wd-o1"><b>неверная секция</b>Комментарий сессии; слова «нет» нет.</div>
+      <div class="opt rec chg" data-chg="wd-o2"><b>где слово</b>Только на странице, у секции; в списках кнопок нет.</div>
+      <div class="opt rec chg" data-chg="wd-o3"><b>длинная секция</b>Замечание «длинно». Мера — строка: секция может быть сложной, каждая строка в ней — простой. Рабочим секциям меры нет.</div>
+      <div class="opt rec chg" data-chg="rc-o1"><b>тег вне словаря</b>Версия принимается, замечание «тег».</div>
+      <div class="opt rec chg" data-chg="rc-o2"><b>смена тегов и всё остальное</b>Живая сверка, без перезапуска.</div>
+      <div class="opt rec chg" data-chg="sr-o5"><b>ссылка на ваши слова</b>Данные для аналитики; на экране и в тексте секции её нет.</div>
+      <div class="opt rec chg" data-chg="wd-o4"><b>недавно изменённые</b>Списка над чатом нет.</div>
+      <div class="opt rec"><b>обзоры</b><span class="chg" data-chg="ov-opt">Значками в шапке структуры.</span></div>
+    </div>
+  </div>
+  <div class="card fork chg" data-chg="wd-fork"><h3>Сколько знаков в строке — «длинно»</h3>
+    <div class="opts"><div class="opt rec"><b>рекомендую</b>150 — та же мера, что у строки индекса: одно число на систему. На PoE2 замечание получат 257 из 274 ждущих слова.</div><div class="opt"><b>иначе</b>300: замечание получат 200 из 274; мер строки становится две.</div></div></div>
+</section>
+
+<section id="gate" data-block class="chg" data-chg="t-gate">
+  <h2>Гейт</h2>
+  <pre>Гейт: дубликаты ответственности 0 → 0 · состояния 3 → 0 · логики 1 → 0 · смысла 1 → 0 · других 5 → 0 · лишние коммуникации 2 → 0 · циклы 0 → 0
+Числа: модули 0 новых · имена договора документов +8 (запрос «что получит сессия», пометка вида «скил», словарь тегов в уставе, ключ тегов у сессии, замечания «описание», «тег» и «длинно», заголовок секции) −10 (запрос подписки, пометка вида «всем», подписки в разделе сессии, три поля оглавления в запросе списка, слово «нет», строка журнала «отклонил», два поля запроса журнала — «после строки» и «для кого») · договор ядра +1 (плагины списком от нескольких хозяев) · каналы 0 · секреты 0 · настройки 0 · ожидаемые ветки сбоев 0 новых · эталоны 38
+Работа: большая — меняет договор системы документов (секция вместо элемента, один запрос, подписка убрана), устав проекта (словарь тегов) и документ сессии (ключ тегов)
+Сделано:
+  1. Другие дубликаты · «это — этой сессии» говорилось тремя способами: пометка вида «всем», ручная подписка, отбор оглавления по подпискам · один способ: тег · выигрыш: механизмов 3 → 1, инструмент подписки убран
+  2. Дубликат состояния · «система молчит»: папка на диске читалась как запас · в запуск идёт только папка, записанная из ответа; ответа нет — старт без скилов и закреплённого, строка журнала, чинит перезапуск · выигрыш: запасных режимов 0
+  3. Дубликат состояния · закреплённое стояло бы и в индексе, и в системном промпте · в индексе содержимого нет; закреплённое — только в системном промпте, заметка приходит тем же сессиям · выигрыш: копий 0
+  4. Дубликат логики · строку документа складывали бы два правила: индекс проекта и оглавление места · одно правило · выигрыш: 2 → 1
+  5. Дубликат смысла · «системный промпт» значил бы и вид документа, и текст сессии · вида нет: промпт собирается из закреплённого · выигрыш: имён 2 → 1
+  6. Лишняя коммуникация · три вопроса на старт (скилы, закреплённое, индекс) · один ответ · выигрыш: 1 запрос вместо 3
+  7. Слабая связность · формат скила Claude Code знали бы двое · весь формат у компьютера сессии; система отдаёт документ одной формой · выигрыш: типов 2 → 1
+  8. Платформа раньше своего · доставка скила и закреплённого · папка-плагин и добавка к системному промпту Claude Code; скил зовётся штатным инструментом · выигрыш: 0 своих механизмов у модели
+  9. Юнификация · теги у сессии — тем же ключом и теми же жестами, что кусочки; обновление скилов — тем же «перечитать» · выигрыш: 0 новых путей
+  10. Другие дубликаты · слово человека говорилось в трёх местах: на странице, в списке «Ждёт слова», в закреплённом места · одно место — страница, у секции; списки называют секцию и ведут к ней · выигрыш: мест слова 3 → 1
+  11. Less is More · «нет» и комментарий делали одно — возвращали секцию автору · остаётся комментарий · выигрыш: слов человека 3 → 2
+  12. Удаление раньше добавления · список недавно изменённых документов над полем чата · убран: это вопрос к сессии · выигрыш: −1 элемент экрана
+  13. Дубликат состояния · слова владельца стояли и в тексте части, и в её источнике · в тексте секции их нет, источник — одно поле; экран его не показывает: это данные для аналитики · выигрыш: копий 2 → 1 (PoE2: в тексте у 133 из 274, полем — у 269)
+  14. Юнификация · сессии доставляли бы пятью путями: на старте, после сжатия, по сигналу о скилах, заметками из журнала по тегам, перезапуском при смене тегов · одна сверка на границе хода: «должна иметь» минус «уже дано» · выигрыш: путей 5 → 1, сигналов 2 → 1, запросов к журналу от сессии 1 → 0, перезапусков при смене тегов 1 → 0
+Состояние: источник скила и закреплённого один — система документов; папка на диске — форма доставки, источником не читается
+Предел платформы: системный промпт работающего процесса не меняется — закреплённое нового тега действует заметкой, в промпт встаёт со следующим запуском процесса; снятого тега — остаётся в промпте до запуска, заметка говорит «больше не действует»
+Переходное: скил и инструкции проекта лежат либо в кусочке, либо в документе; перенесённое из кусочка удаляется
+Замер на PoE2 (192 документа, 274 из 277 частей ждут слова): все документы строками с описаниями как есть — 55 818 знаков, 7 страниц · с описанием в одно предложение — 23 881, 3 страницы (оценка); с тегами сессия получает только строки своих тегов · текст, который ждёт слова: медиана 415 знаков, 90 % — до 697, самый длинный 1 483; длиннее 150 — 257 из 274
+Не в прототипе: страница документа размечена элементами, а не секциями (шаг 1); сверка — работа компьютера сессии, экрана у неё нет; выбор тегов в форме открытия сессии и в низу разговора — в прототипе теги выбираются только в обзоре «Сессия»
+Развилки пользователю: 1 — в блоке «Решено и открыто»; не скажете иначе — рекомендованное</pre>
+</section>
+
+<section id="order" data-block class="chg" data-chg="t-order">
+  <h2>Порядок реализации</h2>
+  <div class="steps">
+    <div class="step"><b>1</b><div><h3>Закрепляется секция</h3><p>Часть документа — секция страницы; слово человека говорится у секции; замок сверяет текст секции; предложение и замена — секцией; <span class="chg" data-chg="wd-s1">слово «нет» убрано; у секции есть заголовок; замечание «длинно»</span>.</p><p class="done">эталоны 12–13, 31–32 зелёные — <code>node tools/test/run.mjs protocol services web</code>.</p></div></div>
+    <div class="step"><b>2</b><div><h3>Договор и система документов</h3><p>Пометка вида «скил» и словарь тегов в уставе; запрос «что получит сессия» с её тегами: закреплённое корня и тегов, скилы, индекс-указатель; заметки — по тегам; запрос подписки, пометка «всем» и поля оглавления в запросе списка убраны; замечания «описание» и «тег»; <span class="chg" data-chg="rc-s2">ответ запроса — строками с версией и автором; поля запроса журнала «после строки» и «для кого» убраны</span>; описание системы документов говорит о тегах и индексе.</p><p class="done">эталоны 1–11, 14–16, 24 зелёные — <code>node tools/test/run.mjs protocol services</code>.</p></div></div>
+    <div class="step"><b>3</b><div><h3>Компьютер сессии</h3><p>Ключ тегов в документе сессии: проверка по словарю устава, дочерняя берёт у родителя, <span class="chg" data-chg="rc-s3">смена — без перезапуска</span>; запуск складывает плагины от нескольких хозяев; <span class="chg" data-chg="rc-s3b">одна сверка на границе хода — на старте, после сжатия, по сигналу и при смене тегов: запрос, сравнение с данным из хранилища сессии, разница — в системный промпт (старт), заметкой, папкой скилов с «перечитать», страницами индекса</span>; строка журнала <code>docs</code>.</p><p class="done">эталоны 17–23, 35–38 зелёные — <code>node tools/test/run.mjs host</code>.</p></div></div>
+    <div class="step"><b>4</b><div><h3>Экран</h3><p>Обзор «Сессия» с тегами и <span class="chg" data-chg="ov-step">обзоры значками в шапке структуры</span> — из прототипа, код заново поверх основной ветки; теги в форме открытия сессии и в низу разговора — рядом с кусочками; теги поста — в определении фабрики; <span class="chg" data-chg="wd-s4">списки без кнопок слова, над полем чата нет списка недавних</span>.</p><p class="done">эталоны 25–26, 30, 33–34 — <code>node tools/test/run.mjs web</code>; жесты 68 из 68 — <code>node docs/designs/docs-skills/shots.mjs</code>.</p></div></div>
+    <div class="step"><b>5</b><div><h3>Живая проверка на флоте в коробке</h3><p>Документ-скил положен → модель зовёт его инструментом Skill → правка описания доходит до той же сессии; секция закреплена → её слова в контексте новой сессии с этим тегом.</p><p class="done">эталоны 27–29: шаги проверки «скилы документов» зелёные — <code>SB2_ONLY="скилы документов" node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2</code>.</p></div></div>
+    <div class="step"><b>6</b><div><h3>Справка и скил «своя фабрика»</h3><p>Вид «скил» и словарь тегов в образце устава; справка о документах: секции, теги, обзор «Сессия», правило описания — одна строка, что документ несёт; <span class="chg" data-chg="sr-s6">правило секции на подтверждение: заголовок, рисунок, короткие строки, без ссылки на слова владельца — они идут источником</span>.</p><p class="done">эталон справки зелёный — <code>node tools/test/run.mjs services</code>; аудит текстов для модели — 0 расхождений со справкой.</p></div></div>
+    <div class="step"><b>7</b><div><h3>Выкладка</h3><p>Слияние — тестовый флот выкладывает CI; боевой — по слову.</p><p class="done">метка тестового флота стоит на коммите слияния; живой список зелёный.</p></div></div>
+    <div class="step"><b>8</b><div><h3>Перенос проекта</h3><p>По слову. Сессия проекта по скилу «своя фабрика»: словарь тегов в устав, теги документам и постам, части — секциями, скилы и инструкции из кусочка — в документы, описания — одной строкой; <span class="chg" data-chg="sr-s8">ссылки на слова владельца — из текста секций в источник</span>.</p><p class="done">запрос «что получит сессия» с тегами поста отдаёт не больше 6 страниц индекса без строки об остатке; замечаний «описание» и «тег» у проекта — 0; перенесённых скилов в кусочке — 0.</p></div></div>
+  </div>
+</section>
+</main>
+
+<script>
+// пояснения к блокам и стрелкам
+(() => {
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const J = (o) => "<pre>" + esc(typeof o === "string" ? o : JSON.stringify(o, null, 2)) + "</pre>";
+  const SAY = {
+    "n-human": ["Человек.", "Смотрит страницу скила или промпта в пульте, у элемента говорит «да» или «нет». В обзоре «Сессия» видит, что получат сессии проекта."],
+    "n-host": ["Компьютер сессии.", "Спрашивает систему перед запуском процесса. Держит на диске папку скилов проекта — форму доставки: она переписывается целиком из ответа, руками её не правят."],
+    "n-author": ["Сессия-автор.", "Рисует документ-скил или промпт, как любой другой документ: страница, части, рабочий текст."],
+    "a-see": ["Смотрит.", "Обзор открывается значком в шапке структуры."],
+    "a-put": ["Положить.", "Тем же вызовом, что любой документ. Вид документа — скил или системный промпт." + J({ tool: "doc_put", input: { to: "cto@server", path: "docs/triage.html", why: "шаг 2: кадр называть номером", words: "причину показывай кадром, догадки мне не нужны" } })],
+    "a-view": ["Тот же ответ.", "Обзор задаёт системе тот же вопрос, что компьютер сессии. Своих правил у экрана нет."],
+    "a-plugin": ["Скилы.", "Папка скилов подключается плагином Claude Code с именем docs — рядом с плагинами кусочков. После сигнала сессия перечитывает плагины, процесс не перезапускается."],
+    "k-skills": ["Скилы — по описанию.", "В контексте — имя и описание; текст приходит, когда скил позвали."],
+    "k-index": ["Индекс — указатель.", "Так Claude Code держит индекс памяти: строка на запись, содержимое — в самой записи. У нас строка на документ, содержимое — в документе."],
+    "ix-place": ["Место — заголовком.", "Все места проекта по дереву, с адресом и описанием из устава: это «где искать». Пустое место глубже первого уровня не называется."],
+    "ix-doc": ["Документ — строкой.", "Имя, адрес и что он несёт. Текст сессия берёт по адресу." + J({ tool: "doc_get", input: { doc: "deps-fight" } })],
+    "ix-hook": ["Что несёт.", "Описание из шапки файла — поле, которое у документа уже есть. Оно отвечает на вопрос «открывать ли», а не пересказывает документ: пересказ лежит в самом документе."],
+    "ix-note": ["Замечание.", "Строка индекса длиннее 150 знаков — система называет это замечанием «описание» при записи версии; версия принимается. Мера — по правилу индекса памяти Claude Code: строка до ~150 знаков (его инструкция сессии, не документация)."],
+    "ix-branch": ["Одно правило.", "Строку документа система складывает в одном месте. Индекс проекта — строки всех мест по дереву; оглавление места — те же строки одного места и закреплённое в нём дословно."],
+    "ix-poe-long": ["Описания — пересказы.", "Медиана строки 257 знаков, самая длинная 554. Пример: «Край опасной области: у круга ближнего врага на краю попадает 27 % (снаружи 3 клетки — 2 %), у снарядов край с запасом (6 %)…» — это содержимое заметки, а не указатель на неё."],
+    "ix-poe-hook": ["После правки описаний.", "Оценка: если от каждого описания оставить первое предложение — 23 881 знак, 3 страницы из 6, длинных строк 23. Без заметок (98 из 192 документов) — 13 304 знака, 2 страницы." + J("node poe2-pointers.mjs → первое предложение: pages 3, total 23881, over 23 · без заметок: pages 2, total 13304")],
+    "ix-over": ["Больше предела.", "Одно начало разговора несёт 6 страниц по 10 000 знаков — это предел пути доставки. Индекс длиннее — система отдаёт пять страниц и шестую строкой: сколько осталось и чем взять оглавление места."],
+
+
+    "f-name": ["Имя файла — имя скила.", "Сессия видит его как docs:triage."],
+    "f-about": ["Описание.", "Одна строка в шапке файла — она уже обязательна у любого документа. Для скила это строка, по которой модель решает, брать ли его."],
+    "f-kind": ["Вид с пометкой.", "Вид называет устав проекта. Пометка одна на вид — все его документы скилы." + J({ kinds: [{ name: "skill", title: "Скилы", one: "скил", skill: true }] })],
+    "f-fix": ["Закреплено.", "Правило скила, сказанное человеком. Сессия его не меняет; замену только предлагает."],
+    "f-ask": ["Предложено.", "Ждёт слова. В тексте скила стоит с пометкой — исполнитель видит, что это ещё не правило."],
+    "f-work": ["Рабочий текст.", "Порядок действий. Сессии правят его сами — это их часть скила."],
+    "l-head": ["Шапка файла скила.", "Имя и описание — из шапки документа. Больше в шапке ничего нет. <span class='chg' data-chg='arch-say-head'>Шапку, папку и манифест плагина пишет компьютер сессии: формат скила Claude Code знает он один.</span>"],
+    "l-fix": ["Закреплённое в тексте.", "С пометкой, чем держится и чьим словом сказано."],
+    "l-ask": ["Предложенное в тексте.", "С пометкой, кто предложил."],
+    "l-work": ["Шаги.", "Рабочий текст дословно. Весь текст скила — тот же, что любая сессия читает у этого документа."],
+
+    "m-list": ["Список.", "Claude Code сам называет модели скилы перед первым ходом. Скил документа стоит под именем плагина: docs:имя."],
+    "m-tool": ["Вызов — штатным инструментом.", "Модель зовёт инструмент Skill с именем скила. Человек зовёт его так же, как любой скил: /docs:triage." + J({ tool: "Skill", input: { skill: "docs:triage" }, result: "Launching skill: docs:triage" })],
+    "m-body": ["Текст.", "Следующим сообщением модель получает текст документа целиком, с путём папки скила. Пока плагины не перечитаны, это текст на момент загрузки."],
+    "m-delta": ["После правки.", "В следующий ход пришёл блок в 169 знаков: только скил с новым описанием и новый скил. Остальной список не повторяется."],
+
+    "sp-when": ["Когда вступает.", "<span class='chg' data-chg='arch-say-when'>Системный промпт задаётся при запуске процесса и записан на разговор. Новая сессия получает новый текст сразу; идущая — когда её процесс перезапущен и разговор сжат.</span> Обзор «Сессия» показывает текст, который получит следующая."],
+    "sp-sys": ["Описание системы документов.", "Что такое документ, замок, индекс и чем их читать. Одно на все проекты, меняется вместе с кодом — поэтому не документ проекта."],
+
+
+    "x-none": ["Нет ответа.", "Система документов не ответила в предел ожидания."],
+    "x-a1": ["Не чинит.", "Повторов и запасных путей нет."],
+    "x-log": ["Строка журнала.", "Предупреждение с причиной — см. «Журнал»."],
+    "x-a2": ["Не держит.", "Старт сессии не ждёт систему документов."],
+
+    "r-skills": ["Скилы.", "Имя, как его увидит модель, описание, версия и размер файла. Строка открывает документ скила."],
+    "r-index": ["Оглавление.", "Каждая страница — текстом и с мерой: сколько знаков из 10 000 и сколько страниц из 6."],
+
+    "t-real": ["Структура.", "Места проекта и документы, у которых есть файл, версии и замок. Обзоров в ней нет."],
+    "t-spec": ["Обзоры проекта.", "«Ждёт слова», «Журнал», «Карта проекта», «Сессия» — страницы, которые пульт собирает из документов. Четыре значка в строке поиска над структурой; открытый обзор — нажатый значок; имя — подсказкой."],
+    "t-mark": ["Метка.", "Точка у значка «Ждёт слова» стоит, пока в проекте есть секция, которая ждёт вашего слова. Чисел у значков нет."],
+    "t-find": ["Поиск.", "В узкой панели рядом со значками остаётся лупа. Нажали её — поле поиска занимает всю шапку, значки спрятаны, пока вы ищете."],
+    "t-place": ["Обзор места.", "Обзор, собранный для одного места (документы вида «сотнями», которые ждут слова), лежит в списке документов этого места, на его странице. В структуре его нет."],
+
+    "j-sig": ["Сверка на ходу.", "Одна строка на сверку, которая нашла разницу: повод (изменили документы, сменили теги, сжатие), сколько секций, скилов и строк индекса отдано и сколько ушло. Разницы нет — строки нет."],
+    "j-no": ["Система не ответила.", "Строка с причиной словом. Сессия работает с тем, что ей уже дано, — см. ветку «Система молчит»."],
+    "j-put": ["Запись версии.", "Эта строка есть сейчас у любого документа; у скила она та же."],
+
+    "q-listed": ["Папка → список.", "Три скила сгенерированной папки-плагина стоят в списке сессии и в тексте, который получила модель." + J("node skills.mjs → init.skills: docs:doctor, docs:long, docs:fresh")],
+    "q-call": ["Модель зовёт сама.", "Модель вызвала Skill с именем docs:triage; следующим запросом к ней пришёл текст документа." + J("node invoke.mjs → Skill {skill: \"docs:triage\"} → \"Launching skill: docs:triage\" → msg3: # Разбор случая … ШАГ-ОДИН-ИЗ-ДОКУМЕНТА")],
+    "q-stale": ["Без перечитывания.", "Новый скил и новое описание положены на диск; в следующем ходе модель их не получила."],
+    "q-fresh": ["После перечитывания.", "Вызов «перечитать плагины» — и оба изменения пришли в следующий ход отдельным блоком."],
+    "q-body": ["Текст скила.", "Текст на диске заменён без перечитывания — вызов скила отдал прежний. Поэтому после каждого изменения скила сессия перечитывает плагины."],
+    "q-many": ["Много скилов.", "82 скила с описаниями по 300 знаков: имена в списке все, у последнего описания уже нет. Claude Code держит список в пределах 1 % окна модели [док]; предел описания в списке — 1 536 знаков [док]."],
+    "q-prompt": ["Системный промпт.", "Опыт 30 нояб.: добавка к системному промпту записывается на разговор; при возобновлении с другим текстом новый вступает после сжатия."],
+    "q-files": ["Файлы при скиле.", "Из шести просмотренных скилов боевого флота три — один файл; у трёх рядом лежат скрипты или образцы. Отсюда развилка о файлах."],
+    // правка 1 дек.: теги, закреплённое в системном промпте, секции — эти строки заменяют одноимённые выше
+    "n-view": ["Обзор «Сессия».", "Страница пульта. Вы выбираете теги — она показывает, что получит сессия с ними: системный промпт, скилы, оглавление — текстом, как его получит модель. Сессию запускать не нужно."],
+    "n-docs": ["Система документов.", "Единственный источник. По тегам сессии сама складывает всё, что та получит: закреплённое дословно, скилы и индекс."],
+    "n-charter": ["Устав проекта.", "Определение проекта: посты, правила, виды документов, места — и теперь словарь тегов." + J({ tags: [{ name: "процесс", about: "Как идёт работа: роли, передачи, сроки", index: true }, { name: "бой", about: "Цель, умения, уклонение, фляги" }] })],
+    "n-claude": ["Сессия.", "У неё есть теги — как есть кусочки. Получает всё штатными путями Claude Code: закреплённое — в системном промпте, скилы — в списке скилов, индекс — в первом ходе." + J({ tool: "session_open", input: { to: "@server", spec: { name: "coder", project: "bot", pieces: ["team/profiles/main"], tags: ["бой"] } } })],
+    "a-word": ["Слово человека.", "«Да» закрепляет предложенную секцию, «нет» убирает. Закреплённую секцию сессия не меняет."],
+    "a-tags": ["Словарь тегов.", "Система документов читает его из устава: какие теги есть и какие стоят в индексе у всех."],
+    "a-session": ["Что сессия должна иметь.", "Один запрос с её тегами — один ответ: закреплённое, скилы, строки индекса, у каждой — версия. Его же показывает обзор «Сессия»." + J({ request: "doc.session", input: { project: "bot", tags: ["бой"] }, output: { prompt: [{ doc: "deps-fight", part: "no-campaign", title: "Бой не зависит от кампании", tag: "бой", rev: 3, text: "…" }], skills: [{ doc: "triage", about: "Разбор случая… бери, когда пришёл тикет со случаем", rev: 4, by: "cto@server", text: "# Разбор случая\n…" }], index: [{ text: "## Бой (at/fight) — цель, умения, уклонение" }, { doc: "deps-fight", rev: 7, by: "design@server", text: "- [Кто зависит от боя](page/deps-fight) — кто зовёт бой и что от него ждёт" }] } })],
+    "a-changed": ["Изменилось.", "Сигнал без данных, один на проект — он есть сейчас. По нему компьютер сессии на границе хода сверяет, что сессия должна иметь, с тем, что ей дано. Отдельного сигнала о скилах нет." + J({ type: "changed", what: "docs/bot" })],
+    "a-prompt": ["Закреплённое.", "Закреплённые секции документов корня проекта и документов с тегами сессии встают штатной добавкой к системному промпту при запуске процесса."],
+    "a-index": ["Индекс.", "Есть сейчас: оглавление приходит в первый ход и после сжатия. Меняется содержание: указатель на документы её тегов и общих — где искать и что каждый несёт."],
+
+    "p-skills": ["Скил проекта.", "Скил из одного текста становится документом проекта: у него появляются страница, замок и журнал. Перенесённый из кусочка удаляется."],
+    "p-claude": ["Инструкции проекта.", "То, что сегодня лежит файлом CLAUDE.md в кусочке проекта. Становится закреплёнными секциями документов: сессия получает их дословно в системном промпте — по корню проекта и по своим тегам."],
+    "p-rules": ["Устав, правила, дизайны.", "Уже документы. Сессия видит их строками индекса по тегам; закреплённое в них — в системном промпте."],
+    "p-shared": ["Общий скил.", "Скил, который нужен нескольким проектам, остаётся кусочком: документы есть только у проекта."],
+    "p-files": ["Скил с файлами.", "Документ — один файл с текстом. Скил, которому нужны скрипты и образцы рядом, остаётся кусочком. Из шести просмотренных скилов боевого флота таких три."],
+    "p-memory": ["Остальное кусочку.", "Память (138 записей в 5 кусочках), определение фабрики (2) и файл настроек (1) в этом дизайне не трогаются."],
+
+    "g-def": ["Словарь тегов.", "Тег называет устав проекта: имя, одна строка, что он значит, и настройка «в индекс по умолчанию» — документы такого тега стоят в индексе у каждой сессии проекта." + J({ tags: [{ name: "процесс", title: "Процесс", about: "Как идёт работа: роли, передачи, сроки", index: true }, { name: "бой", title: "Бой", about: "Цель, умения, уклонение, фляги" }] })],
+    "g-a1": ["Из словаря.", "Документ несёт только теги из словаря. Тег, которого в уставе нет, — замечание «тег» при записи."],
+    "g-doc": ["Теги документа.", "Строка в шапке файла — она у документа уже есть." + J('<meta name="keywords" content="бой, зависимости">')],
+    "g-a2": ["Из того же словаря.", "Сессия выбирает теги из словаря устава своего проекта."],
+    "g-ses": ["Теги сессии.", "Ключ документа сессии рядом с кусочками: задаётся при открытии и в посте фабрики; дочерняя сессия берёт теги родителя. У работающей сессии теги меняются без перезапуска: разницу ей отдаёт сверка на следующей границе хода." + J({ tool: "session_update", input: { to: "coder@server", spec: { tags: ["бой", "боссы"] } } })],
+    "g-prompt": ["В системный промпт.", "Закреплённые секции всех документов с тегами сессии — дословно, с именем документа. Тегов несколько — закреплённое складывается."],
+    "g-watch": ["Заметки.", "Изменилось что-то в документе её тега — новая версия, закреплённая секция — сессия получает заметку в следующий ход: это разница, которую нашла сверка. Своих подписок сессия не ведёт: инструмент подписки убран."],
+    "g-index": ["В индекс.", "Строки документов с её тегами и документов тегов «в индекс по умолчанию»."],
+    "g-root": ["Корень — всем.", "Закреплённое в документах корня проекта действует на весь проект, поэтому стоит в системном промпте каждой его сессии, и заметки о нём приходят всем."],
+    "g-skills": ["Скилы — всем.", "В контексте от скила только имя и описание, поэтому все скилы проекта получает каждая его сессия."],
+    "g-none": ["Без тега.", "Документ без тегов из словаря не стоит ни в чьём индексе. Он остаётся в структуре, в оглавлении своего места и в поиске."],
+
+    "sp-root": ["Корень проекта.", "Закреплённые секции документов корня — то, что вы сказали о проекте целиком. «Управляемая страница системного промпта» — обычный документ корня: на снимке это «О проекте»."],
+    "sp-tag": ["По тегам.", "Закреплённые секции документов с тегами сессии. У каждой — имя документа: по нему сессия открывает остальное."],
+    "sp-not": ["Не идут.", "Предложенное ждёт вашего слова, рабочий текст меняют сессии — в системный промпт попадает только закреплённое вами."],
+    "sp-note": ["Правка на ходу.", "Вы закрепили или поправили секцию — идущие сессии с этим тегом получают заметку в следующий ход со словами секции. Сам системный промпт у них обновится с новым разговором или после сжатия."],
+
+    "k-fix": ["Закреплённая секция.", "Закреплено всё, что в секции: картинка, подписи узлов и стрелок, текст. Сессия её не меняет; замену предлагает отдельной секцией."],
+    "k-ask": ["Предложенная секция.", "Жёлтая, как любая правка агента. Ждёт «да»; неверна — комментарий сессии."],
+    "k-free": ["Рабочая секция.", "Не закреплена: сессии правят её сами. В системный промпт не идёт."],
+    "k-unit": ["Единица — секция.", "Блок страницы с заголовком и именем — тот, что уже есть в правилах страницы. Закрепить отдельную стрелку или подпись внутри секции нельзя: закрепляется секция целиком." + J('<section id="bans" data-block>\n  <h2>Запреты</h2>\n  …картинка и подписи…\n</section>')],
+    "k-word": ["Слово у секции.", "«Да» и «снять» говорятся у секции — там же, где клавиша A ставит «прочитал», а клавиша C — комментарий. Слова «нет» нет: неверную секцию вы просите переделать комментарием."],
+    "k-lock": ["Замок.", "Система сверяет новую версию: закреплённая секция стоит на месте и её текст для агента тот же. Иначе версия не принимается. Править её можно по вашему слову, как сейчас."],
+    "k-prompt": ["В системный промпт.", "Закреплённая секция идёт своим текстом для агента целиком: заголовок и всё, что в ней сказано."],
+
+    "k-rules": ["Правила — дословно.", "То, что должно быть у сессии дословно, — закреплённое корня проекта и её тегов. Так Claude Code поступает с файлом CLAUDE.md."],
+    "ix-tags": ["Чьи документы.", "В индексе сессии — документы с её тегами и документы тегов, которым устав поставил «в индекс по умолчанию». Так кодер боя не получает строк о сессии и вещах."],
+    "ix-nofix": ["Без содержимого.", "Закреплённое, значки и счётчики в индекс не идут. Закреплённое сессия получает в системном промпте."],
+    "ix-skip": ["Не идут.", "Документ без тега из словаря; вид, которого сотни; одноразовый документ без закреплённого; скил — он стоит в списке скилов. Всё это находится в оглавлении места и в поиске."],
+    "ix-mock": ["Мера на образце.", "Проект-образец прототипа: без тегов — 6 строк документов и 7 закреплённых частей в промпте; с тегом «Бой» — 12 строк и 13 частей." + J("node docs/designs/docs-skills/shots.mjs → мок: без тегов — закреплённых в промпте 7, индекс 872 знаков, строк 6; с тегом «бой» — закреплённых 13, индекс 1634 знаков, строк 12")],
+    "ix-poe-now": ["PoE2 сегодня.", "192 документа боевого флота строками с описаниями как есть: 55 818 знаков, 7 страниц. Словаря тегов у PoE2 ещё нет — это мера всех документов разом; сессия с тегами получит только свои." + J("node poe2-pointers.mjs → описания как есть: pages 7, total 55818, lines 192, over 188, median 257, max 554")],
+
+    "r-tags": ["Теги.", "Словарь устава кнопками. Нажали тег — видно, что получит сессия с ним; несколько тегов складываются."],
+    "r-prompt": ["Системный промпт.", "Закреплённое по документам: имя документа, тег, по которому он пришёл, и слова каждой секции. Строка открывает документ. Ниже — описание системы документов, которое стоит у всех проектов."],
+    "r-same": ["Один источник.", "Что на экране, то и в сессии: оба читают один ответ системы документов." + J({ request: "doc.session", input: { project: "bot", tags: ["бой"] } })],
+
+    "j-ok": ["Сверка на старте.", "Сессии ещё ничего не дано — отдано всё: её теги, сколько закреплённых секций, скилов и строк индекса, сколько заняло."],
+    // правка 1 дек.: слово на странице, «нет» нет, «длинно», без списка недавних
+    "wd-see": ["Секция на странице.", "Предложенная секция видна на странице документа жёлтой — рисунком, как её нарисовала сессия."],
+    "wd-a1": ["Смотрите.", "Подтверждается то, что видно, а не пересказ в списке."],
+    "wd-yes": ["«Да».", "Говорится у секции на странице документа — больше нигде. Слово копится в изменениях над полем чата и применяется разом, как сейчас." + J({ request: "doc.say", input: { project: "bot", says: [{ part: "bans", word: "yes" }] } })],
+    "wd-a2": ["Применили.", "Система документов закрепляет секцию и пишет строку журнала."],
+    "wd-fixed": ["Закреплена.", "Сессия её больше не меняет. Сессии с тегами этого документа получают её текст в системном промпте и заметку в следующий ход."],
+    "wd-bad": ["Неверная секция.", "Вы видите ошибку в предложенной или закреплённой секции."],
+    "wd-b1": ["Точечно.", "Комментарий ставится у того места секции, где ошибка, — клавиша C."],
+    "wd-note": ["Комментарий.", "Есть сейчас: комментарии копятся и уходят рабочей сессии одним сообщением." + J("[Бот / Правила проекта · page/rules]\n«Запреты»: второй запрет неверен — в город бот возвращается не за флягами, а когда сумка полна")],
+    "wd-b2": ["Сессии.", "Сообщение приходит рабочей сессии — той, что выбрана справа."],
+    "wd-redo": ["Переделывает.", "Сессия кладёт новую версию документа с исправленной секцией. Закреплённую она заменить не может — предлагает замену, которая ждёт слова."],
+    "wd-b3": ["Новая версия.", "Страница перечитывается в конце хода сессии."],
+    "wd-again": ["Снова ждёт слова.", "Отдельного слова «нет» нет: убрать предложение целиком — тоже комментарий. Слов человека остаётся два: «да» и «снять»."],
+    "wd-put": ["Версия.", "Сессия кладёт документ с секцией, которая ждёт слова."],
+    "wd-c1": ["При записи.", "Система проверяет страницу в том же запросе, где принимает версию, — как замечания о блоках и ссылках сейчас."],
+    "wd-long": ["«Длинно».", "В тексте секции есть строка длиннее 150 знаков — версия принимается, сессия получает замечание в ответе на запись. Закреплённой секции замечание не ставится: вы её уже прочли." + J({ request: "doc.put", output: { rev: 5, notes: [{ sign: "длинно", part: "tools", text: "секция «Все инструменты игрока» ждёт слова строкой в 1483 знака — человек такое не читает: рисунок и короткие подписи" }] } })],
+    "wd-c2": ["Тем же ходом.", "Замечание видит сессия, которая писала, — до того, как секцию увидите вы."],
+    "wd-draw": ["Перерисовывает.", "Правило страницы: секция, которую подтверждает человек, — рисунок с короткими подписями. Подробности идут в рабочие секции — их никто не подтверждает."],
+    "wd-list": ["Списки.", "«Ждёт слова» и закреплённое места показывают имя секции и документ. Кнопок «да» и «нет» в строках нет, кнопки «да на все» в обзоре нет. Строка открывает страницу документа на этой секции."],
+    "wd-name": ["Имя секции.", "Заголовок секции со страницы. Им секция названа в списках, в изменениях над чатом и в журнале — вместо её полного текста. На PoE2 начало текста части до первой скобки или точки — «Дёргания нет в принципе», «Библиотека в игре легко загружается и выгружается» — в среднем 44 знака; длиннее 150 — у 7 из 274." + J({ id: "bans", doc: "rules", title: "Запреты", state: "ask" })],
+    "wd-recent": ["Над полем чата.", "Остаётся то, что вы сказали и ещё не отправили: комментарии и слова. Что сессия недавно нарисовала, там не показывается — об этом спрашивают сессию."],
+    "wd-src": ["Источник — данные.", "Кто и какими словами это сказал, система хранит при секции и в журнале: это данные для аналитики. Человеку они не показаны: в тексте секции нет ни «(владелец)», ни цитаты в скобках, в выноске секции и в строках журнала цитаты нет. На PoE2 ссылка на владельца стоит в тексте 133 частей из 274, цитата его слов — у 75; у 269 те же слова уже лежат отдельным полем." + J("node poe2-quotes.mjs → ждут слова: 274 · со ссылкой «(владелец…)»: 133 · с цитатой в скобках: 75 · источник отдельным полем есть у: 269")],
+    "wd-poe": ["Замер на PoE2.", "274 части ждут слова. Их текст: медиана 415 знаков, 90 % — до 697, самый длинный 1 483. Длиннее 150 знаков — 257, длиннее 300 — 200." + J("node poe2-parts.mjs → ждут слова: частей 274 · медиана 415 · 90% 697 · макс 1483 · длиннее 150: 257 · длиннее 300: 200")],
+    // правка 1 дек.: живая сверка
+    "rc-start": ["Старт процесса.", "Сессии ещё ничего не дано: разница — всё. Закреплённое встаёт в системный промпт, папка скилов называется в опциях запуска, индекс приходит в первый ход."],
+    "rc-compact": ["Сжатие разговора.", "Индекс жил в разговоре и ушёл вместе с ним. Данное по индексу сбрасывается — сверка отдаёт его целиком. Системный промпт и скилы сжатие не трогает."],
+    "rc-sig": ["Документы изменили.", "Сигнал без данных, один на проект: новая версия, слово человека, исход проверки. Он есть сейчас." + J({ type: "changed", what: "docs/bot" })],
+    "rc-tags": ["Сменили теги.", "Как смена кусочков, но без нового процесса: меняется только ключ в документе сессии." + J({ tool: "session_update", input: { to: "coder@server", spec: { tags: ["бой", "боссы"] } } })],
+    "rc-edge": ["Граница хода.", "Сверка идёт перед следующим ходом и между пачками вызовов инструментов — там же, где заметки приходят сейчас. Поводов накопилось несколько — сверка одна."],
+    "rc-e1": ["Спросить.", "Один запрос к системе документов. Предел ожидания — как у чтения документов сейчас."],
+    "rc-want": ["Что сессия должна иметь.", "Ответ системы по проекту и тегам сессии: закреплённые секции, скилы, строки индекса. У каждой строки — версия и кто менял." + J({ request: "doc.session", input: { project: "bot", tags: ["бой"] }, output: { prompt: [{ doc: "deps-fight", part: "no-campaign", title: "Бой не зависит от кампании", tag: "бой", rev: 3, text: "## Бой не зависит от кампании\nБой не знает, какой сейчас акт и квест." }], skills: [{ doc: "triage", about: "Разбор случая… бери, когда пришёл тикет со случаем", rev: 4, by: "cto@server", text: "# Разбор случая\n…" }], index: [{ text: "## Бой (at/fight) — цель, умения, уклонение" }, { doc: "deps-fight", rev: 7, by: "design@server", text: "- [Кто зависит от боя](page/deps-fight) — кто зовёт бой и что от него ждёт" }] } })],
+    "rc-e2": ["Сравнить.", "Компьютер сессии сравнивает ответ с тем, что этой сессии уже отдано."],
+    "rc-has": ["Что ей уже дано.", "Запись в хранилище сессии: её теги и версия каждой отданной секции, скила и строки индекса. Переживает перезапуск компьютера сессии — повторных заметок нет." + J({ tags: ["бой"], has: { "part:no-campaign": 3, "skill:triage": 4, "doc:deps-fight": 7 } })],
+    "rc-e3": ["Вычесть.", "Остаётся новое, изменённое и ушедшее. То, что сессия изменила сама, в разницу не идёт: у строки подписан автор."],
+    "rc-diff": ["Разница.", "Идёт сессии по трём каналам — по роду содержимого. Разницы нет — сессия не получает ничего, в журнале строки нет."],
+    "rc-fx": ["Закреплённое.", "Секция закреплена, её текст изменён по вашему слову или она снята — в документе корня проекта или тега сессии. Тег добавили — все его закреплённые секции новые; сняли — все ушли."],
+    "rc-f1": ["Куда.", "Канал зависит от повода: на старте есть системный промпт, на ходу — только следующий ход."],
+    "rc-fx-start": ["На старте.", "Штатная добавка к системному промпту Claude Code: закреплённое дословно, с именем документа."],
+    "rc-fx-live": ["На ходу.", "Заметка в следующий ход. Системный промпт работающего процесса не меняется — новое встанет в него со следующим запуском." + J("Документы проекта:\n- Теперь действует (тег «бой», документ deps-fight): «Боссы ходят в бой только через его API»\n- Больше не действует (тег «движение» снят): «Шаг назад — только по разведанной земле»")],
+    "rc-sk": ["Скилы.", "Документ-скил положили, поправили или убрали. От тегов скилы не зависят."],
+    "rc-s1": ["Записать.", "Компьютер сессии пишет папку-плагин из ответа: шапку и манифест складывает он."],
+    "rc-sk-dir": ["Папка скилов.", "Переписывается целиком из ответа — источником она не читается."],
+    "rc-s2": ["Сказать процессу.", "Документированный вызов Claude Code «перечитать плагины». На старте он не нужен: папка названа в опциях запуска."],
+    "rc-sk-reload": ["Перечитать плагины.", "Процесс тот же. Claude Code сам сообщает модели об изменившемся списке скилов в следующий ход — опыт: 2 из 2 с перечитыванием, 0 из 2 без него."],
+    "rc-ix": ["Индекс.", "У сессии появился, изменился или ушёл документ её тегов или тегов «по умолчанию»."],
+    "rc-i1": ["Куда.", "Целиком — когда в разговоре индекса нет; иначе — только изменившиеся строки."],
+    "rc-ix-full": ["Целиком.", "Страницами в первый ход и в первый ход после сжатия — как оглавление приходит сейчас."],
+    "rc-ix-live": ["На ходу.", "Заметка строками изменившихся документов: что читать заново и что появилось." + J("Документы проекта:\n- изменён: [Кто зависит от боя](page/deps-fight) — кто зовёт бой и что от него ждёт\n- новый: [Фляги в бою](page/flasks) — когда бот пьёт и когда нет")],
+    "x-go": ["Сессия работает.", "С тем, что ей уже дано: на старте — без скилов и закреплённого документов, на ходу — без свежей разницы. Запасной копии и повторов нет."],
+    "x-a3": ["Дальше.", "Сверку ничто не повторяет нарочно."],
+    "x-fix": ["Следующий повод.", "Следующий сигнал, сжатие или старт запускают сверку заново: данное не менялось, значит, разница придёт вся."],
+  };
+  const show = (el) => {
+    const sec = el.closest("section");
+    const [title, body] = SAY[el.dataset.i];
+    for (const x of sec.querySelectorAll("[data-i].on")) x.classList.remove("on");
+    el.classList.add("on");
+    sec.querySelector(".say").innerHTML = "<b>" + title + "</b> " + body;
+  };
+  for (const el of document.querySelectorAll("[data-i]")) {
+    el.addEventListener("click", () => show(el));
+    if (el.tagName !== "BUTTON") { el.setAttribute("tabindex", "0"); el.setAttribute("role", "button"); el.addEventListener("keydown", (e) => e.key === "Enter" && show(el)); }
+  }
+})();
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "docs-skills.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over) return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>

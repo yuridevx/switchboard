@@ -37,7 +37,8 @@ type Head = { title?: string; place?: string };
 /** Файл страницы документа: шапка (имя, описание, место, вид) и тело. */
 const page = (body: string | string[], o: Head = {}) =>
   `<!doctype html><html><head><title>${o.title ?? "План боя"}</title><meta name="description" content="Как идёт бой"><meta name="doc-place" content="${o.place ?? "fight"}"><meta name="doc-kind" content="design"></head><body>\n${[body].flat().join("\n")}\n</body></html>`;
-const el = (id: string, text: string) => `<p data-part="${id}">${text}</p>`;
+/** Секция-часть из одной строки: её текст — эта строка. */
+const el = (id: string, text: string) => `<section data-block id="${id}" data-part="${id}"><p>${text}</p></section>`;
 const P1 = "Уворот не прерывает удар", P2 = "Неуязвимость — 0.3 с", R1 = "Бой идёт в реальном времени", D1 = "Уворот длится 0.5 с", WORDS = "уворот не должен прерывать удар";
 
 const result = <T>(r: Reply): T => {

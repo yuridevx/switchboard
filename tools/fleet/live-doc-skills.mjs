@@ -1,0 +1,79 @@
+// Живая проверка «Скилы документов» во флоте в коробке: node tools/fleet/live-doc-skills.mjs [флот] [устройство] [машина]
+// Поток между частями. Скил проекта — документ вида с пометкой skill: сессия проекта кладёт его файлом; служба документов отдаёт
+// его компьютеру сессии, тот пишет папку-плагин Claude Code и называет её в опциях запуска; модель зовёт скил штатным
+// инструментом Skill под именем docs:имя документа и получает текст документа. Новая версия документа-скила доходит до уже
+// идущей сессии без перезапуска: сверка на границе хода переписывает папку и даёт Claude Code перечитать плагины.
+// Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
+import { FOLDER, PLACE, PROJECT, SKILL } from "../box/docs.mjs";
+import { REPO } from "../box/github.mjs";
+import { check } from "./harness.mjs";
+import { say, tool, turn as script } from "./turn.mjs";
+
+const blocksOf = (events) => events.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
+/** Что вернул последний вызов инструмента, чьё имя кончается на name: текст ответа и был ли это отказ. */
+function answerOf(events, name) {
+  const blocks = blocksOf(events);
+  const use = blocks.findLast((b) => b.type === "tool_use" && String(b.name).endsWith(name));
+  if (!use) throw new Error(`вызова ${name} в разговоре нет`);
+  const res = blocks.find((b) => b.type === "tool_result" && b.tool_use_id === use.id);
+  return { text: typeof res?.content === "string" ? res.content : (res?.content ?? []).map((c) => c.text ?? "").join(""), refused: !!res?.is_error };
+}
+
+await check(async (t) => {
+  const { tag } = t;
+  const doc = `triage-${tag}`, file = `docs/${doc}.html`;
+  const about1 = `Разбор случая ${tag}: бери, когда пришёл тикет со случаем`, about2 = `Разбор случая ${tag}: бери на каждый красный эталон`;
+  const step1 = `Первый шаг разбора ${tag}: найти кадр ухода`, step2 = `Первый шаг разбора ${tag}: найти кадр ухода и назвать класс`;
+  /** Файл документа-скила: шапка и рабочая секция с шагами — закреплять в нём нечего. */
+  const html = (about, step) => `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Разбор случая ${tag}</title><meta name="description" content="${about}"><meta name="doc-place" content="${PLACE}"><meta name="doc-kind" content="${SKILL}"></head><body><main><section id="steps" data-block><h2>Шаги</h2><p>${step}</p></section></main></body></html>`;
+  let author, reader;
+
+  t.defer(`документ ${doc}`, async (go) => { const r = await go("doc.remove", { project: PROJECT, doc }); return r.ok || r.error === "no_doc" ? undefined : r; });
+
+  await t.step("устав проекта применён: в нём вид документов с пометкой «скил»", async () => {
+    const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
+    const def = (await t.must("factory.get", { project: PROJECT })).factory.def;
+    if (!def.kinds.some((k) => k.name === SKILL && k.skill)) throw new Error(`вида скилов в уставе нет: ${JSON.stringify(def.kinds)}`);
+    return `коммит ${r.commit.slice(0, 7)}: вид ${SKILL}`;
+  });
+
+  await t.step("сессия проекта кладёт документ-скил: служба называет его среди скилов проекта с текстом документа", async () => {
+    author = await t.session({ name: "skill-author", project: PROJECT });
+    const reply = await author.turn(script(
+      tool("Write", { file_path: `${author.cwd}/${file}`, content: html(about1, step1) }),
+      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "скил разбора" }),
+      say("положено"),
+    ));
+    const put = answerOf(reply.events, "doc_put");
+    if (put.refused || JSON.parse(put.text).rev !== 1) throw new Error(`документ-скил не положен: ${put.text.slice(0, 300)}`);
+    const k = (await t.must("doc.session", { project: PROJECT })).skills.find((x) => x.doc === doc);
+    if (k?.about !== about1 || !k.text.includes(step1) || k.by !== author.callsign) throw new Error(`скила в ответе службы нет или он не тот: ${JSON.stringify(k)}`);
+    return `${doc} · версия ${k.rev} · ${k.text.length} знаков`;
+  });
+
+  await t.step("новая сессия проекта: скил стоит в её списке под именем docs:имя, модель зовёт его инструментом Skill и получает текст документа", async () => {
+    reader = await t.session({ name: "skill-reader", project: PROJECT });
+    const reply = await reader.turn(script(
+      tool("Skill", { skill: `docs:${doc}` }),
+      say(`{в контексте ${step1}}`),
+    ));
+    const use = answerOf(reply.events, "Skill");
+    if (use.refused) throw new Error(`инструмент Skill отказал: ${use.text.slice(0, 300)}`);
+    if (!reply.text.includes(step1)) throw new Error(`текста скила нет в контексте после вызова: ${reply.text.slice(0, 300)}`);
+    return `Skill docs:${doc} → ${use.text.slice(0, 60)}`;
+  });
+
+  await t.step("правка скила на лету: новая версия документа доходит до той же сессии — её описание в списке скилов, её текст — по вызову", async () => {
+    const put = answerOf((await author.turn(script(
+      tool("Write", { file_path: `${author.cwd}/${file}`, content: html(about2, step2) }),
+      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "скил разбора: на каждый красный эталон" }),
+      say("положено"),
+    ))).events, "doc_put");
+    if (put.refused) throw new Error(`вторая версия не положена: ${put.text.slice(0, 300)}`);
+    // сверка идёт на границе хода сессии, плагины Claude Code перечитывает вслед за ней: новое описание модель видит в ходе после этого
+    await t.wait("новое описание скила в контексте той же сессии", async () => (await reader.turn(script(say(`{в контексте ${about2}}`)))).text.includes(about2));
+    const reply = await reader.turn(script(tool("Skill", { skill: `docs:${doc}` }), say(`{в контексте ${step2}}`)));
+    if (!reply.text.includes(step2)) throw new Error(`по вызову пришёл прежний текст скила: ${reply.text.slice(0, 300)}`);
+    return `описание и текст версии 2 у ${reader.callsign}, процесс тот же`;
+  });
+});
