@@ -1,20 +1,22 @@
-// Правила выбора аккаунта Claude: чистые функции над записью аккаунта. Время — мс, доли — 0..1.
-// Числа окон — только из заголовков ответа Claude: в них весь расход аккаунта, и флота, и вне флота. Порога ниже ста нет: аккаунт работает до отказа.
-// Аккаунт — два канала, Fable и обычные модели: оба тратят одну неделю, у Fable в ней свой потолок. У канала режим — ступень аккаунта в выборе.
+// Правила выбора аккаунта: чистые функции над записью аккаунта. Время — мс, доли — 0..1. Вид аккаунта (Claude, Antigravity) — таблица договора:
+// его каналы и окна каждого канала; правила ниже от вида не зависят.
+// Числа окон — только из ответов провайдера: в них весь расход аккаунта, и флота, и вне флота. Порога ниже ста нет: аккаунт работает до отказа.
+// У Claude два канала, Fable и обычные модели: оба тратят одну неделю, у Fable в ней свой потолок. У Antigravity — Gemini и «Claude и GPT»:
+// у каждого своя неделя и свои пять часов. У канала режим — ступень аккаунта в выборе.
 // Лестница выбора: режим канала → ручной порядок → счёт. Счёт стоит на одной величине — давлении: остаток канала на оставшиеся часы окна, в неделях;
 // 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7. Длина окна в давление не входит: срочность — это сколько осталось и на сколько часов.
 // Контроллер (steer) — то же правило для тёплой сессии: она уходит на аккаунт выше по лестнице. Своего учёта расхода у него нет:
 // потратили — счётчик Claude вырос — давление упало. Так он сам подстраивается и под расход вне флота.
-import { channelOf, type Channel, type ChannelMode, type ChannelUse } from "@sb/protocol";
+import { channelOf, CLAUDE, KIND_CHANNELS, WINDOWS, type AccountKind, type Channel, type ChannelMode, type ChannelUse } from "@sb/protocol";
 
 export { channelOf };
 
 /** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. */
 export type Window = { used: number; resets: number; at: number };
-/** Запись аккаунта; имя записи — почта. tail — хвост значения ключа: сменился — токен новый. channels — режимы каналов из списка ключей.
+/** Запись аккаунта; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — хвост значения ключа: сменился — токен новый. channels — режимы каналов из списка ключей.
  *  strategy — аккаунт ведёт стратегия подписок: срок его идущего окна — час ближайшего обнуления счётчика; не названо — аккаунт ведёт человек,
  *  срок — час сброса недели. */
-export type Account = { ok: boolean; why?: string; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: { to: number }; limits: Record<string, Window> };
+export type Account = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: { to: number }; limits: Record<string, Window> };
 /** К каким аккаунтам подключён проект: под стратегией целиком либо названные. */
 export type Route = { strategy?: boolean; accounts: string[] };
 
@@ -22,8 +24,6 @@ export const FIVE = "five_hour", WEEK = "seven_day", FABLE = "seven_day_overage_
 /** Имя окна в заголовках Claude → имя окна. */
 const HEADER: Record<string, string> = { "5h": FIVE, "7d": WEEK, "7d_oi": FABLE };
 const UNIFIED = "anthropic-ratelimit-unified";
-/** Потолок Fable в неделе: окно Fable — половина недели (заголовок fallback-percentage Claude). */
-export const CAP = 0.5;
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 168 * HOUR_MS;
 const EPS = 1e-9;
@@ -69,46 +69,53 @@ const live = (a: Account, name: string, now: number) => {
 };
 const used = (a: Account, name: string, now: number) => live(a, name, now)?.used ?? 0;
 
-/** Остаток аккаунта для канала: доля недели, которую сессия канала может потратить. Fable ограничен ещё и своим окном. */
+/** Каналы аккаунта — по его виду. */
+export const channelsOf = (a: Pick<Account, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
+
+/** Остаток аккаунта для канала: доля недели канала, которую сессия может потратить. Канал со своим потолком ограничен ещё и его окном. */
 export function remainder(a: Account, channel: Channel, now: number): number {
-  const week = 1 - used(a, WEEK, now);
-  return channel === "fable" ? Math.min(week, CAP * (1 - used(a, FABLE, now))) : week;
+  const w = WINDOWS[channel];
+  const week = 1 - used(a, w.week, now);
+  return w.cap ? Math.min(week, w.cap.share * (1 - used(a, w.cap.name, now))) : week;
 }
 
 /** Режим канала аккаунта. Записи нет — «по счёту»: правило одно для списка ключей и для записи машины. */
 export const useOf = (a: Pick<Account, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
 
-/** Аккаунт выключен человеком: оба канала выключены — флот им не пользуется вовсе, токен машина не берёт. */
-export const isOff = (a: Pick<Account, "channels"> | undefined): boolean => !!a && useOf(a, "fable").mode === "off" && useOf(a, "other").mode === "off";
+/** Аккаунт выключен человеком: все его каналы выключены — флот им не пользуется вовсе, токен машина не берёт. */
+export const isOff = (a: Pick<Account, "channels" | "kind"> | undefined): boolean => !!a && channelsOf(a).every((ch) => useOf(a, ch).mode === "off");
 
-/** Открыт каналу: токен принят, канал не выключен, пять часов и неделя не выбраны, остаток есть. Сессии Fable нужно ещё и открытое окно Fable. */
+/** Открыт каналу: канал есть у аккаунта этого вида, токен принят, канал не выключен, его пять часов и неделя не выбраны, остаток есть.
+ *  Каналу со своим потолком нужно ещё и открытое окно потолка. */
 export function open(a: Account | undefined, channel: Channel, now: number): boolean {
-  if (!a?.ok || useOf(a, channel).mode === "off" || used(a, FIVE, now) >= 1 || used(a, WEEK, now) >= 1) return false;
+  const w = WINDOWS[channel];
+  if (!a?.ok || !channelsOf(a).includes(channel) || useOf(a, channel).mode === "off" || used(a, w.five, now) >= 1 || used(a, w.week, now) >= 1) return false;
   return remainder(a, channel, now) > EPS;
 }
 
 /** Когда аккаунт снова открыт каналу: самый поздний сброс окон, которые его держат; 0 — открыт, канал выключен, токен не принят или сброс неизвестен. */
 export function usableAt(a: Account, channel: Channel, now: number): number {
-  if (!a.ok || useOf(a, channel).mode === "off" || open(a, channel, now)) return 0;
-  const at = (name: string) => live(a, name, now)?.resets ?? 0;
-  return Math.max(used(a, FIVE, now) >= 1 ? at(FIVE) : 0, used(a, WEEK, now) >= 1 ? at(WEEK) : 0, channel === "fable" && used(a, FABLE, now) >= 1 ? at(FABLE) : 0);
+  if (!a.ok || !channelsOf(a).includes(channel) || useOf(a, channel).mode === "off" || open(a, channel, now)) return 0;
+  const w = WINDOWS[channel];
+  const at = (name: string) => (used(a, name, now) >= 1 ? (live(a, name, now)?.resets ?? 0) : 0);
+  return Math.max(at(w.five), at(w.week), w.cap ? at(w.cap.name) : 0);
 }
 
-/** Срок аккаунта — час, к которому надо потратить его лимит: конец окна, названного стратегией, иначе час сброса недели;
+/** Срок канала аккаунта — час, к которому надо потратить его лимит: конец окна, названного стратегией, иначе час сброса недели канала;
  *  неделя не начата или машина ещё не видела ответа аккаунта — 168 часов от сейчас. */
-export function due(a: Account, now: number): number {
+export function due(a: Account, channel: Channel, now: number): number {
   if (a.strategy && a.strategy.to > now) return a.strategy.to;
-  const w = live(a, WEEK, now);
+  const w = live(a, WINDOWS[channel].week, now);
   return w && w.resets ? w.resets : now + WEEK_MS;
 }
 
 /** Давление канала: остаток на оставшиеся до срока часы, в неделях: 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7.
- *  Счётчик — из ответа Claude, поэтому расход вне флота уже в нём. */
-export const pressure = (a: Account, channel: Channel, now: number): number => (remainder(a, channel, now) * WEEK_MS) / Math.max(HOUR_MS, due(a, now) - now);
+ *  Счётчик — из ответа провайдера, поэтому расход вне флота уже в нём. */
+export const pressure = (a: Account, channel: Channel, now: number): number => (remainder(a, channel, now) * WEEK_MS) / Math.max(HOUR_MS, due(a, channel, now) - now);
 
 /** Темп — черта долей недели: сколько должно быть потрачено к этому часу, чтобы давление недели не было выше LATE. Для страницы: она рисует черту
  *  и недобор до неё. */
-export const pace = (a: Account, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, due(a, now) - now)) / WEEK_MS);
+export const pace = (a: Account, channel: Channel, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, due(a, channel, now) - now)) / WEEK_MS);
 
 /** Открыт ли аккаунт проекту сессии: подключения нет — любой; «стратегия» — только аккаунты под ней; список — только названные аккаунты без стратегии. */
 export const routed = (a: Account, name: string, route?: Route): boolean => !route || (route.strategy ? !!a.strategy : !a.strategy && route.accounts.includes(name));
@@ -133,7 +140,7 @@ function candidates(all: Record<string, Account>, ask: Ask, warm: Record<string,
     // ручной порядок — только у аккаунтов, которые ведёт человек
     const rank = a.strategy || !ask.order ? -1 : ask.order.indexOf(n);
     return {
-      account: n, rem: remainder(a, ask.channel, now), hours: Math.max(1, (due(a, now) - now) / HOUR_MS), warm: w, pressure: p, score: (p * p) / (1 + w), mode,
+      account: n, rem: remainder(a, ask.channel, now), hours: Math.max(1, (due(a, ask.channel, now) - now) / HOUR_MS), warm: w, pressure: p, score: (p * p) / (1 + w), mode,
       ...(p > LATE + EPS ? { behind: true as const } : {}), ...(a.strategy ? { led: true as const } : {}), ...(rank >= 0 ? { rank } : {}),
     };
   });
@@ -190,10 +197,17 @@ export function steer(all: Record<string, Account>, ask: Ask, bound: string, war
 /** Ближайший будущий сброс закрытого окна; Infinity — закрытых нет или аккаунт выключен: его сброса никто не ждёт. */
 export const nextReset = (a: Account, now: number): number => (isOff(a) ? Infinity : Math.min(...Object.values(a.limits).filter((w) => w.used >= 1 && w.resets > now).map((w) => w.resets), Infinity));
 
-/** Окна наружу: живые; у недели — сколько из неё потратил Fable. */
-export function shown(a: Account, now: number): Array<{ name: string; used: number; resets?: number; at: number; fable?: number }> {
-  return Object.keys(a.limits).filter((n) => live(a, n, now)).map((n) => {
-    const w = a.limits[n]!;
-    return { name: n, used: w.used, ...(w.resets ? { resets: w.resets } : {}), at: w.at, ...(n === WEEK ? { fable: CAP * used(a, FABLE, now) } : {}) };
+/** Окна наружу: живые и недели каналов — у недели срок и темп, итог правила выбора: страница их только рисует; у недели, в которой у канала
+ *  свой потолок, — сколько из неё этот канал потратил (fable). */
+export function shown(a: Account, now: number): Array<{ name: string; used: number; resets?: number; at?: number; fable?: number; due?: number; pace?: number }> {
+  const weeks = new Map(channelsOf(a).map((ch) => [WINDOWS[ch].week, ch]));
+  const capped = channelsOf(a).map((ch) => WINDOWS[ch]).find((w) => w.cap);
+  return [...new Set([...weeks.keys(), ...Object.keys(a.limits).filter((n) => live(a, n, now))])].map((n) => {
+    const w = live(a, n, now), ch = weeks.get(n);
+    return {
+      name: n, used: w?.used ?? 0, ...(w?.resets ? { resets: w.resets } : {}), ...(w ? { at: w.at } : {}),
+      ...(capped?.cap && n === capped.week ? { fable: capped.cap.share * used(a, capped.cap.name, now) } : {}),
+      ...(ch ? { due: due(a, ch, now), pace: pace(a, ch, now) } : {}),
+    };
   });
 }

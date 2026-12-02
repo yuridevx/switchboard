@@ -8,21 +8,25 @@ const toMachine = z.object({ to: MachineAddr });
 /** Окно лимита аккаунта Claude, как его назвал последний ответ Claude этой машине. Доли 0..1; resets и at — мс.
  *  Имена: seven_day — неделя, seven_day_overage_included — окно Fable, five_hour — пять часов.
  *  У недели: fable — сколько из неё потратил Fable. */
-export const Limit = z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional() });
+export const Limit = z.object({
+  name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
+  /** У недели канала — итог правила машины, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
+   *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает. */
+  due: z.number().optional(), pace: z.number().optional(),
+});
 /** Имя окна лимита словами — для строк журнала машины. */
-export const LIMIT_WORD: Record<string, string> = { seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов" };
-/** Аккаунт Claude глазами машины: имя — его почта, она же имя ключа флота с протоколом claude. Числа — только из ответов Claude этой машине.
+export const LIMIT_WORD: Record<string, string> = {
+  seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
+  "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT",
+};
+/** Аккаунт глазами машины: имя — его почта, она же имя ключа флота; kind — вид: claude или gemini. Числа — только из ответов провайдера машинам флота.
  *  Настройки аккаунта — режимы каналов, план, окно — называет только список ключей (keys.list). */
 export const Account = z.object({
-  name: z.string(),
+  name: z.string(), kind: z.string().optional(),
   /** токен принят; нет — why называет причину */
   ok: z.boolean(),
   why: z.string().optional(),
   limits: z.array(Limit),
-  /** Срок аккаунта — час, к которому надо потратить его лимит, мс; pace — какая доля должна быть потрачена к этому часу: потрачено меньше —
-   *  аккаунт недобирает. Итог правила машины: страница его только рисует. */
-  due: z.number().optional(),
-  pace: z.number().optional(),
   /** Claude ответил «аккаунт полон»: новые и остывшие сессии его пропускают, пока вызовов на нём не станет меньше */
   full: z.boolean().optional(),
 });

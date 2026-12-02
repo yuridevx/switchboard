@@ -167,21 +167,44 @@ export const prefsSet = request("prefs.set", {
 
 /** Имя провайдера «аккаунты Claude флота» в документе сессии (key) и в keys.models. Ключ флота так назвать нельзя. */
 export const CLAUDE = "claude";
-/** Виды API провайдера: claude — аккаунт Claude (имя — почта, значение — годовой токен claude setup-token); anthropic — Messages API по адресу base;
+/** Имя провайдера «аккаунты Antigravity флота» в документе сессии (key) и в keys.models: одна подписка Google несёт модели Gemini, Claude и GPT. Ключ флота так назвать нельзя. */
+export const GEMINI = "gemini";
+/** Виды API провайдера: claude — аккаунт Claude (имя — почта, значение — годовой токен claude setup-token); gemini — аккаунт Antigravity (имя — почта,
+ *  значение — вход agy: refresh-токен Google и клиент входа, которым он выдан; служба ключей меняет его на токен доступа и обновляет сама); anthropic — Messages API по адресу base;
  *  openai — OpenAI Responses API по адресу base: запрос и поток переводит прокси машины; meta — тот же перевод с заголовками и поиском Meta;
  *  chatgpt — аккаунт ChatGPT: тот же перевод в бэкенд подписки, значение — refresh-токен входа, служба ключей меняет его на токен доступа и обновляет сама. */
-export const PROTOCOLS = ["claude", "anthropic", "openai", "meta", "chatgpt"] as const;
+export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "meta", "chatgpt"] as const;
 export const Protocol = z.enum(PROTOCOLS);
 export type Protocol = z.infer<typeof Protocol>;
 /** Дополнения ключа провайдера: settings — настройки сессии на этом ключе; env — окружение сессии;
  *  cache — сколько минут живёт кэш разговора у этого провайдера: сам он срока не называет (нет или 0 — срок неизвестен). */
 const KeyOpts = { settings: z.record(z.string(), z.unknown()).optional(), env: z.record(z.string(), z.string()).optional(), cache: z.number().nonnegative().optional() };
-/** Канал аккаунта Claude: fable — сессии Fable, other — сессии обычных моделей. Оба канала тратят одну неделю аккаунта; у Fable в ней свой потолок. */
-export const CHANNELS = ["fable", "other"] as const;
+/** Вид аккаунта — подписка, которую флот делит между сессиями лестницей: аккаунт Claude и аккаунт Antigravity. Имя вида — оно же вид его ключа флота
+ *  и имя провайдера в документе сессии. */
+export const KINDS = [CLAUDE, GEMINI] as const;
+export type AccountKind = (typeof KINDS)[number];
+export const isAccount = (protocol?: string | null): protocol is AccountKind => (KINDS as readonly string[]).includes(protocol ?? "");
+/** Канал аккаунта — группа моделей со своим счётом. У Claude: fable — сессии Fable, other — сессии обычных моделей; оба тратят одну неделю аккаунта,
+ *  у Fable в ней свой потолок. У Antigravity: gemini — модели Gemini, 3p — модели Claude и GPT; у каждого канала своя неделя и свои пять часов. */
+export const CLAUDE_CHANNELS = ["fable", "other"] as const, GEMINI_CHANNELS = ["gemini", "3p"] as const;
+export const CHANNELS = [...CLAUDE_CHANNELS, ...GEMINI_CHANNELS] as const;
 export const Channel = z.enum(CHANNELS);
 export type Channel = z.infer<typeof Channel>;
+/** Вид аккаунта — таблица: его каналы. Режимы каналов, «все сюда», ручной порядок и подключение проектов от вида не зависят. */
+export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, gemini: GEMINI_CHANNELS };
+/** Окна канала, имена — как у провайдера: five — пять часов, week — неделя; cap — свой потолок канала в неделе: его окно и доля недели
+ *  (окно Fable — половина недели: заголовок fallback-percentage Claude). */
+export const WINDOWS: Record<Channel, { five: string; week: string; cap?: { name: string; share: number } }> = {
+  fable: { five: "five_hour", week: "seven_day", cap: { name: "seven_day_overage_included", share: 0.5 } },
+  other: { five: "five_hour", week: "seven_day" },
+  gemini: { five: "gemini-5h", week: "gemini-weekly" },
+  "3p": { five: "3p-5h", week: "3p-weekly" },
+};
+/** Канал словами — одно на флот. */
+export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные", gemini: "Gemini", "3p": "Claude и GPT" };
 /** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
-export const channelOf = (model?: string | null): Channel => (/fable/i.test(model ?? "") ? "fable" : "other");
+export const channelOf = (model?: string | null, kind: AccountKind = CLAUDE): Channel =>
+  kind === GEMINI ? (/^gemini/i.test(model ?? "") ? "gemini" : "3p") : /fable/i.test(model ?? "") ? "fable" : "other";
 /** Режим канала — ступень аккаунта в выборе сессии этого канала: off — выключен: сессии канала аккаунт не берут, идущий вызов машина обрывает;
  *  auto — по счёту; first — первым. Оба канала выключены — аккаунт выключен: ни одного вызова его токеном. */
 export const MODES = ["off", "auto", "first"] as const;
@@ -193,7 +216,7 @@ export const MODE_WORD: Record<ChannelMode, string> = { off: "выключен",
  *  переходят на этот аккаунт сразу — идущий вызов обрывается и повторяется здесь; ход, который не возобновился, получает «Продолжай». */
 export const ChannelUse = z.object({ mode: ChannelMode, pull: z.number().optional() });
 export type ChannelUse = z.infer<typeof ChannelUse>;
-export const Channels = z.object({ fable: ChannelUse.optional(), other: ChannelUse.optional() });
+export const Channels = z.object({ fable: ChannelUse.optional(), other: ChannelUse.optional(), gemini: ChannelUse.optional(), "3p": ChannelUse.optional() });
 /** Правка канала: новый режим и (или) «все сюда». */
 const ChannelSet = z.object({ mode: ChannelMode.optional(), pull: z.literal(true).optional() });
 export type Channels = z.infer<typeof Channels>;
@@ -207,7 +230,7 @@ export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
   name: z.string(), protocol: z.string(), base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
-  /** у аккаунта Claude: режимы двух каналов; канал не назван — по счёту */
+  /** у аккаунта: режимы каналов его вида; канал не назван — по счёту */
   channels: Channels.optional(),
   /** аккаунт ведёт стратегия подписок: срок его идущего окна */
   strategy: StrategyWindow.optional(),
@@ -215,18 +238,18 @@ export const KeyRow = z.object({
   expires: z.number().optional(),
   /** сколько сессий флота сейчас идёт на этом ключе */
   sessions: z.number().optional(),
-  /** у аккаунта Claude: окна лимитов, одни на флот — как их последней назвала любая машина; at — когда она их видела */
+  /** у аккаунта: окна лимитов, одни на флот — как их последней назвала любая машина; at — когда она их видела */
   limits: z.array(Limit).optional(),
 });
 export type KeyRow = z.infer<typeof KeyRow>;
-/** Окна аккаунта Claude из ответа Claude машине: машина сообщает их, когда числа изменились, и не реже порога свежести, пока аккаунт отвечает.
+/** Окна аккаунта от машины — из ответа Claude или из ответа Antigravity о квоте: машина сообщает их, когда числа изменились, и не реже порога свежести, пока аккаунт отвечает.
  *  Служба хранит по окну последнее по времени at; так машины не пробуют аккаунт, о котором флот уже знает свежее. Только машине. */
 export const keysLimits = request("keys.limits", {
   owner: "keys", target: "service", machineOnly: true,
   input: z.object({ name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })) }), output: Done,
 });
 export const keysList = request("keys.list", {
-  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта Claude — channels (режим канала fable и канала other: off — выключен, auto — по счёту, first — первым). order — ручной порядок траты аккаунтов; routes — к каким аккаунтам подключены проекты. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
+  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта), аккаунты Antigravity (protocol gemini) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым). order — ручной порядок траты аккаунтов; routes — к каким аккаунтам подключены проекты. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
   /** order — ручной порядок траты аккаунтов Claude: имена, первым тратится первый; не назван — порядок считает машина по отставанию от темпа */
   input: Empty, output: z.object({ keys: z.array(KeyRow), order: z.array(z.string()).optional(), /** куда подключены проекты */ routes: z.array(ProjectRoute).optional() }),
 });
@@ -242,8 +265,8 @@ export const keysOrder = request("keys.order", {
 /** value не задан — правятся только свойства уже записанного ключа. */
 export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
-  tool: "Записать ключ флота: name — имя (у аккаунта Claude — почта), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; chatgpt — аккаунт ChatGPT, value — refresh-токен входа), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта Claude: channels — режим канала fable и канала other (off, auto, first; назван один канал — второй не меняется); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
-  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional() }).optional(), ...KeyOpts }), output: Done,
+  tool: "Записать ключ флота: name — имя (у аккаунта Claude — почта), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
+  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional() }).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; family — семейство (группа в списке); window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
@@ -251,7 +274,7 @@ export const Model = z.object({ id: z.string(), name: z.string().optional(), fam
 export type Model = z.infer<typeof Model>;
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
-  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота или claude. В ответе точные имена моделей для документа сессии (key и model), семейство, окно контекста и протокол.", example: {"name":"claude"}, reads: true,
+  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота, claude или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), семейство, окно контекста и протокол.", example: {"name":"claude"}, reads: true,
   input: z.object({ name: z.string() }), output: z.object({ models: z.array(Model) }),
 });
 /** Предложение списка моделей: провайдер и модель каталога. */
