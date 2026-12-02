@@ -1,21 +1,32 @@
-// Движок Claude Code: сообщения процесса → записи разговора, живые куски ленты и строки журнала о бедах.
-// Записи и куски строит общий переводчик Claude Code из договора; здесь — то, что знает только машина: таблица бед, строка о запуске процесса и режим разрешений.
-import { claudeTranslator as translate, type EngineRecord, type Live } from "@sb/protocol";
+// Движок Claude Code: Claude Agent SDK и переводчик его сообщений — единственное место Host, которое знает их форму.
+// Сообщения процесса → шаги для ядра: записи разговора, живые куски ленты, строки журнала о бедах и то, что сообщение значит для сессии
+// (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит общий переводчик Claude Code из договора;
+// здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
+import { claudeTranslator as translate, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
 import { MODES } from "../flags.ts";
+import { hasConversation, wholeConversation } from "../history.ts";
+import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
 import { troubles, type Line } from "./troubles.ts";
 
-/** Что одно сообщение SDK дало флоту: записи разговора, живые куски ленты и строки журнала машины. */
-export type Step = { records: EngineRecord[]; live: Live[]; lines: Line[] };
+/** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
+export type ClaudeSdk = {
+  query(p: { prompt: AsyncIterable<any>; options: Record<string, unknown> }): any;
+  functions: Record<string, (...a: any[]) => Promise<any>>;
+};
+
+const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", requires_action: "waiting" };
+/** Функции SDK о разговоре: id сессии и папку подставляет движок. */
+const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
 
 /** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины. */
-export function claudeTranslator(sent: (id: string) => boolean, now: () => number) {
+function translator(sent: (id: string) => boolean, now: () => number) {
   const t = translate(sent, now);
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
   return {
     /** Ядро прервало ход: его конец — «прерван», а не ошибка. */
     interrupt: (): void => t.interrupt(),
-    step(m: any): Step {
+    step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[] } {
       const init = m?.type === "system" && m.subtype === "init";
       // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
       const lines = !m || typeof m !== "object" || (init && inited) ? [] : troubles(m);
@@ -30,4 +41,93 @@ export function claudeTranslator(sent: (id: string) => boolean, now: () => numbe
     },
   };
 }
-export type Translator = ReturnType<typeof claudeTranslator>;
+
+/** Как начать разговор — опциями SDK: resume — только свой разговор; копия до сообщения берёт память до него. */
+function launchOptions(o: StartOpts): Record<string, unknown> {
+  if (o.start === "spawn") return { sessionId: o.id, ...(o.title ? { title: o.title } : {}) };
+  if (o.start === "fork") return { resume: o.fork, forkSession: true, sessionId: o.id, ...(o.upto ? { resumeSessionAt: o.upto } : {}) };
+  return { resume: o.id, ...(o.start !== "attach" && o.upto ? { resumeSessionAt: o.upto } : {}) };
+}
+
+export function claudeEngine(sdk: ClaudeSdk): Engine {
+  return {
+    harness: "claude",
+
+    start(o: StartOpts): Wire {
+      const t = translator(o.sent, o.now);
+      /** свой разговор процесса: харнес может начать его заново */
+      let current = o.id;
+      /** сообщение ввода в форме SDK: номер сообщения — uuid */
+      const said = async function* (input: AsyncIterable<Input>) {
+        for await (const { id, content, ...rest } of input) yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
+      };
+      const q = sdk.query({ prompt: said(o.input), options: { ...o.options, ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
+
+      /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
+      function step(m: any): Step | null {
+        const out: Step = { records: [], live: [], lines: [] };
+        if (m.type === "system" && m.subtype === "init" && m.session_id && m.session_id !== current) {
+          // очистка: харнес начал свой разговор заново
+          current = m.session_id;
+          Object.assign(out, { conversation: current, cleared: true });
+        }
+        // то же событием самого SDK: о разговоре, который уже известен, второй раз не говорим
+        if (m.type === "conversation_reset" && typeof m.new_conversation_id === "string") {
+          if (m.new_conversation_id === current) return null;
+          current = m.new_conversation_id;
+          out.conversation = current;
+        }
+        // после отката разговор пошёл дальше: новая ветка — последняя
+        if ((m.type === "assistant" || m.type === "user") && !m.isReplay) out.moved = true;
+        // ответ модели в основном разговоре; итог с текстом — тоже ответ модели: у хода сжатия и команд итог пустой
+        if ((m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) || (m.type === "result" && typeof m.result === "string" && m.result)) out.answered = true;
+        if (m.type === "result") out.ended = true;
+        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
+        const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+        if (taken.length) out.taken = taken;
+        Object.assign(out, t.step(m));
+        if (m.type === "system" && m.subtype === "session_state_changed" && STATES[m.state]) out.state = STATES[m.state];
+        return out;
+      }
+
+      return {
+        steps: (async function* () {
+          for await (const m of q) {
+            const s = step(m);
+            if (s) yield s;
+          }
+        })(),
+        ready: () => q.initializationResult().then(() => true, () => false),
+        interrupt: async () => {
+          t.interrupt();
+          await q.interrupt();
+        },
+        close: () => q.close(),
+        call(name, args) {
+          if (name === "renameSession") return q.renameSession(args[0], current);
+          if (name === "interrupt") t.interrupt();
+          return q[name](...args);
+        },
+        async fit(servers) {
+          const { errors = {} } = ((await q.setMcpServers(servers)) ?? {}) as { errors?: Record<string, string> };
+          return errors;
+        },
+      };
+    },
+
+    has: (id) => hasConversation(sdk.functions, id),
+
+    ask(name, id, cwd, args, upto) {
+      if (!SESSION_FNS.has(name)) return undefined;
+      const last = args.at(-1);
+      const named = typeof last === "object" && last !== null;
+      const options = { dir: cwd, ...(named ? last : {}) };
+      if (name !== "getSessionMessages") return sdk.functions[name]!(id, ...(named ? args.slice(0, -1) : args), options);
+      // после отката и до первого нового сообщения файл разговора ещё хранит ушедшее: SDK обрезает его при запуске, здесь — тем же номером
+      return wholeConversation(sdk.functions, id, options).then((all) => {
+        const at = upto && Array.isArray(all) ? all.findIndex((m: { uuid?: string }) => m.uuid === upto) : -1;
+        return at < 0 ? all : (all as unknown[]).slice(0, at + 1);
+      });
+    },
+  };
+}

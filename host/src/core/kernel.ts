@@ -14,6 +14,8 @@ import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
+import { claudeEngine } from "./engine/claude.ts";
+import type { Engine } from "./engine/engine.ts";
 import { memoryFiles, memoryPlace } from "./engine/memory.ts";
 import { fleetPrompt } from "./prompt.ts";
 import { Session, quiet, type Parts } from "./session.ts";
@@ -84,6 +86,8 @@ export class Kernel {
   readonly talk: TalkLog;
   readonly clock: Clock;
   readonly sdk: Sdk;
+  /** движок Claude Code: харнес сессий флота */
+  private readonly claude: Engine;
   readonly version: string;
   readonly machine: string;
   readonly log: Logger;
@@ -116,6 +120,7 @@ export class Kernel {
     this.machine = o.machine;
     this.clock = o.clock ?? realClock;
     this.sdk = o.sdk;
+    this.claude = claudeEngine(o.sdk);
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders);
     this.disk = new Disk(join(o.home, "store"));
@@ -509,6 +514,11 @@ export class Kernel {
     for (const m of this.mods) await m.doc?.(whole, keys);
   }
 
+  /** Движок, который ведёт харнес сессии с таким документом. */
+  engine(_spec: Spec): Engine {
+    return this.claude;
+  }
+
   folder(cwd: string): string {
     const dir = clientPath(cwd, homedir());
     if (!dir) throw new Refusal("bad_dir", `папка ${JSON.stringify(cwd)} не от ~ и не полная`);
@@ -580,7 +590,7 @@ export class Kernel {
       throw new Refusal("open_failed", errFields(e).why);
     }
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор
-    if (o.opened) s.record({ kind: "mark", what: "open", harness: "claude", way: o.opened.way, by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
+    if (o.opened) s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
     return s;
   }
 
