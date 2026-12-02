@@ -30,9 +30,22 @@ async function fleet(...more: Module[]): Promise<Stand> {
   mkdirSync(join(home, "store"), { recursive: true });
   writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
   st = await stand({ home, modules: [chat(), accounts(), proxy(), ...more] });
-  st.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
-  st.services.handlers["keys.models"] = () => ({ models: [{ id: NEON, window: 1_000_000 }] });
-  st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
+  return answering(st);
+}
+/** Службы стенда отвечают аккаунтом Antigravity и каталогом провайдера gemini. */
+function answering(s: Stand): Stand {
+  s.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
+  s.services.handlers["keys.models"] = () => ({ models: [{ id: NEON, window: 1_000_000 }] });
+  s.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
+  return s;
+}
+/** Подмена Host: прежний останавливается, процессы у держателей живут; новый Host на той же папке и тех же держателях подключается к ним.
+ *  Службы отвечают до старта нового ядра. */
+async function swap(): Promise<Stand> {
+  const { home, holders } = st!;
+  await st!.kernel.shutdown("подмена");
+  st = answering(await stand({ home, holders, modules: [chat(), accounts(), proxy()], start: false }));
+  await st.kernel.start();
   return st;
 }
 /** Сообщение человека принято; ход дошёл до нынешнего процесса agy — n-й ход этого процесса. */
@@ -188,6 +201,68 @@ describe("движок agy", () => {
     expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model"]);
     expect(second.of("session/resume")[0]).toMatchObject({ sessionId: first.sid, cwd: s.rec.cwd });
     expect(s.rec.sessionId).toBe(first.sid);
+  });
+
+  // устав, ожидаемая ветка — «keeper подменил Host: держатели живут, Host подключается к своим»; находка живого сьюта Ф16
+  it("подмена Host при свободной сессии: новый Host подключается к тому же процессу agy, сессия свободна и берёт ввод — новый ход доходит до конца", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.say("готово");
+    agy.end();
+    await until(() => s.state === "idle", "ход кончился");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.state === "idle" && again.launched === "attach", "подключение к процессу agy");
+    expect(st!.agy(CS)).toBe(agy);
+    expect(st!.holders.spawns).toHaveLength(1);
+    await say("два", 2);
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "два" }]);
+    agy.say("и это готово");
+    agy.end();
+    await until(() => st!.talk().filter((r) => r.kind === "end").length === 2 && again.state === "idle", "второй ход кончился");
+    expect(st!.talk().flatMap((r) => (r.kind === "end" ? [r.stop] : []))).toEqual(["done", "done"]);
+  });
+
+  // устав, ожидаемая ветка — «keeper подменил Host: держатели живут, Host подключается к своим»; находка живого сьюта Ф21
+  it("подмена Host посреди хода с вызовом инструмента: запись вызова одна, итог инструмента один, конец хода — ответом на прежний session/prompt; места подряд; следующий ввод уходит agy", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("запусти echo", 1);
+    agy.say("запускаю");
+    agy.call("t1", "run_command", "execute", { CommandLine: "echo 1" });
+    await until(() => st!.talk().some((r) => r.kind === "out"), "запись вызова до подмены");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2, "подключение к процессу agy");
+    expect(again.state).toBe("busy");
+    // ход идёт у того же процесса: продолжение вызова и конец — новому Host
+    agy.result("t1", "1");
+    agy.say("сделано");
+    agy.end("end_turn");
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    const got = st!.talk();
+    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "tool"], [4, "out"], [5, "end"]]);
+    expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "t1"))).toHaveLength(1);
+    expect(got[1]).toMatchObject({ kind: "out", parts: [{ t: "text", text: "запускаю" }, { t: "call", id: "t1", tool: "run_command", kind: "command" }] });
+    expect(got.filter((r) => r.kind === "tool")).toMatchObject([{ id: "t1", text: "1" }]);
+    expect(got[4]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+    await say("ещё", 2);
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "ещё" }]);
+  });
+
+  // чьё: факт опыта 2 дек. 2026 — agy 1.5.21–1.5.22 на отказ вызова модели (401, 403, 429) кончает ход end_turn, отказ — текстом «⚠ … (code N)»
+  it("отказ вызова модели: ход кончился end_turn с текстом «⚠ … (code N)» — запись конца «ошибка», причина — слова отказа без «⚠ »", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("привет", 1);
+    agy.say("⚠ PERMISSION_DENIED (code 403): no_account: годных аккаунтов Antigravity нет");
+    agy.end("end_turn");
+    await until(() => st!.talk().some((r) => r.kind === "end") && s.state === "idle", "ход кончился");
+    expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ kind: "end", stop: "error", why: "PERMISSION_DENIED (code 403): no_account: годных аккаунтов Antigravity нет" });
   });
 });
 

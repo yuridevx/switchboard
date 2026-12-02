@@ -35,6 +35,9 @@ function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unkno
 }
 /** Чем кончился ход — по причине остановки ACP. */
 const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { end_turn: "done", cancelled: "interrupted", refusal: "refused" };
+/** Отказ вызова модели agy называет текстом ответа и кончает ход как обычный: 401, 403 и 429 — всегда end_turn и «⚠ … (code N)» (опыт 2 дек. 2026,
+ *  agy 1.5.21–1.5.22). Для флота это конец хода «ошибка» со словами отказа. */
+const REFUSED = /(?:^|\n)⚠ (.+ \(code \d{3}\).*)$/s;
 
 /** Хук-команда agy: событие из stdin — в дверь прокси машины, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет. */
 const HOOK_SCRIPT = `let s = "";
@@ -156,7 +159,9 @@ export function agyEngine(a: AgyOpts): Engine {
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
       let model = o.model;
       // ход: части идущего ответа, было ли слово модели, прерван ли ядром
-      let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = o.start === "attach";
+      let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
+      /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
+      let joined = busy;
       const waiting: Input[] = [];
       let closing = false;
       /** точка fresh в этом процессе уже названа */
@@ -188,10 +193,13 @@ export function agyEngine(a: AgyOpts): Engine {
         if (typeof u.toolCallId !== "string") return records;
         if (!called.has(u.toolCallId)) {
           called.add(u.toolCallId);
-          const kind = KINDS[u.kind] ?? "other", input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
-          parts.push({ t: "call", id: u.toolCallId, tool: String(u.name ?? u.title ?? "tool"), kind, input: inputOf(kind, input) });
-          last = "";
-          records.push(...out());
+          // в подхваченном ходе о вызове, начатом до подмены Host, приходит только продолжение: его запись прежний Host уже сделал
+          if (!(joined && u.sessionUpdate === "tool_call_update")) {
+            const kind = KINDS[u.kind] ?? "other", input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
+            parts.push({ t: "call", id: u.toolCallId, tool: String(u.name ?? u.title ?? "tool"), kind, input: inputOf(kind, input) });
+            last = "";
+            records.push(...out());
+          }
         }
         if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}) });
         return records;
@@ -200,13 +208,15 @@ export function agyEngine(a: AgyOpts): Engine {
       function finish(stop: string, usage: any, why?: string): void {
         const u: Usage | undefined = usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}) } : undefined;
         dropAsks();
-        const end = interrupted ? "interrupted" : (STOPS[stop] ?? "error");
-        const records: EngineRecord[] = [...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? `agy остановил ход: ${stop}` } : {}) }];
+        const refused = stop === "end_turn" ? REFUSED.exec(last.trimEnd())?.[1] : undefined;
+        const end = interrupted ? "interrupted" : refused ? "error" : (STOPS[stop] ?? "error");
+        const records: EngineRecord[] = [...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? refused ?? `agy остановил ход: ${stop}` } : {}) }];
         emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle" });
         last = "";
         said = false;
         interrupted = false;
         busy = false;
+        joined = false;
         called.clear();
         pump();
       }
