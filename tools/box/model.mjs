@@ -233,6 +233,8 @@ function antigravity(req, res, url, raw, log) {
   if (req.method !== "POST" || !name) return false;
   const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
   const body = raw ? JSON.parse(raw) : {};
+  // Google отвечает только клиенту, назвавшему себя agy: служебным запросам флота без имени клиента — 403 (факт 2 дек. 2026)
+  if (!/antigravity/.test(req.headers["user-agent"] ?? "")) return log(`язык Antigravity · ${name} · клиент не назван → отказ 403`), json(403, { error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } }), true;
   const no = agyRefusal(token, name === "streamGenerateContent" ? body : null);
   if (no) return log(`аккаунт Antigravity …${token.slice(-16)} → отказ ${no.code} ${no.status}`), json(no.code, { error: no }), true;
   if (name === "retrieveUserQuotaSummary") return json(200, agyQuota(token)), true;

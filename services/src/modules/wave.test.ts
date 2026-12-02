@@ -607,10 +607,12 @@ describe("ключи флота: аккаунт Antigravity", () => {
   /** Вход agy — значение ключа, как его записывает key-gemini. */
   const agy = (refresh: string) => JSON.stringify({ refresh_token: refresh, client_id: "agy-client", client_secret: "agy-secret" });
   const granted = (access: string) => Response.json({ access_token: access, expires_in: LIFE, token_type: "Bearer" });
-  /** Google на стенде: обмен отвечает по refresh-токену, каталог — по токену доступа. */
+  /** Google на стенде: обмен отвечает по refresh-токену, каталог — по токену доступа и только клиенту, назвавшему себя agy (факт 2 дек.: иначе 403). */
   const google = (s: Stand, exchange: (refresh: string) => Response, catalog: (auth: string) => Response = () => new Response("нет", { status: 404 })) => {
     s.state.net = (url, init) => url === GOOGLE ? exchange(new URLSearchParams(String(init!.body)).get("refresh_token")!)
-      : url === CATALOG ? catalog((init!.headers as Record<string, string>).authorization ?? "") : new Response("нет", { status: 404 });
+      : url !== CATALOG ? new Response("нет", { status: 404 })
+      : /antigravity/.test((init!.headers as Record<string, string>)["user-agent"] ?? "") ? catalog((init!.headers as Record<string, string>).authorization ?? "")
+      : Response.json({ error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } }, { status: 403 });
   };
   const exchanges = (s: Stand) => s.seen.net.filter((n) => n.url === GOOGLE).map((n) => Object.fromEntries(new URLSearchParams(String(n.init!.body))));
   const names = async (s: Stand) => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: KeyRow[] }).keys.map((k) => k.name);

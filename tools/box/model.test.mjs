@@ -31,8 +31,8 @@ test("тело запроса, разорванное посреди буквы,
 });
 
 /** Запрос двойнику на языке Antigravity: ответ — статус и тело текстом. */
-async function agy(port, path, body, token = "acc-1", type = "application/json") {
-  const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": type, authorization: `Bearer ${token}` }, body: typeof body === "string" ? body : JSON.stringify(body) });
+async function agy(port, path, body, token = "acc-1", type = "application/json", agent = "antigravity/cli") {
+  const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": type, "user-agent": agent, authorization: `Bearer ${token}` }, body: typeof body === "string" ? body : JSON.stringify(body) });
   return { status: r.status, text: await r.text() };
 }
 /** Части ответа модели из потока Antigravity. */
@@ -66,6 +66,9 @@ test("язык Antigravity: обмен входа отдаёт токен на �
     const got = await agy(port, "/token", new URLSearchParams({ grant_type: "refresh_token", refresh_token: "вход-1", client_id: "c", client_secret: "s" }).toString(), "", "application/x-www-form-urlencoded");
     assert.deepEqual(JSON.parse(got.text), { access_token: "вход-1", expires_in: 3600, token_type: "Bearer" });
     assert.equal((await agy(port, "/token", "refresh_token=dead-login", "", "application/x-www-form-urlencoded")).status, 400);
+    // чьё: факт — опыт 2 дек. 2026: без имени клиента в user-agent Google отвечает на служебный запрос 403
+    const unnamed = await agy(port, "/v1internal:fetchAvailableModels", {}, "acc-1", "application/json", "node");
+    assert.deepEqual([unnamed.status, JSON.parse(unnamed.text).error.status], [403, "PERMISSION_DENIED"]);
     const bad = await agy(port, "/v1internal:fetchAvailableModels", {}, "acc-not-a-token");
     assert.deepEqual([bad.status, JSON.parse(bad.text).error.status], [401, "UNAUTHENTICATED"]);
     const left = async (token) => Object.fromEntries(JSON.parse((await agy(port, "/v1internal:retrieveUserQuotaSummary", {}, token)).text).groups.flatMap((g) => g.buckets).map((b) => [b.bucketId, b.remainingFraction]));
