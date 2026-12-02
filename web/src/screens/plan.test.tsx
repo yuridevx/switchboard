@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Сценарии плана тестов страницы — экраны: аккаунты Claude и провайдеры, «Новая сессия», ClickHouse, нажатие на уведомление.
-import { analyticsState, channelOf, CLAUDE, keysList, keysOrder, keysRoute, keysSet, ledgerRead, logQuery, profileList, sessionOpen, strategyGet, strategySet, type Account, type Channel, type ChannelMode, type KeyRow } from "@sb/protocol";
+import { channelOf, CLAUDE, keysList, keysOrder, keysRoute, keysSet, ledgerRead, logQuery, profileList, sessionOpen, strategyGet, strategySet, type Account, type Channel, type ChannelMode, type KeyRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -521,25 +521,12 @@ describe("новая сессия", () => {
 });
 
 describe("ClickHouse в наблюдении", () => {
-  it("8 · ClickHouse не подключён к флоту — «не подключён», долива и таблицы нет", async () => {
+  it("8 · ClickHouse не подключён к флоту — «не подключён», таблицы нет", async () => {
     // источник: чьё: код
     stub("analytics.state", () => ({ on: false, ok: false, machines: [] }));
     page(<Analytics />);
     expect(await screen.findByText("не подключён")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Долить пропущенное" })).toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
-  });
-
-  it("9 · ClickHouse не принял строки — причины списком из журнала флота", async () => {
-    // источник: слово пользователя «видеть состояние клик хауса и синк в него»
-    const real = apiModule.api.call.bind(apiModule.api);
-    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === ledgerRead && input.what === "analytics.failed"
-      ? Promise.resolve({ more: false, events: [{ id: "e1", at: Date.now(), what: "analytics.failed", who: ".analytics", machine: "laptop", text: "ClickHouse ответил 503: down" }] })
-      : real(def, input))) as never);
-    page(<Analytics />);
-    expect(await screen.findByText("ClickHouse не принял")).toBeTruthy();
-    expect(screen.getByText("ClickHouse ответил 503: down")).toBeTruthy();
-    void analyticsState;
   });
 });
 

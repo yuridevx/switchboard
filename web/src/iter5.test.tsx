@@ -41,18 +41,18 @@ describe("новая сессия", () => {
 });
 
 describe("ClickHouse в наблюдении", () => {
-  it("отвечает: время ответа, строки по машинам и сколько точек ждут долива; админ доливает", async () => {
+  it("отвечает: время ответа, записей разговоров всего и по машинам", async () => {
     page(<Analytics />);
     await waitFor(() => expect(screen.getByText(/^отвечает · 180 мс$/)).toBeTruthy());
-    expect(screen.getByText("точек архива ждут долива").previousSibling?.textContent).toBe("2");
-    expect(screen.getByRole("button", { name: "Долить пропущенное" })).toBeTruthy();
+    expect(screen.getByText("записей разговоров").previousSibling?.textContent?.replace(/\s/g, "")).toBe("27730");
+    expect(screen.getAllByRole("row")).toHaveLength(4);
   });
-  it("не отвечает: причина словом, таблицы и доливки нет", async () => {
+  it("не отвечает: причина словом, таблицы нет", async () => {
     apiModule.mock!.setAnalyticsDown(true);
     page(<Analytics />);
     await waitFor(() => expect(screen.getByText("не отвечает")).toBeTruthy());
     expect(screen.getByText("ClickHouse не ответил за 10 с")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Долить пропущенное" })).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     apiModule.mock!.setAnalyticsDown(false);
   });
 });

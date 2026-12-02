@@ -1,23 +1,11 @@
-// Аналитика — ClickHouse в стороне: вызовы модели, расход и история флота. Главной копии в нём нет: вызовы получены из блоков архива и доливаются заново,
-// история — из файлов журнала машин: машина шлёт их пачками с места остановки. Его отказ ломает только отчёты и чтение истории:
-// точки, подъём, поиск и вызовы модели от него не зависят.
-import { canReach, errFields, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type TalkHit } from "@sb/protocol";
-import { outbound } from "../../env.ts";
-import type { Ctx, Deps, Env, Module, PointNote } from "../../env.ts";
-import { log } from "../../env.ts";
-import { callsOf, conversation, costOf, pointsSince, prices } from "../archive/contract.ts";
-import { record } from "../ledger/contract.ts";
-import { partFailed } from "../obs/contract.ts";
+// История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
+// прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
+import { canReach, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type TalkHit } from "@sb/protocol";
+import type { Ctx, Env, Module } from "../../env.ts";
+import { costOf, prices } from "../archive/contract.ts";
 
 const NAME = "analytics";
-const TABLE = "sb2_calls";
 const CH_MS = 30_000;
-/** После стольких подач очередь больше не повторяет: строка в журнал флота, пропущенное доливает агент. */
-const TRIES = 3;
-
-/** req — номер запроса Claude: по нему вызов соединяется со строкой вызова журнала машины. */
-const CREATE = `CREATE TABLE IF NOT EXISTS ${TABLE} (fleet String, machine String, owner String, sid String, callsign String, project String, call String, at DateTime64(3),
-  model String, input UInt64, output UInt64, cache_read UInt64, cache_write UInt64, req String) ENGINE = ReplacingMergeTree ORDER BY (fleet, machine, sid, call)`;
 
 /** История флота: строки журналов машин. Ключ строки — машина, файл журнала, начало пачки в файле и номер строки в пачке: повтор пачки строк не добавляет. */
 const LOG = "sb2_log";
@@ -139,52 +127,10 @@ async function ch(env: Env, f: typeof fetch, query: string, body?: string, param
   return text;
 }
 
-/** Одна точка — в ClickHouse. Повторная подача строк не прибавляет: ключ строки — флот, машина, сессия и номер вызова. */
-async function feed(env: Env, deps: Deps, n: PointNote): Promise<number> {
-  const f = deps.fetch ?? outbound;
-  const { session, lines } = await conversation(env, n.fleet, n.machine, n.sid, n.point);
-  const calls = callsOf(lines);
-  if (!calls.length) return 0;
-  const owner = (await (deps.platform ?? env.PLATFORM).machines(n.fleet)).find((m) => m.name === n.machine)?.owner ?? "";
-  await ensure(env, f, TABLE, CREATE);
-  const rows = calls.map((c) => JSON.stringify({ fleet: n.fleet, machine: n.machine, owner, sid: n.sid, callsign: session?.callsign ?? "", project: session?.project ?? "", ...c, at: c.at / 1000 })); // ClickHouse читает число как секунды: время вызова у нас в миллисекундах
-  await ch(env, f, `INSERT INTO ${TABLE} FORMAT JSONEachRow`, rows.join("\n"));
-  return rows.length;
-}
-
-/** Потребитель очереди. ClickHouse не принял — очередь повторяет; не принял и после повторов — строка в журнал флота. */
-export async function consume(batch: MessageBatch<PointNote>, env: Env, deps: Deps = {}): Promise<void> {
-  for (const m of batch.messages) {
-    if (!env.CH_URL) {
-      m.ack();
-      continue;
-    }
-    try {
-      const rows = await feed(env, deps, m.body);
-      log.info("точка в аналитике", { module: NAME, fleet: m.body.fleet, machine: m.body.machine, rows });
-      m.ack();
-    } catch (e) {
-      if (m.attempts < TRIES) {
-        m.retry();
-        continue;
-      }
-      log.error("аналитика не приняла точку", { module: NAME, fleet: m.body.fleet, machine: m.body.machine, ...errFields(e) });
-      const text = e instanceof Error ? e.message : String(e);
-      await record(env, m.body.fleet, { what: "analytics.failed", who: ".analytics", machine: m.body.machine, text, data: { sid: m.body.sid, point: m.body.point } });
-      await partFailed(env, m.body.fleet, { platform: deps.platform ?? env.PLATFORM, fetch: deps.fetch ?? outbound, log }, { what: "analytics.failed", who: ".analytics", machine: m.body.machine, text }).catch((x) =>
-        log.error("оповещение о сбое аналитики не ушло", { module: NAME, fleet: m.body.fleet, ...errFields(x) }),
-      );
-      m.ack();
-    }
-  }
-}
-
-const KEY: Record<string, string> = { day: "toString(toDate(c.at))", model: "c.model", machine: "c.machine", session: "c.callsign", person: "c.owner", project: "c.project", account: "a.name" };
-/** Аккаунт вызова: строка вызова журнала машины с тем же номером запроса Claude. Имя колонки итога — не account: ClickHouse подставил бы его в WHERE вместо колонки таблицы.
- * Вызов без такой строки (провайдер, вызов до журнала) — с пустым аккаунтом. */
-const ACCOUNTS = `LEFT JOIN (SELECT JSONExtractString(data, 'req') AS req, argMax(account, at) AS name FROM ${LOG} FINAL
-        WHERE fleet = {fleet:String} AND msg = 'call' AND account != '' AND at >= parseDateTimeBestEffort({from:String}) - INTERVAL 1 DAY AND at < parseDateTimeBestEffort({to:String}) + INTERVAL 1 DAY
-        GROUP BY req HAVING req != '') AS a ON a.req = c.req`;
+/** Разрез расхода — колонка записи ответа. Человек — хозяин машины: его называет платформа, расход складывается по машинам. */
+const KEY: Record<string, string> = { day: "toString(toDate(at))", model: "model", machine: "machine", session: "session", person: "machine", project: "project", account: "account" };
+/** Токены вызова лежат в записи ответа модели — и только у той записи, что несёт счёт вызова: вызовов столько, сколько таких записей. */
+const tokens = (field: string) => `sum(JSONExtractUInt(data, 'usage', '${field}'))`;
 
 export const analytics: Module = {
   name: NAME,
@@ -193,65 +139,58 @@ export const analytics: Module = {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const machines = i.machine ? [i.machine] : ctx.who.machines;
-      // разрез и модель: стоимость считается по модели, затем складывается по разрезу
-      const query = `SELECT ${KEY[i.by]} AS key, c.model AS model, count() AS calls, sum(c.input) AS input, sum(c.output) AS output, sum(c.cache_read) AS cacheRead, sum(c.cache_write) AS cacheWrite
-        FROM ${TABLE} AS c FINAL ${i.by === "account" ? ACCOUNTS : ""}
-        WHERE c.fleet = {fleet:String} AND has({machines:Array(String)}, c.machine) AND c.at >= parseDateTimeBestEffort({from:String}) AND c.at < parseDateTimeBestEffort({to:String})
-        GROUP BY key, model ORDER BY key FORMAT JSON`;
+      // разрез и модель: стоимость считается по модели, затем складывается по разрезу. Записи, скрытые откатом, в расходе остаются: вызовы были сделаны.
+      // Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
+      const query = `SELECT ${KEY[i.by]} AS k, model AS m, count() AS calls, ${tokens("in")} AS input, ${tokens("out")} AS output, ${tokens("cached")} AS cacheRead, ${tokens("written")} AS cacheWrite
+        FROM ${TALK} FINAL
+        WHERE fleet = {fleet:String} AND has({machines:Array(String)}, machine) AND kind = 'out' AND JSONHas(data, 'usage') AND at >= parseDateTimeBestEffort({from:String}) AND at < parseDateTimeBestEffort({to:String})
+        GROUP BY k, m ORDER BY k FORMAT JSON`;
       let text: string;
       try {
-        // на свежем ClickHouse таблицы нет, пока её не завела первая точка: чтение заводит её так же, как запись
-        await ensure(ctx.env, ctx.fetch, TABLE, CREATE);
+        // на свежем ClickHouse таблицы нет, пока её не завела первая запись: чтение заводит её так же, как запись
+        await ensure(ctx.env, ctx.fetch, TALK, CREATE_TALK);
         text = await ch(ctx.env, ctx.fetch, query, undefined, { fleet: ctx.fleet, machines: `[${machines.map((m) => `'${m}'`).join(",")}]`, from: i.since, to: i.until });
       } catch (e) {
         throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
       }
       const data = (JSON.parse(text) as { data: Record<string, string | number>[] }).data;
       const table = await prices(ctx.env, ctx.fleet);
+      const owners = i.by === "person" ? new Map((await ctx.platform.machines(ctx.fleet)).map((m) => [m.name, m.owner])) : null;
       const rows = new Map<string, { key: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost?: number }>();
       for (const r of data) {
         const t = { input: Number(r.input), output: Number(r.output), cacheRead: Number(r.cacheRead), cacheWrite: Number(r.cacheWrite) };
-        const cost = costOf(table, String(r.model ?? ""), t);
-        const row = rows.get(String(r.key)) ?? { key: String(r.key), calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+        const cost = costOf(table, String(r.m ?? ""), t);
+        const key = owners ? (owners.get(String(r.k)) ?? "") : String(r.k);
+        const row = rows.get(key) ?? { key, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
         row.calls += Number(r.calls);
         for (const k of ["input", "output", "cacheRead", "cacheWrite"] as const) row[k] += t[k];
         // стоимость — только по моделям с известной ценой
         if (cost !== undefined) row.cost = (row.cost ?? 0) + cost;
         rows.set(row.key, row);
       }
-      return { rows: [...rows.values()] };
+      // по людям строки сложены из машин: порядок — по ключу, как у остальных разрезов
+      return { rows: owners ? [...rows.values()].sort((x, y) => x.key.localeCompare(y.key)) : [...rows.values()] };
     },
 
-    /** Состояние: один запрос в ClickHouse и счёт точек архива новее его последней строки по каждой машине. */
+    /** Состояние: один запрос в ClickHouse — сколько записей разговоров принято от каждой машины и когда последняя. */
     async "analytics.state"(_i: unknown, ctx: Ctx) {
       if (!ctx.env.CH_URL) return { on: false, ok: false, machines: [] };
       const started = Date.now();
       let data: Array<{ machine: string; rows: string | number; last: string | number }>;
       try {
-        await ensure(ctx.env, ctx.fetch, TABLE, CREATE);
-        const text = await ch(ctx.env, ctx.fetch, `SELECT machine, count() AS rows, toUnixTimestamp64Milli(max(at)) AS last FROM ${TABLE} FINAL WHERE fleet = {fleet:String} GROUP BY machine FORMAT JSON`, undefined, { fleet: ctx.fleet });
+        await ensure(ctx.env, ctx.fetch, TALK, CREATE_TALK);
+        const text = await ch(ctx.env, ctx.fetch, `SELECT machine, count() AS rows, toUnixTimestamp64Milli(max(at)) AS last FROM ${TALK} FINAL WHERE fleet = {fleet:String} GROUP BY machine FORMAT JSON`, undefined, { fleet: ctx.fleet });
         data = (JSON.parse(text) as { data: typeof data }).data;
       } catch (e) {
         return { on: true, ok: false, error: e instanceof Error ? e.message : String(e), machines: [] };
       }
       const ms = Date.now() - started;
-      const machines = await Promise.all(ctx.who.machines.map(async (machine) => {
+      const machines = ctx.who.machines.map((machine) => {
         const row = data.find((r) => r.machine === machine);
         const last = Number(row?.last ?? 0);
-        return { machine, rows: Number(row?.rows ?? 0), ...(last ? { last } : {}), pending: (await pointsSince(ctx.env, ctx.fleet, machine, last + 1)).length };
-      }));
+        return { machine, rows: Number(row?.rows ?? 0), ...(last ? { last } : {}) };
+      });
       return { on: true, ok: true, ms, machines };
-    },
-
-    /** Доливка: точки архива с этого момента — снова в очередь. */
-    async "analytics.fill"(i: { since: number }, ctx: Ctx) {
-      let queued = 0;
-      for (const m of await ctx.platform.machines(ctx.fleet))
-        for (const p of await pointsSince(ctx.env, ctx.fleet, m.name, i.since)) {
-          await ctx.env.ANALYTICS.send({ fleet: ctx.fleet, machine: m.name, sid: p.sid, point: p.point });
-          queued++;
-        }
-      return { queued };
     },
 
     /** Пачка строк журнала машины — в ClickHouse внутри запроса: ответ после записи. Не принял — отказ словом, машина пришлёт пачку снова с того же места. */

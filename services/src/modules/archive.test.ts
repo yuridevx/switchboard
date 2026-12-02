@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ArchSession, type LedgerEvent, type SdkEvent, sha256hex } from "@sb/protocol";
-import type { PointNote } from "../env.ts";
-import { consume } from "./analytics/analytics.ts";
+import { type ArchSession, type SdkEvent, sha256hex } from "@sb/protocol";
 import { blockKey } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
 import { type Stand, stand } from "../../test/stand.ts";
@@ -106,100 +104,12 @@ describe("архив сессий", () => {
   });
 });
 
-/** Пачка очереди из одной записки. */
-function batch(note: PointNote, attempts = 1) {
-  const seen = { ack: 0, retry: 0 };
-  const b = { queue: "sb2-analytics", messages: [{ id: "1", timestamp: new Date(), body: note, attempts, ack: () => void seen.ack++, retry: () => void seen.retry++ }], ackAll() {}, retryAll() {} };
-  return { b: b as unknown as MessageBatch<PointNote>, seen };
-}
-
-/** Подделка ClickHouse: строки вставки складываются по ключу таблицы. */
-function clickhouse(s: Stand) {
-  const rows = new Map<string, Record<string, unknown>>();
-  s.state.net = (url, init) => {
-    const q = new URL(url).searchParams.get("query") ?? "";
-    if (q.startsWith("INSERT")) for (const l of String(init?.body).split("\n")) {
-      const r = JSON.parse(l);
-      rows.set([r.fleet, r.machine, r.sid, r.call].join("|"), r);
-    }
-    if (q.startsWith("SELECT machine")) return Response.json({ data: [...new Set([...rows.values()].map((r) => r.machine))].map((machine) => ({ machine, rows: String(rows.size), last: String(Math.max(...[...rows.values()].map((r) => Number(r.at) * 1000))) })) });
-    if (q.startsWith("SELECT")) return Response.json({ data: [{ key: "2026-11-09", calls: "2", input: "200", output: "40", cacheRead: "10", cacheWrite: "14" }] });
-    return new Response("");
-  };
-  return rows;
-}
-
-describe("аналитика в стороне", () => {
-  const CH = { CH_URL: "https://ch.test:8443/", CH_USER: "sb", CH_PASSWORD: "pw" };
-
+describe("история в стороне", () => {
   it("ClickHouse не подключён: точка сохранена, поиск работает, отчёт отвечает analytics_unavailable", async () => {
     const s = stand();
     await save(s, "sid1", "выкладка сайта");
     expect((await list(s, { q: "сайта" })).sessions).toHaveLength(1);
     expect(await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-10" })).toMatchObject({ ok: false, error: "analytics_unavailable" });
-  });
-
-  it("точка даёт по строке на вызов модели; одна точка дважды — строк столько же", async () => {
-    const s = stand(undefined, { env: CH });
-    await save(s, "sid1", "выкладка");
-    const rows = clickhouse(s);
-    const note = { fleet: s.fleet, machine: "laptop", sid: "sid1", point: "p1" };
-    const one = batch(note);
-    await consume(one.b, s.env, s.deps);
-    expect(one.seen).toEqual({ ack: 1, retry: 0 });
-    expect([...rows.values()].map((r) => [r.call, r.model, r.input, r.output, r.cache_read, r.cache_write, r.owner, r.callsign, r.project]).sort()).toEqual([
-      ["msg_1", "claude-fable-5-2", 100, 20, 5, 7, "~yuri@example.com", "site@laptop", "site"],
-      ["msg_2", "claude-fable-5-2", 100, 20, 5, 7, "~yuri@example.com", "site@laptop", "site"],
-    ]);
-    await consume(batch(note).b, s.env, s.deps);
-    expect(rows.size).toBe(2);
-  });
-
-  it("состояние аналитики: не подключена — on:false; точка не долита — pending 1; долита — строки и pending 0; ClickHouse лёг — ok:false с причиной", async () => {
-    expect((await stand().ask("analytics.state", {})).result).toEqual({ on: false, ok: false, machines: [] });
-    const s = stand(undefined, { env: CH });
-    await save(s, "sid1", "выкладка");
-    clickhouse(s);
-    const state = async () => (await s.ask("analytics.state", {})).result as { ok: boolean; error?: string; machines: Array<{ machine: string; rows: number; pending: number; last?: number }> };
-    expect((await state()).machines.find((m) => m.machine === "laptop")).toEqual({ machine: "laptop", rows: 0, pending: 1 });
-    await consume(batch({ fleet: s.fleet, machine: "laptop", sid: "sid1", point: "p1" }).b, s.env, s.deps);
-    expect((await state()).machines.find((m) => m.machine === "laptop")).toMatchObject({ rows: 2 });
-    s.state.net = () => new Response("down", { status: 503 });
-    expect(await state()).toMatchObject({ ok: false, error: expect.stringContaining("503"), machines: [] });
-  });
-
-  it("ClickHouse не отвечает: очередь повторяет, после повторов — одна строка в журнале флота; точка, разговор и поиск целы", async () => {
-    const s = stand(undefined, { env: CH });
-    await save(s, "sid1", "выкладка сайта");
-    s.state.net = () => new Response("down", { status: 503 });
-    const note = { fleet: s.fleet, machine: "laptop", sid: "sid1", point: "p1" };
-    const first = batch(note, 1);
-    await consume(first.b, s.env, s.deps);
-    expect(first.seen).toEqual({ ack: 0, retry: 1 });
-    const failed = async () => ((await s.ask("ledger.read", { what: "analytics." })).result as { events: LedgerEvent[] }).events;
-    expect(await failed()).toHaveLength(0);
-    const last = batch(note, 3);
-    await consume(last.b, s.env, s.deps);
-    expect(last.seen).toEqual({ ack: 1, retry: 0 });
-    expect(await failed()).toMatchObject([{ what: "analytics.failed", machine: "laptop", data: { sid: "sid1", point: "p1" } }]);
-    expect((await list(s, { q: "сайта" })).sessions).toHaveLength(1);
-    expect(((await s.ask("points.history", { sid: "sid1" })).result as { events: unknown[] }).events).toHaveLength(5);
-    expect(await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-10" })).toMatchObject({ ok: false, error: "analytics_unavailable" });
-  });
-
-  it("отчёт видит только машины, до которых человек достаёт; доливка кладёт точки архива в очередь", async () => {
-    const s = stand(undefined, { env: CH });
-    clickhouse(s);
-    const r = await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-10" }, "kanya1");
-    expect(r.result).toEqual({ rows: [{ key: "2026-11-09", calls: 2, input: 200, output: 40, cacheRead: 10, cacheWrite: 14 }] });
-    const asked = new URL(s.seen.net.at(-1)!.url).searchParams;
-    expect(asked.get("param_machines")).toBe("['anya-pc','laptop','server']");
-    expect(asked.get("param_fleet")).toBe(s.fleet);
-    expect(await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-10", machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
-    await save(s, "sid1", "a");
-    await save(s, "sid2", "b", "kolegm");
-    expect((await s.ask("analytics.fill", { since: 0 })).result).toEqual({ queued: 2 });
-    expect(await s.ask("analytics.fill", { since: 0 }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 });
 

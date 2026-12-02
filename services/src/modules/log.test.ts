@@ -1,8 +1,7 @@
-// Эталоны истории флота: журнал машин в ClickHouse — приём пачки, повтор пачки, чтение с отбором, расход по аккаунтам.
+// Эталоны истории флота: журнал машин в ClickHouse — приём пачки, повтор пачки, чтение с отбором.
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse».
 import { describe, expect, it } from "vitest";
 import type { LogRow } from "@sb/protocol";
-import { callsOf } from "./archive/archive.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 const CH = { CH_URL: "https://ch.test:8443/", CH_USER: "sb", CH_PASSWORD: "pw" };
@@ -108,31 +107,5 @@ describe("история флота: журнал машин в ClickHouse", () 
     expect((await read(s, {}, "kanya1")).lines.map((l) => l.machine)).not.toContain("oleg-mac");
     expect((await read(s, {}, "koleg1")).lines.map((l) => l.msg)).toEqual(["account.token"]);
     expect(await s.ask("log.query", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
-  });
-
-  // дизайн: расход по аккаунтам — соединение вызова из разговора со строкой вызова журнала по номеру запроса Claude
-  it("расход по аккаунтам: вызов несёт номер запроса Claude, запрос соединяет его со строкой вызова журнала", async () => {
-    const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 5, cache_creation_input_tokens: 7 };
-    const calls = callsOf([
-      { type: "assistant", uuid: "a1", requestId: "req_011", timestamp: "2026-11-15T10:00:05Z", message: { id: "msg_1", model: "claude-fable-5-2", usage } },
-      { type: "assistant", uuid: "a2", timestamp: "2026-11-15T10:00:09Z", message: { id: "msg_2", model: "claude-fable-5-2", usage } },
-    ]);
-    expect(calls.map((c) => [c.call, c.req])).toEqual([["msg_1", "req_011"], ["msg_2", ""]]);
-    const s = stand(undefined, { env: CH });
-    let asked = "";
-    s.state.net = (url) => {
-      asked = new URL(url).searchParams.get("query") ?? "";
-      return Response.json({ data: [
-        { key: "a@example.com", model: "claude-fable-5-2", calls: "2", input: "200", output: "40", cacheRead: "10", cacheWrite: "14" },
-        { key: "", model: "glm-5.3", calls: "1", input: "50", output: "5", cacheRead: "0", cacheWrite: "0" },
-      ] });
-    };
-    const r = (await s.ask("analytics.query", { by: "account", since: "2026-11-01", until: "2026-11-16" })).result as { rows: { key: string; calls: number }[] };
-    expect(r.rows).toEqual([{ key: "a@example.com", calls: 2, input: 200, output: 40, cacheRead: 10, cacheWrite: 14 }, { key: "", calls: 1, input: 50, output: 5, cacheRead: 0, cacheWrite: 0 }]);
-    expect(asked).toContain("a.name AS key");
-    expect(asked).toMatch(/LEFT JOIN \(SELECT JSONExtractString\(data, 'req'\) AS req, argMax\(account, at\) AS name FROM sb2_log FINAL[\s\S]*msg = 'call'[\s\S]*HAVING req != ''\) AS a ON a\.req = c\.req/);
-    // прочие разрезы журнал не читают
-    await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-16" });
-    expect(asked).not.toContain("sb2_log");
   });
 });

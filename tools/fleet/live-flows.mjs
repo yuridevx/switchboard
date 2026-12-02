@@ -172,7 +172,7 @@ await check(async (t) => {
     });
     if (!t.lacks("clickhouse")) await rest("ClickHouse — состояние в «Наблюдении»", async () => {
       await open("/observe/analytics", page.getByText(/^отвечает · /));
-      await page.getByText("точек архива ждут долива").waitFor(); await shot("clickhouse");
+      await page.getByText("записей разговоров").waitFor(); await shot("clickhouse");
     });
     await rest("чипы документа — под полем ввода", async () => {
       await open("/work/" + (await own()), page.locator(".composer-opts").getByRole("button", { name: "Режим" }));

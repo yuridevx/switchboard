@@ -1,5 +1,5 @@
 // Список модулей служб: вход собирает их отсюда.
-export { analytics, consume } from "./analytics/analytics.ts";
+export { analytics } from "./analytics/analytics.ts";
 export { archive } from "./archive/archive.ts";
 export { builds } from "./builds/builds.ts";
 export { clock, ticks } from "./clock/clock.ts";

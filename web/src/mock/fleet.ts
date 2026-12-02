@@ -327,7 +327,7 @@ export function createMock(o: MockOptions = {}) {
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
     ["machine.left", "@base2", "base2", "Машина ушла со связи", 3 * HOUR], ["session.failed", "@laptop", "laptop", "hotfix@laptop: процесс claude дважды вышел до готовности", 50 * MIN],
 ["pass.invited", "pult" + ME, undefined, "Приглашение для pult~oleg@example.com", 2 * HOUR],
-    ["host.restarted", ".keeper@laptop", "laptop", "Host перезапущен после падения", 5 * HOUR], ["analytics.failed", ".analytics", undefined, "ClickHouse не ответил за 10 с; точка s3e8/p9 ждёт долива", 6 * HOUR],
+    ["host.restarted", ".keeper@laptop", "laptop", "Host перезапущен после падения", 5 * HOUR],
     ["people.set", "pult" + ME, undefined, "Олег добавлен в проект «Инфра»", 9 * DAY], ["builds.deployed", "pult" + ME, undefined, "Сборка 411 назначена флоту", 29 * HOUR], ["pass.revoked", "pult" + ME, undefined, "Отозван пропуск tablet~yuri@example.com", 6 * DAY],
   ].map(([what, who, machine, textOf, agoMs], i) => ({ id: "e" + i, at: T - (agoMs as number), what: what as string, who: who as string, ...(machine ? { machine: machine as string } : {}), text: textOf as string, trace: "t" + (0x51a7 + i * 733).toString(36) }));
 
@@ -793,8 +793,7 @@ export function createMock(o: MockOptions = {}) {
       return {};
     },
     "github.app": () => ({ installed: true, name: "switchboard-fleet", url: "https://github.com/apps/switchboard-fleet", repos: ["example/sb-base", "example/sb-web", "example/sb-ops"], events: false }),
-    "analytics.state": () => (analyticsDown ? { on: true, ok: false, error: "ClickHouse не ответил за 10 с", machines: [] } : { on: true, ok: true, ms: 180, machines: [{ machine: "server", rows: 18_420, last: now() - 4 * 60_000, pending: 0 }, { machine: "laptop", rows: 9_310, last: now() - 3 * HOUR, pending: 2 }, { machine: "anya-pc", rows: 0, pending: 0 }] }),
-    "analytics.fill": () => ({ queued: 2 }),
+    "analytics.state": () => (analyticsDown ? { on: true, ok: false, error: "ClickHouse не ответил за 10 с", machines: [] } : { on: true, ok: true, ms: 180, machines: [{ machine: "server", rows: 18_420, last: now() - 4 * 60_000 }, { machine: "laptop", rows: 9_310, last: now() - 3 * HOUR }, { machine: "anya-pc", rows: 0 }] }),
     "analytics.query": (f) => {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
       const days = Math.max(1, Math.round((Date.parse(f.until) - Date.parse(f.since)) / DAY) + 1);

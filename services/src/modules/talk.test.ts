@@ -21,6 +21,24 @@ function clickhouse(s: Stand) {
     if (q.startsWith("INSERT INTO sb2_log")) for (const r of lines()) log.set([r.fleet, r.machine, r.file, r.pos, r.n].join("|"), r);
     if (!q.startsWith("SELECT")) return new Response("");
     const mine = [...talk.values()].filter((r) => r.fleet === p.get("param_fleet"));
+    const listed = () => (p.get("param_machines") ?? "[]").slice(1, -1).split(",").map((x) => x.slice(1, -1));
+    if (q.includes("GROUP BY k, m")) {
+      // расход: записи ответа со счётом вызова от машин из параметра за даты из параметров; разрез — выражение запроса
+      const key = /^SELECT (.+?) AS k,/.exec(q)![1]!;
+      const [from, to] = [Date.parse(p.get("param_from")!) / 1000, Date.parse(p.get("param_to")!) / 1000];
+      const sums = new Map<string, Record<string, string | number>>();
+      for (const r of mine) {
+        const u = (JSON.parse(String(r.data)) as { usage?: Record<string, number> }).usage;
+        if (r.kind !== "out" || !u || !listed().includes(String(r.machine)) || Number(r.at) < from || Number(r.at) >= to) continue;
+        const k = key.startsWith("toString(toDate") ? new Date(Number(r.at) * 1000).toISOString().slice(0, 10) : String(r[key]);
+        const row = sums.get(k + "|" + r.model) ?? sums.set(k + "|" + r.model, { k, m: r.model!, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }).get(k + "|" + r.model)!;
+        Object.assign(row, { calls: Number(row.calls) + 1, input: Number(row.input) + (u.in ?? 0), output: Number(row.output) + (u.out ?? 0), cacheRead: Number(row.cacheRead) + (u.cached ?? 0), cacheWrite: Number(row.cacheWrite) + (u.written ?? 0) });
+      }
+      // ClickHouse отдаёт большие числа строками
+      return Response.json({ data: [...sums.values()].sort((a, b) => String(a.k).localeCompare(String(b.k))).map((r) => Object.fromEntries(Object.entries(r).map(([n, v]) => [n, String(v)]))) });
+    }
+    if (q.startsWith("SELECT machine, count()"))
+      return Response.json({ data: [...new Set(mine.map((r) => String(r.machine)))].map((machine) => ({ machine, rows: String(mine.filter((r) => r.machine === machine).length), last: String(Math.round(Math.max(...mine.filter((r) => r.machine === machine).map((r) => Number(r.at))) * 1000)) })) });
     if (q.includes("GROUP BY talk")) {
       // каталог и поиск: разговоры машин из параметра, со словом — только те, где оно есть
       const machines = (p.get("param_machines") ?? "[]").slice(1, -1).split(",").map((x) => x.slice(1, -1));
@@ -137,5 +155,80 @@ describe("история разговоров: записи в ClickHouse", () =
     const { talk } = clickhouse(s);
     expect((await write(s, turn("t-1", 1, "раз"))).ok).toBe(true);
     expect(talk.size).toBe(4);
+  });
+});
+
+/** Ответ модели со счётом вызова. */
+const call = (talk: string, seq: number, o: Record<string, unknown> = {}): TalkRecord =>
+  ({ ...base(talk, seq), kind: "out", harness: "claude", model: "claude-fable-5-2", account: "a@example.com", project: "site", parts: [{ t: "text", text: "ответ" }], usage: { in: 100, out: 20, cached: 5, written: 7 }, ...o }) as TalkRecord;
+const DATES = { since: "2026-12-01", until: "2026-12-03" };
+type Spend = { key: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost?: number };
+const spend = async (s: Stand, by: string, as = "kyura1", more: Record<string, unknown> = {}) => ((await s.ask("analytics.query", { by, ...DATES, ...more }, as)).result as { rows: Spend[] }).rows;
+
+describe("расход из записей", () => {
+  // эталон 23 дизайна: «расход считается из записей ответа модели» — чьё: слово пользователя 15 нояб. — наблюдаемость первой; код — разрезы расхода
+  it("три вызова двух харнесов: расход по модели, аккаунту, проекту, сессии, дню и человеку; запись без счёта вызовом не считается; скрытое откатом в расходе остаётся", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    await write(s, [
+      { ...base("t-1", 1), kind: "in", text: "сделай" },
+      call("t-1", 2),
+      // вторая часть того же ответа: счёт вызова уже записан у первой
+      { ...call("t-1", 3), usage: undefined },
+      call("t-1", 4, { account: "b@example.com" }),
+      call("t-1", 5, { harness: "agy", model: "gemini-4-neon-high", account: "g@example.com", project: "docs", usage: { in: 1000, out: 50 } }),
+      // откат до записи 2: записи 3…5 чтение не показывает — вызовы были сделаны
+      { ...base("t-1", 6), kind: "mark", what: "open", upto: 2, harness: "claude", way: "own" },
+    ]);
+    await write(s, [call("t-9", 1, { session: "bot@oleg-mac" })], 0, "kolegm");
+    expect(seqs(await read(s, { talk: "t-1" }))).toEqual([1, 2, 6]);
+    const fable = { calls: 2, input: 200, output: 40, cacheRead: 10, cacheWrite: 14 };
+    const neon = { calls: 1, input: 1000, output: 50, cacheRead: 0, cacheWrite: 0 };
+    expect(await spend(s, "model", "kanya1")).toEqual([{ key: "claude-fable-5-2", ...fable }, { key: "gemini-4-neon-high", ...neon }]);
+    expect(await spend(s, "account", "kanya1")).toEqual([
+      { key: "a@example.com", calls: 1, input: 100, output: 20, cacheRead: 5, cacheWrite: 7 },
+      { key: "b@example.com", calls: 1, input: 100, output: 20, cacheRead: 5, cacheWrite: 7 },
+      { key: "g@example.com", ...neon },
+    ]);
+    expect(await spend(s, "project", "kanya1")).toEqual([{ key: "docs", ...neon }, { key: "site", ...fable }]);
+    expect(await spend(s, "session", "kanya1")).toEqual([{ key: "site@laptop", calls: 3, input: 1200, output: 90, cacheRead: 10, cacheWrite: 14 }]);
+    expect(await spend(s, "day", "kanya1")).toEqual([{ key: "2026-12-02", calls: 3, input: 1200, output: 90, cacheRead: 10, cacheWrite: 14 }]);
+    // человек — хозяин машины: его называет платформа; админ видит и машину Олега
+    expect(await spend(s, "person")).toEqual([
+      { key: "~oleg@example.com", calls: 1, input: 100, output: 20, cacheRead: 5, cacheWrite: 7 },
+      { key: "~yuri@example.com", calls: 3, input: 1200, output: 90, cacheRead: 10, cacheWrite: 14 },
+    ]);
+  });
+
+  // чьё: код — расход видят по своим машинам; отказ словом
+  it("расход — только по машинам человека; чужая машина — forbidden; разрез не из списка и запрос без дат — bad_input; ClickHouse лёг — analytics_unavailable", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    await write(s, [call("t-1", 1)]);
+    await write(s, [call("t-9", 1, { session: "bot@oleg-mac" })], 0, "kolegm");
+    expect((await spend(s, "machine", "kanya1")).map((r) => r.key)).toEqual(["laptop"]);
+    expect(new URL(s.seen.net.at(-1)!.url).searchParams.get("param_machines")).toBe("['anya-pc','laptop','server']");
+    expect((await spend(s, "machine")).map((r) => r.key)).toEqual(["laptop", "oleg-mac"]);
+    expect((await spend(s, "machine", "kyura1", { machine: "oleg-mac" })).map((r) => r.key)).toEqual(["oleg-mac"]);
+    const asked = s.seen.net.length;
+    expect(await s.ask("analytics.query", { by: "day", ...DATES, machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("analytics.query", { by: "week", ...DATES })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("analytics.query", { by: "model" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(s.seen.net.length).toBe(asked);
+    s.state.net = () => new Response("down", { status: 503 });
+    expect(await s.ask("analytics.query", { by: "day", ...DATES })).toMatchObject({ ok: false, error: "analytics_unavailable", why: expect.stringContaining("503") });
+  });
+
+  // чьё: код — состояние ClickHouse на экране «Наблюдение»
+  it("состояние: не подключён — on:false; записи приняты — счёт и время последней по машине; ClickHouse лёг — ok:false с причиной", async () => {
+    expect((await stand().ask("analytics.state", {})).result).toEqual({ on: false, ok: false, machines: [] });
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    const state = async () => (await s.ask("analytics.state", {})).result as { ok: boolean; error?: string; machines: Array<{ machine: string; rows: number; last?: number }> };
+    expect((await state()).machines.find((m) => m.machine === "laptop")).toEqual({ machine: "laptop", rows: 0 });
+    await write(s, turn("t-1", 1, "раз"));
+    expect((await state()).machines.find((m) => m.machine === "laptop")).toEqual({ machine: "laptop", rows: 4, last: T + 4000 });
+    s.state.net = () => new Response("down", { status: 503 });
+    expect(await state()).toMatchObject({ ok: false, error: expect.stringContaining("503"), machines: [] });
   });
 });

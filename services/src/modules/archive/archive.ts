@@ -1,6 +1,6 @@
 // Архив сессий: точки. Блоки файлов — в R2 под именем хэша содержимого, у каждой машины свои; реестр и текст сообщений с поиском по словам —
 // в записях на машину. Поиск опрашивает только машины, до которых человек достаёт.
-import { type ArchPoint, type ArchSession, canReach, errFields, machineOf, type ModelCall, type Prices, Refusal, type SdkEvent, personOf } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, canReach, machineOf, type ModelCall, type Prices, Refusal, type SdkEvent, personOf } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { link, readBlocks, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
@@ -324,12 +324,6 @@ export const archive: Module = {
           await db(ctx.env, ctx.fleet, machine).run("INSERT OR REPLACE INTO sweeps (one, at, points, blocks) VALUES (1, ?, ?, ?)", Date.now(), expired.length, blocks);
           ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks });
         }));
-      // аналитика в стороне: записка не ушла — точка всё равно сохранена
-      try {
-        await ctx.env.ANALYTICS.send({ fleet: ctx.fleet, machine, sid: i.sid, point: i.point });
-      } catch (e) {
-        ctx.log.warn("записка аналитике не ушла", { machine, ...errFields(e) });
-      }
       return { upload: {}, done: true };
     },
 

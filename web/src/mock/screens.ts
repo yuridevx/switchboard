@@ -372,7 +372,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         machines: { total: all.length, online: all.filter((m) => m.online).length, offline: all.filter((m) => !m.online).map((m) => ({ name: m.name, since: m.since })) },
         sessions: { total: Object.keys(sessions).length, failed: Object.values(sessions).filter((s) => s.state === "failed").map((s) => s.callsign), waiting: Object.values(sessions).filter((s) => s.state === "waiting").length },
         refused: obs.filter((r) => r.at >= now() - HOUR && r.type !== "report").length,
-        failures: ledger.filter((e) => /^(host|keeper|analytics)\.(failed|restarted)$/.test(e.what)).slice(0, 5),
+        failures: ledger.filter((e) => /^(host|keeper)\.(failed|restarted)$/.test(e.what)).slice(0, 5),
         reports: reports.slice(0, 10),
       };
     },
