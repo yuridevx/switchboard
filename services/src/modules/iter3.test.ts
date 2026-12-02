@@ -1,23 +1,22 @@
-// Эталоны служб, третья итерация: поиск по переписке с записью и точкой, обзор архива, фильтры каталога, CORS входа,
+// Эталоны служб, третья итерация: обзор архива, фильтры каталога, CORS входа,
 // числа Host (ряд и сводка здоровья), оповещения о машине без связи и о сессии со сбоем.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ArchSession, type HostMetrics, type SessionRow, sha256hex } from "@sb/protocol";
-import { around, blockKey } from "./archive/archive.ts";
+import { blockKey } from "./archive/archive.ts";
 import { drop, list as timers } from "./clock/clock.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
 
-/** Сохранить точку сессии от имени машины: один файл разговора одним блоком и текст для поиска. */
-async function save(s: Stand, sid: string, point: string, text: { uuid: string; text: string }[], o: { as?: string; callsign?: string; tokens?: number } = {}) {
+/** Сохранить точку сессии от имени машины: память харнеса одним блоком. */
+async function save(s: Stand, sid: string, point: string, text: { uuid: string; text: string }[], o: { as?: string; callsign?: string } = {}) {
   const as = o.as ?? "klaptop";
   const machine = s.whos.get(s.key(as))!.addr.slice(1);
   const body = text.map((t) => JSON.stringify({ type: "user", uuid: t.uuid, message: { role: "user", content: t.text } })).join("\n") + "\n" + point;
   const hash = await sha256hex(body);
   const put = {
-    sid, callsign: o.callsign ?? `site@${machine}`, point, title: "Сессия " + sid, cwd: "~/site", ...(o.tokens !== undefined ? { tokens: o.tokens } : {}),
+    sid, callsign: o.callsign ?? `site@${machine}`, point, cwd: "~/site",
     files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: body.length }],
-    text: text.map((t) => ({ uuid: t.uuid, role: "user", text: t.text })),
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
   if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), await gzip(new TextEncoder().encode(body)));
@@ -34,50 +33,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("архив: поиск по переписке", () => {
-  it("строка вокруг слова — до 60 знаков с каждой стороны, обрыв помечен; слова нет — начало текста", () => {
-    const body = "а".repeat(100) + " выкладка " + "б".repeat(100);
-    const hit = around(body, "выкладка");
-    expect(hit.startsWith("…") && hit.endsWith("…")).toBe(true);
-    expect(hit).toContain("выкладка");
-    expect(hit.length).toBe(2 + 60 + "выкладка".length + 60);
-    expect(around("короткий текст про Выкладку", "выкладку")).toBe("короткий текст про Выкладку");
-    expect(around("x".repeat(300), "нет")).toHaveLength(120);
-  });
-
-  it("строка вокруг слова: буквы слова и текста целы, переводы строк — пробелом; из нескольких слов запроса берётся первое по тексту", () => {
-    // чьё: факт — живая проверка поиска 17 нояб. падала на слове с буквой s: «маякhsc» возвращалось как «маякh c»
-    expect(around("Ответь одним словом: маякhsc", "маякhsc")).toBe("Ответь одним словом: маякhsc");
-    expect(around("first\n\nsecond  line", "second")).toBe("first second line");
-    expect(around("а".repeat(100) + " дальнее " + "б".repeat(100) + " ближнее", "ближнее дальнее")).toContain("дальнее");
-  });
-
-  it("найденная сессия называет запись, точку, с которой запись в архиве, и строку вокруг слова", async () => {
-    const s = stand();
-    at(T);
-    await save(s, "s-find", "p1", [{ uuid: "u-1", text: "начнём с тестов" }]);
-    at(T + 10);
-    await save(s, "s-find", "p2", [{ uuid: "u-2", text: "теперь выкладка на стенд и проверка" }]);
-    const r = await list(s, { q: "выкладка" });
-    expect(r.sessions).toHaveLength(1);
-    expect(r.sessions[0]).toMatchObject({ sid: "s-find", hitUuid: "u-2", hitPoint: "p2", hit: "теперь выкладка на стенд и проверка" });
-    // запись первой точки находится по первой точке
-    expect((await list(s, { q: "тестов" })).sessions[0]).toMatchObject({ hitUuid: "u-1", hitPoint: "p1" });
-  });
-});
-
 describe("архив: каталог и обзор", () => {
-  it("фильтры каталога: машина, не старше, порядок по токенам, предел с признаком «есть ещё»", async () => {
+  it("фильтры каталога: машина, не старше, раньше, предел с признаком «есть ещё»", async () => {
     const s = stand();
     at(T);
-    await save(s, "s-a", "p1", [{ uuid: "a1", text: "раз" }], { tokens: 10 });
+    await save(s, "s-a", "p1", [{ uuid: "a1", text: "раз" }]);
     const mid = T + 10;
     at(T + 20);
-    await save(s, "s-b", "p1", [{ uuid: "b1", text: "два" }], { tokens: 500 });
+    await save(s, "s-b", "p1", [{ uuid: "b1", text: "два" }]);
     at(T + 30);
-    await save(s, "s-o", "p1", [{ uuid: "o1", text: "три" }], { as: "kolegm", tokens: 99 });
+    await save(s, "s-o", "p1", [{ uuid: "o1", text: "три" }], { as: "kolegm" });
     expect((await list(s, {})).sessions.map((x) => x.sid)).toEqual(["s-o", "s-b", "s-a"]);
-    expect((await list(s, { order: "tokens" })).sessions.map((x) => x.sid)).toEqual(["s-b", "s-o", "s-a"]);
     expect((await list(s, { machine: "laptop" })).sessions.map((x) => x.sid)).toEqual(["s-b", "s-a"]);
     expect((await list(s, { since: mid })).sessions.map((x) => x.sid)).toEqual(["s-o", "s-b"]);
     expect((await list(s, { before: mid })).sessions.map((x) => x.sid)).toEqual(["s-a"]);

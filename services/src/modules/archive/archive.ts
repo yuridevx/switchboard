@@ -201,6 +201,7 @@ export const archive: Module = {
         ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", i.sid],
       ];
       for (const h of hashes) ops.push(["INSERT OR IGNORE INTO refs (hash, sid, point) VALUES (?, ?, ?)", h, i.sid, i.point]);
+      ops.push(["SELECT point, at FROM points WHERE sid = ?", i.sid]);
       const got = await db(ctx.env, ctx.fleet, machine).batch(ops);
       // правило хранения: с каждой новой точкой линия сессии редеет; блоки без ссылок убираются
       const all = got.at(-1) as unknown as { point: string; at: number }[];

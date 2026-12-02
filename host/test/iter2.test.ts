@@ -1,7 +1,7 @@
 // Эталоны второй итерации: остаток сверки в Host.
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -37,7 +37,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { gzipSync } from "node:zlib";
 import { join } from "node:path";
-import { make as points, projectDir, RETRY_MS } from "../src/modules/points/points.ts";
+import { make as points, RETRY_MS } from "../src/modules/points/points.ts";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -61,7 +61,7 @@ describe("точки: ветки, повтор, сверка", () => {
     const url = await store();
     st = await stand({ modules: [points()] });
     const { s } = await st.open("site", { backup: true });
-    const dir = projectDir(s.rec.cwd);
+    const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${s.rec.sessionId}.jsonl`);
     const line = (n: number) => JSON.stringify({ type: "user", uuid: `u${n}`, message: { content: `шаг ${n}` } }) + "\n";
@@ -110,7 +110,7 @@ describe("точки: ветки, повтор, сверка", () => {
     expect(gets[0].move).toBeUndefined();
 
     const copy = st.kernel.sessions.get("docs-copy@laptop")!;
-    writeFileSync(join(projectDir(copy.rec.cwd), `${copy.rec.sessionId}.jsonl`), text);
+    writeFileSync(join(memoryDir(copy.rec.cwd), `${copy.rec.sessionId}.jsonl`), text);
     const puts: any[] = [];
     st.services.handlers["points.put"] = (f) => (puts.push(f), { upload: {}, done: true });
     expect((await st.request("points.save", { to: "docs-copy@laptop" })).ok).toBe(true);

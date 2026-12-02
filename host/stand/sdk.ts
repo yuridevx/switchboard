@@ -1,6 +1,7 @@
 // Поддельный Agent SDK: query() как у настоящего — процесс через spawnClaudeCodeProcess (канал keeper),
 // initialize в начале, ввод из очереди, сообщения из вывода процесса, canUseTool, хуки и формы MCP — внутри Host.
 // Методы query записываются в calls; close() закрывает ввод процесса, как настоящий SDK.
+import { join } from "node:path";
 import type { Options, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { marks, signal } from "./signal.ts";
 import { lineReader } from "./wire.ts";
@@ -167,6 +168,10 @@ for (const name of RECORDED) {
     return {};
   };
 }
+
+/** Папка памяти Claude Code для рабочей папки — как её называет настоящий харнес: стенд кладёт туда разговор вместо процесса claude
+ *  и по ней проверяет, куда ядро положило память из точки. Папку Claude ядро назначает на старте. */
+export const memoryDir = (cwd: string): string => join(process.env.CLAUDE_CONFIG_DIR!, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
 
 /** Поддельный SDK: query(), функции сессии и команда claude. Всё вызванное — в журналах для проверок. */
 export class FakeSdk {

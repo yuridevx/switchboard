@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { HostMetrics } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { make as points, projectDir } from "../src/modules/points/points.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { make as points } from "../src/modules/points/points.ts";
+import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -37,7 +37,7 @@ async function withConversation(o: { retryMs?: number; waitMs?: number } = {}) {
   const url = await store();
   st = await stand({ modules: [points(o)] });
   const { s } = await st.open("site", { backup: true });
-  const dir = projectDir(s.rec.cwd);
+  const dir = memoryDir(s.rec.cwd);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${s.rec.sessionId}.jsonl`);
   let n = 0;

@@ -7,11 +7,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ok, TALK_FILE } from "@sb/protocol";
 import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { make as points, projectDir } from "../src/modules/points/points.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
-import { signal, stand, until, type Stand } from "../stand/index.ts";
+import { memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -316,7 +316,7 @@ describe("points", () => {
     const store = await server();
     st = await stand({ modules: [points()] });
     const { s } = await st.open("site", { backup: true });
-    const dir = projectDir(s.rec.cwd);
+    const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${s.rec.sessionId}.jsonl`);
     const line = (n: number) => JSON.stringify({ type: "user", uuid: `u${n}`, message: { content: `шаг ${n}` } }) + "\n";
@@ -353,7 +353,7 @@ describe("points", () => {
     expect(st.kernel.sessions.has("docs-copy@laptop")).toBe(false);
     expect(st.sdk.queries.length).toBe(started);
     expect(store.seen.filter((x) => x.method === "GET")).toEqual([]);
-    expect(existsSync(join(projectDir(st.dir), "sid-old.jsonl"))).toBe(false);
+    expect(existsSync(join(memoryDir(st.dir), "sid-old.jsonl"))).toBe(false);
   });
 
   it("перенос: прежняя машина снимает точку и останавливает сессию; не поднялась здесь — запускает снова; блока нет — missing", async () => {

@@ -9,11 +9,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { make as points, projectDir } from "../src/modules/points/points.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -150,7 +150,7 @@ describe("план v2: кусочки", () => {
 
 describe("план v2: точки", () => {
   const talk = (s: { rec: { cwd: string; sessionId: string } }) => {
-    const dir = projectDir(s.rec.cwd);
+    const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${s.rec.sessionId}.jsonl`), JSON.stringify({ type: "user", uuid: "u1", message: { content: "шаг" } }) + "\n");
   };
@@ -158,12 +158,34 @@ describe("план v2: точки", () => {
     st!.services.handlers["points.put"] = () => ({ upload: {}, done: true });
   };
 
-  // чьё: код — «файла разговора ещё нет — не сбой»
-  it("points.save: файла разговора ещё нет — отказ no_file, причины сбоя в строке сессии нет", async () => {
+  // чьё: код — «файла разговора ещё нет — не сбой»; дизайн «Gemini во флоте: один разговор, любые харнесы» — файлы памяти называет движок:
+  // разговора на диске нет — файлов нет, и точке нечего нести
+  it("points.save: разговора на диске ещё нет — отказ no_file, точка в архив не ушла, причины сбоя в строке сессии нет", async () => {
     st = await stand({ modules: [points()] });
     await st.open("site", { backup: true });
     expect(await st.request("points.save", { to: CS })).toMatchObject({ ok: false, error: "no_file" });
+    expect(st.services.of("points.put")).toEqual([]);
     expect(row(CS).archiveError).toBeUndefined();
+  });
+
+  // дизайн «Gemini во флоте: один разговор, любые харнесы» — точка: место в разговоре, память харнеса и снимок папки; разговор точка не хранит.
+  // чьё: код — какие файлы память, говорит движок (memory.of): сам разговор и всё в папке рядом с ним (разговоры субагентов)
+  it("точка несёт файлы памяти, которые назвал движок: разговор и файлы субагентов рядом, без чужого разговора той же папки; функций SDK о разговоре не зовёт", async () => {
+    st = await stand({ modules: [points()] });
+    const { s } = await st.open("site", { backup: true });
+    talk(s);
+    const dir = memoryDir(s.rec.cwd), sid = s.rec.sessionId;
+    mkdirSync(join(dir, sid, "subagents"), { recursive: true });
+    writeFileSync(join(dir, sid, "subagents", "agent-a1.jsonl"), JSON.stringify({ type: "user", uuid: "s1", message: { content: "субагент" } }) + "\n");
+    writeFileSync(join(dir, "sid-other.jsonl"), JSON.stringify({ type: "user", uuid: "o1", message: { content: "чужой разговор" } }) + "\n");
+    const puts: any[] = [];
+    st.services.handlers["points.put"] = (f) => (puts.push(f), { upload: {}, done: true });
+    const asked = st.sdk.fnCalls.length;
+    expect((await st.request("points.save", { to: CS })).ok).toBe(true);
+    expect(puts[0].files.map((f: { path: string }) => f.path)).toEqual([`${sid}.jsonl`, `${sid}/subagents/agent-a1.jsonl`]);
+    expect(st.sdk.fnCalls.slice(asked)).toEqual([]);
+    // сводки разговора и текста для поиска в точке нет: разговор отдаёт история флота
+    for (const gone of ["title", "model", "turns", "tokens", "text"]) expect(puts[0]).not.toHaveProperty(gone);
   });
 
   // чьё: код — договор: «stop — после точки остановить сессию»
@@ -430,7 +452,7 @@ describe("план v2: прокси модели", () => {
 describe("план v2: точки сами", () => {
   const line = (n: number) => JSON.stringify({ type: "user", uuid: `u${n}`, message: { content: `шаг ${n}` } }) + "\n";
   const fileOf = (s: { rec: { cwd: string; sessionId: string } }) => {
-    const dir = projectDir(s.rec.cwd);
+    const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     return join(dir, `${s.rec.sessionId}.jsonl`);
   };
