@@ -216,4 +216,22 @@ describe("история отказала", () => {
     await waitFor(() => expect(document.querySelector('.me[data-state="queued"]')?.textContent).toContain("И подвал"));
     expect(document.querySelectorAll(".me")).toHaveLength(1);
   });
+
+  // чьё: факт — коробка на Windows без истории (прогон ci 46811418376): страница отправила сообщение раньше подписки и его записей не увидела
+  it("своё сообщение уходит после подписки на ленту: пока её нет, запрос message не идёт", async () => {
+    mock.setAnalyticsDown(true);
+    let open!: () => void;
+    const held = new Promise<void>((r) => (open = r));
+    stub = (name, _input, real) => (name === "session.watch" ? held.then(real) : real());
+    talkAt("site@laptop");
+    const box = await screen.findByLabelText("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "Раньше подписки" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    // строка «уходит» уже в ленте, а запроса ещё нет
+    await waitFor(() => expect(document.querySelector(".me")?.textContent).toContain("Раньше подписки"));
+    expect(asked("message")).toEqual([]);
+    await act(async () => void open());
+    await waitFor(() => expect(asked("message")).toEqual([{ to: "site@laptop", text: "Раньше подписки" }]));
+  });
 });

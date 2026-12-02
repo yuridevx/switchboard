@@ -49,6 +49,12 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // отказ провайдера на негодный PDF воспроизводится на Claude: у этой проверки свой ключ и модель
   // история разговоров идёт в ClickHouse путём журнала машины: без него проверке нечего читать. ClickHouse в коробке настоящий — шва с флотом у проверки нет
   ["история разговоров", "live-history.mjs", [fleet, device, machine], {}, "коробка руками", QUIET, ["clickhouse"]],
+  // сьют фич движка сессии: одно тело на любой харнес, фича — шаг; харнес — SB2_HARNESS, ключ и модель — SB2_KEY и SB2_MODEL.
+  // Обязательные фичи держат слияние в коробке; на флоте после слияния идут только швы с провайдером
+  ["движок: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка руками", QUIET],
+  ["движок: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input" }, "коробка руками", QUIET],
+  ["движок: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask" }, "коробка руками", QUIET],
+  ["движок: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life" }, "коробка руками", QUIET],
   // беда сессии стоит в её истории за своей записью: беды истории — строки журнала машины в ClickHouse
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2", "clickhouse"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
