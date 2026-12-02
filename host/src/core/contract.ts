@@ -188,6 +188,11 @@ export interface HostApi {
   session(callsign: string): SessionApi | undefined;
   sessions(): SessionApi[];
   open(spec: Spec, opts: OpenOpts): Promise<SessionApi>;
+  /** Харнес, который ведёт сессию с этим провайдером — ключом документа. */
+  harness(key?: string): string;
+  /** Прошлое разговора текстом — тому, кто открывает его другим харнесом (OpenOpts.history); upto — до какого места включительно.
+   *  Записей нет ни на машине, ни в истории флота — отказ no_history. */
+  past(talk: string, upto?: number): Promise<string>;
   /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение. from — от чьего имени (сессия этой машины) */
   call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { from?: string; trace?: string }): Promise<OutputOf<D>>;
   /** кадр без ответа в соединение */

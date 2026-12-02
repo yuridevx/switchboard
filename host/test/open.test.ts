@@ -1,15 +1,18 @@
 // Открыть разговор: session.open с source — один вход копии, переноса и подъёма из точки архива.
 // Дизайн «Gemini во флоте: один разговор, любые харнесы», флоу «открыть разговор тем же харнесом» (cross-open-same-harness).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { ok, visible } from "@sb/protocol";
+import { HISTORY_HEAD, ok, visible, type TalkRecord } from "@sb/protocol";
 import { sha256 } from "../src/modules/files/contract.ts";
+import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
+import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -64,6 +67,21 @@ async function blobs(fixed?: Buffer): Promise<{ url: string; seen: Array<{ metho
   servers.push(s);
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
   return { url: `http://127.0.0.1:${(s.address() as { port: number }).port}`, seen };
+}
+
+const G1 = "g1@example.com";
+const GEMINI = { key: "gemini", model: "gemini-4-neon-high" };
+
+/** Стенд с аккаунтом Antigravity в записи машины и у служб, каталогом провайдера gemini; модули чата, аккаунтов, прокси и точек. */
+async function geminiStand(): Promise<Stand> {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+  mkdirSync(join(home, "store"), { recursive: true });
+  writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
+  const s = await stand({ home, modules: [chat(), accounts(), proxy(), points()] });
+  s.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
+  s.services.handlers["keys.models"] = () => ({ models: [{ id: GEMINI.model, window: 1_000_000 }] });
+  s.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
+  return s;
 }
 
 describe("копия своей памятью харнеса", () => {
@@ -261,6 +279,74 @@ describe("открытие из точки архива", () => {
     const raised = st.kernel.sessions.get(CS)!;
     await until(() => raised.state === "idle", "поднятая сессия готова");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
+  });
+
+  // решение дизайна «Gemini во флоте»: «тот же харнес открывается родной памятью, история вложением — только другому харнесу»
+  it("подъём из точки провайдером другого харнеса: память точки не кладётся, прошлое до места точки — вложением в первый ход; отметка open способом history называет прежний харнес", async () => {
+    const text = JSON.stringify(user("u1", "Запомни кодовое слово ГРАНАТ")) + "\n";
+    const hash = sha256(Buffer.from(text));
+    const store = await blobs(gzipSync(Buffer.from(text)));
+    st = await geminiStand();
+    // разговор флота точки: её место — 3; ход после места в прошлое не входит
+    const said: TalkRecord[] = [
+      { talk: "t-old", seq: 1, at: 1, session: "docs@server", kind: "in", from: PULT, text: "Запомни кодовое слово ГРАНАТ" },
+      { talk: "t-old", seq: 2, at: 2, session: "docs@server", kind: "out", harness: "claude", model: "claude-fable-5-2", parts: [{ t: "text", text: "Запомнил ГРАНАТ" }] },
+      { talk: "t-old", seq: 3, at: 3, session: "docs@server", kind: "end", stop: "done" },
+      { talk: "t-old", seq: 4, at: 4, session: "docs@server", kind: "in", from: PULT, text: "Теперь слово ЯШМА" },
+      { talk: "t-old", seq: 5, at: 5, session: "docs@server", kind: "out", harness: "claude", model: "claude-fable-5-2", parts: [{ t: "text", text: "Запомнил ЯШМА" }] },
+      { talk: "t-old", seq: 6, at: 6, session: "docs@server", kind: "end", stop: "done" },
+    ];
+    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: said.filter((r) => r.talk === f.talk), more: false });
+    // точку сняла сессия Claude Code: в документе ключа нет
+    st.services.handlers["points.get"] = (f) => ({
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+      point: { point: f.point ?? "p8", at: 1, talk: "t-old", seq: 3 },
+      files: [{ path: "sid-x.jsonl", size: text.length, blocks: [{ hash, url: `${store.url}/b/${hash}` }] }],
+    });
+    const r = await st.request("session.open", { to: "@laptop", spec: GEMINI, source: { talk: "t-old", point: "p8" } }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
+    const s = st.kernel.sessions.get("docs@laptop")!;
+    // харнес — agy, новым разговором; процесса Claude Code нет
+    const agy = st.agy("docs@laptop");
+    expect(agy.requests.map((x) => x.method)).toEqual(["initialize", "session/new", "session/set_model"]);
+    expect(st.sdk.of("docs@laptop")).toHaveLength(0);
+    // память точки не легла ни в папку данных agy, ни в память Claude Code этой папки
+    expect(existsSync(join(agy.dir, "antigravity-cli", "sid-x.jsonl"))).toBe(false);
+    expect(existsSync(join(memoryDir(st.dir), "sid-x.jsonl"))).toBe(false);
+    // свой разговор флота: первая запись — отметка «из разговора t-old до 3» историей от Claude Code
+    expect(s.rec.talk).toBeDefined();
+    expect(s.rec.talk).not.toBe("t-old");
+    expect(recordsOf(st, s.rec.talk)[0]).toMatchObject({ seq: 1, kind: "mark", what: "open", way: "history", was: "claude", from: "t-old", upto: 3, harness: "agy", by: PULT });
+    expect(st.services.of("session.history")).toMatchObject([{ talk: "t-old" }]);
+    // первый ход agy: прошлое до места точки — вложением перед словами человека
+    expect((await st.request("message", { to: "docs@laptop", text: "Какое слово?" }, PULT)).ok).toBe(true);
+    await until(() => agy.prompts.length === 1, "первый ход agy");
+    const prompt = agy.prompts[0]!.prompt as any[];
+    expect(prompt).toHaveLength(2);
+    const past = prompt[0].resource.text as string;
+    expect(past.startsWith(`${HISTORY_HEAD}\n\n`)).toBe(true);
+    expect(past).toContain(`[${PULT}] Запомни кодовое слово ГРАНАТ`);
+    expect(past).toContain("[модель] Запомнил ГРАНАТ");
+    expect(past).not.toContain("ЯШМА");
+    expect(prompt[1]).toEqual({ type: "text", text: "Какое слово?" });
+  });
+
+  // решение дизайна «Gemini во флоте»: «тот же харнес открывается родной памятью, история вложением — только другому харнесу»; перенос везёт память
+  it("перенос с провайдером другого харнеса — отказ bad_input; прежнюю машину не просили отпустить сессию", async () => {
+    st = await geminiStand();
+    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7 });
+    st.link.answers["session.start"] = (f) => ok(f.id!, {});
+    st.link.answers["session.remove"] = (f) => ok(f.id!, {});
+    st.services.handlers["points.get"] = (f) => ({
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+      point: { point: f.point ?? "p8", at: 1, talk: "t-old", seq: f.point ? 7 : 5 },
+      files: [],
+    });
+    const r = await st.request("session.open", { to: "@laptop", spec: GEMINI, source: { session: "docs@server", move: true } }, PULT);
+    expect(r).toMatchObject({ ok: false, error: "bad_input" });
+    expect(st.link.of("points.save")).toEqual([]);
+    expect(st.kernel.sessions.size).toBe(0);
+    expect(st.holders.agys.size).toBe(0);
   });
 
   // устав: «система ловит, агент чинит» — без запасных режимов; дизайн «Gemini во флоте», сценарий «памяти харнеса нет»

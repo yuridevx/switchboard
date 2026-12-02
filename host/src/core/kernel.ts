@@ -5,10 +5,10 @@ import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, ok, PROTO, Refusal, socketLink, stopwatch,
-  type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type Reply, type RequestDef, type Spec, type Transport,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, ok, PROTO, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
+  type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
-import { realClock, within, type Clock } from "./clock.ts";
+import { limited, realClock, within, type Clock } from "./clock.ts";
 import type { Ctx, DecideOpts, HostApi, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
@@ -558,6 +558,30 @@ export class Kernel {
     return realDir(dir);
   }
 
+  /** Прошлое разговора для другого харнеса: его записи текстом и размер контекста последнего ответа, токены. Записи — у машины (файл разговора —
+   *  очередь истории: в нём и то, чего история ещё не приняла); начала разговора на машине уже нет — оно читается из истории флота.
+   *  upto — до какого места включительно. История не ответила — отказ словом: харнес при этом ещё не тронут. */
+  async past(talk: string | undefined, upto?: number): Promise<{ text: string; context: number }> {
+    if (!talk) return { text: "", context: 0 };
+    let records = this.talk.after(talk, 0);
+    if (!records) {
+      const head: TalkRecord[] = [];
+      for (let before: number | undefined; ; ) {
+        const page = await limited(this.clock, this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), READ_MS, () => new Refusal("timeout", `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`));
+        head.unshift(...page.records);
+        if (!page.more || !page.records.length) break;
+        before = page.records[0]!.seq;
+      }
+      const tail = this.talk.after(talk, head.at(-1)?.seq ?? 0);
+      if (!tail && !head.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
+      records = [...head, ...(tail ?? [])];
+    }
+    const shown = visible(upto === undefined ? records : records.filter((r) => r.seq <= upto));
+    const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);
+    const u = last?.kind === "out" ? last.usage : undefined;
+    return { text: transcript(shown), context: u ? u.in + (u.cached ?? 0) + (u.written ?? 0) : 0 };
+  }
+
   async open(given: Spec, o: OpenOpts): Promise<Session> {
     if (this.shutting) throw new Refusal("shutting_down");
     const taken = (name: string) => this.sessions.has(`${name}@${this.machine}`) || this.opening.has(`${name}@${this.machine}`);
@@ -656,6 +680,8 @@ export class Kernel {
         session: (callsign) => this.sessions.get(callsign)?.facade(m),
         sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
         open: async (spec, o) => (await this.open(spec, o)).facade(m),
+        harness: (key) => this.engine({ key }).harness,
+        past: async (talk, upto) => (await this.past(talk, upto)).text,
         call: (def, input, o) => this.call(def, input, o) as never,
         emit: (f) => void this.send(f),
         store: <T>() => this.disk.section<T>(m.name),
