@@ -3,7 +3,7 @@ import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, R
 import { limited } from "./clock.ts";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
-import { FLAGS, MODES } from "./flags.ts";
+import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
 import { quiet, type Session } from "./session.ts";
 
@@ -179,11 +179,12 @@ export function coreModule(k: Kernel): Module {
       await k.checkSpec(patch as Record<string, unknown>, s);
       const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
       const alive = live(view);
-      if (alive) {
-        const flags = Object.fromEntries((Object.keys(FLAGS) as Array<keyof typeof FLAGS>).filter((f) => patch[f] !== undefined).map((f) => [FLAGS[f], patch[f]]));
-        if (Object.keys(flags).length) await sdk(view, "applyFlagSettings", flags);
-        if (patch.mode !== undefined) await sdk(view, "setPermissionMode", MODES[patch.mode]);
-      }
+      // режим и настройки живой сессии применяет её движок: сразу или — чего харнес не умеет на ходу — новым процессом после хода
+      const tuned = [...(Object.keys(FLAGS) as Array<keyof typeof FLAGS>), "mode" as const].filter((key) => patch[key] !== undefined);
+      const applied = !alive || !tuned.length || (await s.tune(Object.fromEntries(tuned.map((key) => [key, patch[key]]))).catch((e: unknown) => {
+        if (e instanceof Refusal) throw e;
+        throw new Refusal("sdk_error", `${to}: ${tuned.join(", ")} — ${(e as Error).message}`);
+      }));
       if (patch.title !== undefined) {
         // заголовок живёт в файле разговора: файла ещё нет — он встанет с первым процессом
         await sdk(view, "renameSession", patch.title).catch((e: unknown) => ctx.log.warn("title", { callsign: to, why: (e as Error).message }));
@@ -222,6 +223,10 @@ export function coreModule(k: Kernel): Module {
       }
       if (patch.cwd !== undefined && alive) {
         later.add("cwd");
+        quiet(s.restart());
+      }
+      if (!applied) {
+        for (const key of tuned) later.add(key);
         quiet(s.restart());
       }
       const wing = pair ? await openWing(s, ctx) : undefined;

@@ -158,9 +158,14 @@ const proxyUrl = () => (st!.sdk.queries.at(-1)!.options as any).env.ANTHROPIC_BA
 /** Вызов модели от процесса сессии через прокси машины. */
 const call = (sid: string, model = FABLE) =>
   fetch(`${proxyUrl()}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet", "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет" }] }) });
-/** Вызов модели от agy через дверь прокси: сессия — в префиксе пути, модель — в теле. */
-const agyCall = (sid: string, model = NEON) =>
-  fetch(`${proxyUrl()}/agy/${sid}/v1internal:streamGenerateContent?alt=sse`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet" }, body: JSON.stringify({ model, project: "p", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } }) });
+/** Дверь прокси, которую Host назвал процессу agy сессии при запуске: адрес прокси машины и позывной сессии в пути. */
+const door = (cs: string) => {
+  const args = st!.agy(cs).args;
+  return args[args.indexOf("--cloud_code_endpoint") + 1]!;
+};
+/** Вызов модели от agy через дверь прокси: сессия — в пути двери, модель — в теле. */
+const agyCall = (cs: string, model = NEON) =>
+  fetch(`${door(cs)}/v1internal:streamGenerateContent?alt=sse`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet" }, body: JSON.stringify({ model, project: "p", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } }) });
 const gemini = (model = NEON) => ({ key: "gemini", model });
 /** Маршрут без вызова: привязка и решение. */
 const routed = async (sid: string) => {
@@ -1104,7 +1109,7 @@ describe("аккаунты Antigravity", () => {
       { agy: { [G1]: { "gemini-weekly": { used: 0.1, hours: 20 } }, [G2]: { "gemini-weekly": { used: 0.3, hours: 20 } }, [G3]: { "gemini-weekly": { used: 0.5, hours: 20 } } } },
     );
     const { s } = await st!.open("neon", gemini());
-    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    expect((await agyCall(s.callsign)).status).toBe(200);
     expect(generated(api.hits).map((h) => h.account)).toEqual([G1, G2, G3]);
     // провайдеру — путь без двери и токен аккаунта
     expect(generated(api.hits).at(-1)).toMatchObject({ path: "/v1internal:streamGenerateContent?alt=sse", headers: { authorization: `Bearer tok-${G3}` } });
@@ -1117,7 +1122,7 @@ describe("аккаунты Antigravity", () => {
     expect(stored()[G2]!.limits["gemini-5h"]).toMatchObject({ used: 1, resets: T0 + 3 * HOUR });
     // третий тоже не принял токен: G1 выбыл, у G2 пять часов выбраны — годных нет
     third = 401;
-    const refused = await agyCall(s.rec.sessionId);
+    const refused = await agyCall(s.callsign);
     expect(refused.status).toBe(403);
     expect(((await refused.json()) as { error: unknown }).error).toMatchObject({ code: 403, status: "PERMISSION_DENIED", message: expect.stringContaining("no_account") });
     expect(generated(api.hits).map((h) => h.account)).toEqual([G1, G2, G3, G3]);
@@ -1130,14 +1135,14 @@ describe("аккаунты Antigravity", () => {
     const api = await fleet({}, () => ({}), { agy: { [G1]: { "gemini-weekly": { used: 0.25, hours: 100 } } }, until: T0 + 5 * 60_000 });
     const { s } = await st!.open("neon", gemini());
     const asked = () => st!.services.of("keys.value").filter((f: any) => f.name === G1).length;
-    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    expect((await agyCall(s.callsign)).status).toBe(200);
     const n = asked();
     api.names.tokens[G1] = { value: `tok-${G1}-2`, until: T0 + HOUR };
     st!.clock.advance(5 * 60_000 - 1);
-    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    expect((await agyCall(s.callsign)).status).toBe(200);
     expect(asked()).toBe(n);
     st!.clock.advance(1);
-    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    expect((await agyCall(s.callsign)).status).toBe(200);
     expect(asked()).toBe(n + 1);
     expect(generated(api.hits).map((h) => h.headers.authorization)).toEqual([`Bearer tok-${G1}`, `Bearer tok-${G1}`, `Bearer tok-${G1}-2`]);
   });

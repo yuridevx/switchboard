@@ -14,6 +14,8 @@ export type QueryPart = {
   settings?: Record<string, unknown>;
   /** добавка к системному промпту */
   append?: string;
+  /** адрес прокси модели на машине: хозяин один; харнесу его ставит движок — каждый по-своему */
+  proxy?: string;
   /** плагины Claude Code — папки на диске: кусочки профиля, скилы документов проекта */
   plugins?: unknown[];
   /** timeout — предел хуков этого отбора в секундах: его держит Claude Code */
@@ -168,8 +170,9 @@ export interface HostApi {
   /** модуль этого Host по имени: договор между модулями — его publicApi */
   module<T = unknown>(name: string): T | undefined;
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии (корень и пути от него; разговора ещё нет — пусто);
-   *  place — место под память разговора id в рабочей папке cwd: туда её кладёт тот, кто берёт её из снимка */
-  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string): string };
+   *  place — место под память разговора id в рабочей папке cwd: туда её кладёт тот, кто берёт её из снимка; key — провайдер документа сессии,
+   *  которая откроется на этой памяти: по нему ядро находит движок */
+  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string, key?: string): string };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось */

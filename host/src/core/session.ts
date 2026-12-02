@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { within } from "./clock.ts";
 import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
-import type { Engine, Input, Launch, Step, Wire } from "./engine/engine.ts";
+import type { Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import type { CoreRecord } from "./store.ts";
@@ -18,7 +18,8 @@ const isBusy = (s: unknown) => s === "busy" || s === "waiting";
 export type { Launch };
 /** Один запуск процесса. wire — процесс у движка; seen — состояние от харнеса, пришедшее до готовности. */
 type Run = { wire: Wire; hold: Promise<Hold>; done: Promise<Exit>; opened: Promise<void>; ready: boolean; closing: boolean; seen?: SessionState };
-export type Parts = { options: Record<string, unknown>; conflicts: string[] };
+/** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. */
+export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[] };
 
 const words = (x: Exit) => `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`;
 
@@ -212,6 +213,11 @@ export class Session {
     return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? wire.call(name, args) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 
+  /** Правка режима и настроек живому процессу: false — вступит в силу только с новым процессом. */
+  tune(t: Tuning): Promise<boolean> {
+    return this.run ? this.run.wire.tune(t) : Promise.resolve(true);
+  }
+
   get live(): boolean {
     return this.state === "idle" || this.state === "busy" || this.state === "waiting";
   }
@@ -257,7 +263,7 @@ export class Session {
     try {
       run.wire = this.engine.start({
         id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(rec.title ? { title: rec.title } : {}),
-        options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+        ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
       });
     } catch (e) {
       // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -292,7 +298,7 @@ export class Session {
     }
     if (run.closing || this.run !== run) return;
     if (kind === "attach" && rec.sdk === k.version) {
-      await this.fit(run, (parts.options.mcpServers ?? {}) as Record<string, unknown>);
+      await this.fit(run, parts.launch.servers);
       if (run.closing || this.run !== run) return;
     }
     run.ready = true;

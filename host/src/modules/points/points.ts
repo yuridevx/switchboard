@@ -241,7 +241,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const files = await download(got.files);
     if (mode === "point" && git && (check.folder === "empty" || check.folder === "same")) await bring(dir, git, check.folder, files.get(BUNDLE));
     mkdirSync(dir, { recursive: true });
-    writeFiles(host.memory.place(sid, realDir(dir)), files, [BUNDLE]);
+    writeFiles(host.memory.place(sid, realDir(dir), given.key ?? got.session.spec?.key), files, [BUNDLE]);
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки

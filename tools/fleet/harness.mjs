@@ -42,6 +42,31 @@ export const local = () => /^http:\/\/127\.0\.0\.1[:/]/.test(fleetEnv.SB2_BASE ?
 /** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. */
 export const newTag = () => crypto.randomBytes(3).toString("hex");
 
+/** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
+ *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
+ *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
+export const HARNESS = {
+  claude: {
+    command: (command) => tool("Bash", { command }),
+    write: (path, content) => tool("Write", { file_path: path, content }),
+    read: (path) => tool("Read", { file_path: path }),
+    search: (query, path) => tool("Grep", { pattern: query, path }),
+    fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
+    asks: (path, content) => tool("Write", { file_path: path, content }),
+  },
+  agy: {
+    command: (command) => tool("run_command", { toolSummary: "Команда проверки", CommandLine: command, WaitMsBeforeAsync: 3_600_000 }),
+    write: (path, content) => tool("write_file", { Path: path, Content: content, Overwrite: true }),
+    read: (path) => tool("read_file", { Path: path }),
+    search: (query) => tool("search_web", { query }),
+    fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
+    // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
+    asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+  },
+};
+export const TOOLS = HARNESS[process.env.SB2_HARNESS ?? "claude"];
+if (!TOOLS) throw new Error(`харнеса ${process.env.SB2_HARNESS} в таблице инструментов нет: ${Object.keys(HARNESS).join(", ")}`);
+
 /** Чего у флота нет — список в SB2_WITHOUT через пробел. Флот в коробке (tools/box/box.mjs) называет им то, чего на одном компьютере не бывает:
  *  mind — модель, которая понимает прочитанное; claude — аккаунты Claude; clickhouse — история флота; r2 — подписанные ссылки хранилища; sites — свои поддомены сайтов флота;
  *  push — уведомления браузера; github — репозитории кусочков и проектов; keeper — служба машины со сборками Host.
@@ -274,11 +299,12 @@ export function kit(o) {
     if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.stderr ?? r.out ?? "").slice(0, 200)}`);
     return String(r.out ?? r.stdout ?? "");
   }
-  /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды Bash: ждёт ворота и печатает слово;
-   *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот. */
+  /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
+   *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
+   *  Команда — node: её понимает оболочка любого харнеса (bash у Claude Code, оболочка ОС у agy). */
   function gate(machine, dir) {
     const id = newId("g"), file = `${dir}/gate-${id}`;
-    return { id, command: (word = "отпущено") => `until [ -f '${file}' ]; do sleep 0.2; done; echo ${word}`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
+    return { id, command: (word = "отпущено") => `node -e "const fs=require('fs');(function w(){fs.existsSync('${file}')?console.log('${word}'):setTimeout(w,200)})()"`, open: () => node(machine, `fs.writeFileSync(${JSON.stringify(file)}, "")`) };
   }
   const dirs = new Map();
   /** Своя папка на машине — во временной папке машины под её настоящим именем (на Windows os.tmpdir() бывает коротким: RUNNER~1). */
@@ -393,7 +419,7 @@ export function kit(o) {
        *  Ответ — release(): отпустить и дождаться итога хода. */
       async hold(...then) {
         const g = gate(machine, cwd);
-        const uuid = await send(script(tool("Bash", { command: g.command() }), ...(then.length ? then : [say("готово")])));
+        const uuid = await send(script(TOOLS.command(g.command()), ...(then.length ? then : [say("готово")])));
         await wait(`${cs} стоит на шаге сценария`, async () => {
           const x = await row();
           seen = `строка сессии — ${x?.state ?? "нет"}`;

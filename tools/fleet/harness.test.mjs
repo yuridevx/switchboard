@@ -45,7 +45,7 @@ function fleet({ mode = "instant" } = {}) {
       const k = ++n, cs = f.to;
       rec(cs, { kind: "in", id: "u" + k, text: f.text });
       push(cs, { state: "busy" });
-      const gate = /\[ -f '([^']+)' \]/.exec(parse(f.text)?.[0]?.fields?.command ?? "")?.[1];
+      const gate = /existsSync\('([^']+)'\)/.exec(parse(f.text)?.[0]?.fields?.command ?? "")?.[1];
       if (gate) {
         rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: "t" + k, tool: "Bash", kind: "command", input: { command: parse(f.text)[0].fields.command } }] });
         held.push({ cs, k, gate });

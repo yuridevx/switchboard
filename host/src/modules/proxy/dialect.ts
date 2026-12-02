@@ -72,7 +72,8 @@ const anthropic: Dialect = {
   },
 };
 
-/** agy: Cloud Code API Google. Сессия — префикс пути /agy/‹сессия›: своих заголовков сессии у agy нет, адрес ему называет Host при запуске.
+/** agy: Cloud Code API Google. Сессия — префикс пути /agy/‹позывной›: своих заголовков сессии у agy нет, адрес ему называет Host при запуске,
+ *  а свой номер разговора agy получает позже.
  *  Разговор несут вызовы модели (…:streamGenerateContent, …:generateContent); служебные запросы agy идут как есть.
  *  Области: systemInstruction — system; contents по ролям (user, model) — user и assistant; functionResponse — tool_result. */
 const AGY = /^\/agy\/([^/?]+)(\/.*)$/;
@@ -93,7 +94,7 @@ const gemini: Dialect = {
   name: "gemini",
   enter(req) {
     const m = AGY.exec(req.url ?? "");
-    return m ? { session: m[1]!, path: m[2]!, texts: req.method === "POST" && GENERATE.test(m[2]!) } : null;
+    return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && GENERATE.test(m[2]!) } : null;
   },
   model: (body) => (typeof body.model === "string" ? body.model : undefined),
   rename: (body, model) => void (body.model = model),

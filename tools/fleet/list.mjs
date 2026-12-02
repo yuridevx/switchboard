@@ -14,6 +14,8 @@
 export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
 export const BOX = "коробка", FLEET = "флот", PROD = "прод", HAND = "руками";
 export const PLACES = [BOX, FLEET, PROD, HAND];
+/** Пробные сессии сьюта движка на харнесе agy: аккаунты Antigravity и модель из их каталога (в коробке её называет SB2_AGY_MODEL). */
+const AGY = { SB2_HARNESS: "agy", SB2_KEY: "gemini", SB2_MODEL: process.env.SB2_AGY_MODEL ?? "gemini-4-neon-high" };
 
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  bigMb — размер большого файла «файлов сессии». */
@@ -55,6 +57,11 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input" }, "коробка руками", QUIET],
   ["движок: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask" }, "коробка руками", QUIET],
   ["движок: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life" }, "коробка руками", QUIET],
+  // тот же сьют на харнесе agy: сессии на аккаунтах Antigravity; программа agy в коробке — из SB2_BOX_AGY
+  ["движок agy: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...AGY }, "коробка руками", QUIET, ["agy"]],
+  ["движок agy: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...AGY }, "коробка руками", QUIET, ["agy"]],
+  ["движок agy: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...AGY }, "коробка руками", QUIET, ["agy"]],
+  ["движок agy: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...AGY }, "коробка руками", QUIET, ["agy"]],
   // беда сессии стоит в её истории за своей записью: беды истории — строки журнала машины в ClickHouse
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2", "clickhouse"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
