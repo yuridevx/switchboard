@@ -84,6 +84,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // вторая машина: её Host перезапускает подмена — всё, что трогает вторую машину, идёт с ней в одной очереди
   ["сценарии: вторая машина", "live-steps.ts", [fleet, device, machine, second], { SB2_PART: "far" }, "коробка руками", NOISY],
   ["подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap" }, "коробка руками", NOISY, ["keeper"]],
+  // Ф21 сьюта движка на харнесе agy: та же подмена посреди хода сессии agy
+  ["движок agy: подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap", ...AGY }, "коробка руками", NOISY, ["keeper", "agy"]],
   // меняет состав проекта: платформа при этом рвёт соединения всех страниц человека — идёт до всех
   ["флоу: галочка проекта", "live-flows.mjs", [fleet, device], { SB2_PART: "people" }, "коробка руками", ALONE],
   // человека в Telegram играет двойник коробки; бот — общий для флота, а человек проверки не должен быть на связи страницей — идёт до всех
@@ -95,6 +97,10 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   // заводит и убирает негодный аккаунт Claude флота: при нём чужой ход на Claude получил бы лишний переход — идёт до всех
   ["аккаунты: негодный токен", "live-accounts.ts", [fleet, device, machine], { SB2_PART: "token" }, "коробка руками", ALONE, ["claude"]],
+  // Ф16 сьюта движка на харнесе agy: те же отказы аккаунтам Antigravity и «годных нет»; меняет аккаунты флота — идёт до всех
+  ["движок agy: отказ провайдера", "live-accounts.ts", [fleet, device, machine], { SB2_PART: "token", ...AGY }, "коробка руками", ALONE, ["agy"]],
+  // Ф15 сьюта движка на харнесе agy: правило прокси флота — общее; в «сценариях» тот же шаг идёт на Claude, эта строка — до них
+  ["движок agy: правило прокси", "live-steps.ts", [fleet, device, machine], { SB2_PART: "rule", ...AGY }, "коробка руками", ALONE, ["agy"]],
   // ставит аккаунт Claude флота в план подписок и убирает: стратегия меняет режимы его каналов — идёт до всех. Счёт проверки у службы остаётся — только в коробке
   ["план подписок: счёт через MCP", "live-strategy.ts", [fleet, device], {}, "коробка", ALONE, ["claude"]],
 ];

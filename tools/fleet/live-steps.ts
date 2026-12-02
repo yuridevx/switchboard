@@ -1,13 +1,14 @@
 // Живые сценарии флота поверх своих тестовых сессий: node tools/fleet/live-steps.ts <флот> <устройство> <машина> [вторая машина]
 // Скрипт на машине, вопрос сессии и ответ (режим ask), остановка и старт, показ отката, пара, правило прокси, точка в архив и поиск по переписке,
 // числа Host в наблюдении, кусочки с другой машины. Сессии открываются на ключе флота (SB2_KEY) и убираются обвязкой.
-// Части (SB2_PART): one — шаги на своей машине; far — шаги, которым нужна вторая машина (идут в одной очереди с перезапуском её Host).
+// Части (SB2_PART): one — шаги на своей машине; far — шаги, которым нужна вторая машина (идут в одной очереди с перезапуском её Host);
+// rule — только правило прокси: так оно идёт на любом харнесе.
 import { PROXY_RULES, type InRecord, type TalkRecord } from "@sb/protocol";
 import { check, lacks } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t: any) => {
-  const stepOne = t.only("one"), stepFar = t.only("far");
+  const stepOne = t.only("one"), stepFar = t.only("far"), stepRule = t.only("one", "rule");
   const machine: string = t.machine, second: string = t.second, tag: string = t.tag;
 
   /* Скрипт на машине */
@@ -90,8 +91,9 @@ await check(async (t: any) => {
     return `${lead.callsign} ▸ ${wing.callsign}`;
   });
 
-  /* Правило прокси: текст запроса к модели правится по правилу флота */
-  await stepOne("правило прокси: слово в запросе к модели заменено по правилу флота", async () => {
+  /* Правило прокси: текст запроса к модели правится по правилу флота. Шаг — фича сьюта движка (Ф15): харнес — ключ пробной сессии (SB2_KEY);
+     часть rule — он один, без остальных сценариев (они пишут инструментами Claude Code) */
+  await stepRule("правило прокси: слово в запросе к модели заменено по правилу флота; срабатывание — в строке вызова журнала машины", async () => {
     const rules = ((await t.must("prefs.get", { scope: "fleet", prefix: PROXY_RULES })).values[PROXY_RULES] ?? []) as unknown[];
     const mark = "SB2MARK" + tag.toUpperCase(), word = "заменено-" + tag;
     // правила флота — общее: прежний список возвращает уборка, чем бы шаг ни кончился
@@ -102,7 +104,9 @@ await check(async (t: any) => {
     const s = await t.session({ name: "rule", prompt: script(say("слово: " + mark)) });
     const said: string = s.first.text;
     if (!said.includes(word) || said.includes(mark)) throw new Error("ответ модели: " + said.slice(0, 120));
-    return `${mark} → ${said.slice(0, 40)}`;
+    // срабатывание правила — число в строке вызова, которым прокси провёл запрос сессии
+    const line = await t.wait("строка вызова со срабатыванием правила", async () => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200 })).lines.find((l: { msg: string; rules?: number }) => l.msg === "call" && (l.rules ?? 0) > 0));
+    return `${mark} → ${said.slice(0, 40)} · срабатываний в строке вызова ${line.rules}`;
   });
 
   /* Точка после остановки и поиск по переписке */

@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionHistory, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, transcript, visible, type TalkRecord, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource } from "@sb/protocol";
+import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource } from "@sb/protocol";
 import { limited } from "./clock.ts";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
@@ -109,30 +109,6 @@ export function coreModule(k: Kernel): Module {
     ledger("session.removed", s.callsign, `${s.callsign} убрана`);
   }
 
-  /** Прошлое разговора для другого харнеса: его записи текстом и размер контекста последнего ответа, токены. Записи — у машины (файл разговора —
-   *  очередь истории: в нём и то, чего история ещё не приняла); начала разговора на машине уже нет — оно читается из истории флота.
-   *  upto — до какого места включительно. История не ответила — отказ словом: харнес при этом ещё не тронут. */
-  async function pastOf(talk: string | undefined, upto?: number): Promise<{ text: string; context: number }> {
-    if (!talk) return { text: "", context: 0 };
-    let records = k.talk.after(talk, 0);
-    if (!records) {
-      const head: TalkRecord[] = [];
-      for (let before: number | undefined; ; ) {
-        const page = await limited(k.clock, k.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), READ_MS, () => new Refusal("timeout", `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`));
-        head.unshift(...page.records);
-        if (!page.more || !page.records.length) break;
-        before = page.records[0]!.seq;
-      }
-      const tail = k.talk.after(talk, head.at(-1)?.seq ?? 0);
-      if (!tail && !head.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
-      records = [...head, ...(tail ?? [])];
-    }
-    const shown = visible(upto === undefined ? records : records.filter((r) => r.seq <= upto));
-    const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);
-    const u = last?.kind === "out" ? last.usage : undefined;
-    return { text: transcript(shown), context: u ? u.in + (u.cached ?? 0) + (u.written ?? 0) : 0 };
-  }
-
   /** Контекст разговора входит в окно модели нового харнеса: окно называет хозяин пары в запуске сессии. Документ на время проверки — новый. */
   async function fits(s: Session, spec: Spec, context: number): Promise<void> {
     const was = s.rec.spec;
@@ -166,7 +142,7 @@ export function coreModule(k: Kernel): Module {
     // другой харнес памяти прежнего не читает: сессия начинает свой разговор, прошлое идёт вложением в первый ход
     if (src && !ask.point && !ask.move && k.engine({ ...src.rec.spec, ...spec }) !== k.engine(src.rec.spec)) {
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
-      const { text } = await pastOf(src.rec.talk, ask.upto);
+      const { text } = await k.past(src.rec.talk, ask.upto);
       const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
       const other = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}), ...(text ? { history: text } : {}),
@@ -234,7 +210,7 @@ export function coreModule(k: Kernel): Module {
           .catch((e: unknown) => k.log.error("harness_move", { callsign: to, word: (e as Refusal).word ?? "module_failed", why: `${to}: перевод на ${patch.key} не состоялся — ${(e as Refusal).why ?? (e as Error).message}` })));
         return { now: [], later: keys };
       }
-      const moved = moving ? { was: s.harness, ...(await pastOf(s.rec.talk)) } : undefined;
+      const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk)) } : undefined;
       if (moved) {
         await fits(s, { ...s.rec.spec, ...patch } as Spec, moved.context);
         await s.unload();

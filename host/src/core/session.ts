@@ -265,6 +265,7 @@ export class Session {
       run.wire = this.engine.start({
         id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(rec.title ? { title: rec.title } : {}),
         ...(rec.history ? { history: rec.history } : {}),
+        ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
         ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
       });
     } catch (e) {

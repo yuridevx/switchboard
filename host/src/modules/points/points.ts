@@ -193,6 +193,8 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       throw e;
     });
     const origin = got.session.callsign;
+    // перенос ведёт тот же харнес: его память едет файлами. Другой харнес — отказ до того, как прежнюю машину попросят отпустить сессию
+    if (src.move && other(got, spec)) throw new Refusal("bad_input", `перенос ведёт тот же харнес — ${host.harness(got.session.spec?.key)}: на другой сессию переводит session.update после переноса`);
     const away = src.move && machineOf(origin) !== host.machine;
     /** разговор флота, который прежняя машина отпустила: его место — последнее, дальше пишет эта машина */
     let talk: { id: string; seq: number } | undefined;
@@ -221,6 +223,9 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     }
   }
 
+  /** Провайдер, названный при открытии, ведёт другой харнес, чем тот, что снял точку. */
+  const other = (got: Awaited<ReturnType<typeof host.call<typeof pointsGet>>>, given: Partial<Spec>) => given.key !== undefined && host.harness(given.key) !== host.harness(got.session.spec?.key);
+
   async function bringUp(got: Awaited<ReturnType<typeof host.call<typeof pointsGet>>>, { spec: given, same, released, mode, dry: dryRun, talk, mkdir, number, title, parent }: Pick<OpenAsk, "spec" | "dry" | "mkdir" | "number" | "title" | "parent"> & { same: boolean; released: boolean; mode: "keep" | "point"; talk?: { id: string; seq: number } }, ctx: Ctx) {
     const sid = got.session.sid;
     const where = given.cwd ?? got.session.cwd;
@@ -236,12 +241,17 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const check = await folderOf(dir, git, near);
     if (dryRun) return { check: { ...check, dir: tildePath(dir, homedir()) } };
     if (check.folder === "other") throw new Refusal("bad_dir", `${dir}: другой репозиторий`);
+    // другой харнес памяти точки не читает: прошлое до места точки идёт вложением в первый ход, папка встаёт как у точки.
+    // Читается до правок папки: история не ответила — отказ, ничего не тронуто. Откат на месте ведёт тот же харнес — та же сессия
+    const foreign = !here && other(got, given);
+    if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
+    const history = foreign ? await host.past(got.point.talk!, got.point.seq) : undefined;
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
     if (here) await queue.get(here.callsign)?.catch(() => {});
     const files = await download(got.files);
     if (mode === "point" && git && (check.folder === "empty" || check.folder === "same")) await bring(dir, git, check.folder, files.get(BUNDLE));
     mkdirSync(dir, { recursive: true });
-    writeFiles(host.memory.place(sid, realDir(dir), given.key ?? got.session.spec?.key), files, [BUNDLE]);
+    if (!foreign) writeFiles(host.memory.place(sid, realDir(dir), given.key ?? got.session.spec?.key), files, [BUNDLE]);
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки
@@ -260,8 +270,10 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть.
     // перенос, который прежняя машина отпустила, продолжает её разговор флота с его места; иначе у сессии свой разговор — «из разговора T до записи N»
     const open = (doc: Spec) => host.open(doc, {
-      by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}), memory: { id: sid, copy: !same },
-      ...(talk ? { talk, opened: { way: "memory" as const } } : { opened: { way: "memory" as const, ...place } }),
+      by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}),
+      ...(foreign
+        ? { ...(history ? { history } : {}), opened: { way: "history" as const, was: host.harness(got.session.spec?.key), ...place } }
+        : { memory: { id: sid, copy: !same }, ...(talk ? { talk, opened: { way: "memory" as const } } : { opened: { way: "memory" as const, ...place } }) }),
     });
     const s = await open(spec).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;

@@ -6,11 +6,11 @@
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
 import path from "node:path";
 import type { TalkRecord } from "@sb/protocol";
-import { callsOf, check } from "./harness.mjs";
+import { callsOf, check, TOOLS } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
-/** Просьба родителю: один вызов message сервера fleet с задачей дочери. */
-const give = (to: string, task: string) => script(tool("mcp__fleet__message", { to, text: task }), say("задача отдана"));
+/** Просьба родителю: один вызов message сервера fleet с задачей дочери — инструментом харнеса пробных сессий (SB2_HARNESS). */
+const give = (to: string, task: string) => script(TOOLS.fleet("message", { to, text: task }), say("задача отдана"));
 const short = (v: string, n = 60) => v.replace(/\s+/g, " ").slice(0, n);
 
 await check(async (t: any) => {
@@ -133,13 +133,14 @@ await check(async (t: any) => {
   });
 
   // NO_SWAP=1 — без подмены Host: на флоте с чужими сессиями подмену делает сама выкладка сборки
-  if (!process.env.NO_SWAP) await stepSwap("подмена Host посреди хода дочери — процесс новый, сессии на месте, итог дошёл родителю, задача не пришла дважды", async () => {
+  // Ф21 сьюта движка «подключение к живому процессу»: харнес — SB2_HARNESS и ключ пробных сессий
+  if (!process.env.NO_SWAP) await stepSwap("подмена Host посреди хода дочери — процесс новый, сессии на месте, итог дошёл родителю, задача не пришла дважды, записи дочери без дыр и повторов", async () => {
     const before = (await incoming(parent, child.callsign, "result")).length;
     const tasks = (await incoming(child, parent.callsign, "task")).length;
     // ход дочери стоит на воротах, пока проверка их не откроет: подмена приходит именно посреди хода
     const g = t.gate(t.machine, child.cwd);
-    await parent.turn(give(child.callsign, script(tool("Bash", { command: g.command() }), say("подмена пережита: {итог 1}"))));
-    await t.wait(`${child.callsign} стоит на воротах`, async () => callsOf(await child.records(), "Bash").some((c: { input: { command?: unknown } }) => String(c.input.command).includes(g.id)));
+    await parent.turn(give(child.callsign, script(TOOLS.command(g.command()), say("подмена пережита: {итог 1}"))));
+    await t.wait(`${child.callsign} стоит на воротах`, async () => callsOf(await child.records()).some((c: { input: unknown }) => JSON.stringify(c.input).includes(g.id)));
     const keeper = `.keeper@${t.machine}`;
     const pid = (await t.must("keeper.state", { to: keeper })).host.pid;
     await t.must("host.restart", { to: keeper });
@@ -159,7 +160,16 @@ await check(async (t: any) => {
     await child.turn(script(say("барьер")));
     const now = (await incoming(child, parent.callsign, "task")).length;
     if (now !== tasks + 1) throw new Error(`задач у дочери ${tasks} → ${now}: ждали ровно одну новую`);
-    return `итог: ${short(got[0], 50)}; задач у дочери ${tasks} → ${now}`;
+    // записи разговора дочери продолжились со следующего места: места подряд, ни одна запись с номером не встала дважды
+    const all = (await child.records()) as Array<TalkRecord & { id?: string }>;
+    if (all.some((r, i) => r.seq !== i + 1)) throw new Error(`места записей дочери не подряд: ${all.map((r) => r.seq).join(" ")}`);
+    const twice = all.filter((r, i) => r.id && all.findIndex((x) => x.kind === r.kind && x.id === r.id) !== i);
+    if (twice.length) throw new Error(`записи дочери повторились: ${twice.map((r) => `${r.seq}:${r.kind}`).join(" ")}`);
+    // вызов инструмента — тоже один раз: часть call с этим номером стоит в одной записи ответа
+    const calls = callsOf(all).map((c: { id: string }) => c.id);
+    const again = calls.filter((id: string, i: number) => calls.indexOf(id) !== i);
+    if (again.length) throw new Error(`вызов в записях дочери повторился: ${again.join(" ")}`);
+    return `итог: ${short(got[0], 50)}; задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
   });
 
   await stepTalk("справка прочитана: сессия по просьбе читает страницу практик и называет инструмент", async () => {
