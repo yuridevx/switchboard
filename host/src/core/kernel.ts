@@ -14,6 +14,7 @@ import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
+import { memoryFiles, memoryPlace } from "./engine/memory.ts";
 import { fleetPrompt } from "./prompt.ts";
 import { Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
@@ -619,6 +620,7 @@ export class Kernel {
         config: <T>() => (config?.[m.name] ?? {}) as T,
         cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
         module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
+        memory: { of: (s) => memoryFiles(s.info.sessionId, s.info.cwd), place: memoryPlace },
         clock: this.clock,
         meter: this.meter,
       };

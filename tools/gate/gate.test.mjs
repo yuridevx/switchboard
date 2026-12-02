@@ -64,17 +64,15 @@ test("тест части: настоящий таймер и предел ож�
 });
 
 // чьё: слово пользователя 2 дек. — «протокол записи истории универсальный»; дизайн «Gemini во флоте»: форму Claude SDK знает одно место — движок
-test("форма Claude Code вне движка и архива: модуль Host и страница сессии, взявшие переводчик или запись файла Claude Code из договора, — правило красное", () => {
+test("форма Claude Code вне движка: модуль Host, служба и страница, взявшие переводчик из договора, — правило красное", () => {
   const base = tree({
     "host/src/core/engine/claude.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
     "host/src/modules/chat/chat.ts": 'import { claudeTranslator, type TalkRecord } from "@sb/protocol";\nexport const t = claudeTranslator;\nexport type R = TalkRecord;\n',
-    "services/src/modules/archive/archive.ts": 'import { type SdkEvent } from "@sb/protocol";\nexport type E = SdkEvent;\n',
-    "web/src/screens/archive/records.ts": 'import { claudeTranslator, type SdkEvent } from "@sb/protocol";\nexport const t = claudeTranslator;\nexport type E = SdkEvent;\n',
-    "web/src/session/talk.ts": 'import type { SdkEvent } from "@sb/protocol";\nexport type E = SdkEvent;\n',
-    "web/src/session/talk.test.ts": 'import type { SdkEvent } from "@sb/protocol";\nexport type E = SdkEvent;\n',
+    "services/src/modules/archive/archive.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
+    "web/src/screens/archive/records.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
+    "web/src/session/talk.test.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
   });
-  assert.deepEqual(check(base), [
-    "host/src/modules/chat/chat.ts: claudeTranslator — форму Claude Code читают только движок Claude в Host и архив точек; остальным — записи разговора",
-    "web/src/session/talk.ts: SdkEvent — форму Claude Code читают только движок Claude в Host и архив точек; остальным — записи разговора",
-  ]);
+  const why = "claudeTranslator — форму Claude Code читает только движок Claude в Host; остальным — записи разговора";
+  // порядок — порядок пакетов в правиле
+  assert.deepEqual(check(base), [`services/src/modules/archive/archive.ts: ${why}`, `host/src/modules/chat/chat.ts: ${why}`, `web/src/screens/archive/records.ts: ${why}`]);
 });

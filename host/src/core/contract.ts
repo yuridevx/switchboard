@@ -167,6 +167,9 @@ export interface HostApi {
   cli(args: string[], o?: { env?: Record<string, string>; input?: string }): Promise<{ code: number | null; out: string }>;
   /** модуль этого Host по имени: договор между модулями — его publicApi */
   module<T = unknown>(name: string): T | undefined;
+  /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии (корень и пути от него; разговора ещё нет — пусто);
+   *  place — место под память разговора id в рабочей папке cwd: туда её кладёт тот, кто берёт её из снимка */
+  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string): string };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось */

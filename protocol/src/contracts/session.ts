@@ -225,10 +225,6 @@ export const messageCancel = request("message.cancel", {
   output: z.object({ cancelled: z.boolean() }),
 });
 
-/** Запись файла разговора Claude Code как есть: в таком виде точка архива хранит разговор, а архив отдаёт его историю. */
-export const SdkEvent = z.object({ type: z.string(), uuid: z.string().optional() }).loose();
-export type SdkEvent = z.infer<typeof SdkEvent>;
-
 export const sessionFiles = request("session.files", {
   owner: "host-chat", target: "session",
   input: z.object({ to: Callsign, q: z.string() }),

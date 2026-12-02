@@ -6,8 +6,8 @@
 // 4. У имени договора один хозяин — это правило исполняет сам `@sb/protocol` при загрузке (второе объявление бросает).
 // 6. Живая проверка и тест части не ждут времени сами: таймер, сон и своё число предела — только у обвязки (tools/fleet/harness.mjs),
 //    стендов, моков и часов теста. Ждут сигнал системы, часы теста или перечитанный факт. Правило читает TypeScript и JavaScript.
-// 7. Форму Claude Code читает один переводчик: его (claudeTranslator) и запись файла разговора Claude Code (SdkEvent) берут из договора только
-//    движок Claude в Host и архив точек — служба и экран. Остальные читатели знают записи разговора и живые куски.
+// 7. Форму Claude Code читает один переводчик (claudeTranslator), и берёт его из договора только движок Claude в Host.
+//    Остальные читатели знают записи разговора и живые куски.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -121,9 +121,9 @@ function timers(base) {
 }
 
 /** Имена формы Claude Code в договоре и кто вправе их брать. */
-const CLAUDE_FORM = new Set(["claudeTranslator", "SdkEvent"]);
-const CLAUDE_READERS = ["host/src/core/engine/", "services/src/modules/archive/", "web/src/screens/Archive.tsx", "web/src/screens/archive/"];
-/** Импорт формы Claude Code из договора мимо движка и архива: каждое место — строкой. Тесты, стенды и моки собирают вход сами — в правило не входят. */
+const CLAUDE_FORM = new Set(["claudeTranslator"]);
+const CLAUDE_READERS = ["host/src/core/engine/"];
+/** Импорт формы Claude Code из договора мимо движка: каждое место — строкой. Тесты, стенды и моки собирают вход сами — в правило не входят. */
 function claudeForm(rel, text) {
   if (/\.test\.tsx?$/.test(rel) || ["/test/", "/stand/", "/mock/"].some((dir) => rel.includes(dir)) || CLAUDE_READERS.some((p) => rel.startsWith(p))) return [];
   const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, false);
@@ -133,7 +133,7 @@ function claudeForm(rel, text) {
     const named = st.importClause?.namedBindings;
     for (const el of named && ts.isNamedImports(named) ? named.elements : []) {
       const name = (el.propertyName ?? el.name).text;
-      if (CLAUDE_FORM.has(name)) bad.push(`${rel}: ${name} — форму Claude Code читают только движок Claude в Host и архив точек; остальным — записи разговора`);
+      if (CLAUDE_FORM.has(name)) bad.push(`${rel}: ${name} — форму Claude Code читает только движок Claude в Host; остальным — записи разговора`);
     }
   }
   return bad;
