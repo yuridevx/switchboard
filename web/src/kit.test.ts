@@ -359,16 +359,16 @@ describe("панель сайта: карточка разбора", () => {
   });
 
   // чьё: слово пользователя 2 дек. — «что форсит жёлтый свет блоков — убрать»
-  it("эталон 16 · жёлтого в карточке нет: секция, что ждёт слова, на странице одной секции — без метки непрочитанного и без заливки; на странице целиком заливки у неё тоже нет, а непрочитанный блок помечен", async () => {
+  it("эталон 16 · жёлтого в карточке нет: секция, что ждёт слова, на странице одной секции — без метки непрочитанного, без заливки и без полосы состояния; на странице целиком заливки у неё тоже нет, полоса состояния есть, а непрочитанный блок помечен", async () => {
     const card = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=order-rule", frame: "sb-card", parts: PARTS });
-    const fill = (s: typeof card) => s.win.getComputedStyle(s.$("#order")).backgroundColor;
+    const look = (s: typeof card) => { const c = s.win.getComputedStyle(s.$("#order")); return [c.backgroundColor, c.boxShadow]; };
     expect(card.$<any>("#order").dataset.partState).toBe("ask");
     expect(card.all(".sb-new")).toEqual([]);
-    expect(fill(card)).toBe("");
+    expect(look(card)).toEqual(["", "none"]);
 
     const whole = await site({ comments: true, marks: true }, DOC, {}, { frame: "sb-doc", parts: PARTS });
     expect(whole.all(".sb-new").map((b) => b.id)).toEqual(["queue", "order"]);
     whole.$<any>("#order").classList.remove("sb-new");
-    expect(fill(whole)).toBe("");
+    expect(look(whole)).toEqual(["", "inset 4px 0 0 #f2b705"]);
   });
 });

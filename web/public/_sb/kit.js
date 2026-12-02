@@ -90,6 +90,7 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 [data-part-state="work"] { --sb-st: var(--sb-work); }
 [data-part-state="none"] { --sb-st: var(--sb-muted); }
 [data-part][data-part-state]:not(svg *) { box-shadow: inset 4px 0 0 var(--sb-st); }
+.sb-only [data-part][data-part-state]:not(svg *) { box-shadow: none; }
 svg [data-part].sb-hot { outline: none !important; }
 .sb-st { position: absolute; min-width: 24px; height: 24px; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 12px; border: 2px solid var(--sb-bg); background: var(--sb-st); color: var(--sb-bg); padding: 0 5px; font-weight: 700; font-size: 12.5px; line-height: 1; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-st[data-part-state="ask"] { color: #1c211f; }
