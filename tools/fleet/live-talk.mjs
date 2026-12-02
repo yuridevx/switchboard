@@ -31,6 +31,9 @@ await check(async (t) => {
 
   await page.goto(`${t.base}/#/work/${cs}`);
   await box.waitFor();
+  // страница подписана на ленту сессии: записи её действий приходят ей кадрами. Запись, сделанную до подписки, страница берёт только
+  // из истории флота — там, где истории нет (коробка без ClickHouse), действие раньше подписки прошло бы мимо ленты
+  await t.wait("страница подписана на ленту сессии", async () => (await t.must("machine.journal", { to: "@" + t.machine, session: cs, limit: 200 })).lines.some((l) => l.type === "session.watch" && String(l.from).includes(t.tag)));
 
   await stepTurn("панель сессии после загрузки закрыта: кнопка открывает её и закрывает", async () => {
     const panel = page.locator('aside.insp[aria-label="Инспектор"]');

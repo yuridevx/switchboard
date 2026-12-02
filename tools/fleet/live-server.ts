@@ -93,6 +93,8 @@ await check(async (t) => {
     const word = "перенос-" + t.tag;
     const mover = await t.session({ name: "mv", backup: true, prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
     const last = (await mover.records()).at(-1)!;
+    // перенос идёт через архив: сессию он знает с её первой точки. Точку после хода машина снимает сама — ждём, пока она дойдёт до архива
+    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { talk: last.talk })).points.length > 0);
     const cwd = `${await t.tmp(t.second)}/moved-${t.tag}`;
     const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
     if (!r.callsign) throw new Error("сессия не перенесена: " + JSON.stringify(r));
