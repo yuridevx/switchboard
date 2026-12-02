@@ -5,11 +5,20 @@
 // Части (SB2_PART): token — негодный аккаунт, режимы каналов, контроллер и «все сюда» (меняет общее для флота: идёт одна); rest — остальное;
 // provider — ключ провайдера: в список выпуска не входит — выпуск не зависит от чужого ключа и его предела трат. Запуск руками:
 // SB2_PART=provider [SB2_PROVIDER_KEY=имя] node tools/fleet/live-accounts.ts [флот] [устройство] [машина]
-import { CLAUDE } from "@sb/protocol";
-import { check } from "./harness.mjs";
-import { say, tool, turn } from "./turn.mjs";
+// Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
+// Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
+import { CLAUDE, GEMINI, isAccount } from "@sb/protocol";
+import { check, TOOLS } from "./harness.mjs";
+import { say, turn } from "./turn.mjs";
 
 const PROMPT = "Ответь одним словом: ok";
+/** Вид аккаунтов проверки. */
+const KIND = isAccount(process.env.SB2_KEY) ? process.env.SB2_KEY : CLAUDE;
+const WHO = KIND === GEMINI ? "Antigravity" : "Claude";
+/** Значение ключа аккаунта с токеном token: у Claude — сам токен, у Antigravity — вход agy, refresh-токен которого двойник отдаёт токеном доступа. */
+const value = (token: string) => (KIND === GEMINI ? JSON.stringify({ refresh_token: token, client_id: "box", client_secret: "box" }) : `sk-ant-oat01-${token}`);
+/** Слова отказа аккаунту, которых в разговоре сессии быть не должно: лимит Claude и квота Antigravity. */
+const REFUSAL_WORDS = /rate.limit|exceed your account|RESOURCE_EXHAUSTED|has been exhausted|invalid authentication/i;
 
 await check(async (t: any) => {
   const stepRest = t.only("rest");
@@ -35,11 +44,12 @@ await check(async (t: any) => {
   let models: Array<{ id: string; family?: string; window?: number }> = [];
   let cheap = "";
   let real: string[] = [];
-  await t.step("каталог Claude по токену аккаунта: модели с семейством и окном", async () => {
-    real = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === CLAUDE).map((k: any) => k.name);
-    if (!real.length) throw new Error("у флота нет аккаунта Claude: keys.set { name: почта, protocol: claude, value: токен }");
-    models = (await t.must("keys.models", { name: CLAUDE })).models;
-    cheap = process.env.SB2_CLAUDE_MODEL ?? models.find((m) => /haiku/i.test(m.id))?.id ?? "";
+  await t.step(`каталог ${WHO} по токену аккаунта: модели с семейством и окном`, async () => {
+    real = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === KIND).map((k: any) => k.name);
+    if (!real.length) throw new Error(`у флота нет аккаунта ${WHO}: keys.set { name: почта, protocol: ${KIND}, value: … }`);
+    models = (await t.must("keys.models", { name: KIND })).models;
+    // у Antigravity модель сессий — модель пробных сессий харнеса (SB2_MODEL)
+    cheap = KIND === GEMINI ? (process.env.SB2_MODEL ?? models[0]?.id ?? "") : (process.env.SB2_CLAUDE_MODEL ?? models.find((m) => /haiku/i.test(m.id))?.id ?? "");
     if (!cheap) throw new Error("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
     if (models.some((m) => !m.family || !m.window)) throw new Error("модель без семейства или окна: " + JSON.stringify(models.find((m) => !m.family || !m.window)));
     return `моделей ${models.length}, аккаунтов ${real.length}; сессии сценария — ${cheap}`;
@@ -75,8 +85,14 @@ await check(async (t: any) => {
     return `call на машине ${calls.length}, в ClickHouse ${stored.length}`;
   });
 
-  await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {
-    await t.must("keys.set", { name: BOGUS, protocol: CLAUDE, value: `sk-ant-oat01-${t.tag}-not-a-token` });
+  // Отказ по заказу умеет только двойник (флот в коробке): заказ — сам токен аккаунта. Настоящему аккаунту токен не меняем:
+  // шаг идёт, только когда адрес аккаунта — этот компьютер.
+  const tame = (name: string, keys: Array<{ name: string; base?: string }>) => /^http:\/\/127\.0\.0\.1[:/]/.test(keys.find((k) => k.name === name)?.base ?? "");
+  // вход Antigravity служба ключей меняет при записи — у сервера входа по адресу ключа: негодный аккаунт Antigravity заводится только у двойника
+  const keysNow: Array<{ name: string; protocol: string; base?: string }> = (await t.must("keys.list", {})).keys;
+  const twin = KIND === GEMINI ? keysNow.find((k) => k.protocol === GEMINI && tame(k.name, [k]))?.base : undefined;
+  if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {
+    await t.must("keys.set", { name: BOGUS, protocol: KIND, ...(twin ? { base: twin } : {}), value: value(`${t.tag}-not-a-token`) });
     t.defer(`аккаунт ${BOGUS}`, (go: any) => go("keys.remove", { name: BOGUS }));
     // список аккаунтов машины пробует новый аккаунт сам: негодный выбывает с причиной
     let seen = "аккаунта в списке нет";
@@ -89,7 +105,7 @@ await check(async (t: any) => {
     // своя метка в имени аккаунта: строка о нём — только своя
     const told = (await t.must("machine.journal", { to: machine, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS);
     if (told?.word !== "bad_token") throw new Error("строки account.token о негодном аккаунте нет: " + JSON.stringify(told));
-    const s = await open("hop", { key: CLAUDE, model: cheap });
+    const s = await open("hop", { key: KIND, model: cheap });
     const row = await settled(s, "аккаунт", (r) => r.account);
     if (!real.includes(row.account)) throw new Error("сессия на " + row.account);
     // вызов, который успел уйти на негодный аккаунт до пробы, кончился отказом 401 — и ход дошёл на годном
@@ -98,10 +114,7 @@ await check(async (t: any) => {
     return `${BOGUS}: ${out.why}; сессия на ${row.account}${tried.length ? `, после 401 на негодном` : ""}`;
   });
 
-  // Отказ по заказу умеет только двойник Claude (флот в коробке): заказ — сам токен аккаунта. Настоящему аккаунту токен не меняем:
-  // шаг идёт, только когда адрес аккаунта — этот компьютер.
-  const tame = (name: string, keys: Array<{ name: string; base?: string }>) => /^http:\/\/127\.0\.0\.1[:/]/.test(keys.find((k) => k.name === name)?.base ?? "");
-  // Режимы каналов, контроллер и «все сюда». Свойству нужны два годных аккаунта — так устроены двойники коробки. Сессии сценария идут на дешёвой
+  // Режимы каналов, контроллер и «все сюда» — у аккаунтов Claude. Свойству нужны два годных аккаунта — так устроены двойники коробки. Сессии сценария идут на дешёвой
   // обычной модели: их канал — other.
   /** Строка выбора сессии: её последнее решение с кандидатами. */
   const routeOf = async (s: any): Promise<{ account: string; why?: string; candidates: Array<{ account: string; mode?: string }> }> => {
@@ -113,7 +126,7 @@ await check(async (t: any) => {
   const movedTo = async (s: any, account: string) => String((await journal("account.moved", s.callsign)).find((l) => l.account === account)?.why ?? "");
   const channel = (name: string, set: Record<string, unknown>) => t.must("keys.set", { name, protocol: CLAUDE, channels: { other: set } });
   let firstAt = "", guest: any;
-  if (real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken("режим «первым»: тёплую сессию соседнего аккаунта контроллер переводит со следующего вызова; новая сессия идёт туда же; в строке выбора — режим", async () => {
+  if (KIND === CLAUDE && real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken("режим «первым»: тёплую сессию соседнего аккаунта контроллер переводит со следующего вызова; новая сессия идёт туда же; в строке выбора — режим", async () => {
     guest = await open("mode", { key: CLAUDE, model: cheap });
     const home = (await settled(guest, "аккаунт", (r) => r.account)).account;
     firstAt = real.find((n) => n !== home)!;
@@ -175,23 +188,25 @@ await check(async (t: any) => {
     return `${from} → ${row.account}: все сюда`;
   });
 
-  if (real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken("лимит недели кончился посреди хода: ход дошёл на другом аккаунте, сессия отказа не видит", async () => {
-    const s = await open("lim", { key: CLAUDE, model: cheap });
+  /** Аккаунту двойника — свежий токен без заказа, и лимиты спрошены заново: уборка шага, который заказал аккаунту отказ. */
+  const restore = (name: string, base: string, n = 0) => t.defer(`токен ${name}`, async (go: any) => {
+    const r = await go("keys.set", { name, protocol: KIND, base, value: value(`${t.tag}-${n}000000000000000`) });
+    await go("account.list", { to: machine, fresh: true });
+    return r;
+  });
+  // окно, которое кончается посреди хода: у Claude — неделя (его называет заголовок отказа), у Antigravity — пять часов (его называет запрос квоты)
+  if (real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken(`лимит ${KIND === GEMINI ? "пяти часов" : "недели"} кончился посреди хода: ход дошёл на другом аккаунте, сессия отказа не видит`, async () => {
+    const s = await open("lim", { key: KIND, model: cheap });
     const full = (await settled(s, "аккаунт", (r) => r.account)).account;
     const keys = (await t.must("keys.list", {})).keys;
     if (!tame(full, keys)) throw new Error(`аккаунт ${full} — не двойник: токен не трогаю`);
     const base = keys.find((k: any) => k.name === full).base;
     // лимит кончится, когда в разговоре будет два ответа модели: после вызова команды, до ответа на её итог
-    await t.must("keys.set", { name: full, protocol: CLAUDE, base, value: `sk-ant-oat01-${t.tag}-full-after-2` });
-    // аккаунту двойника — свежий токен без заказа, и лимиты спрошены заново
-    t.defer(`токен ${full}`, async (go: any) => {
-      const r = await go("keys.set", { name: full, protocol: CLAUDE, base, value: `sk-ant-oat01-${t.tag}-0000000000000000` });
-      await go("account.list", { to: machine, fresh: true });
-      return r;
-    });
+    await t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-full-after-2`) });
+    restore(full, base);
     // машина перечитала токены: её ответ на список аккаунтов ждёт чтения. Без этого ход успевал уйти на другой аккаунт до отказа
     await t.must("account.list", { to: machine });
-    const reply = await s.turn(turn(tool("Bash", { command: "echo 77" }), say("число: {итог 1}")));
+    const reply = await s.turn(turn(TOOLS.command("echo 77"), say("число: {итог 1}")));
     if (!reply.text.includes("77")) throw new Error("итог хода: " + reply.text.slice(0, 120));
     const row = await settled(s, "ответ с числом 77", (r) => String(r.result).includes("77"));
     if (row.account === full || !real.includes(row.account)) throw new Error(`ход кончился на аккаунте ${row.account}, лимит был у ${full}`);
@@ -199,9 +214,36 @@ await check(async (t: any) => {
     if (!calls.some((l) => l.account === full && l.status === 429)) throw new Error("строки вызова с отказом 429 у аккаунта с лимитом нет: " + JSON.stringify(calls.map((l) => [l.account, l.status])));
     // человеку отказ виден строкой журнала в ленте; в разговоре модели — в репликах — его нет
     const said = JSON.stringify((await s.records()).filter((r: any) => r.kind === "in" || r.kind === "out" || r.kind === "tool"));
-    const leak = /rate.limit|exceed your account/i.exec(said);
+    const leak = REFUSAL_WORDS.exec(said);
     if (leak) throw new Error("отказ лимита дошёл до разговора сессии: " + said.slice(Math.max(0, leak.index - 80), leak.index + 80));
     return `${full}: 429 посреди хода → ${row.account}; итог: ${reply.text.slice(0, 40)}`;
+  });
+
+  // Годных аккаунтов нет: дверь прокси отвечает харнесу своим отказом. agy на него кончает ход «ошибкой» со словами отказа; Claude Code на отказ
+  // лимита ждёт сброса (ветка устава «годных нет — сессия ждёт сброса») — у него конец хода «ошибка» со словами провайдера держит «ошибки на виду»
+  if (KIND === GEMINI && real.length && real.every((n) => tame(n, keysNow))) await stepToken("годных аккаунтов нет: посреди хода токены всех аккаунтов не годны — вызов прошёл лестницу (401), ход кончился «ошибкой» со словами отказа; аккаунты вернулись — следующий ход дошёл", async () => {
+    const s = await open("none", { key: KIND, model: cheap });
+    const bases = Object.fromEntries(keysNow.filter((k) => real.includes(k.name)).map((k) => [k.name, k.base!]));
+    // ход стоит на шаге сценария: аккаунты меняются посреди него, следующий вызов модели — уже без годных. Список аккаунтов машины
+    // здесь не спрашивается: он пробует аккаунты сам и выбил бы негодные до вызова сессии; токены машина перечитывает по кадру «ключи изменились»,
+    // который служба ключей шлёт до ответа на запись — раньше, чем откроются ворота хода
+    const hold = await s.hold();
+    for (const [i, name] of real.entries()) {
+      await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-not-a-token`) });
+      restore(name, bases[name]!, i + 1);
+    }
+    const cut = await hold.release();
+    if (cut.end.stop !== "error" || !String(cut.end.why ?? "").includes(`годных аккаунтов ${WHO} нет`)) throw new Error(`конец хода без годных аккаунтов: ${JSON.stringify(cut.end).slice(0, 240)}`);
+    const refused = (await journal("call", s.callsign)).filter((l) => l.status === 401).map((l) => l.account);
+    // вызов прошёл лестницу: 401 — на аккаунтах, которые ещё не были выбиты пробой
+    if (!refused.length || refused.some((n) => !real.includes(n))) throw new Error(`строк вызова с отказом 401: ${JSON.stringify(refused)}`);
+    // аккаунты вернулись: свежие токены, окна спрошены заново
+    for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) });
+    await t.must("account.list", { to: machine, fresh: true });
+    const word = `back-${t.tag}`;
+    const next = await s.turn(turn(say(word)));
+    if (next.end.stop !== "done" || !next.text.includes(word)) throw new Error(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · после возврата: ${next.text.slice(0, 30)}`;
   });
 
   await stepRest("«/model слова» сообщением ставит модель, в разговор команда не уходит; несколько подходящих — отказ; у каждого семейства Claude модель ответа совпала с каталогом", async () => {
