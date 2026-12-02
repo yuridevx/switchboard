@@ -1,26 +1,23 @@
 import { randomUUID } from "node:crypto";
 // Сессия: один разговор и его процесс у держателя. Запуск — значение Run; его конец решает одну ветку: наш close, остановка ОС или сбой.
+// Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { within } from "./clock.ts";
 import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
-import { claudeTranslator, type Translator } from "./engine/claude.ts";
-import { hasConversation, wholeConversation } from "./history.ts";
+import type { Engine, Input, Launch, Step, Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import type { CoreRecord } from "./store.ts";
 
-const INIT_MS = 60_000; // как initializeTimeoutMs у startup() SDK: у query() своего предела нет
+const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
 const RESTART_MS = 6 * 3_600_000;
-const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", requires_action: "waiting" };
 const isBusy = (s: unknown) => s === "busy" || s === "waiting";
-/** Функции SDK о разговоре: id сессии и папку подставляет ядро. */
-const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
 
-export type Launch = "spawn" | "resume" | "attach" | "fork";
-/** Один запуск процесса. seen — состояние из SDK, пришедшее до готовности. */
-type Run = { q: any; hold: Promise<Hold>; done: Promise<Exit>; opened: Promise<void>; ready: boolean; closing: boolean; seen?: SessionState };
+export type { Launch };
+/** Один запуск процесса. wire — процесс у движка; seen — состояние от харнеса, пришедшее до готовности. */
+type Run = { wire: Wire; hold: Promise<Hold>; done: Promise<Exit>; opened: Promise<void>; ready: boolean; closing: boolean; seen?: SessionState };
 export type Parts = { options: Record<string, unknown>; conflicts: string[] };
 
 const words = (x: Exit) => `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`;
@@ -33,7 +30,7 @@ export class Session {
   state: SessionState;
   private k: Kernel;
   private run: Run | null = null;
-  private inbox: any[] = [];
+  private inbox: Input[] = [];
   private wake = () => {};
   /** как поднят нынешний процесс */
   launched: Launch | undefined;
@@ -51,8 +48,6 @@ export class Session {
   private said: Set<string>;
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
   private lastCall: { account?: string; status: number; why?: string } | undefined;
-  /** переводчик сообщений процесса в записи разговора: свой у каждого запуска */
-  private engine: Translator = this.translator();
   private views = new Map<Module, SessionApi>();
 
   constructor(k: Kernel, rec: CoreRecord) {
@@ -64,6 +59,16 @@ export class Session {
 
   get callsign(): string {
     return this.rec.callsign;
+  }
+
+  /** Движок, который ведёт харнес этой сессии. */
+  private get engine(): Engine {
+    return this.k.engine(this.rec.spec);
+  }
+
+  /** Имя харнеса сессии: оно стоит в отметках разговора и в журнале. */
+  get harness(): string {
+    return this.engine.harness;
   }
 
   /** Сессия глазами модуля. */
@@ -94,7 +99,7 @@ export class Session {
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         queue: () => Object.entries(self.rec.waiting ?? {}).map(([id, w]) => self.queued(id, w)),
         forget: (id) => self.drop([id]),
-        mark: (m) => self.record({ kind: "mark", ...(m.what === "open" ? { harness: "claude" } : {}), ...m }),
+        mark: (m) => self.record({ kind: "mark", ...(m.what === "open" ? { harness: self.harness } : {}), ...m }),
         called: (c) => void (self.lastCall = c),
       };
       this.views.set(m, view);
@@ -157,16 +162,16 @@ export class Session {
     });
   }
 
-  // ───────────────────────── ввод и вызовы SDK ─────────────────────────
+  // ───────────────────────── ввод и вызовы харнеса ─────────────────────────
 
   input(content: unknown, o: InputOpts = {}): void {
     // поля записи разговора процессу не идут: кто сказал и его слова без служебной обёртки, тег входящего, файлы, голос
-    const { from, words, tag, files, voice, ...sdk } = o;
+    const { from, words, tag, files, voice, uuid: _uuid, ...rest } = o;
     // номер сообщения есть у каждого ввода: по нему эхо процесса не становится второй записью
     const id = o.uuid ?? randomUUID();
     this.said.add(id);
     const take = () => {
-      this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...sdk, uuid: id });
+      this.inbox.push({ ...rest, id, content });
       this.wake();
     };
     const text = typeof words === "string" ? words : typeof content === "string" ? content : "";
@@ -185,12 +190,12 @@ export class Session {
     const run = this.run;
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
     // на границе шага, а прерывание после него уже не действует: поэтому сначала прерывание, потом сообщение.
-    if (o.priority === "now" && run && isBusy(this.state)) (this.engine.interrupt(), void Promise.resolve(run.q.interrupt()).catch(() => {}).then(take));
+    if (o.priority === "now" && run && isBusy(this.state)) void run.wire.interrupt().catch(() => {}).then(take);
     else take();
   }
 
-  /** Ввод запуска: только пока запуск текущий и готов — SDK забирает сообщение и у мёртвого процесса, оно бы пропало. */
-  private async *stream(run: Run): AsyncGenerator<unknown> {
+  /** Ввод запуска: только пока запуск текущий и готов — харнес забирает сообщение и у мёртвого процесса, оно бы пропало. */
+  private async *stream(run: Run): AsyncGenerator<Input> {
     await run.opened;
     while (this.run === run && !run.closing) {
       const m = this.inbox.shift();
@@ -201,23 +206,10 @@ export class Session {
 
   call(name: string, args: unknown[]): Promise<unknown> {
     const { sessionId: id, cwd: dir } = this.rec;
-    const q = this.run?.q;
-    if (name === "renameSession" && q) return q.renameSession(args[0], id);
-    if (SESSION_FNS.has(name)) {
-      const last = args.at(-1);
-      const named = typeof last === "object" && last !== null;
-      const options = { dir, ...(named ? last : {}) };
-      const fn = this.k.sdk.functions;
-      if (name !== "getSessionMessages") return fn[name]!(id, ...(named ? args.slice(0, -1) : args), options);
-      // после отката и до первого нового сообщения файл разговора ещё хранит ушедшее: SDK обрезает его при запуске, здесь — тем же номером
-      const upto = this.rec.upto;
-      return wholeConversation(fn, id, options).then((all) => {
-        const at = upto && Array.isArray(all) ? all.findIndex((m: { uuid?: string }) => m.uuid === upto) : -1;
-        return at < 0 ? all : (all as unknown[]).slice(0, at + 1);
-      });
-    }
-    if (name === "interrupt") this.engine.interrupt();
-    return q ? q[name](...args) : Promise.reject(new Error("процесс сессии не запущен"));
+    const wire = this.run?.wire;
+    // заголовок живого разговора ставит процесс; остальные вопросы о разговоре процесса не требуют
+    if (name === "renameSession" && wire) return wire.call(name, args);
+    return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? wire.call(name, args) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 
   get live(): boolean {
@@ -226,21 +218,18 @@ export class Session {
 
   // ───────────────────────── запуск ─────────────────────────
 
-  /** Как начать разговор: resume — только если у разговора уже есть записи; до первого хода их нет, тогда тот же id заново или снова копия. */
-  private async plan(kind: Launch): Promise<{ start: Launch; options: Record<string, unknown> }> {
-    const { sessionId: id, fork } = this.rec;
-    if (kind === "spawn") return { start: kind, options: { sessionId: id, ...(this.rec.title ? { title: this.rec.title } : {}) } };
-    // копия до сообщения: память берётся до него, пока у копии нет своих записей
-    if (kind === "fork") return { start: kind, options: { resume: fork, forkSession: true, sessionId: id, ...(this.rec.upto ? { resumeSessionAt: this.rec.upto } : {}) } };
-    if (kind === "attach" || (await within(this.k.clock, hasConversation(this.k.sdk.functions, id), STEP_MS, () => false))) return { start: kind, options: { resume: id, ...(kind !== "attach" && this.rec.upto ? { resumeSessionAt: this.rec.upto } : {}) } };
-    return this.plan(fork ? "fork" : "spawn");
+  /** Как начать разговор: resume — только если у разговора уже есть память; до первого хода её нет, тогда тот же разговор заново или снова копия. */
+  private async plan(kind: Launch): Promise<Launch> {
+    if (kind === "spawn" || kind === "fork" || kind === "attach") return kind;
+    if (await within(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => false)) return kind;
+    return this.rec.fork ? "fork" : "spawn";
   }
 
   /** Поднять процесс. Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. */
   async launch(kind: Launch, given?: Parts): Promise<void> {
     const { k, rec } = this;
     this.setState("starting");
-    const [parts, plan] = await Promise.all([given ?? k.parts(this), this.plan(kind)]);
+    const [parts, start] = await Promise.all([given ?? k.parts(this), this.plan(kind)]);
     if (this.state !== "starting" || k.shutting) return;
     if (parts.conflicts.length) {
       const why = parts.conflicts.join("; ");
@@ -250,32 +239,35 @@ export class Session {
     }
     if (kind !== "attach") rec.sdk = k.version;
     k.save();
-    this.launched = plan.start;
-    k.log.info("launch", { callsign: this.callsign, start: plan.start, sdk: rec.sdk, sessionId: rec.sessionId });
+    this.launched = start;
+    k.log.info("launch", { callsign: this.callsign, start, sdk: rec.sdk, sessionId: rec.sessionId });
 
     let held!: (h: Hold) => void;
     let open!: () => void;
     const hold = new Promise<Hold>((r) => (held = r));
     const opened = new Promise<void>((r) => (open = r));
-    const spawnClaudeCodeProcess = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
+    // процесс харнеса у держателя: команду называет движок; процесс, переживший подмену Host, не поднимается заново — к нему подключаются
+    const onHold = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
       const h = kind === "attach" ? k.holders.attach(this.callsign) : k.holders.spawn({ id: this.callsign, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
       held(h);
-      return h as unknown;
+      return h;
     };
-    const run: Run = { q: null, hold, opened, done: null as never, ready: false, closing: false };
+    const run: Run = { wire: null as never, hold, opened, done: null as never, ready: false, closing: false };
     this.run = run;
-    this.engine = this.translator();
     try {
-      run.q = k.sdk.query({ prompt: this.stream(run), options: { ...parts.options, ...plan.options, spawnClaudeCodeProcess } });
+      run.wire = this.engine.start({
+        id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(rec.title ? { title: rec.title } : {}),
+        options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+      });
     } catch (e) {
-      // процесса нет и не будет — та же ветка сбоя: файла claude нет в пакете SDK, query() бросает сразу
+      // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
       const why = (e as Error).message;
       this.ended(run, { code: null, signal: null, stderr: why });
       throw new Error(`${this.callsign}: процесс вышел до initialize — ${why}`);
     }
     const read = (async () => {
       try {
-        for await (const m of run.q) this.message(run, m);
+        for await (const step of run.wire.steps) this.step(run, step);
       } catch {
         // поток сломался раньше процесса: чистый перезапуск через выход
         if (!run.closing) (await hold).destroy();
@@ -289,10 +281,10 @@ export class Session {
       k.log.error("initialize_late", { callsign: this.callsign, why: `процесс не ответил на initialize за ${INIT_MS / 1000} с — kill` });
       void hold.then((h) => h.destroy());
     }, INIT_MS);
-    const ready = await Promise.race([run.q.initializationResult().then(() => true, () => false), run.done.then(() => false)]);
+    const ready = await Promise.race([run.wire.ready(), run.done.then(() => false)]);
     k.clock.clearTimeout(late);
     if (!ready) {
-      // initialize отказан, а процесс жив: claude ждёт дальше сам. Ввод открыт после выхода: иначе его заберёт уходящий процесс
+      // initialize отказан, а процесс жив: харнес ждёт дальше сам. Ввод открыт после выхода: иначе его заберёт уходящий процесс
       void hold.then((h) => h.destroy());
       const x = await within<Exit>(k.clock, run.done, STEP_MS, () => ({ code: null, signal: null, stderr: `процесс не вышел за ${STEP_MS / 1000} с после kill` }));
       open();
@@ -315,44 +307,31 @@ export class Session {
     const { k, callsign } = this;
     const stuck = (why: string) => k.log.warn("fit", { callsign, why: `серверы инструментов не обновлены: ${why}` });
     const work = async () => {
-      const { errors = {} } = ((await run.q.setMcpServers(servers)) ?? {}) as { errors?: Record<string, string> };
+      const errors = await run.wire.fit(servers);
       if (Object.keys(errors).length) stuck(JSON.stringify(errors));
     };
     await within<void>(k.clock, work(), STEP_MS, () => stuck(`нет ответа за ${STEP_MS / 1000} с`)).catch((e: Error) => stuck(e.message));
   }
 
-  private message(run: Run, m: any): void {
-    if (m.type === "system" && m.subtype === "init") {
-      if (m.session_id && m.session_id !== this.rec.sessionId) {
-        this.rec.sessionId = m.session_id;
-        this.rec.upto = undefined;
-        // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
-        if (run.ready) this.record({ kind: "mark", what: "clear" });
-        this.k.save();
-      }
-    }
-    // то же событием самого SDK: о разговоре, который ядро уже знает, второй раз не говорим
-    if (m.type === "conversation_reset" && typeof m.new_conversation_id === "string") {
-      if (m.new_conversation_id === this.rec.sessionId) return;
-      this.rec.sessionId = m.new_conversation_id;
+  /** Шаг движка: что событие харнеса значит для сессии, затем его записи и куски ленты. */
+  private step(run: Run, step: Step): void {
+    if (step.conversation && step.conversation !== this.rec.sessionId) {
+      this.rec.sessionId = step.conversation;
       this.rec.upto = undefined;
+      // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
+      if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
       this.k.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
-    if (this.rec.upto && (m.type === "assistant" || m.type === "user") && !m.isReplay) {
+    if (this.rec.upto && step.moved) {
       this.rec.upto = undefined;
       this.k.save();
     }
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
-    if (m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) this.answered = true;
-    if (m.type === "result") {
-      // итог с текстом — тоже ответ модели; у хода сжатия и команд итог пустой
-      if (typeof m.result === "string" && m.result) this.answered = true;
-      this.turnEnded();
-    }
-    // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода — входящее встаёт записью перед ними
-    const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
-    for (const id of taken) {
+    if (step.answered) this.answered = true;
+    if (step.ended) this.turnEnded();
+    // ход взял сообщения: входящее встаёт записью перед ответом на него
+    for (const id of step.taken ?? []) {
       const w = this.rec.waiting?.[id];
       if (!w) continue;
       const { [id]: _taken, ...rest } = this.rec.waiting!;
@@ -360,13 +339,12 @@ export class Session {
       this.record(w.rec);
       this.k.save();
     }
-    const step = this.engine.step(m);
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
-    if (m.type === "system" && m.subtype === "session_state_changed") {
-      run.seen = STATES[m.state];
-      if (run.ready && !run.closing && run.seen) this.setState(run.seen);
+    if (step.state) {
+      run.seen = step.state;
+      if (run.ready && !run.closing) this.setState(step.state);
     }
   }
 
@@ -387,11 +365,11 @@ export class Session {
     this.turnEnded();
     if (run.closing || k.shutting) return;
     if (x.os_stop) {
-      k.log.info("session_os_stop", { callsign, why: `остановка ОС: процесс claude вышел, ${words(x)}` });
+      k.log.info("session_os_stop", { callsign, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
       this.setState("stopped");
       return;
     }
-    k.log.warn("session_exited", { callsign, why: `процесс claude вышел, ${words(x)}` });
+    k.log.warn("session_exited", { callsign, why: `процесс ${this.harness} вышел, ${words(x)}` });
     k.meter.count("session.crash");
     // процесс не запустился, потому что папки сессии больше нет: вторая попытка ничего не даст — причина прямо в строке
     if (/no such file or directory|ENOENT|cannot find the path/i.test(words(x)) && !existsSync(this.rec.cwd)) {
@@ -423,21 +401,20 @@ export class Session {
     this.wake();
     let killing = false;
     if (busy) {
-      this.engine.interrupt();
-      void Promise.resolve(run.q.interrupt()).catch(() => {});
+      void run.wire.interrupt().catch(() => {});
       killing = !(await this.turn(STEP_MS));
       if (killing) late(`нет итога хода после прерывания за ${STEP_MS / 1000} с — kill`);
     }
     const gone = () => within(k.clock, run.done.then(() => true), STEP_MS, () => false);
     if (!killing) {
-      run.q.close();
+      run.wire.close();
       killing = !(await gone());
       if (killing) late(`нет выхода процесса после закрытия ввода за ${STEP_MS / 1000} с — kill`);
     }
     if (!killing) return;
     (await run.hold).destroy();
     if (!(await gone())) throw new Error(`${callsign}: процесс не вышел и через ${STEP_MS / 1000} с после kill`);
-    run.q.close();
+    run.wire.close();
   }
 
   async stop(): Promise<void> {
@@ -459,12 +436,11 @@ export class Session {
     const run = this.run;
     if (!run || !isBusy(this.state)) return true;
     const ended = this.turn(STEP_MS);
-    this.engine.interrupt();
-    void Promise.resolve(run.q.interrupt()).catch(() => {});
+    void run.wire.interrupt().catch(() => {});
     return ended;
   }
 
-  /** Откат разговора до записи at включительно: процесс снимается и поднимается на том же разговоре — его обрезает SDK при запуске.
+  /** Откат разговора до записи at включительно: процесс снимается и поднимается на том же разговоре — его обрезает харнес при запуске.
    *  Ход уже прерван halt(): итог хода пришёл, а состояние idle может прийти следующим сообщением — второго прерывания нет. */
   async rewind(at: string): Promise<void> {
     const run = this.run;
@@ -494,17 +470,12 @@ export class Session {
     for (const id of gone) this.tell({ t: "queue", id, status: "cancelled" });
   }
 
-  /** Переводчик сообщений процесса: свой у каждого запуска. */
-  private translator(): Translator {
-    return claudeTranslator((id) => this.said.has(id), () => this.k.clock.now());
-  }
-
   /** Откат записан в разговор: отметка «открыт до записи перед сообщением id» — чтение истории и лента записи после неё не показывают.
    *  Сообщения нет среди записей машины (разговор старше истории) — отметка ничего не скрывает. */
   rewound(id: string, by: string, text: string): void {
     const at = this.rec.talk ? this.k.talk.find(this.rec.talk, id) : undefined;
     if (at === undefined) this.k.log.warn("rewind_mark", { callsign: this.callsign, why: `сообщения ${id} нет среди записей разговора на машине: история покажет и ушедшее` });
-    this.record({ kind: "mark", what: "open", upto: at === undefined ? (this.rec.seq ?? 0) : at - 1, harness: "claude", way: "own", by, text });
+    this.record({ kind: "mark", what: "open", upto: at === undefined ? (this.rec.seq ?? 0) : at - 1, harness: this.harness, way: "own", by, text });
   }
 
   /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной, дописывает в файл разговора журнала машины и отдаёт модулям.

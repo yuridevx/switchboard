@@ -1,0 +1,63 @@
+// Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
+// разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
+import type { EngineRecord, Live, SessionState } from "@sb/protocol";
+import type { Hold } from "../holders.ts";
+import type { Line } from "./troubles.ts";
+
+/** Как поднят процесс: spawn — новый разговор; resume — свой разговор продолжается; fork — копия чужой памяти; attach — процесс пережил подмену Host. */
+export type Launch = "spawn" | "resume" | "attach" | "fork";
+
+/** Что одно событие харнеса дало флоту. records, live, lines — записи разговора, живые куски ленты и строки журнала машины.
+ *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; answered — модель ответила в основном разговоре;
+ *  ended — конец хода; conversation — харнес ведёт другой свой разговор (cleared — он начал его заново: очистка);
+ *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего. */
+export type Step = {
+  records: EngineRecord[]; live: Live[]; lines: Line[];
+  state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean;
+};
+
+/** Ввод сессии: номер сообщения, содержимое и поля срочности — их понимает движок. */
+export type Input = { id: string; content: unknown } & Record<string, unknown>;
+
+/** Один запуск процесса харнеса глазами ядра. */
+export type Wire = {
+  /** события процесса по порядку; поток кончается с процессом */
+  steps: AsyncIterable<Step>;
+  /** процесс готов принимать ввод; false — отказал или вышел раньше */
+  ready(): Promise<boolean>;
+  /** прервать идущий ход: его конец — «прерван» */
+  interrupt(): Promise<void>;
+  /** закрыть ввод: процесс выходит сам */
+  close(): void;
+  /** метод харнеса по имени: чего он не умеет — отказ словом */
+  call(name: string, args: unknown[]): Promise<unknown>;
+  /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
+  fit(servers: Record<string, unknown>): Promise<Record<string, string>>;
+};
+
+export type StartOpts = {
+  /** свой разговор харнеса и папка сессии */
+  id: string; cwd: string;
+  start: Launch;
+  /** fork — чья память копируется; upto — до какого сообщения харнеса она берётся; title — заголовок нового разговора */
+  fork?: string; upto?: string; title?: string;
+  /** опции запуска, собранные ядром из вкладов модулей */
+  options: Record<string, unknown>;
+  input: AsyncIterable<Input>;
+  /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */
+  hold(o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }): Hold;
+  /** номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро */
+  sent(id: string): boolean;
+  now(): number;
+};
+
+export interface Engine {
+  /** имя харнеса: оно стоит в записях разговора и в журнале */
+  readonly harness: string;
+  /** Поднять процесс. Бросает, если процесса нет и не будет. */
+  start(o: StartOpts): Wire;
+  /** у разговора есть память: по ней решают, продолжать его или начинать */
+  has(id: string): Promise<boolean>;
+  /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. upto — память после отката ещё хранит ушедшее. */
+  ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
+}
