@@ -5,6 +5,7 @@
 import { claudeTranslator as translate, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
+import { memoryFiles, memoryPlace } from "./memory.ts";
 import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
 import { troubles, type Line } from "./troubles.ts";
 
@@ -142,6 +143,7 @@ export function claudeEngine(sdk: ClaudeSdk): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
+    memory: { files: memoryFiles, place: memoryPlace },
 
     ask(name, id, cwd, args, upto) {
       if (!SESSION_FNS.has(name)) return undefined;

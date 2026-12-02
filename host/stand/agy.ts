@@ -1,0 +1,149 @@
+// Поддельный agy: агент Google Antigravity в режиме сервера ACP (JSON-RPC 2.0, по одному JSON на строку) у поддельного держателя.
+// Сам отвечает на initialize, session/new, session/resume, session/set_model; ход ведёт тест: куски ответа, вызовы инструментов, их итоги,
+// вопрос о разрешении и конец хода. На session/cancel сам завершает идущий ход «cancelled»; на закрытие ввода выходит с кодом 0 (held.ts).
+// Память разговора — файл <папка данных>/antigravity-cli/conversations/<номер>.db: появляется с первым ходом, по ней session/resume
+// продолжает разговор — как у настоящего, неизвестный разговор — ошибка JSON-RPC.
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { FakeHeld } from "./held.ts";
+import { signal, until } from "./signal.ts";
+
+/** Файл agy стенда: держатель, которому заказан процесс с этой командой, поднимает поддельный agy. Самого файла нет. */
+export const AGY_BIN = "stand-agy";
+
+type Msg = { jsonrpc?: string; id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string } };
+/** Счёт токенов хода, как его называет ACP. */
+export type AgyUsage = { inputTokens: number; outputTokens: number; cachedReadTokens?: number; cachedWriteTokens?: number };
+
+export class FakeAgy extends FakeHeld {
+  /** версия, которую agy называет в ответе на initialize */
+  version = "1.13.3";
+  /** запросы клиента по порядку: метод и параметры */
+  requests: Array<{ method: string; params: any }> = [];
+  /** уведомления клиента: session/cancel */
+  notes: Array<{ method: string; params: any }> = [];
+  /** принятые ходы: параметры session/prompt */
+  prompts: Array<{ sessionId: string; prompt: Array<{ type: string; text?: string }> }> = [];
+  /** свой разговор: выдан session/new или продолжен session/resume */
+  sid = "";
+  /** на session/cancel ход не завершается: процесс не отвечает на прерывание */
+  noCancel = false;
+  /** номер идущего session/prompt: ответ на него — конец хода */
+  private turn: number | string | undefined;
+  private answers = new Map<string, (r: { result?: any; error?: Msg["error"] }) => void>();
+  private seq = 0;
+
+  /** Папка данных agy — из аргумента --gemini-dir. */
+  get dir(): string {
+    return this.args[this.args.indexOf("--gemini-dir") + 1]!;
+  }
+
+  /** Файл памяти разговора. */
+  conversation(id: string): string {
+    return join(this.dir, "antigravity-cli", "conversations", `${id}.db`);
+  }
+
+  /** Идёт ли ход. */
+  get busy(): boolean {
+    return this.turn !== undefined;
+  }
+
+  /** Запросы клиента с этим методом. */
+  of(method: string): any[] {
+    return this.requests.filter((r) => r.method === method).map((r) => r.params);
+  }
+
+  protected line(m: Msg): void {
+    signal();
+    // ответ клиента на запрос агента
+    if (m.method === undefined) {
+      const w = this.answers.get(String(m.id));
+      this.answers.delete(String(m.id));
+      w?.({ ...(m.error ? { error: m.error } : { result: m.result }) });
+      return;
+    }
+    if (m.id === undefined) {
+      this.notes.push({ method: m.method, params: m.params });
+      // настоящий agy на прерывание завершает идущий session/prompt причиной cancelled
+      if (m.method === "session/cancel" && this.turn !== undefined && !this.noCancel) this.end("cancelled");
+      return;
+    }
+    this.requests.push({ method: m.method, params: m.params });
+    const p = m.params ?? {};
+    if (m.method === "initialize") this.reply(m.id, { protocolVersion: 1, agentInfo: { name: "antigravity", version: this.version }, agentCapabilities: { loadSession: true } });
+    else if (m.method === "session/new") {
+      this.sid = randomUUID();
+      this.reply(m.id, { sessionId: this.sid });
+    } else if (m.method === "session/resume") {
+      if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
+      this.sid = String(p.sessionId);
+      this.reply(m.id, {});
+    } else if (m.method === "session/set_model") this.reply(m.id, {});
+    else if (m.method === "session/prompt") {
+      this.prompts.push(p);
+      this.turn = m.id;
+      // память разговора — с первого хода
+      mkdirSync(join(this.dir, "antigravity-cli", "conversations"), { recursive: true });
+      writeFileSync(this.conversation(String(p.sessionId)), "");
+    } else this.fail(m.id, -32601, `Method not found: ${m.method}`);
+  }
+
+  private reply(id: number | string, result: unknown): void {
+    this.write({ jsonrpc: "2.0", id, result });
+  }
+
+  private fail(id: number | string, code: number, message: string): void {
+    this.write({ jsonrpc: "2.0", id, error: { code, message } });
+  }
+
+  private update(update: Record<string, unknown>): void {
+    this.write({ jsonrpc: "2.0", method: "session/update", params: { sessionId: this.sid, update } });
+  }
+
+  /** Кусок текста ответа. */
+  say(text: string): void {
+    this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+  }
+
+  /** Кусок рассуждения. */
+  think(text: string): void {
+    this.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
+  }
+
+  /** Вызов инструмента начат. kind — вид ACP: execute, edit, read, search, fetch, other. */
+  call(id: string, name: string, kind: string, input: Record<string, unknown>): void {
+    this.update({ sessionUpdate: "tool_call", toolCallId: id, name, title: name, status: "in_progress", kind, rawInput: input });
+  }
+
+  /** Итог инструмента: вывод — полем output; ошибка — строкой. */
+  result(id: string, output: string, failed = false): void {
+    this.update({ sessionUpdate: "tool_call_update", toolCallId: id, status: failed ? "failed" : "completed", rawOutput: failed ? output : { output } });
+  }
+
+  /** Конец хода: ответ на идущий session/prompt. */
+  end(stopReason = "end_turn", usage?: AgyUsage): void {
+    if (this.turn === undefined) throw new Error(`${this.id}: хода нет — завершать нечего`);
+    const id = this.turn;
+    this.turn = undefined;
+    this.reply(id, { stopReason, ...(usage ? { usage } : {}) });
+  }
+
+  /** Вопрос о разрешении: ответ клиента — выбор варианта или отмена. */
+  ask(toolCall: { toolCallId: string; name: string; rawInput?: Record<string, unknown> }, options: Array<{ optionId: string; kind: string; name?: string }>): Promise<any> {
+    const id = `agy-${++this.seq}`;
+    return new Promise((resolve) => {
+      this.answers.set(id, (r) => resolve(r.error ? { error: r.error } : r.result));
+      this.write({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId: this.sid, toolCall, options } });
+    });
+  }
+
+  /** Барьер: запрос агента, которого клиент не знает, — тем же путём, что события процесса; пришёл отказ — клиент разобрал всё, что было до него. */
+  async settle(): Promise<void> {
+    const id = `mark-${++this.seq}`;
+    let back = false;
+    this.answers.set(id, () => void (back = true));
+    this.write({ jsonrpc: "2.0", id, method: "_stand/mark", params: {} });
+    await until(() => back, `метка ${this.id}`);
+  }
+}

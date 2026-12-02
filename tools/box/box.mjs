@@ -19,7 +19,7 @@ import * as docs from "./docs.mjs";
 import * as queue from "./queue.mjs";
 import * as github from "./github.mjs";
 import { killHolders, killTree } from "./holders.mjs";
-import { MODELS, serve } from "./model.mjs";
+import { AGY_MODELS, MODELS, serve } from "./model.mjs";
 import * as telegram from "./telegram.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -31,7 +31,10 @@ const FLEET = "box", DEVICE = "cli", MACHINES = ["m1", "m2"], KEY = "box";
 const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // sites — своих поддоменов на одном компьютере нет: сайт флота в коробке выкладывается и хранится (его читает служба документов),
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
-const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"])].join(" ");
+// харнес agy — настоящая программа: коробка её не качает, а получает файл в SB2_BOX_AGY (закреплённый выпуск — host/src/agy.ts);
+// без него сессий на аккаунтах Antigravity в коробке нет
+const agy = process.env.SB2_BOX_AGY;
+const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(agy ? [] : ["agy"])].join(" ");
 const ACCOUNTS = ["a", "b"];
 const DIALECTS = ["openai", "meta"];
 const UP_MS = 60_000; // предел подъёма одной части
@@ -75,7 +78,7 @@ function start(name, file, args, env, stdin = "ignore") {
 /** Служба машины на переднем плане. После обновления себя она выходит с кодом 3: в системе её поднимает ОС, здесь — коробка. */
 function keep(name, bin, home, gitconfig) {
   // общий файл настроек git машины — коробки: в нём подмена адреса GitHub на репозиторий с диска
-  const child = start("keeper-" + name, bin, ["run"], { SB_HOME: home, GIT_CONFIG_GLOBAL: gitconfig });
+  const child = start("keeper-" + name, bin, ["run"], { SB_HOME: home, GIT_CONFIG_GLOBAL: gitconfig, ...(agy ? { SB_AGY: agy } : {}) });
   child.on("exit", (code) => { if (code === 3 && !down) keep(name, bin, home, gitconfig); });
 }
 const tails = () => [...new Set(parts.map((p) => p.name)), "model"].filter((name) => fs.existsSync(path.join(state, name + ".log"))).map((name) => `── ${name}\n${fs.readFileSync(path.join(state, name + ".log"), "utf8").split("\n").slice(-12).join("\n")}`).join("\n");
@@ -175,6 +178,8 @@ async function up() {
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
   // два аккаунта Claude: их адрес — тот же двойник модели, он узнаёт аккаунт по токену без ключа провайдера
   for (const a of ACCOUNTS) await call("keys.set", { name: `${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
+  // два аккаунта Antigravity: вход меняет и вызовы принимает тот же двойник (язык Antigravity), аккаунт он узнаёт по токену
+  if (agy) for (const a of ACCOUNTS) await call("keys.set", { name: `${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   await call("project.set", { project: "box", name: "Коробка", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"] }, admin);
@@ -185,7 +190,7 @@ async function up() {
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_TG_HUMAN: human };
+  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0] };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));

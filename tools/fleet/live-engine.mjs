@@ -4,24 +4,11 @@
 // Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса.
 import { fleetTool } from "@sb/protocol";
-import { answerOf, callsOf, check, resultOf } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { answerOf, callsOf, check, resultOf, TOOLS } from "./harness.mjs";
+import { say, turn as script } from "./turn.mjs";
 
-/** Инструменты харнеса для родов действий — как их называет его движок: имя и поля даёт таблица родов движка.
- *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения. */
-const HARNESS = {
-  claude: {
-    command: (command) => tool("Bash", { command }),
-    write: (path, content) => tool("Write", { file_path: path, content }),
-    read: (path) => tool("Read", { file_path: path }),
-    search: (query, path) => tool("Grep", { pattern: query, path }),
-    fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
-    asks: (path, content) => tool("Write", { file_path: path, content }),
-  },
-};
-const harness = process.env.SB2_HARNESS ?? "claude";
-const H = HARNESS[harness];
-if (!H) throw new Error(`харнеса ${harness} в таблице сьюта нет: ${Object.keys(HARNESS).join(", ")}`);
+// инструменты харнеса для родов действий — таблица обвязки: ею же обвязка держит ход на шаге сценария
+const H = TOOLS;
 
 const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 const kinds = (records) => records.map((r) => r.kind).join(" ");
@@ -95,12 +82,14 @@ await check(async (t) => {
     return short(text);
   });
 
-  await partTurn("Ф13 расход вызова: запись ответа несёт модель и токены входа и выхода; счёт — один на вызов модели", async () => {
+  await partTurn("Ф13 расход вызова: запись ответа несёт модель и токены входа и выхода; счёт — не больше одного на вызов модели", async () => {
     const before = counted(await s.records()).length;
     const { records } = await s.turn(script(H.command("echo расход"), say("готово")));
     const outs = counted(records);
-    // вызовов модели в ходе два: ответ с вызовом команды и ответ текстом
-    if (outs.length !== 2) throw new Error(`записей ответа со счётом ${outs.length}, вызовов модели в ходе 2`);
+    // вызовов модели в ходе два: ответ с вызовом команды и ответ текстом. Харнес, который называет токены каждого вызова, даёт две записи со счётом;
+    // харнес, который называет их только за ход (agy: счёт несёт ответ на ход), — одну, на последнем ответе
+    if (outs.length < 1 || outs.length > 2) throw new Error(`записей ответа со счётом ${outs.length}, вызовов модели в ходе 2`);
+    if (!records.at(-2) || records.at(-2).kind !== "out" || !records.at(-2).usage) throw new Error("последний ответ хода без счёта токенов");
     for (const r of outs) if (!r.model || !(r.usage.in > 0) || !(r.usage.out > 0)) throw new Error(`счёт вызова: ${short({ model: r.model, usage: r.usage })}`);
     return `вызовов до хода ${before}, в ходе ${outs.length} · ${outs[0].model} · вход ${outs[0].usage.in}, выход ${outs[0].usage.out}${outs[0].usage.cached !== undefined ? `, из кэша ${outs[0].usage.cached}` : ""}`;
   });

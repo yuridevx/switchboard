@@ -18,7 +18,6 @@ import { GEMINI } from "@sb/protocol";
 import { AGY, agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
-import { memoryFiles, memoryPlace } from "./engine/memory.ts";
 import { fleetPrompt } from "./prompt.ts";
 import { Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
@@ -630,7 +629,8 @@ export class Kernel {
         config: <T>() => (config?.[m.name] ?? {}) as T,
         cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
         module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
-        memory: { of: (s) => memoryFiles(s.info.sessionId, s.info.cwd), place: memoryPlace },
+        // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
+        memory: { of: (s) => this.engine(s.spec).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd) },
         clock: this.clock,
         meter: this.meter,
       };

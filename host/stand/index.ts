@@ -1,4 +1,5 @@
 // Стенд Host: настоящее ядро на поддельных SDK, связи, службах, держателях и часах. Хранилище и журнал — во временной папке.
+// Файл agy у ядра — файл стенда: его процесс у держателя — поддельный agy (agy.ts).
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,13 +9,14 @@ import type { Module } from "../src/core/contract.ts";
 import { Kernel, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
 import type { CoreRecord } from "../src/core/store.ts";
+import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
-import { FakeHolders, type FakeProc } from "./holders.ts";
+import { FakeAgy, FakeHolders, type FakeProc } from "./holders.ts";
 import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 
-export { FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
-export type { FakeProc, FakeQuery };
+export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
+export type { AgyUsage, FakeProc, FakeQuery };
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
 export const callEnd = (usage: Record<string, unknown> = {}, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_delta", usage } });
@@ -145,6 +147,8 @@ export type Stand = {
   /** открыть сессию и дождаться готовности */
   open(name: string, spec?: Record<string, unknown>, from?: string): Promise<{ s: Session; proc: FakeProc; q: FakeQuery }>;
   proc(callsign: string): FakeProc;
+  /** нынешний процесс agy сессии */
+  agy(callsign: string): FakeAgy;
   /** Барьер ввода: метка тем же путём, что ввод сессии, — очередь ядра, SDK, процесс; пришла — всё, что ядро отдало процессу до неё, у процесса. */
   settle(callsign: string): Promise<void>;
   /** ход: занята → события → итог → свободна */
@@ -177,7 +181,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, holders, config: o.config, connect: link.connect, transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: () => AGY_BIN, holders, config: o.config, connect: link.connect, transport: services, clock, exit: (c) => void exits.push(c),
   });
   const st: Stand = {
     kernel, sdk, holders, link, services, clock, home, dir, exits,
@@ -199,6 +203,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
       return { s: kernel.sessions.get(callsign)!, proc: holders.procs.get(callsign)!, q: sdk.last(callsign)! };
     },
     proc: (callsign) => holders.procs.get(callsign)!,
+    agy: (callsign) => holders.agys.get(callsign)!,
     async settle(callsign) {
       const id = newId("m");
       kernel.sessions.get(callsign)!.input("", { mark: id } as never);

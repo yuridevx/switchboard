@@ -4,8 +4,8 @@
 // Вызовы модели agy шлёт прокси машины: адрес с позывным сессии в пути — своих заголовков сессии у agy нет.
 // Чего agy не несёт: хуки, плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { Refusal, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
@@ -120,7 +120,7 @@ export function agyEngine(a: AgyOpts): Engine {
       let wake = () => {};
       let over = false;
       const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...s }); wake(); };
-      void hold.exited.then(() => { over = true; wake(); });
+      void hold.exited.then(() => { dropAsks(); over = true; wake(); });
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -129,6 +129,9 @@ export function agyEngine(a: AgyOpts): Engine {
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = o.start === "attach";
       const waiting: Input[] = [];
       let closing = false;
+      /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
+      const asking = new Set<AbortController>();
+      const dropAsks = () => { for (const a of asking) a.abort(); asking.clear(); };
 
       const out = (usage?: Usage): EngineRecord[] => {
         if (!parts.length && !usage) return [];
@@ -162,6 +165,7 @@ export function agyEngine(a: AgyOpts): Engine {
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
       function finish(stop: string, usage: any, why?: string): void {
         const u: Usage | undefined = usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}) } : undefined;
+        dropAsks();
         const end = interrupted ? "interrupted" : (STOPS[stop] ?? "error");
         const records: EngineRecord[] = [...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? `agy остановил ход: ${stop}` } : {}) }];
         emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle" });
@@ -185,8 +189,11 @@ export function agyEngine(a: AgyOpts): Engine {
           // вопрос о разрешении: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method !== "session/request_permission") throw new Error(`${method}: Host этого не умеет`);
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
-          emit({ state: "waiting" });
-          const answer = await o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId });
+          const stop = new AbortController();
+          asking.add(stop);
+          // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
+          emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting" });
+          const answer = await o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId, signal: stop.signal }).finally(() => asking.delete(stop));
           emit({ state: "busy" });
           const pick = options.find((x) => x.kind === (answer.behavior === "allow" ? "allow_once" : "reject_once")) ?? options[0];
           return pick ? { outcome: { outcome: "selected", optionId: pick.optionId } } : { outcome: { outcome: "cancelled" } };
@@ -265,6 +272,16 @@ export function agyEngine(a: AgyOpts): Engine {
     },
 
     has: async (id) => existsSync(join(conversations, `${id}.db`)),
+    // память разговора agy — его база и всё с его номером в папке данных: рабочая папка в раскладку не входит
+    memory: {
+      files(id) {
+        const root = join(a.dir, "antigravity-cli");
+        if (!existsSync(join(conversations, `${id}.db`))) return { root, files: [] };
+        const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
+        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
+      },
+      place: () => join(a.dir, "antigravity-cli"),
+    },
     ask: () => undefined,
   };
 }

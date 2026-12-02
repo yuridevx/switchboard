@@ -173,7 +173,8 @@ const AGY_SERVICE = {
   },
   fetchUserInfo: { userSettings: {}, regionCode: "US" },
   fetchAdminControls: {},
-  listExperiments: { experimentIds: [], flags: [] },
+  // с этими флагами agy отдаёт модели инструменты серверов MCP (опыт 2 дек.: без них сервер подключён, а инструмента у модели нет)
+  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp"].map((name) => ({ name, boolValue: true })) },
 };
 /** Аккаунты, которым двойник уже отказал по лимиту: их квота называет пять часов канала закрытыми — как у Google после настоящего 429.
  *  Единственное состояние двойника: без него машина, спросив квоту после отказа, вернула бы вызов на тот же аккаунт. */
