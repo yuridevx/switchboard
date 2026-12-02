@@ -1,7 +1,7 @@
-import { accountList, analyticsQuery, answer, buildsDeploy, buildsList, contract, createApi, type Frame, invite, keeperState, keysList, ledgerRead, machineDirs, machineJournal, message, messageCancel, obsRecent, obsStats, passes, peopleList, peopleSet, pointsHistory, pointsList, prefsGet, prefsSet, profileList, profileView, reachDevices, revoke, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, whoami } from "@sb/protocol";
+import { accountList, analyticsQuery, answer, buildsDeploy, buildsList, contract, createApi, type Frame, invite, keeperState, keysList, ledgerRead, machineDirs, machineJournal, message, messageCancel, obsRecent, obsStats, passes, peopleList, peopleSet, pointsList, prefsGet, prefsSet, profileList, profileView, reachDevices, revoke, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, talkFind, whoami } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { fold, type Local } from "./chat/fold.ts";
-import { nPoints, nTools, nTurns } from "./lib/time.ts";
+import { nPoints, nTools } from "./lib/time.ts";
 import { toolLook } from "./chat/tools.ts";
 import { done, type Ev, peer, reply, researchTurn, say, seated, siteTurn, text } from "./mock/convo.ts";
 import { createMock } from "./mock/fleet.ts";
@@ -82,7 +82,6 @@ describe("свёртка разговора", () => {
   });
   it("числительные склоняются одной функцией", () => {
     expect([1, 2, 4, 5, 11, 21, 24, 112].map(nPoints)).toEqual(["1 точка", "2 точки", "4 точки", "5 точек", "11 точек", "21 точка", "24 точки", "112 точек"]);
-    expect(nTurns(2)).toBe("2 хода");
     expect(nTools(24)).toBe("24 инструмента");
   });
 });
@@ -125,7 +124,7 @@ describe("мок флота", () => {
       () => api.call(whoami, {}), () => api.call(peopleList, {}), () => api.call(passes, {}), () => api.call(sessionHistory, { to: "site@laptop" }), () => api.call(sessionWatch, { to: "site@laptop" }),
       () => api.call(sessionCall, { to: "site@laptop", method: "contextUsage" }), () => api.call(accountList, { to: "@laptop" }), () => api.call(profileList, { to: "@laptop" }), () => api.call(profileView, { to: "@laptop", pieces: ["base", "web"] }),
       () => api.call(machineDirs, { to: "@laptop" }), () => api.call(machineJournal, { to: "@server" }), () => api.call(keeperState, { to: ".keeper@server" }),
-      () => api.call(buildsList, {}), () => api.call(ledgerRead, {}), () => api.call(pointsList, {}), () => api.call(pointsHistory, { sid: m.state.archive[0].sid }), () => api.call(reachDevices, {}), () => api.call(prefsGet, { scope: "me" }),
+      () => api.call(buildsList, {}), () => api.call(ledgerRead, {}), () => api.call(pointsList, {}), () => api.call(talkFind, {}), () => api.call(sessionHistory, { talk: "talk-site@laptop" }), () => api.call(reachDevices, {}), () => api.call(prefsGet, { scope: "me" }),
       () => api.call(keysList, {}), () => api.call(analyticsQuery, { by: "model", since: "2026-11-01", until: "2026-11-07" }), () => api.call(obsRecent, {}), () => api.call(obsStats, { since: T - 7_200_000, until: T }),
     ];
     for (const c of calls) await expect(c()).resolves.toBeDefined();
@@ -206,11 +205,11 @@ describe("мок флота", () => {
     expect(callsign).toBe("probe@server");
     expect(deltas.at(-1)).toMatchObject({ type: "roster.delta", sessions: [{ callsign: "probe@server" }] });
     await expect(api.call(sessionOpen, { to: "@server", spec: { name: "probe", cwd: "~/x", key: "claude", model: "claude-fable-5-2" } })).rejects.toMatchObject({ word: "name_taken" });
-    const found = await api.call(pointsList, { q: "шапка" });
-    expect(found.sessions[0]).toMatchObject({ callsign: "site@laptop" });
-    expect(found.sessions[0].hit).toMatch(/[Шш]апк/);
+    const found = await api.call(talkFind, { q: "шапка", session: "site@laptop" });
+    expect(found.talks).toMatchObject([{ session: "site@laptop", machine: "laptop" }]);
+    expect(found.talks[0].hit!.text).toMatch(/[Шш]апк/);
     const was = await api.call(sessionHistory, { to: "site@laptop" });
-    const up = await api.call(sessionOpen, { to: "@server", spec: {}, source: { session: found.sessions[0].callsign, move: true } });
+    const up = await api.call(sessionOpen, { to: "@server", spec: {}, source: { talk: found.talks[0].talk, move: true } });
     expect(up.callsign).toBe("site@server");
     const now = await api.call(sessionHistory, { to: "site@server" });
     expect(now.talk).toBe(was.talk);

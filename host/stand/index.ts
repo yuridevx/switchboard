@@ -10,10 +10,10 @@ import type { Session } from "../src/core/session.ts";
 import type { CoreRecord } from "../src/core/store.ts";
 import { FakeClock } from "./clock.ts";
 import { FakeHolders, type FakeProc } from "./holders.ts";
-import { FakeSdk, type FakeQuery } from "./sdk.ts";
+import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 
-export { FakeClock, FakeHolders, FakeSdk, StartError, signal, until };
+export { FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
 export type { FakeProc, FakeQuery };
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */

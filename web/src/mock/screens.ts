@@ -2,25 +2,9 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNELS, MODE_WORD, visible } from "@sb/protocol";
+  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNELS, MODE_WORD } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
-/** Вход инструмента Claude Code из общих полей рода действия — в файле разговора он лежит как у харнеса. */
-const native = (kind: string, i: Record<string, unknown>): Record<string, unknown> =>
-  kind === "command" ? { command: i.command, description: i.description } : kind === "read" ? { file_path: i.path } : kind === "edit" ? { file_path: i.path, old_string: i.old, new_string: i.new }
-  : kind === "search" ? { pattern: i.query, path: i.path, glob: i.glob } : i;
-/** Разговор мока файлом разговора Claude Code: в таком виде его хранит точка архива — сообщения человека и модели, вызовы и их результаты; концов хода в файле нет. */
-export function claudeFile(records: TalkRecord[]): Array<Record<string, any>> {
-  return visible(records).flatMap((r): Array<Record<string, any>> => {
-    const base = { uuid: `r${r.seq}`, timestamp: new Date(r.at).toISOString(), ...(r.under ? { parent_tool_use_id: r.under } : {}) };
-    if (r.kind === "in") return [{ ...base, type: "user", uuid: r.id ?? base.uuid, message: { role: "user", content: r.tag ? `<fleet from="${r.from}" kind="${r.tag.kind}">\n${r.text}\n</fleet>` : r.text } }];
-    if (r.kind === "tool") return [{ ...base, type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: r.id, content: r.text, ...(r.error ? { is_error: true } : {}) }] } }];
-    if (r.kind !== "out") return [];
-    const content = r.parts.map((p) => (p.t === "text" ? { type: "text", text: p.text } : p.t === "think" ? { type: "thinking", thinking: p.text } : { type: "tool_use", id: p.id, name: p.tool, input: native(p.kind, p.input) }));
-    const usage = r.usage && { input_tokens: r.usage.in, output_tokens: r.usage.out, cache_read_input_tokens: r.usage.cached ?? 0, cache_creation_input_tokens: r.usage.written ?? 0 };
-    return [{ ...base, type: "assistant", message: { id: `msg_${r.seq}`, role: "assistant", model: r.model, content, ...(usage ? { usage } : {}) } }];
-  });
-}
 export type MockCtx = {
   /** ручной порядок траты аккаунтов Claude */ spend: { order: string[] | null };
   now: () => number; T: number; ME: string; MY_ADDR: string;
@@ -272,36 +256,20 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (f.stop || f.move) c.setRow(cs, { state: "stopped", doing: undefined });
       return { point: "p" + (a?.points ?? 1), ...place };
     },
+    /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива, новые первыми. Разговор сессии — тот, что она вела на последней точке. */
     "points.list": (f) => {
-      if (f.sid) {
-        const s = c.need(archive.find((a) => a.sid === f.sid), "такой сессии в архиве нет");
+      const seen = (a: ArchSession) => ({ ...a, live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped", ...(c.places.get(a.sid)?.at(-1) ? { talk: c.places.get(a.sid)!.at(-1)!.talk } : {}) });
+      const fresh = [...archive].sort((a, b) => b.last - a.last);
+      if (f.sid || f.talk) {
+        const s = f.sid ? c.need(archive.find((a) => a.sid === f.sid), `сессии ${f.sid} в архиве нет`) : fresh.find((a) => c.places.get(a.sid)?.some((p) => p.talk === f.talk));
+        // у разговора сессии без архива точек нет: по talk это пустой ответ
+        if (!s) return { sessions: [], points: [], more: false };
         const pts = c.archPoints(s);
-        // разговор сессии — тот, что она вела на последней точке
-        const held = c.places.get(s.sid)?.at(-1)?.talk;
-        return { sessions: [{ ...s, ...(held ? { talk: held } : {}) }], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), more: false };
+        return { sessions: [seen(s)], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), more: false };
       }
-      const q = String(f.q ?? "").trim().toLowerCase();
-      const found = archive.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since)).flatMap((a) => {
-        const row = { ...a, live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped" };
-        if (!q) return [row];
-        const line = claudeFile(c.talk(a.callsign)).flatMap((e) => (e.type === "assistant" ? (e.message.content as any[]).filter((b) => b.type === "text").map((b) => String(b.text)) : typeof e.message?.content === "string" ? [e.message.content] : [])).flatMap((t) => t.split("\n")).find((l) => l.toLowerCase().includes(q));
-        const hit = line ?? (a.title?.toLowerCase().includes(q) ? a.title : undefined);
-        return hit ? [{ ...row, hit: hit.slice(0, 160), hitPoint: `p${Math.max(1, a.points - 1)}` }] : [];
-      });
-      return { sessions: found.sort((a, b) => (f.order === "tokens" ? (b.tokens ?? 0) - (a.tokens ?? 0) : b.last - a.last)), more: false };
-    },
-    "points.history": (f) => {
-      const s = c.need(archive.find((a) => a.sid === f.sid), "такой сессии в архиве нет");
-      const file = claudeFile(c.talk(s.callsign));
-      const all = file.length ? file : [{ type: "user", uuid: "h1", message: { role: "user", content: "Продолжи с прошлого раза." } }, { type: "assistant", uuid: "h2", message: { id: "mh2", content: [{ type: "text", text: `Работа по «${s.title}» доведена до точки. Тесты зелёные.` }] } }];
-      const end = f.before ? Math.max(0, all.findIndex((e) => e.uuid === f.before)) : all.length;
-      const start = Math.max(0, end - (f.limit ?? 80));
-      return { events: all.slice(start, end), more: start > 0, point: f.point ?? `p${s.points}` };
-    },
-    "points.calls": (f) => {
-      const s = c.need(archive.find((a) => a.sid === f.sid), "такой сессии в архиве нет");
-      const n = 6 + (s.points % 5);
-      return { point: f.point ?? `p${s.points}`, calls: Array.from({ length: n }, (_, i) => ({ call: `c${i}`, at: s.last - (n - i) * 4 * MIN, model: s.model ?? "claude-fable-5-2", input: 1200 + i * 310, output: 400 + i * 95, cacheRead: 38_000 + i * 2100, cacheWrite: i ? 900 : 41_000, cost: Math.round((0.04 + i * 0.011) * 1000) / 1000 })) };
+      const limit = Math.min(f.limit ?? 50, 200);
+      const found = fresh.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
+      return { sessions: found.slice(0, limit).map(seen), more: found.length > limit };
     },
     "points.delete": (f) => {
       const i = archive.findIndex((a) => a.sid === f.sid);

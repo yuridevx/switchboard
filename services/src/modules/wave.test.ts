@@ -1,12 +1,13 @@
-// Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, страницы разговора,
-// вызовы модели, хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
+// Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, каталог,
+// хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ArchPoint, type ArchSession, type HostMetrics, type KeyRow, type LedgerEvent, type ModelCall, type ObsRow, type SdkEvent, type SessionRow, sha256hex } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, type HostMetrics, type KeyRow, type LedgerEvent, type ObsRow, type SessionRow, sha256hex } from "@sb/protocol";
 import type { Env, Outside } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
 import { lead } from "./keys/contract.ts";
-import { blockKey, costOf, expiries } from "./archive/archive.ts";
+import { costOf } from "./analytics/analytics.ts";
+import { blockKey, expiries } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
@@ -87,7 +88,7 @@ describe("сервер MCP: внешний клиент", () => {
   it("ключи флота — инструменты: список без значений, запись — только админу", async () => {
     const s = stand();
     const names = ((await mcp(s, { jsonrpc: "2.0", id: 1, method: "tools/list" })).body.result.tools as { name: string }[]).map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["keys_list", "keys_set", "fleet_list", "obs_health", "points_calls"]));
+    expect(names).toEqual(expect.arrayContaining(["keys_list", "keys_set", "fleet_list", "obs_health", "points_list"]));
     expect(names).not.toContain("keys_value");
     const call = (name: string, args: object, as = "kyura1") => mcp(s, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, as);
     expect((await call("keys_set", { name: "deepseek", protocol: "anthropic", value: "sk-secret-1234" }, "kanya1")).body.result.isError).toBe(true);
@@ -616,9 +617,9 @@ describe("журнал флота: чтение вперёд", () => {
 
 /* ===== Архив ===== */
 
-type Put = { sid: string; point: string; lines?: object[]; chunk?: number; words?: string; tokens?: number; callsign?: string };
+type Put = { sid: string; point: string; lines?: object[]; chunk?: number; callsign?: string };
 
-/** Сохранить точку: файл разговора режется на блоки по chunk знаков; недостающие блоки загружаются. */
+/** Сохранить точку: память харнеса режется на блоки по chunk знаков; недостающие блоки загружаются. */
 async function save(s: Stand, p: Put, as = "klaptop") {
   const machine = s.whos.get(s.key(as))!.addr.slice(1);
   const text = (p.lines ?? [{ type: "user", uuid: p.sid + "-" + p.point, message: { role: "user", content: p.point } }]).map((l) => JSON.stringify(l)).join("\n") + "\n";
@@ -627,9 +628,8 @@ async function save(s: Stand, p: Put, as = "klaptop") {
   for (let i = 0; i < text.length; i += size) parts.push(text.slice(i, i + size));
   const hashes = await Promise.all(parts.map(sha256hex));
   const put = {
-    sid: p.sid, callsign: p.callsign ?? "site@" + machine, point: p.point, title: "Сессия " + p.sid, model: "claude-fable-5-2", ...(p.tokens !== undefined ? { tokens: p.tokens } : {}),
+    sid: p.sid, callsign: p.callsign ?? "site@" + machine, point: p.point,
     files: [{ path: `projects/x/${p.sid}.jsonl`, blocks: hashes, size: text.length }],
-    ...(p.words ? { text: [{ uuid: `${p.sid}-${p.point}-w`, role: "user", text: p.words }] } : {}),
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
   for (const [i, h] of hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, machine, h), await gzip(parts[i]!));
@@ -705,68 +705,23 @@ describe("архив: срок точек", () => {
   });
 });
 
-describe("архив: каталог, страницы разговора, вызовы модели, хозяин", () => {
-  it("каталог: не старше since, порядок по токенам, пометка «идёт сейчас», владелец машины", async () => {
+describe("архив: каталог и хозяин", () => {
+  it("каталог: не старше since, пометка «идёт сейчас», владелец машины", async () => {
     const s = stand();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000_000);
-    await save(s, { sid: "old", point: "p1", tokens: 900, callsign: "old@laptop" });
+    await save(s, { sid: "old", point: "p1", callsign: "old@laptop" });
     vi.setSystemTime(2_000_000);
-    await save(s, { sid: "mid", point: "p1", tokens: 100, callsign: "mid@laptop" });
+    await save(s, { sid: "mid", point: "p1", callsign: "mid@laptop" });
     vi.setSystemTime(3_000_000);
-    await save(s, { sid: "new", point: "p1", tokens: 500, callsign: "new@laptop", words: "выкладка" });
+    await save(s, { sid: "new", point: "p1", callsign: "new@laptop" });
     s.state.sessions = [{ callsign: "new@laptop", state: "busy", spec: { name: "new", cwd: "~" }, by: "~yuri@example.com", since: 1 }, { callsign: "old@laptop", state: "stopped", spec: { name: "old", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
     expect((await list(s)).sessions.map((x) => x.sid)).toEqual(["new", "mid", "old"]);
     expect((await list(s, { since: 2_000_000 })).sessions.map((x) => x.sid)).toEqual(["new", "mid"]);
-    expect((await list(s, { order: "tokens" })).sessions.map((x) => x.sid)).toEqual(["old", "new", "mid"]);
     const all = (await list(s)).sessions;
     // идёт сейчас — только та, что есть на машине и не остановлена
     expect(all.map((x) => [x.sid, !!x.live])).toEqual([["new", true], ["mid", false], ["old", false]]);
     expect(all[0]!.owner).toBe("~yuri@example.com");
-    expect((await list(s, { q: "выкладка", since: 2_500_000 })).sessions).toMatchObject([{ sid: "new", live: true }]);
-    expect((await list(s, { q: "выкладка", since: 3_500_000 })).sessions).toEqual([]);
-  });
-
-  it("страница разговора с конца читает только последние блоки файла; «раньше» идёт по uuid; ответ называет точку", async () => {
-    let gets = 0;
-    const base = stand();
-    const files = new Proxy(base.env.FILES, { get: (t, k) => (k === "get" ? (...a: [string]) => (gets++, t.get(...a)) : Reflect.get(t, k).bind?.(t) ?? Reflect.get(t, k)) });
-    const s = stand(base.fleet, { env: { FILES: files } as Partial<Env> });
-    const lines = Array.from({ length: 200 }, (_, i) => ({ type: i % 2 ? "assistant" : "user", uuid: "m" + i, message: { content: "сообщение номер " + i + " " + "я".repeat(40) } }));
-    const { hashes } = await save(s, { sid: "long", point: "p7", lines, chunk: 1000 });
-    expect(hashes.length).toBeGreaterThan(15);
-    gets = 0;
-    const last = (await s.ask("points.history", { sid: "long", limit: 10 })).result as { events: SdkEvent[]; more: boolean; point: string };
-    expect(last.events.map((e) => e.uuid)).toEqual(lines.slice(-10).map((l) => l.uuid));
-    expect(last).toMatchObject({ more: true, point: "p7" });
-    // 10 строк по ~110 знаков — в двух-трёх блоках по 1000 знаков, а не во всех
-    expect(gets).toBeLessThan(hashes.length / 2);
-    const prev = (await s.ask("points.history", { sid: "long", limit: 10, before: last.events[0]!.uuid })).result as { events: SdkEvent[]; more: boolean };
-    expect(prev.events.map((e) => e.uuid)).toEqual(lines.slice(-20, -10).map((l) => l.uuid));
-    // дочитали до начала
-    const first = (await s.ask("points.history", { sid: "long", limit: 200, before: "m5" })).result as { events: SdkEvent[]; more: boolean };
-    expect(first.events.map((e) => e.uuid)).toEqual(["m0", "m1", "m2", "m3", "m4"]);
-    expect(first.more).toBe(false);
-  });
-
-  it("вызовы модели у точки: один вызов на ответ модели, стоимость — по таблице цен флота", async () => {
-    const s = stand();
-    const usage = { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 5000, cache_creation_input_tokens: 0 };
-    const lines = [
-      { type: "user", uuid: "u1", message: { role: "user", content: "выложи" } },
-      { type: "assistant", uuid: "a1", timestamp: "2026-11-09T10:00:05Z", message: { id: "msg_1", model: "claude-fable-5-2", usage, content: [] } },
-      { type: "assistant", uuid: "a2", timestamp: "2026-11-09T10:00:05Z", message: { id: "msg_1", model: "claude-fable-5-2", usage, content: [] } },
-      { type: "assistant", uuid: "a3", timestamp: "2026-11-09T10:00:12Z", message: { id: "msg_2", model: "orca/flash", usage, content: [] } },
-    ];
-    await save(s, { sid: "s1", point: "p1", lines });
-    const calls = async () => ((await s.ask("points.calls", { sid: "s1" })).result as { point: string; calls: ModelCall[] }).calls;
-    expect((await calls()).map((c) => [c.call, c.model, c.input, c.cost])).toEqual([["msg_1", "claude-fable-5-2", 1000, undefined], ["msg_2", "orca/flash", 1000, undefined]]);
-    await s.ask("prefs.set", { scope: "fleet", name: "prices", value: { "claude-fable": { input: 5, output: 25, cacheRead: 0.5 } } });
-    const priced = await calls();
-    // 1000·5 + 200·25 + 5000·0,5 = 12 500 на миллион
-    expect(priced[0]!.cost).toBeCloseTo(0.0125, 6);
-    expect(priced[1]!.cost).toBeUndefined();
-    expect(costOf({ "claude-": { input: 1 }, "claude-fable": { input: 5 } }, "claude-fable-5-2", { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 })).toBe(5);
   });
 
   it("удаляет хозяин сессии — владелец её машины — и админ; ожидаемая последняя точка сверяется", async () => {
@@ -787,6 +742,17 @@ describe("архив: каталог, страницы разговора, вы�
 /* ===== Расход ===== */
 
 describe("расход: стоимость", () => {
+  // чьё: код — «стоимость вызовов модели по таблице цен: берётся самое длинное имя, с которого начинается модель; цены нет — стоимости нет» (analytics.ts, costOf)
+  it("цена модели — по самому длинному имени таблицы, с которого начинается модель; модели нет в таблице или таблицы нет — стоимости нет", () => {
+    const t = { input: 1_000_000, output: 200_000, cacheRead: 2_000_000, cacheWrite: 0 };
+    const table = { "claude-": { input: 1 }, "claude-fable": { input: 5, output: 25, cacheRead: 0.5 } };
+    // 1 000 000·5 + 200 000·25 + 2 000 000·0,5 = 11 000 000 на миллион
+    expect(costOf(table, "claude-fable-5-2", t)).toBe(11);
+    expect(costOf(table, "claude-haiku-5-5", t)).toBe(1);
+    expect(costOf(table, "orca/flash", t)).toBeUndefined();
+    expect(costOf(null, "claude-fable-5-2", t)).toBeUndefined();
+  });
+
   it("стоимость считается по моделям и складывается по разрезу; модель без цены в стоимость не входит", async () => {
     const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
     s.state.net = () =>

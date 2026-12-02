@@ -59,17 +59,22 @@ await check(async (t) => {
     sid = s.sid;
     return `sid ${sid.slice(0, 8)}, точек ${s.points}`;
   });
-  await near("поиск по слову находит сессию", async () => {
-    // слова разговора архив пишет той же пачкой, что строку каталога: ответ points.save пришёл — поиск их уже видит
-    const r = await t.must("points.list", { q: word });
-    const hit = r.sessions.find((x: { sid: string }) => x.sid === sid);
-    if (!hit) throw new Error("не найдена; нашлось: " + r.sessions.length);
-    return `найдено ${r.sessions.length}; строка: ${hit.hit?.slice(0, 60)}`;
+  await near("точка знает своё место: разговор флота сессии и его последняя запись", async () => {
+    const last = (await source.records()).at(-1)!;
+    const r = await t.must("points.list", { talk: last.talk });
+    const p = r.points?.[0];
+    if (r.sessions[0]?.sid !== sid || r.sessions[0]?.talk !== last.talk) throw new Error(`по разговору ${last.talk} архив назвал ${JSON.stringify(r.sessions[0]).slice(0, 160)}`);
+    if (!p || p.talk !== last.talk || p.seq !== last.seq) throw new Error(`место точки: ${p?.talk} · ${p?.seq}; разговор сессии ${last.talk} · ${last.seq}`);
+    return `точка ${p.point} — запись ${p.seq} разговора ${p.talk}`;
   });
-  await near("разговор читается из архива", async () => {
-    const r = await t.must("points.history", { sid, limit: 20 });
-    if (!r.events.length) throw new Error("событий нет");
-    return `событий ${r.events.length}`;
+  // разговор сессии архива читается из истории флота: без ClickHouse читать нечего
+  if (!t.lacks("clickhouse")) await near("разговор сессии архива находится поиском по истории и читается из неё по своему разговору", async () => {
+    const last = (await source.records()).at(-1)!;
+    const h = await source.history(last.seq);
+    const found = await t.wait("разговор найден по слову", async () => (await t.must("talk.find", { q: word })).talks.find((x: { talk: string }) => x.talk === last.talk));
+    const r = await t.must("session.history", { talk: last.talk, limit: 20 });
+    if (r.records.length !== h.records.length) throw new Error(`по разговору записей ${r.records.length}, по сессии — ${h.records.length}`);
+    return `записей ${r.records.length}; найдено в записи ${found.hit?.seq}: ${String(found.hit?.text).slice(0, 60)}`;
   });
   if (t.second) await far("копия открыта на другой машине из точки архива: у неё свой разговор, первой записью — отметка «из разговора»", async () => {
     const cwd = `${await t.tmp(t.second)}/raised-${t.tag}`;

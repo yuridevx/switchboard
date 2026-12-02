@@ -1,10 +1,22 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { canReach, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { canReach, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
-import { costOf, prices } from "../archive/contract.ts";
+import { fleetPref } from "../prefs/contract.ts";
 
 const NAME = "analytics";
+
+/** Таблица цен флота — общая настройка `prices`: модель (или начало её имени) → доллары за миллион токенов. */
+const prices = (env: Env, fleet: string) => fleetPref<Prices>(env, fleet, "prices");
+
+/** Стоимость вызовов модели по таблице цен: берётся самое длинное имя, с которого начинается модель. Цены нет — стоимости нет. */
+export function costOf(table: Prices | null, model: string, t: { input: number; output: number; cacheRead: number; cacheWrite: number }): number | undefined {
+  if (!table) return undefined;
+  const key = Object.keys(table).filter((k) => model.startsWith(k)).sort((a, b) => b.length - a.length)[0];
+  if (key === undefined) return undefined;
+  const p = table[key]!;
+  return (t.input * (p.input ?? 0) + t.output * (p.output ?? 0) + t.cacheRead * (p.cacheRead ?? 0) + t.cacheWrite * (p.cacheWrite ?? 0)) / 1_000_000;
+}
 const CH_MS = 30_000;
 
 /** История флота: строки журналов машин. Ключ строки — машина, файл журнала, начало пачки в файле и номер строки в пачке: повтор пачки строк не добавляет. */

@@ -218,6 +218,27 @@ await check(async (t) => {
     return short(text);
   });
 
+  // память харнеса едет файлами: снимок точки встаёт в другую папку, харнес открывает разговор по ним. Хранилище блоков — R2
+  if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — помнит сказанное; первая запись — отметка «открыт памятью»", async () => {
+    const word = "файлами-" + tag;
+    const a = await t.session({ name: "eng-mem", backup: true });
+    await a.turn(script(H.command("echo " + word), say("запомнил")));
+    const last = (await a.records()).at(-1);
+    const saved = await t.must("points.save", { to: a.callsign, label: "сьют движка" });
+    await t.must("session.remove", { to: a.callsign });
+    await t.wait("сессия убрана", async () => !(await a.row()));
+    const cwd = `${await t.tmp(machine)}/mem-${tag}`;
+    const r = await t.must("session.open", { to: "@" + machine, spec: { name: "eng-mem2" + tag, cwd }, mkdir: true, source: { talk: last.talk } });
+    if (!r.callsign) throw new Error("разговор не открыт: " + short(r));
+    const b = t.own(r.callsign, cwd);
+    await b.idle();
+    const first = (await b.records())[0];
+    if (first?.kind !== "mark" || first.what !== "open" || first.way !== "memory" || first.from !== last.talk || first.upto !== last.seq) throw new Error(`первая запись: ${short(first, 200)}; точка ${saved.point} — запись ${last.seq} разговора ${last.talk}`);
+    const { text } = await b.turn(script(say("слово: {прошлый итог}")));
+    if (!text.includes(word)) throw new Error(`слово не названо: ${short(text)}`);
+    return `${r.callsign} · из разговора ${first.from} до записи ${first.upto} · ${short(text, 60)}`;
+  });
+
   await partLife("Ф24 остановка посреди хода: ход прерван записью конца хода, процесс вышел", async () => {
     const hold = await l.hold();
     await t.must("session.stop", { to: l.callsign });

@@ -1,18 +1,14 @@
-// Архив сессий: точки. Блоки файлов — в R2 под именем хэша содержимого, у каждой машины свои; реестр и текст сообщений с поиском по словам —
-// в записях на машину. Поиск опрашивает только машины, до которых человек достаёт.
-import { type ArchPoint, type ArchSession, canReach, machineOf, type ModelCall, type Prices, Refusal, type SdkEvent, personOf } from "@sb/protocol";
+// Архив сессий: точки. Точка — место в разговоре флота, память харнеса и снимок папки: файлы блоками в R2 под именем хэша содержимого,
+// у каждой машины свои; реестр точек — в записях на машину. Разговор точка не хранит: его отдаёт история флота.
+import { type ArchPoint, type ArchSession, canReach, machineOf, Refusal, personOf } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
-import { link, readBlocks, uploadLinks } from "../../r2.ts";
+import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
-import { fleetPref } from "../prefs/contract.ts";
 
 const NAME = "archive";
 const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, callsign TEXT, title TEXT, model TEXT, cwd TEXT, project TEXT, last INTEGER, points INTEGER, bytes INTEGER, tokens INTEGER)",
   "CREATE TABLE IF NOT EXISTS points (sid TEXT, point TEXT, at INTEGER, label TEXT, turns INTEGER, bytes INTEGER, git TEXT, files TEXT NOT NULL, PRIMARY KEY (sid, point))",
-  "CREATE TABLE IF NOT EXISTS msg (id INTEGER PRIMARY KEY, uuid TEXT UNIQUE, sid TEXT, role TEXT)",
-  "CREATE INDEX IF NOT EXISTS msg_sid ON msg (sid)",
-  "CREATE VIRTUAL TABLE IF NOT EXISTS msgs USING fts5 (body, tokenize = 'unicode61')",
   // какая точка держит какой блок: блок без ссылок убирается из хранилища
   "CREATE TABLE IF NOT EXISTS refs (hash TEXT, sid TEXT, point TEXT, PRIMARY KEY (hash, sid, point))",
   "CREATE INDEX IF NOT EXISTS refs_point ON refs (sid, point)",
@@ -20,8 +16,6 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS specs (sid TEXT PRIMARY KEY, spec TEXT NOT NULL)",
   // от какой точки продолжена точка: ветки линии
   "CREATE TABLE IF NOT EXISTS bases (sid TEXT, point TEXT, base TEXT NOT NULL, PRIMARY KEY (sid, point))",
-  // когда запись разговора попала в архив: по этому времени находится точка, с которой она есть
-  "CREATE TABLE IF NOT EXISTS msgat (uuid TEXT PRIMARY KEY, at INTEGER NOT NULL)",
   // место точки в разговоре флота: разговор и его последняя запись на момент точки
   "CREATE TABLE IF NOT EXISTS places (sid TEXT, point TEXT, talk TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (sid, point))",
   "CREATE INDEX IF NOT EXISTS places_talk ON places (talk)",
@@ -31,7 +25,6 @@ const SCHEMA = [
 const db = (env: Env, fleet: string, machine: string) => records(env, fleet, NAME, SCHEMA, machine);
 
 const HASH = /^[0-9a-f]{64}$/;
-const TEXT_MAX = 20_000;
 /** Столько ключей R2 удаляется одним вызовом. */
 const DELETE_AT_ONCE = 500;
 
@@ -43,11 +36,10 @@ type FileIn = { path: string; blocks: string[]; size: number };
 type SessionRow = { sid: string; callsign: string; title: string | null; model: string | null; cwd: string | null; project: string | null; last: number; points: number; bytes: number | null; tokens: number | null };
 type PointRow = { sid: string; point: string; at: number; label: string | null; turns: number | null; bytes: number | null; git: string | null; files: string };
 
-const session = (s: SessionRow, machine: string, extra: { hit?: string; live?: boolean; owner?: string } = {}): ArchSession => ({
+const session = (s: SessionRow, machine: string, extra: { live?: boolean; owner?: string } = {}): ArchSession => ({
   sid: s.sid, machine, callsign: s.callsign, points: s.points, last: s.last,
-  ...(s.title ? { title: s.title } : {}), ...(s.model ? { model: s.model } : {}), ...(s.cwd ? { cwd: s.cwd } : {}), ...(s.project ? { project: s.project } : {}),
-  ...(s.bytes != null ? { bytes: s.bytes } : {}), ...(s.tokens != null ? { tokens: s.tokens } : {}),
-  ...(extra.hit ? { hit: extra.hit } : {}), ...(extra.live ? { live: true } : {}), ...(extra.owner ? { owner: extra.owner } : {}),
+  ...(s.cwd ? { cwd: s.cwd } : {}), ...(s.project ? { project: s.project } : {}), ...(s.bytes != null ? { bytes: s.bytes } : {}),
+  ...(extra.live ? { live: true } : {}), ...(extra.owner ? { owner: extra.owner } : {}),
 });
 /** Провайдер и точная модель из документа сессии на последней точке — в строку списка: с ними окно подъёма открывается уже заполненным. Один запрос на машину. */
 async function withDoc(ctx: Ctx, rows: ArchSession[]): Promise<ArchSession[]> {
@@ -62,9 +54,9 @@ async function withDoc(ctx: Ctx, rows: ArchSession[]): Promise<ArchSession[]> {
   });
 }
 
-const point = (p: Pick<PointRow, "point" | "at" | "label" | "turns" | "bytes" | "git">, until?: number | null): ArchPoint => ({
+const point = (p: Pick<PointRow, "point" | "at" | "label" | "bytes" | "git">, until?: number | null): ArchPoint => ({
   point: p.point, at: p.at,
-  ...(p.label ? { label: p.label } : {}), ...(p.turns != null ? { turns: p.turns } : {}), ...(p.bytes != null ? { bytes: p.bytes } : {}), ...(p.git ? { git: p.git } : {}),
+  ...(p.label ? { label: p.label } : {}), ...(p.bytes != null ? { bytes: p.bytes } : {}), ...(p.git ? { git: p.git } : {}),
   ...(until != null ? { until } : {}),
 });
 
@@ -100,9 +92,6 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
     const got = await d.batch([
       ["SELECT DISTINCT hash FROM refs WHERE sid = ?1 AND NOT EXISTS (SELECT 1 FROM refs o WHERE o.hash = refs.hash AND o.sid != ?1)", sid],
       ["DELETE FROM refs WHERE sid = ?", sid],
-      ["DELETE FROM msgs WHERE rowid IN (SELECT id FROM msg WHERE sid = ?)", sid],
-      ["DELETE FROM msgat WHERE uuid IN (SELECT uuid FROM msg WHERE sid = ?)", sid],
-      ["DELETE FROM msg WHERE sid = ?", sid],
       ["DELETE FROM points WHERE sid = ?", sid],
       ["DELETE FROM places WHERE sid = ?", sid],
       ["DELETE FROM sessions WHERE sid = ?", sid],
@@ -169,128 +158,6 @@ async function pointOf(env: Env, fleet: string, machine: string, sid: string, na
   return p;
 }
 
-/** Файл разговора точки: файл сессии claude — строки JSON. */
-const transcript = (files: FileIn[], sid: string) => files.find((f) => f.path.endsWith(`${sid}.jsonl`)) ?? files.find((f) => f.path.endsWith(".jsonl"));
-
-function parseLines(text: string): Record<string, unknown>[] {
-  const lines: Record<string, unknown>[] = [];
-  for (const l of text.split("\n")) {
-    if (!l.trim()) continue;
-    try {
-      const v = JSON.parse(l);
-      if (v && typeof v === "object" && typeof v.type === "string") lines.push(v);
-    } catch {
-      // оборванная строка — не событие
-    }
-  }
-  return lines;
-}
-
-/** Строки разговора точки целиком: для аналитики и вызовов модели. Файла разговора нет — пусто. */
-export async function conversation(env: Env, fleet: string, machine: string, sid: string, name?: string): Promise<{ point: PointRow; session: SessionRow | null; lines: Record<string, unknown>[] }> {
-  const p = await pointOf(env, fleet, machine, sid, name);
-  const s = await db(env, fleet, machine).first<SessionRow>("SELECT * FROM sessions WHERE sid = ?", sid);
-  const file = transcript(JSON.parse(p.files) as FileIn[], sid);
-  if (!file) return { point: p, session: s, lines: [] };
-  const text = new TextDecoder().decode(await readBlocks(env, file.blocks.map((h) => blockKey(fleet, machine, h))));
-  return { point: p, session: s, lines: parseLines(text) };
-}
-
-/** Страница разговора с конца: читаются только последние блоки файла — столько, сколько нужно для страницы. */
-async function page(env: Env, fleet: string, machine: string, file: FileIn, before: string | undefined, limit: number): Promise<{ events: Record<string, unknown>[]; more: boolean; read: number }> {
-  let upto: Record<string, unknown>[] = [];
-  let from = file.blocks.length;
-  while (from > 0) {
-    from--;
-    const text = new TextDecoder().decode(await readBlocks(env, file.blocks.slice(from).map((h) => blockKey(fleet, machine, h))));
-    // блок начинается посреди строки: её начало — в предыдущем блоке
-    const lines = parseLines(from > 0 ? text.slice(text.indexOf("\n") + 1) : text);
-    const cut = before ? lines.findIndex((l) => l.uuid === before) : -1;
-    upto = cut >= 0 ? lines.slice(0, cut) : lines;
-    // страница набрана, когда нашлась граница (или её не просили) и до неё хватает строк
-    if ((!before || cut >= 0) && upto.length > limit) break;
-  }
-  return { events: upto.slice(-limit), more: upto.length > limit || from > 0, read: file.blocks.length - from };
-}
-
-/** Точки машины с этого момента: для доливки аналитики. */
-export const pointsSince = (env: Env, fleet: string, machine: string, from: number) => db(env, fleet, machine).all<{ sid: string; point: string }>("SELECT sid, point FROM points WHERE at >= ? ORDER BY at", from);
-
-/* ===== Вызовы модели ===== */
-
-/** req — номер запроса Claude: тот же, что в строке вызова журнала машины; по нему аналитика соединяет вызов с аккаунтом. */
-type Call = { call: string; req: string; at: number; model: string; input: number; output: number; cache_read: number; cache_write: number };
-
-/** Вызовы модели из строк разговора: у строк одного ответа общий номер — берётся один раз. */
-export function callsOf(lines: Record<string, unknown>[]): Call[] {
-  const by = new Map<string, Call>();
-  for (const l of lines) {
-    const m = l.message as { id?: string; model?: string; usage?: Record<string, number> } | undefined;
-    if (l.type !== "assistant" || !m?.usage) continue;
-    const call = m.id ?? (l.requestId as string | undefined) ?? (l.uuid as string | undefined);
-    if (!call) continue;
-    const u = m.usage;
-    by.set(call, {
-      call, req: typeof l.requestId === "string" ? l.requestId : "", at: Date.parse(String(l.timestamp ?? "")) || 0, model: m.model ?? "",
-      input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0, cache_write: u.cache_creation_input_tokens ?? 0,
-    });
-  }
-  return [...by.values()];
-}
-
-const textOf = (content: unknown): string =>
-  typeof content === "string"
-    ? content
-    : Array.isArray(content)
-      ? content.map((b: { type?: string; text?: string; name?: string; input?: unknown; content?: unknown }) => (b?.type === "text" ? (b.text ?? "") : b?.type === "tool_use" ? `[вызов ${b.name}] ${JSON.stringify(b.input ?? {})}` : b?.type === "tool_result" ? `[итог] ${textOf(b.content)}` : "")).filter(Boolean).join("\n")
-      : "";
-
-/** Текст вызова модели: системный промпт (запись формы запроса, если claude её сохранил) и сообщения разговора до ответа — страница с конца. */
-export function callText(lines: Record<string, unknown>[], call: string, before: number | undefined, limit: number): { model: string; system: string; messages: { n: number; role: string; text: string }[]; more: boolean } | null {
-  const idOf = (l: Record<string, unknown>) => (l.message as { id?: string } | undefined)?.id ?? (l.requestId as string | undefined) ?? (l.uuid as string | undefined);
-  const at = lines.findIndex((l) => l.type === "assistant" && idOf(l) === call);
-  if (at < 0) return null;
-  const answer = lines[at]!;
-  // форма запроса: api-request по ссылке ответа → api-request-shape по её отпечатку
-  const req = lines.find((l) => l.type === "api-request" && l.id === answer.requestRef) as { shapeHash?: string } | undefined;
-  const shape = req ? (lines.find((l) => l.type === "api-request-shape" && l.shapeHash === req.shapeHash) as { shape?: { system?: unknown } } | undefined) : undefined;
-  const s = shape?.shape?.system;
-  const system = typeof s === "string" ? s : Array.isArray(s) ? s.map((x: { text?: string }) => x.text ?? "").join("\n\n") : "";
-  const said = lines.slice(0, at).flatMap((l) => {
-    if (l.type !== "user" && l.type !== "assistant") return [];
-    const text = textOf((l.message as { content?: unknown } | undefined)?.content);
-    return text ? [{ role: l.type as string, text }] : [];
-  }).map((m, n) => ({ n, ...m }));
-  const upto = before === undefined ? said : said.filter((m) => m.n < before);
-  return { model: (answer.message as { model?: string } | undefined)?.model ?? "", system, messages: upto.slice(-limit), more: upto.length > limit };
-}
-
-/** Таблица цен флота — общая настройка `prices`: модель (или начало её имени) → доллары за миллион токенов. */
-export const prices = (env: Env, fleet: string) => fleetPref<Prices>(env, fleet, "prices");
-
-/** Стоимость вызовов модели по таблице цен: берётся самое длинное имя, с которого начинается модель. Цены нет — undefined. */
-export function costOf(table: Prices | null, model: string, t: { input: number; output: number; cacheRead: number; cacheWrite: number }): number | undefined {
-  if (!table) return undefined;
-  const key = Object.keys(table).filter((k) => model.startsWith(k)).sort((a, b) => b.length - a.length)[0];
-  if (key === undefined) return undefined;
-  const p = table[key]!;
-  return (t.input * (p.input ?? 0) + t.output * (p.output ?? 0) + t.cacheRead * (p.cacheRead ?? 0) + t.cacheWrite * (p.cacheWrite ?? 0)) / 1_000_000;
-}
-
-/** Сколько знаков текста показать по обе стороны от найденного слова. */
-const AROUND = 60;
-/** Строка вокруг первого найденного слова запроса: до AROUND знаков с каждой стороны, обрыв помечен многоточием. */
-export function around(body: string, q: string): string {
-  const low = body.toLowerCase();
-  const found = q.split(/\s+/).filter(Boolean).map((w) => ({ at: low.indexOf(w.toLowerCase()), len: w.length })).filter((f) => f.at >= 0).sort((a, b) => a.at - b.at)[0];
-  if (!found) return body.slice(0, AROUND * 2);
-  const from = Math.max(0, found.at - AROUND), to = Math.min(body.length, found.at + found.len + AROUND);
-  return (from > 0 ? "…" : "") + body.slice(from, to).replace(/\s+/g, " ") + (to < body.length ? "…" : "");
-}
-
-/** Слова запроса — в запрос полнотекстового поиска: каждое слово целиком, все сразу. */
-const match = (q: string) => q.split(/\s+/).filter(Boolean).map((w) => `"${w.replace(/"/g, '""')}"`).join(" ");
-
 /** Сессии, которые сейчас есть на машинах и не остановлены, и владельцы машин — пометки каталога. */
 async function marks(ctx: Ctx): Promise<{ live: Set<string>; owner: Map<string, string> }> {
   const [sessions, machines] = await Promise.all([ctx.platform.sessions(ctx.fleet), ctx.platform.machines(ctx.fleet)]);
@@ -304,9 +171,9 @@ export const archive: Module = {
   name: NAME,
   handlers: {
     async "points.put"(i: {
-      sid: string; callsign: string; point: string; base?: string; spec?: unknown; label?: string; title?: string; model?: string; cwd?: string; project?: string; git?: string; turns?: number; tokens?: number;
+      sid: string; callsign: string; point: string; base?: string; spec?: unknown; label?: string; cwd?: string; project?: string; git?: string;
       talk?: string; seq?: number;
-      files: FileIn[]; text?: { uuid: string; role: string; text: string }[]; commit?: boolean;
+      files: FileIn[]; commit?: boolean;
     }, ctx) {
       const machine = machineOf(ctx.who.addr)!;
       const hashes = [...new Set(i.files.flatMap((f) => f.blocks))];
@@ -322,12 +189,11 @@ export const archive: Module = {
       const bytes = i.files.reduce((n, f) => n + f.size, 0);
       const ops: Op[] = [
         [
-          `INSERT INTO sessions (sid, callsign, title, model, cwd, project, last, points, bytes, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-           ON CONFLICT (sid) DO UPDATE SET callsign = excluded.callsign, title = coalesce(excluded.title, title), model = coalesce(excluded.model, model),
-             cwd = coalesce(excluded.cwd, cwd), project = coalesce(excluded.project, project), last = excluded.last, bytes = excluded.bytes, tokens = coalesce(excluded.tokens, tokens)`,
-          i.sid, i.callsign, i.title ?? null, i.model ?? null, i.cwd ?? null, i.project ?? null, now, bytes, i.tokens ?? null,
+          `INSERT INTO sessions (sid, callsign, cwd, project, last, points, bytes) VALUES (?, ?, ?, ?, ?, 0, ?)
+           ON CONFLICT (sid) DO UPDATE SET callsign = excluded.callsign, cwd = coalesce(excluded.cwd, cwd), project = coalesce(excluded.project, project), last = excluded.last, bytes = excluded.bytes`,
+          i.sid, i.callsign, i.cwd ?? null, i.project ?? null, now, bytes,
         ],
-        ["INSERT OR REPLACE INTO points (sid, point, at, label, turns, bytes, git, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", i.sid, i.point, now, i.label ?? null, i.turns ?? null, bytes, i.git ?? null, JSON.stringify(i.files)],
+        ["INSERT OR REPLACE INTO points (sid, point, at, label, bytes, git, files) VALUES (?, ?, ?, ?, ?, ?, ?)", i.sid, i.point, now, i.label ?? null, bytes, i.git ?? null, JSON.stringify(i.files)],
         ...(i.spec ? [["INSERT OR REPLACE INTO specs (sid, spec) VALUES (?, ?)", i.sid, JSON.stringify(i.spec)] as Op] : []),
         ...(i.base ? [["INSERT OR REPLACE INTO bases (sid, point, base) VALUES (?, ?, ?)", i.sid, i.point, i.base] as Op] : []),
         ...(i.talk ? [["INSERT OR REPLACE INTO places (sid, point, talk, seq) VALUES (?, ?, ?, ?)", i.sid, i.point, i.talk, i.seq ?? 0] as Op] : []),
@@ -335,11 +201,6 @@ export const archive: Module = {
         ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", i.sid],
       ];
       for (const h of hashes) ops.push(["INSERT OR IGNORE INTO refs (hash, sid, point) VALUES (?, ?, ?)", h, i.sid, i.point]);
-      for (const m of i.text ?? []) {
-        ops.push(["INSERT OR IGNORE INTO msg (uuid, sid, role) VALUES (?, ?, ?)", m.uuid, i.sid, m.role]);
-        ops.push(["INSERT OR IGNORE INTO msgat (uuid, at) VALUES (?, ?)", m.uuid, now]);
-        ops.push(["INSERT INTO msgs (rowid, body) SELECT id, ?1 FROM msg WHERE uuid = ?2 AND NOT EXISTS (SELECT 1 FROM msgs WHERE msgs.rowid = msg.id)", m.text.slice(0, TEXT_MAX), m.uuid]);
-      }
       ops.push(["SELECT point, at FROM points WHERE sid = ?", i.sid]);
       const got = await db(ctx.env, ctx.fleet, machine).batch(ops);
       // правило хранения: с каждой новой точкой линия сессии редеет; блоки без ссылок убираются
@@ -354,22 +215,25 @@ export const archive: Module = {
       return { upload: {}, done: true };
     },
 
-    async "points.list"(i: { q?: string; machine?: string; sid?: string; before?: number; since?: number; order?: "last" | "tokens"; limit?: number }, ctx) {
+    /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива машин, до которых человек достаёт, новые первыми.
+     *  У разговора флота точек может не быть (сессия без архива): по talk это пустой ответ, а не отказ. */
+    async "points.list"(i: { machine?: string; sid?: string; talk?: string; before?: number; since?: number; limit?: number }, ctx) {
       const limit = Math.min(i.limit ?? 50, 200);
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
-      const seen = (s: SessionRow, m: string, hit?: string) => session(s, m, { hit, live: mark.live.has(s.callsign), owner: mark.owner.get(m) });
-      if (i.sid) {
-        const { machine, row } = i.machine ? await (async () => {
-          const [m] = machinesOf(ctx, i.machine);
-          const r = await db(ctx.env, ctx.fleet, m!).first<SessionRow>("SELECT * FROM sessions WHERE sid = ?", i.sid!);
-          if (!r) throw new Refusal("not_found", `сессии ${i.sid} в архиве нет`);
-          return { machine: m!, row: r };
-        })() : await find(ctx, i.sid);
-        const pts = await db(ctx.env, ctx.fleet, machine).all<PointRow>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC", i.sid);
+      const seen = (s: SessionRow, m: string) => session(s, m, { live: mark.live.has(s.callsign), owner: mark.owner.get(m) });
+      if (i.sid || i.talk) {
+        const hit = await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).catch((e: unknown) => {
+          if (!i.sid && e instanceof Refusal && e.word === "not_found") return null;
+          throw e;
+        });
+        if (!hit || (!i.sid && i.machine && hit.machine !== i.machine)) return { sessions: [], points: [], more: false };
+        const { machine, row } = hit;
+        if (i.machine && machine !== i.machine) throw new Refusal("not_found", `сессии ${row.sid} в архиве машины ${i.machine} нет`);
+        const pts = await db(ctx.env, ctx.fleet, machine).all<PointRow>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC", row.sid);
         const until = expiries(pts);
-        const bases = new Map((await db(ctx.env, ctx.fleet, machine).all<{ point: string; base: string }>("SELECT point, base FROM bases WHERE sid = ?", i.sid)).map((b) => [b.point, b.base]));
-        const places = await placesOf(ctx.env, ctx.fleet, machine, i.sid);
+        const bases = new Map((await db(ctx.env, ctx.fleet, machine).all<{ point: string; base: string }>("SELECT point, base FROM bases WHERE sid = ?", row.sid)).map((b) => [b.point, b.base]));
+        const places = await placesOf(ctx.env, ctx.fleet, machine, row.sid);
         // разговор сессии — тот, что она вела на последней точке
         const talk = places.get(pts[0]?.point ?? "")?.talk;
         return {
@@ -377,35 +241,17 @@ export const archive: Module = {
           points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })), more: false,
         };
       }
-      const words = i.q ? match(i.q) : "";
-      const order = i.order === "tokens" ? "coalesce(tokens, 0) DESC, last DESC" : "last DESC";
-      const per = await Promise.all(
-        machinesOf(ctx, i.machine).map(async (m) => {
-          const d = db(ctx.env, ctx.fleet, m);
-          if (!words) return (await d.all<SessionRow>(`SELECT * FROM sessions WHERE last < ? AND last >= ? ORDER BY ${order} LIMIT ?`, before, since, limit + 1)).map((s) => seen(s, m));
-          // сессии со словом — подзапросом: число найденных сессий не упирается в предел параметров запроса
-          const rows = await d.all<SessionRow & { mid: number }>(
-            `SELECT s.*, (SELECT msg.id FROM msgs JOIN msg ON msg.id = msgs.rowid WHERE msgs MATCH ?1 AND msg.sid = s.sid ORDER BY msg.id LIMIT 1) AS mid
-             FROM sessions s WHERE s.last < ?2 AND s.last >= ?3 AND s.sid IN (SELECT msg.sid FROM msgs JOIN msg ON msg.id = msgs.rowid WHERE msgs MATCH ?1)
-             ORDER BY ${order.replaceAll("tokens", "s.tokens").replaceAll("last", "s.last")} LIMIT ?4`,
-            words, before, since, limit + 1,
-          );
-          // найденная запись: её номер, строка вокруг слова и точка, с которой запись есть в архиве
-          const hits = new Map(
-            (await d.all<{ id: number; uuid: string; sid: string; body: string; point: string | null }>(
-              `SELECT msg.id, msg.uuid, msg.sid, msgs.body,
-                 (SELECT p.point FROM points p WHERE p.sid = msg.sid AND p.at >= coalesce((SELECT at FROM msgat WHERE uuid = msg.uuid), 0) ORDER BY p.at LIMIT 1) AS point
-               FROM msg JOIN msgs ON msgs.rowid = msg.id WHERE msg.id IN (SELECT value FROM json_each(?))`,
-              JSON.stringify(rows.map((r) => r.mid)),
-            )).map((h) => [h.id, h]),
-          );
-          return rows.map(({ mid, ...s }) => {
-            const h = hits.get(mid);
-            return { ...seen(s as SessionRow, m, h ? around(h.body, i.q!) : undefined), ...(h ? { hitUuid: h.uuid, ...(h.point ? { hitPoint: h.point } : {}) } : {}) };
-          });
-        }),
-      );
-      const all = per.flat().sort(i.order === "tokens" ? (a, b) => (b.tokens ?? 0) - (a.tokens ?? 0) || b.last - a.last : (a, b) => b.last - a.last);
+      const per = await Promise.all(machinesOf(ctx, i.machine).map(async (m) => {
+        const d = db(ctx.env, ctx.fleet, m);
+        const rows = await d.all<SessionRow>("SELECT * FROM sessions WHERE last < ? AND last >= ? ORDER BY last DESC LIMIT ?", before, since, limit + 1);
+        // разговор флота каждой сессии — по её последней точке
+        const talks = new Map((await d.all<{ sid: string; talk: string }>(
+          "SELECT p.sid, p.talk FROM places p JOIN points pt ON pt.sid = p.sid AND pt.point = p.point WHERE pt.at = (SELECT max(at) FROM points WHERE sid = p.sid) AND p.sid IN (SELECT value FROM json_each(?))",
+          JSON.stringify(rows.map((r) => r.sid)),
+        )).map((r) => [r.sid, r.talk]));
+        return rows.map((r) => ({ ...seen(r, m), ...(talks.has(r.sid) ? { talk: talks.get(r.sid)! } : {}) }));
+      }));
+      const all = per.flat().sort((a, b) => b.last - a.last);
       return { sessions: await withDoc(ctx, all.slice(0, limit)), more: all.length > limit };
     },
 
@@ -449,35 +295,6 @@ export const archive: Module = {
       const base = await db(ctx.env, ctx.fleet, machine).first<{ base: string }>("SELECT base FROM bases WHERE sid = ? AND point = ?", sid, p.point);
       const place = (await placesOf(ctx.env, ctx.fleet, machine, sid)).get(p.point);
       return { session: { ...session(row, machine), ...(spec ? { spec: JSON.parse(spec.spec) } : {}), ...(place ? { talk: place.talk } : {}) }, point: { ...point(p), ...(base ? { base: base.base } : {}), ...place }, files };
-    },
-
-    async "points.history"(i: { sid: string; point?: string; before?: string; limit?: number }, ctx) {
-      const { machine } = await find(ctx, i.sid);
-      const p = await pointOf(ctx.env, ctx.fleet, machine, i.sid, i.point);
-      const file = transcript(JSON.parse(p.files) as FileIn[], i.sid);
-      if (!file) return { events: [], more: false, point: p.point };
-      const got = await page(ctx.env, ctx.fleet, machine, file, i.before, Math.min(i.limit ?? 50, 200));
-      ctx.log.info("страница разговора архива", { machine, sid: i.sid, blocks: got.read, of: file.blocks.length });
-      return { events: got.events as SdkEvent[], more: got.more, point: p.point };
-    },
-
-    async "points.calls"(i: { sid: string; point?: string }, ctx) {
-      const { machine } = await find(ctx, i.sid);
-      const [{ point: p, lines }, table] = await Promise.all([conversation(ctx.env, ctx.fleet, machine, i.sid, i.point), prices(ctx.env, ctx.fleet)]);
-      const calls: ModelCall[] = callsOf(lines).map((c) => {
-        const t = { input: c.input, output: c.output, cacheRead: c.cache_read, cacheWrite: c.cache_write };
-        const cost = costOf(table, c.model, t);
-        return { call: c.call, at: c.at, model: c.model, ...t, ...(cost !== undefined ? { cost } : {}) };
-      });
-      return { point: p.point, calls };
-    },
-
-    async "points.call"(i: { sid: string; point?: string; call: string; before?: number; limit?: number }, ctx) {
-      const { machine } = await find(ctx, i.sid);
-      const { point: p, lines } = await conversation(ctx.env, ctx.fleet, machine, i.sid, i.point);
-      const text = callText(lines, i.call, i.before, Math.min(i.limit ?? 50, 200));
-      if (!text) throw new Refusal("not_found", `вызова ${i.call} в разговоре точки нет`);
-      return { point: p.point, call: i.call, ...text };
     },
 
     async "points.delete"(i: { sid: string; point?: string; expect?: string }, ctx) {

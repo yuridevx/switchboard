@@ -1,6 +1,6 @@
 // Службы: выпуски, журнал флота, архив сессий, связь с людьми, настройки, ключи флота, GitHub, аналитика, наблюдение.
 import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../define.ts";
-import { Hash, SdkEvent, Spec } from "./session.ts";
+import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 
 /* ===== Выпуски (builds) ===== */
@@ -56,18 +56,13 @@ export const ledgerRead = request("ledger.read", {
 /* ===== Архив сессий (archive) ===== */
 
 export const ArchSession = z.object({
-  sid: z.string(), machine: z.string(), callsign: z.string(), title: z.string().optional(), model: z.string().optional(),
-  /** провайдер из документа сессии на последней точке: вместе с model — чем окно подъёма заполняет выбор модели; у точки прежней системы его нет */
-  key: z.string().optional(),
-  cwd: z.string().optional(), project: z.string().optional(), points: z.number(), last: z.number(), bytes: z.number().optional(), tokens: z.number().optional(),
-  /** строка с найденным словом: до 60 знаков по обе стороны от него */
-  hit: z.string().optional(),
-  /** запись разговора, в которой слово найдено, и точка, с которой эта запись есть в архиве */
-  hitUuid: z.string().optional(),
-  hitPoint: z.string().optional(),
+  sid: z.string(), machine: z.string(), callsign: z.string(),
+  /** провайдер и модель из документа сессии на последней точке: чем окно подъёма заполняет выбор модели; у точки прежней системы их нет */
+  key: z.string().optional(), model: z.string().optional(),
+  cwd: z.string().optional(), project: z.string().optional(), points: z.number(), last: z.number(), bytes: z.number().optional(),
   /** документ сессии на последней точке: с ним сессию поднимают (отдаёт points.get) */
   spec: Spec.optional(),
-  /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, source.talk) */
+  /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, source.talk) и по нему читают её историю */
   talk: z.string().optional(),
   /** сессия с этим позывным сейчас есть на машине и не остановлена */
   live: z.boolean().optional(),
@@ -76,7 +71,7 @@ export const ArchSession = z.object({
 });
 export type ArchSession = z.infer<typeof ArchSession>;
 export const ArchPoint = z.object({
-  point: z.string(), at: z.number(), label: z.string().optional(), turns: z.number().optional(), bytes: z.number().optional(), git: z.string().optional(),
+  point: z.string(), at: z.number(), label: z.string().optional(), bytes: z.number().optional(), git: z.string().optional(),
   /** до какого времени точка хранится; нет — без срока (последняя точка сессии) */
   until: z.number().optional(),
   /** от какой точки продолжена: `точка` той же сессии или `сессия/точка` — у поднятой копии. Нет — первая точка новой сессии */
@@ -90,13 +85,11 @@ export type ArchPoint = z.infer<typeof ArchPoint>;
 export const pointsPut = request("points.put", {
   owner: "archive", target: "service", machineOnly: true,
   input: z.object({
-    sid: z.string(), callsign: Callsign, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(), title: z.string().optional(), model: z.string().optional(),
-    cwd: z.string().optional(), project: z.string().optional(), git: z.string().optional(), turns: z.number().optional(), tokens: z.number().optional(),
+    sid: z.string(), callsign: Callsign, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
+    cwd: z.string().optional(), project: z.string().optional(), git: z.string().optional(),
     /** место точки в разговоре флота */
     talk: z.string().optional(), seq: z.number().optional(),
     files: z.array(z.object({ path: z.string(), blocks: z.array(z.string()), size: z.number() })),
-    /** текст новых сообщений для поиска: uuid, роль, текст */
-    text: z.array(z.object({ uuid: z.string(), role: z.string(), text: z.string() })).optional(),
     /** блоки уже загружены: записать точку */
     commit: z.boolean().optional(),
   }),
@@ -104,8 +97,8 @@ export const pointsPut = request("points.put", {
 });
 export const pointsList = request("points.list", {
   owner: "archive", target: "service",
-  tool: "Архив сессий: каталог с поиском. q — слова в разговоре; machine — только эта машина; sid — точки одной сессии; since — не старше этого времени; order — last (последние) или tokens (по токенам).", example: {"q":"шапка сайта","limit":20}, reads: true,
-  input: z.object({ q: z.string().optional(), machine: z.string().optional(), sid: z.string().optional(), before: z.number().optional(), since: z.number().optional(), order: z.enum(["last", "tokens"]).optional(), limit: z.number().optional() }),
+  tool: "Реестр точек архива: сессии с точками, новые первыми. machine — только эта машина; sid или talk — точки одной сессии (talk — разговор флота); since — не старше этого времени. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
+  input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ sessions: z.array(ArchSession), points: z.array(ArchPoint).optional(), more: z.boolean() }),
 });
 /** Обзор архива по машинам, до которых человек достаёт: сколько в нём лежит и когда линии точек редели в последний раз. */
@@ -121,25 +114,6 @@ export const pointsGet = request("points.get", {
    *  move и by — перенос от имени человека by: не владелец машины сессии и не админ — not_owner. */
   input: z.object({ sid: z.string().optional(), talk: z.string().optional(), session: z.string().optional(), point: z.string().optional(), move: z.boolean().optional(), by: z.string().optional() }),
   output: z.object({ session: ArchSession, point: ArchPoint, files: z.array(z.object({ path: z.string(), size: z.number(), blocks: z.array(z.object({ hash: z.string(), url: z.string() })) })) }),
-});
-export const pointsHistory = request("points.history", {
-  owner: "archive", target: "service", tool: "Разговор сессии архива на точке (по умолчанию последней) страницами с конца.", example: {"sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b","limit":50}, reads: true,
-  input: z.object({ sid: z.string(), point: z.string().optional(), before: z.string().optional(), limit: z.number().optional() }),
-  output: z.object({ events: z.array(SdkEvent), more: z.boolean(), /** точка, на которой прочитан разговор */ point: z.string().optional() }),
-});
-export const ModelCall = z.object({ call: z.string(), at: z.number(), model: z.string(), input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), cost: z.number().optional() });
-export type ModelCall = z.infer<typeof ModelCall>;
-/** Вызовы модели в разговоре точки: токены по вызовам и стоимость по таблице цен флота (настройка prices). */
-export const pointsCalls = request("points.calls", {
-  owner: "archive", target: "service", tool: "Вызовы модели в разговоре сессии архива на точке (по умолчанию последней): модель, токены, стоимость.", example: {"sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b"}, reads: true,
-  input: z.object({ sid: z.string(), point: z.string().optional() }),
-  output: z.object({ point: z.string(), calls: z.array(ModelCall) }),
-});
-/** Текст одного вызова модели: системный промпт и сообщения разговора до ответа — страницами с конца. Для проверки правил прокси на настоящем вызове. */
-export const pointsCall = request("points.call", {
-  owner: "archive", target: "service",
-  input: z.object({ sid: z.string(), point: z.string().optional(), call: z.string(), before: z.number().optional(), limit: z.number().optional() }),
-  output: z.object({ point: z.string(), call: z.string(), model: z.string(), system: z.string(), messages: z.array(z.object({ n: z.number(), role: z.string(), text: z.string() })), more: z.boolean() }),
 });
 /** Удаляет владелец машины и админ, иначе not_owner. expect — последняя точка, которую видел удаляющий: в архиве уже другая — отказ changed. */
 export const pointsDelete = request("points.delete", {

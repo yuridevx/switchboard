@@ -1,8 +1,9 @@
-// Архив, вторая итерация: ветки линии точек, перенос только хозяином, место точки в разговоре флота, текст вызова модели.
+// Архив, вторая итерация: ветки линии точек, перенос только хозяином, место точки в разговоре флота, реестр без разговора.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256hex } from "@sb/protocol";
-import { blockKey, callText } from "./archive/archive.ts";
+import { blockKey } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
+import { records } from "../records.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 const usage = { input_tokens: 100, output_tokens: 20 };
@@ -118,28 +119,53 @@ describe("архив: место точки в разговоре флота", (
     expect(one.sessions[0]!.talk).toBeUndefined();
     expect(one.points.map((p) => [p.point, p.talk])).toEqual([["p1", undefined]]);
   });
-});
 
-describe("архив: текст вызова модели", () => {
-  it("системный промпт из формы запроса и сообщения до ответа, страницами с конца", () => {
-    const first = callText(LINES, "msg_1", undefined, 50)!;
-    expect(first).toMatchObject({ model: "claude-fable-5-2", system: "Ты помощник флота.\n\nОтвечай кратко.", more: false });
-    expect(first.messages).toEqual([{ n: 0, role: "user", text: "выложи сайт" }]);
-    const second = callText(LINES, "msg_2", undefined, 2)!;
-    expect(second.messages.map((m) => m.n)).toEqual([1, 2]);
-    expect(second.messages[0]!.text).toContain("[вызов Bash]");
-    expect(second.messages[1]!.text).toBe("[итог] готово");
-    expect(second.more).toBe(true);
-    expect(callText(LINES, "msg_2", 1, 2)!.messages).toEqual([{ n: 0, role: "user", text: "выложи сайт" }]);
-    expect(callText(LINES, "msg_9", undefined, 50)).toBeNull();
+  // дизайн «Gemini во флоте: один разговор, любые харнесы» — сессию архива называют разговором флота; чьё: код — points.list с talk отдаёт точки сессии (findBy)
+  it("points.list по разговору флота: строка сессии, что вела его, и все её точки с местом; точек разговора нет, машина не та или до машины не достаёт — пустой ответ", async () => {
+    const s = await stand();
+    at(T0);
+    await save(s, "s1", "p1", { talk: "t-a", seq: 4 });
+    at(T0 + 1000);
+    await save(s, "s1", "p2", { base: "p1", talk: "t-a", seq: 9 });
+    await save(s, "s2", "p1", { talk: "t-b", seq: 2 });
+    const one = (await s.ask("points.list", { talk: "t-a" })).result as { sessions: { sid: string; talk?: string }[]; points: { point: string; talk?: string; seq?: number }[] };
+    expect(one.sessions).toMatchObject([{ sid: "s1", talk: "t-a" }]);
+    expect(one.points.map((p) => [p.point, p.talk, p.seq])).toEqual([["p2", "t-a", 9], ["p1", "t-a", 4]]);
+    // у разговора сессии без архива точек нет: это ответ, а не отказ
+    const none = { ok: true, result: { sessions: [], points: [], more: false } };
+    expect(await s.ask("points.list", { talk: "t-нет" })).toMatchObject(none);
+    expect(await s.ask("points.list", { talk: "t-a", machine: "server" })).toMatchObject(none);
+    // Олег достаёт только до своей oleg-mac
+    expect(await s.ask("points.list", { talk: "t-a" }, "koleg1")).toMatchObject(none);
+    // номером называют сессию архива, которая есть: нет — отказ
+    expect(await s.ask("points.list", { sid: "s-нет" })).toMatchObject({ ok: false, error: "not_found" });
   });
 
-  it("points.call отдаёт текст вызова точки; вызова нет — not_found", async () => {
+  // дизайн «Gemini во флоте: один разговор, любые харнесы» — разговор сессии архива отдаёт история флота: каталог называет его, по нему читают историю.
+  // чьё: код — разговор флота каждой сессии — по её последней точке
+  it("каталог без sid и talk называет разговор флота каждой сессии — с её последней точки; последняя точка без места — разговора у сессии нет", async () => {
     const s = await stand();
-    await save(s, "s1", "p1");
-    const r = (await s.ask("points.call", { sid: "s1", call: "msg_2" })).result as { point: string; system: string; messages: unknown[] };
-    expect(r).toMatchObject({ point: "p1", system: expect.stringContaining("помощник флота") });
-    expect(r.messages).toHaveLength(3);
-    expect(await s.ask("points.call", { sid: "s1", call: "nope" })).toMatchObject({ ok: false, error: "not_found" });
+    at(T0);
+    await save(s, "s1", "p1", { talk: "t-a", seq: 4 });
+    at(T0 + 1000);
+    await save(s, "s1", "p2", { base: "p1", talk: "t-b", seq: 2 });
+    at(T0 + 2000);
+    await save(s, "s2", "p1", { talk: "t-c", seq: 1 });
+    at(T0 + 3000);
+    await save(s, "s3", "p1", { talk: "t-d", seq: 3 });
+    at(T0 + 4000);
+    await save(s, "s3", "p2", { base: "p1" });
+    const all = (await s.ask("points.list", {})).result as { sessions: { sid: string; talk?: string }[] };
+    expect(all.sessions.map((x) => [x.sid, x.talk])).toEqual([["s3", undefined], ["s2", "t-c"], ["s1", "t-b"]]);
+  });
+
+  // дизайн «Gemini во флоте: один разговор, любые харнесы» — точка: место в разговоре, память харнеса и снимок папки; разговор точка не хранит — его отдаёт история флота
+  it("points.put заводит только реестр: сессию, точку, ссылки на блоки и место; ни текста разговора, ни таблиц поиска в записях архива нет", async () => {
+    const s = await stand();
+    await save(s, "s1", "p1", { talk: "t-a", seq: 4 });
+    const d = records(s.env, s.fleet, "archive", [], "laptop");
+    const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")).map((t) => t.name);
+    const rows = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await d.first<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n])));
+    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, specs: 0, bases: 0, places: 1, sweeps: 0 });
   });
 });

@@ -69,7 +69,7 @@ export function Fire({ machine, onClose }: { machine: string; onClose: () => voi
       <Select label="Поднять на машине" data={online.map((m) => ({ value: m, label: nameOf(m) }))} value={target} onChange={setTarget} allowDeselect={false} error={!online.length ? "Машин на связи нет" : undefined} />
       {list.map((s) => (
         <Checkbox key={s.sid} checked={!off.includes(s.sid)} onChange={(e) => setOff(e.currentTarget.checked ? off.filter((x) => x !== s.sid) : [...off, s.sid])}
-          label={<span><span className="mono">{s.callsign}</span> · {s.title} <span className="muted">· точка {ago(s.last)}</span></span>} />
+          label={<span><span className="mono">{s.callsign}</span> <span className="muted">· точка {ago(s.last)}</span></span>} />
       ))}
       {!list.length && arch.data && <Text size="sm" className="muted">В архиве нет точек сессий этой машины</Text>}
       {lost.length > 0 && <Text size="sm" c="orange">Без точек в архиве, поднять нечего: <span className="mono">{lost.join(", ")}</span></Text>}

@@ -121,13 +121,14 @@ await check(async (t: any) => {
     archived = { sid: saved.sid, word };
     return `точек ${saved.points}`;
   });
-  if (!lacks("r2")) await stepOne("поиск по слову называет запись разговора и точку, с которой она в архиве", async () => {
+  // слово разговора остановленной сессии находит история флота; точки сессии называет архив по её разговору
+  if (!lacks("r2") && !lacks("clickhouse")) await stepOne("поиск по слову называет разговор остановленной сессии и запись со словом; у разговора есть точка", async () => {
     const { sid, word } = archived!;
-    const r = await t.wait("сессия найдена поиском", async () => (await t.must("points.list", { q: word })).sessions.find((x: { sid: string }) => x.sid === sid));
-    if (!r.hitUuid) throw new Error("поиск не назвал запись разговора (hitUuid)");
-    if (!r.hitPoint) throw new Error("запись названа, точка — нет");
-    if (!r.hit?.includes(word)) throw new Error("строка вокруг слова без самого слова: " + r.hit);
-    return `запись ${r.hitUuid.slice(0, 8)}, точка ${r.hitPoint}, строка «${r.hit}»`;
+    const hit = await t.wait("разговор найден поиском", async () => (await t.must("talk.find", { q: word })).talks.find((x: { hit?: { text: string } }) => x.hit?.text.includes(word)));
+    const r = await t.must("points.list", { talk: hit.talk });
+    if (r.sessions[0]?.sid !== sid) throw new Error(`у разговора ${hit.talk} архив назвал сессию ${r.sessions[0]?.sid}, а точку сохраняла ${sid}`);
+    if (!r.points?.length) throw new Error("точек у разговора нет");
+    return `разговор ${hit.talk}, запись ${hit.hit.seq}, точек ${r.points.length}`;
   });
 
   /* Числа Host в наблюдении */

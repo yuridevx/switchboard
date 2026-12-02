@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { make as points, projectDir, toBlocks } from "../src/modules/points/points.ts";
+import { make as points, toBlocks } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { modules } from "../src/modules/index.ts";
-import { stand, type Stand } from "../stand/index.ts";
+import { memoryDir, stand, type Stand } from "../stand/index.ts";
 import { signal, until } from "../stand/signal.ts";
 
 let st: Stand | undefined;
@@ -142,7 +142,7 @@ describe("points", () => {
     const store = await server();
     st = await stand({ modules: [points()] });
     const { s } = await st.open("site", { backup: true });
-    const dir = projectDir(s.rec.cwd);
+    const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     const text = JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n";
     writeFileSync(join(dir, `${s.rec.sessionId}.jsonl`), text);
@@ -179,7 +179,7 @@ describe("points", () => {
     // проекта точки во флоте нет: сессия поднята без проекта, потеря названа в журнале
     expect(st.kernel.sessions.get("docs-copy@laptop")!.rec.spec.project).toBeUndefined();
     expect(st.journal().find((l) => l.msg === "raise_project")).toMatchObject({ level: "warn", word: "no_project" });
-    expect(readFileSync(join(projectDir(st.dir), "sid-old.jsonl"), "utf8")).toBe(text);
+    expect(readFileSync(join(memoryDir(st.dir), "sid-old.jsonl"), "utf8")).toBe(text);
     expect(st.sdk.last("docs-copy@laptop")!.options).toMatchObject({ resume: "sid-old", forkSession: true });
     expect(st.kernel.sessions.get("docs-copy@laptop")!.rec.spec.backup).toBe(true);
   });

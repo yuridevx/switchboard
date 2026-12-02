@@ -1,6 +1,6 @@
 // Переводчик Claude Code: сообщения Claude Agent SDK и строки файла разговора Claude Code → записи разговора и живые куски ленты.
-// Форму Claude Code для читателей флота знает только этот файл. Зовут его двое: движок Claude в Host — на живых сообщениях процесса —
-// и экран архива — на разговорах, сохранённых точками в виде файла Claude Code. Место записи в разговоре, время и позывной ставит тот, кто зовёт.
+// Форму Claude Code для читателей флота знает только этот файл; зовёт его один читатель — движок Claude в Host, на живых сообщениях процесса.
+// Место записи в разговоре, время и позывной ставит ядро Host.
 import { LIMIT_WORD } from "./contracts/machine.ts";
 import type { Action, EnginePic, EngineRecord, Live, OutPart, Usage } from "./contracts/talk.ts";
 import { modelName } from "./words.ts";

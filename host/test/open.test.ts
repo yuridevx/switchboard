@@ -1,7 +1,7 @@
 // Открыть разговор: session.open с source — один вход копии, переноса и подъёма из точки архива.
 // Дизайн «Gemini во флоте: один разговор, любые харнесы», флоу «открыть разговор тем же харнесом» (cross-open-same-harness).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ok, visible } from "@sb/protocol";
 import { sha256 } from "../src/modules/files/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as points, projectDir } from "../src/modules/points/points.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { make as points } from "../src/modules/points/points.ts";
+import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -176,7 +176,7 @@ describe("открытие из точки архива", () => {
       };
     };
     // память харнеса — на месте до запуска процесса
-    const memory = join(projectDir(st.dir), "sid-x.jsonl");
+    const memory = join(memoryDir(st.dir), "sid-x.jsonl");
     const query = st.sdk.query;
     let atLaunch: boolean | undefined;
     (st.sdk as any).query = (p: any) => ((atLaunch ??= existsSync(memory)), query(p));
@@ -222,9 +222,9 @@ describe("открытие из точки архива", () => {
     writeFileSync(join(work, "a.txt"), "v2 — правка до точки\n");
     const { s } = await st.open("site", { cwd: work, backup: true });
     const sid = s.rec.sessionId;
-    const memory = join(projectDir(s.rec.cwd), `${sid}.jsonl`);
+    const memory = join(memoryDir(s.rec.cwd), `${sid}.jsonl`);
     const text = JSON.stringify(user("u1", "привет")) + "\n";
-    mkdirSync(projectDir(s.rec.cwd), { recursive: true });
+    mkdirSync(memoryDir(s.rec.cwd), { recursive: true });
     writeFileSync(memory, text);
     // архив стенда: точка — то, что прислала машина; блоки — в хранилище стенда
     let put: any;
@@ -241,15 +241,23 @@ describe("открытие из точки архива", () => {
         files: (put.files as any[]).map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((h: string) => ({ hash: h, url: `${store.url}/b/${h}` })) })),
       };
     };
-    // сессию убрали, память стёрли; поднимают в папку, которой нет, — как на машине, где папки сессии не осталось
+    // сессию убрали; в памяти прежней папки осталась копия того же разговора, ушедшая дальше точки. Поднимают в папку, которой нет, —
+    // как на машине, где папки сессии не осталось
     expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
-    rmSync(memory);
+    const later = text + JSON.stringify(user("u2", "после точки")) + "\n";
+    writeFileSync(memory, later);
     const back = join(st.dir, "site-back");
     const r = await st.request("session.open", { to: "@laptop", spec: { cwd: back }, source: { session: CS, point: saved.point, files: "point" } }, PULT);
     expect(r).toMatchObject({ ok: true, result: { callsign: CS } });
     // перевод строки — как его ставит git машины при выдаче файла
     expect(readFileSync(join(back, "a.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("v2 — правка до точки\n");
-    expect(readFileSync(join(projectDir(back), `${sid}.jsonl`), "utf8")).toBe(text);
+    // память точки — в месте, которое назвал движок для новой папки
+    expect(readFileSync(join(memoryDir(back), `${sid}.jsonl`), "utf8")).toBe(text);
+    // чьё: код — «прежние копии того же разговора в памяти других папок уходят в сторону: харнес находит разговор по номеру во всех папках и взял бы старую» (engine/memory.ts, memoryPlace)
+    expect(existsSync(memory)).toBe(false);
+    const aside = readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(`${sid}.jsonl.aside-`));
+    expect(aside).toHaveLength(1);
+    expect(readFileSync(join(memoryDir(s.rec.cwd), aside[0]!), "utf8")).toBe(later);
     const raised = st.kernel.sessions.get(CS)!;
     await until(() => raised.state === "idle", "поднятая сессия готова");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
@@ -289,8 +297,8 @@ describe("открытие из точки архива", () => {
     st = await stand({ modules: [chat(), points()] });
     const { s } = await st.open("site", { backup: true });
     await talk(st, ["Почини меню"]);
-    mkdirSync(projectDir(s.rec.cwd), { recursive: true });
-    writeFileSync(join(projectDir(s.rec.cwd), `${s.rec.sessionId}.jsonl`), JSON.stringify(user("u1", "Почини меню")) + "\n");
+    mkdirSync(memoryDir(s.rec.cwd), { recursive: true });
+    writeFileSync(join(memoryDir(s.rec.cwd), `${s.rec.sessionId}.jsonl`), JSON.stringify(user("u1", "Почини меню")) + "\n");
     const puts: any[] = [];
     st.services.handlers["points.put"] = (f) => (puts.push(f), { upload: {}, done: true });
     const r = await st.request("points.save", { to: CS, move: true }, PULT);

@@ -1,6 +1,6 @@
 // Эталоны страницы (дизайн «Файлы сессии», 15–22): номер эталона — номер теста. Флот — мок; хранилище — его содержимое по хэшу.
 // Эталон 24 (дизайн «Gemini во флоте: один разговор, любые харнесы»), часть файлов: файл и сайт флота узнаются у любого харнеса.
-import { SEND_TOOL, type SdkEvent, type SessionRow, SITE_TOOL, type TalkRecord } from "@sb/protocol";
+import { SEND_TOOL, type SessionRow, SITE_TOOL } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -11,9 +11,7 @@ import * as apiModule from "../api.ts";
 import { type Event, fold } from "../chat/fold.ts";
 import { type Ev, got, type Rec, reply, seated, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { claudeFile } from "../mock/screens.ts";
 import { BLOBS, goneTurn, showTurn } from "../mock/show.ts";
-import { recordsOf } from "../screens/archive/records.ts";
 import { Composer } from "./Composer.tsx";
 import { Md, Rows } from "./Feed.tsx";
 // куски страницы, которые лента грузит при первом показе, загружены заранее: показ не ждёт чтения модулей с диска
@@ -258,14 +256,13 @@ describe("файлы: сессия отправила", () => {
   });
 
   it("эталон 22 · лента архива, машина выключена: файлы и сайт показываются так же", async () => {
-    // разговор из архива — файл разговора Claude Code: страница переводит его в записи общим переводчиком; машины и её сессии во флоте нет
-    const file = claudeFile(seated(turn(), "gone@offline") as TalkRecord[]) as SdkEvent[];
+    // разговор из архива — те же записи разговора из истории флота, что у живой сессии; машины и её сессии во флоте нет
     expect(session("gone@offline")).toBeUndefined();
-    show(recordsOf(file, "sid-1", "gone@offline", "~yuri@example.com").events);
+    show(seated(turn(), "gone@offline"));
     await waitFor(() => expect(sent("out/latency.svg").querySelector("img.pic")).toBeTruthy());
     await waitFor(() => expect(sent("shots/header-390.png").querySelector("img.pic")).toBeTruthy());
     expect(document.querySelector('.fileshow[data-site="out/site"] iframe.htmlframe')).toBeTruthy();
-    // сообщение человека из файла — его пузырём: отправителя в файле нет, это хозяин сессии архива
+    // сообщение человека — его пузырём
     expect(document.querySelector(".me")?.textContent).toContain("Покажи время ответа за сутки.");
     // страница ходила только в службу файлов: запросов машине нет
     expect([...new Set(calls.map((c) => c.name))]).toEqual(["files.get"]);

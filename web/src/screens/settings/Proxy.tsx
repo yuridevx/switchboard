@@ -1,6 +1,6 @@
 // «Настройки → Правила прокси»: правила замены текста запросов к модели. Форма правила — та, что читает прокси Host (ProxyRule);
 // проверка на тексте идёт запросом rules.test — движок на странице не повторяется.
-import { pointsCall, pointsCalls, prefsGet, prefsSet, PROXY_RULES, ProxyRule, rulesTest, type OutputOf } from "@sb/protocol";
+import { prefsGet, prefsSet, PROXY_RULES, ProxyRule, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Chip, Group, SegmentedControl, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput } from "@mantine/core";
 import { IconGripVertical, IconTrash } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -25,16 +25,19 @@ export function ruleLine(r: Rule): string {
   const what = r.action === "delete" ? `удаляет ${UNITS.find(([id]) => id === r.unit)?.[1]}` : `заменяет ${UNITS.find(([id]) => id === r.unit)?.[1]} на «${r.replacement ?? ""}»`;
   return `${r.kind === "regex" ? "выражение" : "текст"} «${r.pattern}» · ${where} · ${what}${r.models?.length ? ` · модели ${r.models.join(", ")}` : ""}`;
 }
-/** Части вызова модели для проверки: системный промпт и последние сообщения разговора до ответа; у каждой — где её ищут правила. */
+/** Вызов модели — запись ответа на месте seq. */
+export const callOf = (records: readonly TalkRecord[] | undefined, seq: number): OutRecord | undefined => records?.find((r): r is OutRecord => r.kind === "out" && r.seq === seq);
+/** Части вызова модели для проверки — последние записи разговора до ответа в его потоке (основной разговор или субагент): входящие, текст ответов модели
+ *  и результаты инструментов; у каждой — где её ищут правила. Часть названа местом своей записи. */
 export type CallPart = { id: string; word: string; scope: Rule["scopes"][number]; text: string };
-export function callParts(c: { system: string; messages: Array<{ n: number; role: string; text: string }> } | undefined, last = 6): CallPart[] {
-  if (!c) return [];
-  const scopeOf = (role: string): Rule["scopes"][number] => (role === "assistant" ? "assistant" : role === "tool" || role === "tool_result" ? "tool_result" : "user");
-  const word = (role: string) => (role === "assistant" ? "Модель" : role === "tool" || role === "tool_result" ? "Инструмент" : "Человек");
-  return [
-    ...(c.system ? [{ id: "system", word: "Промпт", scope: "system" as const, text: c.system }] : []),
-    ...c.messages.filter((m) => m.text.trim()).slice(-last).map((m) => ({ id: "m" + m.n, word: `${word(m.role)} · ${m.n + 1}`, scope: scopeOf(m.role), text: m.text })),
-  ];
+export function callParts(records: readonly TalkRecord[], call: OutRecord, last = 6): CallPart[] {
+  return records.flatMap((r): CallPart[] => {
+    if (r.seq > call.seq || r.under !== call.under) return [];
+    const part = r.kind === "in" ? { word: "Человек", scope: "user" as const, text: r.text }
+      : r.kind === "out" ? { word: "Модель", scope: "assistant" as const, text: r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n\n") }
+      : r.kind === "tool" ? { word: "Инструмент", scope: "tool_result" as const, text: r.text } : undefined;
+    return part?.text.trim() ? [{ id: "r" + r.seq, word: `${part.word} · ${r.seq}`, scope: part.scope, text: part.text }] : [];
+  }).slice(-last);
 }
 
 /** Разница построчно: что правила убрали и что поставили. Одинаковые строки идут как есть. */
@@ -55,10 +58,10 @@ export function lineDiff(before: string, after: string): Array<{ kind: "same" | 
   return out;
 }
 
-/** Вызов модели из архива, открытый параметром call=<сессия>/<вызов>: его текст встаёт в проверку правил. */
-export function callRef(param: string | null): { sid: string; call: string } | null {
-  const at = param?.lastIndexOf("/") ?? -1;
-  return param && at > 0 && at < param.length - 1 ? { sid: param.slice(0, at), call: param.slice(at + 1) } : null;
+/** Вызов модели из архива в адресе: talk=<разговор>&seq=<место записи ответа> — записи разговора до него встают в проверку правил. */
+export function callRef(talk: string | null, seq: string | null): { talk: string; seq: number } | null {
+  const at = Number(seq);
+  return talk && seq && Number.isInteger(at) && at > 0 ? { talk, seq: at } : null;
 }
 
 /** Чего не хватает правилу, чтобы его записать; годное — пусто. */
@@ -106,29 +109,24 @@ export function ProxyRules() {
   const [tested, setTested] = useState<Tested | null>(null);
   const [model, setModel] = useState("");
   useEffect(() => { if (prefs.data && !rules) setRules((prefs.data.values[PROXY_RULES] as Rule[] | undefined) ?? []); }, [prefs.data, rules]);
-  // вызов модели из архива: его текст — в проверку
+  // вызов модели из архива: записи разговора до его ответа — из истории флота; часть для проверки выбирается чипом
   const [sp] = useSearchParams();
-  const ref = callRef(sp.get("call"));
-  const calls = useCall(pointsCalls, ref ? { sid: ref.sid, ...(sp.get("point") ? { point: sp.get("point")! } : {}) } : null);
-  const call = ref ? (calls.data?.calls.find((c) => c.call === ref.call) as (NonNullable<typeof calls.data>["calls"][number] & { text?: string; system?: string }) | undefined) : undefined;
-  // текст вызова — у архива: системный промпт и сообщения до ответа; часть выбирается чипом
-  const body = useCall(pointsCall, ref ? { sid: ref.sid, call: ref.call, ...(sp.get("point") ? { point: sp.get("point")! } : {}) } : null);
-  const parts = callParts(body.data);
+  const ref = callRef(sp.get("talk"), sp.get("seq"));
+  const body = useCall(sessionHistory, ref ? { talk: ref.talk, before: ref.seq + 1 } : null);
+  const call = ref ? callOf(body.data?.records, ref.seq) : undefined;
+  const parts = call ? callParts(body.data!.records, call) : [];
   const [part, setPart] = useState("");
   const take = (p: CallPart | undefined) => {
     setPart(p?.id ?? "");
     if (p) { setProbe(p.text); setScope(p.scope); }
     setTested(null);
   };
+  // вызов открылся — модель проверки его, в проверку идёт последнее входящее, иначе первая из частей
   useEffect(() => {
     if (!call) return;
-    setModel(call.model);
-    setTested(null);
-  }, [call?.call]);
-  // вызов открылся — в проверку идёт последнее сообщение человека, иначе промпт
-  useEffect(() => {
-    if (body.data) take([...parts].reverse().find((p) => p.scope === "user") ?? parts[0]);
-  }, [body.data]); // eslint-disable-line react-hooks/exhaustive-deps
+    setModel(call.model ?? "");
+    take([...parts].reverse().find((p) => p.scope === "user") ?? parts[0]);
+  }, [call?.talk, call?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
   const box = useRef<HTMLDivElement>(null);
   const drag = useRowDrag({ box, enabled: admin, onDrop: ({ id, before }) => {
     const order = reorder((rules ?? []).map((_, i) => String(i)), id, before);
@@ -183,9 +181,9 @@ export function ProxyRules() {
       )}
       <div className="card">
         <Text fw={600}>Проверка на тексте</Text>
-        {ref && (calls.error ? <Failed error={calls.error} retry={calls.refetch} /> : call
-          ? <Text size="sm">Вызов модели из архива: {day(call.at)}, {hhmm(call.at)} · <span className="mono">{modelWord(call.model)}</span>{body.data && !parts.length ? " — текста этого вызова в архиве нет, вставьте свой" : ""} · <Link to={`/archive/${ref.sid}`}>к сессии</Link></Text>
-          : calls.data ? <Text size="sm" c="orange">Такого вызова в архиве нет</Text> : null)}
+        {ref && (body.error ? <Failed error={body.error} retry={body.refetch} /> : call
+          ? <Text size="sm">Вызов модели из архива: {day(call.at)}, {hhmm(call.at)} · <span className="mono">{modelWord(call.model)}</span>{!parts.length ? " — текста этого вызова в архиве нет, вставьте свой" : ""} · <Link to={`/archive/${encodeURIComponent(ref.talk)}`}>к разговору</Link></Text>
+          : body.data ? <Text size="sm" c="orange">Такого вызова в архиве нет</Text> : null)}
         {parts.length > 0 && (
           <Chip.Group value={part} onChange={(id) => take(parts.find((p) => p.id === id))}>
             <Group gap={6} aria-label="Часть вызова">{parts.map((p) => <Chip key={p.id} value={p.id} size="xs">{p.word}</Chip>)}<Chip value="" size="xs">Свой текст</Chip></Group>

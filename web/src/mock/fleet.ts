@@ -2,7 +2,7 @@
 import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
-  CLAUDE, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkRecord, toolLine, type TroubleAt, visible,
+  CLAUDE, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -217,6 +217,15 @@ export function createMock(o: MockOptions = {}) {
   emit("forms@anya-pc", [say("Форма заявки должна слать письмо менеджеру.", T - 10 * MIN), reply([text("Для отправки нужны данные почтового сервера.")], T - 9 * MIN)]);
   emit("crawler@base2", [say("Собери цены конкурентов по списку из prices/sources.txt.", T - 5 * HOUR)]);
   emit("backup@base2", shortTurn(T - 9 * HOUR, "Проверь, что ночные копии читаются.", "Копии за 7 ночей читаются, размеры от 1,9 до 2,2 ГБ."));
+  // сессии на машине уже нет: её разговор остался в истории флота, точки — в архиве
+  emit("billing@laptop", [
+    ...shortTurn(T - 5 * HOUR, "Замени клиента оплаты: старый снимают с поддержки.", "Обёртка `payments/client.ts` стоит, три вызова переведены. Тесты оплаты 12 из 12."),
+    say("Проверь счёт для ООО «Ромашка»: он лежит на internal.example.com/billing", T - 3 * HOUR - 8 * MIN),
+    reply([text("Открываю счёт на internal.example.com/billing."), use("bill-1", "Bash", "command", { command: "curl -s https://internal.example.com/billing/412" })], T - 3 * HOUR - 7 * MIN),
+    got("bill-1", "Счёт 412 от 4 ноября, сумма 18 400 ₽, плательщик ООО «Ромашка»", T - 3 * HOUR - 7 * MIN + 2000),
+    reply([text("Счёт 412 от 4 ноября на 18 400 ₽ проведён новым клиентом оплаты.")], T - 3 * HOUR - 6 * MIN),
+    done(T - 3 * HOUR - 6 * MIN + 1000, 62_000),
+  ]);
 
   const live = new Map<string, Turn>();
   /** сообщения, которые ждут конца идущего хода */
@@ -294,14 +303,14 @@ export function createMock(o: MockOptions = {}) {
     { id: "research", repo: "github.com/example/sb-research", title: "Исследования", about: "Поиск, сводки источников", has: { скилы: 3, агенты: 1 }, rev: "e3f8a01", ok: false, why: "репозиторий не клонируется: нет доступа у приложения GitHub" },
   ];
   const archive: ArchSession[] = [
-    ["site", "laptop", "Шапка сайта на узких экранах", 6, 1], ["docs", "laptop", "Раздел про выкладку в документации", 4, 14], ["billing", "laptop", "Замена клиента оплаты", 9, 3 * 60],
-    ["deploy", "server", "Пересборка и выкладка статики", 12, 25], ["nightcheck", "server", "Ночная проверка флота", 31, 7 * 60], ["migrate", "server", "Перенос журналов в архив", 3, 2 * 24 * 60],
-    ["landing", "anya-pc", "Новый первый экран", 5, 20], ["design", "anya-pc", "Палитра и сетка", 7, 42], ["crawler", "base2", "Сбор цен конкурентов", 14, 3 * 60],
-    ["auth", "laptop", "Вход по ссылке вместо пароля", 8, 5 * 24 * 60], ["search", "server", "Поиск по каталогу: индекс и выдача", 11, 6 * 24 * 60], ["invoices", "server", "Счета: выгрузка в PDF", 5, 9 * 24 * 60],
-  ].map(([name, machine, title, points, minAgo], i) => ({
-    sid: `s${(1000 + i * 37).toString(16)}`, machine: machine as string, callsign: `${name}@${machine}`, title: title as string, model: i % 4 === 3 ? "claude-sonnet-5-5" : M,
+    ["site", "laptop", 6, 1], ["docs", "laptop", 4, 14], ["billing", "laptop", 9, 3 * 60],
+    ["deploy", "server", 12, 25], ["nightcheck", "server", 31, 7 * 60], ["migrate", "server", 3, 2 * 24 * 60],
+    ["landing", "anya-pc", 5, 20], ["design", "anya-pc", 7, 42], ["crawler", "base2", 14, 3 * 60],
+    ["auth", "laptop", 8, 5 * 24 * 60], ["search", "server", 11, 6 * 24 * 60], ["invoices", "server", 5, 9 * 24 * 60],
+  ].map(([name, machine, points, minAgo], i) => ({
+    sid: `s${(1000 + i * 37).toString(16)}`, machine: machine as string, callsign: `${name}@${machine}`, model: i % 4 === 3 ? "claude-sonnet-5-5" : M,
     cwd: `~/projects/${name}`, project: ["site", "site", "research", "infra", "infra", "infra", "site", "site", "research", "site", "infra", "infra"][i], points: points as number,
-    last: T - (minAgo as number) * MIN, bytes: 400_000 + i * 173_000, tokens: 180_000 + i * 61_000,
+    last: T - (minAgo as number) * MIN, bytes: 400_000 + i * 173_000,
     // провайдер из документа точки: у трёх старых сессий — точки прежней системы, провайдера и точной модели в них нет
     ...(i < 9 ? { key: CLAUDE } : {}),
   }));
@@ -310,7 +319,7 @@ export function createMock(o: MockOptions = {}) {
   for (const a of archive) if (a.key) places.set(a.sid, Array.from({ length: a.points }, (_, i) => ({ talk: talkOf(a.callsign), seq: Math.round(((talks.get(a.callsign)?.length ?? 0) * (i + 1)) / a.points) })));
   const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
   /** Точка называется тем, чем закончился ход. */
-  const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, turns: 2 + i * 3, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: (0xa41f9c2 + i * 7919).toString(16).slice(0, 7), ...places.get(s.sid)?.[i] }));
+  const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: (0xa41f9c2 + i * 7919).toString(16).slice(0, 7), ...places.get(s.sid)?.[i] }));
   const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], note: ["Вопрос в строке сессии; правка ленты", "Архив: поиск по словам", "Права по проектам", "Один сервер MCP"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"] })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
@@ -539,7 +548,7 @@ export function createMock(o: MockOptions = {}) {
     const was = sessions[src.callsign];
     const name = given.name ?? src.callsign.split("@")[0]!;
     const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", pieces: ["base"], backup: true, ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
-    const c = seat(m, doc, { number: f.number, title: title ?? src.title });
+    const c = seat(m, doc, { number: f.number, title: title ?? was?.title });
     // перенос без точки: прежняя машина на связи снимает свежую точку и отпускает сессию — её разговор продолжается здесь с того же места
     const gone = !!source.move && !!was && was.callsign !== c && !!machines[machineOf(was.callsign)!]?.online;
     if (gone && !source.point) {
@@ -771,7 +780,9 @@ export function createMock(o: MockOptions = {}) {
      *  Отметки отката и очистки уже применены; беды отрезка стоят за своими записями. */
     "session.history": (f) => {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
-      const c = String(f.to ?? [...talks.keys()].find((x) => talkOf(x) === f.talk) ?? "");
+      const c = f.to !== undefined ? String(f.to) : [...talks.keys()].find((x) => talkOf(x) === f.talk);
+      // разговора с таким номером в истории нет: записей нет
+      if (c === undefined) return { talk: String(f.talk), records: [], more: false };
       const all = visible(talk(c)).filter((r) => (f.before === undefined || r.seq < f.before) && (f.after === undefined || r.seq > f.after));
       const limit = Math.min(f.limit ?? 80, 200);
       const forward = f.after !== undefined && f.before === undefined;
@@ -780,6 +791,24 @@ export function createMock(o: MockOptions = {}) {
       // беда до первой записи разговора встаёт раньше неё — after: 0
       const told = records.length ? (troubles.get(c) ?? []).filter((t) => t.after <= last && (t.after >= first || (t.after === 0 && first === all[0]?.seq && !forward))) : [];
       return { talk: talkOf(c), records, more: all.length > records.length, ...(told.length ? { troubles: told } : {}) };
+    },
+    /** Каталог разговоров из истории, новые первыми: у разговора — чей он, машина, последняя запись, сколько записей и заголовок — первое входящее.
+     *  q — слово: разговоры, где оно есть; hit — место первой записи с ним и строка вокруг. */
+    "talk.find": (f) => {
+      if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
+      const q = String(f.q ?? "").trim().toLowerCase();
+      const words = (r: TalkRecord) => (r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") : r.text ?? "");
+      const projectOf = (c: string) => sessions[c]?.spec.project ?? archive.find((a) => a.callsign === c)?.project;
+      const found = [...talks].flatMap(([c, records]): TalkHit[] => {
+        const last = records.at(-1);
+        if (!last || (f.session && c !== f.session) || (f.project && projectOf(c) !== f.project)) return [];
+        const hit = q ? records.find((r) => words(r).toLowerCase().includes(q)) : undefined;
+        if (q && !hit) return [];
+        const title = records.find((r) => r.kind === "in")?.text.slice(0, 120);
+        const at = hit ? words(hit).toLowerCase().indexOf(q) : 0;
+        return [{ talk: talkOf(c), session: c, machine: machineOf(c)!, last: last.at, records: last.seq, ...(title ? { title } : {}), ...(hit ? { hit: { seq: hit.seq, text: words(hit).slice(Math.max(0, at - 60), at + q.length + 60) } } : {}) }];
+      });
+      return { talks: found.sort((a, b) => b.last - a.last).slice(0, Math.min(f.limit ?? 50, 200)) };
     },
     "files.put": (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).filter((x) => !BLOBS.has(x.hash)).map((x) => [x.hash, `mock:${x.hash}`])) }),
     "files.get": (f) => {
@@ -939,7 +968,7 @@ export function createMock(o: MockOptions = {}) {
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));
-  // наблюдение первого класса и находки архива в формах службы — поверх: iter4.ts
+  // наблюдение первого класса и сводка архива в формах службы — поверх: iter4.ts
   Object.assign(H, iter4Handlers(screenCtx, { ...H }));
   // «Фабрика»: определение проекта, тикеты и движок шагов — factory.ts
   // «Документы»: документы проектов и их суть, сайты фабрик и рабочие сессии, которые рисуют страницы, — docs.ts

@@ -1,14 +1,15 @@
-// Точки сессий: файлы разговора и пакет git → блоки → архив (points.put двумя шагами, блоки по ссылкам) и подъём сессии из точки.
+// Точки сессий: память харнеса и пакет git → блоки → архив (points.put двумя шагами, блоки по ссылкам) и открытие сессии из точки.
+// Точка — место в разговоре флота, память харнеса и снимок папки; сам разговор точка не хранит — его отдаёт история флота. Какие файлы — память, говорит движок.
 // Блок — часть файла до 1 МиБ под именем SHA-256 своего содержимого; разговор режется по переводу строки. Тело блока идёт в хранилище сжатым (gzip), имя — хэш несжатого.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
 import { machineOf, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
 import { within } from "../../core/clock.ts";
 import type { Ctx, HostApi, Module, OpenAsk, SessionApi } from "../../core/contract.ts";
-import { clientPath, claudeDir, realDir, tildePath } from "../../core/paths.ts";
+import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, writeFiles } from "./files.ts";
 import { bring, BUNDLE, folderOf, snapshot, type Summary } from "./git.ts";
 
@@ -20,20 +21,13 @@ const LONG_MS = 10 * 60_000;
 export const RETRY_MS = 10 * 60_000;
 /** Сколько Host сам повторяет неудавшуюся точку, считая от первого сбоя: дальше причина остаётся в строке, повторов нет — решает человек. */
 export const WAIT_MS = 6 * 3600_000;
-const TITLE = 200;
-/** Сколько текста одного сообщения уходит в поиск. */
-const TEXT_MAX = 8_000;
-
 type PointFile = { path: string; blocks: string[]; size: number };
 type Blocks = Map<string, Buffer>;
 /** Сколько ждём конца хода после прерывания перед точкой. */
 const INTERRUPT_MS = 30_000;
-/** Раздел сессии: последнее сообщение, чей текст уже ушёл в поиск; последняя точка и отпечаток её файлов; причина сбоя последней точки. */
-type Mark = { indexed?: string; point?: string; digest?: string; error?: string; /** когда Host сам повторит неудавшуюся точку */ retryAt?: number; /** первый сбой подряд: от него считается предел повторов */ failedAt?: number; /** от какой точки архива поднята: `сессия/точка` */ origin?: string };
+/** Раздел сессии: последняя точка и отпечаток её файлов; причина сбоя последней точки. */
+type Mark = { point?: string; digest?: string; error?: string; /** когда Host сам повторит неудавшуюся точку */ retryAt?: number; /** первый сбой подряд: от него считается предел повторов */ failedAt?: number; /** от какой точки архива поднята: `сессия/точка` */ origin?: string };
 type SaveOpts = { label?: string; stop?: boolean; interrupt?: boolean; move?: boolean };
-
-/** Папка проекта рабочей папки: так её называет Claude Code. */
-export const projectDir = (cwd: string) => join(claudeDir(), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
 
 /** Конец блока с off: у разговора — последний перевод строки до 1 МиБ, чтобы каждая строка блока была целой записью; строка длиннее — целиком. */
 function endOf(buf: Buffer, off: number, size: number, lines: boolean): number {
@@ -58,13 +52,7 @@ export function toBlocks(path: string, buf: Buffer, blocks: Blocks): PointFile {
   return { path, size, blocks: list };
 }
 
-type Usage = { input_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number; output_tokens?: number };
-type Said = { type?: string; uuid?: string; message?: { id?: string; model?: string; usage?: Usage; content?: unknown } };
-
 const busy = (s: SessionApi) => s.state === "busy" || s.state === "waiting";
-const textOf = (content: unknown): string =>
-  typeof content === "string" ? content : Array.isArray(content) ? content.flatMap((b: { type?: string; text?: string }) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n") : "";
-
 export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
   const retryMs = o.retryMs ?? RETRY_MS, waitMs = o.waitMs ?? WAIT_MS;
   let host: HostApi;
@@ -78,55 +66,17 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
   /** точка прервала ход и ждёт его конца */
   const halting = new Map<string, () => void>();
   const markOf = (s: SessionApi) => s.store<Mark>();
-  const conversationOf = (s: SessionApi) => join(projectDir(s.info.cwd), `${s.info.sessionId}.jsonl`);
-
-  /** Разговор и файлы рядом с ним: подагенты и прочее в папке сессии. */
-  function conversation(s: SessionApi, blocks: Blocks): PointFile[] {
-    const dir = projectDir(s.info.cwd);
-    const sid = s.info.sessionId;
-    const side = join(dir, sid);
-    const names = existsSync(side) ? readdirSync(side, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(dir, join(e.parentPath, e.name)).split("\\").join("/")) : [];
-    return [`${sid}.jsonl`, ...names.sort()].map((p) => toBlocks(p, readFileSync(join(dir, p)), blocks));
-  }
-
-  /** Сводка сессии в строке точки и текст новых сообщений для поиска. */
-  async function summaryOf(s: SessionApi) {
-    try {
-      const messages = (await s.sdk("getSessionMessages")) as Said[];
-      const info = (await s.sdk("getSessionInfo")) as { summary?: string; customTitle?: string; firstPrompt?: string } | undefined;
-      const title = info?.customTitle ?? info?.summary ?? info?.firstPrompt;
-      const seen = new Set<string>();
-      let tokens = 0;
-      let turns = 0;
-      let model: string | undefined;
-      for (const m of messages) {
-        if (m.type === "user" && typeof m.message?.content === "string") turns++;
-        if (m.type !== "assistant" || !m.message?.usage) continue;
-        const { id, usage: u, model: said } = m.message;
-        if (said && said !== "<synthetic>") model = said;
-        if (id && seen.has(id)) continue;
-        if (id) seen.add(id);
-        tokens += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
-      }
-      // в поиск — только то, чего там ещё нет
-      const from = markOf(s).get()?.indexed;
-      const at = from ? messages.findIndex((m) => m.uuid === from) : -1;
-      const text = messages.slice(at + 1).flatMap((m) => {
-        const t = m.type === "user" || m.type === "assistant" ? textOf(m.message?.content) : "";
-        return t && m.uuid ? [{ uuid: m.uuid, role: m.type!, text: t.slice(0, TEXT_MAX) }] : [];
-      });
-      return { turns, tokens, ...(title ? { title: title.slice(0, TITLE) } : {}), ...(model ? { model } : {}), text, last: messages.at(-1)?.uuid };
-    } catch (e) {
-      host.log.warn("point_summary", { callsign: s.callsign, why: (e as Error).message });
-      return { text: [] as Array<{ uuid: string; role: string; text: string }>, last: undefined };
-    }
+  /** Память харнеса блоками: файлы называет движок. */
+  function memory(s: SessionApi, blocks: Blocks): PointFile[] {
+    const { root, files } = host.memory.of(s);
+    return files.map((p) => toBlocks(p, readFileSync(join(root, p)), blocks));
   }
 
   /** Снять точку сессии: назвать блоки, загрузить недостающие по ссылкам, записать точку. С прошлой точки ничего не изменилось — новая не пишется. */
   async function snap(s: SessionApi, label?: string): Promise<{ point: string; same?: boolean }> {
-    if (!existsSync(conversationOf(s))) throw new Refusal("no_file", `${s.callsign}: файла разговора ещё нет`);
     const blocks: Blocks = new Map();
-    const files = conversation(s, blocks);
+    const files = memory(s, blocks);
+    if (!files.length) throw new Refusal("no_file", `${s.callsign}: памяти разговора на диске ещё нет`);
     const git = await snapshot(s.info.cwd);
     // отпечаток: блоки разговора и состояние папки; сам пакет git каждый раз новый и в сравнение не идёт
     const { snap: _snap, ...folder } = git?.summary ?? ({} as Partial<Summary>);
@@ -134,7 +84,6 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const was = markOf(s).get();
     if (was?.point && was.digest === digest && !label) return { point: was.point, same: true };
     if (git?.bundle) files.push(toBlocks(BUNDLE, git.bundle, blocks));
-    const { text, last, ...summary } = await summaryOf(s);
     const point = `p${Date.now().toString(36)}`;
     const frame = {
       sid: s.info.sessionId, callsign: s.callsign, point, spec: s.spec,
@@ -143,7 +92,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       // ветка линии: от прошлой точки этой сессии; первая точка поднятой копии — от точки, с которой подняли
       ...(was?.point ? { base: was.point } : was?.origin ? { base: was.origin } : {}),
       ...(label ? { label } : {}), cwd: tildePath(s.info.cwd, homedir()), ...(s.spec.project ? { project: s.spec.project } : {}),
-      ...(git ? { git: JSON.stringify(git.summary) } : {}), ...summary, files, ...(text.length ? { text } : {}),
+      ...(git ? { git: JSON.stringify(git.summary) } : {}), files,
     };
     const first = await host.call(pointsPut, frame);
     if (!first.done) {
@@ -151,7 +100,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       const second = await host.call(pointsPut, { ...frame, commit: true });
       if (!second.done) throw new Refusal("store_failed", `${s.callsign}: архив не записал точку — не хватает блоков: ${Object.keys(second.upload).length}`);
     }
-    markOf(s).update((m) => ({ ...m, ...(last ? { indexed: last } : {}), point, digest }));
+    markOf(s).update((m) => ({ ...m, point, digest }));
     return { point };
   }
 
@@ -214,7 +163,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
   function auto(s: SessionApi): void {
-    if (down || !s.spec.backup || !existsSync(conversationOf(s))) return;
+    if (down || !s.spec.backup || !host.memory.of(s).files.length) return;
     void save(s).catch(() => {});
   }
 
@@ -229,15 +178,6 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     host.clock.clearTimeout(turns.get(callsign));
     turns.delete(callsign);
   };
-
-  /** Прежние копии разговора в других папках проектов уходят в сторону: resume находит файл по sid во всех папках. */
-  function setAside(sid: string, target: string): void {
-    const projects = join(claudeDir(), "projects");
-    for (const name of existsSync(projects) ? readdirSync(projects) : []) {
-      const old = join(projects, name, `${sid}.jsonl`);
-      if (join(projects, name) !== target && existsSync(old)) renameSync(old, `${old}.aside-${Date.now()}`);
-    }
-  }
 
   /** Прошлое разговора из архива: откат на месте, копия или перенос — один путь: проверка → блоки → папка и память харнеса → сессия.
    *  dry — только проверка папки. files: keep — файлы папки не трогаются, встаёт только память харнеса.
@@ -301,9 +241,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const files = await download(got.files);
     if (mode === "point" && git && (check.folder === "empty" || check.folder === "same")) await bring(dir, git, check.folder, files.get(BUNDLE));
     mkdirSync(dir, { recursive: true });
-    const target = projectDir(realDir(dir));
-    setAside(sid, target);
-    writeFiles(target, files, [BUNDLE]);
+    writeFiles(host.memory.place(sid, realDir(dir)), files, [BUNDLE]);
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки
