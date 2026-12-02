@@ -182,7 +182,7 @@ export function make(): Module {
    *  text — слова отправителя, body — то, что уходит процессу: с тегом входящего и строкой уведомления о файлах. */
   function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority): { queued: boolean; uuid: string } {
     const to = s.callsign;
-    s.input(body, { priority, uuid });
+    s.input(body, { priority, uuid, from, words: text });
     senders.set(uuid, from);
     if (isHuman(from)) spoken.set(uuid, text);
     push(to, seen({ type: "user", uuid, from, at: host.clock.now(), message: { role: "user", content: body } }));

@@ -24,7 +24,7 @@ export type QueryPart = {
 };
 
 /** priority: now и next — срочности сообщения из договора; later — поле SDK «после конца идущего хода»: так встаёт во ввод шаг тикета. */
-export type InputOpts = { priority?: Priority | "later"; uuid?: string; [k: string]: unknown };
+export type InputOpts = { priority?: Priority | "later"; uuid?: string; /** кто сказал и его слова без служебной обёртки — в запись разговора; процессу не идут */ from?: string; words?: string; [k: string]: unknown };
 
 /** Сессия глазами модуля. */
 export interface SessionApi {
