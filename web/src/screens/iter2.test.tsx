@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
-// архив (сводка, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
-import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, keysList, keysSet, pointsCalls, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
+// архив (сессии без архива, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
+import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ import * as apiModule from "../api.ts";
 import { columns } from "../lib/accounts.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
-import { archiveSummary, branches } from "./Archive.tsx";
+import { bareOf, branches } from "./Archive.tsx";
 import { fireCount, installCommand } from "./fleet/Machines.tsx";
 import { firstPick, itemMatches, memoryWord, mergeTask } from "./fleet/Profiles.tsx";
 import { bulkPlan, Releases } from "./fleet/Releases.tsx";
@@ -156,9 +156,8 @@ describe("аккаунты", () => {
 });
 
 describe("архив", () => {
-  it("сводка: сколько в архиве, сколько идёт, сколько только в архиве и какие живые сессии точек не сохраняют", () => {
-    const s = archiveSummary([{ callsign: "a@l", bytes: 1000 }, { callsign: "b@l", bytes: 500, live: true }, { callsign: "c@l" }], [row("a@l", true), row("z@l")]);
-    expect(s).toEqual({ total: 3, going: 2, only: 1, bytes: 1500, bare: ["z@l"] });
+  it("сводка: какие живые сессии точек не сохраняют", () => {
+    expect(bareOf([row("z@l"), row("a@l", true), row("b@l")])).toEqual(["b@l", "z@l"]);
   });
   it("ветки линии точек: точка с основой не из предыдущей — ветка с отступом; продолжение ветки держит отступ", () => {
     const t = branches([{ point: "p1" }, { point: "p2", base: "p1" }, { point: "p3", base: "p2" }, { point: "p4", base: "p1" }, { point: "p5", base: "p4" }]);
@@ -166,13 +165,11 @@ describe("архив", () => {
     expect(t.p4).toEqual({ depth: 1, from: "p1" });
     expect(t.p5).toEqual({ depth: 1 });
   });
-  it("мок: у длинной линии последняя точка — ветка; у вызова модели есть текст или промпт", async () => {
+  it("мок: у длинной линии последняя точка — ветка", async () => {
     const api = ask(quiet());
     const sid = (await api.call(pointsList, {})).sessions.find((x) => x.points > 3)!.sid;
     const pts = (await api.call(pointsList, { sid })).points as Array<{ point: string; base?: string }>;
     expect(pts.at(-1)!.base).toBe(pts[1]!.point);
-    const calls = (await api.call(pointsCalls, { sid })).calls as Array<{ text?: string; system?: string }>;
-    expect(calls.every((c) => c.text || c.system)).toBe(true);
   });
 });
 
@@ -182,9 +179,10 @@ describe("правила прокси", () => {
     expect(lineDiff("a\nb", "a")).toEqual([{ kind: "same", text: "a" }, { kind: "del", text: "b" }]);
     expect(lineDiff("x", "x").every((l) => l.kind === "same")).toBe(true);
   });
-  it("вызов из архива в адресе: сессия и вызов; обрубок — не ссылка", () => {
-    expect(callRef("d17a-4f49/c3")).toEqual({ sid: "d17a-4f49", call: "c3" });
-    for (const bad of [null, "", "abc", "abc/", "/c3"]) expect(callRef(bad)).toBeNull();
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: вызов модели — запись ответа разговора; в адресе — разговор и её место
+  it("вызов из архива в адресе: разговор и место записи ответа; обрубок — не ссылка", () => {
+    expect(callRef("talk-site@laptop", "12")).toEqual({ talk: "talk-site@laptop", seq: 12 });
+    for (const [talk, seq] of [[null, "12"], ["t", null], ["t", ""], ["t", "0"], ["t", "1.5"], ["t", "c3"], ["", "3"]] as const) expect(callRef(talk, seq)).toBeNull();
   });
 });
 

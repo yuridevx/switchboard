@@ -215,14 +215,20 @@ export const archive: Module = {
       return { upload: {}, done: true };
     },
 
-    /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива машин, до которых человек достаёт, новые первыми. */
+    /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива машин, до которых человек достаёт, новые первыми.
+     *  У разговора флота точек может не быть (сессия без архива): по talk это пустой ответ, а не отказ. */
     async "points.list"(i: { machine?: string; sid?: string; talk?: string; before?: number; since?: number; limit?: number }, ctx) {
       const limit = Math.min(i.limit ?? 50, 200);
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
       const seen = (s: SessionRow, m: string) => session(s, m, { live: mark.live.has(s.callsign), owner: mark.owner.get(m) });
       if (i.sid || i.talk) {
-        const { machine, row } = await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk });
+        const hit = await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).catch((e: unknown) => {
+          if (!i.sid && e instanceof Refusal && e.word === "not_found") return null;
+          throw e;
+        });
+        if (!hit || (!i.sid && i.machine && hit.machine !== i.machine)) return { sessions: [], points: [], more: false };
+        const { machine, row } = hit;
         if (i.machine && machine !== i.machine) throw new Refusal("not_found", `сессии ${row.sid} в архиве машины ${i.machine} нет`);
         const pts = await db(ctx.env, ctx.fleet, machine).all<PointRow>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC", row.sid);
         const until = expiries(pts);

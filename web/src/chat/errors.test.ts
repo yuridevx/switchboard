@@ -1,9 +1,8 @@
 // Эталоны страницы дизайна «Ошибки на виду», лента: беду сессии рисует одна ветка — строка журнала машины (живой кусок trouble и беды истории).
 // Источник свойства — над каждым эталоном.
-import { type Live, type SdkEvent, TROUBLE_SAMPLES } from "@sb/protocol";
+import { claudeTranslator, type Live, TROUBLE_SAMPLES } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { done, type Ev, reply, say, seated, text } from "../mock/convo.ts";
-import { recordsOf } from "../screens/archive/records.ts";
 import { exportMd, focused } from "./focus.ts";
 import { fold, type Row } from "./fold.ts";
 
@@ -34,9 +33,12 @@ describe("лента: беда сессии — строка журнала ма
   });
 
   // чьё: слово пользователя 16 нояб. — гейт архитектора: одно правило считается в одном месте (беду называет машина).
-  // Сообщения Claude страница видит только в архиве — файлом разговора через переводчик договора: слов о беде он ленте не отдаёт
+  // Сообщения Claude переводит в записи и живые куски движок Host — переводчиком договора: слов о беде он ленте не отдаёт
   it("беду рисует один: сообщения Claude, которые таблица машины называет бедой, лента словами не рисует — строк 0", () => {
-    const rowsOf = (event: object) => fold(recordsOf([{ ...event, uuid: "u1" } as SdkEvent], "sid", "site@laptop").events).rows;
+    const rowsOf = (event: object) => {
+      const to = claudeTranslator(), step = to.step(event as never);
+      return fold(seated([...step.records, ...step.live, ...to.rest()].map((e) => ("kind" in e ? { ...e, at: T } : e)) as Ev[], "site@laptop")).rows;
+    };
     const named = TROUBLE_SAMPLES.filter((s) => s.level !== "info");
     expect(named.length).toBeGreaterThanOrEqual(14);
     for (const s of named) expect([s.name, rowsOf(s.event)]).toEqual([s.name, []]);

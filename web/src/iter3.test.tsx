@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Третья итерация страницы: порядок одним жестом, профили (слои промпта, память, репозитории), точки в инспекторе, ближние машины подъёма,
-// HTML-документ вне блока кода, план опроса лимитов, части вызова для проверки правил, «браузер устарел», состав строки списка.
-import { createApi, pointsCall, type Piece, type SessionRow } from "@sb/protocol";
+// HTML-документ вне блока кода, план опроса лимитов, «браузер устарел», состав строки списка.
+import type { Piece, SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -9,11 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionLine } from "./common.tsx";
 import { browserLacks } from "./lib/browser.ts";
 import { nudge, Sortable } from "./lib/Sortable.tsx";
-import { createMock } from "./mock/fleet.ts";
 import { nearFirst, raiseInput } from "./screens/archive/Raise.tsx";
 import { byUse } from "./shell/NewSession.tsx";
 import { memoryType, promptLayers, repoUse, tabOfKind } from "./screens/fleet/Profiles.tsx";
-import { callParts } from "./screens/settings/Proxy.tsx";
 import { fenceHtml } from "./session/html.tsx";
 import { pointsHead } from "./session/Inspector.tsx";
 
@@ -107,20 +105,6 @@ describe("HTML-документ в ответе", () => {
   });
 });
 
-
-describe("проверка правил на вызове из архива", () => {
-  it("части вызова: промпт и последние сообщения, у каждой — где её ищут правила", () => {
-    const parts = callParts({ system: "Ты в репозитории", messages: [{ n: 1, role: "user", text: "проверь" }, { n: 2, role: "assistant", text: "" }, { n: 3, role: "tool", text: "ok" }] });
-    expect(parts.map((p) => [p.id, p.scope])).toEqual([["system", "system"], ["m1", "user"], ["m3", "tool_result"]]);
-    expect(callParts(undefined)).toEqual([]);
-  });
-  it("мок отдаёт текст вызова в форме договора", async () => {
-    const api = createApi(createMock({ now: () => T, live: false, latency: 0 }).transport);
-    const r = await api.call(pointsCall, { sid: "s1", call: "c1" });
-    expect(r.system).toMatch(/internal\.example\.com/);
-    expect(r.messages[0]).toMatchObject({ n: 0, role: "user" });
-  });
-});
 
 describe("браузер устарел", () => {
   it("называет, чего не хватает; полный браузер — пусто", () => {

@@ -121,7 +121,7 @@ describe("архив: место точки в разговоре флота", (
   });
 
   // дизайн «Gemini во флоте: один разговор, любые харнесы» — сессию архива называют разговором флота; чьё: код — points.list с talk отдаёт точки сессии (findBy)
-  it("points.list по разговору флота: строка сессии, что вела его, и все её точки с местом; разговора нет, машина не та или до машины не достаёт — not_found", async () => {
+  it("points.list по разговору флота: строка сессии, что вела его, и все её точки с местом; точек разговора нет, машина не та или до машины не достаёт — пустой ответ", async () => {
     const s = await stand();
     at(T0);
     await save(s, "s1", "p1", { talk: "t-a", seq: 4 });
@@ -131,10 +131,14 @@ describe("архив: место точки в разговоре флота", (
     const one = (await s.ask("points.list", { talk: "t-a" })).result as { sessions: { sid: string; talk?: string }[]; points: { point: string; talk?: string; seq?: number }[] };
     expect(one.sessions).toMatchObject([{ sid: "s1", talk: "t-a" }]);
     expect(one.points.map((p) => [p.point, p.talk, p.seq])).toEqual([["p2", "t-a", 9], ["p1", "t-a", 4]]);
-    expect(await s.ask("points.list", { talk: "t-нет" })).toMatchObject({ ok: false, error: "not_found" });
-    expect(await s.ask("points.list", { talk: "t-a", machine: "server" })).toMatchObject({ ok: false, error: "not_found" });
+    // у разговора сессии без архива точек нет: это ответ, а не отказ
+    const none = { ok: true, result: { sessions: [], points: [], more: false } };
+    expect(await s.ask("points.list", { talk: "t-нет" })).toMatchObject(none);
+    expect(await s.ask("points.list", { talk: "t-a", machine: "server" })).toMatchObject(none);
     // Олег достаёт только до своей oleg-mac
-    expect(await s.ask("points.list", { talk: "t-a" }, "koleg1")).toMatchObject({ ok: false, error: "not_found" });
+    expect(await s.ask("points.list", { talk: "t-a" }, "koleg1")).toMatchObject(none);
+    // номером называют сессию архива, которая есть: нет — отказ
+    expect(await s.ask("points.list", { sid: "s-нет" })).toMatchObject({ ok: false, error: "not_found" });
   });
 
   // дизайн «Gemini во флоте: один разговор, любые харнесы» — разговор сессии архива отдаёт история флота: каталог называет его, по нему читают историю.

@@ -1,7 +1,7 @@
-// Мок флота — наблюдение первого класса и находки архива в формах службы: числа Host (последнее окно и ряды),
-// машины в сводке здоровья, сводка архива, запись и точка найденного слова, время замера аккаунта. Ложатся поверх iter2.ts.
+// Мок флота — наблюдение первого класса и сводка архива в формах службы: числа Host (последнее окно и ряды),
+// машины в сводке здоровья, сводка архива, время замера аккаунта. Ложатся поверх iter2.ts.
 import { type Frame, type HostMetrics, Refusal } from "@sb/protocol";
-import { claudeFile, type MockCtx } from "./screens.ts";
+import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
 const MIN = 60_000;
@@ -61,22 +61,6 @@ export function iter4Handlers(c: MockCtx, base: H): H {
       const mine = c.archive.filter((a) => !f.machine || a.machine === f.machine);
       const names = [...new Set(mine.map((a) => a.machine))].sort();
       return { ...of(mine), sweep: { at: now() - 5 * 60 * MIN, points: 4, blocks: 9 }, machines: names.map((m) => ({ machine: m, ...of(mine.filter((a) => a.machine === m)) })) };
-    },
-    // найденное слово: запись разговора, в которой оно стоит, и строка с окружением
-    "points.list": (f) => {
-      const r = base["points.list"]!(f) as { sessions: Array<Record<string, any>> };
-      const q = String(f.q ?? "").trim().toLowerCase();
-      if (!q || f.sid) return r;
-      const textOf = (e: any): string => (typeof e.message?.content === "string" ? e.message.content : Array.isArray(e.message?.content) ? e.message.content.filter((b: any) => b.type === "text").map((b: any) => String(b.text)).join("\n") : "");
-      return {
-        ...r,
-        sessions: r.sessions.map((s) => {
-          const e = claudeFile(c.talk(s.callsign)).find((x) => textOf(x).toLowerCase().includes(q));
-          if (!e) return s;
-          const text = textOf(e), at = text.toLowerCase().indexOf(q);
-          return { ...s, hitUuid: e.uuid, hit: (at > 60 ? "…" : "") + text.slice(Math.max(0, at - 60), at + q.length + 60).replace(/\s+/g, " ") + (at + q.length + 60 < text.length ? "…" : "") };
-        }),
-      };
     },
     // время замера — и у аккаунта целиком: Host называет его одним числом на опрос
   };

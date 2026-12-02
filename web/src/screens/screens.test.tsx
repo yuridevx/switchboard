@@ -3,8 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  consent, createApi, fleetList, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsCalls, pointsDelete, pointsHistory, pointsList,
-  profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
+  consent, createApi, fleetList, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
+  profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -27,7 +27,7 @@ import { gateOf, stopOf } from "../shell/Gate.tsx";
 import { openFromQuery } from "../shell/open.ts";
 import { offlineLine } from "../shell/Shell.tsx";
 import { applyFrame, emptyPicture, useFleet, type Picture } from "../store/fleet.ts";
-import { cutByPoints, pullCommand, sinceOf } from "./Archive.tsx";
+import { cutByPoints, modelCalls } from "./Archive.tsx";
 import { fireInput, fireList, fireRun } from "./archive/Fire.tsx";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { checkWord, raiseInput, stepsOf } from "./archive/Raise.tsx";
@@ -354,24 +354,28 @@ describe("выпуски и машины", () => {
 });
 
 describe("архив", () => {
-  const s: ArchSession = { sid: "s1", machine: "laptop", callsign: "site@laptop", title: "Шапка", cwd: "~/projects/site", points: 6, last: T };
-  it("точки в ленте: точка стоит после своего хода; недогруженное начало сдвигает счёт ходов", () => {
-    const rows = ["me", "reply", "res", "me", "res", "me", "reply", "res", "me"].map((k, i) => ({ k, i }));
-    const parts = cutByPoints(rows, [{ point: "p1", turns: 1 }, { point: "p2", turns: 3 }]);
-    expect(parts.map((p) => [p.rows.length, p.point])).toEqual([[3, "p1"], [5, "p2"], [1, undefined]]);
-    expect(cutByPoints(rows, [{ point: "p9", turns: 12 }], 10).map((p) => [p.rows.length, p.point])).toEqual([[5, "p9"], [4, undefined]]);
+  const s: ArchSession = { sid: "s1", machine: "laptop", callsign: "site@laptop", cwd: "~/projects/site", points: 6, last: T };
+  // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — точка архива — место в разговоре флота: в ленте она стоит по месту seq
+  it("точки в ленте — по их месту в разговоре: точка стоит за последней строкой записи с местом не дальше её места", () => {
+    const rows = ["11:0", "12:0", "12:1", "l1", "14:0", "15:0", "16:0"].map((key) => ({ key }));
+    const cut = (points: Array<{ point: string; seq?: number }>) => cutByPoints(rows, points).map((p) => [p.rows.map((r) => r.key).join(" "), p.point]);
+    expect(cut([{ point: "p2", seq: 15 }, { point: "p1", seq: 12 }])).toEqual([["11:0 12:0 12:1 l1", "p1"], ["14:0 15:0", "p2"], ["16:0", undefined]]);
+    // запись на месте 13 своей строки не дала (результат инструмента лежит в строке вызова): точка на ней стоит за строками места 12
+    expect(cut([{ point: "p1", seq: 13 }])[0]).toEqual(["11:0 12:0 12:1 l1", "p1"]);
+    // точка раньше прочитанного отрезка и точка без места в ленту не встают; точка на последней записи — в конце ленты
+    expect(cut([{ point: "p0", seq: 4 }, { point: "old" }, { point: "p9", seq: 16 }])).toEqual([["11:0 12:0 12:1 l1 14:0 15:0 16:0", "p9"]]);
+    // чьё: код — у двух точек на одном месте в ленте стоит последняя
+    expect(cut([{ point: "a", seq: 12 }, { point: "b", seq: 12 }]).map(([, point]) => point)).toEqual(["b", undefined]);
   });
-  it("период каталога — от начала суток; порядок и период уходят в запрос", async () => {
-    expect(sinceOf("all")).toBeUndefined();
-    const now = Date.UTC(2026, 10, 10, 15, 30);
-    expect(sinceOf("7", now)).toBe(Date.UTC(2026, 10, 3));
+  // чьё: код — реестр точек архива отдаёт сессии новыми первыми и называет у каждой разговор флота, идёт ли она и владельца машины
+  it("мок: реестр точек — новые первыми, since отбирает; строка называет разговор флота, идёт ли сессия и владельца машины", async () => {
     const api = ask(quiet());
+    const all = (await api.call(pointsList, {})).sessions;
+    expect(all.map((x) => x.last)).toEqual(all.map((x) => x.last).sort((a, b) => b - a));
     const recent = await api.call(pointsList, { since: T - 60 * 60_000 });
     expect(recent.sessions.every((x) => x.last >= T - 60 * 60_000)).toBe(true);
-    expect(recent.sessions.length).toBeLessThan((await api.call(pointsList, {})).sessions.length);
-    const big = (await api.call(pointsList, { order: "tokens" })).sessions.map((x) => x.tokens ?? 0);
-    expect(big).toEqual([...big].sort((a, b) => b - a));
-    expect((await api.call(pointsList, {})).sessions.find((x) => x.callsign === "site@laptop")).toMatchObject({ live: true, owner: "~yuri@example.com" });
+    expect(recent.sessions.length).toBeLessThan(all.length);
+    expect(all.find((x) => x.callsign === "site@laptop")).toMatchObject({ live: true, owner: "~yuri@example.com", talk: "talk-site@laptop" });
   });
   it("проверка папки словами: клон, ветка точки, правки, чужие сессии, другой репозиторий — отказ", () => {
     const c = (folder: any, o = {}) => ({ folder, dir: "~/p", files: 0, branch: "sb/point", sessions: [] as string[], ...o });
@@ -403,9 +407,9 @@ describe("архив", () => {
   });
   it("подъём: проба только проверяет; откат идущей сессии — отказ, остановленной — на месте; перенос отпускает прежнюю машину", async () => {
     const m = quiet(), api = ask(m);
-    const sid = (await api.call(pointsList, { q: "шапка" })).sessions[0]!.sid;
-    // сессию архива называют разговором флота: его и места точек отдаёт архив вместе с точками
-    const { sessions: [arch], points } = await api.call(pointsList, { sid });
+    // сессию архива называют разговором флота: его находит каталог разговоров, точки и их места отдаёт архив
+    const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0]!;
+    const { sessions: [arch], points } = await api.call(pointsList, { talk });
     const source = { talk: arch!.talk! }, p2 = points!.find((p) => p.point === "p2")!;
     expect(p2).toMatchObject({ talk: source.talk, seq: expect.any(Number) });
     const dry = await api.call(sessionOpen, { to: "@server", spec: {}, source, dry: true });
@@ -434,33 +438,39 @@ describe("архив", () => {
     await expect(api.call({ ...sessionOpen, name: "points.raise" }, { to: "@server", spec: {} })).rejects.toMatchObject({ word: "unknown_request" });
     await expect(api.call({ ...sessionOpen, name: "machine.conversations" }, { to: "@server", spec: {} })).rejects.toMatchObject({ word: "unknown_request" });
   });
-  it("разговор архива — страницами с конца; вызовы модели у точки; удаление сверяет последнюю точку", async () => {
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: точка разговора не хранит, разговор сессии архива читается из истории флота
+  it("разговор архива — из истории флота страницами с конца; вызовы модели — записи ответа со счётом токенов; удаление сверяет последнюю точку", async () => {
     const api = ask(quiet());
-    const sid = (await api.call(pointsList, { q: "шапка" })).sessions[0]!.sid;
-    const last = await api.call(pointsHistory, { sid, limit: 3 });
-    expect(last.events.length).toBe(3);
+    const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0]!;
+    const last = await api.call(sessionHistory, { talk, limit: 3 });
+    expect(last.records.length).toBe(3);
     expect(last.more).toBe(true);
-    const prev = await api.call(pointsHistory, { sid, limit: 3, before: last.events[0]!.uuid as string });
-    expect(prev.events.at(-1)!.uuid).not.toBe(last.events[0]!.uuid);
-    const calls = await api.call(pointsCalls, { sid, point: "p2" });
-    expect(calls.point).toBe("p2");
-    expect(calls.calls[0]).toMatchObject({ model: "claude-fable-5-2", input: expect.any(Number), cost: expect.any(Number) });
-    await expect(api.call(pointsDelete, { sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
-    await expect(api.call(pointsDelete, { sid, expect: "p6" })).resolves.toEqual({});
-  });
-  it("выгрузка на свой компьютер — команда с флотом, устройством, сессией, папкой и точкой", () => {
-    expect(pullCommand("home", "pult", "s3e8", "~/projects/site", "p4")).toBe("node tools/fleet/pull.ts home pult s3e8 ~/projects/site p4");
-    expect(pullCommand("home", "pult", "s3e8", "./site")).toBe("node tools/fleet/pull.ts home pult s3e8 ./site");
+    const first = last.records[0]!.seq;
+    const prev = await api.call(sessionHistory, { talk, limit: 3, before: first });
+    expect(prev.records.map((r) => r.seq)).toEqual([first - 3, first - 2, first - 1]);
+    // вызовы модели до точки — записи ответа не дальше её места; у каждой — модель и токены входа, выхода, из кэша и в кэш
+    const { sessions: [arch], points } = await api.call(pointsList, { talk });
+    const all = (await api.call(sessionHistory, { talk, limit: 200 })).records;
+    const p2 = points!.find((p) => p.point === "p2")!;
+    const calls = modelCalls(all, p2.seq);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.length).toBeLessThan(modelCalls(all).length);
+    expect(calls.every((c) => c.seq <= p2.seq!)).toBe(true);
+    expect(calls[0]).toMatchObject({ kind: "out", model: "claude-fable-5-2", usage: { in: expect.any(Number), out: expect.any(Number), cached: expect.any(Number), written: expect.any(Number) } });
+    // запросов прежнего архива мок не знает
+    for (const gone of ["points.history", "points.calls", "points.call"]) await expect(api.call({ ...pointsList, name: gone }, { sid: arch!.sid })).rejects.toMatchObject({ word: "unknown_request" });
+    await expect(api.call(pointsDelete, { sid: arch!.sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
+    await expect(api.call(pointsDelete, { sid: arch!.sid, expect: "p6" })).resolves.toEqual({});
   });
   it("«пожар»: поднимаются сессии, стоявшие на машине; сбой одной не останавливает остальные", async () => {
     const m = quiet(), api = ask(m);
     const arch = (await api.call(pointsList, { machine: "base2" })).sessions;
     const list = fireList(arch, ["crawler@base2", "backup@base2"]);
     expect(list.map((x) => x.callsign)).toEqual(["crawler@base2"]);
-    const two = [...list, { ...list[0]!, sid: "нет", callsign: "ghost@base2" }];
+    const two = [...list, { ...list[0]!, sid: "нет", callsign: "ghost@base2", talk: "talk-ghost@base2" }];
     const seen: string[][] = [];
-    // сессия ушедшей машины — перенос с последней точки архива: каталог разговора флота не отдаёт, её называют позывным
-    expect(fireInput(list[0]!, "server")).toEqual({ to: "@server", spec: {}, source: { session: "crawler@base2", move: true } });
+    // сессия ушедшей машины — перенос с последней точки архива: реестр точек называет её разговор флота — им её и называют
+    expect(fireInput(list[0]!, "server")).toEqual({ to: "@server", spec: {}, source: { talk: "talk-crawler@base2", move: true } });
     const rows = await fireRun(two.reverse(), async (x) => (await api.call(sessionOpen, fireInput(x, "server"))).callsign ?? "", (r) => seen.push(r.map((x) => x.state)));
     expect(rows.map((r) => [r.s.callsign, r.state])).toEqual([["ghost@base2", "failed"], ["crawler@base2", "done"]]);
     expect(rows[1]!.word).toBe("crawler@server");

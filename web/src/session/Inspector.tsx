@@ -11,7 +11,7 @@ import type { View } from "../chat/fold.ts";
 import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall, useLabels } from "../common.tsx";
 import { journalWord } from "../lib/journal.ts";
 import { Sortable } from "../lib/Sortable.tsx";
-import { ago, bytesWord, count, day, hhmm, kilo, nPoints, nTurns } from "../lib/time.ts";
+import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc, useLater } from "./doc.ts";
@@ -208,13 +208,13 @@ function Points({ s }: { s: SessionRow }) {
       {head.error && <Text size="sm" c="red" role="alert">{head.error}</Text>}
       <Group gap="xs">
         <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена")) && qc.invalidateQueries({ queryKey: ["points.list"] })}>Сохранить точку</Button>
-        {mine && <Button size="xs" variant="subtle" component={Link} to={`/archive/${mine.sid}`}>Открыть в архиве</Button>}
+        {mine?.talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(mine.talk)}`}>Открыть в архиве</Button>}
       </Group>
       <div className="timeline">
         {[...(points.data?.points ?? [])].reverse().map((p) => (
           <div key={p.point} className="pt" style={{ cursor: "default" }}>
             <i />
-            <span className="trunc">{p.label ?? nTurns(p.turns ?? 0)}</span>
+            <span className="trunc">{p.label ?? "точка"}</span>
             <span className="muted">{day(p.at)}, {hhmm(p.at)}</span>
           </div>
         ))}

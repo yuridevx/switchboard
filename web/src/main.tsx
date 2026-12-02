@@ -57,7 +57,7 @@ const router = createHashRouter([
       { path: "docs/:project/at/*", element: late(<Docs />) },
       { path: "docs/:project/page/:page", element: late(<Docs />) },
       { path: "docs/:project/tag/:tag", element: late(<Docs />) },
-      { path: "archive/:sid?", element: late(<Archive />) },
+      { path: "archive/:talk?", element: late(<Archive />) },
       { path: "spend", element: late(<Spend />) },
       { path: "fleet/:tab?", element: late(<Fleet />) },
       { path: "machine/:name", element: late(<Machine />) },

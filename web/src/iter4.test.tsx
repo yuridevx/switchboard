@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Наблюдение первого класса и находки архива: ряды и числа Host, машины в сводке здоровья, оповещения о машине и сессии,
-// переход к найденной записи, сводка архива, время замера лимитов, номера сообщений вызова.
-import { accountList, CLAUDE, createApi, HostMetrics, keysList, machineMetrics, obsHealth, obsSeries, pointsHistory, pointsList, pointsStats, type Account } from "@sb/protocol";
+// переход к найденной записи, сводка архива, время замера лимитов.
+import { accountList, CLAUDE, createApi, HostMetrics, keysList, machineMetrics, obsHealth, obsSeries, pointsStats, sessionHistory, talkFind, type Account } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "./shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -15,10 +15,9 @@ import { hostLine, HostNumbers, seriesPoints, sessionsWord } from "./lib/metrics
 import { createMock } from "./mock/fleet.ts";
 import { fold } from "./chat/fold.ts";
 import { runsOfRecord, statsLines } from "./screens/Archive.tsx";
-import { recordsOf } from "./screens/archive/records.ts";
 import { Machine } from "./screens/Machine.tsx";
 import { alertsToSave } from "./screens/settings/Fleetwide.tsx";
-import { callParts } from "./screens/settings/Proxy.tsx";
+import { placed } from "./session/talk.ts";
 import { useFleet } from "./store/fleet.ts";
 
 vi.hoisted(() => {
@@ -87,27 +86,26 @@ describe("оповещения о сбоях", () => {
 
 describe("архив: найденная запись и сводка", () => {
   it("строки найденной записи идут отдельным куском; без записи лента — один кусок", () => {
-    // событие файла разговора даёт записи на местах 2 и 3: их строки — найденный кусок
+    // строки записей на местах 2 и 3 — найденный кусок
     const rows = [{ key: "1:0" }, { key: "2:0" }, { key: "2:1" }, { key: "3:0" }, { key: "4:0" }, { key: "l7" }];
     expect(runsOfRecord(rows, [2, 3]).map((r) => [r.hit, r.rows.map((x) => x.key)])).toEqual([[false, ["1:0"]], [true, ["2:0", "2:1", "3:0"]], [false, ["4:0", "l7"]]]);
     expect(runsOfRecord(rows).map((r) => r.hit)).toEqual([false]);
     // место другой записи с тем же началом не цепляется
     expect(runsOfRecord([{ key: "22:0" }], [2])[0]!.hit).toBe(false);
   });
-  it("мок: поиск называет запись с найденным словом и строку с окружением", async () => {
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: каталог разговоров и поиск слов по ним — запрос истории talk.find
+  it("мок: поиск называет место записи с найденным словом и строку вокруг него; по месту лента находит строки этой записи", async () => {
     const api = quiet();
-    const all = await api.call(pointsList, {});
+    const all = await api.call(talkFind, {});
     const word = "шапк";
-    const found = await api.call(pointsList, { q: word });
-    expect(found.sessions.length).toBeGreaterThan(0);
-    expect(found.sessions.length).toBeLessThanOrEqual(all.sessions.length);
-    const withRecord = found.sessions.filter((s) => s.hitUuid);
-    expect(withRecord.length).toBeGreaterThan(0);
-    for (const s of withRecord) expect(s.hit!.toLowerCase()).toContain(word);
-    // найденное событие файла разговора страница переводит в записи: по его номеру лента архива находит их строки
-    const s = withRecord[0]!;
-    const talk = recordsOf((await api.call(pointsHistory, { sid: s.sid, limit: 200 })).events, s.sid, s.callsign, s.owner);
-    const hit = runsOfRecord(fold(talk.events).rows, talk.places.get(s.hitUuid!)).filter((r) => r.hit);
+    const found = await api.call(talkFind, { q: word });
+    expect(found.talks.length).toBeGreaterThan(0);
+    expect(found.talks.length).toBeLessThan(all.talks.length);
+    for (const t of found.talks) expect(t.hit!.text.toLowerCase()).toContain(word);
+    // записи найденного разговора — те же, что читает лента живой сессии: по месту найденной записи лента находит её строки
+    const t = found.talks.find((x) => x.session === "site@laptop")!;
+    const r = await api.call(sessionHistory, { talk: t.talk, limit: 200 });
+    const hit = runsOfRecord(fold(placed(r.records, r.troubles)).rows, [t.hit!.seq]).filter((x) => x.hit);
     expect(hit).toHaveLength(1);
     expect(JSON.stringify(hit[0]!.rows).toLowerCase()).toContain(word);
   });
@@ -137,13 +135,6 @@ describe("аккаунты: время замера и срок токена", (
     const claude = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);
     expect(claude.length).toBeGreaterThan(0);
     for (const k of claude) expect(k.expires).toBeGreaterThan(T - 365 * 24 * 60 * MIN);
-  });
-});
-
-describe("проверка правил на вызове", () => {
-  it("сообщения вызова названы с единицы, хотя служба считает их с нуля", () => {
-    const parts = callParts({ system: "", messages: [{ n: 0, role: "user", text: "проверь" }, { n: 1, role: "assistant", text: "смотрю" }] });
-    expect(parts.map((p) => [p.id, p.word])).toEqual([["m0", "Человек · 1"], ["m1", "Модель · 2"]]);
   });
 });
 
