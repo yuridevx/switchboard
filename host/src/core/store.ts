@@ -25,6 +25,10 @@ export type CoreRecord = {
   title?: string;
   /** убрать после конца хода: кто просил */
   removeAfter?: string;
+  /** разговор флота, который сессия ведёт, и место его последней записи: по ним пишется история разговора. Номер свой, не номер разговора харнеса:
+   *  очистка и смена харнеса разговор флота не меняют; у копии он новый */
+  talk?: string;
+  seq?: number;
 };
 
 type Sections = { machine?: unknown; sessions?: Record<string, unknown> };

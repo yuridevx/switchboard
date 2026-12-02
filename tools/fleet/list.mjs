@@ -47,6 +47,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["разговор на странице: экран", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "screen" }, "коробка руками", QUIET],
   ["аккаунты и модели", "live-accounts.ts", [fleet, device, machine], { SB2_PART: "rest" }, "коробка флот", QUIET, ["claude"]],
   // отказ провайдера на негодный PDF воспроизводится на Claude: у этой проверки свой ключ и модель
+  // история разговоров идёт в ClickHouse путём журнала машины: без него проверке нечего читать. ClickHouse в коробке настоящий — шва с флотом у проверки нет
+  ["история разговоров", "live-history.mjs", [fleet, device, machine], {}, "коробка руками", QUIET, ["clickhouse"]],
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
   // методы SDK вне публичных типов: при обновлении SDK метод может пропасть — отказ словом

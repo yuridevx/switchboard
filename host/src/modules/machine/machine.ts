@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine } from "@sb/protocol";
+import { TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine } from "@sb/protocol";
 import { limited } from "../../core/clock.ts";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
@@ -42,7 +42,8 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
   for (const day of days) {
     if (found.length > limit || day < firstDay) break;
     const lines: LogLine[] = [];
-    for (const n of names.filter((x) => dayOf(x) === day && (!q.part || x.startsWith(`${q.part}-`)))) {
+    // файл разговора — записи истории разговоров, не строки журнала
+    for (const n of names.filter((x) => dayOf(x) === day && !TALK_FILE.test(x) && (!q.part || x.startsWith(`${q.part}-`)))) {
       for (const text of (await readFile(join(dir, n), { encoding: "utf8", signal })).split("\n")) {
         if (!text) continue;
         try {

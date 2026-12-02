@@ -19,6 +19,7 @@ import { Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule } from "./sessions.ts";
 import { Disk } from "./store.ts";
+import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
 const MODULE_MS = 12_000;
@@ -78,6 +79,8 @@ export class Kernel {
   readonly mods: Module[];
   readonly holders: Holders;
   readonly disk: Disk;
+  /** файл разговора в журнале машины: записи разговоров сессий */
+  readonly talk: TalkLog;
   readonly clock: Clock;
   readonly sdk: Sdk;
   readonly version: string;
@@ -113,6 +116,7 @@ export class Kernel {
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders);
     this.disk = new Disk(join(o.home, "store"));
+    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"));
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     this.mods = [coreModule(this), ...o.modules];
     this.api = createApi(o.transport ?? httpTransport({ base: o.base, key: o.key }));
@@ -339,7 +343,13 @@ export class Kernel {
     this.ownEnv();
     this.refuseStart(this.gate());
     const files = this.holders.files();
-    for (const rec of this.disk.records()) this.sessions.set(rec.callsign, new Session(this, rec));
+    const recs = this.disk.records();
+    // место записи разговора — из файла разговора: прежний Host мог уйти, не сохранив счёт
+    const places = this.talk.last(new Set(recs.flatMap((r) => (r.talk ? [r.talk] : []))));
+    for (const rec of recs) {
+      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, places.get(rec.talk) ?? 0);
+      this.sessions.set(rec.callsign, new Session(this, rec));
+    }
     for (const m of this.mods) {
       if (!m.start) continue;
       const why = await within<string | null>(this.clock, Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);

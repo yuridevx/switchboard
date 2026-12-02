@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 // Сессия: один разговор и его процесс у держателя. Запуск — значение Run; его конец решает одну ветку: наш close, остановка ОС или сбой.
 import { existsSync } from "node:fs";
-import type { SessionRow, SessionState } from "@sb/protocol";
+import type { EngineRecord, SessionRow, SessionState, TalkRecord } from "@sb/protocol";
 import { within } from "./clock.ts";
 import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
+import { claudeTranslator, type Translator } from "./engine/claude.ts";
 import { hasConversation, wholeConversation } from "./history.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
@@ -45,6 +46,14 @@ export class Session {
   private turnEnds: Array<() => void> = [];
   private changed: Array<() => void> = [];
   private sent = "";
+  /** номера сообщений, положенных во ввод: их запись сделана при вводе, эхо процесса записью не становится */
+  private said = new Set<string>();
+  /** входящие, которые ход ещё не взял, по номеру сообщения: записью входящее становится, когда ход его взял */
+  private waiting = new Map<string, EngineRecord>();
+  /** итог последнего вызова модели: каким аккаунтом он ушёл */
+  private lastCall: { account?: string; status: number; why?: string } | undefined;
+  /** переводчик сообщений процесса в записи разговора: свой у каждого запуска */
+  private engine: Translator = claudeTranslator((id) => this.said.has(id));
   private views = new Map<Module, SessionApi>();
 
   constructor(k: Kernel, rec: CoreRecord) {
@@ -82,6 +91,7 @@ export class Session {
         remove: () => quiet(self.remove()),
         store: <T>() => self.k.disk.section<T>(m.name, self.callsign),
         sync: () => self.sync(),
+        called: (c) => void (self.lastCall = c),
       };
       this.views.set(m, view);
     }
@@ -144,14 +154,24 @@ export class Session {
   // ───────────────────────── ввод и вызовы SDK ─────────────────────────
 
   input(content: unknown, o: InputOpts = {}): void {
+    // from и words — для записи разговора: кто сказал и его слова без служебной обёртки; процессу они не идут
+    const { from, words, ...sdk } = o;
     const take = () => {
-      this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...o });
+      this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...sdk });
       this.wake();
     };
+    const text = typeof words === "string" ? words : typeof content === "string" ? content : "";
+    // метка стенда и пустой ввод — не реплики
+    if (text) {
+      const rec: EngineRecord = { kind: "in", ...(typeof o.uuid === "string" ? { id: o.uuid } : {}), ...(typeof from === "string" ? { from } : {}), text };
+      // сообщение с номером ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить; без номера взятие не узнать — запись сразу
+      if (typeof o.uuid === "string") (this.said.add(o.uuid), this.waiting.set(o.uuid, rec));
+      else this.record(rec);
+    }
     const run = this.run;
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
     // на границе шага, а прерывание после него уже не действует: поэтому сначала прерывание, потом сообщение.
-    if (o.priority === "now" && run && isBusy(this.state)) void Promise.resolve(run.q.interrupt()).catch(() => {}).then(take);
+    if (o.priority === "now" && run && isBusy(this.state)) (this.engine.interrupt(), void Promise.resolve(run.q.interrupt()).catch(() => {}).then(take));
     else take();
   }
 
@@ -182,6 +202,7 @@ export class Session {
         return at < 0 ? all : (all as unknown[]).slice(0, at + 1);
       });
     }
+    if (name === "interrupt") this.engine.interrupt();
     return q ? q[name](...args) : Promise.reject(new Error("процесс сессии не запущен"));
   }
 
@@ -228,6 +249,7 @@ export class Session {
     };
     const run: Run = { q: null, hold, opened, done: null as never, ready: false, closing: false };
     this.run = run;
+    this.engine = claudeTranslator((id) => this.said.has(id));
     try {
       run.q = k.sdk.query({ prompt: this.stream(run), options: { ...parts.options, ...plan.options, spawnClaudeCodeProcess } });
     } catch (e) {
@@ -289,6 +311,8 @@ export class Session {
       if (m.session_id && m.session_id !== this.rec.sessionId) {
         this.rec.sessionId = m.session_id;
         this.rec.upto = undefined;
+        // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
+        if (run.ready) this.record({ kind: "mark", what: "clear" });
         this.k.save();
         // у работающего процесса разговор стал другим (/clear): ленте об этом говорит ядро — SDK своим событием говорит не всегда
         if (run.ready) this.tell({ type: "conversation_reset", uuid: randomUUID(), new_conversation_id: m.session_id });
@@ -313,6 +337,13 @@ export class Session {
       if (typeof m.result === "string" && m.result) this.answered = true;
       this.turnEnded();
     }
+    // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода — входящее встаёт записью перед ними
+    const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+    for (const id of taken) {
+      const rec = this.waiting.get(id);
+      if (rec) (this.waiting.delete(id), this.record(rec));
+    }
+    for (const r of this.engine.records(m)) this.record(r);
     this.k.each(this, "on.event", (mod, view) => mod.on?.event?.(view, m));
     if (m.type === "system" && m.subtype === "session_state_changed") {
       run.seen = STATES[m.state];
@@ -373,6 +404,7 @@ export class Session {
     this.wake();
     let killing = false;
     if (busy) {
+      this.engine.interrupt();
       void Promise.resolve(run.q.interrupt()).catch(() => {});
       killing = !(await this.turn(STEP_MS));
       if (killing) late(`нет итога хода после прерывания за ${STEP_MS / 1000} с — kill`);
@@ -408,6 +440,7 @@ export class Session {
     const run = this.run;
     if (!run || !isBusy(this.state)) return true;
     const ended = this.turn(STEP_MS);
+    this.engine.interrupt();
     void Promise.resolve(run.q.interrupt()).catch(() => {});
     return ended;
   }
@@ -420,8 +453,24 @@ export class Session {
     this.k.save();
     // ждавшие сообщения были к разговору, которого больше нет
     this.inbox.length = 0;
+    this.waiting.clear();
     if (run) await this.shut(run, false);
     await this.launch("resume");
+  }
+
+  /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной и дописывает в файл разговора журнала машины.
+   *  Место сохраняется вместе с записью сессии при её обычных сохранениях; после падения Host оно берётся из файла разговора. */
+  record(r: EngineRecord): void {
+    const rec = this.rec;
+    if (!rec.talk) {
+      rec.talk = `t-${randomUUID()}`;
+      rec.seq = 0;
+      this.k.save();
+    }
+    rec.seq = (rec.seq ?? 0) + 1;
+    // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход
+    const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.lastCall?.account ? { account: this.lastCall.account } : {}) } : {};
+    this.k.talk.append({ ...r, ...own, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord);
   }
 
   /** Событие ядра в ленту сессии — той же дорогой, что события процесса. */
