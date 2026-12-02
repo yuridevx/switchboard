@@ -95,7 +95,8 @@ async function claudeApi(answer: (hit: Hit, n: number) => Reply): Promise<{ url:
       const hit = { account: String(req.headers.authorization ?? "").replace("Bearer tok-", ""), model: JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}").model as string, path: req.url ?? "", headers: req.headers };
       hits.push(hit);
       signal();
-      const a = answer(hit, hits.length);
+      // квоту Google отдаёт только клиенту, назвавшему себя agy (факт 2 дек.: иначе 403)
+      const a = hit.path.endsWith(QUOTA) && !/antigravity/.test(String(req.headers["user-agent"] ?? "")) ? { status: 403 } : answer(hit, hits.length);
       if (a.hold) {
         // ответ начат и идёт: заголовки и первое событие ушли, конец — по release()
         res.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_${hits.length}`, ...a.headers });

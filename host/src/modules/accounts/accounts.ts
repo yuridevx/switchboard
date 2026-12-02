@@ -16,7 +16,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { CHANNEL_WORD, CLAUDE, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord } from "@sb/protocol";
+import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord } from "@sb/protocol";
 import { limited } from "../../core/clock.ts";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
@@ -57,10 +57,6 @@ export type AccountsApi = {
 };
 
 const ANTHROPIC = "https://api.anthropic.com";
-/** API Cloud Code, которым ходит agy: адрес аккаунта Antigravity, когда его ключ своего не называет. */
-const ANTIGRAVITY = "https://daily-cloudcode-pa.googleapis.com";
-/** Проект потребительских аккаунтов Antigravity: его называет сам agy в служебных запросах (факт 2 дек.). */
-const CONSUMERS = "aicode-consumers";
 /** Провайдер вида словами — для причин в журнале. */
 const WHO: Record<AccountKind, string> = { claude: "Claude", gemini: "Antigravity" };
 /** Слово вместо секрета в окружении сессии: настоящий токен или ключ ставит прокси. */
@@ -446,7 +442,7 @@ export function make(): Module {
     const stop = new AbortController();
     calls.set(stop.signal, { account, callsign, stop });
     const kind = book()[account]?.kind ?? CLAUDE;
-    return { callsign, to: bases.get(account) ?? (kind === GEMINI ? ANTIGRAVITY : ANTHROPIC), protocol: kind, account, token: tokens.get(account)!, signal: stop.signal };
+    return { callsign, to: bases.get(account) ?? (kind === GEMINI ? ANTIGRAVITY.base : ANTHROPIC), protocol: kind, account, token: tokens.get(account)!, signal: stop.signal };
   };
 
   /** Оборвать идущие вызовы сессии: claude повторит вызов сам, повтор получит новый маршрут. Ход, который после обрыва так и не возобновился, получит «Продолжай». */
@@ -514,7 +510,7 @@ export function make(): Module {
     const token = tokens.get(name);
     if (!token || stopping) return;
     const t = now();
-    const res = await limit(fetch(`${(bases.get(name) ?? ANTIGRAVITY).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ project: CONSUMERS }) }), PROBE_MS, `Antigravity не ответил о квоте за ${PROBE_MS / 1000} с`);
+    const res = await limit(fetch(`${(bases.get(name) ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${token}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) }), PROBE_MS, `Antigravity не ответил о квоте за ${PROBE_MS / 1000} с`);
     if (res.status === 401) return void tokenRefused(name, undefined);
     if (!res.ok) throw new Error(`Antigravity ответил о квоте ${res.status}`);
     const j = (await res.json()) as { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };

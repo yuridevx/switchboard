@@ -2,7 +2,7 @@
 // Значение получает только машина. Настройки аккаунта — режимы каналов его вида — называет только список ключей; там же ручной порядок траты аккаунтов
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol, type StrategyWindow } from "@sb/protocol";
+import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol, type StrategyWindow } from "@sb/protocol";
 import type { Ctx, Env, Module, Outside } from "../../env.ts";
 import { records, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -50,12 +50,9 @@ const EXCHANGE_MS = 8_000;
 /** Токен доступа меняется за сутки до своего срока: вызов, начатый на прежнем, успевает кончиться. */
 const AHEAD_MS = 24 * 3_600_000;
 
-/** Аккаунт Antigravity: сервер входа Google и API Cloud Code, которым ходит agy. Клиент входа — тот, которым вход выдан: он зашит в agy и лежит
+/** Аккаунт Antigravity: сервер входа Google; API Cloud Code, которым ходит agy, — ANTIGRAVITY договора. Клиент входа — тот, которым вход выдан: он зашит в agy и лежит
  *  в значении ключа рядом с refresh-токеном — своей настройки у службы для него нет. Адрес ключа назван (флот в коробке) — и обмен, и каталог идут на него. */
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
-const ANTIGRAVITY = "https://daily-cloudcode-pa.googleapis.com";
-/** Проект потребительских аккаунтов Antigravity: его называет сам agy в служебных запросах (факт 2 дек.; аккаунт определяет только токен). */
-const CONSUMERS = "aicode-consumers";
 /** Токен доступа Google живёт час (факт 2 дек.); меняется за пять минут до срока. */
 const GOOGLE_AHEAD_MS = 5 * 60_000;
 
@@ -118,8 +115,8 @@ async function agyCatalog(ctx: Ctx, s: Stored): Promise<{ models: Model[] } | { 
   const login = await googleToken(ctx, s);
   let res: Response;
   try {
-    res = await ctx.fetch(`${(s.base ?? ANTIGRAVITY).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
-      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: CONSUMERS }), signal: AbortSignal.timeout(CATALOG_MS),
+    res = await ctx.fetch(`${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
+      method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }), signal: AbortSignal.timeout(CATALOG_MS),
     });
   } catch (e) {
     return { status: 0, why: e instanceof Error ? e.message : String(e) };

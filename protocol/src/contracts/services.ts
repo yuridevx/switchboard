@@ -169,6 +169,10 @@ export const prefsSet = request("prefs.set", {
 export const CLAUDE = "claude";
 /** Имя провайдера «аккаунты Antigravity флота» в документе сессии (key) и в keys.models: одна подписка Google несёт модели Gemini, Claude и GPT. Ключ флота так назвать нельзя. */
 export const GEMINI = "gemini";
+/** Служебные запросы Antigravity, которые флот шлёт сам (каталог — служба ключей, квота — машина), — как их шлёт agy: адрес API Cloud Code,
+ *  проект потребительских аккаунтов (его называет сам agy; аккаунт определяет только токен) и имя клиента в user-agent. Без имени клиента Google
+ *  agy не узнаёт: 403 и «UNSUPPORTED_CLIENT» (факт 2 дек. 2026: проходит любой user-agent со словом antigravity). */
+export const ANTIGRAVITY = { base: "https://daily-cloudcode-pa.googleapis.com", project: "aicode-consumers", agent: "antigravity/cli" } as const;
 /** Виды API провайдера: claude — аккаунт Claude (имя — почта, значение — годовой токен claude setup-token); gemini — аккаунт Antigravity (имя — почта,
  *  значение — вход agy: refresh-токен Google и клиент входа, которым он выдан; служба ключей меняет его на токен доступа и обновляет сама); anthropic — Messages API по адресу base;
  *  openai — OpenAI Responses API по адресу base: запрос и поток переводит прокси машины; meta — тот же перевод с заголовками и поиском Meta;
