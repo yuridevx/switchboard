@@ -21,6 +21,26 @@ describe("сервер MCP", () => {
     expect((await rpc(s, "notifications/initialized", {}, "kanya1", {}, null)).status).toBe(202);
   });
 
+  // чьё: факт — опыт 2 дек. 2026: agy 1.5.22 объявляет модели не больше ~64 КБ инструментов серверов и самые объёмные молча выбрасывает —
+  // из 76 инструментов флота выпали session_open, doc_put, ticket_new и site_publish; при 61 КБ объявлены все
+  it("предел объявлений клиента: все инструменты остаются и входят в названный предел — длинные описания укорочены; без предела описания целиком", async () => {
+    const s = stand();
+    const full = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; description: string }[];
+    const size = (list: unknown) => new TextEncoder().encode(JSON.stringify(list)).length;
+    expect(size(full)).toBeGreaterThan(60_000);
+    const lean = (await rpc(s, "tools/list", {}, "kanya1", { "x-sb-tools-budget": "60000" })).body.result.tools as { name: string; description: string; inputSchema: unknown }[];
+    expect(lean.map((t) => t.name)).toEqual(full.map((t) => t.name));
+    expect(size(lean)).toBeLessThanOrEqual(60_000);
+    // короткое описание — как было; длинное — начало прежнего
+    const of = (list: typeof full, name: string) => list.find((t) => t.name === name)!.description;
+    expect(of(lean, "session_stop")).toBe(of(full, "session_stop"));
+    expect(of(lean, "doc_put").length).toBeLessThan(of(full, "doc_put").length);
+    expect(of(full, "doc_put").startsWith(of(lean, "doc_put").slice(0, -1))).toBe(true);
+    // предел, в который всё входит, ничего не режет
+    const wide = (await rpc(s, "tools/list", {}, "kanya1", { "x-sb-tools-budget": "500000" })).body.result.tools;
+    expect(wide).toEqual(full);
+  });
+
   it("инструменты — запросы договора с описанием для модели: имя через _, схема ввода из договора", async () => {
     const s = stand();
     const tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; description: string; inputSchema: any }[];

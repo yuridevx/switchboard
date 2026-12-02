@@ -72,6 +72,8 @@ export interface SessionApi {
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
   sdk(name: string, ...args: unknown[]): Promise<unknown>;
+  /** вызов Host самим харнесом сессии (хук-команда): событие и ответ — в форме харнеса, их понимает только его движок */
+  hook(event: Record<string, unknown>): Promise<unknown>;
   stop(): Promise<void>;
   start(): Promise<void>;
   restart(): Promise<void>;

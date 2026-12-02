@@ -74,6 +74,10 @@ export const TOOL_TEXT_MAX = 4096;
 export const toolText = (d: RequestDef): string => (d.example === undefined ? d.tool! : `${d.tool}
 Пример: ${JSON.stringify(d.example)}`);
 
+/** Заголовок запроса к серверу инструментов флота: сколько байт объявлений инструментов (имя, описание, схема входа) примет харнес клиента.
+ *  Харнес с таким пределом инструменты сверх него модели молча не объявляет — сервер укладывает в предел все, укорачивая длинные описания. */
+export const TOOLS_BUDGET = "x-sb-tools-budget";
+
 export type InputOf<D> = D extends RequestDef<infer I, any> ? I : never;
 export type OutputOf<D> = D extends RequestDef<any, infer O> ? O : never;
 

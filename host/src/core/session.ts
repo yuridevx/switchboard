@@ -91,6 +91,7 @@ export class Session {
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
+        hook: async (event) => (await self.run?.wire.hook?.(event)) ?? {},
         restart: () => quiet(self.restart()),
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start()),

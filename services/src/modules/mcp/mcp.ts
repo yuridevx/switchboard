@@ -1,7 +1,7 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { contract, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, stopwatch, toolText, within, z } from "@sb/protocol";
+import { contract, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
@@ -12,7 +12,7 @@ import { GUIDES, RULES, RULES_OUT } from "./guide.ts";
 const KNOWN = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 1024 * 1024;
 export const CORS = { "access-control-allow-origin": "*", "access-control-expose-headers": "www-authenticate, mcp-session-id" };
-const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-session-id, x-sb-as" };
+const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": `authorization, content-type, mcp-protocol-version, mcp-session-id, x-sb-as, ${TOOLS_BUDGET}` };
 
 export const toolName = (request: string) => request.replaceAll(".", "_");
 
@@ -27,6 +27,22 @@ function schemaOf(def: RequestDef): unknown {
 
 /** Инструменты из договора: описание — текст хозяина запроса и пример вызова; читающим — пометка «только чтение» (Claude Code зовёт такие параллельно и повторяет после обрыва). */
 export const tools = () => contract.tools().map((d) => ({ name: toolName(d.name), description: toolText(d), inputSchema: schemaOf(d), ...(d.reads ? { annotations: { readOnlyHint: true } } : {}) }));
+
+/** Инструменты в пределе клиента, байт: все инструменты остаются, длинные описания режутся одной меркой — наибольшей длиной,
+ *  с которой объявления входят в предел. Без предела и когда всё входит — описания целиком. */
+export function toolsWithin(budget: number | undefined): ReturnType<typeof tools> {
+  const all = tools();
+  const bytes = (list: unknown) => new TextEncoder().encode(JSON.stringify(list)).length;
+  if (!budget || bytes(all) <= budget) return all;
+  const cut = (cap: number) => all.map((t) => (t.description.length > cap ? { ...t, description: `${t.description.slice(0, cap)}…` } : t));
+  let lo = 0, hi = Math.max(...all.map((t) => t.description.length));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (bytes(cut(mid)) <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  return cut(lo);
+}
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 
@@ -104,6 +120,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
     return json(rpcError(null, -32700, "тело — не JSON"), 400);
   }
   const as = req.headers.get("x-sb-as") ?? undefined;
+  const budget = Number(req.headers.get(TOOLS_BUDGET)) || undefined;
   // пропуск сверяется один раз на запрос HTTP, сколько бы сообщений в нём ни было
   let verified: Promise<void> | null = null;
   const checked = () =>
@@ -136,7 +153,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         return { jsonrpc: "2.0", id: m.id, result: {} };
       case "tools/list":
         await checked();
-        return { jsonrpc: "2.0", id: m.id, result: { tools: tools() } };
+        return { jsonrpc: "2.0", id: m.id, result: { tools: toolsWithin(budget) } };
       case "tools/call": {
         const name = String(m.params?.name ?? "");
         const def = contract.tools().find((d) => toolName(d.name) === name);
