@@ -5,7 +5,7 @@
 // (её меняет только слово человека) или предложенной — правкой агента, которая ждёт слова. Если такие элементы на странице
 // есть, панель спрашивает о них по адресу сайта /_sb/parts — отвечает служба документов, и в ответе всё, что нужно пузырю:
 // имя и текст части, её состояние, что видит проверка, имя документа части и документ самой страницы. Панель ставит на элемент выноску
-// с номером и цветом состояния; предложенное жёлтое. Нажатие на элемент или
+// с номером и цветом состояния: фон секции панель не трогает — на нём стоит рисунок. Нажатие на элемент или
 // выноску открывает у него пузырь. В рамке пульта (её имя — sb-doc) там же слово человека: «Да» — закрепить, у закреплённой —
 // «Снять». Слово применяет пульт сразу ({sb: "word"}). Панель говорит пульту, что выноски расставлены ({sb: "ready"}), а от него
 // узнаёт, какую часть показать ({sb: "sel"}) и что закреплённое изменилось ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь:
@@ -90,7 +90,6 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 [data-part-state="work"] { --sb-st: var(--sb-work); }
 [data-part-state="none"] { --sb-st: var(--sb-muted); }
 [data-part][data-part-state]:not(svg *) { box-shadow: inset 4px 0 0 var(--sb-st); }
-[data-part][data-part-state="ask"]:not(svg *) { background-color: var(--sb-new); }
 svg [data-part].sb-hot { outline: none !important; }
 .sb-st { position: absolute; min-width: 24px; height: 24px; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 12px; border: 2px solid var(--sb-bg); background: var(--sb-st); color: var(--sb-bg); padding: 0 5px; font-weight: 700; font-size: 12.5px; line-height: 1; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-st[data-part-state="ask"] { color: #1c211f; }
@@ -250,7 +249,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   const draw = () => {
     // панель встаёт на страницу, когда ей есть что держать: комментарии, метки или части документа
     if (!kit.isConnected && (SB.comments || SB.marks || parts.size)) document.body.append(kit);
-    if (SB.marks) for (const b of marked) b.classList.toggle("sb-new", !viewed(b));
+    // в карточке разбора метки «прочитал» нет — нет и её цвета: иначе секция стояла бы жёлтой, и снять это было бы нечем
+    if (SB.marks) for (const b of marked) b.classList.toggle("sb-new", !ONLY && !viewed(b));
     // часть сняли — элемент снова обычный
     for (const e of document.querySelectorAll("[data-part-state]")) if (!inKit(e) && !parts.has(e.dataset.part)) delete e.dataset.partState;
     const nums = stNums();
