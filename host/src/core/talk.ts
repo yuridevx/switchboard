@@ -1,8 +1,9 @@
 // Файл разговора в журнале машины: talk-<дата>.jsonl, по записи на строку. Это очередь отправки в историю флота — её везёт та же отправка, что журнал;
 // и это хранилище места записи: новый Host продолжает счёт с последней записи разговора в файле.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { TALK_FILE, type TalkRecord } from "@sb/protocol";
+import { TALK_BLOBS, TALK_FILE, type TalkRecord } from "@sb/protocol";
 
 export class TalkLog {
   private dir: string;
@@ -14,6 +15,15 @@ export class TalkLog {
 
   append(r: TalkRecord): void {
     appendFileSync(join(this.dir, `talk-${new Date(r.at).toISOString().slice(0, 10)}.jsonl`), JSON.stringify(r) + "\n");
+  }
+
+  /** Вложение записи — файлом под хэшем содержимого рядом с файлами разговора: в хранилище файлов флота его несёт отправка журнала перед строкой записи. */
+  blob(body: Buffer): { hash: string; size: number } {
+    const hash = createHash("sha256").update(body).digest("hex");
+    const dir = join(this.dir, TALK_BLOBS);
+    mkdirSync(dir, { recursive: true });
+    if (!existsSync(join(dir, hash))) writeFileSync(join(dir, hash), body);
+    return { hash, size: body.length };
   }
 
   /** Записи разговора от новых к старым: файлы читаются с конца, пока читатель не скажет «хватит». */

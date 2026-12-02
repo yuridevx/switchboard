@@ -49,8 +49,9 @@ export const InRecord = z.object({
 });
 /** Ответ модели — один вызов модели: части по порядку, модель и аккаунт вызова, его токены. */
 export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.string(), model: z.string().optional(), account: z.string().optional(), project: z.string().optional(), parts: z.array(OutPart), usage: Usage.optional() });
-/** Результат инструмента: id — номер вызова из ответа модели; pics — картинки файлами флота; more — текст целиком лежит файлом флота. */
-export const ToolRecord = z.object({ ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(z.string()).optional(), error: z.boolean().optional(), more: z.string().optional() });
+/** Результат инструмента: id — номер вызова из ответа модели. Вложения — файлами флота: pics — картинки результата (имя, хэш, размер);
+ *  more — хэш файла с текстом целиком, когда он длиннее TEXT_MAX: в записи тогда его начало. */
+export const ToolRecord = z.object({ ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: z.string().optional() });
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
@@ -74,7 +75,15 @@ export type MarkRecord = z.infer<typeof MarkRecord>;
 
 /** Запись, как её отдаёт движок: без разговора, места, времени и позывного — их ставит ядро Host. */
 type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session"> : never;
-export type EngineRecord = Bare<TalkRecord>;
+/** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер. */
+export type EnginePic = { name: string; data: string };
+export type EngineRecord = Bare<Exclude<TalkRecord, ToolRecord>> | (Omit<Bare<ToolRecord>, "pics" | "more"> & { pics?: EnginePic[] });
+
+/** Текст результата инструмента в записи — не длиннее, знаков: строка записи обязана войти в пачку отправки журнала (восьмая часть кадра)
+ *  с запасом на UTF-8 и экранирование JSON. Длиннее — текст целиком идёт вложением, в записи его начало. */
+export const TEXT_MAX = 256 * 1024;
+/** Папка вложений записей рядом с файлами разговора: файл под хэшем содержимого ждёт отправки в хранилище файлов флота. */
+export const TALK_BLOBS = "blobs";
 
 /** Файл разговора в журнале машины: talk-<дата>.jsonl, по записи на строку. По имени файла история флота отличает записи разговора от строк журнала. */
 export const TALK_FILE = /^talk-(\d{4}-\d{2}-\d{2})\.jsonl$/;

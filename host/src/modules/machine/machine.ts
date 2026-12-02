@@ -4,11 +4,12 @@ import { existsSync, readdirSync } from "node:fs";
 import { open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine } from "@sb/protocol";
+import { filesPut, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord } from "@sb/protocol";
 import { limited } from "../../core/clock.ts";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
+import { storePut } from "../files/contract.ts";
 
 /** Ошибка ОС → слово договора; остальное — ошибка модуля. */
 const WORDS: Record<string, string> = { ENOENT: "not_found", ENOTDIR: "not_found", ENAMETOOLONG: "not_found", EACCES: "no_access", EPERM: "no_access" };
@@ -136,6 +137,25 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       if ((await stat(path).catch(() => null))?.size === pos) await unlink(path);
     }
   };
+  /** Вложения записей пачки — в хранилище файлов флота раньше самих записей: читатель истории находит файл по хэшу из записи.
+   *  Файл вложения лежит рядом с файлами разговора, пока не ушёл; хранилище просит только то содержимое, которого у него ещё нет. */
+  const attach = async (lines: string[]) => {
+    const dir = join(host.journalDir, TALK_BLOBS);
+    const hashes = new Set<string>();
+    for (const l of lines) {
+      if (!l.includes('"pics"') && !l.includes('"more"')) continue;
+      const r = JSON.parse(l) as TalkRecord;
+      if (r.kind !== "tool") continue;
+      for (const p of r.pics ?? []) if (p.hash) hashes.add(p.hash);
+      if (r.more) hashes.add(r.more);
+    }
+    const waiting = [...hashes].filter((h) => existsSync(join(dir, h)));
+    if (!waiting.length) return;
+    const files = await Promise.all(waiting.map(async (hash) => ({ hash, size: (await stat(join(dir, hash))).size })));
+    const { upload } = await limited(host.clock, host.call(filesPut, { files }), SHIP_CALL_MS, () => new Refusal("timeout", `служба файлов не ответила за ${SHIP_CALL_MS / 1000} с`));
+    for (const [hash, url] of Object.entries(upload)) await storePut(url, await readFile(join(dir, hash)), AbortSignal.timeout(SHIP_CALL_MS));
+    for (const hash of waiting) await unlink(join(dir, hash));
+  };
   /** Отправка журнала: в полёте одна пачка, место файла сдвигается только после ответа службы. Отказ — строки ждут в файле, та же пачка уйдёт снова через минуту. */
   const ship = async () => {
     const places = host.store<Shipped>();
@@ -153,6 +173,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
           again = false;
           continue;
         }
+        if (b.lines.length && TALK_FILE.test(b.file)) await attach(b.lines);
         if (b.lines.length) await limited(host.clock, host.call(logWrite, { file: b.file, pos: b.pos, lines: b.lines }), SHIP_CALL_MS, () => new Refusal("timeout", `служба не ответила за ${SHIP_CALL_MS / 1000} с`));
         else host.log.error("log_ship", { word: "line_too_long", why: `${b.file}: строка с места ${b.pos} длиннее пачки ${batch} байт — в историю флота не ушла` });
         // остановка оборвала запрос: место прежнее, новая машина пришлёт пачку снова

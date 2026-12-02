@@ -1,9 +1,11 @@
 // Эталоны записи разговора: сообщения процесса сессии становятся записями одной формы с местами подряд в файле разговора журнала машины.
 // Источник — дизайн «Gemini во флоте: один разговор, любые харнесы»: слово пользователя 2 дек. — «протокол записи истории универсальный с восстановлением».
-import { readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TALK_FILE, TalkRecord, type FeedEvent, type Live } from "@sb/protocol";
+import { TALK_BLOBS, TALK_FILE, TalkRecord, TEXT_MAX, type FeedEvent, type Live } from "@sb/protocol";
 import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
@@ -322,5 +324,58 @@ describe("файл разговора и история флота", () => {
     await shipped(s, "talk-2026-10-31.jsonl");
     await until(() => s.clock.pending().includes(SHIP_MS), "отправка журнала кончилась");
     expect(files()).toEqual(["talk-2026-10-31.jsonl"]);
+  });
+
+  // дизайн «Gemini во флоте»: «вложение записи — картинка или результат больше пачки — ядро кладёт блоком под его хэшем рядом с файлом разговора;
+  // в хранилище файлов блок несёт та же отправка машины перед строкой записи» — чьё: дизайн
+  it("картинка результата инструмента и текст длиннее предела — вложениями: в записи имя, хэш, размер и начало текста; в хранилище они уходят раньше записи", async () => {
+    const order: string[] = [];
+    const stored = new Map<string, Buffer>();
+    const srv: Server = createServer((req, res) => {
+      const parts: Buffer[] = [];
+      req.on("data", (c: Buffer) => parts.push(c));
+      req.on("end", () => {
+        const hash = req.url!.split("/").pop()!;
+        stored.set(hash, Buffer.concat(parts));
+        order.push("put " + hash);
+        res.writeHead(200).end();
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const s = await stand({ modules: [chat(), machine()] });
+      st = s;
+      const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+      // служба файлов: ссылки на загрузку — только для содержимого, которого в хранилище нет
+      s.services.handlers["files.put"] = (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).filter((x) => !stored.has(x.hash)).map((x) => [x.hash, `${url}/b/${x.hash}`])) });
+      s.services.handlers["log.write"] = (f) => (TALK_FILE.test(String(f.file)) && order.push("write"), {});
+      await s.open("site");
+      await say(s, "сними экран");
+      const png = Buffer.from("не настоящая картинка, но байты те же");
+      const long = "я".repeat(TEXT_MAX + 10);
+      const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+      await s.turn(CS, [
+        { type: "assistant", uuid: "a1", user_message_uuids: s.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_1", model: "claude-fable-5-2", content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "shot.png" } }, { type: "tool_use", id: "t2", name: "Bash", input: { command: "cat big.log" } }] } },
+        { type: "user", uuid: "u1", message: { role: "user", content: [
+          { type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "снимок" }, { type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }] },
+          { type: "tool_result", tool_use_id: "t2", content: long },
+        ] } },
+      ]);
+      const [shot, big] = talk(s).filter((r) => r.kind === "tool");
+      expect(shot).toMatchObject({ id: "t1", text: "снимок", pics: [{ name: "image-2.png", hash: sha(png), size: png.length }] });
+      expect(big).toMatchObject({ id: "t2", more: sha(Buffer.from(long)) });
+      expect((big as { text: string }).text).toBe(long.slice(0, TEXT_MAX));
+      // запись с вложениями в истории — содержимое обоих уже в хранилище: загрузки шли раньше строки записи
+      await shipped(s, "talk-2026-10-30.jsonl");
+      expect(order.indexOf("put " + sha(png))).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("put " + sha(Buffer.from(long)))).toBeGreaterThanOrEqual(0);
+      expect(order.lastIndexOf("put " + sha(png))).toBeLessThan(order.indexOf("write"));
+      expect(stored.get(sha(Buffer.from(long)))!.toString()).toBe(long);
+      // ушедшее вложение на машине не лежит
+      await until(() => s.clock.pending().includes(SHIP_MS), "отправка журнала кончилась");
+      expect(existsSync(join(s.home, "journal", TALK_BLOBS)) ? readdirSync(join(s.home, "journal", TALK_BLOBS)) : []).toEqual([]);
+    } finally {
+      await new Promise((r) => srv.close(r));
+    }
   });
 });

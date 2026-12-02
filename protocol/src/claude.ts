@@ -2,7 +2,7 @@
 // Форму Claude Code для читателей флота знает только этот файл. Зовут его двое: движок Claude в Host — на живых сообщениях процесса —
 // и экран архива — на разговорах, сохранённых точками в виде файла Claude Code. Место записи в разговоре, время и позывной ставит тот, кто зовёт.
 import { LIMIT_WORD } from "./contracts/machine.ts";
-import type { Action, EngineRecord, Live, OutPart, Usage } from "./contracts/talk.ts";
+import type { Action, EnginePic, EngineRecord, Live, OutPart, Usage } from "./contracts/talk.ts";
 import { modelName } from "./words.ts";
 
 type Input = Record<string, unknown>;
@@ -33,6 +33,12 @@ function common(kind: Action, i: Input): Input {
 
 /** Текст результата инструмента: строка либо текстовые блоки. */
 const resultText = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? (content as Block[]).flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n") : "");
+
+/** Картинки результата инструмента: блоки с содержимым; ссылка наружу и обрезанное картинкой не считаются. */
+const picsOf = (content: unknown): EnginePic[] =>
+  (Array.isArray(content) ? (content as Array<{ type?: string; source?: { type?: string; media_type?: string; data?: unknown } }>) : []).flatMap((b, i) =>
+    b.type === "image" && b.source?.type === "base64" && typeof b.source.data === "string" ? [{ name: `image-${i + 1}.${String(b.source.media_type ?? "image/png").split("/")[1]?.replace("jpeg", "jpg") ?? "png"}`, data: b.source.data }] : [],
+  );
 
 const usageOf = (u: Record<string, any> | undefined): Usage | undefined => {
   if (!u || typeof u.input_tokens !== "number") return undefined;
@@ -125,7 +131,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     const content = m.message?.content;
     if (m.isCompactSummary) return [...release(key), ...mark(summaryText(resultText(content)) || undefined)];
     const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] =>
-      b.type === "tool_result" && b.tool_use_id ? [{ kind: "tool", id: b.tool_use_id, text: resultText(b.content), ...(b.is_error ? { error: true } : {}), ...under }] : [],
+      b.type === "tool_result" && b.tool_use_id ? [{ kind: "tool", id: b.tool_use_id, text: resultText(b.content), ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...under }] : [],
     );
     if (results.length) return [...release(key), ...mark(), ...results];
     // своё сообщение ядро записывает само; служебные вставки харнеса — не реплики

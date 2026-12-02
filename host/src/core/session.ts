@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 // Сессия: один разговор и его процесс у держателя. Запуск — значение Run; его конец решает одну ветку: наш close, остановка ОС или сбой.
 import { existsSync } from "node:fs";
-import type { EngineRecord, Live, SessionRow, SessionState, TalkRecord } from "@sb/protocol";
+import { TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { within } from "./clock.ts";
 import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
 import { claudeTranslator, type Translator } from "./engine/claude.ts";
@@ -493,7 +493,12 @@ export class Session {
     rec.seq = (rec.seq ?? 0) + 1;
     // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход
     const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.lastCall?.account ? { account: this.lastCall.account } : {}) } : {};
-    const full = { ...r, ...own, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
+    // вложения результата инструмента — файлами: картинки и текст длиннее предела; в записи остаются имя, хэш, размер и начало текста
+    const kept = r.kind === "tool" ? {
+      ...(r.pics?.length ? { pics: r.pics.map((p) => ({ name: p.name, ...this.k.talk.blob(Buffer.from(p.data, "base64")) })) } : { pics: undefined }),
+      ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: this.k.talk.blob(Buffer.from(r.text)).hash } : {}),
+    } : {};
+    const full = { ...r, ...own, ...kept, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
     this.k.talk.append(full);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
