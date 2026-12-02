@@ -1,8 +1,8 @@
-// Ключи флота — провайдеры моделей: аккаунты Claude (годовой токен), аккаунты ChatGPT (вход, который служба обновляет сама) и ключи API провайдеров.
-// Значение получает только машина. Настройки аккаунта Claude — режимы двух его каналов — называет только список ключей; там же ручной порядок траты аккаунтов
+// Ключи флота — провайдеры моделей: аккаунты Claude (годовой токен), аккаунты Antigravity и ChatGPT (вход, который служба обновляет сама) и ключи API провайдеров.
+// Значение получает только машина. Настройки аккаунта — режимы каналов его вида — называет только список ключей; там же ручной порядок траты аккаунтов
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { CHANNELS, CLAUDE, errFields, LIMIT_WORD, MODE_WORD, Refusal, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol, type StrategyWindow } from "@sb/protocol";
+import { CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol, type StrategyWindow } from "@sb/protocol";
 import type { Ctx, Env, Module, Outside } from "../../env.ts";
 import { records, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -13,7 +13,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, provider TEXT, value TEXT, base TEXT, at INTEGER)",
   // дополнения ключа одним объектом: настройки и окружение сессии; у аккаунта Claude — режимы каналов и когда записан токен
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
-  // окна лимитов аккаунта Claude, одни на флот: что последней увидела любая машина
+  // окна лимитов аккаунта, одни на флот: что последней увидела любая машина
   "CREATE TABLE IF NOT EXISTS limits (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
   // куда подключён проект: route — к плану целиком либо имена аккаунтов, JSON; записи нет — любой аккаунт
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
@@ -22,7 +22,7 @@ const SCHEMA = [
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-/** channels — режимы каналов аккаунта Claude (канал не записан — по счёту); strategy — аккаунт ведёт стратегия подписок: его идущее окно;
+/** channels — режимы каналов аккаунта (канал не записан — по счёту); strategy — аккаунт Claude ведёт стратегия подписок: его идущее окно;
  *  since — когда записано значение, мс. */
 type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: StrategyWindow; since?: number };
 /** Куда подключён проект — как лежит в записи. */
@@ -50,9 +50,96 @@ const EXCHANGE_MS = 8_000;
 /** Токен доступа меняется за сутки до своего срока: вызов, начатый на прежнем, успевает кончиться. */
 const AHEAD_MS = 24 * 3_600_000;
 
-/** Вход аккаунта ChatGPT — значение его ключа: токен доступа для вызовов и refresh-токен для обмена. */
-type Login = { access: string; refresh: string };
+/** Аккаунт Antigravity: сервер входа Google и API Cloud Code, которым ходит agy. Клиент входа — тот, которым вход выдан: он зашит в agy и лежит
+ *  в значении ключа рядом с refresh-токеном — своей настройки у службы для него нет. Адрес ключа назван (флот в коробке) — и обмен, и каталог идут на него. */
+const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
+const ANTIGRAVITY = "https://daily-cloudcode-pa.googleapis.com";
+/** Проект потребительских аккаунтов Antigravity: его называет сам agy в служебных запросах (факт 2 дек.; аккаунт определяет только токен). */
+const CONSUMERS = "aicode-consumers";
+/** Токен доступа Google живёт час (факт 2 дек.); меняется за пять минут до срока. */
+const GOOGLE_AHEAD_MS = 5 * 60_000;
+
+/** Вход аккаунта — значение его ключа: токен доступа для вызовов и refresh-токен для обмена. У входа Google срок токена называет ответ обмена (until, мс),
+ *  клиент входа — client и secret. */
+type Login = { access: string; refresh: string; until?: number; client?: string; secret?: string };
 const loginOf = (s: Stored): Login => JSON.parse(s.value) as Login;
+/** Виды ключей, у которых значение — вход, а не сам секрет. */
+const hasLogin = (provider: string) => provider === CHATGPT || provider === GEMINI;
+
+/** Вход agy из значения ключа, как его записывает tools/fleet/key-gemini.ts. */
+function agyLogin(name: string, value: string): { refresh: string; client: string; secret: string } {
+  try {
+    const j = JSON.parse(value) as { refresh_token?: unknown; client_id?: unknown; client_secret?: unknown };
+    if (typeof j.refresh_token === "string" && j.refresh_token && typeof j.client_id === "string" && j.client_id && typeof j.client_secret === "string") return { refresh: j.refresh_token, client: j.client_id, secret: j.client_secret };
+  } catch {
+    // не JSON — отказ ниже
+  }
+  throw new Refusal("bad_input", `${name}: значение аккаунта Antigravity — вход agy { refresh_token, client_id, client_secret }: его записывает node tools/fleet/key-gemini.ts`);
+}
+
+/** Обмен refresh-токена Google на токен доступа. Google отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
+async function exchangeGoogle(ctx: Ctx, name: string, login: { refresh: string; client?: string; secret?: string }, base: string | null): Promise<Login> {
+  let res: Response;
+  try {
+    res = await ctx.fetch(base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(EXCHANGE_MS),
+      body: new URLSearchParams({ client_id: login.client ?? "", client_secret: login.secret ?? "", grant_type: "refresh_token", refresh_token: login.refresh }).toString(),
+    });
+  } catch (e) {
+    throw new Refusal("upstream", `вход Antigravity ${name}: сервер входа Google не ответил — ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const text = await res.text();
+  if (res.status >= 500 || res.status === 429) throw new Refusal("upstream", `вход Antigravity ${name}: сервер входа Google ответил ${res.status}`);
+  let j: { access_token?: string; expires_in?: number; refresh_token?: string; error?: string; error_description?: string } = {};
+  try {
+    j = JSON.parse(text);
+  } catch {
+    // ответ не JSON — причина ниже по статусу
+  }
+  if (!res.ok || !j.access_token || !j.expires_in) throw new Refusal("bad_token", `вход Antigravity ${name}: ${[j.error, j.error_description].filter(Boolean).join(": ") || `Google ответил ${res.status}`}`);
+  return { access: j.access_token, refresh: j.refresh_token ?? login.refresh, until: Date.now() + j.expires_in * 1000, ...(login.client ? { client: login.client } : {}), ...(login.secret !== undefined ? { secret: login.secret } : {}) };
+}
+
+/** Токен доступа аккаунта Antigravity: прежний, пока до его срока больше пяти минут; иначе обмен — и новый вход в запись.
+ *  Машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until. */
+async function googleToken(ctx: Ctx, s: Stored): Promise<Login> {
+  let login = loginOf(s);
+  if (Date.now() >= (login.until ?? 0) - GOOGLE_AHEAD_MS) {
+    login = await exchangeGoogle(ctx, s.name, login, s.base);
+    await db(ctx.env, ctx.fleet).run("UPDATE keys SET value = ? WHERE name = ?", JSON.stringify(login), s.name);
+  }
+  return login;
+}
+
+type AgyModel = { displayName?: string; maxTokens?: number; modelProvider?: string };
+const AGY_FAMILY: Record<string, string> = { MODEL_PROVIDER_GOOGLE: "Gemini", MODEL_PROVIDER_ANTHROPIC: "Claude", MODEL_PROVIDER_OPENAI: "GPT" };
+/** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
+async function agyCatalog(ctx: Ctx, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
+  const login = await googleToken(ctx, s);
+  let res: Response;
+  try {
+    res = await ctx.fetch(`${(s.base ?? ANTIGRAVITY).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: CONSUMERS }), signal: AbortSignal.timeout(CATALOG_MS),
+    });
+  } catch (e) {
+    return { status: 0, why: e instanceof Error ? e.message : String(e) };
+  }
+  const text = await res.text();
+  if (!res.ok) return { status: res.status, why: `Antigravity ответил ${res.status}: ${text.slice(0, 200)}` };
+  try {
+    const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }> };
+    const ids = j.agentModelSorts?.[0]?.groups?.flatMap((g) => g.modelIds ?? []);
+    if (!ids?.length || !j.models) return { status: res.status, why: "в ответе Antigravity нет списка моделей агента" };
+    return {
+      models: ids.filter((id) => j.models![id]).map((id) => {
+        const m = j.models![id]!, family = AGY_FAMILY[m.modelProvider ?? ""];
+        return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(family ? { family } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI };
+      }),
+    };
+  } catch {
+    return { status: res.status, why: "ответ Antigravity — не JSON" };
+  }
+}
 /** Срок токена доступа — из него самого, мс. */
 function expiryOf(access: string): number | undefined {
   try {
@@ -114,25 +201,26 @@ function extras(s: Stored) {
   const o = optsOf(s);
   return { ...(s.base ? { base: s.base } : {}), ...(o.settings ? { settings: o.settings } : {}), ...(o.env ? { env: o.env } : {}), ...(o.cache ? { cache: o.cache } : {}) };
 }
-/** Каналы аккаунта Claude: не записан — по счёту. */
-const channelsOf = (s: Stored): Record<Channel, ChannelUse> => ({ fable: optsOf(s).channels?.fable ?? { mode: "auto" }, other: optsOf(s).channels?.other ?? { mode: "auto" } });
-/** Аккаунт выключен: оба канала выключены — его токеном к Claude не ходит никто. */
-const isOff = (s: Stored) => CHANNELS.every((ch) => channelsOf(s)[ch].mode === "off");
-/** Настройки аккаунта Claude — только в список ключей. */
-const accountOf = (s: Stored) => (s.provider === CLAUDE ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: optsOf(s).strategy } : {}) } : {});
-const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные" };
+/** Вид аккаунта ключа; у ключа провайдера вида нет. */
+const kindOf = (provider: string): AccountKind | undefined => (isAccount(provider) ? provider : undefined);
+/** Каналы аккаунта — по его виду: не записан — по счёту. */
+const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.fromEntries(KIND_CHANNELS[kindOf(s.provider) ?? CLAUDE].map((ch) => [ch, optsOf(s).channels?.[ch] ?? { mode: "auto" as const }]));
+/** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
+const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
+/** Настройки аккаунта — только в список ключей. */
+const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: optsOf(s).strategy } : {}) } : {});
 const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: "keys", ...(c.trace ? { trace: c.trace } : {}) }, "host");
 
 /* ===== Вход для соседа: стратегия подписок ===== */
 
 /** Аккаунт Claude глазами стратегии: режимы каналов, окно, которым она его ведёт, и окно недели — как его последней назвала любая машина. */
-export type ClaudeAccount = { name: string; channels: Record<Channel, ChannelUse>; strategy?: StrategyWindow; week?: { used: number; resets?: number; at: number } };
+export type ClaudeAccount = { name: string; channels: Record<"fable" | "other", ChannelUse>; strategy?: StrategyWindow; week?: { used: number; resets?: number; at: number } };
 export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAccount[]> {
   const d = db(env, fleet);
   const [rows, weeks] = await Promise.all([d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, CLAUDE), d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE win = 'seven_day'")]);
   return rows.map((s) => {
     const w = weeks.find((x) => x.name === s.name);
-    return { name: s.name, ...accountOf(s), channels: channelsOf(s), ...(w ? { week: { used: w.used, ...(w.resets ? { resets: w.resets } : {}), at: w.at } } : {}) };
+    return { name: s.name, ...accountOf(s), channels: channelsOf(s) as ClaudeAccount["channels"], ...(w ? { week: { used: w.used, ...(w.resets ? { resets: w.resets } : {}), at: w.at } } : {}) };
   });
 }
 
@@ -223,9 +311,9 @@ export const keys: Module = {
         keys: rows.map((s) => {
           const since = optsOf(s).since;
           return {
-            name: s.name, protocol: s.provider, at: s.at, tail: (s.provider === CHATGPT ? loginOf(s).access : s.value).slice(-4), ...extras(s), ...accountOf(s),
+            name: s.name, protocol: s.provider, at: s.at, tail: (hasLogin(s.provider) ? loginOf(s).access : s.value).slice(-4), ...extras(s), ...accountOf(s),
             ...(s.provider === CLAUDE && since ? { expires: since + TOKEN_MS } : {}), sessions: on.get(s.name)?.length ?? 0,
-            ...(s.provider === CLAUDE && limitsOf(s.name).length ? { limits: limitsOf(s.name) } : {}),
+            ...(kindOf(s.provider) && limitsOf(s.name).length ? { limits: limitsOf(s.name) } : {}),
           };
         }),
         ...(spend ? { order: JSON.parse(spend.names) as string[] } : {}),
@@ -234,8 +322,8 @@ export const keys: Module = {
     },
 
     async "keys.set"(i: Input, ctx) {
-      // это имя занято провайдером «аккаунты Claude флота»
-      if (i.name === CLAUDE) throw new Refusal("bad_input", `имя ${CLAUDE} занято: так в документе сессии зовутся аккаунты Claude флота`);
+      // эти имена заняты провайдерами «аккаунты флота»
+      if (isAccount(i.name)) throw new Refusal("bad_input", `имя ${i.name} занято: так в документе сессии зовутся аккаунты ${i.name === CLAUDE ? "Claude" : "Antigravity"} флота`);
       const d = db(ctx.env, ctx.fleet);
       const was = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       // без значения правятся свойства уже записанного ключа
@@ -243,12 +331,18 @@ export const keys: Module = {
       // ключ другого вида аккаунтом ChatGPT без входа не становится: в его записи лежал бы не вход
       if (i.protocol === CHATGPT && i.value === undefined && was!.provider !== CHATGPT) throw new Refusal("bad_input", `${i.name}: аккаунту ChatGPT нужен refresh-токен входа`);
       // аккаунт ChatGPT: значение — refresh-токен входа; обмен сразу — негодный вход виден при записи, ключ не записан
-      const login = i.protocol === CHATGPT && i.value !== undefined ? await exchange(ctx, i.name, i.value) : undefined;
+      // аккаунт Antigravity без входа не становится тоже; его вход меняется у Google так же сразу
+      if (i.protocol === GEMINI && i.value === undefined && was!.provider !== GEMINI) throw new Refusal("bad_input", `${i.name}: аккаунту Antigravity нужен вход agy`);
+      const login = i.value === undefined ? undefined : i.protocol === CHATGPT ? await exchange(ctx, i.name, i.value) : i.protocol === GEMINI ? await exchangeGoogle(ctx, i.name, agyLogin(i.name, i.value), i.base ?? was?.base ?? null) : undefined;
       const before = was ? optsOf(was) : {};
       const now = Date.now();
       // канал: новый режим и (или) «все сюда» — час нажатия ставит служба; не названный канал остаётся как был
-      const had = was && was.provider === CLAUDE ? channelsOf(was) : undefined;
-      const channels = Object.fromEntries(CHANNELS.flatMap((ch) => {
+      const kind = kindOf(i.protocol), mine = kind ? KIND_CHANNELS[kind] : [];
+      const had = was && was.provider === i.protocol && kind ? channelsOf(was) : undefined;
+      // канал чужого вида аккаунту не записывается
+      const foreign = Object.keys(i.channels ?? {}).find((ch) => !mine.includes(ch as Channel));
+      if (foreign) throw new Refusal("bad_input", kind ? `${i.name}: канала ${foreign} у аккаунта вида ${kind} нет — его каналы: ${mine.join(", ")}` : `${i.name}: каналы есть только у аккаунтов`);
+      const channels = Object.fromEntries(mine.flatMap((ch) => {
         const set = i.channels?.[ch], old = before.channels?.[ch];
         if (!set && !old) return [];
         const pull = set?.pull ? now : old?.pull;
@@ -259,16 +353,17 @@ export const keys: Module = {
         ...(i.env ?? before.env ? { env: i.env ?? before.env } : {}),
         // 0 — срок снят: провайдер его не называет, и человек больше не утверждает
         ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
-        // у аккаунта Claude режим канала стоит, пока его не сменили
-        ...(i.protocol === CLAUDE ? { ...(Object.keys(channels).length ? { channels } : {}), ...(before.strategy ? { strategy: before.strategy } : {}), since: i.value !== undefined ? now : before.since } : {}),
+        // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и стратегия подписок — у аккаунта Claude
+        ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
+        ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: before.strategy } : {}), since: i.value !== undefined ? now : before.since } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
       const who = i.name.split("@")[0];
-      const turns = i.protocol !== CLAUDE ? [] : CHANNELS.flatMap((ch) => {
+      const turns = mine.flatMap((ch) => {
         const set = i.channels?.[ch];
         if (!set) return [];
         return [
-          ...(set.mode !== undefined && set.mode !== (had?.[ch].mode ?? "auto") ? [{ file: NAME, msg: "account.use", account: i.name, kind: set.mode, text: `${who} · ${CHANNEL_WORD[ch]}: ${MODE_WORD[set.mode]} · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
+          ...(set.mode !== undefined && set.mode !== (had?.[ch]?.mode ?? "auto") ? [{ file: NAME, msg: "account.use", account: i.name, kind: set.mode, text: `${who} · ${CHANNEL_WORD[ch]}: ${MODE_WORD[set.mode]} · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
           ...(set.pull ? [{ file: NAME, msg: "account.use", account: i.name, kind: "pull", text: `${who} · ${CHANNEL_WORD[ch]}: все сюда · ${ctx.who.addr}`, data: { by: ctx.who.addr, channel: ch } }] : []),
         ];
       });
@@ -325,7 +420,7 @@ export const keys: Module = {
     async "keys.limits"(i: { name: string; limits: Array<{ name: string; used: number; resets?: number; at: number }> }, ctx) {
       const d = db(ctx.env, ctx.fleet);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
-      if (!s || s.provider !== CLAUDE) throw new Refusal("not_found", `аккаунта Claude ${i.name} у флота нет`);
+      if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
       if (!i.limits.length) return {};
       const was = await d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE name = ?", i.name);
       await d.batch(i.limits.map((l) => [
@@ -356,34 +451,42 @@ export const keys: Module = {
         }
         return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s) };
       }
+      if (s.provider === GEMINI) {
+        const login = await googleToken(ctx, s);
+        return { value: login.access, protocol: s.provider, until: login.until! - GOOGLE_AHEAD_MS, ...extras(s) };
+      }
       return { value: s.value, protocol: s.provider, ...extras(s) };
     },
 
-    /** Каталог провайдера — его ответ на этот запрос. Каталог Claude — токеном первого включённого аккаунта, который Claude принял. */
+    /** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов (claude, gemini) — токеном первого включённого аккаунта этого вида, который провайдер принял. */
     async "keys.models"(i: { name: string }, ctx) {
       const d = db(ctx.env, ctx.fleet);
-      if (i.name !== CLAUDE) {
+      if (!isAccount(i.name)) {
         const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
-        if (!s || s.provider === CLAUDE) throw new Refusal("no_key", s ? `${i.name} — аккаунт Claude: его модели — в каталоге ${CLAUDE}` : `ключа ${i.name} нет`);
+        if (!s || kindOf(s.provider)) throw new Refusal("no_key", s ? `${i.name} — аккаунт ${s.provider === CLAUDE ? "Claude" : "Antigravity"}: его модели — в каталоге ${s.provider}` : `ключа ${i.name} нет`);
         if (s.provider === CHATGPT) return chatgptCatalog(ctx, i.name);
         const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider as Protocol);
         if ("status" in r) throw new Refusal("catalog_failed", `каталог ${i.name}: ${r.why}`);
         return r;
       }
-      const all = await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, CLAUDE);
-      if (!all.length) throw new Refusal("no_account", "аккаунтов Claude у флота нет");
-      // токеном выключенного аккаунта к Claude не ходит никто
+      const who = i.name === CLAUDE ? "Claude" : "Antigravity";
+      const all = await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, i.name);
+      if (!all.length) throw new Refusal("no_account", `аккаунтов ${who} у флота нет`);
+      // токеном выключенного аккаунта к провайдеру не ходит никто
       const accounts = all.filter((a) => !isOff(a));
-      if (!accounts.length) throw new Refusal("no_account", "включённых аккаунтов Claude у флота нет: все выключены");
+      if (!accounts.length) throw new Refusal("no_account", `включённых аккаунтов ${who} у флота нет: все выключены`);
       let why = "";
       for (const a of accounts) {
-        const r = await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE);
+        const r = i.name === CLAUDE
+          ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE)
+          // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
+          : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
         if (!("status" in r)) return r;
         why = `${a.name}: ${r.why}`;
-        // токен не принят — спросить следующим аккаунтом; остальное — отказ самого Claude
+        // токен не принят — спросить следующим аккаунтом; остальное — отказ самого провайдера
         if (r.status !== 401 && r.status !== 403) break;
       }
-      throw new Refusal("catalog_failed", `каталог Claude: ${why}`);
+      throw new Refusal("catalog_failed", `каталог ${who}: ${why}`);
     },
   },
 };

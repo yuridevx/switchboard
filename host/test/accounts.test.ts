@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as accounts, type AccountsApi } from "../src/modules/accounts/accounts.ts";
-import { choose, nextReset, open, type Account } from "../src/modules/accounts/limits.ts";
+import { choose, nextReset, open, pressure, type Account } from "../src/modules/accounts/limits.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { signal, stand, until, type Stand } from "../stand/index.ts";
@@ -39,6 +39,16 @@ const CATALOG = [
   { id: "claude-opus-5-5", name: "Claude Opus 5.5", family: "Opus", window: 200_000 }, { id: HAIKU, name: "Claude Haiku 4.5", family: "Haiku", window: 200_000 },
 ];
 const ORCA = [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }];
+/** Аккаунты Antigravity и их каталог: модель Gemini и модель Claude — каналы gemini и 3p. */
+const G1 = "g1@example.com", G2 = "g2@example.com", G3 = "g3@example.com";
+const NEON = "gemini-4-neon-high", SONNET = "claude-sonnet-5-5-high";
+const AGY = [{ id: NEON, window: 1_000_000 }, { id: SONNET, window: 200_000 }];
+/** Окна аккаунта Antigravity: имя окна Google → доля потраченного и часы до сброса. */
+type Buckets = Partial<Record<"gemini-weekly" | "gemini-5h" | "3p-weekly" | "3p-5h", { used: number; hours: number }>>;
+const agyRecord = (b: Buckets): Account => ({ ok: true, kind: "gemini", limits: Object.fromEntries(Object.entries(b).map(([n, w]) => [n, { used: w!.used, resets: T0 + w!.hours * HOUR, at: T0 }])) });
+/** Ответ Antigravity на запрос квоты: остаток каждого окна и час его сброса. */
+const quotaOf = (b: Buckets) => ({ groups: [{ buckets: Object.entries(b).map(([id, w]) => ({ bucketId: id, resetTime: new Date(T0 + w!.hours * HOUR).toISOString(), remainingFraction: 1 - w!.used })) }] });
+const QUOTA = ":retrieveUserQuotaSummary";
 
 type Channel = "fable" | "other";
 type Mode = "off" | "auto" | "first";
@@ -59,7 +69,7 @@ const book = (all: Record<string, Preset>) => Object.fromEntries(Object.entries(
 /** Выбор аккаунта чистым правилом на часах T0. */
 const pick = (all: Record<string, Preset>, channel: Channel = "other", warm: Record<string, number> = {}) => choose(book(all), { channel }, warm, T0);
 
-type Hit = { account: string; model: string; headers: IncomingHttpHeaders };
+type Hit = { account: string; model: string; /** путь у провайдера */ path: string; headers: IncomingHttpHeaders };
 type Reply = { status?: number; headers?: Record<string, string>; /** тело ответа: у отказа — что написал провайдер */ body?: unknown; /** поток ответа открыт, пока тест его не отпустит */ hold?: boolean };
 const sec = (ms: number) => String(Math.floor(ms / 1000));
 const U = "anthropic-ratelimit-unified";
@@ -82,7 +92,7 @@ async function claudeApi(answer: (hit: Hit, n: number) => Reply): Promise<{ url:
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => chunks.push(c));
     req.on("end", () => {
-      const hit = { account: String(req.headers.authorization ?? "").replace("Bearer tok-", ""), model: JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}").model as string, headers: req.headers };
+      const hit = { account: String(req.headers.authorization ?? "").replace("Bearer tok-", ""), model: JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}").model as string, path: req.url ?? "", headers: req.headers };
       hits.push(hit);
       signal();
       const a = answer(hit, hits.length);
@@ -104,26 +114,37 @@ async function claudeApi(answer: (hit: Hit, n: number) => Reply): Promise<{ url:
 /** События машины правилам входа: запросы ticket.new службам. */
 const raised: Array<{ project: string; on: string; key: string; text: string }> = [];
 
-/** Флот на стенде: аккаунты Claude с заданными окнами, провайдер orca, поддельный Claude. */
-async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) => Reply = () => ({}), o: { home?: string; extra?: Module[]; order?: string[]; routes?: Route[] } = {}) {
+/** Флот на стенде: аккаунты Claude с заданными окнами, провайдер orca, поддельный Claude. agy — аккаунты Antigravity с окнами в записи машины;
+ *  until — срок их токенов, как его называет служба ключей. Поддельный сервер отвечает за обоих провайдеров: аккаунт — по токену. */
+async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) => Reply = () => ({}), o: { home?: string; extra?: Module[]; order?: string[]; routes?: Route[]; agy?: Record<string, Buckets>; until?: number } = {}) {
   raised.length = 0;
   const api = await claudeApi(answer);
   const home = o.home ?? mkdtempSync(join(tmpdir(), "sb2-host-"));
+  const agy = o.agy ?? {};
   if (!o.home) {
     mkdirSync(join(home, "store"), { recursive: true });
-    writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: book(all) } }));
+    writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { ...book(all), ...Object.fromEntries(Object.entries(agy).map(([n, b]) => [n, agyRecord(b)])) } } }));
   }
   st = await stand({ home, modules: [...(o.extra ?? []), accounts(), proxy()] });
   st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
   st.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
-  /** limits — окна аккаунта, которые знает флот (служба ключей); order — ручной порядок траты; routes — подключения проектов */
-  const names: { list: string[]; limits: Record<string, Array<{ name: string; used: number; resets?: number; at: number }>>; order?: string[]; routes?: Route[] } = { list: Object.keys(all), limits: {}, ...(o.order ? { order: o.order } : {}), ...(o.routes ? { routes: o.routes } : {}) };
+  /** limits — окна аккаунта, которые знает флот (служба ключей); order — ручной порядок траты; routes — подключения проектов;
+   *  tokens — что служба ключей отдаёт за аккаунт Antigravity: токен доступа и его срок */
+  const names: { list: string[]; limits: Record<string, Array<{ name: string; used: number; resets?: number; at: number }>>; order?: string[]; routes?: Route[]; tokens: Record<string, { value: string; until?: number }> } = {
+    list: Object.keys(all), limits: {}, ...(o.order ? { order: o.order } : {}), ...(o.routes ? { routes: o.routes } : {}),
+    tokens: Object.fromEntries(Object.keys(agy).map((n) => [n, { value: `tok-${n}`, ...(o.until ? { until: o.until } : {}) }])),
+  };
   st.services.handlers["keys.list"] = () => ({
-    keys: [...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(all[n]?.strategy ? { strategy: all[n]!.strategy } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })), { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" }],
+    keys: [
+      ...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(all[n]?.strategy ? { strategy: all[n]!.strategy } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
+      ...Object.keys(agy).map((n) => ({ name: n, protocol: "gemini", at: 1, tail: "tail", ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
+      { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" },
+    ],
     ...(names.order ? { order: names.order } : {}), ...(names.routes ? { routes: names.routes } : {}),
   });
-  st.services.handlers["keys.value"] = (f: any) => (f.name === "orca" ? { value: "sk-orca", protocol: "anthropic", base: api.url } : { value: `tok-${f.name}`, protocol: "claude", base: api.url });
-  st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : ORCA });
+  st.services.handlers["keys.value"] = (f: any) =>
+    f.name === "orca" ? { value: "sk-orca", protocol: "anthropic", base: api.url } : names.tokens[f.name] ? { ...names.tokens[f.name], protocol: "gemini", base: api.url } : { value: `tok-${f.name}`, protocol: "claude", base: api.url };
+  st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : f.name === "gemini" ? AGY : ORCA });
   st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   return { ...api, names };
 }
@@ -131,12 +152,16 @@ const claude = (model = FABLE) => ({ key: "claude", model });
 const mod = () => st!.kernel.mods.find((m) => m.name === "host-accounts")!.api as AccountsApi;
 const row = (cs = CS) => st!.link.rows(cs).at(-1)!.row as any;
 const journal = (msg: string) => st!.journal().filter((l) => l.msg === msg) as any[];
-const listed = async () => ((await st!.request("account.list", { to: "@laptop" })).result as any).accounts as Array<{ name: string; ok: boolean; why?: string; full?: boolean; limits: Array<{ name: string; used: number; resets?: number }> }>;
+const listed = async () => ((await st!.request("account.list", { to: "@laptop" })).result as any).accounts as Array<{ name: string; kind: string; ok: boolean; why?: string; full?: boolean; limits: Array<{ name: string; used: number; resets?: number; due?: number; pace?: number }> }>;
+/** Адрес прокси машины: его получает процесс сессии. */
+const proxyUrl = () => (st!.sdk.queries.at(-1)!.options as any).env.ANTHROPIC_BASE_URL as string;
 /** Вызов модели от процесса сессии через прокси машины. */
-const call = (sid: string, model = FABLE) => {
-  const base = (st!.sdk.queries.at(-1)!.options as any).env.ANTHROPIC_BASE_URL as string;
-  return fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet", "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет" }] }) });
-};
+const call = (sid: string, model = FABLE) =>
+  fetch(`${proxyUrl()}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet", "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет" }] }) });
+/** Вызов модели от agy через дверь прокси: сессия — в префиксе пути, модель — в теле. */
+const agyCall = (sid: string, model = NEON) =>
+  fetch(`${proxyUrl()}/agy/${sid}/v1internal:streamGenerateContent?alt=sse`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet" }, body: JSON.stringify({ model, project: "p", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } }) });
+const gemini = (model = NEON) => ({ key: "gemini", model });
 /** Маршрут без вызова: привязка и решение. */
 const routed = async (sid: string) => {
   const r = await mod().route(sid);
@@ -990,28 +1015,30 @@ describe("каналы, контроллер и подключения прое�
   });
 
   // слово пользователя 1 дек. — темп: итог правила машины, страница его только рисует
-  it("account.list отдаёт срок и темп, полей behind и pressure нет: недобор страница видит сама — у A потрачено меньше темпа, у B — больше", async () => {
+  it("account.list отдаёт у недели аккаунта срок и темп, полей behind и pressure нет: недобор страница видит сама — у A потрачено меньше темпа, у B — больше", async () => {
     await fleet({ [A]: { week: 0.1, hours: 100 }, [B]: { week: 0.7, hours: 100 } });
-    const rows = (await listed()) as Array<{ name: string; due?: number; pace?: number; limits: Array<{ name: string; used: number }> }>;
+    const rows = await listed();
+    const week = (n: string) => rows.find((a) => a.name === n)!.limits.find((l) => l.name === "seven_day")!;
     // к этому часу должно быть потрачено 1 − 100 / (1,3 · 168) недели
     for (const r of rows) {
-      expect(r).toMatchObject({ due: T0 + 100 * HOUR, pace: expect.closeTo(1 - 100 / (1.3 * 168), 3) });
-      expect(Object.keys(r)).not.toContain("behind");
-      expect(Object.keys(r)).not.toContain("pressure");
+      expect(week(r.name)).toMatchObject({ due: T0 + 100 * HOUR, pace: expect.closeTo(1 - 100 / (1.3 * 168), 3) });
+      for (const x of [r, ...r.limits]) {
+        expect(Object.keys(x)).not.toContain("behind");
+        expect(Object.keys(x)).not.toContain("pressure");
+      }
     }
-    const spent = (n: string) => rows.find((a) => a.name === n)!.limits.find((l) => l.name === "seven_day")!.used;
-    const pace = rows[0]!.pace!;
-    expect([spent(A) < pace, spent(B) < pace]).toEqual([true, false]);
+    expect([week(A).used < week(A).pace!, week(B).used < week(B).pace!]).toEqual([true, false]);
   });
 });
 
 describe("стратегия подписок на машине", () => {
   // слово пользователя 1 дек. — «в режиме по плану он сам будет переключать режимы»: окно аккаунта называет стратегия
-  it("строка списка ключей с окном стратегии — account.list называет due концом этого окна, а не часом сброса недели", async () => {
+  it("строка списка ключей с окном стратегии — account.list называет due недели концом этого окна, а не часом сброса недели", async () => {
     await fleet({ [A]: { week: 0.1, hours: 100, strategy: { to: T0 + 30 * HOUR } }, [B]: { week: 0.1, hours: 100 } });
-    const rows = (await listed()) as Array<{ name: string; due?: number }>;
-    expect(rows.find((a) => a.name === A)!.due).toBe(T0 + 30 * HOUR);
-    expect(rows.find((a) => a.name === B)!.due).toBe(T0 + 100 * HOUR);
+    const rows = await listed();
+    const due = (n: string) => rows.find((a) => a.name === n)!.limits.find((l) => l.name === "seven_day")!.due;
+    expect(due(A)).toBe(T0 + 30 * HOUR);
+    expect(due(B)).toBe(T0 + 100 * HOUR);
   });
 
   // слово пользователя 1 дек. — «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
@@ -1030,6 +1057,113 @@ describe("стратегия подписок на машине", () => {
     expect(await routed(free.rec.sessionId)).toBe(A);
     const { s } = await st!.open("site", { ...claude(OPUS), project: "site" });
     expect(await routed(s.rec.sessionId)).toBe(B);
+  });
+});
+
+describe("аккаунты Antigravity", () => {
+  /** Вызовы модели у провайдера и запросы квоты — врозь. */
+  const generated = (hits: Hit[]) => hits.filter((h) => !h.path.endsWith(QUOTA));
+  const quotas = (hits: Hit[]) => hits.filter((h) => h.path.endsWith(QUOTA));
+  /** Темп недели: сколько должно быть потрачено к часу now при сроке due — 1 − часы до срока ÷ (1,3 · 168). */
+  const paceAt = (due: number, now: number) => 1 - (due - now) / (1.3 * 168 * HOUR);
+
+  // чьё: слово пользователя 2 дек. — «аккаунт-менеджмент как и для Claude». Дизайн «Gemini во флоте», эталон 19
+  it("эталон 19 «Лестница по каналу»: у первого аккаунта пять часов Gemini выбраны — сессия Gemini идёт на второй; сессия Claude того же провайдера идёт на первый по давлению канала «Claude и GPT»", async () => {
+    // давление недели: Gemini — у G1 7,56 (но пять часов закрыты), у G2 0,84; «Claude и GPT» — у G1 7,56, у G2 0,42
+    await fleet({}, () => ({}), {
+      agy: {
+        [G1]: { "gemini-weekly": { used: 0.1, hours: 20 }, "gemini-5h": { used: 1, hours: 3 }, "3p-weekly": { used: 0.1, hours: 20 } },
+        [G2]: { "gemini-weekly": { used: 0.5, hours: 100 }, "3p-weekly": { used: 0.75, hours: 100 } },
+      },
+    });
+    const { s: neon } = await st!.open("neon", gemini(NEON));
+    expect(await routed(neon.rec.sessionId)).toBe(G2);
+    expect(journal("route").at(-1).candidates.map((c: any) => c.account)).toEqual([G2]);
+    const { s: sonnet } = await st!.open("sonnet", gemini(SONNET));
+    expect(await routed(sonnet.rec.sessionId)).toBe(G1);
+    expect(journal("route").at(-1).candidates.map((c: any) => [c.account, c.pressure])).toEqual([[G1, 7.56], [G2, 0.42]]);
+  });
+
+  // чьё: слово пользователя 1 дек. — давление: остаток ÷ часы до срока. Дизайн «Gemini во флоте», эталон 20
+  it("эталон 20 «Давление окна»: остаток недели 0,6 и до сброса два дня — одно и то же давление у аккаунта Claude и у аккаунта Antigravity", () => {
+    const claudeAccount: Account = { ok: true, limits: { seven_day: { used: 0.4, resets: T0 + 48 * HOUR, at: T0 } } };
+    const agyAccount = agyRecord({ "gemini-weekly": { used: 0.4, hours: 48 } });
+    // 0,6 недели на 48 часов: 0,6 × 168 ÷ 48 = 2,1
+    expect(pressure(claudeAccount, "other", T0)).toBeCloseTo(2.1, 9);
+    expect(pressure(agyAccount, "gemini", T0)).toBe(pressure(claudeAccount, "other", T0));
+  });
+
+  // чьё: устав — ветка «Claude отказал вызову по лимиту или негодному токену аккаунта — тот же вызов уходит на следующий аккаунт, годных нет — сессия ждёт сброса».
+  // Дизайн «Gemini во флоте», эталон 21
+  it("эталон 21 «Отказ провайдера»: первый ответил 401 — выбыл, второй 429 — его квота спрошена один раз, вызов ответил третьим; годных нет — дверь agy отвечает 403 PERMISSION_DENIED со словом no_account", async () => {
+    let third = 200;
+    const api = await fleet(
+      {},
+      (hit) => (hit.path.endsWith(QUOTA) ? { body: quotaOf({ "gemini-weekly": { used: 0.5, hours: 100 }, "gemini-5h": { used: 1, hours: 3 } }) } : hit.account === G1 ? { status: 401 } : hit.account === G2 ? { status: 429 } : { status: third }),
+      // давление недели: G1 — 7,56, G2 — 5,88, G3 — 4,2: лестница G1, G2, G3
+      { agy: { [G1]: { "gemini-weekly": { used: 0.1, hours: 20 } }, [G2]: { "gemini-weekly": { used: 0.3, hours: 20 } }, [G3]: { "gemini-weekly": { used: 0.5, hours: 20 } } } },
+    );
+    const { s } = await st!.open("neon", gemini());
+    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    expect(generated(api.hits).map((h) => h.account)).toEqual([G1, G2, G3]);
+    // провайдеру — путь без двери и токен аккаунта
+    expect(generated(api.hits).at(-1)).toMatchObject({ path: "/v1internal:streamGenerateContent?alt=sse", headers: { authorization: `Bearer tok-${G3}` } });
+    expect(stored()[G1]).toMatchObject({ ok: false });
+    expect(journal("account.token")).toMatchObject([{ account: G1, level: "error" }]);
+    expect(row("neon@laptop").account).toBe(G3);
+    // квота G2 спрошена: её окна — в записи машины и у флота
+    await until(() => st!.services.of("keys.limits").some((f: any) => f.name === G2), "окна G2 у флота");
+    expect(quotas(api.hits).map((h) => h.account)).toEqual([G2]);
+    expect(stored()[G2]!.limits["gemini-5h"]).toMatchObject({ used: 1, resets: T0 + 3 * HOUR });
+    // третий тоже не принял токен: G1 выбыл, у G2 пять часов выбраны — годных нет
+    third = 401;
+    const refused = await agyCall(s.rec.sessionId);
+    expect(refused.status).toBe(403);
+    expect(((await refused.json()) as { error: unknown }).error).toMatchObject({ code: 403, status: "PERMISSION_DENIED", message: expect.stringContaining("no_account") });
+    expect(generated(api.hits).map((h) => h.account)).toEqual([G1, G2, G3, G3]);
+    expect(quotas(api.hits)).toHaveLength(1);
+  });
+
+  // чьё: дизайн «Gemini во флоте», вход Antigravity — «машина берёт токен и срок, после срока — заново»
+  it("токен аккаунта Antigravity со сроком: до срока маршрут службу ключей не спрашивает; срок прошёл — спрашивает один раз, вызов уходит с новым токеном", async () => {
+    // срок — пять минут: раньше первого обхода машины, он перечитал бы аккаунты сам
+    const api = await fleet({}, () => ({}), { agy: { [G1]: { "gemini-weekly": { used: 0.25, hours: 100 } } }, until: T0 + 5 * 60_000 });
+    const { s } = await st!.open("neon", gemini());
+    const asked = () => st!.services.of("keys.value").filter((f: any) => f.name === G1).length;
+    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    const n = asked();
+    api.names.tokens[G1] = { value: `tok-${G1}-2`, until: T0 + HOUR };
+    st!.clock.advance(5 * 60_000 - 1);
+    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    expect(asked()).toBe(n);
+    st!.clock.advance(1);
+    expect((await agyCall(s.rec.sessionId)).status).toBe(200);
+    expect(asked()).toBe(n + 1);
+    expect(generated(api.hits).map((h) => h.headers.authorization)).toEqual([`Bearer tok-${G1}`, `Bearer tok-${G1}`, `Bearer tok-${G1}-2`]);
+  });
+
+  // чьё: дизайн «Gemini во флоте» — «окна Antigravity в обходе аккаунтов»
+  it("обход аккаунтов спрашивает квоту аккаунта Antigravity: окна — в записи машины и у флота под именами Google; account.list отдаёт вид gemini и недели обоих каналов со сроком и темпом", async () => {
+    const windows: Buckets = { "gemini-weekly": { used: 0.25, hours: 100 }, "gemini-5h": { used: 0.5, hours: 3 }, "3p-weekly": { used: 0.75, hours: 50 }, "3p-5h": { used: 0, hours: 4 } };
+    const api = await fleet({}, (hit) => (hit.path.endsWith(QUOTA) ? { body: quotaOf(windows) } : {}), { agy: { [G1]: {} } });
+    expect(api.hits).toHaveLength(0);
+    // чьё: решение агента — срок обхода десять минут; первый обход машины — внутри срока
+    st!.clock.advance(600_000);
+    await until(() => st!.services.of("keys.limits").length === 1, "окна G1 у флота");
+    expect(quotas(api.hits)).toMatchObject([{ account: G1, headers: { authorization: `Bearer tok-${G1}` } }]);
+    const byName = (l: Array<[string, number, number]>) => l.sort((x, y) => x[0].localeCompare(y[0]));
+    const expected = byName(Object.entries(windows).map(([n, w]) => [n, w!.used, T0 + w!.hours * HOUR]));
+    const sent = st!.services.of("keys.limits")[0] as any;
+    expect(sent.name).toBe(G1);
+    expect(byName(sent.limits.map((l: any) => [l.name, l.used, l.resets]))).toEqual(expected);
+    const kept = stored()[G1]!;
+    expect(kept.kind).toBe("gemini");
+    expect(byName(Object.entries(kept.limits).map(([n, w]) => [n, w.used, w.resets]))).toEqual(expected);
+    const t = st!.clock.now();
+    const g = (await listed()).find((a) => a.name === G1)!;
+    expect(g.kind).toBe("gemini");
+    expect(g.limits.find((l) => l.name === "gemini-weekly")).toMatchObject({ used: 0.25, due: T0 + 100 * HOUR, pace: expect.closeTo(paceAt(T0 + 100 * HOUR, t), 9) });
+    expect(g.limits.find((l) => l.name === "3p-weekly")).toMatchObject({ used: 0.75, due: T0 + 50 * HOUR, pace: expect.closeTo(paceAt(T0 + 50 * HOUR, t), 9) });
   });
 });
 

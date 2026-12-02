@@ -358,8 +358,9 @@ describe("аккаунты Claude", () => {
     let used: Record<string, number> = {};
     remap("account.list", (r: { accounts: Account[] }) => {
       used = Object.fromEntries(r.accounts.map((a) => [a.name, a.limits.find((l) => l.name === "seven_day")?.used ?? 0]));
-      // черта темпа: у yuri — выше потраченного, у work — ниже (проверено ниже по числам мока)
-      return { accounts: r.accounts.map((a) => (a.name === "yuri@example.com" ? { ...a, pace: 0.75 } : a.name === "work@example.com" ? { ...a, pace: 0.5 } : a)) };
+      // черта темпа — у окна недели: у yuri — выше потраченного, у work — ниже (проверено ниже по числам мока)
+      const paced = (a: Account, pace: number): Account => ({ ...a, limits: a.limits.map((l) => (l.name === "seven_day" ? { ...l, pace } : l)) });
+      return { accounts: r.accounts.map((a) => (a.name === "yuri@example.com" ? paced(a, 0.75) : a.name === "work@example.com" ? paced(a, 0.5) : a)) };
     });
     page(<Accounts part="claude" />);
     const bar = (name: string) => [...(row(name)?.children ?? [])].find((e) => e.classList.contains("wbar")) as HTMLElement | undefined;

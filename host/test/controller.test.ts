@@ -39,7 +39,7 @@ describe("лестница выбора аккаунта", () => {
   // слово пользователя 1 дек.: контроллер саморегулирующийся — отстающий от темпа раньше идущего по темпу
   it("половина недели прошла: у A потрачено 20 %, у B — 70 % — берётся A; к этому часу должно быть потрачено 62 %: недобирает A, B — нет", () => {
     const all = { [A]: { week: 0.2 }, [B]: { week: 0.7 } };
-    expect(pace(record(all[A]), T0)).toBeCloseTo(0.615, 2);
+    expect(pace(record(all[A]), "other", T0)).toBeCloseTo(0.615, 2);
     expect(choose(book(all), OTHER, {}, T0).candidates.map((c) => [c.account, !!c.behind])).toEqual([[A, true], [B, false]]);
     expect(pick(all)).toBe(A);
   });

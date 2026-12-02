@@ -599,6 +599,98 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   });
 });
 
+/** Эталоны дизайна «Gemini во флоте»: аккаунт Antigravity — ключ вида gemini, чей вход служба меняет у Google сама; каталог — модели агента Antigravity. */
+describe("ключи флота: аккаунт Antigravity", () => {
+  const GOOGLE = "https://oauth2.googleapis.com/token";
+  const CATALOG = "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
+  const MIN = 60_000, LIFE = 3_599;
+  /** Вход agy — значение ключа, как его записывает key-gemini. */
+  const agy = (refresh: string) => JSON.stringify({ refresh_token: refresh, client_id: "agy-client", client_secret: "agy-secret" });
+  const granted = (access: string) => Response.json({ access_token: access, expires_in: LIFE, token_type: "Bearer" });
+  /** Google на стенде: обмен отвечает по refresh-токену, каталог — по токену доступа. */
+  const google = (s: Stand, exchange: (refresh: string) => Response, catalog: (auth: string) => Response = () => new Response("нет", { status: 404 })) => {
+    s.state.net = (url, init) => url === GOOGLE ? exchange(new URLSearchParams(String(init!.body)).get("refresh_token")!)
+      : url === CATALOG ? catalog((init!.headers as Record<string, string>).authorization ?? "") : new Response("нет", { status: 404 });
+  };
+  const exchanges = (s: Stand) => s.seen.net.filter((n) => n.url === GOOGLE).map((n) => Object.fromEntries(new URLSearchParams(String(n.init!.body))));
+  const names = async (s: Stand) => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: KeyRow[] }).keys.map((k) => k.name);
+
+  // эталон 22 «Вход Google» — чьё: код — так устроен вход ChatGPT; факт 2 дек. — токен доступа Google живёт 60 минут
+  it("22 · вход Google: запись меняет вход ровно один раз; негодный вход — bad_token, ключа нет; до срока — без обмена, until = срок − 5 минут; после — один обмен и новый токен", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const T0 = Date.UTC(2026, 11, 2, 12);
+    vi.setSystemTime(T0);
+    const s = stand();
+    let issued = 0;
+    google(s, (refresh) => (refresh === "rt-0" ? granted(`ya29.a${++issued}`) : Response.json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, { status: 400 })));
+    expect(await s.ask("keys.set", { name: "g@example.com", protocol: "gemini", value: agy("rt-0") })).toMatchObject({ ok: true });
+    expect(exchanges(s)).toEqual([{ client_id: "agy-client", client_secret: "agy-secret", grant_type: "refresh_token", refresh_token: "rt-0" }]);
+    // негодный вход: Google отказал — ключ не записан
+    expect(await s.ask("keys.set", { name: "dead@example.com", protocol: "gemini", value: agy("rt-dead") })).toMatchObject({ ok: false, error: "bad_token", why: expect.stringContaining("invalid_grant") });
+    expect(await names(s)).toEqual(["g@example.com"]);
+    const before = exchanges(s).length;
+    // до срока больше пяти минут — прежний токен, обмена нет
+    vi.setSystemTime(T0 + 50 * MIN);
+    expect((await s.ask("keys.value", { name: "g@example.com" }, "klaptop")).result).toEqual({ value: "ya29.a1", protocol: "gemini", until: T0 + LIFE * 1000 - 5 * MIN });
+    expect(exchanges(s)).toHaveLength(before);
+    // до срока меньше пяти минут — один обмен, новый токен; следующий запрос берёт записанный
+    const T1 = T0 + 56 * MIN;
+    vi.setSystemTime(T1);
+    expect((await s.ask("keys.value", { name: "g@example.com" }, "klaptop")).result).toEqual({ value: "ya29.a2", protocol: "gemini", until: T1 + LIFE * 1000 - 5 * MIN });
+    expect((await s.ask("keys.value", { name: "g@example.com" }, "klaptop")).result).toMatchObject({ value: "ya29.a2" });
+    expect(exchanges(s)).toHaveLength(before + 1);
+  });
+
+  // эталон «Каталог Antigravity» — чьё: факт 2 дек. — agy показывает 20 моделей агента из agentModelSorts
+  it("каталог Antigravity: модели агента в порядке ответа с именем, семейством и окном; непринятый токен — следующим аккаунтом; аккаунтов нет — no_account; по имени аккаунта — no_key", async () => {
+    const s = stand();
+    expect(await s.ask("keys.models", { name: "gemini" }, "kanya1")).toMatchObject({ ok: false, error: "no_account" });
+    const answer = {
+      models: {
+        "gemini-3-pro": { displayName: "Gemini 3 Pro", maxTokens: 1_048_576, modelProvider: "MODEL_PROVIDER_GOOGLE" },
+        "claude-sonnet-4-6": { displayName: "Claude Sonnet 4.6", maxTokens: 200_000, modelProvider: "MODEL_PROVIDER_ANTHROPIC" },
+        "chat_20706": { displayName: "Служебная", maxTokens: 32_000, modelProvider: "MODEL_PROVIDER_GOOGLE" },
+      },
+      agentModelSorts: [{ groups: [{ modelIds: ["claude-sonnet-4-6"] }, { modelIds: ["gemini-3-pro"] }] }],
+    };
+    google(s, (refresh) => granted(`tok-${refresh}`), (auth) => (auth === "Bearer tok-rt-b" ? Response.json(answer) : new Response("unauthorized", { status: 401 })));
+    await s.ask("keys.set", { name: "a@example.com", protocol: "gemini", value: agy("rt-a") });
+    await s.ask("keys.set", { name: "b@example.com", protocol: "gemini", value: agy("rt-b") });
+    expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result).toEqual({ models: [
+      { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", family: "Claude", window: 200_000, protocol: "gemini" },
+      { id: "gemini-3-pro", name: "Gemini 3 Pro", family: "Gemini", window: 1_048_576, protocol: "gemini" },
+    ] });
+    // первый аккаунт ответил 401 — каталог пришёл токеном второго
+    expect(s.seen.net.filter((n) => n.url === CATALOG).map((n) => (n.init!.headers as Record<string, string>).authorization)).toEqual(["Bearer tok-rt-a", "Bearer tok-rt-b"]);
+    // аккаунт Antigravity — не провайдер со своим каталогом
+    expect(await s.ask("keys.models", { name: "a@example.com" }, "kanya1")).toMatchObject({ ok: false, error: "no_key" });
+  });
+
+  // чьё: дизайн «Gemini во флоте» — «вид — это таблица: каналы и их окна»
+  it("каналы и окна по виду: у аккаунта Antigravity каналы gemini и 3p; режим одного не трогает другой; канал Claude — bad_input; окна Google приняты и видны в списке; имя gemini занято", async () => {
+    const s = stand();
+    google(s, () => granted("ya29.a1"));
+    const A = "g@example.com";
+    const row = async () => ((await s.ask("keys.list", {}, "kanya1")).result as { keys: KeyRow[] }).keys.find((k) => k.name === A)!;
+    await s.ask("keys.set", { name: A, protocol: "gemini", value: agy("rt-0") });
+    expect(await row()).toMatchObject({ protocol: "gemini", channels: { gemini: { mode: "auto" }, "3p": { mode: "auto" } } });
+    expect(Object.keys((await row()).channels!).sort()).toEqual(["3p", "gemini"]);
+    expect((await s.ask("keys.set", { name: A, protocol: "gemini", channels: { "3p": { mode: "off" } } })).ok).toBe(true);
+    expect((await row()).channels).toEqual({ gemini: { mode: "auto" }, "3p": { mode: "off" } });
+    // канал чужого вида аккаунту не записывается
+    expect(await s.ask("keys.set", { name: A, protocol: "gemini", channels: { fable: { mode: "off" } } })).toMatchObject({ ok: false, error: "bad_input" });
+    expect((await row()).channels).toEqual({ gemini: { mode: "auto" }, "3p": { mode: "off" } });
+    // окна Google от машины — в списке ключей
+    const T = 1_794_700_000_000;
+    const wins = [{ name: "gemini-weekly", used: 0.2, resets: T + 9, at: T }, { name: "gemini-5h", used: 0.5, at: T }, { name: "3p-weekly", used: 0.7, at: T }, { name: "3p-5h", used: 1, resets: T + 5, at: T }];
+    expect((await s.ask("keys.limits", { name: A, limits: wins }, "klaptop")).ok).toBe(true);
+    const byName = (l: { name: string }[]) => [...l].sort((x, y) => x.name.localeCompare(y.name));
+    expect(byName((await row()).limits!)).toEqual(byName(wins));
+    // имя gemini в документе сессии значит «аккаунты Antigravity флота»: ключ так не назвать
+    expect(await s.ask("keys.set", { name: "gemini", protocol: "anthropic", value: "v" })).toMatchObject({ ok: false, error: "bad_input" });
+  });
+});
+
 describe("журнал флота: чтение вперёд", () => {
   it("after отдаёт только события новее, от старых к новым", async () => {
     const s = stand();

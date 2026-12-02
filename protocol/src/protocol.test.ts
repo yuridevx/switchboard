@@ -89,9 +89,10 @@ describe("инструменты: одна таблица для страниц�
     for (const gone of ["account.login", "account.code", "account.remove", "slot.set", "slot.swap"]) expect(contract.request(gone)).toBeUndefined();
     const call = contract.request("session.call")!;
     for (const method of ["models", "usage"]) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(false);
-    // аккаунт глазами машины: имя, окна из ответов Claude, темп траты; очередей и настроек аккаунта в ответе нет — режимы каналов называет список ключей
-    const account = { name: "a@b.c", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1 }], due: 2, pace: 0.5 };
-    expect(accountList.output.parse({ accounts: [{ ...account, kind: "claude", channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
+    // аккаунт глазами машины: имя, вид, окна из ответов провайдера, у недели — срок и темп траты; очередей и настроек аккаунта в ответе нет —
+    // режимы каналов называет список ключей; срока и темпа на уровне аккаунта нет
+    const account = { name: "a@b.c", kind: "claude", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1, due: 2, pace: 0.5 }] };
+    expect(accountList.output.parse({ accounts: [{ ...account, due: 2, pace: 0.5, channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
     // у окна лимита запаса недели больше нет
     expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
     const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } }, strategy: { to: 7 } };

@@ -4,10 +4,10 @@
 // режимы каналов и у них ставит человек. Ниже — проекты: плашка «План» — проект подключён к плану целиком; плашки аккаунтов вне плана — только к ним;
 // одно исключает другое; ни одной тёмной — проект берёт любой аккаунт.
 // Темп, недобор и порядок строк считает машина: страница их только рисует.
-import { CHANNELS, channelOf, CLAUDE, MODE_WORD, MODES, type Channel, type ChannelMode, type Project, type ProjectRoute } from "@sb/protocol";
+import { CLAUDE_CHANNELS, channelOf, CLAUDE, MODE_WORD, MODES, type ChannelMode, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
 import { IconArrowMerge, IconArrowUp, IconCalendarWeek, IconChevronsUp, IconDots, IconKeyOff, IconPower, IconScale, IconSparkles, IconUsers } from "@tabler/icons-react";
-import { limitTone, meterOf, type Column } from "../../lib/accounts.ts";
+import { limitTone, meterOf, type ClaudeChannel as Channel, type Column } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
@@ -91,7 +91,7 @@ export function ClaudePools({ cols, projects, routes, admin, manual, actions, on
             {c.ok && c.led ? <span /> : <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !list[i - 1]?.ok} onClick={() => onUp(c, list[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>}
             <b className="cp-name trunc" title={c.name}>{short(c.name)}{c.full && <IconUsers size={12} className="cp-full" aria-label="Аккаунт полон: новые сессии идут на другие" />}</b>
             {c.ok ? <Status c={c} now={now} /> : <span className="cp-bad"><Tooltip label="Заменить токен"><ActionIcon variant="light" color="red" size="sm" aria-label="Заменить токен" disabled={!admin} onClick={() => onToken(c)}><IconKeyOff size={15} /></ActionIcon></Tooltip>{c.why ?? "Claude не принял токен"}</span>}
-            {c.ok && <span className="cp-levers">{CHANNELS.map((ch) => <ChannelLever key={ch} c={c} ch={ch} n={count(c.name, ch)} admin={admin} onMode={(mode) => onSave(c, { channels: { [ch]: { mode } } })} onPull={() => onSave(c, { channels: { [ch]: { pull: true } } })} />)}</span>}
+            {c.ok && <span className="cp-levers">{CLAUDE_CHANNELS.map((ch) => <ChannelLever key={ch} c={c} ch={ch} n={count(c.name, ch)} admin={admin} onMode={(mode) => onSave(c, { channels: { [ch]: { mode } } })} onPull={() => onSave(c, { channels: { [ch]: { pull: true } } })} />)}</span>}
             {admin ? (
               <Menu withinPortal position="bottom-end">
                 <Menu.Target><ActionIcon variant="subtle" size="sm" aria-label={`Действия: ${c.name}`}><IconDots size={16} /></ActionIcon></Menu.Target>

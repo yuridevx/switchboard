@@ -862,15 +862,16 @@ export function createMock(o: MockOptions = {}) {
           if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
           // темп — итог правила машины: срок — конец окна, названного стратегией, иначе сброс недели; черта темпа — сколько должно быть потрачено к этому часу,
           // чтобы остаток шёл не быстрее обычной недели с запасом в треть
-          const week = limits.find((l) => l.name === "seven_day"), due = k.strategy?.to ?? week?.resets ?? T + 7 * DAY;
-          const pace = Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3);
-          return { ...mine, limits, due, pace };
+          // срок и темп машина называет у недели аккаунта; неделя есть в ответе всегда — ещё не начатая идёт с нулём
+          const week = limits.find((l) => l.name === "seven_day") ?? (limits.push({ name: "seven_day", used: 0 }), limits.at(-1)!), due = k.strategy?.to ?? week.resets ?? T + 7 * DAY;
+          Object.assign(week, { due, pace: Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3) });
+          return { ...mine, limits };
         })
           // строки — в порядке траты: ручной порядок, иначе «первым», дальше — по давлению: остаток на оставшиеся часы
           .sort((x, y) => {
             const rank = (n: string) => { const i = spend.order?.indexOf(n) ?? -1; return i < 0 ? 1e9 : i; };
             const tier = (n: string) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === n)?.channels?.other?.mode ?? "auto"];
-            const need = (a: typeof x) => ((1 - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (a.due ?? 0) - now());
+            const need = (a: typeof x) => ((1 - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (a.limits.find((l) => l.name === "seven_day")?.due ?? 0) - now());
             return spend.order ? rank(x.name) - rank(y.name) : tier(y.name) - tier(x.name) || need(y) - need(x);
           }),
       };

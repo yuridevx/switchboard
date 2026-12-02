@@ -1,5 +1,8 @@
 // Аккаунты Claude на экране флота: аккаунт — ключ флота с протоколом claude; его числа — общие для флота, их отдаёт машина, которую спросил экран.
-import { CLAUDE, type Account, type Channel, type ChannelUse, type KeyRow } from "@sb/protocol";
+import { CLAUDE, type Account, type CLAUDE_CHANNELS, type ChannelUse, type KeyRow } from "@sb/protocol";
+
+/** Канал аккаунта Claude. */
+export type ClaudeChannel = (typeof CLAUDE_CHANNELS)[number];
 
 export type LimitRow = Account["limits"][number];
 /** Столбец аккаунта: один на флот. */
@@ -9,10 +12,10 @@ export type Column = {
   ok: boolean;
   why?: string;
   /** режимы двух каналов аккаунта */
-  channels: Record<Channel, ChannelUse>;
+  channels: Record<ClaudeChannel, ChannelUse>;
   /** аккаунт ведёт стратегия подписок: срок его окна называет она */
   led: boolean;
-  /** итог правила машины: срок аккаунта и сколько к этому часу должно быть потрачено; потрачено меньше — аккаунт недобирает */
+  /** итог правила машины у недели аккаунта: срок и сколько к этому часу должно быть потрачено; потрачено меньше — аккаунт недобирает */
   due?: number;
   pace?: number;
   /** Claude ответил этой машине «аккаунт полон» */
@@ -37,10 +40,10 @@ export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
   const at = (name: string) => { const i = accounts.findIndex((a) => a.name === name); return i < 0 ? accounts.length : i; };
   return claudeKeys(keys).map((k) => {
     const a = accounts.find((x) => x.name === k.name);
-    const bad = a && !a.ok;
+    const bad = a && !a.ok, week = a?.limits.find((l) => l.name === WEEK);
     return {
       name: k.name, ok: !bad, ...(bad ? { why: a.why ?? "Claude не принял токен" } : {}), channels: { fable: k.channels?.fable ?? { mode: "auto" }, other: k.channels?.other ?? { mode: "auto" } }, led: !!k.strategy,
-      ...(a?.due !== undefined ? { due: a.due } : {}), ...(a?.pace !== undefined ? { pace: a.pace } : {}), full: !!a?.full, ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
+      ...(week?.due !== undefined ? { due: week.due } : {}), ...(week?.pace !== undefined ? { pace: week.pace } : {}), full: !!a?.full, ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
     };
   }).sort((x, y) => Number(y.ok) - Number(x.ok) || at(x.name) - at(y.name) || x.name.localeCompare(y.name));
 }
