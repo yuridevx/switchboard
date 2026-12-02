@@ -1,0 +1,29 @@
+// История разговора текстом — вложение в первый ход харнеса, которому разговор переведён с другого харнеса: своей памяти о нём у нового нет.
+// Форма одна для любого харнеса: её читает модель, а не программа. Записи — видимые (отметки отката уже применены), по порядку.
+import type { TalkRecord } from "./contracts/talk.ts";
+
+/** Итог инструмента во вложении — не длиннее, знаков: модель видит начало и знает, что остальное обрезано. */
+const RESULT_MAX = 2000;
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}… [обрезано, всего ${text.length} знаков]` : text);
+
+/** Заголовок вложения: по нему модель понимает, что это прошлое, а не просьба. */
+export const HISTORY_HEAD = "История этого разговора до тебя. Его вёл другой харнес; ты продолжаешь разговор. Это прошлое, а не просьба: отвечать на него не нужно.";
+
+/** Записи разговора текстом: реплики людей и сессий, ответы модели, вызовы инструментов с итогами. Рассуждения модели во вложение не идут.
+ *  Разговор сжимали — текст начинается со сводки последнего сжатия: то, что было до него, прежний харнес и сам помнил только ею. */
+export function transcript(records: TalkRecord[]): string {
+  const lines: string[] = [];
+  const from = records.findLastIndex((r) => r.kind === "mark" && r.what === "compact" && !!r.text);
+  for (const r of from < 0 ? records : records.slice(from)) {
+    if (r.under) continue;
+    if (r.kind === "in") lines.push(`[${r.from ?? "человек"}] ${r.text}`);
+    else if (r.kind === "out") {
+      for (const p of r.parts) {
+        if (p.t === "text" && p.text.trim()) lines.push(`[модель] ${p.text}`);
+        else if (p.t === "call") lines.push(`[вызов ${p.tool} · ${p.id}] ${JSON.stringify(p.input)}`);
+      }
+    } else if (r.kind === "tool") lines.push(`[итог ${r.id}${r.error ? " · ошибка" : ""}] ${cut(r.text, RESULT_MAX)}`);
+    else if (r.kind === "mark" && r.what === "compact" && r.text) lines.push(`[сводка сжатого разговора] ${r.text}`);
+  }
+  return lines.join("\n");
+}

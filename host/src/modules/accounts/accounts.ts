@@ -790,10 +790,10 @@ export function make(): Module {
     // Пара — из записи сессии, пока она о паре документа: на старте связи может не быть.
     async compose(s): Promise<QueryPart> {
       const pair = await pairOf(s);
-      seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
       return {
         // имя модели Antigravity процессу идёт как есть: суффикс окна — правило Claude Code
         model: pair.protocol === GEMINI ? pair.model : procModel(pair),
+        ...(pair.window ? { window: pair.window } : {}),
         env: { ...launchEnv(pair), CLAUDE_CODE_OAUTH_TOKEN: FLEET_WORD },
         ...(pair.settings ? { defaults: { settings: pair.settings } } : {}),
       };
@@ -819,7 +819,12 @@ export function make(): Module {
         const c = cacheOfSession(s);
         if (r.kind === "mark" && r.what === "compact" && c) caches.set(s.callsign, { ...c, at: now(), size: r.size ?? 0 });
       },
-      state(s, state: SessionState) {
+      state(s, state: SessionState, was: SessionState) {
+        // процесс поднят: с каким окружением — в запись сессии. Сборка запуска её не трогает: ядро собирает запуск и для проверки (окно новой модели)
+        if (was === "starting" && state !== "stopped" && state !== "failed" && state !== "stopping") {
+          const pair = seatOf(s).get()?.pair;
+          if (pair && pair.key === s.spec.key && pair.model === s.spec.model) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
+        }
         if (state === "idle") {
           swapped.delete(s.callsign);
           flush(s);

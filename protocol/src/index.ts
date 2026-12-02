@@ -10,6 +10,7 @@ export * from "./words.ts";
 export * from "./claude.ts";
 export * from "./contracts/session.ts";
 export * from "./contracts/talk.ts";
+export * from "./transcript.ts";
 export * from "./contracts/machine.ts";
 export * from "./contracts/fleet.ts";
 export * from "./contracts/services.ts";

@@ -263,6 +263,7 @@ export class Session {
     try {
       run.wire = this.engine.start({
         id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(rec.title ? { title: rec.title } : {}),
+        ...(rec.history ? { history: rec.history } : {}),
         ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
       });
     } catch (e) {
@@ -336,6 +337,11 @@ export class Session {
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
     if (step.answered) this.answered = true;
     if (step.ended) this.turnEnded();
+    // первый ход нового харнеса взят: история переведённого разговора ушла в него вложением
+    if (step.taken?.length && this.rec.history) {
+      this.rec.history = undefined;
+      this.k.save();
+    }
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
       const w = this.rec.waiting?.[id];
@@ -444,6 +450,35 @@ export class Session {
     const ended = this.turn(STEP_MS);
     void run.wire.interrupt().catch(() => {});
     return ended;
+  }
+
+  /** Дождаться, пока сессия перестанет быть занятой: конец хода и состояние «свободна»; false — предел. */
+  async quiet(): Promise<boolean> {
+    if (!isBusy(this.state)) return true;
+    if (!(await this.turn(RESTART_MS))) return false;
+    await this.calm(STEP_MS);
+    return true;
+  }
+
+  /** Разговор переходит на другой харнес (документ уже называет его провайдера): прежний процесс снят вызывающим, новый харнес начинает
+   *  свой разговор — история идёт вложением в его первый ход. Разговор флота тот же: в нём отметка «открыт историей». */
+  async adopt(history: string, was: string, by: string): Promise<void> {
+    const rec = this.rec;
+    rec.sessionId = randomUUID();
+    rec.fork = undefined;
+    rec.upto = undefined;
+    rec.history = history || undefined;
+    this.k.save();
+    this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, was, by });
+    if (!rec.stopped) await this.launch("spawn");
+  }
+
+  /** Снять процесс свободной сессии, не останавливая её: документ меняет харнес. */
+  async unload(): Promise<void> {
+    const run = this.run;
+    if (!run) return;
+    this.setState("starting");
+    await this.shut(run, false);
   }
 
   /** Откат разговора до записи at включительно: процесс снимается и поднимается на том же разговоре — его обрезает харнес при запуске.
