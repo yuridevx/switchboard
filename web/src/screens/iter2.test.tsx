@@ -122,8 +122,10 @@ describe("аккаунты", () => {
   });
   it("аккаунт — ключ флота: в строки идут только ключи с протоколом claude; режимы каналов — из ключа, канал не назван — по счёту; срок, темп и «полон» — от машины", () => {
     // чьё: код — строки экрана собирает columns из ключей и ответа машины
-    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, due: T + 5000, pace: 0.4 }), acc("gone@b.c")]);
-    expect(cols).toEqual([{ name: "a@b.c", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, due: T + 5000, pace: 0.4, full: true, limits: [] }]);
+    // срок и темп машина называет у окна недели аккаунта
+    const limits = [{ name: "five_hour", used: 0.1 }, { name: "seven_day", used: 0.3, due: T + 5000, pace: 0.4 }];
+    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, limits }), acc("gone@b.c")]);
+    expect(cols).toEqual([{ name: "a@b.c", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, due: T + 5000, pace: 0.4, full: true, limits }]);
     // срок от стратегии в записи ключа — аккаунт ведёт план подписок
     expect(columns([key("p@b.c", { strategy: { to: T + 1000 } })], [acc("p@b.c")])[0]!.led).toBe(true);
   });
@@ -142,12 +144,14 @@ describe("аккаунты", () => {
     expect(r.accounts[0]!.name).toBe(last);
     // остальные — по давлению: остаток недели на оставшиеся до срока часы, больший — выше
     const HOUR = 3_600_000, DAY = 24 * HOUR;
-    const need = (a: Account) => ((1 - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, a.due! - T);
+    const week = (a: Account) => a.limits.find((l) => l.name === "seven_day");
+    const need = (a: Account) => ((1 - (week(a)?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, week(a)!.due! - T);
     const rest = r.accounts.slice(1).map(need);
     expect(rest).toEqual([...rest].sort((x, y) => y - x));
     // давление различает аккаунты: порядок не совпадает с порядком имён
     expect(r.accounts.slice(1).map((a) => a.name)).not.toEqual(r.accounts.slice(1).map((a) => a.name).sort());
-    for (const a of r.accounts) expect(a).toMatchObject({ due: expect.any(Number), pace: expect.any(Number) });
+    // срок и темп — у окна недели каждого аккаунта
+    for (const a of r.accounts) expect(week(a)).toMatchObject({ due: expect.any(Number), pace: expect.any(Number) });
     expect(r.accounts.some((a) => "behind" in a)).toBe(false);
     const yuri = r.accounts.find((a) => a.name === "yuri@example.com")!;
     expect(yuri.limits.map((l) => l.name)).toEqual(["seven_day", "seven_day_overage_included", "five_hour"]);

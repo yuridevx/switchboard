@@ -2,7 +2,7 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNELS, MODE_WORD } from "@sb/protocol";
+  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CLAUDE_CHANNELS, MODE_WORD } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
@@ -154,7 +154,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         const chOf = (s: (typeof live)[number]) => (/fable/i.test(s.spec.model ?? "") ? "fable" : "other");
         const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return !!x && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!r || (r.strategy ? !!x.strategy : r.accounts.includes(name))); };
         const word = { fable: "Fable", other: "обычные" };
-        for (const ch of CHANNELS) {
+        for (const ch of CLAUDE_CHANNELS) {
           const set = f.channels?.[ch];
           if (!set) continue;
           // «все сюда»: сессии канала по всему флоту переходят на этот аккаунт сразу
