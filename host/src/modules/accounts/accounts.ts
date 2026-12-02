@@ -149,10 +149,13 @@ export function make(): Module {
   /** Чья сессия спрашивает маршрут: её называют номером своего разговора харнеса или позывным (дверь agy). */
   const sessionOf = (id: string) => host.sessions().find((x) => x.info.sessionId === id || x.callsign === id);
   const isFull = (name: string) => full.has(name) && flying(name) >= full.get(name)!;
-  /** Чья сессия спрашивает: канал её модели, аккаунты её проекта и ручной порядок. */
+  /** Чья сессия спрашивает: канал её модели, аккаунты её проекта и ручной порядок. Подключение проекта действует внутри вида аккаунта:
+   *  из названных аккаунтов сессии — только аккаунты её вида; ни одного (и план — он ведёт аккаунты Claude — не её вида) — подключения для неё нет. */
   const askOf = (s: SessionApi): Ask => {
-    const b = shelf().get(), named = s.spec.project ? b?.routes?.[s.spec.project] : undefined;
-    return { channel: channelOf(s.spec.model, kindOf(s)), ...(named ? { route: named } : {}), ...(b?.order ? { order: b.order } : {}) };
+    const b = shelf().get(), kind = kindOf(s) ?? CLAUDE, named = s.spec.project ? b?.routes?.[s.spec.project] : undefined;
+    const mine = named && { accounts: named.accounts.filter((n) => (b?.accounts[n]?.kind ?? CLAUDE) === kind), ...(named.strategy && kind === CLAUDE ? { strategy: true } : {}) };
+    const route = mine && (mine.strategy || mine.accounts.length) ? mine : undefined;
+    return { channel: channelOf(s.spec.model, kind), ...(route ? { route } : {}), ...(b?.order ? { order: b.order } : {}) };
   };
 
   /** Кэш разговора тёплый или привязка свежая: такая сессия держится своего аккаунта и занимает его в счёте. */
