@@ -256,32 +256,26 @@ describe("панель сайта: карточка разбора", () => {
     expect(s.told("notes")).toEqual([{ sb: "notes", new: true }, { sb: "notes" }]);
   });
 
-  // чьё: дизайн „Разбор карточками“, принят 1 дек.
-  it("эталон 12 · клавиши в рамке пульта: не C и не A → родителю {sb: key, code}; в sb-card A тоже родителю и метку не ставит, {sb: a} — тоже; в sb-doc A ставит метку", async () => {
-    const d = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-doc" });
+  // чьё: слово пользователя 2 дек. — жёлтая метка и клавиша A в документах сняты; у сайтов они остаются (эталон 7)
+  it("эталон 12 · клавиши в рамке пульта: не C → родителю {sb: key, code}; у страницы документа меток нет — A идёт родителю как любая клавиша, блоки не помечены, в базу меток страница не ходит", async () => {
+    const d = await site({ comments: true, marks: false }, PAGE, {}, { frame: "sb-doc" });
     d.over("queue");
     d.key("KeyJ", "о");
     d.key("KeyA", "ф");
     await d.settle();
     d.key("KeyC", "с");
-    expect(d.told("key")).toEqual([{ sb: "key", code: "KeyJ" }]);
-    expect(d.base.marks).toEqual([{ block: "queue", seen: '["c1"]' }]);
+    expect(d.told("key")).toEqual([{ sb: "key", code: "KeyJ" }, { sb: "key", code: "KeyA" }]);
     expect(d.doc.body.classList.contains("sb-c")).toBe(true);
-    d.key("Escape", "Escape");
-    d.over("order");
-    d.host({ sb: "a" });
-    await d.settle();
-    expect(d.base.marks.map((m) => m.block)).toEqual(["queue", "order"]);
+    expect(d.all(".sb-new")).toEqual([]);
+    expect(d.base.calls.filter((q) => /sb_marks/.test(q))).toEqual([]);
 
-    const c = await site({ comments: true, marks: true }, PAGE, {}, { frame: "sb-card" });
+    const c = await site({ comments: true, marks: false }, PAGE, {}, { frame: "sb-card" });
     c.over("queue");
     c.key("KeyA", "ф");
     c.key("KeyL", "д");
-    c.host({ sb: "a" });
     await c.settle();
     expect(c.told("key")).toEqual([{ sb: "key", code: "KeyA" }, { sb: "key", code: "KeyL" }]);
-    expect(c.base.marks).toEqual([]);
-    expect(c.base.calls.filter((q) => /sb_marks/.test(q) && !/^SELECT/.test(q))).toEqual([]);
+    expect(c.base.calls.filter((q) => /sb_marks/.test(q))).toEqual([]);
   });
 
   // чьё: слово пользователя 1 дек. (комментарий по C или долгому нажатию; мобильная версия как Тиндер)
@@ -359,16 +353,13 @@ describe("панель сайта: карточка разбора", () => {
   });
 
   // чьё: слово пользователя 2 дек. — «что форсит жёлтый свет блоков — убрать»
-  it("эталон 16 · жёлтого в карточке нет: секция, что ждёт слова, на странице одной секции — без метки непрочитанного, без заливки и без полосы состояния; на странице целиком заливки у неё тоже нет, полоса состояния есть, а непрочитанный блок помечен", async () => {
-    const card = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=order-rule", frame: "sb-card", parts: PARTS });
+  it("эталон 16 · жёлтого на странице документа нет: секция, что ждёт слова, без заливки — и в карточке одной секции, и на странице целиком; в карточке у неё нет и полосы состояния, на странице целиком полоса есть", async () => {
+    const card = await site({ comments: true, marks: false }, DOC, {}, { at: "?part=order-rule", frame: "sb-card", parts: PARTS });
     const look = (s: typeof card) => { const c = s.win.getComputedStyle(s.$("#order")); return [c.backgroundColor, c.boxShadow]; };
     expect(card.$<any>("#order").dataset.partState).toBe("ask");
-    expect(card.all(".sb-new")).toEqual([]);
     expect(look(card)).toEqual(["", "none"]);
 
-    const whole = await site({ comments: true, marks: true }, DOC, {}, { frame: "sb-doc", parts: PARTS });
-    expect(whole.all(".sb-new").map((b) => b.id)).toEqual(["queue", "order"]);
-    whole.$<any>("#order").classList.remove("sb-new");
+    const whole = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc", parts: PARTS });
     expect(look(whole)).toEqual(["", "inset 4px 0 0 #f2b705"]);
   });
 });

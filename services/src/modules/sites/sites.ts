@@ -152,6 +152,8 @@ export async function placePage(env: Env, fleet: string, i: { name: string; proj
   const rec = label ? await env.FILES.get(siteKey(label)) : null;
   const site: Site = rec ? await rec.json<Site>() : { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: true, files: {} };
   site.files[i.path] = { hash: i.hash, size: i.size, by: i.by };
+  // у страницы документа меток «просмотрено» нет: слово человека о ней — «да» у секции или комментарий (слово пользователя 2 дек.)
+  site.marks = false;
   if (!label) {
     label = `${i.name}-${secret()}`;
     await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
