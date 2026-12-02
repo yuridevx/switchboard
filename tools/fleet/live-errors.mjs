@@ -1,6 +1,7 @@
 // Живая проверка «Ошибки на виду»: node tools/fleet/live-errors.mjs [флот] [устройство] [машина]
 // Сессия на дешёвой модели (SB2_KEY и SB2_MODEL; список зовёт её на claude и claude-haiku-5-5) получает негодный PDF — провайдер отклоняет вызов.
-// Проверяет: причина словами провайдера стоит в журнале машины, в ленте сессии (история отдаёт её на месте) и на выложенной странице — до и после перезагрузки.
+// Проверяет: причина словами провайдера стоит в журнале машины, в истории сессии там же, где разговор (беда за своей записью),
+// и на выложенной странице — до и после перезагрузки. Беды истории — из ClickHouse: без него проверка не идёт (строка списка).
 // SB2_GOAL_KEY и SB2_GOAL_MODEL (ключ и модель Meta) — ещё и проверка цели: «/goal» на Meta проходит, отказов провайдера и сбоя хука нет.
 // Снимки — dist/live/errors.
 import path from "node:path";
@@ -10,29 +11,28 @@ import { say, tool, turn as script } from "./turn.mjs";
 const REFUSED = "вызов модели отклонён (4";
 
 await check(async (t) => {
-  let s, page, asked, end;
+  let s, page, mine, end;
   let line = "";
-  const logsOf = async (x) => (await x.history()).filter((e) => e.type === "log");
-
   await t.step("сессия на дешёвой модели открыта", async () => {
     s = await t.session({ name: "err" });
     return s.callsign;
   });
 
-  await t.step("провайдер отклонил вызов: причина его словами — событием log в ленте сессии", async () => {
+  await t.step("провайдер отклонил вызов: причина его словами — бедой в истории сессии", async () => {
     // заголовок PDF настоящий, тело — нет: сессия отдаёт файл провайдеру документом, и тот его отклоняет
     const pdf = await t.put("broken.pdf", Buffer.from("%PDF-1.7\n%âãÏÓ\nэто не PDF " + t.tag + "\n%%EOF\n"));
     // файл сообщения встаёт в uploads/ папки сессии; негодный PDF провайдер отклоняет, когда сессия его читает
-    asked = await s.send(script(tool("Read", { file_path: `${s.cwd}/uploads/broken.pdf` }), say("прочитано")), { files: [pdf] });
-    end = (await s.ended(asked)).events.at(-1);
-    let logs = [];
-    const refused = await t.wait("строка отказа в ленте", async () => {
-      logs = await logsOf(s);
-      return logs.find((e) => e.msg === "call" && String(e.why ?? "").startsWith(REFUSED));
-    }, () => `строки беды в ленте: ${logs.map((e) => e.msg).join(", ") || "нет"}`);
+    const asked = await s.send(script(tool("Read", { file_path: `${s.cwd}/uploads/broken.pdf` }), say("прочитано")), { files: [pdf] });
+    ({ end } = await s.ended(asked));
+    mine = (await s.records()).find((r) => r.kind === "in" && r.id === asked);
+    let troubles = [];
+    const refused = await t.wait("беда отказа в истории сессии", async () => {
+      troubles = (await s.history(end.seq)).troubles ?? [];
+      return troubles.find((e) => e.msg === "call" && String(e.why ?? "").startsWith(REFUSED));
+    }, () => `беды в истории: ${troubles.map((e) => e.msg).join(", ") || "нет"}`);
     // причина — не один статус: за двоеточием стоят слова провайдера
     const said = String(refused.why).split("): ")[1] ?? "";
-    if (said.length < 8) throw new Error(`в строке нет слов провайдера: ${refused.why}`);
+    if (said.length < 8) throw new Error(`в беде нет слов провайдера: ${refused.why}`);
     line = String(refused.why);
     return `${refused.level} · ${line.slice(0, 160)}`;
   });
@@ -48,41 +48,39 @@ await check(async (t) => {
   });
 
   // у одних провайдеров отказ обрывает ход, у других claude повторяет вызов без негодного файла и ход кончается ответом:
-  // строка «ход остановлен» за своим сообщением — одна, если итог своего хода — сбой, и ни одной, если ход кончился ответом
-  await t.step("ход остановлен — строкой error в ленте, по одной на оборванный ход", async () => {
-    const broken = end.subtype !== "success" || end.is_error ? 1 : 0;
+  // беда «ход остановлен» за своим сообщением — одна, если конец своего хода — ошибка, и ни одной, если ход кончился ответом
+  await t.step("ход остановлен — бедой error в истории, по одной на оборванный ход", async () => {
+    const broken = end.stop === "error" ? 1 : 0;
     let stops = [];
-    // строка встаёт в ленту вслед за итогом оборванного хода: ждём её, а не читаем ленту один раз
-    await t.wait(`строк «ход остановлен» за своим сообщением — ${broken}`, async () => {
-      const h = await s.history();
-      stops = h.slice(h.findIndex((e) => e.uuid === asked) + 1).filter((e) => e.type === "log" && e.level === "error" && e.msg === "sdk.result");
+    // история читается, когда в ней конец своего хода: строка «ход остановлен» пишется раньше него
+    await t.wait(`бед «ход остановлен» за своим сообщением — ${broken}`, async () => {
+      stops = ((await s.history(end.seq)).troubles ?? []).filter((e) => e.after >= mine.seq && e.level === "error" && e.msg === "sdk.result");
       return stops.length >= broken;
-    }, () => `строк «ход остановлен» ${stops.length}`);
-    if (stops.length !== broken) throw new Error(`итог хода ${broken ? "— сбой" : "— ответ"}, строк «ход остановлен» ${stops.length}: ${String(stops[0]?.why).slice(0, 140)}`);
-    return broken ? String(stops[0].why).slice(0, 140) : "ход кончился ответом: claude повторил вызов без файла, строк «ход остановлен» 0";
+    }, () => `бед «ход остановлен» ${stops.length}`);
+    if (stops.length !== broken) throw new Error(`конец хода — ${end.stop}${end.why ? ` (${end.why})` : ""}, бед «ход остановлен» ${stops.length}: ${String(stops[0]?.why).slice(0, 140)}`);
+    return broken ? String(stops[0].why).slice(0, 140) : "ход кончился ответом: claude повторил вызов без файла, бед «ход остановлен» 0";
   });
 
-  await t.step("история отдаёт строку на месте: за сообщением человека, перед итогом хода", async () => {
-    const h = await s.history();
-    const at = h.findIndex((e) => e.type === "log" && e.why === line);
-    const mine = h.findIndex((e) => e.uuid === asked);
-    if (at < 0 || mine < 0 || at < mine) throw new Error(`строка на месте ${at}, сообщение человека на месте ${mine}`);
-    return `сообщение — ${mine}, строка — ${at} из ${h.length}`;
+  await t.step("история отдаёт беду на месте: за сообщением человека, перед концом хода", async () => {
+    const h = await s.history(end.seq);
+    const at = (h.troubles ?? []).find((e) => e.why === line);
+    if (!at || at.after < mine.seq || at.after >= end.seq) throw new Error(`беда за записью ${at?.after ?? "—"}, сообщение человека — ${mine.seq}, конец хода — ${end.seq}`);
+    return `сообщение — ${mine.seq}, беда за записью ${at.after}, конец хода — ${end.seq}`;
   });
 
   // строки беды в ленте страницы; своя — та, что начинается словами отказа
   const rows = () => page.locator(".sysline.tone-wait, .sysline.tone-bad");
-  const mine = () => rows().filter({ hasText: line.slice(0, 60) }).first();
+  const own = () => rows().filter({ hasText: line.slice(0, 60) }).first();
   await t.step("страница: причина отказа в ленте сессии — 1 из 1", async () => {
     page = await t.page({ width: 1280, height: 900, colorScheme: "light" });
     await page.goto(t.base + "/#/work/" + s.callsign);
-    await mine().waitFor({ state: "attached" });
+    await own().waitFor({ state: "attached" });
     await page.screenshot({ path: path.join(t.shots(), `errors-${t.machine}-1280-light.png`) });
     return `строк беды ${await rows().count()}`;
   });
   await t.step("страница перезагружена: причина на месте — 1 из 1", async () => {
     await page.reload();
-    await mine().waitFor({ state: "attached" });
+    await own().waitFor({ state: "attached" });
     const n = await rows().count();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });
@@ -96,14 +94,14 @@ await check(async (t) => {
     const goalDoc = { key: process.env.SB2_GOAL_KEY, model: process.env.SB2_GOAL_MODEL ?? "muse-spark-1.3" };
     await t.step("проверка цели на Meta проходит: отказов провайдера и сбоя хука нет — 0 из 1", async () => {
       const goal = await t.session({ name: "goal", ...goalDoc });
-      // команда цели — свой ход claude: вопрос уходит, когда её итог уже в истории
+      // команда цели — свой ход claude: вопрос уходит, когда её конец уже среди записей
       await goal.turn("/goal В ответе есть слово ok");
-      await goal.turn("Ответь одним словом: ok");
-      const logs = await logsOf(goal);
-      const refusals = logs.filter((e) => e.msg === "call");
-      const hook = logs.filter((e) => /hook error/i.test(String(e.why ?? "")));
+      const { end: last } = await goal.turn("Ответь одним словом: ok");
+      const troubles = (await goal.history(last.seq)).troubles ?? [];
+      const refusals = troubles.filter((e) => e.msg === "call");
+      const hook = troubles.filter((e) => /hook error/i.test(String(e.why ?? "")));
       if (refusals.length || hook.length) throw new Error(`отказов провайдера ${refusals.length}, сбоев хука ${hook.length}: ${String((refusals[0] ?? hook[0]).why).slice(0, 200)}`);
-      return `${goal.callsign} · ${goalDoc.key}/${goalDoc.model} · строк беды ${logs.length}`;
+      return `${goal.callsign} · ${goalDoc.key}/${goalDoc.model} · бед ${troubles.length}`;
     });
   }
 });

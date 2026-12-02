@@ -1,13 +1,13 @@
 // Эталоны записи разговора: сообщения процесса сессии становятся записями одной формы с местами подряд в файле разговора журнала машины.
 // Источник — дизайн «Gemini во флоте: один разговор, любые харнесы»: слово пользователя 2 дек. — «протокол записи истории универсальный с восстановлением».
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { TALK_FILE, TalkRecord } from "@sb/protocol";
+import { TALK_FILE, TalkRecord, type FeedEvent, type Live } from "@sb/protocol";
 import type { HostApi, Module } from "../src/core/contract.ts";
-import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { callEnd, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -16,10 +16,7 @@ afterEach(async () => {
 });
 
 /** Записи файла разговора машины, по порядку записи; каждая строка обязана пройти схему договора. */
-const talk = (s: Stand): TalkRecord[] => {
-  const dir = join(s.home, "journal");
-  return readdirSync(dir).filter((f) => TALK_FILE.test(f)).sort().flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map((l) => TalkRecord.parse(JSON.parse(l))));
-};
+const talk = (s: Stand): TalkRecord[] => s.talk();
 const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 5, cache_creation_input_tokens: 7, cache_creation: { ephemeral_1h_input_tokens: 7, ephemeral_5m_input_tokens: 0 } };
 /** Ход процесса: ответ с вызовом команды двумя сообщениями одного вызова модели, результат инструмента, текст.
  *  Как настоящий процесс, первый ответ называет номера сообщений, которые ход взял. */
@@ -56,10 +53,11 @@ describe("запись разговора", () => {
     expect(got.every((r) => r.session === "site@laptop")).toBe(true);
     // входящее: слова человека без обёртки флота, от кого, номер сообщения — тот же, что ушёл процессу
     expect(got[0]).toMatchObject({ kind: "in", from: "pult~yuri@example.com", text: "запусти echo", id: st.proc("site@laptop").inputs[0]!.uuid });
-    // ответ: род действия и вход в общих полях; токены одного вызова модели записаны один раз, срок кэша — как назвал провайдер
-    expect(got[1]).toMatchObject({ kind: "out", harness: "claude", model: "claude-fable-5-2", project: "web", parts: [{ t: "think", text: "нужна одна команда" }], usage: { in: 100, out: 20, cached: 5, written: 7, ttl: 3600 } });
-    expect(got[2]).toMatchObject({ kind: "out", parts: [{ t: "call", id: "toolu_1", tool: "Bash", kind: "command", input: { command: "echo fleet", description: "проба" } }] });
-    expect("usage" in got[2]!).toBe(false);
+    // ответ: род действия и вход в общих полях; токены одного вызова модели записаны один раз — у последней его записи,
+    // срок кэша — как назвал провайдер; конца вызова процесс не прислал — счёт из начала ответа
+    expect(got[1]).toMatchObject({ kind: "out", harness: "claude", model: "claude-fable-5-2", project: "web", parts: [{ t: "think", text: "нужна одна команда" }] });
+    expect("usage" in got[1]!).toBe(false);
+    expect(got[2]).toMatchObject({ kind: "out", parts: [{ t: "call", id: "toolu_1", tool: "Bash", kind: "command", input: { command: "echo fleet", description: "проба" } }], usage: { in: 100, out: 20, cached: 5, written: 7, ttl: 3600 } });
     expect(got[3]).toMatchObject({ kind: "tool", id: "toolu_1", text: "fleet" });
     expect(got[5]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
   });
@@ -72,7 +70,11 @@ describe("запись разговора", () => {
     st = await stand({ modules: [chat(), caller] });
     await st.open("site");
     const called = (account: string) => host.session("site@laptop")!.called({ account, status: 200 });
-    const answer = (n: number) => st!.proc("site@laptop").send({ type: "assistant", uuid: `a${n}`, message: { id: `msg_${n}`, model: "claude-fable-5-2", content: [{ type: "text", text: `ответ ${n}` }] } });
+    // ответ и конец его вызова: запись ответа встаёт, когда вызов кончился
+    const answer = (n: number) => {
+      st!.proc("site@laptop").send({ type: "assistant", uuid: `a${n}`, message: { id: `msg_${n}`, model: "claude-fable-5-2", content: [{ type: "text", text: `ответ ${n}` }] } });
+      st!.proc("site@laptop").send(callEnd());
+    };
     called("a@example.com");
     answer(1);
     await until(() => talk(st!).length === 1, "первый ответ записан");
@@ -113,7 +115,8 @@ describe("запись разговора", () => {
       { type: "system", subtype: "compact_boundary", uuid: "c1", compact_metadata: { pre_tokens: 180000, post_tokens: 9000 } },
       { type: "user", uuid: "s1", isCompactSummary: true, message: { role: "user", content: "Summary:\nговорили о шапке сайта" } },
     ], "");
-    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" ? r.text : ""])).toEqual([["mark", "compact", "Summary:\nговорили о шапке сайта"], ["end", "", ""]]);
+    // сводка — только суть, без обёртки харнеса
+    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
     const p = st.proc("site@laptop");
     p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
@@ -182,5 +185,142 @@ describe("запись разговора", () => {
     p.send({ type: "result", subtype: "success", result: "готово", session_id: "s", user_message_uuids: [second.uuid] });
     await until(() => talk(st!).length === 2, "входящее и конец хода записаны");
     expect(talk(st).map((r) => (r.kind === "in" ? r.text : r.kind))).toEqual(["нужное", "end"]);
+  });
+
+  // дизайн, «Конец вызова»: счёт токенов — итоговый, его называет конец вызова модели — чьё: код — расход и кэш читают запись ответа
+  it("счёт токенов записи ответа — из конца вызова: ответ из двух сообщений одного вызова — две записи, счёт только у последней", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    // в начале ответа выход ещё не сосчитан: итог называет событие конца вызова
+    const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
+    proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "thinking", thinking: "думаю" }] } });
+    proc.send({ type: "assistant", uuid: "a2", message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "text", text: "готово" }] } });
+    proc.send(callEnd({ output_tokens: 57 }));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => (r.kind === "out" ? r.parts.map((p) => p.t).join() : r.kind))).toEqual(["think", "text"]);
+    expect("usage" in got[0]!).toBe(false);
+    expect(got[1]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+  });
+
+  // дизайн, «Входящее»: служебные вставки харнеса — не реплики — чьё: код
+  it("служебные вставки харнеса во вводе записями не становятся; вывод локальной команды — запись ответа без модели", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    const said = (uuid: string, content: string) => ({ type: "user", uuid, message: { role: "user", content } });
+    proc.send(said("c1", "<command-name>/cost</command-name>\n<command-message>cost</command-message>"));
+    proc.send(said("c2", "<local-command-stdout>Total cost: $0.12</local-command-stdout>"));
+    proc.send(said("c3", "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>сборка прошла</summary>\n</task-notification>"));
+    proc.send(said("c4", "[Request interrupted by user]"));
+    proc.send(said("c5", "<system-reminder>\nпамять обновлена\n</system-reminder>"));
+    // реплика без вставки — запись входящего: фильтр не съедает слова
+    proc.send(said("p1", "обычные слова"));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => r.kind)).toEqual(["out", "in"]);
+    expect(got[0]).toMatchObject({ kind: "out", harness: "claude", parts: [{ t: "text", text: "Total cost: $0.12" }] });
+    expect("model" in got[0]!).toBe(false);
+    expect(got[1]).toMatchObject({ kind: "in", id: "p1", text: "обычные слова" });
+  });
+});
+
+describe("лента: шов истории и живого", () => {
+  const CS = "site@laptop";
+  const PULT = "pult~yuri@example.com";
+  const watch = async (s: Stand, after?: number) => (await s.request("session.watch", { to: CS, ...(after === undefined ? {} : { after }) }, PULT)).result as { seq: number; events?: FeedEvent[]; gap?: boolean; live?: Live[] };
+  /** Результат инструмента: запись разговора сразу, без придержки. */
+  const result = (n: number) => ({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
+
+  // эталон 26 дизайна — чьё: код — зритель дочитывает пропущенное по номеру
+  it("в разговоре 47 записей, зритель называет место 40: в ответе записи 41…47 по порядку, дальше новые идут кадрами ленты", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    for (let n = 1; n <= 47; n++) proc.send(result(n));
+    await proc.settle();
+    expect(talk(st)).toHaveLength(47);
+    const r = await watch(st, 40);
+    expect(r.seq).toBe(47);
+    expect(r.gap).toBeUndefined();
+    expect((r.events as TalkRecord[]).map((e) => e.seq)).toEqual([41, 42, 43, 44, 45, 46, 47]);
+    proc.send(result(48));
+    await proc.settle();
+    await st.clock.due(WINDOW_MS);
+    const frames = st.link.of("session.events");
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toMatchObject({ to: [PULT], callsign: CS, seq: 48 });
+    expect((frames[0]!.events as TalkRecord[]).map((e) => [e.seq, e.kind])).toEqual([[48, "tool"]]);
+  });
+
+  // дизайн, «Подписка»: место записи переживает подмену Host — чьё: код — файл разговора на машине — источник
+  it("после нового Host подписка продолжается с места: записи после него — из файла разговора, разговор у харнеса заново не читается", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    await say(st, "раз");
+    await st.turn(CS, reply(st, 1));
+    const home = st.home, holders = st.holders;
+    await st.kernel.shutdown("подмена");
+    const next = await stand({ home, holders, modules: [chat()] });
+    st = next;
+    await until(() => next.kernel.sessions.get(CS)?.state === "idle", "сессия поднята новым Host");
+    const read = next.sdk.fnCalls.length;
+    const r = await watch(next, 2);
+    expect(r.seq).toBe(6);
+    expect((r.events as TalkRecord[]).map((e) => [e.seq, e.kind])).toEqual([[3, "out"], [4, "tool"], [5, "out"], [6, "end"]]);
+    expect(next.sdk.fnCalls.slice(read).map((c) => c.name)).not.toContain("getSessionMessages");
+  });
+
+  // дизайн, «Подписка»: живое — то, чего нет в записях — чьё: код
+  it("новый зритель без места получает место последней записи, очередь ввода и идущие работы; записей прошлого — нет", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    await say(st, "раз");
+    await st.turn(CS);
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    const uuid = ((await st.request("message", { to: CS, text: "ещё" }, PULT)).result as { uuid: string }).uuid;
+    proc.send({ type: "system", subtype: "task_started", task_id: "t1", description: "сборка", task_type: "local_bash", is_backgrounded: true });
+    await proc.settle();
+    expect(await watch(st)).toEqual({
+      seq: 2,
+      live: [{ t: "queue", id: uuid, status: "queued", from: PULT, text: "ещё", at: st.clock.now() }, { t: "task", id: "t1", title: "сборка", bg: true, at: st.clock.now() }],
+    });
+  });
+});
+
+describe("файл разговора и история флота", () => {
+  const CS = "site@laptop";
+  /** Пачка с концом хода из этого файла разговора ушла службе истории. */
+  const shipped = (s: Stand, file: string) =>
+    until(() => s.services.of("log.write").some((f) => f.file === file && (f.lines as string[]).some((l) => JSON.parse(l).kind === "end")), `${file} в истории`);
+
+  // дизайн «Gemini во флоте»: «досылка на конце хода» — чьё: код — читатель истории и перевод на другой харнес не ждут такта отправки
+  it("конец хода запускает досылку журнала сразу, не дожидаясь такта отправки", async () => {
+    const s = await stand({ modules: [chat(), machine()] });
+    st = s;
+    await s.open("site");
+    await say(s, "раз");
+    // часы стенда стоят: такт отправки не настаёт, досылку запускает только конец хода
+    await s.turn(CS, reply(s, 1));
+    await shipped(s, "talk-2026-10-30.jsonl");
+  });
+
+  // дизайн «Gemini во флоте»: «уборка файлов разговора прошлых дней, ушедших в историю целиком» — чьё: код — хвост зрителю отдаёт история
+  it("файл разговора прошлого дня, ушедший в историю целиком, убран с машины; файл текущего дня остаётся", async () => {
+    const s = await stand({ modules: [chat(), machine({ metricsMs: 7 * 24 * 3_600_000 })] });
+    st = s;
+    await s.open("site");
+    const files = () => readdirSync(join(s.home, "journal")).filter((f) => TALK_FILE.test(f)).sort();
+    await say(s, "раз");
+    await s.turn(CS);
+    await shipped(s, "talk-2026-10-30.jsonl");
+    // отправка кончилась — такт поставлен снова: день файла сменится уже после неё
+    await until(() => s.clock.pending().includes(SHIP_MS), "отправка журнала кончилась");
+    // часы стенда — 30 окт. 14:00 UTC: через 12 часов идёт следующий день
+    s.clock.advance(12 * 3_600_000);
+    await say(s, "два");
+    await s.turn(CS);
+    await shipped(s, "talk-2026-10-31.jsonl");
+    await until(() => s.clock.pending().includes(SHIP_MS), "отправка журнала кончилась");
+    expect(files()).toEqual(["talk-2026-10-31.jsonl"]);
   });
 });

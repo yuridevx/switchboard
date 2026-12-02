@@ -46,10 +46,9 @@ export class Session {
   private turnEnds: Array<() => void> = [];
   private changed: Array<() => void> = [];
   private sent = "";
-  /** номера сообщений, положенных во ввод: их запись ведёт ядро, эхо процесса записью не становится */
-  private said = new Set<string>();
-  /** входящие, которые ход ещё не взял, по номеру сообщения: записью входящее становится, когда ход его взял */
-  private waiting = new Map<string, EngineRecord>();
+  /** номера сообщений, положенных во ввод: их запись ведёт ядро, эхо процесса записью не становится. Входящие, которые ход ещё не взял,
+   *  лежат в записи сессии (rec.waiting): записью входящее становится, когда ход его взял, — в том числе при новом Host */
+  private said: Set<string>;
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
   private lastCall: { account?: string; status: number; why?: string } | undefined;
   /** переводчик сообщений процесса в записи разговора: свой у каждого запуска */
@@ -60,6 +59,7 @@ export class Session {
     this.k = k;
     this.rec = rec;
     this.state = rec.stopped ? "stopped" : "starting";
+    this.said = new Set(Object.keys(rec.waiting ?? {}));
   }
 
   get callsign(): string {
@@ -91,7 +91,7 @@ export class Session {
         remove: () => quiet(self.remove()),
         store: <T>() => self.k.disk.section<T>(m.name, self.callsign),
         sync: () => self.sync(),
-        tail: (seq) => (self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : []),
+        tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         mark: (m) => self.record({ kind: "mark", ...m }),
         called: (c) => void (self.lastCall = c),
       };
@@ -171,7 +171,7 @@ export class Session {
       const rec: EngineRecord = { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) };
       // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
       // Ввод без названного номера — команда Host самому харнесу: записью становится сразу
-      if (o.uuid) this.waiting.set(id, rec);
+      if (o.uuid) (this.rec.waiting = { ...this.rec.waiting, [id]: rec }), this.k.save();
       else this.record(rec);
     }
     const run = this.run;
@@ -344,8 +344,12 @@ export class Session {
     // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода — входящее встаёт записью перед ними
     const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
     for (const id of taken) {
-      const rec = this.waiting.get(id);
-      if (rec) (this.waiting.delete(id), this.record(rec));
+      const rec = this.rec.waiting?.[id];
+      if (!rec) continue;
+      const { [id]: _taken, ...rest } = this.rec.waiting!;
+      this.rec.waiting = Object.keys(rest).length ? rest : undefined;
+      this.record(rec);
+      this.k.save();
     }
     const step = this.engine.step(m);
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
@@ -459,7 +463,7 @@ export class Session {
     this.k.save();
     // ждавшие сообщения были к разговору, которого больше нет
     this.inbox.length = 0;
-    this.waiting.clear();
+    this.rec.waiting = undefined;
     if (run) await this.shut(run, false);
     await this.launch("resume");
   }

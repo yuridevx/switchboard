@@ -198,7 +198,7 @@ await check(async (t: any) => {
     const calls = await journal("call", s.callsign);
     if (!calls.some((l) => l.account === full && l.status === 429)) throw new Error("строки вызова с отказом 429 у аккаунта с лимитом нет: " + JSON.stringify(calls.map((l) => [l.account, l.status])));
     // человеку отказ виден строкой журнала в ленте; в разговоре модели — в репликах — его нет
-    const said = JSON.stringify((await s.history()).filter((e: any) => e.type === "assistant" || e.type === "user"));
+    const said = JSON.stringify((await s.records()).filter((r: any) => r.kind === "in" || r.kind === "out" || r.kind === "tool"));
     const leak = /rate.limit|exceed your account/i.exec(said);
     if (leak) throw new Error("отказ лимита дошёл до разговора сессии: " + said.slice(Math.max(0, leak.index - 80), leak.index + 80));
     return `${full}: 429 посреди хода → ${row.account}; итог: ${reply.text.slice(0, 40)}`;

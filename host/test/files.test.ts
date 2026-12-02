@@ -134,8 +134,8 @@ describe("файлы: человек загружает файл", () => {
     expect(proc.inputs[0]!.message.content).toBe(`Вот макет, сверь с ним шапку.\n\nЗагружены файлы в папку сессии:\n- uploads/maket.png · ${f.size} байт · sha256 ${f.hash}`);
     // лента получает разобранное: текст человека без строки уведомления и файлы полем
     await st.clock.due(WINDOW_MS);
-    const said = feed().find((e) => e.type === "user");
-    expect(said).toMatchObject({ from: PULT, message: { content: "Вот макет, сверь с ним шапку." }, files: [f] });
+    const said = feed().find((e) => e.t === "queue");
+    expect(said).toMatchObject({ from: PULT, text: "Вот макет, сверь с ним шапку.", files: [f] });
     expect(journal("file_upload")).toMatchObject([{ callsign: CS, name: "uploads/maket.png", hash: f.hash, size: f.size }]);
     // из хранилища пришло не то содержимое — в папку не записано, сообщение не принято
     store.blobs.set("f".repeat(64), Buffer.from("подмена"));
@@ -147,7 +147,7 @@ describe("файлы: человек загружает файл", () => {
     await until(() => proc.inputs.length === 2, "ввод от сессии");
     expect(proc.inputs[1]!.message.content).toBe(`<fleet from="docs@server" kind="message">\nдержи\n\nЗагружены файлы в папку сессии:\n- uploads/notes.md · ${g.size} байт · sha256 ${g.hash}\n</fleet>`);
     await st.clock.due(WINDOW_MS);
-    expect(feed().find((e) => e.peer)).toMatchObject({ peer: { from: "docs@server", kind: "message", text: "держи" }, files: [g] });
+    expect(feed().find((e) => e.t === "queue" && e.from === "docs@server")).toMatchObject({ tag: { kind: "message" }, text: "держи", files: [g] });
   });
 
   it("эталон 9 · имя занято другим содержимым — файл встаёт рядом, с номером; то же содержимое — один файл", async () => {
@@ -304,7 +304,7 @@ describe("файлы: тикет, история, предел", () => {
     expect(proc.inputs).toHaveLength(1);
   });
 
-  it("эталон 23 · история разговора: сообщение человека с файлом — текст человека без строки уведомления и те же имя, хэш, размер, что в ленте", async () => {
+  it("эталон 23 · запись разговора: сообщение человека с файлом — текст человека без строки уведомления и те же имя, хэш, размер, что в ленте", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
     const { proc } = await st.open("site");
@@ -312,15 +312,14 @@ describe("файлы: тикет, история, предел", () => {
     const f = uploaded(store, "maket.png", "PNG-байты макета");
     await st.request("message", { to: CS, text: "Вот макет.", files: [f] }, PULT);
     await until(() => proc.inputs.length === 1, "ввод");
-    // файл разговора хранит то, что ушло процессу: текст со строкой уведомления
-    const said = [{ type: "user", uuid: "u1", message: { role: "user", content: proc.inputs[0]!.message.content } }, { type: "user", uuid: "u2", message: { role: "user", content: "А тут файлов нет:\n- список" } }];
-    (st.sdk as any).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? said : {}) });
-    const history = ((await st.request("session.history", { to: CS }, PULT)).result as { events: any[] }).events;
-    expect(history[0]).toMatchObject({ uuid: "u1", message: { content: "Вот макет." }, files: [f] });
-    expect(history[1]).toEqual(said[1]);
+    // процессу ушёл текст со строкой уведомления, в запись — слова человека и файлы полем
+    expect(String(proc.inputs[0]!.message.content)).toContain("Загружены файлы в папку сессии");
+    await st.turn(CS);
+    const said = st.talk().find((r) => r.kind === "in")!;
+    expect(said).toMatchObject({ text: "Вот макет.", files: [f] });
     await st.clock.due(WINDOW_MS);
-    const live = feed().find((e) => e.type === "user")!;
-    expect({ text: history[0].message.content, files: history[0].files }).toEqual({ text: live.message.content, files: live.files });
+    const live = feed().find((e) => e.t === "queue")!;
+    expect({ text: said.kind === "in" && said.text, files: said.kind === "in" && said.files }).toEqual({ text: live.text, files: live.files });
   });
 
   it("эталон 24 · действие с файлом дольше предела или машина останавливается: загрузка оборвана, отказ словом; повтор грузит только недостающее", async () => {

@@ -123,28 +123,43 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   let shipTimer: unknown;
   /** история флота не приняла пачку: строка журнала — одна на отказ и одна на возврат */
   let behind = false;
-  /** отправка идёт: такт не ждёт */
-  let shipping = false;
+  /** отправка идёт: такт не ждёт; again — за это время кончился ход: после прохода нужен ещё один */
+  let shipping = false, again = false;
+  /** Файл разговора прошлого дня, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история. Файлы журнала остаются —
+   *  их читает журнал машины. */
+  const sweep = async (sent: Record<string, number>) => {
+    const today = new Date(host.clock.now()).toISOString().slice(0, 10);
+    for (const [file, pos] of Object.entries(sent)) {
+      const day = TALK_FILE.exec(file)?.[1];
+      if (!day || day >= today) continue;
+      const path = join(host.journalDir, file);
+      if ((await stat(path).catch(() => null))?.size === pos) await unlink(path);
+    }
+  };
   /** Отправка журнала: в полёте одна пачка, место файла сдвигается только после ответа службы. Отказ — строки ждут в файле, та же пачка уйдёт снова через минуту. */
   const ship = async () => {
     const places = host.store<Shipped>();
     shipping = true;
+    again = false;
     try {
       for (;;) {
         const sent = places.get()?.sent ?? {};
         const b = await nextBatch(host.journalDir, sent, batch);
-        if (!b || stopped) break;
+        if (stopped) break;
+        if (!b) {
+          // слать нечего — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
+          await sweep(sent);
+          if (!again) break;
+          again = false;
+          continue;
+        }
         if (b.lines.length) await limited(host.clock, host.call(logWrite, { file: b.file, pos: b.pos, lines: b.lines }), SHIP_CALL_MS, () => new Refusal("timeout", `служба не ответила за ${SHIP_CALL_MS / 1000} с`));
         else host.log.error("log_ship", { word: "line_too_long", why: `${b.file}: строка с места ${b.pos} длиннее пачки ${batch} байт — в историю флота не ушла` });
         // остановка оборвала запрос: место прежнее, новая машина пришлёт пачку снова
         if (stopped) break;
         // мест удалённых файлов журнала в записи нет
         const live = new Set(await readdir(host.journalDir).catch(() => [] as string[]));
-        // файл разговора прошлого дня, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история
-        const day = TALK_FILE.exec(b.file)?.[1];
-        const done = !!day && day < new Date(host.clock.now()).toISOString().slice(0, 10) && (await stat(join(host.journalDir, b.file))).size <= b.next;
-        if (done) (await unlink(join(host.journalDir, b.file)), live.delete(b.file));
-        places.set({ sent: Object.fromEntries(Object.entries({ ...sent, [b.file]: b.next }).filter(([file]) => live.has(file))) });
+        places.set({ sent: { ...Object.fromEntries(Object.entries(sent).filter(([file]) => live.has(file))), [b.file]: b.next } });
         if (behind) host.log.info("log_ship", { why: "история флота снова принимает журнал: отправка продолжилась с места остановки" });
         behind = false;
       }
@@ -190,7 +205,8 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
     on: {
       // конец хода — досылка сразу: читатель истории и перевод на другой харнес не ждут такта отправки
       record(_s, r) {
-        if (r.kind !== "end" || shipping || behind || stopped) return;
+        if (r.kind !== "end" || behind || stopped) return;
+        if (shipping) return void (again = true);
         host.clock.clearTimeout(shipTimer);
         void ship();
       },

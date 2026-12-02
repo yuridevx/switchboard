@@ -2,11 +2,9 @@
 // Скрипт на машине, вопрос сессии и ответ (режим ask), остановка и старт, показ отката, пара, правило прокси, точка в архив и поиск по переписке,
 // числа Host в наблюдении, кусочки с другой машины. Сессии открываются на ключе флота (SB2_KEY) и убираются обвязкой.
 // Части (SB2_PART): one — шаги на своей машине; far — шаги, которым нужна вторая машина (идут в одной очереди с перезапуском её Host).
-import { PROXY_RULES } from "@sb/protocol";
+import { PROXY_RULES, type InRecord, type TalkRecord } from "@sb/protocol";
 import { check, lacks } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
-
-type Ev = { type: string; uuid?: string; message?: { content?: unknown } };
 
 await check(async (t: any) => {
   const stepOne = t.only("one"), stepFar = t.only("far");
@@ -61,16 +59,16 @@ await check(async (t: any) => {
     await t.wait("сессия остановлена", async () => (await asker.row())?.state === "stopped");
     await t.must("session.start", { to: asker.callsign });
     await asker.idle();
-    const events = await asker.history();
-    if (!events.length) throw new Error("после старта история пуста");
-    return `событий в истории ${events.length}`;
+    const records = await asker.records();
+    if (!records.length) throw new Error("после старта записей разговора нет");
+    return `записей разговора ${records.length}`;
   });
 
   /* Откат файлов */
   await stepOne("откат к сообщению: показ без отката — сколько записей и файлов уйдёт", async () => {
-    const first = ((await asker.history()) as Ev[]).find((e) => e.type === "user" && typeof e.message?.content === "string" && e.uuid);
-    if (!first?.uuid) throw new Error("нет сообщения человека с uuid");
-    const r = await t.must("session.rewind", { to: asker.callsign, upto: first.uuid, files: true, dry: true });
+    const first = ((await asker.records()) as TalkRecord[]).find((r): r is InRecord => r.kind === "in" && !!r.id);
+    if (!first?.id) throw new Error("нет входящего с номером сообщения");
+    const r = await t.must("session.rewind", { to: asker.callsign, upto: first.id, files: true, dry: true });
     return `уйдёт записей ${r.cut}, файлов ${r.files?.length ?? 0}`;
   });
 

@@ -7,18 +7,8 @@
 // закреплённую секцию в системный промпт. Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
 import { FIXED_NOTE, FOLDER, KEEPER, KIND, PLACE, PROJECT, TAG } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
-import { check } from "./harness.mjs";
+import { answerOf, check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
-
-const blocksOf = (events) => events.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
-/** Что вернул последний вызов инструмента, чьё имя кончается на tool: текст ответа и был ли это отказ. */
-function answerOf(events, name) {
-  const blocks = blocksOf(events);
-  const use = blocks.findLast((b) => b.type === "tool_use" && String(b.name).endsWith(name));
-  if (!use) throw new Error(`вызова ${name} в разговоре нет`);
-  const res = blocks.find((b) => b.type === "tool_result" && b.tool_use_id === use.id);
-  return { text: typeof res?.content === "string" ? res.content : (res?.content ?? []).map((c) => c.text ?? "").join(""), refused: !!res?.is_error };
-}
 
 await check(async (t) => {
   const { tag } = t;
@@ -55,7 +45,7 @@ await check(async (t) => {
       tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия", words }),
       say("положено"),
     ));
-    const put = answerOf(reply.events, "doc_put");
+    const put = answerOf(reply.records, "doc_put");
     if (put.refused || JSON.parse(put.text).rev !== 1 || JSON.parse(put.text).doc !== doc) throw new Error(`документ не положен: ${put.text.slice(0, 300)}`);
     const got = await list(), row = got.docs.find((d) => d.id === doc), p = got.parts.find((x) => x.id === part);
     // часть — секция: её имя — заголовок, её текст — строки секции
@@ -104,7 +94,7 @@ await check(async (t) => {
       tool("mcp__fleet__doc_put", { to: second.callsign, path: `taken/${doc}.html`, why: "взяла и положила без правок" }),
       say("положено"),
     ));
-    const take = answerOf(reply.events, "doc_take"), put = answerOf(reply.events, "doc_put");
+    const take = answerOf(reply.records, "doc_take"), put = answerOf(reply.records, "doc_put");
     if (take.refused || put.refused) throw new Error(`взять или положить не вышло: ${take.text.slice(0, 200)} · ${put.text.slice(0, 200)}`);
     const row = await rowNow();
     if (row?.rev !== 2 || row.hash !== before.hash || (await partNow())?.state !== "none") throw new Error(`файл не тот же или закреплённое тронуто: ${JSON.stringify({ before: before.hash, row })}`);
@@ -117,7 +107,7 @@ await check(async (t) => {
       tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "уточнил правило" }),
       say("готово"),
     ));
-    const put = answerOf(reply.events, "doc_put");
+    const put = answerOf(reply.records, "doc_put");
     if (!put.refused || !put.text.includes("fixed_changed")) throw new Error(`версия с изменённым закреплённым принята или отказ не тот: ${put.text.slice(0, 300)}`);
     const row = await rowNow(), p = await partNow();
     if (row?.rev !== 2 || !p?.text.includes(rule) || p.state !== "none") throw new Error(`документ изменился: ${JSON.stringify({ row, p })}`);
@@ -139,7 +129,7 @@ await check(async (t) => {
       tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "уточнил правило по слову", word: true }),
       say("положено по слову"),
     ));
-    const put = answerOf(reply.events, "doc_put");
+    const put = answerOf(reply.records, "doc_put");
     if (put.refused) throw new Error(`версия по слову не принята: ${put.text.slice(0, 300)}`);
     const row = await rowNow(), p = await partNow();
     if (row?.rev !== 3 || !p?.text.includes(rule2) || !p.src?.who.startsWith("~") || !p.src.words?.includes("положено по слову")) throw new Error(`закреплённое не заменено по слову: ${JSON.stringify({ row, p })}`);

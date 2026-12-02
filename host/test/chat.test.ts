@@ -11,6 +11,8 @@ afterEach(async () => {
 const PULT = "pult~yuri@example.com";
 const PHONE = "phone~yuri@example.com";
 const ANYA = "pult~anya@example.com";
+/** Печать ответа: живой кусок ленты. */
+const word = (text: string, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
 
 describe("chat", () => {
   it("сообщение человека идёт как есть, сообщение сессии — одним тегом с отправителем и видом", async () => {
@@ -40,16 +42,16 @@ describe("chat", () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     expect(await st.request("session.watch", { to: "site@laptop" }, PULT)).toMatchObject({ ok: true, result: { seq: expect.any(Number) } });
-    proc.send({ type: "assistant", uuid: "a1", message: { content: [] } });
-    proc.send({ type: "assistant", uuid: "a2", message: { content: [] } });
+    proc.send(word("раз"));
+    proc.send(word("два"));
     await proc.settle();
     await st.clock.due(WINDOW_MS);
     const f = st.link.of("session.events")[0]!;
     expect(f).toMatchObject({ to: [PULT], callsign: "site@laptop" });
-    expect((f.events as any[]).map((e) => e.uuid)).toEqual(["a1", "a2"]);
+    expect((f.events as any[]).map((e) => e.text)).toEqual(["раз", "два"]);
     st.link.deliver({ type: "watcher.gone", from: PULT });
     const n = st.link.of("session.events").length;
-    proc.send({ type: "assistant", uuid: "a3", message: { content: [] } });
+    proc.send(word("три"));
     await proc.settle();
     st.clock.advance(WINDOW_MS);
     expect(st.link.of("session.events")).toHaveLength(n);
@@ -162,17 +164,15 @@ describe("chat", () => {
     await end();
   });
 
-  it("история страницами с конца; у остановленной сессии сообщение — отказ stopped", async () => {
+  it("у остановленной сессии сообщение — отказ stopped", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    const r = await st.request("session.history", { to: "site@laptop", limit: 10 });
-    expect(r).toMatchObject({ ok: true, result: { events: [], more: false } });
     await st.request("session.stop", { to: "site@laptop" });
     expect(await st.request("message", { to: "site@laptop", text: "эй" })).toMatchObject({ ok: false, error: "stopped" });
   });
 });
 
-// Дизайн «Разговор голосом»: сказанное голосом уходит процессу тегом <voice>, лента и история отдают слова и пометку voice,
+// Дизайн «Разговор голосом»: сказанное голосом уходит процессу тегом <voice>, лента и запись разговора несут слова и пометку voice,
 // журнал — одна строка voice.turn на первое слово ответа.
 describe("голос", () => {
   const CS = "site@laptop";
@@ -180,19 +180,20 @@ describe("голос", () => {
   const HEARD = '…слова с кавычкой " и <угловой скобкой> & амперсандом';
   const HEARD_ESC = "…слова с кавычкой &quot; и &lt;угловой скобкой&gt; &amp; амперсандом";
   const input = (st: Stand, n: number) => String(st.proc(CS).inputs[n]!.message.content);
-  /** События ленты зрителя: пачка уходит через окно ленты. */
-  const feed = async (st: Stand) => {
+  /** Своё сообщение в ленте зрителя — живой кусок очереди; пачка уходит через окно ленты. */
+  const queued = async (st: Stand, uuid: string) => {
     await st.clock.due(WINDOW_MS);
-    return st.link.of("session.events").flatMap((f) => f.events as any[]);
+    return st.link.of("session.events").flatMap((f) => f.events as any[]).find((e) => e.t === "queue" && e.id === uuid);
   };
   const turns = (st: Stand) => st.journal().filter((l) => l.msg === "voice.turn");
-  const start = (model: string, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_start", message: { model } } });
-  const word = (text: string, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
+  /** Ход взял сообщение: процесс называет его номер на ответе модели, как настоящий SDK. */
+  const take = (uuid: string) => ({ type: "assistant", uuid: `a-${uuid}`, user_message_uuids: [uuid], message: { content: [] } });
   /** Процесс шлёт события; барьер — ядро и модули их разобрали. */
   const emit = async (st: Stand, ...events: Array<Record<string, unknown>>) => {
     for (const e of events) st.proc(CS).send(e);
     await st.proc(CS).settle();
   };
+  const uuidOf = (r: { result?: unknown }) => (r.result as { uuid: string }).uuid;
 
   // чьё: код — тег собирает и разбирает только модуль разговора; heard экранирован, как атрибуты тега <fleet>
   it("эталон 10 · сказанное голосом со срочностью now: во ввод — тег <voice heard> со словами внутри; в ленте — слова без тега и voice.heard, равный исходной строке", async () => {
@@ -203,8 +204,8 @@ describe("голос", () => {
     expect(r.ok).toBe(true);
     await until(() => st!.proc(CS).inputs.length === 1, "ввод");
     expect(input(st, 0)).toBe(`<voice heard="${HEARD_ESC}">\nстоп, сделай короче\n</voice>`);
-    const said = (await feed(st)).find((e) => e.type === "user" && e.uuid === (r.result as any).uuid);
-    expect(said).toMatchObject({ from: PHONE, message: { content: "стоп, сделай короче" } });
+    const said = await queued(st, uuidOf(r));
+    expect(said).toMatchObject({ from: PHONE, text: "стоп, сделай короче" });
     expect(said.voice).toEqual({ heard: HEARD });
   });
 
@@ -216,42 +217,30 @@ describe("голос", () => {
     const r = await st.request("message", { to: CS, text: "что нового?", voice: {} }, PHONE);
     await until(() => st!.proc(CS).inputs.length === 1, "ввод");
     expect(input(st, 0)).toBe("<voice>\nчто нового?\n</voice>");
-    const said = (await feed(st)).find((e) => e.type === "user" && e.uuid === (r.result as any).uuid);
-    expect(said.message.content).toBe("что нового?");
+    const said = await queued(st, uuidOf(r));
+    expect(said.text).toBe("что нового?");
     expect(said.voice).toEqual({});
   });
 
-  // чьё: код — история читает файл разговора через SDK и разбирает тег тем же правилом, что лента
-  it("эталон 10 · история: записи разговора с тегом <voice> — слова без тега и та же пометка voice; текст блоком — тоже", async () => {
+  // чьё: код — в запись разговора идут слова человека и пометка voice, а не сам тег
+  it("эталон 10 · запись разговора: сказанное голосом — слова без тега и та же пометка voice", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    await st.request("message", { to: CS, text: "стоп, сделай короче", priority: "now", voice: { heard: HEARD } }, PHONE);
-    await st.request("message", { to: CS, text: "что нового?", voice: {} }, PHONE);
+    const one = uuidOf(await st.request("message", { to: CS, text: "стоп, сделай короче", priority: "now", voice: { heard: HEARD } }, PHONE));
+    const two = uuidOf(await st.request("message", { to: CS, text: "что нового?", voice: {} }, PHONE));
     await until(() => st!.proc(CS).inputs.length === 2, "ввод");
-    // файл разговора хранит то, что получил процесс: строкой и блоком текста
-    const talk = [
-      { type: "user", uuid: "v1", message: { role: "user", content: input(st, 0) } },
-      { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "text", text: "Коротко: готово." }] } },
-      { type: "user", uuid: "v2", message: { role: "user", content: [{ type: "text", text: input(st, 1) }] } },
-    ];
-    (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionMessages" ? talk : {}) });
-    const r = await st.request("session.history", { to: CS }, PULT);
-    const events = (r.result as any).events as any[];
-    expect(events.map((e) => e.uuid)).toEqual(["v1", "a1", "v2"]);
-    expect(events[0]).toMatchObject({ message: { content: "стоп, сделай короче" }, voice: { heard: HEARD } });
-    expect(events[0].voice).toEqual({ heard: HEARD });
-    expect(events[1].voice).toBeUndefined();
-    expect(events[2].message.content).toBe("что нового?");
-    expect(events[2].voice).toEqual({});
+    await st.turn(CS);
+    const said = st.talk().filter((r) => r.kind === "in");
+    expect(said.map((r) => r.kind === "in" && [r.id, r.text, r.voice])).toEqual([[one, "стоп, сделай короче", { heard: HEARD }], [two, "что нового?", {}]]);
   });
 
   // чьё: код — молчание до первого слова ответа: одна строка на голосовое сообщение, по часам Host от приёма
-  it("эталон 10 · журнал: одна строка voice.turn на первое слово ответа, начатого после голосового сообщения; first_ms — сдвиг часов, cut — срочность now", async () => {
+  it("эталон 10 · журнал: одна строка voice.turn на первое слово ответа после того, как ход взял голосовое сообщение; first_ms — сдвиг часов от приёма, cut — срочность now", async () => {
     st = await stand({ modules: [chat()] });
-    await st.open("site");
-    await st.request("message", { to: CS, text: "стоп", priority: "now", voice: { heard: "и тогда" } }, PHONE);
+    await st.open("site", { model: "claude-opus-x" });
+    const r = await st.request("message", { to: CS, text: "стоп", priority: "now", voice: { heard: "и тогда" } }, PHONE);
     st.clock.advance(1234);
-    await emit(st, start("claude-opus-x"), word("Понял"));
+    await emit(st, take(uuidOf(r)), word("Понял"));
     expect(turns(st)).toHaveLength(1);
     expect(turns(st)[0]).toMatchObject({ callsign: CS, cut: true, model: "claude-opus-x", first_ms: 1234 });
     // второе слово того же ответа строки не даёт
@@ -259,18 +248,18 @@ describe("голос", () => {
     expect(turns(st)).toHaveLength(1);
   });
 
-  // чьё: код — слово субагента и слово ответа, начатого до сообщения, — не ответ человеку
-  it("эталон 10 · журнал: слово субагента и слово без message_start после сообщения строки не дают; строку даёт первое слово ответа, начатого после, cut — false для next", async () => {
+  // чьё: код — слово субагента и слово ответа до того, как ход взял сообщение, — не ответ человеку
+  it("эталон 10 · журнал: слово до того, как ход взял сообщение, и слово субагента строки не дают; строку даёт первое слово основного ответа после взятия, cut — false для next", async () => {
     st = await stand({ modules: [chat()] });
-    await st.open("site");
-    // ответ начался до сообщения
-    await emit(st, start("claude-old"));
-    await st.request("message", { to: CS, text: "а ещё", voice: {} }, PHONE);
+    await st.open("site", { model: "claude-opus-y" });
+    const r = await st.request("message", { to: CS, text: "а ещё", voice: {} }, PHONE);
     st.clock.advance(500);
-    await emit(st, word("старый ответ"), start("claude-sub", "toolu_1"), word("субагент", "toolu_1"));
+    // ход ещё не взял сообщение: печатается прежний ответ
+    await emit(st, word("старый ответ"));
+    await emit(st, take(uuidOf(r)), word("субагент", "toolu_1"));
     expect(turns(st)).toHaveLength(0);
     st.clock.advance(250);
-    await emit(st, start("claude-opus-y"), word("Да"));
+    await emit(st, word("Да"));
     expect(turns(st)).toHaveLength(1);
     expect(turns(st)[0]).toMatchObject({ callsign: CS, cut: false, model: "claude-opus-y", first_ms: 750 });
   });
@@ -283,10 +272,10 @@ describe("голос", () => {
     const r = await st.request("message", { to: CS, text: "напиши тест", priority: "now" }, PHONE);
     await until(() => st!.proc(CS).inputs.length === 1, "ввод");
     expect(input(st, 0)).toBe("напиши тест");
-    const said = (await feed(st)).find((e) => e.type === "user" && e.uuid === (r.result as any).uuid);
-    expect(said.message.content).toBe("напиши тест");
+    const said = await queued(st, uuidOf(r));
+    expect(said.text).toBe("напиши тест");
     expect(said).not.toHaveProperty("voice");
-    await emit(st, start("claude-opus-x"), word("Пишу"));
+    await emit(st, take(uuidOf(r)), word("Пишу"));
     expect(turns(st)).toHaveLength(0);
   });
 
@@ -294,11 +283,12 @@ describe("голос", () => {
   it("эталон 10 · сообщение сессии с voice: тег <fleet>, тега <voice> нет, строки voice.turn нет", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    expect((await st.request("message", { to: CS, text: "я закончила", voice: { heard: "x" } }, "docs@server")).ok).toBe(true);
+    const r = await st.request("message", { to: CS, text: "я закончила", voice: { heard: "x" } }, "docs@server");
+    expect(r.ok).toBe(true);
     await until(() => st!.proc(CS).inputs.length === 1, "ввод");
     expect(input(st, 0)).toBe('<fleet from="docs@server" kind="message">\nя закончила\n</fleet>');
     expect(input(st, 0)).not.toContain("<voice");
-    await emit(st, start("claude-opus-x"), word("Принято"));
+    await emit(st, take(uuidOf(r)), word("Принято"));
     expect(turns(st)).toHaveLength(0);
   });
 });

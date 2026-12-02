@@ -53,7 +53,7 @@ export function words(l) {
 /** След словами: шапка дела, запросы шага, строки журналов. notes — что не прочитано. */
 export function render(c, lines, notes = []) {
   const calls = c.calls.map((q) => `  ${q.type} · ${q.ok === undefined ? "ответа нет" : q.ok ? "ok" : q.word}${q.ms === undefined ? "" : ` · ${q.ms} мс`} · ${q.trace}`);
-  const sessions = (c.sessions ?? []).map((s) => `  ${s.callsign ?? "?"} · ${s.error ?? s.row?.state ?? "строки нет"}${s.tail ? ` · хвост: ${s.tail.map((e) => e.type).join(" ")}` : s.history ? ` · история: ${s.history}` : ""}`);
+  const sessions = (c.sessions ?? []).map((s) => `  ${s.callsign ?? "?"} · ${s.error ?? s.row?.state ?? "строки нет"}${s.tail ? ` · хвост: ${s.tail.map((r) => r.kind).join(" ")}` : s.records ? ` · записи: ${s.records}` : ""}`);
   return [
     `${c.check} · ✗ ${c.step}`, `причина: ${c.why}`, `метка ${c.tag} · окно ${new Date(c.from).toISOString()} — ${new Date(c.to).toISOString()}`,
     ...(c.pages ? [`страницы: ${c.pages}`] : []), `запросы шага: ${calls.length}`, ...calls, ...(sessions.length ? [`свои сессии: ${sessions.length}`, ...sessions] : []),

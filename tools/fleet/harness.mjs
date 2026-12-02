@@ -94,6 +94,13 @@ export const textOf = (records) => records.filter((r) => r.kind === "out" && !r.
 export const callsOf = (records, tool) => records.filter((r) => r.kind === "out").flatMap((r) => r.parts).filter((p) => p.t === "call" && (!tool || p.tool === tool));
 /** Результат вызова инструмента по номеру вызова: запись tool. */
 export const resultOf = (records, id) => records.find((r) => r.kind === "tool" && r.id === id);
+/** Что вернул последний вызов инструмента, чьё имя кончается на tool и чей вход подошёл: сам вызов, текст результата и был ли это отказ. Вызова нет — ошибка. */
+export function answerOf(records, tool, fits = () => true) {
+  const call = callsOf(records).findLast((c) => c.tool.endsWith(tool) && fits(c.input));
+  if (!call) throw new Error(`вызова ${tool} в разговоре нет`);
+  const res = resultOf(records, call.id);
+  return { call, text: res?.text ?? "", refused: !!res?.error };
+}
 
 /** Обвязка одной проверки. o: title — название; transport — провод общего клиента; clock — часы; budgetMs; lane — дорожка; part — часть (SB2_PART);
  *  tag — метка; machine, second — машины; base и key — адрес флота и пропуск устройства (серверу инструментов, странице); seat — { key, model } пробных сессий; away — человек проверки не на связи: без соединения картины;
@@ -365,6 +372,16 @@ export function kit(o) {
       idle: () => wait(`${cs} свободна`, async () => (await row())?.state === "idle", () => seen),
       /** Записи разговора сессии с начала, по порядку мест. */
       records,
+      /** История флота, догнавшая разговор: ответ session.history, когда в ней уже есть запись на месте seq. Записи и строки журнала машина
+       *  отправляет одной досылкой: беды до этой записи в ответе тоже есть. Нужен ClickHouse. */
+      history(seq, limit = 200) {
+        let last = 0;
+        return wait(`запись ${seq} разговора ${cs} в истории флота`, async () => {
+          const h = await must("session.history", { to: cs, limit });
+          last = h.records.at(-1)?.seq ?? 0;
+          return last >= seq && h;
+        }, () => `последняя запись в истории — ${last || "нет"}`);
+      },
       /** Содержимое файла папки сессии глазами машины; файла нет — пустая строка. */
       file: (name) => node(machine, `const p=${JSON.stringify(cwd + "/" + name)};process.stdout.write(fs.existsSync(p)?fs.readFileSync(p,"utf8"):"")`),
       /** Сообщение без ожидания: номер сообщения. */

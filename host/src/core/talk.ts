@@ -33,12 +33,13 @@ export class TalkLog {
     }
   }
 
-  /** Записи разговора после места seq, по порядку. Следующей за ним записи в файлах машины нет — null: хвост уже убран, его отдаёт история. */
+  /** Записи разговора после места seq, по порядку: зовут, когда такие записи у разговора есть. Следующей за местом записи в файлах машины нет —
+   *  null: хвост уже убран, его отдаёт история. */
   after(talk: string, seq: number): TalkRecord[] | null {
     const found: TalkRecord[] = [];
     this.back(talk, (r) => (r.seq > seq ? void found.push(r) : true));
     found.reverse();
-    return found.length && found[0]!.seq !== seq + 1 ? null : found;
+    return found[0]?.seq === seq + 1 ? found : null;
   }
 
   /** Место входящего с этим номером сообщения. */

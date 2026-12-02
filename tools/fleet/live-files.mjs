@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { check } from "./harness.mjs";
+import { answerOf, callsOf, check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 const BIG_MB = Number(process.env.SB2_BIG_MB ?? 100);
@@ -22,16 +22,13 @@ function randomFile(file, mb) {
   fs.closeSync(fd);
   return file;
 }
-const blocksOf = (events) => events.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
-/** Ответ вызова инструмента, чьё имя кончается на tool и чей ввод подошёл: разобранный JSON. */
-function answerOf(events, tool, fits) {
-  const blocks = blocksOf(events);
-  const use = blocks.findLast((b) => b.type === "tool_use" && String(b.name).endsWith(tool) && fits(b.input ?? {}));
-  if (!use) throw new Error(`вызова ${tool} в разговоре нет`);
-  const res = blocks.find((b) => b.type === "tool_result" && b.tool_use_id === use.id);
-  const text = typeof res?.content === "string" ? res.content : (res?.content ?? []).map((c) => c.text ?? "").join("");
-  if (res?.is_error) throw new Error(`${tool} отказал: ${text.slice(0, 200)}`);
-  return JSON.parse(text);
+/** Вызовы инструмента, чьё имя кончается на tool и чей ввод подошёл. */
+const usesOf = (records, tool, fits) => callsOf(records).filter((c) => c.tool.endsWith(tool) && fits(c.input));
+/** Ответ последнего такого вызова: разобранный JSON; отказ инструмента — красный с его словами. */
+function jsonOf(records, tool, fits) {
+  const a = answerOf(records, tool, fits);
+  if (a.refused) throw new Error(`${tool} отказал: ${a.text.slice(0, 200)}`);
+  return JSON.parse(a.text);
 }
 
 await check(async (t) => {
@@ -42,7 +39,7 @@ await check(async (t) => {
   const box = () => page.getByLabel("Сообщение сессии");
   /** Строки журнала машины о своей сессии. */
   const journal = async () => (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 200 })).lines;
-  /** Файл — в поле ввода страницы, сообщение — Enter; ждём, пока машина примет сообщение: в истории оно с файлом по имени. Ответ — запись сообщения. */
+  /** Файл — в поле ввода страницы, сообщение — Enter; ждём, пока ход возьмёт сообщение: среди записей разговора — входящее с файлом по имени. Ответ — запись сообщения. */
   async function uploadFromPage(file, text) {
     const name = path.basename(file);
     await page.locator('input[type="file"]').first().setInputFiles(file);
@@ -54,9 +51,9 @@ await check(async (t) => {
     const said = await t.wait(`сообщение с ${name} принято машиной`, async () => {
       // файл не уложился в предел одного запроса — страница предлагает человеку отправить ещё раз: это отказ шага, жать за человека проверка не станет
       if (await again.count()) throw new Error(`сообщение с ${name} не ушло с первой отправки: страница предлагает «Отправить ещё раз»`);
-      return (await s.history()).findLast((e) => e.type === "user" && e.files?.some((f) => f.name === name));
-    }, () => "сообщения с файлом в истории ещё нет");
-    return { uuid: said.uuid, file: said.files.find((f) => f.name === name), text: said.message?.content, ms: Date.now() - t0 };
+      return (await s.records()).findLast((r) => r.kind === "in" && r.files?.some((f) => f.name === name));
+    }, () => "входящего с файлом среди записей разговора ещё нет");
+    return { uuid: said.id, file: said.files.find((f) => f.name === name), text: said.text, ms: Date.now() - t0 };
   }
   /** «Скачать» в карточке или строке файла: содержимое на диск, его хэш. */
   async function downloadFromPage(scope, fileName) {
@@ -104,17 +101,17 @@ await check(async (t) => {
       tool("mcp__fleet__file_send", { to: s.callsign, path: "out/data.txt", title: "Данные" }),
       say("отправлено"),
     ));
-    const events = await s.history();
+    const records = await s.records();
     // путь сессия называет и от своей папки, и полным; вызов, потерянный на обрыве связи машины, она повторяет — число вызовов идёт в заметку шага
     const mine = (i) => String(i.path).replaceAll("\\", "/").endsWith("out/data.txt");
-    const calls = blocksOf(events).filter((b) => b.type === "tool_use" && String(b.name).endsWith("file_send") && mine(b.input ?? {})).length;
-    const sent = answerOf(events, "file_send", mine);
+    const calls = usesOf(records, "file_send", mine).length;
+    const sent = jsonOf(records, "file_send", mine);
     if (sent.name !== "data.txt" || sent.size !== 300_000 || Object.keys(sent).sort().join() !== "hash,name,size") throw new Error(`ответ инструмента не тот: ${JSON.stringify(sent)}`);
     const body = Buffer.from(await (await t.fetch((await t.must("files.get", { hash: sent.hash })).url)).arrayBuffer());
     if (body.length !== 300_000 || crypto.createHash("sha256").update(body).digest("hex") !== sent.hash) throw new Error("содержимое в хранилище не сходится с хэшем");
     // содержимого в разговоре нет: кусок из середины файла не встречается ни в одной записи
     const piece = body.subarray(150_000, 150_064).toString();
-    if (JSON.stringify(events).includes(piece)) throw new Error("содержимое файла попало в разговор");
+    if (JSON.stringify(records).includes(piece)) throw new Error("содержимое файла попало в разговор");
     const card = page.locator('.fileshow[data-file$="data.txt"]').last();
     await card.waitFor();
     await card.locator("pre.filetext").waitFor();
@@ -137,7 +134,7 @@ await check(async (t) => {
       tool("mcp__fleet__site_publish", { to: s.callsign, dir: "out/site", name: siteName, title: "Отчёт" }),
       say("поднято"),
     ));
-    const site = answerOf(await s.history(), "site_publish", (i) => String(i.dir).replace(/\\/g, "/").replace(/\/$/, "").endsWith("out/site"));
+    const site = jsonOf(await s.records(), "site_publish", (i) => String(i.dir).replace(/\\/g, "/").replace(/\/$/, "").endsWith("out/site"));
     if (!new RegExp("^https://" + siteName + "-[a-z2-7]{16}-[a-z]\\.[a-z0-9.-]+/$").test(site.url) || site.files !== 3 || "sent" in site) throw new Error(`ответ сайта не тот: ${JSON.stringify(site)}`);
     siteUrl = site.url;
     // файл стилей уходит байт в байт
@@ -173,7 +170,7 @@ await check(async (t) => {
     const read = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
     if (read.rows?.[0]?.tag !== t.tag) throw new Error(`страница не видит строку сессии: ${JSON.stringify(read)}`);
     await s.turn(script(tool("mcp__fleet__site_remove", { name: siteName }), say("удалено")));
-    answerOf(await s.history(), "site_remove", (i) => i.name === siteName);
+    jsonOf(await s.records(), "site_remove", (i) => i.name === siteName);
     const gone = await fetch(siteUrl);
     if (gone.status !== 404) throw new Error(`удалённый сайт отвечает ${gone.status}`);
     return `строка сессии прочитана страницей; после удаления ${gone.status}`;
@@ -186,7 +183,7 @@ await check(async (t) => {
     const up = await uploadFromPage(file, script(tool("mcp__fleet__file_send", { to: s.callsign, path: "uploads/big.bin", title: "Обратно" }), say("отправлено")));
     if (up.file.hash !== hash) throw new Error("в сообщении не тот хэш");
     await s.ended(up.uuid);
-    const back = answerOf(await s.history(), "file_send", (i) => String(i.path).replace(/\\/g, "/").endsWith("uploads/big.bin"));
+    const back = jsonOf(await s.records(), "file_send", (i) => String(i.path).replace(/\\/g, "/").endsWith("uploads/big.bin"));
     if (back.hash !== hash || back.size !== BIG_MB * 1024 * 1024) throw new Error(`сессия отправила не то: ${JSON.stringify(back)}`);
     const card = page.locator('.fileshow[data-file$="big.bin"]').last();
     await card.waitFor();

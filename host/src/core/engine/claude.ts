@@ -16,8 +16,10 @@ export function claudeTranslator(sent: (id: string) => boolean, now: () => numbe
     /** Ядро прервало ход: его конец — «прерван», а не ошибка. */
     interrupt: (): void => t.interrupt(),
     step(m: any): Step {
-      const lines = m && typeof m === "object" ? troubles(m) : [];
-      if (m?.type === "system" && m.subtype === "init" && !inited) {
+      const init = m?.type === "system" && m.subtype === "init";
+      // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
+      const lines = !m || typeof m !== "object" || (init && inited) ? [] : troubles(m);
+      if (init && !inited) {
         inited = true;
         lines.unshift({ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
       }

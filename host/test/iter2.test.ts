@@ -26,8 +26,9 @@ describe("вопрос человеку", () => {
     expect((await st.request("answer", { to: "site@laptop", ask: "q-1", answer: "main" }, PHONE)).ok).toBe(true);
     await asked;
     await st.clock.due(WINDOW_MS);
-    const done = events(st).find((e) => e.type === "ask.answered");
-    expect(done).toMatchObject({ type: "ask.answered", ask: "q-1", kind: "question", by: PHONE, answer: "main" });
+    // итог вопроса — отметка в разговоре: сам вопрос, кто ответил и чем
+    const done = events(st).find((e) => e.kind === "mark" && e.what === "answer");
+    expect(done).toMatchObject({ kind: "mark", what: "answer", id: "q-1", by: PHONE, asked: { q: { id: "q-1", kind: "question", text: "Какую ветку?" }, answer: "main" } });
   });
 });
 

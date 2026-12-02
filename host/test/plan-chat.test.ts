@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { callEnd, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -55,14 +55,7 @@ describe("план v2: сообщения", () => {
     const r = await st.request("message.cancel", { to: CS, uuid }, PULT);
     expect(r).toMatchObject({ ok: false, error: "sdk_error" });
     expect(String((r as any).why)).toContain(CS);
-    expect((await st.request("session.watch", { to: CS }, PHONE)).result).toMatchObject({ queued: [{ uuid }] });
-  });
-
-  it("история: записи с таким номером в разговоре нет — not_found", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("site");
-    withTalk(st, SIX);
-    expect(await st.request("session.history", { to: CS, before: "нет-такой" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    expect((await st.request("session.watch", { to: CS }, PHONE)).result).toMatchObject({ live: [{ t: "queue", id: uuid, status: "queued" }] });
   });
 
   // чьё: код — подсказка файлов для «@»: в git скрытое .gitignore не показывается, новое — показывается
@@ -85,6 +78,7 @@ describe("план v2: сообщения", () => {
     await st.request("session.watch", { to: CS }, PHONE);
     expect(await st.request("session.unwatch", { to: CS }, PULT)).toMatchObject({ ok: true });
     proc.send(bot("a1", "привет"));
+    proc.send(callEnd());
     await proc.settle();
     await st.clock.due(WINDOW_MS);
     const f = st.link.of("session.events")[0]!;
@@ -139,7 +133,10 @@ describe("план v2: вопросы и разрешения", () => {
     expect(await asked).toEqual({ behavior: "deny", message: "cancelled" });
     await until(() => row(CS).ask === null, "вопрос ушёл из строки");
     await st.clock.due(WINDOW_MS);
-    expect(events(st).some((e) => e.type === "ask.answered" && e.ask === "p-1" && e.answer === "cancelled")).toBe(true);
+    // снятый вопрос — та же отметка итога: без отвечавшего, ответ «cancelled», с самим вопросом
+    const mark = events(st).find((e) => e.kind === "mark" && e.what === "answer" && e.id === "p-1");
+    expect(mark).toMatchObject({ asked: { q: { id: "p-1", kind: "permission" }, answer: "cancelled" } });
+    expect(mark.by).toBeUndefined();
     expect(await st.request("answer", { to: CS, ask: "p-1", answer: "allow" }, PULT)).toMatchObject({ ok: false, error: "already_answered" });
   });
 });

@@ -101,14 +101,14 @@ describe("план v2: запросы сессии", () => {
 
 describe("план v2: ошибка модуля", () => {
   // чьё: код — модуль после ошибки работает дальше; устав говорит «модуль выключен» — расхождение вынесено пользователю в плане
-  it("модуль бросил на событии — причина в журнале, соседний модуль событие получил, сессия работает", async () => {
+  it("модуль бросил на записи разговора — причина в журнале, соседний модуль запись получил, сессия работает", async () => {
     const got: string[] = [];
-    const bad: Module = { name: "bad", on: { event: () => { throw new Error("сломан"); } } };
-    const good: Module = { name: "good", on: { event: (_s, m) => void got.push(String(m.type)) } };
+    const bad: Module = { name: "bad", on: { record: () => { throw new Error("сломан"); } } };
+    const good: Module = { name: "good", on: { record: (_s, r) => void got.push(r.kind) } };
     st = await stand({ modules: [bad, good] });
     await st.open("site");
     await st.turn(CS, [{ type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]);
-    expect(got).toContain("assistant");
+    expect(got).toEqual(["out", "end"]);
     expect(st.kernel.sessions.get(CS)!.state).toBe("idle");
     expect(st.journal().some((l) => l.level === "error" && JSON.stringify(l).includes("bad"))).toBe(true);
   });

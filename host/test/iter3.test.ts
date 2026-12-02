@@ -134,15 +134,16 @@ describe("вопрос человеку", () => {
     expect((await st.request("answer", { to: "site@laptop", ask: "q-1", answer: "main", via: "push" }, PULT)).ok).toBe(true);
     await a1;
     await st.clock.due(WINDOW_MS);
-    expect(events().find((e) => e.type === "ask.answered" && e.ask === "q-1")).toMatchObject({ by: PULT, answer: "main", via: "push" });
+    const answered = (id: string) => events().find((e) => e.kind === "mark" && e.what === "answer" && e.id === id);
+    expect(answered("q-1")).toMatchObject({ by: PULT, asked: { answer: "main", via: "push" } });
     const a2 = ask("q-2");
     await until(() => lastRow("site@laptop").ask?.id === "q-2", "второй вопрос");
     await st.request("answer", { to: "site@laptop", ask: "q-2", answer: "release" }, PULT);
     await a2;
     await st.clock.due(WINDOW_MS);
-    const second = events().find((e) => e.type === "ask.answered" && e.ask === "q-2");
-    expect(second).toBeDefined();
-    expect(second.via).toBeUndefined();
+    const second = answered("q-2");
+    expect(second).toMatchObject({ by: PULT, asked: { answer: "release" } });
+    expect(second.asked.via).toBeUndefined();
   });
 });
 

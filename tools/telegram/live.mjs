@@ -91,14 +91,14 @@ await check(async (t) => {
     let seen = "";
     // реакция отказа — слово самого бота: сообщение разобрано и отклонено. Она и есть барьер: после неё до сессии уже ничего не пойдёт
     await t.wait("реакция отказа 👎 на сообщение постороннего", async () => (seen = await reactions(c2, invited, m.id)).includes("👎"), () => `реакция: «${seen}»`);
-    if (JSON.stringify(await pen.history()).includes(w)) throw new Error("сообщение постороннего дошло до сессии");
+    if (JSON.stringify(await pen.records()).includes(w)) throw new Error("сообщение постороннего дошло до сессии");
     return "реакция 👎";
   });
 
   await t.step("ответ привязанного человека в теме доходит сессии", async () => {
     const w = "изгруппы" + word();
     const m = await c1.sendMessage(group, { message: `Ответь одним словом: ${w}`, replyTo: topicId });
-    await t.wait(`слово «${w}» из группы в разговоре сессии`, async () => JSON.stringify(await pen.history()).includes(w));
+    await t.wait(`слово «${w}» из группы в разговоре сессии`, async () => JSON.stringify(await pen.records()).includes(w));
     return `дошло, реакция «${await reactions(c1, group, m.id)}»`;
   });
 
@@ -160,7 +160,7 @@ await check(async (t) => {
     const done = await t.wait("сообщение бота об итоге хода", () => newer(c2, bot, (m) => !m.out && (m.message ?? "").includes(first.s.callsign), { after: askMsg.id }));
     const w = "изчата" + word();
     await c2.sendMessage(bot, { message: `Ответь одним словом: ${w}`, replyTo: done.id });
-    await t.wait(`слово «${w}» из чата в разговоре сессии`, async () => JSON.stringify(await first.s.history()).includes(w));
+    await t.wait(`слово «${w}» из чата в разговоре сессии`, async () => JSON.stringify(await first.s.records()).includes(w));
     return "дошло";
   });
 

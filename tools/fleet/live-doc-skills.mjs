@@ -6,18 +6,8 @@
 // Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
 import { FOLDER, PLACE, PROJECT, SKILL } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
-import { check } from "./harness.mjs";
+import { answerOf, check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
-
-const blocksOf = (events) => events.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
-/** Что вернул последний вызов инструмента, чьё имя кончается на name: текст ответа и был ли это отказ. */
-function answerOf(events, name) {
-  const blocks = blocksOf(events);
-  const use = blocks.findLast((b) => b.type === "tool_use" && String(b.name).endsWith(name));
-  if (!use) throw new Error(`вызова ${name} в разговоре нет`);
-  const res = blocks.find((b) => b.type === "tool_result" && b.tool_use_id === use.id);
-  return { text: typeof res?.content === "string" ? res.content : (res?.content ?? []).map((c) => c.text ?? "").join(""), refused: !!res?.is_error };
-}
 
 await check(async (t) => {
   const { tag } = t;
@@ -44,7 +34,7 @@ await check(async (t) => {
       tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "скил разбора" }),
       say("положено"),
     ));
-    const put = answerOf(reply.events, "doc_put");
+    const put = answerOf(reply.records, "doc_put");
     if (put.refused || JSON.parse(put.text).rev !== 1) throw new Error(`документ-скил не положен: ${put.text.slice(0, 300)}`);
     const k = (await t.must("doc.session", { project: PROJECT })).skills.find((x) => x.doc === doc);
     if (k?.about !== about1 || !k.text.includes(step1) || k.by !== author.callsign) throw new Error(`скила в ответе службы нет или он не тот: ${JSON.stringify(k)}`);
@@ -57,7 +47,7 @@ await check(async (t) => {
       tool("Skill", { skill: `docs:${doc}` }),
       say(`{в контексте ${step1}}`),
     ));
-    const use = answerOf(reply.events, "Skill");
+    const use = answerOf(reply.records, "Skill");
     if (use.refused) throw new Error(`инструмент Skill отказал: ${use.text.slice(0, 300)}`);
     if (!reply.text.includes(step1)) throw new Error(`текста скила нет в контексте после вызова: ${reply.text.slice(0, 300)}`);
     return `Skill docs:${doc} → ${use.text.slice(0, 60)}`;
@@ -68,7 +58,7 @@ await check(async (t) => {
       tool("Write", { file_path: `${author.cwd}/${file}`, content: html(about2, step2) }),
       tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "скил разбора: на каждый красный эталон" }),
       say("положено"),
-    ))).events, "doc_put");
+    ))).records, "doc_put");
     if (put.refused) throw new Error(`вторая версия не положена: ${put.text.slice(0, 300)}`);
     // сверка идёт на границе хода сессии, плагины Claude Code перечитывает вслед за ней: новое описание модель видит в ходе после этого
     await t.wait("новое описание скила в контексте той же сессии", async () => (await reader.turn(script(say(`{в контексте ${about2}}`)))).text.includes(about2));

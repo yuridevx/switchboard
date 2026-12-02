@@ -8,9 +8,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { kindOf, named, troubles } from "../src/modules/machine/troubles.ts";
+import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
 import { toMetaRequest } from "../src/modules/proxy/muse/request.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { callEnd, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -23,71 +23,49 @@ const PULT = "pult~yuri@example.com";
 const REFUSED = "вызов модели отклонён (400): Meta rejected the request: Missing 'impossible'.";
 /** События ленты, ушедшие зрителям. */
 const feed = () => st!.link.of("session.events").flatMap((f) => f.events as Array<Record<string, any>>);
-const logs = () => feed().filter((e) => e.type === "log");
+const logs = () => feed().filter((e) => e.t === "trouble");
 const journal = (msg: string) => st!.journal().filter((l) => l.msg === msg) as any[];
 const say = (uuid: string, text: string) => ({ type: "assistant", uuid, message: { content: [{ type: "text", text }] } });
 
 describe("беда сессии — в её ленту", () => {
   // чьё: слово пользователя 16 нояб. — «показ ошибок пользователю вместо скрытия»
-  it("строка о сессии — в её ленту: warn о живой сессии — одно событие log с причиной; info, строка без сессии и строка о чужом имени — ни одного", async () => {
+  it("строка о сессии — в её ленту: warn о живой сессии — один живой кусок trouble с причиной; info, строка без сессии и строка о чужом имени — ни одного", async () => {
     st = await stand({ modules: [chat(), machine()] });
     await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
+    const t0 = st.clock.now();
     st.kernel.log.info("route", { callsign: CS, why: "новая сессия" });
     st.kernel.log.error("link_stopped", { why: "строка не о сессии" });
     st.kernel.log.warn("call", { callsign: "ghost@laptop", why: "такой сессии нет" });
     st.kernel.log.warn("call", { callsign: CS, status: 400, why: REFUSED });
     // строки журнала написаны разом: в ленту они ушли одной пачкой — пришла она, пришло бы и лишнее
     await st.clock.due(WINDOW_MS);
-    expect(logs()).toEqual([{ type: "log", uuid: expect.any(String), level: "warn", msg: "call", why: REFUSED, at: expect.any(Number) }]);
+    expect(logs()).toEqual([{ t: "trouble", level: "warn", msg: "call", why: REFUSED, at: t0 }]);
     // журнал — тот же: строка в ленте ничего в нём не меняет
     expect(journal("call").map((l) => l.callsign)).toEqual(["ghost@laptop", CS]);
   });
 
-  // чьё: слово пользователя 16 нояб. — «показ ошибок пользователю вместо скрытия»: строка не пропадает с перезагрузкой страницы
-  it("после перезагрузки строка на месте: в истории она стоит за той же записью разговора, что и при показе, и это то же событие", async () => {
+  // чьё: слово пользователя 16 нояб. — «показ ошибок пользователю вместо скрытия»: строка стоит в ленте там, где случилась
+  it("беда встаёт в ленте между записями разговора, после которых пришла", async () => {
     st = await stand({ modules: [chat(), machine()] });
     const { proc } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
     proc.send(say("a1", "Сверил: 260 адресов."));
+    proc.send(callEnd());
     await proc.settle();
-    await st.clock.due(WINDOW_MS);
     st.kernel.log.warn("call", { callsign: CS, status: 400, why: REFUSED });
     proc.send(say("a2", "Продолжаю."));
+    proc.send(callEnd());
     await proc.settle();
     await st.clock.due(WINDOW_MS);
-    const live = feed().filter((e) => e.type === "log" || e.type === "assistant");
-    expect(live.map((e) => e.uuid ?? e.type)).toEqual(["a1", logs()[0]!.uuid, "a2"]);
-    // файл разговора строки не хранит: её отдаёт лента, за записью a1
-    const said = [say("a1", "Сверил: 260 адресов."), say("a2", "Продолжаю.")];
-    (st.sdk as any).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? said : {}) });
-    const before = ((await st.request("session.history", { to: CS })).result as any).events as any[];
-    expect(before.map((e) => e.uuid)).toEqual(["a1", logs()[0]!.uuid, "a2"]);
-    expect(before[1]).toEqual(logs()[0]);
-  });
-
-  // чьё: слово пользователя 16 нояб.; место строки после подмены Host — решение слепого архитектора (лента хранит строку за записью разговора)
-  it("Host поднялся заново и записей разговора ещё не видел: строка встаёт за той же записью, что последнее сохранённое событие, а не в начало разговора", async () => {
-    st = await stand({ modules: [chat(), machine()] });
-    const { proc } = await st.open("site");
-    proc.send(say("a1", "Сверил."));
-    await proc.settle();
-    st.kernel.log.warn("call", { callsign: CS, why: REFUSED });
-    const home = st.home, holders = st.holders;
-    await st.kernel.shutdown("подмена");
-    st = await stand({ modules: [chat(), machine()], home, holders });
-    await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "сессия поднялась");
-    st.kernel.log.error("model_drift", { callsign: CS, why: "в документе одна модель, ответила другая" });
-    const said = [say("a0", "Начало."), say("a1", "Сверил.")];
-    (st.sdk as any).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? said : {}) });
-    const h = ((await st.request("session.history", { to: CS })).result as any).events as any[];
-    expect(h.map((e) => e.msg ?? e.uuid)).toEqual(["a0", "a1", "call", "model_drift"]);
+    const seen = feed().filter((e) => e.t === "trouble" || e.kind === "out");
+    expect(seen.map((e) => (e.kind === "out" ? e.parts[0].text : e.msg))).toEqual(["Сверил: 260 адресов.", "call", "Продолжаю."]);
   });
 
   // чьё: решение слепого архитектора — «журнал → ядро → модули → журнал не замыкается»
   it("сбой модуля при показе строки — только строка журнала: второго события в ленте нет, круга нет", async () => {
     let seen = 0;
-    const broken: Module = { name: "host-broken", on: { event: (_s, m) => { if (m?.type === "log") { seen++; throw new Error("не смог показать"); } } } };
+    const broken: Module = { name: "host-broken", on: { live: (_s, l) => { if (l.t === "trouble") { seen++; throw new Error("не смог показать"); } } } };
     st = await stand({ modules: [chat(), broken] });
     await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
@@ -152,13 +130,13 @@ describe("беды Claude — одна таблица на машине", () => 
     await until(() => proc.interrupts === 1, "прерывание у процесса");
     await proc.settle();
     st.clock.advance(WINDOW_MS);
-    expect(feed().some((e) => e.type === "result")).toBe(true);
+    expect(feed().some((e) => e.kind === "end" && e.stop === "interrupted")).toBe(true);
     expect(journal("sdk.result")).toMatchObject([{ callsign: CS, level: "info", word: "interrupted" }]);
     expect(logs()).toEqual([]);
   });
 
   // чьё: слово пользователя 16 нояб. — «показ ошибок вместо скрытия»: сбой, о котором говорит Claude, человек видит в ленте с причиной
-  it("ход оборвался и сервер инструментов не поднялся: строки error в журнале и по событию log на каждую в ленте; init второго хода строки не повторяет", async () => {
+  it("ход оборвался и сервер инструментов не поднялся: строки error в журнале и по живому куску trouble на каждую в ленте; init второго хода строки не повторяет", async () => {
     st = await stand({ modules: [chat(), machine()] });
     const { proc } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);

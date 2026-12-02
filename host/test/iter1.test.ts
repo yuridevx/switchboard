@@ -1,11 +1,11 @@
 // Эталоны первой итерации: функции старой системы, которых не хватало в Host v2.
-import { existsSync, mkdirSync, mkdtempSync, appendFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, appendFileSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ok } from "@sb/protocol";
-import { DOING_GAP_MS, make as chat, peopleOnly, WINDOW_MS } from "../src/modules/chat/chat.ts";
+import { ok, TALK_FILE } from "@sb/protocol";
+import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points, projectDir } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
@@ -203,25 +203,36 @@ describe("chat: строка и лента", () => {
     await until(() => (st!.link.rows(CS).at(-1)!.row as any).compacting === undefined, "сжатие кончилось");
   });
 
-  it("лента: зритель называет последний номер и получает пропущенное; пропущенного нет в памяти — gap", async () => {
+  // чьё: код — зритель дочитывает пропущенное по месту записи; хвост, которого у машины уже нет, он дочитывает историей
+  it("лента: зритель называет место последней записи и получает записи после него из файла разговора; следующей записи у машины нет — gap", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     expect((await st.request("session.watch", { to: CS }, PULT)).result).toEqual({ seq: 0 });
-    for (const uuid of ["a1", "a2", "a3"]) proc.send({ type: "assistant", uuid, message: { content: [] } });
+    /** Результат инструмента: запись разговора сразу. */
+    const result = (n: number) => proc.send({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: `итог ${n}` }] } });
+    /** Файл разговора ушёл в историю и убран с машины — так его убирает отправка журнала. */
+    const shipped = () => {
+      const dir = join(st!.home, "journal");
+      for (const f of readdirSync(dir).filter((n) => TALK_FILE.test(n))) unlinkSync(join(dir, f));
+    };
+    const watch = async (after: number) => (await st!.request("session.watch", { to: CS, after }, PHONE)).result as { seq: number; events?: Array<{ seq: number }>; gap?: boolean };
+    for (const n of [1, 2, 3]) result(n);
     await proc.settle();
     await st.clock.due(WINDOW_MS);
     expect(events(st)).toHaveLength(3);
-    const again = await st.request("session.watch", { to: CS, after: 1 }, PHONE);
-    expect(again.result).toMatchObject({ seq: 3 });
-    expect((again.result as any).events.map((e: any) => e.uuid)).toEqual(["a2", "a3"]);
-    expect((await st.request("session.watch", { to: CS, after: 3 }, PHONE)).result).toEqual({ seq: 3 });
-    for (let i = 0; i < 2005; i++) proc.send({ type: "assistant", uuid: `b${i}`, message: { content: [] } });
+    const again = await watch(1);
+    expect(again.seq).toBe(3);
+    expect(again.events!.map((e) => e.seq)).toEqual([2, 3]);
+    expect(await watch(3)).toEqual({ seq: 3 });
+    shipped();
+    for (const n of [4, 5]) result(n);
     await proc.settle();
-    await st.clock.due(WINDOW_MS);
-    expect(events(st)).toHaveLength(2008);
-    const far = await st.request("session.watch", { to: CS, after: 1 }, PHONE);
-    expect(far.result).toMatchObject({ seq: 2008, gap: true });
-    expect((far.result as any).events).toBeUndefined();
+    // у машины записи с 4-й: после места 1 следующей нет
+    expect(await watch(1)).toEqual({ seq: 5, gap: true });
+    expect((await watch(3)).events!.map((e) => e.seq)).toEqual([4, 5]);
+    // файла разговора у машины нет совсем: после места 3 следующей записи тоже нет
+    shipped();
+    expect(await watch(3)).toEqual({ seq: 5, gap: true });
   });
 
   it("сообщение «сейчас» посреди хода: сначала прерывание, потом сообщение процессу; «следующим» хода не прерывает", async () => {
@@ -246,7 +257,7 @@ describe("chat: строка и лента", () => {
     expect(proc.interrupts).toBe(1);
   });
 
-  it("своё сообщение занятой сессии: в очереди — статус и список у зрителя; отмена; ход взял — статус taken; срочность «следующим» доходит до SDK", async () => {
+  it("своё сообщение занятой сессии: в очереди — живой кусок у зрителя и в подписке; отмена; ход взял — запись входящего с тем же номером; срочность «следующим» доходит до SDK", async () => {
     st = await stand({ modules: [chat()] });
     const { proc, s } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
@@ -258,12 +269,12 @@ describe("chat: строка и лента", () => {
     await until(() => proc.inputs.length === 1, "ввод");
     expect(proc.inputs[0]!.priority).toBe("next");
     await st.clock.due(WINDOW_MS);
-    expect(events(st).some((e) => e.type === "message.status" && e.uuid === uuid && e.status === "queued")).toBe(true);
-    expect((await st.request("session.watch", { to: CS }, PHONE)).result).toMatchObject({ queued: [{ uuid, from: PULT, text: "ещё одно" }] });
+    expect(events(st).some((e) => e.t === "queue" && e.id === uuid && e.status === "queued")).toBe(true);
+    expect((await st.request("session.watch", { to: CS }, PHONE)).result).toMatchObject({ live: [{ t: "queue", id: uuid, from: PULT, text: "ещё одно" }] });
     expect((await st.request("message.cancel", { to: CS, uuid }, PULT)).result).toEqual({ cancelled: true });
     expect(st.sdk.last(CS)!.calls.find((c) => c.name === "cancelAsyncMessage")!.args).toEqual([uuid]);
     await st.clock.due(WINDOW_MS);
-    expect(events(st).some((e) => e.type === "message.status" && e.uuid === uuid && e.status === "cancelled")).toBe(true);
+    expect(events(st).some((e) => e.t === "queue" && e.id === uuid && e.status === "cancelled")).toBe(true);
     expect((await st.request("message.cancel", { to: CS, uuid }, PULT)).result).toEqual({ cancelled: false });
     // вход отмены один: проходом session.call её нет
     expect(await st.request("session.call", { to: CS, method: "cancelMessage", args: { uuid } }, PULT)).toMatchObject({ ok: false });
@@ -271,36 +282,31 @@ describe("chat: строка и лента", () => {
     proc.send({ type: "system", subtype: "status", user_message_uuids: [second] });
     await proc.settle();
     await st.clock.due(WINDOW_MS);
-    expect(events(st).some((e) => e.type === "message.status" && e.uuid === second && e.status === "taken")).toBe(true);
-    expect((await st.request("session.watch", { to: CS }, PHONE)).result).not.toHaveProperty("queued");
+    // «взято» — сама запись входящего с тем же номером: отдельного статуса нет
+    expect(events(st).filter((e) => e.id === second).map((e) => e.kind ?? e.status)).toEqual(["queued", "in"]);
+    expect((await st.request("session.watch", { to: CS }, PHONE)).result).not.toHaveProperty("live");
   });
 
-  it("сообщение человека и сессии приходит зрителям сразу; итог хода — в ленте и в истории за последней записью хода", async () => {
+  it("сообщение человека и сессии приходит зрителям сразу — живым куском очереди; итог хода — записью конца хода в ленте", async () => {
     st = await stand({ modules: [chat()] });
     const { proc, s } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
     const uuid = ((await st.request("message", { to: CS, text: "привет" }, PULT)).result as any).uuid as string;
     await st.clock.due(WINDOW_MS);
-    expect(events(st).find((e) => e.uuid === uuid)).toMatchObject({ type: "user", from: PULT, message: { role: "user", content: "привет" } });
+    expect(events(st).find((e) => e.id === uuid)).toMatchObject({ t: "queue", status: "queued", from: PULT, text: "привет" });
     proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
-    proc.send({ type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "ответ" }] } });
+    proc.send({ type: "assistant", uuid: "a1", user_message_uuids: [uuid], message: { content: [{ type: "text", text: "ответ" }] } });
     proc.send({ type: "result", subtype: "success", uuid: "r1", result: "ответ", duration_ms: 7000, num_turns: 1, total_cost_usd: 0.03, usage: { input_tokens: 25000 } });
     proc.send({ type: "system", subtype: "session_state_changed", state: "idle" });
     await proc.settle();
     await st.clock.due(WINDOW_MS);
-    expect(events(st).some((e) => e.type === "result" && e.uuid === "r1")).toBe(true);
+    expect(events(st).filter((e) => e.kind).map((e) => e.kind)).toEqual(["in", "out", "end"]);
+    expect(events(st).find((e) => e.kind === "end")).toMatchObject({ stop: "done", text: "ответ", ms: 7000 });
     expect(s.state).toBe("idle");
-    // файл разговора итога не хранит: история отдаёт его за последней записью хода
-    const said = [{ type: "user", uuid, message: { content: "привет" } }, { type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "ответ" }] } }];
-    (st.sdk as any).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? said : {}) });
-    const h = ((await st.request("session.history", { to: CS })).result as any).events as any[];
-    expect(h.map((e) => e.type)).toEqual(["user", "assistant", "result"]);
-    expect(h[2]).toMatchObject({ uuid: "r1", duration_ms: 7000, num_turns: 1, total_cost_usd: 0.03, usage: { input_tokens: 25000 } });
-    expect(h[2].result).toBeUndefined();
-    // сообщение сессии — с разобранным отправителем
+    // сообщение сессии — с отправителем и тегом входящего
     const from = ((await st.request("message", { to: CS, text: "я закончила" }, "docs@server")).result as any).uuid as string;
     await st.clock.due(WINDOW_MS);
-    expect(events(st).find((e) => e.uuid === from)).toMatchObject({ type: "user", peer: { from: "docs@server", text: "я закончила" } });
+    expect(events(st).find((e) => e.id === from)).toMatchObject({ t: "queue", from: "docs@server", text: "я закончила", tag: { kind: "message" } });
   });
 
   it("форма сервера MCP: ответ { action: accept, content } доходит до сервера значениями полей", async () => {
@@ -311,20 +317,6 @@ describe("chat: строка и лента", () => {
     expect(ask).toMatchObject({ kind: "form", text: "Нужны данные сервера" });
     expect((await st.request("answer", { to: CS, ask: ask.id, answer: { action: "accept", content: { server: "smtp.example.com", port: 587 } } }, PULT)).ok).toBe(true);
     expect(await asked).toEqual({ action: "accept", content: { server: "smtp.example.com", port: 587 } });
-  });
-
-  it("история «только люди»: сообщения людей и им, вопросы и ответы; сообщения сессий и работа — нет", () => {
-    const all = [
-      { type: "user", message: { content: "привет" } },
-      { type: "user", peer: { from: "docs@server" }, message: { content: "…" } },
-      { type: "user", peer: { from: "phone~a@b.c" }, message: { content: "…" } },
-      { type: "assistant", message: { content: [{ type: "text", text: "думаю" }] } },
-      { type: "assistant", message: { content: [{ type: "tool_use", id: "q1", name: "AskUserQuestion", input: {} }] } },
-      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "q1", content: "main" }] } },
-      { type: "assistant", message: { content: [{ type: "tool_use", id: "s1", name: "mcp__fleet__reach_send", input: { to: "~a@b.c", text: "готово" } }] } },
-      { type: "system" },
-    ];
-    expect(peopleOnly(all).map((m) => all.indexOf(m))).toEqual([0, 2, 4, 5, 6]);
   });
 });
 
