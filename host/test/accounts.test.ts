@@ -1089,6 +1089,26 @@ describe("аккаунты Antigravity", () => {
     expect(journal("route").at(-1).candidates.map((c: any) => [c.account, c.pressure])).toEqual([[G1, 7.56], [G2, 0.42]]);
   });
 
+  // чьё: дизайн «Gemini во флоте» (правка слепого архитектора) — «подключение проекта действует внутри вида аккаунта»
+  it("проект подключён только к аккаунту Claude B — сессии проекта на Gemini аккаунты Antigravity открыты; подключён ещё и к G2 — сессия Gemini идёт только на него, а сессия Claude — по-прежнему на B", async () => {
+    // без подключения сессия Gemini взяла бы G1: давление недели у него выше
+    const api = await fleet({ [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 72 } }, () => ({}), {
+      agy: { [G1]: { "gemini-weekly": { used: 0.1, hours: 20 } }, [G2]: { "gemini-weekly": { used: 0.5, hours: 100 } } },
+      routes: [{ project: "site", accounts: [B] }],
+    });
+    const { s: neon } = await st!.open("neon", { ...gemini(NEON), project: "site" });
+    expect(await routed(neon.rec.sessionId)).toBe(G1);
+    const { s: opus } = await st!.open("opus", { ...claude(OPUS), project: "site" });
+    expect(await routed(opus.rec.sessionId)).toBe(B);
+    api.names.routes = [{ project: "site", accounts: [B, G2] }];
+    st!.link.deliver({ type: "changed", what: "keys" });
+    await until(() => machine().routes?.site?.accounts.includes(G2) === true, "подключение проекта перечитано");
+    const { s: next } = await st!.open("next", { ...gemini(NEON), project: "site" });
+    expect(await routed(next.rec.sessionId)).toBe(G2);
+    expect(journal("route").at(-1).candidates.map((c: any) => c.account)).toEqual([G2]);
+    expect(await routed(opus.rec.sessionId)).toBe(B);
+  });
+
   // чьё: слово пользователя 1 дек. — давление: остаток ÷ часы до срока. Дизайн «Gemini во флоте», эталон 20
   it("эталон 20 «Давление окна»: остаток недели 0,6 и до сброса два дня — одно и то же давление у аккаунта Claude и у аккаунта Antigravity", () => {
     const claudeAccount: Account = { ok: true, limits: { seven_day: { used: 0.4, resets: T0 + 48 * HOUR, at: T0 } } };

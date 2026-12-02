@@ -173,8 +173,9 @@ const AGY_SERVICE = {
   },
   fetchUserInfo: { userSettings: {}, regionCode: "US" },
   fetchAdminControls: {},
-  // с этими флагами agy отдаёт модели инструменты серверов MCP (опыт 2 дек.: без них сервер подключён, а инструмента у модели нет)
-  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp"].map((name) => ({ name, boolValue: true })) },
+  // флаги опытов, которые у настоящего Antigravity включены (опыты 2 дек.): без первых трёх agy подключает сервер MCP, но инструментов модели
+  // не отдаёт; без остальных не зовёт хуки-команды из config/hooks.json
+  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp", "json-hooks-enabled", "enable-customization-kind-hooks", "enable-hook-status"].map((name) => ({ name, boolValue: true })) },
 };
 /** Аккаунты, которым двойник уже отказал по лимиту: их квота называет пять часов канала закрытыми — как у Google после настоящего 429.
  *  Единственное состояние двойника: без него машина, спросив квоту после отказа, вернула бы вызов на тот же аккаунт. */
@@ -237,7 +238,10 @@ function antigravity(req, res, url, raw, log) {
   if (name === "retrieveUserQuotaSummary") return json(200, agyQuota(token)), true;
   if (name === "streamGenerateContent") {
     const b = replyGemini(res, body);
-    return log(`${body.model} · язык Antigravity · ${body.requestType} · частей ${body.request?.contents?.length} → ${b.type === "text" ? b.text.slice(0, 60) : `${b.name} ${JSON.stringify(b.input).slice(0, 80)}`}`), true;
+    // вызов инструмента, которого харнес модели не объявил, — в журнале названы объявленные инструменты серверов: по ним видно, чего не хватило
+    const declared = (body.request?.tools ?? []).flatMap((t) => t.functionDeclarations ?? []).map((t) => t.name);
+    const missing = b.type !== "text" && !declared.includes(b.name) ? ` · не объявлен; инструментов ${declared.length}, серверов: ${declared.filter((n) => n.startsWith("mcp_")).join(", ") || "нет"}` : "";
+    return log(`${body.model} · язык Antigravity · ${body.requestType} · частей ${body.request?.contents?.length} → ${b.type === "text" ? b.text.slice(0, 60) : `${b.name} ${JSON.stringify(b.input).slice(0, 80)}`}${missing}`), true;
   }
   // прочие служебные запросы agy (разбор хода, события) ответа не ждут
   return json(200, AGY_SERVICE[name] ?? {}), true;

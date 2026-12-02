@@ -37,6 +37,8 @@ export type Wire = {
   call(name: string, args: unknown[]): Promise<unknown>;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом; чего он не знает — отказ словом */
   tune(t: Tuning): Promise<boolean>;
+  /** Харнес зовёт Host сам (хук-команда agy): событие в его форме → ответ в его форме. Харнес без таких вызовов метода не несёт. */
+  hook?(event: Record<string, unknown>): Promise<unknown>;
   /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
   fit(servers: Record<string, unknown>): Promise<Record<string, string>>;
 };

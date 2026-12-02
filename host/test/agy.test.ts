@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Module } from "../src/core/contract.ts";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { AGY_BIN, signal, stand, until, type Stand } from "../stand/index.ts";
+import { AGY_BIN, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -23,12 +24,12 @@ const GEMINI = { key: "gemini", model: NEON };
 /** Варианты вопроса о разрешении, как их шлёт agy: «разрешить раз» и «отказать раз» — не первые, выбор по первому варианту виден. */
 const OPTIONS = [{ optionId: "always", kind: "allow_always", name: "Always allow" }, { optionId: "once", kind: "allow_once", name: "Allow" }, { optionId: "reject", kind: "reject_once", name: "Reject" }];
 
-/** Флот на стенде: один аккаунт Antigravity в записи машины и у служб, каталог провайдера gemini, модули аккаунтов, прокси и чата. */
-async function fleet(): Promise<Stand> {
+/** Флот на стенде: один аккаунт Antigravity в записи машины и у служб, каталог провайдера gemini, модули аккаунтов, прокси и чата; more — модули сверх них. */
+async function fleet(...more: Module[]): Promise<Stand> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
   mkdirSync(join(home, "store"), { recursive: true });
   writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
-  st = await stand({ home, modules: [chat(), accounts(), proxy()] });
+  st = await stand({ home, modules: [chat(), accounts(), proxy(), ...more] });
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
   st.services.handlers["keys.models"] = () => ({ models: [{ id: NEON, window: 1_000_000 }] });
   st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
@@ -56,8 +57,11 @@ describe("движок agy", () => {
     expect(agy.requests.map((r) => r.method)).toEqual(["initialize", "session/new", "session/set_model"]);
     const opened = agy.of("session/new")[0];
     expect(opened.cwd).toBe(s.rec.cwd);
+    // предел объявлений инструментов — заголовком: факт опыта 2 дек. 2026 — agy 1.5.22 объявляет модели около 64 КБ инструментов серверов,
+    // самые объёмные сверх этого молча выбрасывает
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
-      type: "http", name: "fleet", url: "https://fleet.test/mcp", headers: [{ name: "Authorization", value: `Bearer ${st!.kernel.o.key}` }, { name: "x-sb-as", value: CS }],
+      type: "http", name: "fleet", url: "https://fleet.test/mcp",
+      headers: [{ name: "Authorization", value: `Bearer ${st!.kernel.o.key}` }, { name: "x-sb-as", value: CS }, { name: "x-sb-tools-budget", value: "60000" }],
     });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
@@ -184,5 +188,95 @@ describe("движок agy", () => {
     expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model"]);
     expect(second.of("session/resume")[0]).toMatchObject({ sessionId: first.sid, cwd: s.rec.cwd });
     expect(s.rec.sessionId).toBe(first.sid);
+  });
+});
+
+/** Флот с модулем-пробой точек и открытая сессия на ключе gemini; hook — событие agy тем путём, каким его шлёт настоящая хук-команда:
+ *  POST в дверь прокси машины, разговор — номер, который выдал agy. */
+async function pointed(says: Says) {
+  const p = probe("probe", says);
+  await fleet(p.module);
+  const { s } = await st!.open("site", GEMINI);
+  const agy = st!.agy(CS);
+  await agy.settle();
+  await until(() => s.rec.sessionId === agy.sid, "номер разговора agy у сессии");
+  const door = `${(await st!.kernel.parts(s)).launch.proxy}/agy/hook`;
+  const hook = async (event: Record<string, unknown>) => {
+    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: agy.sid, ...event }) });
+    expect(r.status).toBe(200);
+    return r.json();
+  };
+  return { ...p, s, agy, door, hook };
+}
+const system = (...texts: string[]) => ({ injectSteps: texts.map((text) => ({ systemMessage: { systemMessage: text } })) });
+const writeCall = { name: "write_file", args: { Path: "/repo/notes.md", Content: "стало" } };
+
+describe("движок agy: точки хода хуками agy", () => {
+  // чьё: факты опытов 2 дек. — хуки agy задаются файлом config/hooks.json папки данных, хук — команда, событие ей — stdin;
+  // дизайн «Gemini во флоте», эталон 25 «модуль на точках ядра»
+  it("запуск пишет хуки agy: в папке данных скрипт хука и config/hooks.json с PreInvocation, Stop, PreToolUse и PostToolUse; команда каждого называет скрипт и дверь прокси", async () => {
+    const { agy, door } = await pointed({ turn: [] });
+    const script = join(agy.dir, "fleet-hook.mjs");
+    expect(agy.dir).toBe(join(st!.home, "agy"));
+    expect(existsSync(script)).toBe(true);
+    const hooks = JSON.parse(readFileSync(join(agy.dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; matcher?: string; hooks?: Array<{ command: string }> }>>;
+    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreInvocation", "PreToolUse", "Stop"]);
+    const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
+    expect(commands).toHaveLength(4);
+    for (const c of commands) {
+      expect(c).toContain(`"${script}"`);
+      expect(c.endsWith(` ${door}`)).toBe(true);
+    }
+    expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
+  });
+
+  // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», эталон 25;
+  // факт опыта 2 дек. — у первого обращения хода к модели invocationNum 0, у обращений после инструментов — больше
+  it("точки хода: первое обращение процесса — тексты fresh, затем turn шагами systemMessage; следующий ход — только turn; обращение внутри хода — пустой ответ, точки не позваны", async () => {
+    const { seen, hook } = await pointed({ fresh: ["оглавление 1", "оглавление 2"], turn: ["заметка"] });
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0 })).toEqual(system("оглавление 1", "оглавление 2", "заметка"));
+    expect(seen).toEqual([["fresh"], ["turn"]]);
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0 })).toEqual(system("заметка"));
+    expect(seen).toEqual([["fresh"], ["turn"], ["turn"]]);
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 1 })).toEqual({});
+    expect(seen).toHaveLength(3);
+  });
+
+  // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — у события инструмента agy вызов полем toolCall {name, args}, имена и поля — его
+  it("точки инструмента: write_file — модулю род edit с путём; запрет — deny с причиной, без запрета — allow; после инструмента — тот же вызов, тексты шагами systemMessage; run_command — род command", async () => {
+    let why: string | undefined = "память пишут только сильные модели";
+    const { seen, hook } = await pointed({ before: () => why, after: ["документы изменились"] });
+    const call = { tool: "write_file", kind: "edit", input: { path: "/repo/notes.md", content: "стало" } };
+    expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "deny", reason: "память пишут только сильные модели" });
+    expect(seen).toEqual([["before", call]]);
+    why = undefined;
+    expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "allow" });
+    expect(await hook({ hookEventName: "PostToolUse", toolCall: writeCall })).toEqual(system("документы изменились"));
+    expect(seen.at(-1)).toEqual(["after", call]);
+    await hook({ hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls -la" } } });
+    expect(seen.at(-1)).toEqual(["before", { tool: "run_command", kind: "command", input: { command: "ls -la" } }]);
+  });
+
+  // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — Stop у agy: continuationActive — ход уже возвращали, «continue» с причиной возвращает ход
+  it("конец хода: Stop — модулю «не возвращали» и последние слова хода; слова модуля — continue с ними; continuationActive — «возвращали»; слов нет — пустой ответ", async () => {
+    let words: string | undefined = "тикет не сдан";
+    const { seen, hook, agy } = await pointed({ end: () => words });
+    await say("работай", 1);
+    agy.say("смотрю срезы");
+    await agy.settle();
+    expect(await hook({ hookEventName: "Stop", continuationActive: false })).toEqual({ decision: "continue", reason: "тикет не сдан" });
+    expect(seen).toEqual([["end", { again: false, last: "смотрю срезы", pending: false }]]);
+    words = undefined;
+    expect(await hook({ hookEventName: "Stop", continuationActive: true })).toEqual({});
+    expect(seen.at(-1)).toEqual(["end", { again: true, last: "смотрю срезы", pending: false }]);
+  });
+
+  // чьё: код — дверь прокси: сессии с этим разговором нет — пустой ответ, хук ничего не меняет
+  it("чужой разговор: событие с номером, которого нет ни у одной сессии, — 200 и пустой ответ, точки не позваны", async () => {
+    const { seen, hook } = await pointed({ fresh: ["оглавление"], turn: ["заметка"], before: "запрет", end: "слова" });
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0, conversationId: "нет-такого" })).toEqual({});
+    expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall, conversationId: "нет-такого" })).toEqual({});
+    expect(await hook({ hookEventName: "Stop", conversationId: "нет-такого" })).toEqual({});
+    expect(seen).toEqual([]);
   });
 });

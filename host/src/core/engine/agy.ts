@@ -2,12 +2,15 @@
 // Единственное место Host, которое знает события ACP и запуск agy: события процесса → шаги для ядра (engine.ts) — записи разговора и то, что они
 // значат для сессии. Программу флот не меняет: закреплённая версия, самообновление выключено, папка данных — внутри папки Host.
 // Вызовы модели agy шлёт прокси машины: адрес с позывным сессии в пути — своих заголовков сессии у agy нет.
-// Чего agy не несёт: хуки, плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
+// Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь прокси машины,
+// прокси передаёт его сессии разговора, здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
+// Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
+// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { HISTORY_HEAD, Refusal, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { HISTORY_HEAD, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
 import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
@@ -20,6 +23,8 @@ export type AgyOpts = { bin: () => string | undefined; dir: string; stub: boolea
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
+/** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
+const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
 function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unknown> {
   if (kind === "command" && typeof a.CommandLine === "string") return { command: a.CommandLine };
@@ -31,15 +36,32 @@ function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unkno
 /** Чем кончился ход — по причине остановки ACP. */
 const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { end_turn: "done", cancelled: "interrupted", refusal: "refused" };
 
+/** Хук-команда agy: событие из stdin — в дверь прокси машины, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет. */
+const HOOK_SCRIPT = `let s = "";
+process.stdin.on("data", (d) => (s += d)).on("end", async () => {
+  let out = "{}";
+  try {
+    const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json" }, body: s || "{}" });
+    if (r.ok) out = await r.text();
+  } catch {}
+  process.stdout.write(out);
+});
+`;
+/** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
+const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
+
 /** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. В ней нет refresh-токена —
  *  обновлять agy нечего (с ним он идёт обновлять вход сам и перестаёт работать: опыт 2 дек.); настоящий токен ставит прокси машины. */
 const STUB = { token: { access_token: "fleet", token_type: "Bearer", expiry: "2099-01-01T00:00:00Z", expires_in: 0 }, auth_method: "consumer", id_token_email: "fleet@stub" };
 
+/** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
+ *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
+const TOOLS_BYTES = 60_000;
 /** Серверы инструментов в форме ACP: по HTTP — адрес и заголовки списком; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
     const s = v as { type?: string; url?: string; headers?: Record<string, string>; command?: string; args?: string[]; env?: Record<string, string> };
-    if (s.url) return [{ type: s.type === "sse" ? "sse" : "http", name, url: s.url, headers: Object.entries(s.headers ?? {}).map(([n, value]) => ({ name: n, value })) }];
+    if (s.url) return [{ type: s.type === "sse" ? "sse" : "http", name, url: s.url, headers: Object.entries({ ...s.headers, [TOOLS_BUDGET]: String(TOOLS_BYTES) }).map(([n, value]) => ({ name: n, value })) }];
     if (s.command) return [{ name, command: s.command, args: s.args ?? [], env: Object.entries(s.env ?? {}).map(([n, value]) => ({ name: n, value })) }];
     return [];
   });
@@ -105,12 +127,19 @@ export function agyEngine(a: AgyOpts): Engine {
     copies: false,
 
     start(o: StartOpts): Wire {
-      // o.points — точки хода модулей: точки agy — следующим слиянием
       const bin = a.bin();
       if (!bin) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
       const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
       if (a.stub && !existsSync(login)) writeFileSync(login, JSON.stringify(STUB), { mode: 0o600 });
+      // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
+      if (o.proxy) {
+        const script = join(a.dir, "fleet-hook.mjs");
+        writeFileSync(script, HOOK_SCRIPT);
+        const one = { type: "command", command: `"${process.execPath}" "${script}" ${o.proxy}/agy/hook`, timeout: HOOK_S };
+        mkdirSync(join(a.dir, "config"), { recursive: true });
+        writeFileSync(join(a.dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
+      }
       const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), ...(o.proxy ? ["--cloud_code_endpoint", `${o.proxy}/agy/${encodeURIComponent(o.callsign)}`] : [])];
       // без D-Bus вход agy на Linux — файл в папке данных, а не связка ключей человека
       const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" } as Record<string, string | undefined>;
@@ -130,6 +159,8 @@ export function agyEngine(a: AgyOpts): Engine {
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = o.start === "attach";
       const waiting: Input[] = [];
       let closing = false;
+      /** точка fresh в этом процессе уже названа */
+      let begun = false;
       /** история разговора, переведённого с другого харнеса: вложение-ресурс в первый ход (agy читает его как прошлое — опыт 2 дек.) */
       let history = o.history;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -264,6 +295,35 @@ export function agyEngine(a: AgyOpts): Engine {
             return;
           }
           throw new Refusal("not_supported", `agy не умеет ${name}`);
+        },
+        // событие хука agy → точка хода: ответ — в форме agy. Тексты в контекст — шагом-сообщением системы; запрет — с причиной;
+        // возврат хода — «continue» со словами. Точки нет — пустой ответ
+        async hook(event) {
+          const p = o.points, name = event.hookEventName;
+          const call = () => {
+            const c = (event.toolCall ?? {}) as { name?: string; args?: Record<string, unknown> };
+            const tool = String(c.name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
+            return { tool, kind, input: inputOf(kind, c.args ?? {}) };
+          };
+          const added = (texts: string[]) => (texts.length ? { injectSteps: texts.map((text) => ({ systemMessage: { systemMessage: text } })) } : {});
+          if (name === "PreInvocation") {
+            // точки — на начале хода: у его первого обращения к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после
+            // инструментов — больше. Первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
+            if (Number(event.invocationNum ?? 0) > 0) return {};
+            const first = !begun;
+            begun = true;
+            return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
+          }
+          if (name === "PreToolUse") {
+            const why = await p.before?.(call());
+            return why ? { decision: "deny", reason: why } : { decision: "allow" };
+          }
+          if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
+          if (name === "Stop") {
+            const words = await p.end?.({ again: !!event.continuationActive, ...(last ? { last } : {}), pending: false });
+            return words ? { decision: "continue", reason: words } : {};
+          }
+          return {};
         },
         // режим у agy — флаг запуска: вступит в силу с новым процессом; настроек Claude Code у него нет
         async tune({ mode: _mode, ...flags }) {

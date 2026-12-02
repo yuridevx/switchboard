@@ -28,6 +28,8 @@ const STOP_MS = 5_000;
 /** Запрос и ответ провайдера, которые прокси передаёт: заголовки соединения — своё у каждой стороны. */
 const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "te", "trailer"]);
 const CHECK_PROMPT = "Ответь одним словом: ok";
+/** Путь двери харнеса: сюда шлёт события хук-команда agy. */
+const HOOK_PATH = "/agy/hook";
 
 /** Перевод протокола нужен провайдеру Meta: у него Responses API, а не Messages. */
 /** Протоколы, которые прокси переводит в OpenAI Responses: Meta и ChatGPT — тот же перевод со своим диалектом. */
@@ -148,7 +150,22 @@ export function make(): Module {
     });
   }
 
+  /** Дверь харнеса: хук-команда agy зовёт Host по адресу прокси — второго местного адреса у Host нет. Событие называет свой разговор;
+   *  что оно значит и что ответить, знает движок сессии: прокси только передаёт. Сессии разговора нет — пустой ответ: хук ничего не меняет. */
+  async function hook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let answer: unknown = {};
+    try {
+      const event = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>;
+      const s = host.sessions().find((x) => x.info.sessionId === event.conversationId);
+      if (s) answer = await s.hook(event);
+    } catch (e) {
+      host.log.warn("proxy", { word: "hook", why: `хук харнеса не обработан: ${(e as Error).message}` });
+    }
+    sendJson(res, 200, answer ?? {});
+  }
+
   async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method === "POST" && req.url === HOOK_PATH) return hook(req, res);
     const ac = new AbortController();
     calls.add(ac);
     res.on("close", () => {

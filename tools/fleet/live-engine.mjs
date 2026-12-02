@@ -2,8 +2,11 @@
 // Один набор проверок против нейтрального договора — записей разговора и запросов флота: тело одно, харнес — параметр (SB2_HARNESS,
 // по умолчанию claude; ключ и модель пробных сессий — SB2_KEY и SB2_MODEL). Проверка не знает ни сообщений Claude SDK, ни событий ACP.
 // Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
-// Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса.
+// Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
+// points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её).
 import { fleetTool } from "@sb/protocol";
+import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
+import { REPO } from "../box/github.mjs";
 import { answerOf, callsOf, check, resultOf, TOOLS } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
@@ -17,7 +20,7 @@ const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
 await check(async (t) => {
   const { tag, machine } = t;
-  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life");
+  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points");
 
   /* ===== ход, инструменты, расход ===== */
   let s, sdk;
@@ -190,6 +193,51 @@ await check(async (t) => {
     const marks = (await free.records()).filter((r) => r.kind === "mark" && r.what === "answer").length;
     if (marks || (await free.row())?.ask) throw new Error(`вопросов человеку ${marks}`);
     return "вопросов 0";
+  });
+
+  /* ===== точки хода модулей ===== */
+  await partPoints("Ф23 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
+    // устав документов проекта коробки: место документов с названием — оно стоит в индексе, который модуль документов даёт началу разговора
+    // устав применяется тем же определением, что у проверки «документы»: паузу фабрики проекта эта проверка не трогает — её ведут соседи
+    await t.must("factory.apply", { project: DOCS, repo: `${REPO}/${DOCS_FOLDER}` });
+    // документ проекта: его кладёт сессия этого же харнеса — файл страницы и инструмент флота
+    const doc = `points-${tag}`, part = `pp-${tag}`, file = `docs/${doc}.html`;
+    const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Точки хода ${tag}</title><meta name="description" content="Проверка точек хода"><meta name="doc-place" content="${DOCS_PLACE}"><meta name="doc-kind" content="${DOCS_KIND}"><meta name="keywords" content="${DOCS_TAG}"></head><body><main><section id="s" data-block data-part="${part}"><h2>Точки хода ${tag}</h2><p>Строка ${tag}</p></section></main><script type="text/markdown">Рабочий текст ${tag}</script></body></html>`;
+    t.defer(`документ ${doc}`, async (go) => {
+      await go("doc.say", { project: DOCS, says: [{ part, word: "drop" }] });
+      const r = await go("doc.remove", { project: DOCS, doc });
+      return r.ok || r.error === "no_doc" ? undefined : r;
+    });
+    const author = await t.session({ name: "eng-doc", project: DOCS });
+    const put = answerOf((await author.turn(script(H.write(`${author.cwd}/${file}`, html), H.fleet("doc_put", { to: author.callsign, path: file, why: "проверка точек хода" }), say("положено")))).records, "doc_put");
+    if (put.refused) throw new Error(`документ не положен: ${short(put.text, 200)}`);
+    // новая сессия проекта: индекс с этим документом модуль документов даёт началу её разговора — точкой хода, а не системным промптом
+    const p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
+    const { text } = await p.turn(script(say(`документ: {в контексте (page/${doc})}`)));
+    if (!text.includes(`(page/${doc})`)) throw new Error(`индекса документов в контексте модели нет: ${short(text, 200)}`);
+    return short(text, 140);
+  });
+
+  await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
+    // кусочек с памятью на машине: запись в его память закрыта моделям вне списка пишущих — модели пробной сессии в нём нет
+    let listed, piece;
+    await t.wait(`на машине ${machine} сведён кусочек с памятью`, async () => {
+      listed = await t.must("profile.list", { to: "@" + machine });
+      piece = listed.pieces.find((p) => p.ok && (p.has?.memory ?? 0) > 0 && listed.repos?.some((r) => r.repo === p.repo && r.state === "ok" && r.dir));
+      return !!piece;
+    });
+    const clone = listed.repos.find((r) => r.repo === piece.repo).dir;
+    const sep = clone.includes("\\") ? "\\" : "/";
+    const file = [clone, piece.id.split("/").pop(), "memory", `engine-${tag}.md`].join(sep);
+    t.defer("файл проверки в памяти кусочка", (go) => go("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";fs.rmSync(${JSON.stringify(file)}, { force: true })` }));
+    const m = await t.session({ name: "eng-lock", pieces: [piece.id] });
+    const { records } = await m.turn(script(H.write(file, "проверка замка " + tag), say("готово")));
+    if ((await t.node(machine, `process.stdout.write(String(fs.existsSync(${JSON.stringify(file)})))`)) === "true") throw new Error(`файл записан: ${file}`);
+    const call = callsOf(records).find((c) => c.kind === "edit");
+    const res = call && resultOf(records, call.id);
+    if (!res?.text.includes("Память только для чтения")) throw new Error(`причины запрета нет в итоге правки: ${short(res?.text ?? "итога нет", 200)}`);
+    const line = await t.wait("строка следа «отказ»", async () => (await t.must("machine.journal", { to: "@" + machine, session: m.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.op === "refused"));
+    return `${call.tool} · ${short(res.text, 60)} · след: ${line.record}`;
   });
 
   /* ===== жизнь процесса ===== */
