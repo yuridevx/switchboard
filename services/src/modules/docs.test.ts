@@ -52,9 +52,12 @@ function page(body: string | string[], o: Head = {}): string {
   const work = o.work !== undefined ? `<script type="text/markdown">\n${o.work}\n</script>\n` : "";
   return `<!doctype html><html><head>${head.join("")}</head><body>\n${[body].flat().join("\n")}\n${work}</body></html>`;
 }
-/** Секция-часть: блок с именем части, заголовок h2 — её имя для людей, строки — абзацами; attrs — data-held, data-instead, data-tip. */
-const el = (id: string, title: string, attrs = "", lines: string[] = []) =>
-  `<section data-block id="${id}" data-part="${id}"${attrs}><h2>${title}</h2>${lines.map((l) => `<p>${l}</p>`).join("")}</section>`;
+/** Рисунок секции под карточку телефона: в слова секции он ничего не добавляет. */
+const PIC = `<svg viewBox="0 0 360 200"><rect width="10" height="10"/></svg>`;
+/** Секция-часть: блок с именем части, заголовок h2 — её имя для людей, под ним рисунок, строки — абзацами; attrs — data-held,
+ *  data-instead, data-tip; pic — свой рисунок или "" — секция без рисунка. */
+const el = (id: string, title: string, attrs = "", lines: string[] = [], pic = PIC) =>
+  `<section data-block id="${id}" data-part="${id}"${attrs}><h2>${title}</h2>${pic}${lines.map((l) => `<p>${l}</p>`).join("")}</section>`;
 /** Текст секции для агента: заголовок с «## », под ним строки. */
 const textOf = (title: string, lines: string[] = []) => [`## ${title}`, ...lines].join("\n");
 /** Показ части другого документа: имя части на простом элементе. */
@@ -1136,15 +1139,15 @@ describe("скилы из документов: что должна иметь �
     expect(await partOf(s, "r1")).toMatchObject({ state: "none" });
   });
 
-  // чьё: развилка дизайна «Разбор карточками», решена рекомендованным вариантом 1 дек. (ответа пользователя не было)
-  it("эталон 33 · «ширина» под телефон: секция ждёт слова, рисунок в ней шире 360 → замечание с частью; 360 — нет; рабочая секция и закреплённая этой версией — нет", async () => {
+  // чьё: слово пользователя 2 дек. — «я должен проверять рисунки, а не текст», «ограничения по размерам и в ширину, и в длину»
+  it("эталон 33 · рисунок секции под карточку телефона: секция ждёт слова, рисунок шире 360 → «ширина», выше 480 → «высота», рисунка нет → «рисунок», все с частью; 360 × 480 — замечаний нет; рабочая секция и закреплённая этой версией — нет", async () => {
     const s = await fleet();
-    const pic = (w: number) => `<svg viewBox="0 0 ${w} 200"><rect width="10" height="10"/></svg>`;
-    const wide = (r: Stored) => r.notes.filter((n) => n.sign === "ширина").map((n) => n.part);
-    expect(wide(result<Stored>(await put(s, "plan", page(el("p1", P1, "", [pic(730)])), { words: WORDS })))).toEqual(["p1"]);
-    expect(wide(result<Stored>(await put(s, "dodge", page([el("d1", P2, "", [pic(360)]), `<section data-block id="free">${pic(730)}</section>`], { title: "Уворот", place: "fight/dodge" }), { words: WORDS })))).toEqual([]);
-    const fixedNow = result<Stored>(await put(s, "rules", page(el("r1", "Бой идёт в реальном времени", "", [pic(730)]), { title: "Правила", place: "" }), { said: { who: YURI, words: "бой в реальном времени" } }));
-    expect(wide(fixedNow)).toEqual([]);
+    const pic = (w: number, h = 200) => `<svg viewBox="0 0 ${w} ${h}"><rect width="10" height="10"/></svg>`;
+    const size = (r: Stored) => r.notes.filter((n) => ["ширина", "высота", "рисунок"].includes(n.sign)).map((n) => `${n.sign} ${n.part}`);
+    expect(size(result<Stored>(await put(s, "plan", page([el("p1", P1, "", [], pic(730)), el("p2", P2, "", [], pic(360, 481)), el("p3", "Откат уворота — 1 с", "", [], "")]), { words: WORDS })))).toEqual(["ширина p1", "высота p2", "рисунок p3"]);
+    expect(size(result<Stored>(await put(s, "dodge", page([el("d1", "Кувырок — окно времени", "", [], pic(360, 480)), `<section data-block id="free">${pic(730, 900)}</section>`, `<section data-block id="text"><p>без рисунка</p></section>`], { title: "Уворот", place: "fight/dodge" }), { words: WORDS })))).toEqual([]);
+    const fixedNow = result<Stored>(await put(s, "rules", page([el("r1", "Бой идёт в реальном времени", "", [], pic(730, 900)), el("r2", "Пауз в бою нет", "", [], "")], { title: "Правила", place: "" }), { said: { who: YURI, words: "бой в реальном времени" } }));
+    expect(size(fixedNow)).toEqual([]);
   });
 
   it("эталон 34 · источник хранится: у части в doc.list есть src.words — слова, названные при записи; в text секции их нет", async () => {
