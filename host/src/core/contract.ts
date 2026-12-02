@@ -14,6 +14,8 @@ export type QueryPart = {
   settings?: Record<string, unknown>;
   /** добавка к системному промпту */
   append?: string;
+  /** адрес прокси модели на машине: хозяин один; харнесу его ставит движок — каждый по-своему */
+  proxy?: string;
   /** плагины Claude Code — папки на диске: кусочки профиля, скилы документов проекта */
   plugins?: unknown[];
   /** timeout — предел хуков этого отбора в секундах: его держит Claude Code */

@@ -14,6 +14,8 @@ import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
+import { GEMINI } from "@sb/protocol";
+import { AGY, agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { memoryFiles, memoryPlace } from "./engine/memory.ts";
@@ -56,6 +58,8 @@ export type KernelOptions = {
   sdkVersion: string;
   modules: Module[];
   sdk: Sdk;
+  /** файл agy закреплённой версии на машине; нет — сессии на аккаунтах Antigravity не запускаются */
+  agy?: () => string | undefined;
   holders: HolderApi;
   /** настройки модулей из host.json */
   config?: Record<string, unknown>;
@@ -86,8 +90,8 @@ export class Kernel {
   readonly talk: TalkLog;
   readonly clock: Clock;
   readonly sdk: Sdk;
-  /** движок Claude Code: харнес сессий флота */
-  private readonly claude: Engine;
+  /** движки сессий: харнес — по провайдеру документа сессии */
+  private readonly engines: { claude: Engine; agy: Engine };
   readonly version: string;
   readonly machine: string;
   readonly log: Logger;
@@ -120,7 +124,9 @@ export class Kernel {
     this.machine = o.machine;
     this.clock = o.clock ?? realClock;
     this.sdk = o.sdk;
-    this.claude = claudeEngine(o.sdk);
+    // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), stub: process.platform !== "win32" };
+    this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders);
     this.disk = new Disk(join(o.home, "store"));
@@ -239,6 +245,7 @@ export class Kernel {
     const hooks: Record<string, unknown[]> = {};
     const append: string[] = [];
     const plugins: unknown[] = [];
+    const proxy: { address?: string } = {};
     const holders = new Map<string, string>();
     const claim = (word: string, target: Record<string, unknown>, from: Record<string, unknown> | undefined, who: string) => {
       for (const [k, v] of Object.entries(from ?? {})) {
@@ -265,7 +272,8 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, mcpServers: servers, settings: st, append: text, hooks: h, plugins: plugs, defaults, ...rest } = part;
+      const { env: e, mcpServers: servers, settings: st, append: text, hooks: h, plugins: plugs, defaults, proxy: via, ...rest } = part;
+      if (via) claim("прокси", proxy, { address: via }, m.name);
       if (defaults) lower.push(defaults);
       const core = Object.keys(rest).find((k) => CORE_OPTIONS.has(k));
       if (core) return void conflicts.push(`${m.name}: опция ${core} — её держит ядро`);
@@ -281,22 +289,14 @@ export class Kernel {
       for (const [k, v] of Object.entries(d.env ?? {})) if (!(k in env)) env[k] = v;
       for (const [k, v] of Object.entries(d.settings ?? {})) if (!(k in settings)) settings[k] = v;
     }
-    const all = {
-      permissionMode: "bypassPermissions",
-      ...options,
-      allowDangerouslySkipPermissions: true,
-      cwd: s.rec.cwd,
-      env: { ...this.env(env), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" },
-      mcpServers,
-      hooks,
-      ...(plugins.length ? { plugins } : {}),
-      ...(Object.keys(settings).length ? { settings } : {}),
-      systemPrompt: { type: "preset", preset: "claude_code", ...(append.length ? { append: append.join("\n\n") } : {}) },
-      pathToClaudeCodeExecutable: this.sdk.bin,
-      canUseTool: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => this.decide(s, tool, input, opts),
-      onElicitation: (request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }) => this.elicit(s, request, opts),
+    // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
+    const { model, ...other } = options;
+    const launch: Parts["launch"] = {
+      env: this.env(env), servers: mcpServers, ...(append.length ? { append: append.join("\n\n") } : {}), ...(proxy.address ? { proxy: proxy.address } : {}),
+      ...(typeof model === "string" ? { model } : {}), free: (s.rec.spec.mode ?? "all") === "all",
+      decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
     };
-    return { options: all, conflicts };
+    return { launch, options: { ...other, hooks, ...(plugins.length ? { plugins } : {}), ...(Object.keys(settings).length ? { settings } : {}) }, conflicts };
   }
 
   /** Вклад самого ядра: сервер инструментов флота, промпт и режим из документа. Модель — у хозяина пары «провайдер · модель». */
@@ -514,9 +514,9 @@ export class Kernel {
     for (const m of this.mods) await m.doc?.(whole, keys);
   }
 
-  /** Движок, который ведёт харнес сессии с таким документом. */
-  engine(_spec: Spec): Engine {
-    return this.claude;
+  /** Движок, который ведёт харнес сессии с таким документом: аккаунты Antigravity — agy, остальные провайдеры — Claude Code. */
+  engine(spec: Pick<Spec, "key">): Engine {
+    return spec.key === GEMINI ? this.engines.agy : this.engines.claude;
   }
 
   folder(cwd: string): string {
@@ -552,7 +552,7 @@ export class Kernel {
     const mem = o.memory;
     const copy = mem?.copy ? mem.id : undefined;
     // один разговор харнеса — одна сессия: занятый продолжается только копией
-    const holder = mem && !copy ? [...this.sessions.values()].find((x) => x.rec.sessionId === mem.id) : undefined;
+    const holder = mem && (!copy || !this.engine(spec).copies) ? [...this.sessions.values()].find((x) => x.rec.sessionId === mem.id) : undefined;
     if (holder) throw new Refusal("conversation_taken", `разговор ${mem!.id} ведёт ${holder.callsign}`);
     // заголовок до первого слова SDK: из документа, иначе начало первой задачи
     const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);

@@ -146,7 +146,8 @@ export function make(): Module {
   const kindOf = (s: SessionApi): AccountKind | undefined => (isAccount(s.spec.key) ? s.spec.key : undefined);
   const onAccount = (s: SessionApi) => !!kindOf(s);
   const alive = (s: SessionApi) => s.state !== "stopped" && s.state !== "failed";
-  const sessionOf = (sessionId: string) => host.sessions().find((x) => x.info.sessionId === sessionId);
+  /** Чья сессия спрашивает маршрут: её называют номером своего разговора харнеса или позывным (дверь agy). */
+  const sessionOf = (id: string) => host.sessions().find((x) => x.info.sessionId === id || x.callsign === id);
   const isFull = (name: string) => full.has(name) && flying(name) >= full.get(name)!;
   /** Чья сессия спрашивает: канал её модели, аккаунты её проекта и ручной порядок. */
   const askOf = (s: SessionApi): Ask => {
@@ -791,7 +792,8 @@ export function make(): Module {
       const pair = await pairOf(s);
       seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
       return {
-        model: procModel(pair),
+        // имя модели Antigravity процессу идёт как есть: суффикс окна — правило Claude Code
+        model: pair.protocol === GEMINI ? pair.model : procModel(pair),
         env: { ...launchEnv(pair), CLAUDE_CODE_OAUTH_TOKEN: FLEET_WORD },
         ...(pair.settings ? { defaults: { settings: pair.settings } } : {}),
       };

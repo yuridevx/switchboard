@@ -1,6 +1,7 @@
 // Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
 // разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
 import type { EngineRecord, Live, SessionState } from "@sb/protocol";
+import type { PermissionResult } from "../contract.ts";
 import type { Hold } from "../holders.ts";
 import type { Line } from "./troubles.ts";
 
@@ -19,6 +20,9 @@ export type Step = {
 /** Ввод сессии: номер сообщения, содержимое и поля срочности — их понимает движок. */
 export type Input = { id: string; content: unknown } & Record<string, unknown>;
 
+/** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
+export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
+
 /** Один запуск процесса харнеса глазами ядра. */
 export type Wire = {
   /** события процесса по порядку; поток кончается с процессом */
@@ -31,17 +35,29 @@ export type Wire = {
   close(): void;
   /** метод харнеса по имени: чего он не умеет — отказ словом */
   call(name: string, args: unknown[]): Promise<unknown>;
+  /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом; чего он не знает — отказ словом */
+  tune(t: Tuning): Promise<boolean>;
   /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
   fit(servers: Record<string, unknown>): Promise<Record<string, string>>;
 };
 
-export type StartOpts = {
+/** Запуск, общий для харнесов: собран ядром из вкладов модулей. env — окружение процесса; servers — серверы инструментов по именам;
+ *  append — добавка к системному промпту; proxy — адрес прокси модели на машине; model — имя модели для процесса; free — «разрешено всё»;
+ *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро. */
+export type Launching = {
+  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy?: string; model?: string; free: boolean;
+  decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
+  elicit(request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
+};
+
+export type StartOpts = Launching & {
+  callsign: string;
   /** свой разговор харнеса и папка сессии */
   id: string; cwd: string;
   start: Launch;
   /** fork — чья память копируется; upto — до какого сообщения харнеса она берётся; title — заголовок нового разговора */
   fork?: string; upto?: string; title?: string;
-  /** опции запуска, собранные ядром из вкладов модулей */
+  /** вклады модулей в форме опций Claude Code (хуки, плагины, настройки): их понимает только его движок */
   options: Record<string, unknown>;
   input: AsyncIterable<Input>;
   /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */
@@ -54,6 +70,8 @@ export type StartOpts = {
 export interface Engine {
   /** имя харнеса: оно стоит в записях разговора и в журнале */
   readonly harness: string;
+  /** умеет ли харнес копию своей памяти под новым номером; нет — запуск «копия» продолжает тот же разговор, и ядро не даёт вести его двум сессиям */
+  readonly copies: boolean;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */

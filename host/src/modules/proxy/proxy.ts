@@ -285,7 +285,7 @@ export function make(): Module {
   return {
     // прокси машины — у каждой сессии: адрес провайдера знает route
     name: "host-proxy",
-    compose: () => ({ env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}` } }),
+    compose: () => ({ proxy: `http://127.0.0.1:${port}` }),
     requests: {
       "key.check": ({ name }: { name: string }) => keyCheck(name),
       /** Проверка правил на тексте: тот же движок, что у запросов к модели. Без rules — правила флота как есть. */

@@ -3,7 +3,7 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит общий переводчик Claude Code из договора;
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 import { claudeTranslator as translate, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
-import { MODES } from "../flags.ts";
+import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
 import { troubles, type Line } from "./troubles.ts";
@@ -12,6 +12,8 @@ import { troubles, type Line } from "./troubles.ts";
 export type ClaudeSdk = {
   query(p: { prompt: AsyncIterable<any>; options: Record<string, unknown> }): any;
   functions: Record<string, (...a: any[]) => Promise<any>>;
+  /** файл claude из пакета SDK */
+  bin?: string;
 };
 
 const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", requires_action: "waiting" };
@@ -49,9 +51,27 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
   return { resume: o.id, ...(o.start !== "attach" && o.upto ? { resumeSessionAt: o.upto } : {}) };
 }
 
+/** Опции query(): общий запуск — именами SDK, вклады модулей — как есть. Режим «разрешено всё» — пока модуль не назвал другой. */
+function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unknown> {
+  return {
+    permissionMode: "bypassPermissions",
+    ...o.options,
+    allowDangerouslySkipPermissions: true,
+    cwd: o.cwd,
+    env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ...(o.proxy ? { ANTHROPIC_BASE_URL: o.proxy } : {}) },
+    mcpServers: o.servers,
+    ...(o.model ? { model: o.model } : {}),
+    systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },
+    pathToClaudeCodeExecutable: bin,
+    canUseTool: o.decide,
+    onElicitation: o.elicit,
+  };
+}
+
 export function claudeEngine(sdk: ClaudeSdk): Engine {
   return {
     harness: "claude",
+    copies: true,
 
     start(o: StartOpts): Wire {
       const t = translator(o.sent, o.now);
@@ -61,7 +81,7 @@ export function claudeEngine(sdk: ClaudeSdk): Engine {
       const said = async function* (input: AsyncIterable<Input>) {
         for await (const { id, content, ...rest } of input) yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
       };
-      const q = sdk.query({ prompt: said(o.input), options: { ...o.options, ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
+      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin), ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
 
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Step | null {
@@ -107,6 +127,12 @@ export function claudeEngine(sdk: ClaudeSdk): Engine {
           if (name === "renameSession") return q.renameSession(args[0], current);
           if (name === "interrupt") t.interrupt();
           return q[name](...args);
+        },
+        async tune({ mode, ...flags }) {
+          const set = Object.fromEntries((Object.keys(FLAGS) as Array<keyof typeof FLAGS>).filter((k) => flags[k] !== undefined).map((k) => [FLAGS[k], flags[k]]));
+          if (Object.keys(set).length) await q.applyFlagSettings(set);
+          if (mode !== undefined) await q.setPermissionMode(MODES[mode]);
+          return true;
         },
         async fit(servers) {
           const { errors = {} } = ((await q.setMcpServers(servers)) ?? {}) as { errors?: Record<string, string> };
