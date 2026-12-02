@@ -196,10 +196,10 @@ await check(async (t) => {
   });
 
   /* ===== точки хода модулей ===== */
-  await partPoints("Ф22 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
+  await partPoints("Ф23 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
     // устав документов проекта коробки: место документов с названием — оно стоит в индексе, который модуль документов даёт началу разговора
+    // устав применяется тем же определением, что у проверки «документы»: паузу фабрики проекта эта проверка не трогает — её ведут соседи
     await t.must("factory.apply", { project: DOCS, repo: `${REPO}/${DOCS_FOLDER}` });
-    t.defer("фабрика проекта — на паузу", (go) => go("factory.pause", { project: DOCS, on: true }));
     // документ проекта: его кладёт сессия этого же харнеса — файл страницы и инструмент флота
     const doc = `points-${tag}`, part = `pp-${tag}`, file = `docs/${doc}.html`;
     const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Точки хода ${tag}</title><meta name="description" content="Проверка точек хода"><meta name="doc-place" content="${DOCS_PLACE}"><meta name="doc-kind" content="${DOCS_KIND}"><meta name="keywords" content="${DOCS_TAG}"></head><body><main><section id="s" data-block data-part="${part}"><h2>Точки хода ${tag}</h2><p>Строка ${tag}</p></section></main><script type="text/markdown">Рабочий текст ${tag}</script></body></html>`;
@@ -211,8 +211,6 @@ await check(async (t) => {
     const author = await t.session({ name: "eng-doc", project: DOCS });
     const put = answerOf((await author.turn(script(H.write(`${author.cwd}/${file}`, html), H.fleet("doc_put", { to: author.callsign, path: file, why: "проверка точек хода" }), say("положено")))).records, "doc_put");
     if (put.refused) throw new Error(`документ не положен: ${short(put.text, 200)}`);
-    // человек принял секцию: закреплённый документ стоит в индексе проекта
-    await t.must("doc.say", { project: DOCS, says: [{ part, word: "yes" }] });
     // новая сессия проекта: индекс с этим документом модуль документов даёт началу её разговора — точкой хода, а не системным промптом
     const p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
     const { text } = await p.turn(script(say(`документ: {в контексте (page/${doc})}`)));
@@ -220,7 +218,7 @@ await check(async (t) => {
     return short(text, 140);
   });
 
-  await partPoints("Ф23 точки инструмента: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
+  await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
     // кусочек с памятью на машине: запись в его память закрыта моделям вне списка пишущих — модели пробной сессии в нём нет
     let listed, piece;
     await t.wait(`на машине ${machine} сведён кусочек с памятью`, async () => {
