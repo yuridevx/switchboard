@@ -2,7 +2,7 @@
 import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
-  CLAUDE, kindOf, type Kind,
+  CLAUDE, type FeedEvent, isRecord, kindOf, type Kind, type Live, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -10,18 +10,23 @@ import { docsMock } from "./docs.ts";
 import { factoryHandlers } from "./factory.ts";
 import { screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
-import { done, type Ev, got, liveSteps, peer, reply, researchTurn, say, shortTurn, siteTurn, text, uid, use } from "./convo.ts";
+import { done, type Ev, got, isRec, liveSteps, ME, MY_ADDR, peer, type Rec, reply, researchTurn, say, seated, shortTurn, siteTurn, text, trouble, uid, use } from "./convo.ts";
 import { BLOBS, goneTurn, showTurn } from "./show.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 /** Окно модели, пока каталог провайдера его не назвал. */
 const WINDOW = 200_000;
+/** Сколько последних записей разговора помнит машина мока: о более ранних подписка отвечает gap. */
+const KEPT = 200;
 /** Занятое в контексте в строке сессии: доля окна модели → токены по последнему ответу. */
 const filled = (share: number, until = 0, window = WINDOW) => ({ until, size: Math.round(share * window) });
-const ME = "~yuri@example.com", ANYA = "~anya@example.com", OLEG = "~oleg@example.com";
-const MY_ADDR = "pult" + ME;
+const ANYA = "~anya@example.com", OLEG = "~oleg@example.com";
 
-type Live = { steps: Array<() => Ev[]>; then?: () => void };
+/** Ход, который идёт сейчас: шаги по одному на такт мока. */
+type Turn = { steps: Array<() => Ev[]>; then?: () => void };
+type Task = Extract<Live, { t: "task" }>;
+/** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
+const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
 export type MockOptions = { now?: () => number; live?: boolean; latency?: number };
 
@@ -129,70 +134,90 @@ export function createMock(o: MockOptions = {}) {
   add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN, pieces: ["base", "ops"] }));
 
   /* ===== Разговоры ===== */
-  const talks = new Map<string, Ev[]>();
+  /** Разговор сессии записями: место записи — её номер по порядку, как у ядра Host. Откат и очистка записей не убирают — их скрывает отметка. */
+  const talks = new Map<string, TalkRecord[]>();
   const talk = (c: string) => talks.get(c) ?? (talks.set(c, []), talks.get(c)!);
-  talk("site@laptop").push(...siteTurn(T - 3 * HOUR, "Шапка ломается на телефоне: меню вылезает за край. Почини и приложи снимки."), say("Теперь то же для подвала: ссылки должны складываться в столбик.", T - 2 * MIN));
-  talk("site-tests@laptop").push(...shortTurn(T - 40 * MIN, "Подними тестовый стенд из свежей сборки.", "Стенд поднят на сборке 412. Адрес — `https://stand.example.com`."), say("Выложи на него сайт.", T - 7 * MIN), reply([text("Перед выкладкой уточню ветку.")], T - 6 * MIN));
-  talk("docs@laptop").push(...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),
-    reply([text("Дописал раздел «Выкладка»: три шага, откат и пример.\n\n```bash\nnpm run deploy -- prod 412   # выложить\nnpm run deploy -- prod 411   # откатить\n```\n\nПроверил ссылки в разделе — 14 из 14 открываются.")], T - 15 * MIN), done(T - 14 * MIN, 96_000, 0.31, 5, 36_000));
-  talk("lead@laptop").push(...researchTurn(T - 30 * MIN, "Надо уйти со старого клиента оплаты. Разберись, где он используется, и предложи замену."), say("Делай обёртку. Поиск оставшихся вызовов отдай ведомому.", T - 4 * MIN), reply([text("Отдал поиск ведомому `wing@laptop`, сам пишу обёртку.")], T - 3 * MIN));
+  /** беды сессий — строки журнала машины; after — место записи, за которой беда встала */
+  const troubles = new Map<string, TroubleAt[]>();
+  /** идущие работы сессий — субагенты и фоновые команды: новому зрителю их отдаёт подписка */
+  const running = new Map<string, Map<string, Task>>();
+  const watchers = new Set<{ machine: string; on: (f: Frame) => void }>();
+  const watched = new Set<string>();
+  /** Событие сессии: запись встаёт в разговор на следующее место, беда — в журнал, работа — в идущие; зрителям — кадр ленты с местом последней записи. */
+  const emit = (c: string, given: readonly Ev[]): FeedEvent[] => {
+    const events = seated(given, c, talk(c).length);
+    for (const e of events) {
+      if (isRecord(e)) talk(c).push(e);
+      else if (e.t === "trouble") (troubles.get(c) ?? (troubles.set(c, []), troubles.get(c)!)).push({ after: talk(c).length, level: e.level, msg: e.msg, at: e.at, ...(e.why ? { why: e.why } : {}) });
+      else if (e.t === "task") {
+        const set = running.get(c) ?? (running.set(c, new Map()), running.get(c)!);
+        if (e.end) set.delete(e.id);
+        else set.set(e.id, { ...set.get(e.id), ...e });
+      }
+    }
+    if (watched.has(c)) for (const w of watchers) if (w.machine === machineOf(c)) w.on({ type: "session.events", callsign: c, seq: talk(c).length, events });
+    return events;
+  };
+  emit("site@laptop", [...siteTurn(T - 3 * HOUR, "Шапка ломается на телефоне: меню вылезает за край. Почини и приложи снимки."), say("Теперь то же для подвала: ссылки должны складываться в столбик.", T - 2 * MIN)]);
+  emit("site-tests@laptop", [...shortTurn(T - 40 * MIN, "Подними тестовый стенд из свежей сборки.", "Стенд поднят на сборке 412. Адрес — `https://stand.example.com`."), say("Выложи на него сайт.", T - 7 * MIN), reply([text("Перед выкладкой уточню ветку.")], T - 6 * MIN)]);
+  emit("docs@laptop", [...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),
+    reply([text("Дописал раздел «Выкладка»: три шага, откат и пример.\n\n```bash\nnpm run deploy -- prod 412   # выложить\nnpm run deploy -- prod 411   # откатить\n```\n\nПроверил ссылки в разделе — 14 из 14 открываются.")], T - 15 * MIN), done(T - 14 * MIN, 96_000)]);
+  emit("lead@laptop", [...researchTurn(T - 30 * MIN, "Надо уйти со старого клиента оплаты. Разберись, где он используется, и предложи замену."), say("Делай обёртку. Поиск оставшихся вызовов отдай ведомому.", T - 4 * MIN), reply([text("Отдал поиск ведомому `wing@laptop`, сам пишу обёртку.")], T - 3 * MIN)]);
   // пара: ведущая дала ведомому задачу; до этого он сдал итог прошлого хода и спросил, какую ветку брать
   // у ведущей в ленте — все виды входящего от флота: вопрос, на который она ответила, итог, сообщение соседа, весть, обращение и вопрос, который ещё ждёт
-  talk("lead@laptop").push(
+  emit("lead@laptop", [
     peer("wing@laptop", "Трогать ли тесты старого клиента?\n· оставить — пока идут оба клиента\n· удалить — вместе со старым клиентом", T - 9 * MIN, "question", { ask: "q6" }),
-    reply([text("Тесты старого клиента пока нужны: по ним сверяем обёртку."), use("ans-q6", "mcp__fleet__answer", { to: "wing@laptop", ask: "q6", answer: "оставить" })], T - 9 * MIN + 20_000),
+    reply([text("Тесты старого клиента пока нужны: по ним сверяем обёртку."), use("ans-q6", "mcp__fleet__answer", "other", { to: "wing@laptop", ask: "q6", answer: "оставить" })], T - 9 * MIN + 20_000),
     got("ans-q6", "{}", T - 9 * MIN + 21_000),
     peer("wing@laptop", "Обёртка payments/client.ts готова: старый клиент вызывается из **трёх** мест — checkout.ts, renew.ts, refund.ts. Тесты обёртки 12 из 12.", T - 6 * MIN, "result"),
     peer("docs@laptop", "Раздел «Оплата» в документации ссылается на старый клиент — поправлю ссылки, когда обёртка встанет в main.", T - 5.5 * MIN, "message"),
     peer("wing@laptop", "Ждёт ответа человека: разрешение — Bash: git push origin payments-wrap.", T - 5.2 * MIN, "news"),
     peer(".factory", "Тикет billing-12: Место на диске\n\nДиск C: заполнен на 94%: сборки в ~/projects/billing/dist занимают 61 ГБ.", T - 5.1 * MIN, "ticket", { ticket: "billing-12", on: "disk", key: "c:" }),
     peer("wing@laptop", "От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой", T - 5 * MIN, "question", { ask: "q7" }),
-  );
-  talk("wing@laptop").push(peer("lead@laptop", "Найди все оставшиеся вызовы payments/legacy после правки обёртки и пришли список файлов.", T - 3 * MIN, "task"));
-  talk("survey@laptop").push(say("Перенеси сайт на новую сборку. Перед началом спроси, что нужно решить.", T - 9 * MIN), reply([text("Собрал четыре решения, без которых перенос не начать.")], T - 5 * MIN));
+  ]);
+  emit("wing@laptop", [peer("lead@laptop", "Найди все оставшиеся вызовы payments/legacy после правки обёртки и пришли список файлов.", T - 3 * MIN, "task")]);
+  emit("survey@laptop", [say("Перенеси сайт на новую сборку. Перед началом спроси, что нужно решить.", T - 9 * MIN), reply([text("Собрал четыре решения, без которых перенос не начать.")], T - 5 * MIN)]);
   // идут сейчас: три субагента с шагами и фоновая команда — блок над полем ввода
-  talk("audit@server").push(
+  emit("audit@server", [
     say("Проверь права доступа в трёх службах и скажи, где они шире нужного.", T - 8 * MIN),
-    reply([text("Раздаю проверку трём субагентам, сам слежу за журналом входа."), use("ag1", "Agent", { description: "Права службы оплаты", subagent_type: "Explore", prompt: "Пройди services/billing: какие роли что могут, где права шире нужного." }), use("ag2", "Agent", { description: "Права службы каталога", subagent_type: "Explore", prompt: "Пройди services/catalog: роли и их права." }), use("ag3", "Agent", { description: "Сводка по ролям", subagent_type: "general-purpose", prompt: "Собери таблицу ролей по трём службам из docs/roles." })], T - 7 * MIN),
-    ...[["ag1", "t-ag1", "Права службы оплаты", 6], ["ag2", "t-ag2", "Права службы каталога", 5], ["ag3", "t-ag3", "Сводка по ролям", 4]].map(([tool, id, desc, min]) => ({ type: "system", subtype: "task_started", uuid: uid("s"), task_id: id, tool_use_id: tool, description: desc, task_type: "local_agent", is_backgrounded: false, timestamp: new Date(T - (min as number) * MIN).toISOString() }) as Ev),
-    reply([use("ag1-a", "Grep", { pattern: "role:", path: "services/billing" })], T - 6 * MIN, "ag1"), got("ag1-a", "services/billing/src/roles.ts:14\nservices/billing/src/refund.ts:8", T - 6 * MIN + 4000, "ag1"),
-    reply([use("ag1-b", "Read", { file_path: "services/billing/src/refund.ts" })], T - 5 * MIN, "ag1"), got("ag1-b", "export const canRefund = (r: Role) => r !== \"guest\";", T - 5 * MIN + 3000, "ag1"),
-    reply([use("ag2-a", "Glob", { pattern: "services/catalog/**/*.ts" })], T - 4 * MIN, "ag2"), got("ag2-a", "services/catalog/src/index.ts\nservices/catalog/src/acl.ts", T - 4 * MIN + 2000, "ag2"),
-    { type: "system", subtype: "task_progress", uuid: uid("s"), task_id: "t-ag1", last_tool_name: "Read", usage: { tool_uses: 12 } } as Ev,
-    { type: "system", subtype: "task_progress", uuid: uid("s"), task_id: "t-ag2", last_tool_name: "Glob", usage: { tool_uses: 7 } } as Ev,
-    { type: "system", subtype: "task_progress", uuid: uid("s"), task_id: "t-ag3", summary: "сводит роли службы оплаты", usage: { tool_uses: 3 } } as Ev,
-    { type: "system", subtype: "task_started", uuid: uid("s"), task_id: "bg-audit", description: "tail -f /var/log/auth.log", task_type: "local_bash", is_backgrounded: true, timestamp: new Date(T - 7 * MIN).toISOString() } as Ev,
-  );
-  talk("cipher@server").push(
-    { type: "log", uuid: uid("l"), level: "error", msg: "sdk.init", why: "серверы инструментов не поднялись: ida", at: T - 14 * MIN } as Ev,
+    reply([text("Раздаю проверку трём субагентам, сам слежу за журналом входа."), use("ag1", "Agent", "agent", { description: "Права службы оплаты", subagent_type: "Explore", prompt: "Пройди services/billing: какие роли что могут, где права шире нужного." }), use("ag2", "Agent", "agent", { description: "Права службы каталога", subagent_type: "Explore", prompt: "Пройди services/catalog: роли и их права." }), use("ag3", "Agent", "agent", { description: "Сводка по ролям", subagent_type: "general-purpose", prompt: "Собери таблицу ролей по трём службам из docs/roles." })], T - 7 * MIN),
+    started("t-ag1", "Права службы оплаты", T - 6 * MIN, { call: "ag1", agent: true }), started("t-ag2", "Права службы каталога", T - 5 * MIN, { call: "ag2", agent: true }), started("t-ag3", "Сводка по ролям", T - 4 * MIN, { call: "ag3", agent: true }),
+    reply([use("ag1-a", "Grep", "search", { query: "role:", path: "services/billing" })], T - 6 * MIN, "ag1"), got("ag1-a", "services/billing/src/roles.ts:14\nservices/billing/src/refund.ts:8", T - 6 * MIN + 4000, "ag1"),
+    reply([use("ag1-b", "Read", "read", { path: "services/billing/src/refund.ts" })], T - 5 * MIN, "ag1"), got("ag1-b", "export const canRefund = (r: Role) => r !== \"guest\";", T - 5 * MIN + 3000, "ag1"),
+    reply([use("ag2-a", "Glob", "search", { query: "services/catalog/**/*.ts" })], T - 4 * MIN, "ag2"), got("ag2-a", "services/catalog/src/index.ts\nservices/catalog/src/acl.ts", T - 4 * MIN + 2000, "ag2"),
+    { t: "task", id: "t-ag1", last: "Read", steps: 12 }, { t: "task", id: "t-ag2", last: "Glob", steps: 7 }, { t: "task", id: "t-ag3", text: "сводит роли службы оплаты", steps: 3 },
+    started("bg-audit", "tail -f /var/log/auth.log", T - 7 * MIN, { bg: true }),
+  ]);
+  // беды сессии — строками журнала машины в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
+  const REJECTED = "вызов модели отклонён (400): Meta rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
+  emit("cipher@server", [
+    trouble("error", "sdk.init", "серверы инструментов не поднялись: ida", T - 14 * MIN),
     say("Сверь отчёт с базой и поправь расхождения. Работай, пока не останется остатков.", T - 13 * MIN),
-    reply([text("Сверил: 260 адресов, расхождение одно — поправил.")], T - 9 * MIN),
-    { type: "log", uuid: uid("l"), level: "warn", msg: "call", why: "вызов модели отклонён (400): Meta rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.", at: T - 9 * MIN } as Ev,
-    { type: "log", uuid: uid("l"), level: "warn", msg: "call", why: "вызов модели отклонён (400): Meta rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.", at: T - 9 * MIN } as Ev,
-    { type: "log", uuid: uid("l"), level: "warn", msg: "sdk.notification", why: "Stop hook error occurred · ctrl+o to see", at: T - 9 * MIN } as Ev,
-    done(T - 9 * MIN, 240_000, 0.56, 16, 96_000),
+    reply([text("Сверил: 260 адресов, расхождение одно — поправил.")], T - 9 * MIN, undefined, "muse-spark-1.3"),
+    trouble("warn", "call", REJECTED, T - 9 * MIN), trouble("warn", "call", REJECTED, T - 9 * MIN),
+    trouble("warn", "sdk.notification", "Stop hook error occurred · ctrl+o to see", T - 9 * MIN),
+    done(T - 9 * MIN, 240_000),
     say("Запиши второй файл со всем, что знаешь.", T - 3 * MIN),
-    { type: "log", uuid: uid("l"), level: "warn", msg: "call", why: "вызов модели отклонён (429): Subscription quota exhausted. Your usage window resets at 12:52.", at: T - 3 * MIN } as Ev,
-    { type: "log", uuid: uid("l"), level: "error", msg: "sdk.result", why: "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted. Your usage window resets at 12:52.", at: T - 3 * MIN } as Ev,
-    { type: "result", subtype: "success", is_error: true, uuid: uid(), timestamp: new Date(T - 3 * MIN).toISOString(), duration_ms: 626, num_turns: 1 } as Ev,
-  );
-  talk("hotfix@laptop").push(say("Форма входа падает при пустом пароле. Почини срочно.", T - 55 * MIN));
-  talk("deploy@server").push(...shortTurn(T - 25 * MIN, "Какая сборка статики сейчас на сервере?", "На сервере сборка от вчера, 18:40, коммит `a41f9c2`."), say("Пересобери с нуля и выложи.", T - 4 * MIN), reply([text("Начну с чистой пересборки.")], T - 3 * MIN));
-  talk("api@server").push(say("Добавь предел запросов на входе. Сначала план.", T - 26 * MIN), reply([text("Составил план, жду решения.")], T - 22 * MIN));
-  talk("ingest@server").push(say("Разбери ночную выгрузку и скажи, сколько строк не прошло проверку.", T - 12 * MIN));
+    trouble("warn", "call", "вызов модели отклонён (429): Subscription quota exhausted. Your usage window resets at 12:52.", T - 3 * MIN),
+    trouble("error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted. Your usage window resets at 12:52.", T - 3 * MIN),
+    { kind: "end", stop: "error", why: "API Error: Request rejected (429)", ms: 626, at: T - 3 * MIN },
+  ]);
+  emit("hotfix@laptop", [say("Форма входа падает при пустом пароле. Почини срочно.", T - 55 * MIN)]);
+  emit("deploy@server", [...shortTurn(T - 25 * MIN, "Какая сборка статики сейчас на сервере?", "На сервере сборка от вчера, 18:40, коммит `a41f9c2`."), say("Пересобери с нуля и выложи.", T - 4 * MIN), reply([text("Начну с чистой пересборки.")], T - 3 * MIN)]);
+  emit("api@server", [say("Добавь предел запросов на входе. Сначала план.", T - 26 * MIN), reply([text("Составил план, жду решения.")], T - 22 * MIN)]);
   // фоновая задача сессии: видна в доке над вводом, у неё есть вывод и «Стоп»
-  talk("ingest@server").push({ type: "system", subtype: "task_started", uuid: uid("s"), task_id: "bg1", description: "npm run dev", task_type: "local_bash", is_backgrounded: true, timestamp: new Date(T - 9 * MIN).toISOString() } as Ev);
-  talk("nightcheck@server").push(...goneTurn(T - 7 * HOUR, "nightcheck@server", "Проверь флот: все ли машины на последней сборке.", "Три машины из четырёх на сборке 412. `base2` — на 410 и без связи с 02:10.\n\n"));
-  talk("migrate@server").push(...shortTurn(T - 2 * DAY, "Перенеси журналы старше 30 дней в архив.", "Перенесено 1 284 файла, 3,1 ГБ. Сессию можно останавливать."));
-  talk("landing@anya-pc").push(say("Собери первый экран по макету из design@anya-pc.", T - 20 * MIN));
-  talk("design@anya-pc").push(...shortTurn(T - 90 * MIN, "Предложи палитру и сетку для сайта.", "Палитра из пяти цветов и сетка на 12 колонок — в `design/tokens.json`. Контраст текста 7,2 : 1."), ...shortTurn(T - 42 * MIN, "Сделай вариант темнее.", "Тёмный вариант готов: фон `#0F1413`, контраст 11,4 : 1. Оба варианта лежат рядом, выберите один."));
-  talk("forms@anya-pc").push(say("Форма заявки должна слать письмо менеджеру.", T - 10 * MIN), reply([text("Для отправки нужны данные почтового сервера.")], T - 9 * MIN));
-  talk("crawler@base2").push(say("Собери цены конкурентов по списку из prices/sources.txt.", T - 5 * HOUR));
-  talk("backup@base2").push(...shortTurn(T - 9 * HOUR, "Проверь, что ночные копии читаются.", "Копии за 7 ночей читаются, размеры от 1,9 до 2,2 ГБ."));
+  emit("ingest@server", [say("Разбери ночную выгрузку и скажи, сколько строк не прошло проверку.", T - 12 * MIN), started("bg1", "npm run dev", T - 9 * MIN, { bg: true })]);
+  emit("nightcheck@server", goneTurn(T - 7 * HOUR, "nightcheck@server", "Проверь флот: все ли машины на последней сборке.", "Три машины из четырёх на сборке 412. `base2` — на 410 и без связи с 02:10.\n\n"));
+  emit("migrate@server", shortTurn(T - 2 * DAY, "Перенеси журналы старше 30 дней в архив.", "Перенесено 1 284 файла, 3,1 ГБ. Сессию можно останавливать."));
+  emit("landing@anya-pc", [say("Собери первый экран по макету из design@anya-pc.", T - 20 * MIN)]);
+  emit("design@anya-pc", [...shortTurn(T - 90 * MIN, "Предложи палитру и сетку для сайта.", "Палитра из пяти цветов и сетка на 12 колонок — в `design/tokens.json`. Контраст текста 7,2 : 1."), ...shortTurn(T - 42 * MIN, "Сделай вариант темнее.", "Тёмный вариант готов: фон `#0F1413`, контраст 11,4 : 1. Оба варианта лежат рядом, выберите один.")]);
+  emit("forms@anya-pc", [say("Форма заявки должна слать письмо менеджеру.", T - 10 * MIN), reply([text("Для отправки нужны данные почтового сервера.")], T - 9 * MIN)]);
+  emit("crawler@base2", [say("Собери цены конкурентов по списку из prices/sources.txt.", T - 5 * HOUR)]);
+  emit("backup@base2", shortTurn(T - 9 * HOUR, "Проверь, что ночные копии читаются.", "Копии за 7 ночей читаются, размеры от 1,9 до 2,2 ГБ."));
 
-  const live = new Map<string, Live>();
+  const live = new Map<string, Turn>();
   /** сообщения, которые ждут конца идущего хода */
-  const queue = new Map<string, Array<{ uuid: string; text: string; from: string; at: number; event: Ev }>>();
+  const queue = new Map<string, Array<{ uuid: string; text: string; rec: Rec }>>();
   /** сессии, которые уберутся после хода */
   const removeAfter = new Set<string>();
   /** серверы MCP, выключенные человеком */
@@ -357,9 +382,6 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Соединения ===== */
   const pages = new Set<(f: Frame) => void>();
-  const watchers = new Set<{ machine: string; on: (f: Frame) => void }>();
-  const watched = new Set<string>();
-  const seqs = new Map<string, number>();
   const snapshot = (): Frame => ({ type: "roster", rev, you: { addr: MY_ADDR, person: ME, admin: true }, machines: Object.values(machines), sessions: Object.values(sessions) });
   const delta = (d: object) => {
     rev++;
@@ -371,31 +393,16 @@ export function createMock(o: MockOptions = {}) {
     delta({ sessions: [{ callsign: c, row: patch === null ? null : sessions[c] }] });
   };
   /** Входящее от флота во ввод сессии, как у машины: отправитель — родитель адресата, значит задача; остальные виды называет отправитель. */
-  const fromFleet = (c: string, from: string, body: string, kind: Kind, attrs: { ask?: string } = {}): Ev => {
-    const ev = peer(from, body, now(), kind, attrs);
-    emit(c, [ev]);
-    return ev;
+  const fromFleet = (c: string, from: string, body: string, kind: Kind, attrs: { ask?: string } = {}): Rec => {
+    const rec = peer(from, body, now(), kind, attrs);
+    emit(c, [rec]);
+    return rec;
   };
   /** Весть родителю о дочери: разговор очистил или откатил не он. */
   const news = (child: string, words: string) => {
     const parent = sessions[child]?.spec.parent;
     if (parent && sessions[parent]) fromFleet(parent, child, words, "news");
   };
-  /** последние события ленты по сессиям: из них дочитывается пропущенное */
-  const recent = new Map<string, Ev[]>();
-  const FEED_ONLY = new Set(["message.status", "prompt_suggestion"]);
-  const emit = (c: string, given: Ev[], feedOnly = false) => {
-    // Host метит каждое событие временем машины: у живых событий SDK своего времени нет
-    const events = given.map((e) => ("timestamp" in e || "at" in e ? e : ({ ...e, at: now() } as Ev)));
-    // в разговор идут записи SDK; статусы и подсказки — только в ленту, как у Host
-    if (!feedOnly) talk(c).push(...events.filter((e) => !FEED_ONLY.has(e.type)));
-    recent.set(c, [...(recent.get(c) ?? []), ...events].slice(-200));
-    const seq = (seqs.get(c) ?? 0) + events.length;
-    seqs.set(c, seq);
-    if (!watched.has(c)) return;
-    for (const w of watchers) if (w.machine === machineOf(c)) w.on({ type: "session.events", callsign: c, seq, events });
-  };
-  const DOING: Record<string, (i: any) => string> = { Read: (i) => `Читает ${i.file_path}`, Edit: (i) => `Правит ${i.file_path}`, Bash: (i) => `Выполняет ${String(i.command).slice(0, 60)}`, Glob: () => "Ищет файлы", Grep: (i) => `Ищет «${i.pattern}»`, Task: (i) => `Субагент: ${i.description}` };
   const tick = () => {
     for (const [c, l] of [...live]) {
       const s = sessions[c];
@@ -407,24 +414,24 @@ export function createMock(o: MockOptions = {}) {
       }
       const events = step();
       emit(c, events);
-      const tool = events.flatMap((e) => (e.type === "assistant" ? (e.message.content as any[]) : [])).findLast((b) => b.type === "tool_use");
-      if (events.some((e) => e.type === "result")) {
+      const parts = events.flatMap((e) => (isRec(e) && e.kind === "out" ? e.parts : []));
+      const call = parts.findLast((p) => p.t === "call");
+      if (events.some((e) => isRec(e) && e.kind === "end")) {
         live.delete(c);
-        const said = events.flatMap((e) => (e.type === "assistant" ? (e.message.content as any[]) : [])).findLast((b) => b.type === "text")?.text as string | undefined;
+        const said = parts.findLast((p) => p.t === "text")?.text;
         const next = queue.get(c)?.shift();
         if (next) {
-          // очередь: ход взял следующее сообщение, работа продолжается
-          talk(c).push(next.event);
-          emit(c, [{ type: "message.status", uuid: next.uuid, status: "taken" } as Ev]);
+          // очередь: ход взял следующее сообщение — оно становится записью разговора, работа продолжается
+          emit(c, [{ ...next.rec, at: now() }]);
           startLive(c, next.text.slice(0, 40), undefined, next.text);
           setRow(c, { doing: "Читает сообщение из очереди", last: now() });
         } else if (removeAfter.delete(c)) setRow(c, null);
         else {
           setRow(c, { state: "idle", doing: undefined, last: now(), unread: watched.has(c) ? [] : [ME], ...(said ? { result: said.replace(/[`*#|]/g, "").slice(0, 200) } : {}) });
-          emit(c, [{ type: "prompt_suggestion", suggestion: "Покажи, что изменилось в файлах" } as Ev]);
+          emit(c, [{ t: "hint", text: "Покажи, что изменилось в файлах" }]);
         }
         l.then?.();
-      } else if (tool) setRow(c, { doing: DOING[tool.name]?.(tool.input) ?? tool.name });
+      } else if (call) setRow(c, { doing: toolLine({ name: call.tool, kind: call.kind, input: call.input }) });
     }
   };
   const timer = o.live === false ? null : setInterval(tick, 1600);
@@ -434,9 +441,14 @@ export function createMock(o: MockOptions = {}) {
     const list = queue.get(c) ?? [];
     const i = list.findIndex((m) => m.uuid === uuid);
     if (i < 0) return { cancelled: false };
-    list.splice(i, 1);
-    emit(c, [{ type: "message.status", uuid, status: "cancelled" } as Ev]);
+    const [gone] = list.splice(i, 1);
+    emit(c, [{ t: "queue", id: gone!.uuid, status: "cancelled" }]);
     return { cancelled: true };
+  };
+  /** Сообщение в очереди ввода — живым куском: таким его видят зрители и новая подписка. */
+  const queued = (m: { uuid: string; rec: Rec }): Live => {
+    const r = m.rec as Extract<Rec, { kind: "in" }>;
+    return { t: "queue", id: m.uuid, status: "queued", text: r.text, at: r.at, ...(r.from ? { from: r.from } : {}), ...(r.tag ? { tag: r.tag } : {}), ...(r.files ? { files: r.files } : {}), ...(r.voice ? { voice: r.voice } : {}) };
   };
 
   /* ===== Запросы ===== */
@@ -507,7 +519,7 @@ export function createMock(o: MockOptions = {}) {
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
       sessions[c] = { callsign: c, state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name, ...(wing ? { wing } : {}) }, by: MY_ADDR, since: now(), last: now(), ...(f.spec.key === CLAUDE ? { account: pickAccount(m) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
-      if (f.resume) talks.set(c, [...shortTurn(now() - 30 * MIN, "Продолжим с прошлого раза.", `Разговор ${f.resume} продолжен${f.fork ? " копией" : ""}.`)]);
+      if (f.resume) (talks.delete(c), emit(c, shortTurn(now() - 30 * MIN, "Продолжим с прошлого раза.", `Разговор ${f.resume} продолжен${f.fork ? " копией" : ""}.`)));
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       if (wing) {
         sessions[wing] = { callsign: wing, state: "idle", spec: { ...sessions[c].spec, name: `${name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), ...(sessions[c].account ? { account: sessions[c].account } : {}), cache: filled(0.02, 0, windowOf(f.spec)) };
@@ -572,27 +584,23 @@ export function createMock(o: MockOptions = {}) {
     },
     "session.rewind": (f) => {
       const { c, s } = sess(f);
-      const all = talk(c);
-      const at = f.upto ? all.findIndex((e) => e.uuid === f.upto) : 0;
-      if (at < 0) throw new Refusal("not_found", `${c}: сообщения ${f.upto} в разговоре нет`);
-      const gone = all[at] as any;
-      const text = f.upto && typeof gone?.message?.content === "string" && !gone.message.content.startsWith("<") ? gone.message.content : undefined;
+      const all = visible(talk(c));
+      // upto — номер сообщения: входящее с этим номером и всё после него уходит
+      const gone = f.upto ? all.find((r) => r.kind === "in" && r.id === f.upto) : all[0];
+      if (f.upto && !gone) throw new Refusal("not_found", `${c}: сообщения ${f.upto} в разговоре нет`);
+      const human = gone?.kind === "in" && ["person", "device"].includes(kindOf(gone.from) ?? "");
+      const text = f.upto && gone?.kind === "in" && human ? gone.text : undefined;
       const changed = ["src/components/Header.tsx", "src/components/MenuButton.tsx", "src/styles/header.css"];
       const files = f.files ? { files: changed, plus: 41, minus: 17 } : {};
-      const out = { cut: all.length - at, ...(text ? { text } : {}), ...files };
+      const out = { cut: gone ? all.length - all.indexOf(gone) : 0, ...(text ? { text } : {}), ...files };
       if (f.dry) return out;
       live.delete(c);
-      all.splice(at);
-      recent.set(c, []);
-      const said = !f.upto ? "Разговор очищен" : `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${f.files ? ` · файлы возвращены: ${changed.length}` : ""}`;
-      // след отката остаётся в разговоре: его кладёт Host, перечитанная лента его тоже покажет
-      const mark = { type: "conversation_reset", uuid: uid("r"), text: said } as Ev;
-      all.push(mark);
-      emit(c, [mark], true);
-      setRow(c, { state: "idle", doing: undefined, ask: null, cache: filled(all.length ? 0.2 : 0.02, s.cache?.until, windowOf(s.spec)), last: now() });
+      // записи остаются на своих местах: их скрывает отметка — «открыт до записи перед сообщением» или очистка
+      if (!f.upto) emit(c, [{ kind: "mark", what: "clear", by: MY_ADDR, at: now() }]);
+      else emit(c, [{ kind: "mark", what: "open", harness: "claude", way: "own", upto: gone!.seq - 1, by: MY_ADDR, at: now(), text: `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${f.files ? ` · файлы возвращены: ${changed.length}` : ""}` }]);
+      setRow(c, { state: "idle", doing: undefined, ask: null, cache: filled(f.upto ? 0.2 : 0.02, s.cache?.until, windowOf(s.spec)), last: now() });
       // просил человек со страницы, а не родитель: родителю — весть
       news(c, f.upto ? `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${out.cut}${f.files ? ", файлы возвращены" : ""}.` : "Разговор очищен: начат заново.");
-      void s;
       return out;
     },
     "machine.conversations": (f) => {
@@ -606,7 +614,7 @@ export function createMock(o: MockOptions = {}) {
       const args: any[] = f.args === undefined ? [] : Array.isArray(f.args) ? f.args : [f.args];
       if (f.method === "interrupt") {
         live.delete(c);
-        emit(c, [say("[Request interrupted by user]", now())]);
+        emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
         setRow(c, { state: "idle", doing: undefined });
         return {};
       }
@@ -635,10 +643,7 @@ export function createMock(o: MockOptions = {}) {
       setTimeout(() => {
         if (!sessions[c]) return;
         setRow(c, { compacting: undefined, cache: filled(0.12, sessions[c].cache?.until, windowOf(sessions[c].spec)) });
-        emit(c, [
-          { type: "system", subtype: "compact_boundary", uuid: uid("cb"), compact_metadata: { trigger: "manual", pre_tokens: 68_000, post_tokens: 12_000 } } as Ev,
-          { type: "user", uuid: uid("cs"), isCompactSummary: true, timestamp: new Date(now()).toISOString(), message: { role: "user", content: "Summary:\nРазобрана причина: стили меню на узких экранах. Правка внесена в Header.tsx и header.css, тесты 6 из 6. Осталось: снять экран на 390 и приложить к итогу." } } as Ev,
-        ]);
+        emit(c, [{ kind: "mark", what: "compact", size: 12_000, at: now(), text: "Разобрана причина: стили меню на узких экранах. Правка внесена в Header.tsx и header.css, тесты 6 из 6. Осталось: снять экран на 390 и приложить к итогу." }]);
       }, 2500);
       return {};
       }
@@ -648,25 +653,25 @@ export function createMock(o: MockOptions = {}) {
       const { c, s } = sess(f);
       if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${c}: сессия ${s.state} — запускает session.start`);
       const uuid = uid("m");
-      // файлы человека Host кладёт в папку сессии; в событии ленты — имя, хэш и размер
+      // файлы человека Host кладёт в папку сессии; в записи — имя, хэш и размер
       const files = (f.files ?? []) as Array<{ name: string; hash: string; size: number }>;
-      const content = String(f.text);
-      // от сессии — тегом с видом: отправитель — родитель адресата, значит задача; человек пишет без тега
+      // от сессии — с тегом вида: отправитель — родитель адресата, значит задача; человек пишет без тега
       const sender = typeof f.from === "string" && kindOf(f.from) === "session" ? f.from : undefined;
-      const event = sender ? { ...peer(sender, String(f.text), now(), s.spec.parent === sender ? "task" : "message"), uuid } : ({ type: "user", uuid, from: MY_ADDR, timestamp: new Date(now()).toISOString(), message: { role: "user", content }, ...(files.length ? { files } : {}), ...(f.voice ? { voice: f.voice } : {}) } as Ev);
+      const rec: Rec = sender ? { ...peer(sender, String(f.text), now(), s.spec.parent === sender ? "task" : "message"), id: uuid } : say(String(f.text), now(), { id: uuid, ...(files.length ? { files } : {}), ...(f.voice ? { voice: f.voice } : {}) });
       if (s.state === "busy" && f.priority !== "now") {
-        (queue.get(c) ?? (queue.set(c, []), queue.get(c)!)).push({ uuid, text: String(f.text), from: MY_ADDR, at: now(), event });
-        // сообщение в очереди видно зрителям сразу, а в разговор попадает, когда его возьмёт ход
-        emit(c, [event, { type: "message.status", uuid, status: "queued" } as Ev], true);
+        const waits = { uuid, text: String(f.text), rec };
+        (queue.get(c) ?? (queue.set(c, []), queue.get(c)!)).push(waits);
+        // сообщение в очереди видно зрителям сразу — живым куском; записью разговора оно станет, когда его возьмёт ход
+        emit(c, [queued(waits)]);
         return { queued: true, uuid };
       }
       // «сейчас» во время хода: ход прерван, сообщение взято сразу; занятая сессия отвечает queued, как Host
       const waits = s.state === "busy";
       if (waits) {
         live.delete(c);
-        emit(c, [say("[Request interrupted by user]", now())]);
+        emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
       }
-      emit(c, waits ? [event, { type: "message.status", uuid, status: "taken" } as Ev] : [event]);
+      emit(c, [rec]);
       startLive(c, String(f.text).slice(0, 40), undefined, String(f.text));
       setRow(c, { state: "busy", doing: "Читает сообщение", unread: [], error: undefined });
       return { queued: waits, uuid };
@@ -676,14 +681,22 @@ export function createMock(o: MockOptions = {}) {
     notice: (f) => {
       const { c, s } = sess(f);
       if (s.state === "stopped" || s.state === "failed") throw new Refusal("stopped", `${c}: сессия ${s.state} — запускает session.start`);
-      const ev = fromFleet(c, typeof f.from === "string" ? f.from : "@" + machineOf(c), String(f.text), f.kind as Kind, f.ask ? { ask: String(f.ask) } : {});
-      return { queued: s.state !== "idle", uuid: ev.uuid };
+      const rec = fromFleet(c, typeof f.from === "string" ? f.from : "@" + machineOf(c), String(f.text), f.kind as Kind, f.ask ? { ask: String(f.ask) } : {});
+      return { queued: s.state !== "idle", uuid: (rec as Extract<Rec, { kind: "in" }>).id };
     },
+    /** История — запрос службы: машина сессии для чтения не нужна. Отрезок — limit записей с конца; before и after — места; после места читается от него вперёд.
+     *  Отметки отката и очистки уже применены; беды отрезка стоят за своими записями. */
     "session.history": (f) => {
-      const all = talk(String(f.to));
-      const end = f.before ? Math.max(0, all.findIndex((e) => e.uuid === f.before)) : all.length;
-      const start = Math.max(0, end - (f.limit ?? 50));
-      return { events: all.slice(start, end), more: start > 0, seq: seqs.get(String(f.to)) ?? 0 };
+      if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
+      const c = String(f.to ?? [...talks].find(([, list]) => list[0]?.talk === f.talk)?.[0] ?? "");
+      const all = visible(talk(c)).filter((r) => (f.before === undefined || r.seq < f.before) && (f.after === undefined || r.seq > f.after));
+      const limit = Math.min(f.limit ?? 80, 200);
+      const forward = f.after !== undefined && f.before === undefined;
+      const records = forward ? all.slice(0, limit) : all.slice(-limit);
+      const first = records[0]?.seq ?? 0, last = records.at(-1)?.seq ?? 0;
+      // беда до первой записи разговора встаёт раньше неё — after: 0
+      const told = records.length ? (troubles.get(c) ?? []).filter((t) => t.after <= last && (t.after >= first || (t.after === 0 && first === all[0]?.seq && !forward))) : [];
+      return { talk: `talk-${c}`, records, more: all.length > records.length, ...(told.length ? { troubles: told } : {}) };
     },
     "files.put": (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).filter((x) => !BLOBS.has(x.hash)).map((x) => [x.hash, `mock:${x.hash}`])) }),
     "files.get": (f) => {
@@ -692,16 +705,16 @@ export function createMock(o: MockOptions = {}) {
       return { url: URL.createObjectURL(blob) };
     },
     "session.files": (f) => ({ files: ["src/components/Header.tsx", "src/components/Footer.tsx", "src/lib/http.ts", "src/routes.ts", "package.json", "README.md"].filter((p) => p.toLowerCase().includes(String(f.q).toLowerCase())) }),
+    /** Подписка: записи после места зрителя — из разговора машины; live — очередь ввода и идущие работы. Машина мока помнит последние 200 записей:
+     *  следующей за местом зрителя записи у неё уже нет — gap, дочитывает история. */
     "session.watch": (f) => {
       const c = String(f.to);
       watched.add(c);
-      const seq = seqs.get(c) ?? 0, kept = recent.get(c) ?? [];
-      const waiting = (queue.get(c) ?? []).map(({ event: _event, ...q }) => q);
-      const base = { seq, ...(waiting.length ? { queued: waiting } : {}) };
+      const all = talk(c), seq = all.length;
+      const going = [...(queue.get(c) ?? []).map(queued), ...(running.get(c)?.values() ?? [])];
+      const base = { seq, ...(going.length ? { live: going } : {}) };
       if (f.after === undefined || f.after >= seq) return base;
-      // мок помнит последние 200 событий ленты: чего в памяти уже нет — разговор перечитывается
-      const first = seq - kept.length;
-      return f.after < first ? { ...base, gap: true } : { ...base, events: kept.slice(f.after - first) };
+      return f.after < seq - KEPT ? { ...base, gap: true } : { ...base, events: all.slice(f.after) };
     },
     "session.unwatch": (f) => (watched.delete(String(f.to)), {}),
     "session.read": (f) => (sessions[String(f.to)]?.unread?.includes(ME) && setRow(String(f.to), { unread: (sessions[String(f.to)].unread ?? []).filter((p) => p !== ME) }), {}),
@@ -709,8 +722,8 @@ export function createMock(o: MockOptions = {}) {
       const { c, s } = sess(f);
       if (!s.ask || s.ask.id !== f.ask) throw new Refusal("already_answered", "на этот вопрос уже ответили");
       const a = f.answer as any;
-      // итог вопроса — событием ленты: кто ответил и чем
-      emit(c, [{ type: "ask.answered", uuid: uid("aa"), ask: s.ask.id, kind: s.ask.kind, q: s.ask, by: typeof f.from === "string" ? f.from : MY_ADDR, answer: a, ...(f.via === "push" ? { via: "push" } : {}), at: now() }]);
+      // итог вопроса — отметкой разговора: кто ответил и чем
+      emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a, ...(f.via === "push" ? { via: "push" as const } : {}) }, at: now() }]);
       if (a === "deny" || a?.action === "deny" || a?.action === "decline" || a?.action === "cancel") setRow(c, { state: "idle", ask: null, unread: [] });
       else {
         startLive(c, s.title ?? "задача");
@@ -839,7 +852,7 @@ export function createMock(o: MockOptions = {}) {
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
   /** ручной порядок траты аккаунтов: одна запись у службы ключей; машина по ней ставит строки ответа */
   const spend: { order: string[] | null } = { order: null };
-  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs, archPoints, journal, talk, talks, need, mach, sess, delta, setRow, row };
+  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs, archPoints, journal, talk, emit, need, mach, sess, delta, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));
@@ -897,6 +910,8 @@ export function createMock(o: MockOptions = {}) {
     tick,
     stop: () => timer && clearInterval(timer),
     setAnalyticsDown: (v: boolean) => (analyticsDown = v),
+    /** беда сессии — строка журнала машины: зрителям — живым куском, истории — со своим местом */
+    trouble: (c: string, level: "warn" | "error", msg: string, why: string) => void emit(c, [trouble(level, msg, why, now())]),
     setMachineOnline(name: string, online: boolean) {
       machines[name] = { ...machines[name], online, since: now() };
       delta({ machines: [machines[name]] });

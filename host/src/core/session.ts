@@ -496,7 +496,7 @@ export class Session {
     // вложения результата инструмента — файлами: картинки и текст длиннее предела; в записи остаются имя, хэш, размер и начало текста
     const kept = r.kind === "tool" ? {
       ...(r.pics?.length ? { pics: r.pics.map((p) => ({ name: p.name, ...this.k.talk.blob(Buffer.from(p.data, "base64")) })) } : { pics: undefined }),
-      ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: this.k.talk.blob(Buffer.from(r.text)).hash } : {}),
+      ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: { name: "output.txt", ...this.k.talk.blob(Buffer.from(r.text)) } } : {}),
     } : {};
     const full = { ...r, ...own, ...kept, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
     this.k.talk.append(full);

@@ -424,7 +424,9 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
             )}
             {talk.more && <Button variant="subtle" size="xs" onClick={talk.loadMore} style={{ alignSelf: "center" }}>Раньше</Button>}
             <FeedEnvProvider value={env}>
-              {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} /> : !items.length && live ? <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text> : <Rows rows={items} view={talk.view} />}
+              {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
+              {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} /> : !items.length && live && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
+              {!talk.loading && <Rows rows={items} view={talk.view} />}
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
             <StateCards s={s} onWhy={onWhy} />

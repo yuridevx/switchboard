@@ -1,0 +1,219 @@
+// Разговор на странице: история записями из службы истории, подписка с места последней записи, кадры ленты по местам.
+// Эталоны 26 и 28 дизайна «Gemini во флоте: один разговор, любые харнесы» — часть страницы. Флот — мок: история и машина в нём — разные запросы,
+// как на флоте; отставание истории от машины тест задаёт подменой ответа истории.
+import { type FeedEvent, isRecord, notice, sessionHistory, sessionRewind, type TalkRecord } from "@sb/protocol";
+import { MantineProvider } from "@mantine/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "../api.ts";
+import { usePending } from "../common.tsx";
+import type { Event } from "../chat/fold.ts";
+import { reply, say, seated, text } from "../mock/convo.ts";
+import type { Mock } from "../mock/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
+import { Conversation } from "./Conversation.tsx";
+import { placed, useTalk } from "./talk.ts";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+const C = "docs@laptop";
+let mock: Mock;
+/** запросы страницы флоту: имя и ввод — по порядку */
+let calls: Array<{ name: string; input: any; done?: true }>;
+/** подмена ответа запроса: имя → что вернуть вместо ответа мока */
+let stub: (name: string, input: any, real: () => Promise<any>) => Promise<any>;
+
+beforeEach(async () => {
+  apiModule.connect();
+  mock = apiModule.mock!;
+  // картина флота: машины на связи
+  await waitFor(() => new Promise<void>((done) => {
+    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
+  }));
+  usePending.setState({ items: {} });
+  localStorage.clear();
+  calls = [];
+  stub = (_name, _input, real) => real();
+  const call = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => {
+    const asked: (typeof calls)[number] = { name: def.name, input };
+    calls.push(asked);
+    return stub(def.name, input, () => call(def, input, o)).finally(() => (asked.done = true));
+  }) as never);
+});
+afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+
+/** Запрос моку вне страницы: ответ приходит по часам теста. */
+const ask = async <T,>(p: Promise<T>): Promise<T> => (await vi.runAllTimersAsync(), p);
+/** Довести разговор сессии до n записей: вести от машины — по записи на каждую. */
+async function grow(n: number) {
+  const have = (await ask(apiModule.api.call(sessionHistory, { to: C, limit: 200 }))).records.length;
+  await ask(Promise.all(Array.from({ length: n - have }, (_, i) => apiModule.api.call(notice, { to: C, kind: "news", text: `весть ${have + i + 1}` }))));
+  calls.length = 0;
+}
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+const places = (events: readonly Event[]) => events.filter((e): e is TalkRecord => "kind" in e).map((r) => r.seq);
+const asked = (name: string) => calls.filter((c) => c.name === name).map((c) => c.input);
+/** История флота отстаёт от машины: отдаёт записи не дальше места upto. */
+const lag = (upto: () => number) => {
+  stub = async (name, _input, real) => {
+    const r = await real();
+    return name === "session.history" ? { ...r, records: r.records.filter((x: TalkRecord) => x.seq <= upto()) } : r;
+  };
+};
+
+describe("отрезок истории", () => {
+  // чьё: дизайн «Gemini во флоте» — эталон 28: беда сессии стоит в ленте на своём месте — за записью, после которой пришла
+  it("эталон 28 · беда из истории встаёт между записями: after 41 — между 41 и 42; after 0 — раньше первой записи отрезка", () => {
+    const records = seated([say("раз", 1), reply([text("два")], 2), say("три", 3)], C, 40) as TalkRecord[];
+    const trouble = (after: number, why: string) => ({ after, level: "warn" as const, msg: "call", why, at: 5 });
+    const list = placed(records, [trouble(0, "до отрезка"), trouble(41, "вызов модели отклонён"), trouble(43, "после отрезка")]);
+    expect(list.map((e) => (isRecord(e) ? e.seq : e.t === "trouble" ? e.why : ""))).toEqual(["до отрезка", 41, "вызов модели отклонён", 42, 43, "после отрезка"]);
+    // место беды — её положение в ленте: в живом куске его нет
+    expect(list[2]).toEqual({ t: "trouble", level: "warn", msg: "call", why: "вызов модели отклонён", at: 5 });
+  });
+});
+
+describe("лента страницы по местам записей", () => {
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: история флота и машина сходятся в ленте по местам записей
+  it("эталон 26 · история дала места 1…40, подписка с места 40 — 41…47: в ленте 1…47 без повторов и дыр; новая запись кадром — на месте 48", async () => {
+    await grow(47);
+    lag(() => 40);
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 47)));
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }]);
+    expect(asked("session.watch")).toEqual([{ to: C, after: 40 }]);
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 48" })));
+    expect(places(result.current.events)).toEqual(range(1, 48));
+    expect(result.current.view.rows.at(-1)).toMatchObject({ k: "in", text: "весть 48", key: "48:0" });
+  });
+
+  // чьё: договор — «gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место»
+  it("эталон 26 · gap: страница дочитывает историю после своего места и подписывается с нового", async () => {
+    await grow(47);
+    // история отстаёт при первом чтении; машина записей 41…47 уже не помнит — их отдаёт только история
+    let upto = 40;
+    lag(() => upto);
+    const real = stub;
+    stub = async (name, input, call) => {
+      if (name !== "session.watch" || input.after !== 40) return real(name, input, call);
+      upto = 47;
+      return { seq: 47, gap: true };
+    };
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 47)));
+    expect(asked("session.history")).toEqual([{ to: C, limit: 80 }, { to: C, after: 40, limit: 200 }]);
+    expect(asked("session.watch")).toEqual([{ to: C, after: 40 }, { to: C, after: 47 }]);
+    expect(result.current.error).toBeNull();
+  });
+
+  // чьё: договор — «seq — место последней записи разговора»: кадр, место которого дальше ленты страницы, — дыра
+  it("кадр с местом дальше следующего — дыра: история дочитывает пропущенное, лента без повторов и дыр", async () => {
+    await grow(20);
+    // соединение зрителя, которое теряет один кадр ленты по слову теста
+    let drop = false;
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => open(role, role === "watch" ? { ...o, onFrame: (f) => (drop && f.type === "session.events" ? void (drop = false) : o.onFrame(f)) } : o));
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]));
+    calls.length = 0;
+    // кадр с записью 21 потерян; следующий несёт запись 22
+    drop = true;
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 21" })));
+    expect(places(result.current.events)).toEqual(range(1, 20));
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 22" })));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 22)));
+    expect(asked("session.history")).toEqual([{ to: C, after: 20, limit: 200 }]);
+    expect(asked("session.watch")).toEqual([{ to: C, after: 22 }]);
+  });
+
+  // чьё: устав — ожидаемая ветка «соединение с объектом машины оборвалось — клиенты переподключаются»
+  it("после обрыва соединения — подписка заново с последнего места: записи за время обрыва дочитаны, в ленте 1…N без повторов и дыр", async () => {
+    await grow(20);
+    // соединение зрителя, которое тест рвёт и возвращает: пока оно оборвано, кадры ленты до страницы не доходят
+    let cut = false, back: () => void = () => {};
+    const open = mock.transport.open.bind(mock.transport);
+    vi.spyOn(mock.transport, "open").mockImplementation((role, o) => {
+      if (role !== "watch") return open(role, o);
+      back = () => o.onState?.("open");
+      return open(role, { ...o, onFrame: (f) => void (cut || o.onFrame(f)) });
+    });
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]));
+    cut = true;
+    await act(() => ask(Promise.all([21, 22].map((n) => apiModule.api.call(notice, { to: C, kind: "news", text: `весть ${n}` })))));
+    expect(places(result.current.events)).toEqual(range(1, 20));
+    calls.length = 0;
+    cut = false;
+    act(back);
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 22)));
+    expect(asked("session.watch")).toEqual([{ to: C, after: 20 }]);
+    expect(asked("session.history")).toEqual([]);
+    // лента идёт дальше с нового места
+    await act(() => ask(apiModule.api.call(notice, { to: C, kind: "news", text: "весть 23" })));
+    expect(places(result.current.events)).toEqual(range(1, 23));
+  });
+
+  // чьё: дизайн «Gemini во флоте» — эталон 28, часть страницы: беда из истории стоит в ленте между своими записями
+  it("эталон 28 · беда из истории стоит в ленте страницы между записями 41 и 42", async () => {
+    await grow(41);
+    mock.trouble(C, "warn", "call", "вызов модели отклонён (400)");
+    await grow(43);
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 43)));
+    const list = result.current.events as FeedEvent[];
+    const at = list.findIndex((e) => !isRecord(e) && e.t === "trouble");
+    expect([list[at - 1], list[at + 1]]).toMatchObject([{ seq: 41 }, { seq: 42 }]);
+    const rows = result.current.view.rows;
+    const line = rows.findIndex((r) => r.k === "line" && r.log);
+    expect(rows.slice(line - 1, line + 2)).toMatchObject([{ key: "41:0" }, { k: "line", text: "вызов модели отклонён (400)", tone: "wait" }, { key: "42:0" }]);
+  });
+
+  // чьё: договор — hiddenBy: одно правило на флот — им считают и чтение истории, и лента страницы
+  it("отметка отката, пришедшая кадром, убирает из ленты записи после своего «до»: перечитывать историю незачем", async () => {
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    const before = result.current.view.rows;
+    const last = before.findLast((r) => r.k === "me")!;
+    expect(before.at(-1)!.k).toBe("res");
+    calls.length = 0;
+    await act(() => ask(apiModule.api.call(sessionRewind, { to: C, upto: (last as { uuid: string }).uuid })));
+    const rows = result.current.view.rows;
+    expect(rows.some((r) => r.key === last.key)).toBe(false);
+    expect(rows.at(-1)).toMatchObject({ k: "sys", text: expect.stringMatching(/^Откат к «Допиши раздел про выкладку/) });
+    // всё, что было до выбранного сообщения, на месте — теми же строками
+    expect(rows.slice(0, -1)).toEqual(before.slice(0, before.indexOf(last)));
+    expect(asked("session.history")).toEqual([]);
+  });
+});
+
+describe("история отказала", () => {
+  const talkAt = (callsign: string) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${callsign}`]}><Routes><Route path="/work/:c" element={<Conversation callsign={callsign} />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+  };
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: отказ истории не отнимает живую сессию
+  it("слова отказа на месте ленты; живая лента идёт с места машины и ввод работает", async () => {
+    mock.setAnalyticsDown(true);
+    talkAt("site@laptop");
+    expect(await screen.findByText(/Аналитика недоступна/)).toBeTruthy();
+    // подписка без места: история не прочитана — место называет машина
+    await waitFor(() => expect(calls.filter((c) => c.name === "session.watch" && c.done).map((c) => c.input)).toEqual([{ to: "site@laptop" }]));
+    // сессия работает: её ответ приходит кадром и встаёт в ленту под словами отказа
+    await act(async () => void mock.tick());
+    expect(await screen.findByText(/Берусь: подвал сайта/)).toBeTruthy();
+    expect(screen.getByText(/Аналитика недоступна/)).toBeTruthy();
+    // ввод работает: сообщение уходит занятой сессии и встаёт в очередь
+    const box = screen.getByLabelText("Сообщение сессии");
+    fireEvent.change(box, { target: { value: "И подвал" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector('.me[data-state="queued"]')?.textContent).toContain("И подвал"));
+    expect(document.querySelectorAll(".me")).toHaveLength(1);
+  });
+});

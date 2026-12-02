@@ -147,7 +147,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       const r = JSON.parse(l) as TalkRecord;
       if (r.kind !== "tool") continue;
       for (const p of r.pics ?? []) if (p.hash) hashes.add(p.hash);
-      if (r.more) hashes.add(r.more);
+      if (r.more?.hash) hashes.add(r.more.hash);
     }
     const waiting = [...hashes].filter((h) => existsSync(join(dir, h)));
     if (!waiting.length) return;

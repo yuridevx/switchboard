@@ -34,7 +34,7 @@ function talkAt(callsign: string, extra?: ReactNode) {
   );
 }
 // разговор из мока: waitFor двигает часы теста, пока не придёт ответ
-const history = (c: string) => waitFor(async () => (await apiModule.api.call(sessionHistory, { to: c, limit: 200 })).events);
+const history = (c: string) => waitFor(async () => (await apiModule.api.call(sessionHistory, { to: c, limit: 200 })).records);
 const box = () => screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement;
 /** Открыть шаг отката у последнего сообщения человека в ленте. */
 async function openRewind() {
@@ -74,7 +74,9 @@ describe("шаг отката", () => {
     const after = await history("docs@laptop");
     expect(after.length).toBeLessThan(before.length);
     // текст вернувшегося сообщения в разговоре больше не стоит: оно и всё после него ушло
-    expect(after.some((e: any) => e.message?.content === box().value)).toBe(false);
+    expect(after.some((r) => r.kind === "in" && r.text === box().value)).toBe(false);
+    // откат — отметка разговора: записи после выбранного сообщения скрыты ею, сама отметка — последняя запись
+    expect(after.at(-1)).toMatchObject({ kind: "mark", what: "open", upto: after.at(-2)!.seq });
     await waitFor(() => expect(screen.getByText(/^Откат к «/)).toBeTruthy());
   });
 

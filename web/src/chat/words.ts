@@ -1,36 +1,10 @@
-// Слова ленты таблицами: что сказал SDK → что видит человек. Незнакомое значение показывается как есть.
+// Слова ленты и панели таблицами: что сказала машина → что видит человек. Незнакомое значение показывается как есть.
 
-export const API_ERRORS: Record<string, string> = {
-  authentication_failed: "Вход в claude не действует",
-  billing_error: "Проблема с оплатой подписки",
-  rate_limit: "Лимит подписки исчерпан",
-  overloaded: "Серверы Anthropic перегружены",
-  server_error: "Ошибка сервера Anthropic",
-  invalid_request: "Запрос отклонён API",
-  model_not_found: "Модель не найдена",
-  max_output_tokens: "Ответ упёрся в предел длины",
-  account_on_hold: "Аккаунт приостановлен",
-  unknown: "Неизвестная ошибка API",
-};
-
-export const REFUSAL_AREAS: Record<string, string> = { bio: "биология и химия", chem: "химия", weapons: "оружие", self_harm: "самоповреждение", cyber: "кибербезопасность" };
-
-/** Почему ход отвечает запасная модель: {m} — модель сессии. */
-export const FALLBACK_WHY: Record<string, string> = {
-  model_not_found: "{m} недоступна",
-  permission_denied: "{m} недоступна организации",
-  overloaded: "{m} перегружена",
-  server_error: "{m} не ответила (сбой сервера)",
-  last_resort: "{m} не ответила (ошибка)",
-  model_blocked: "{m} временно отключена",
-};
-
-/** Конец фоновой задачи: слово и тон строки. */
+/** Конец фоновой работы словами договора: слово и тон строки. Работа, итога которой харнес не назвал (gone), строки не даёт. */
 export const TASK_END: Record<string, [string, "ok" | "bad" | "wait"]> = {
-  completed: ["Задача завершена", "ok"],
+  done: ["Задача завершена", "ok"],
   failed: ["Задача упала", "bad"],
   stopped: ["Задача остановлена", "wait"],
-  killed: ["Задача оборвана", "wait"],
 };
 
 /** Части контекста в панели своими подписями. */
@@ -60,11 +34,3 @@ export const STATUS_LABELS: Record<string, string> = {
   "Setting sources": "Настройки",
   Memory: "Память",
 };
-
-/** Подпись модели: claude-opus-5-5[1m] → Opus 5.5. */
-export function modelName(model: unknown): string {
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?/.exec(String(model ?? ""));
-  if (!m) return String(model ?? "");
-  return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
-}
-

@@ -15,7 +15,7 @@ import { useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Conversation, pairKey } from "./Conversation.tsx";
-import { Diff, Pics, TodoList } from "./Feed.tsx";
+import { Diff, TodoList } from "./Feed.tsx";
 import { HtmlFrame } from "./html.tsx";
 import { Inspector } from "./Inspector.tsx";
 import type { Talk } from "./talk.ts";
@@ -76,14 +76,7 @@ describe("ввод: вложения и возврат текста", () => {
   });
 });
 
-describe("лента: картинки, правка, документ, список дел", () => {
-  it("картинка ленты открывается целиком листом страницы, новой вкладки нет", () => {
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    page(<Pics pics={["data:image/png;base64,iVBORw0KGgo="]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Открыть картинку целиком" }));
-    expect(open).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-step="file"] img.filepic')).toBeTruthy();
-  });
+describe("лента: правка, документ, список дел", () => {
   it("правка: общий кусок свёрнут строкой с числом; нажатие раскрывает правку целиком", () => {
     const before = Array.from({ length: 12 }, (_, i) => `строка ${i}`).join("\n");
     page(<Diff before={before} after={before.replace("строка 11", "новая 11")} />);

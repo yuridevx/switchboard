@@ -8,12 +8,11 @@ import {
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
 import { todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
-import { agentSteps, deniedWhy, editStat, isAgent, isDenied, isShell, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
+import { agentSteps, answeredWith, deniedWhy, editsOf, editStat, isAgent, isDenied, isShell, readText, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { duration, kilo, nActions, plural } from "../lib/time.ts";
-import { MODES } from "../common.tsx";
-import { diffLines, editsOf } from "./diff.ts";
-import { SEND_TOOL, SITE_TOOL } from "@sb/protocol";
-import { Attachment, Sent, Sheet, Site } from "./files.tsx";
+import { diffLines } from "./diff.ts";
+import { fleetTool } from "@sb/protocol";
+import { Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
 
@@ -58,18 +57,6 @@ const Icon = ({ name, size = 15 }: { name?: string; size?: number }) => {
   return <I size={size} stroke={1.7} style={{ flex: "none" }} data-icon={name && ICONS[name] ? name : "tool"} />;
 };
 
-/** Картинки сообщения: по нажатию — целиком, тем же листом, что и файл сессии. */
-function Pic({ src }: { src: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <button type="button" className="picbtn" aria-label="Открыть картинку целиком" onClick={() => setOpen(true)}><img className="pic" src={src} alt="" /></button>
-      <Sheet title="Картинка" opened={open} onClose={() => setOpen(false)}><img className="filepic" src={src} alt="" /></Sheet>
-    </>
-  );
-}
-export const Pics = ({ pics }: { pics: string[] }) => <>{pics.map((p, i) => <Pic key={i} src={p} />)}</>;
-
 const mark = (k: string) => (k === "old" ? "− " : k === "new" ? "+ " : "  ");
 
 /** Правка: было и стало одной лентой; общие куски свёрнуты до числа строк, нажатие раскрывает правку целиком. */
@@ -98,11 +85,10 @@ function Long({ text }: { text: string }) {
 /** Вопрос модели человеку и то, что на него ответили. */
 function Asked({ tool }: { tool: Tool }) {
   const qs = ((tool.input?.questions ?? []) as Array<{ question?: string; options?: Array<{ label?: string }> }>);
-  const said = tool.result && !tool.result.error ? tool.result.text : "";
   return (
     <>
       {qs.map((q, i) => <Text key={i} size="sm">{q.question}</Text>)}
-      {tool.result?.error && !isDenied(tool) ? null : tool.result ? <Text size="sm" fw={600}>{isDenied(tool) ? `отклонено${deniedWhy(tool) ? `: ${deniedWhy(tool)}` : ""}` : `отвечено: ${said.replace(/^User has answered your questions:\s*/, "").slice(0, 400)}`}</Text> : <Text size="sm" className="muted">ждёт ответа</Text>}
+      {tool.result?.error && !isDenied(tool) ? null : tool.result ? <Text size="sm" fw={600}>{isDenied(tool) ? `отклонено${deniedWhy(tool) ? `: ${deniedWhy(tool)}` : ""}` : `отвечено: ${answeredWith(tool).slice(0, 400)}`}</Text> : <Text size="sm" className="muted">ждёт ответа</Text>}
     </>
   );
 }
@@ -118,31 +104,30 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   const pics = tool.result?.pics ?? [];
   const [html, setHtml] = useState(false);
   let body: ReactNode;
-  if (look.body === "command") body = <><Hint text={input.description} /><pre>{tool.name === "PowerShell" ? "PS>" : "$"} {String(input.command ?? "")}</pre>{out && <pre>{out}</pre>}</>;
+  if (look.body === "command") body = <><Hint text={input.description} /><pre>$ {String(input.command ?? "")}</pre>{out && <pre>{out}</pre>}</>;
   else if (look.body === "diff") {
     const edits = editsOf(input);
     const text = edits.length === 1 ? edits[0]!.after : "";
-    const path = String(input.file_path ?? "");
-    // записанный файл показывается тем же правилом, что отправленный: страница — в песочнице, SVG — картинкой
-    const kind = tool.name === "Write" ? showKind(extOf(path), text) : null;
+    const path = String(input.path ?? "");
+    // файл, записанный целиком, показывается тем же правилом, что отправленный: страница — в песочнице, SVG — картинкой
+    const kind = typeof input.content === "string" ? showKind(extOf(path), text) : null;
     const page = kind === "html" || kind === "image" ? kind : null;
     body = (
       <>
-        {input.replace_all ? <Hint text="все вхождения" /> : null}
-        {input.cell_id ? <Hint text={`ячейка ${input.cell_id}`} /> : null}
+        {input.all ? <Hint text="все вхождения" /> : null}
         {page && <button type="button" className="linkbtn" aria-pressed={html} onClick={() => setHtml((v) => !v)}>{html ? "Код" : "Просмотр"}</button>}
         {html && page === "image" ? <SvgView code={text} title={path} /> : html ? <HtmlFrame html={text} title={path} />
           : edits.map((e, i) => (e.before != null ? <Diff key={i} before={e.before} after={e.after} /> : <pre key={i} className="diff-new">{e.after}</pre>))}
         <ErrorText tool={tool} />
       </>
     );
-  } else if (look.body === "read") body = out ? <Md text={"```" + (/\.(\w+)$/.exec(String(input.file_path ?? ""))?.[1] ?? "") + "\n" + out.replace(/^\s*\d+[→\t]/gm, "") + "\n```"} /> : null;
+  } else if (look.body === "read") body = out ? <Md text={"```" + (/\.(\w+)$/.exec(String(input.path ?? ""))?.[1] ?? "") + "\n" + readText(tool) + "\n```"} /> : null;
   else if (look.body === "todos") body = <><TodoList todos={(input.todos as Todo[]) ?? []} /><ErrorText tool={tool} /></>;
   else if (look.body === "agent") body = <>{input.prompt && <pre>{String(input.prompt)}</pre>}<Rows rows={tool.steps} view={view} />{out && <Md text={out} />}</>;
   else if (look.body === "plan") body = <><Md text={String(input.plan ?? "")} /><ErrorText tool={tool} /></>;
   else if (look.body === "ask") body = <><Asked tool={tool} /><ErrorText tool={tool} /></>;
   else body = <>{look.body === "output" && <Hint text={input.prompt} />}{look.body === "plain" && Object.keys(input).length > 0 && <pre>{JSON.stringify(input, null, 2)}</pre>}{out && <pre>{out}</pre>}</>;
-  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{deniedWhy(tool) ? `: ${deniedWhy(tool)}` : ""}</Text>}{body}<Pics pics={pics} /></>;
+  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{deniedWhy(tool) ? `: ${deniedWhy(tool)}` : ""}</Text>}{body}{pics.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}</>;
 }
 
 /** Список дел. В доке над вводом он свёрнут до «N из M» и текущего дела и раскрывается списком. */
@@ -170,7 +155,7 @@ export function TodoList({ todos, fold }: { todos: Todo[]; fold?: boolean }) {
   );
 }
 
-/** Сколько идёт инструмент: от времени его вызова на машине — после перезагрузки страницы и с другого устройства то же; времени вызова в событии нет — то, что сказал SDK. */
+/** Сколько идёт инструмент: от времени его вызова на машине — после перезагрузки страницы и с другого устройства то же; времени вызова нет — то, что сказал харнес. */
 export const toolSecs = (tool: Pick<Tool, "at" | "secs">, now: number): number => (tool.at !== undefined ? Math.max(0, Math.floor((now - tool.at) / 1000)) : (tool.secs ?? 0));
 function Running({ tool }: { tool: Tool }) {
   const [now, setNow] = useState(Date.now());
@@ -184,7 +169,7 @@ function Running({ tool }: { tool: Tool }) {
 
 const TOOL_STATE_WORD: Record<string, string> = { denied: "отклонено", error: "ошибка", stopped: "остановлено", bg: "в фоне" };
 /** Чего ждёт вызов от человека: план — одобрения, остальное — разрешения. */
-const stateWord = (state: string, tool: Tool) => (state === "wait" ? (tool.name === "ExitPlanMode" ? "ждёт одобрения" : "ждёт разрешения") : TOOL_STATE_WORD[state]);
+const stateWord = (state: string, tool: Tool) => (state === "wait" ? (tool.kind === "plan" ? "ждёт одобрения" : "ждёт разрешения") : TOOL_STATE_WORD[state]);
 
 function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   const env = useContext(Env);
@@ -269,9 +254,9 @@ function Reply({ parts, view }: { parts: Part[]; view: View }) {
   for (const p of parts) {
     if (p.k === "tool") {
       // отправленный файл — содержимое для человека: стоит в ленте сам, а не строкой в стопке вызовов
-      const name = view.tools[p.id]?.name;
-      if (name === SEND_TOOL) (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]!} md={(t) => <Md text={t} />} />));
-      else if (name === SITE_TOOL) (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]!} />));
+      const sent = fleetTool(view.tools[p.id]?.name);
+      if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]!} md={(t) => <Md text={t} />} />));
+      else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]!} />));
       else stack.push(p.id);
       continue;
     }
@@ -291,7 +276,9 @@ function Reply({ parts, view }: { parts: Part[]; view: View }) {
   );
 }
 
-const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", queued: "в очереди", taken: "доставлено", cancelled: "снято с очереди", lost: "не ушло" };
+/** Сообщение ждёт в очереди ввода сессии или снято с неё. */
+const QUEUE_NOTE = { queued: "в очереди", cancelled: "снято с очереди" };
+const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", lost: "не ушло", ...QUEUE_NOTE };
 
 function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const env = useContext(Env);
@@ -306,7 +293,6 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
     <div className={`me${dim ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-state={state}>
       {other && <div className="me-from mono">{other.replace(/^.*~/, "")}</div>}
       <Long text={r.text} />
-      <Pics pics={r.pics} />
       {r.files?.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}
       {mark && !rewind && !note && <div className="me-note">{mark}</div>}
       {rewind && <div className="me-note">{mark}<button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button></div>}
@@ -322,22 +308,18 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   );
 }
 
-const VIA: Record<string, string> = { session: "сессия", owner: "вам", service: "служба" };
-/** Вид входящего от флота словом; у обычного сообщения слова нет. */
-/** Режим разрешений отправителя словами страницы: SDK зовёт режимы по-своему. */
-const SDK_MODE: Record<string, string> = { bypassPermissions: "all", default: "ask", plan: "plan", acceptEdits: "edits", auto: "auto" };
-const modeWord = (tag: string) => MODES.find(([m]) => m === (SDK_MODE[tag] ?? tag))?.[1] ?? tag;
+const VIA: Record<string, string> = { session: "сессия", service: "служба" };
 
 /** Сообщение от сессии флота или службы: разметкой; длинное свёрнуто и сворачивается обратно. */
 function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
   const env = useContext(Env);
   const [whole, setWhole] = useState(false);
-  const long = r.via !== "owner" && r.text.length > LONG;
+  const long = r.text.length > LONG;
   return (
     <div className={`peer via-${r.via}`}>
       <Text size="xs" className="muted peer-from">
         {r.via === "session" ? <Icon name="messages-square" size={13} /> : null}
-        <span><span className="mono">{r.from ? (env.name?.(r.from) ?? r.from) : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.tag ? ` · ${modeWord(r.tag)}` : ""}{r.at ? ` · ${r.at}` : ""}</span>
+        <span><span className="mono">{r.from ? (env.name?.(r.from) ?? r.from) : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
       </Text>
       <div className={long && !whole ? "peer-clamp" : undefined}><Md text={r.text} /></div>
       {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
@@ -365,7 +347,7 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const name = env.name?.(r.from) ?? r.from;
   const long = r.text.length > LONG;
   // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
-  const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => /(^|__)answer$/.test(t.name ?? "") && t.input?.ask === r.ref) : undefined;
+  const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;
   return (
     <div className={`pcard pk-${r.kind ?? "message"}`} role="group" aria-label={`${look.word ?? "Сообщение"} от ${name}`}>
       <div className="pcard-head">
@@ -373,7 +355,7 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={`#/work/${r.from}`}>{name}</a> : <span className="pcard-from mono">{name}</span>}
         {r.kind === "ticket" && r.ref && <span className="pcard-ref mono">{r.ref}</span>}
-        {r.at && <span className="pcard-at">{r.at}</span>}
+        {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
       </div>
       <div className={long && !whole ? "peer-clamp" : undefined}>{r.kind === "question" ? <div className="pcard-plain">{r.text}</div> : <Md text={r.text} />}</div>
@@ -392,7 +374,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "me":
       return <Mine r={r} />;
     case "in":
-      // входящее от флота несёт вид — карточка вида; сообщение другого устройства человека и запись без вида — прежней строкой
+      // входящее от флота несёт вид — карточка вида; слова машины и сообщение без вида — строкой с отправителем
       return r.kind ? <PeerCard r={r} view={view} /> : <Incoming r={r} />;
     case "reply":
       return <Reply parts={r.parts} view={view} />;
@@ -468,7 +450,7 @@ export function Rows({ rows, view }: { rows: Item[]; view: View }) {
 /** Хвост ленты: что сессия делает прямо сейчас, пока в записи этого ещё нет. */
 export function Tail({ view, compacting }: { view: View; compacting?: boolean }) {
   if (compacting || view.compacting) return <div className="sysline"><IconArchive size={14} /> Сжимаю контекст…</div>;
-  // пока модель думает, SDK называет оценку числа токенов размышления
+  // пока модель думает, харнес называет оценку числа токенов размышления
   if (view.thinking !== null) return <div className="sysline"><IconBrain size={14} /> Размышляет…{view.thinking > 0 && <span className="muted"> {kilo(view.thinking)} токенов</span>}</div>;
   return null;
 }

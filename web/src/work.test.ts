@@ -2,7 +2,8 @@
 import type { SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { fold } from "./chat/fold.ts";
-import { got, reply, say, use, type Ev } from "./mock/convo.ts";
+import type { Live } from "@sb/protocol";
+import { got, reply, say, seated, use, type Ev } from "./mock/convo.ts";
 import { clampList, LIST_MIN, pickOpen, TALK_MIN } from "./screens/Work.tsx";
 import { runningOf } from "./session/Dock.tsx";
 
@@ -28,16 +29,17 @@ describe("«Работа»: что открыть самой", () => {
 
 describe("«Идут сейчас»", () => {
   const T = 1_800_000_000_000;
-  const started = (id: string, tool: string | undefined, type: string, bg: boolean, at: number): Ev => ({ type: "system", subtype: "task_started", uuid: "s" + id, task_id: id, ...(tool ? { tool_use_id: tool } : {}), description: id, task_type: type, is_backgrounded: bg, timestamp: new Date(at).toISOString() }) as Ev;
+  const feed = (events: Ev[]) => fold(seated(events, "site@laptop"));
+  const started = (id: string, call: string | undefined, agent: boolean, bg: boolean, at: number): Live => ({ t: "task", id, ...(call ? { call } : {}), title: id, ...(agent ? { agent } : {}), bg, at });
   it("незаконченные задачи и субагент без задачи — по строке, по порядку запуска; законченные уходят", () => {
     const events: Ev[] = [
-      say("проверь", T), reply([use("a1", "Agent", { description: "первый", subagent_type: "Explore" }), use("a2", "Agent", { description: "второй" }), use("a3", "Agent", { description: "третий" })], T + 1),
-      started("t2", "a2", "local_agent", false, T + 20), started("t1", "a1", "local_agent", false, T + 10), started("bg", undefined, "local_bash", true, T + 30),
+      say("проверь", T), reply([use("a1", "Agent", "agent", { description: "первый", subagent_type: "Explore" }), use("a2", "Agent", "agent", { description: "второй" }), use("a3", "Agent", "agent", { description: "третий" })], T + 1),
+      started("t2", "a2", true, false, T + 20), started("t1", "a1", true, false, T + 10), started("bg", undefined, false, true, T + 30),
     ];
-    const v = fold(events);
+    const v = feed(events);
     expect(runningOf(v).map((r) => r.id)).toEqual(["a3", "t1", "t2", "bg"]);
     expect(runningOf(v).find((r) => r.id === "t1")?.tool?.input?.subagent_type).toBe("Explore");
-    const after = fold([...events, got("a3", "готово", T + 40), { type: "system", subtype: "task_updated", uuid: "upd-t1", task_id: "t1", patch: { status: "completed" } } as Ev]);
+    const after = feed([...events, got("a3", "готово", T + 40), { t: "task", id: "t1", end: "done" }]);
     expect(runningOf(after).map((r) => r.id)).toEqual(["t2", "bg"]);
   });
 });

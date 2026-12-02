@@ -2,9 +2,25 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, CLAUDE, machineOf, newId, Refusal, CHANNELS, MODE_WORD } from "@sb/protocol";
+  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNELS, MODE_WORD, visible } from "@sb/protocol";
+import type { Ev } from "./convo.ts";
 
-type Ev = Record<string, any>;
+/** Вход инструмента Claude Code из общих полей рода действия — в файле разговора он лежит как у харнеса. */
+const native = (kind: string, i: Record<string, unknown>): Record<string, unknown> =>
+  kind === "command" ? { command: i.command, description: i.description } : kind === "read" ? { file_path: i.path } : kind === "edit" ? { file_path: i.path, old_string: i.old, new_string: i.new }
+  : kind === "search" ? { pattern: i.query, path: i.path, glob: i.glob } : i;
+/** Разговор мока файлом разговора Claude Code: в таком виде его хранит точка архива — сообщения человека и модели, вызовы и их результаты; концов хода в файле нет. */
+export function claudeFile(records: TalkRecord[]): Array<Record<string, any>> {
+  return visible(records).flatMap((r): Array<Record<string, any>> => {
+    const base = { uuid: `r${r.seq}`, timestamp: new Date(r.at).toISOString(), ...(r.under ? { parent_tool_use_id: r.under } : {}) };
+    if (r.kind === "in") return [{ ...base, type: "user", uuid: r.id ?? base.uuid, message: { role: "user", content: r.tag ? `<fleet from="${r.from}" kind="${r.tag.kind}">\n${r.text}\n</fleet>` : r.text } }];
+    if (r.kind === "tool") return [{ ...base, type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: r.id, content: r.text, ...(r.error ? { is_error: true } : {}) }] } }];
+    if (r.kind !== "out") return [];
+    const content = r.parts.map((p) => (p.t === "text" ? { type: "text", text: p.text } : p.t === "think" ? { type: "thinking", thinking: p.text } : { type: "tool_use", id: p.id, name: p.tool, input: native(p.kind, p.input) }));
+    const usage = r.usage && { input_tokens: r.usage.in, output_tokens: r.usage.out, cache_read_input_tokens: r.usage.cached ?? 0, cache_creation_input_tokens: r.usage.written ?? 0 };
+    return [{ ...base, type: "assistant", message: { id: `msg_${r.seq}`, role: "assistant", model: r.model, content, ...(usage ? { usage } : {}) } }];
+  });
+}
 export type MockCtx = {
   /** ручной порядок траты аккаунтов Claude */ spend: { order: string[] | null };
   now: () => number; T: number; ME: string; MY_ADDR: string;
@@ -12,7 +28,8 @@ export type MockCtx = {
   keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
   prefs: Record<"me" | "fleet", Record<string, unknown>>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => Array<{ t: number; part: string; level: "info" | "warn" | "error"; msg: string; machine: string; trace: string }>;
-  talk: (c: string) => Ev[]; talks: Map<string, Ev[]>;
+  /** разговор сессии записями и запись в него: место записи ставит мок флота */
+  talk: (c: string) => TalkRecord[]; emit: (c: string, items: readonly Ev[]) => unknown;
   need: <T>(v: T | undefined, why: string) => T; mach: (f: Frame) => string; sess: (f: Frame) => { c: string; s: SessionRow };
   delta: (d: object) => void; setRow: (c: string, patch: Partial<SessionRow> | null) => void;
   row: (callsign: string, state: SessionRow["state"], project: string | undefined, r?: Record<string, unknown>) => SessionRow;
@@ -279,7 +296,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       const key = f.key ?? src.key, model = f.model ?? (src.key ? src.model : undefined);
       if (!key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      c.talks.set(cs, [...c.talk(src.callsign)]);
+      // поднятая сессия продолжает разговор точки: записи встают в её разговор на свои места
+      c.emit(cs, visible(c.talk(src.callsign)).map(({ talk: _talk, seq: _seq, session: _session, ...r }) => r as Ev));
       sessions[cs] = c.row(cs, "idle", src.project, { title: src.title, cwd: f.cwd ?? src.cwd, last: now(), since: now(), model });
       sessions[cs].spec = { ...sessions[cs].spec, key };
       c.delta({ sessions: [{ callsign: cs, row: sessions[cs] }] });
@@ -298,7 +316,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       const found = archive.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since)).flatMap((a) => {
         const row = { ...a, live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped" };
         if (!q) return [row];
-        const line = c.talk(a.callsign).flatMap((e) => (e.type === "assistant" ? (e.message.content as any[]).filter((b) => b.type === "text").map((b) => String(b.text)) : typeof e.message?.content === "string" ? [e.message.content] : [])).flatMap((t) => t.split("\n")).find((l) => l.toLowerCase().includes(q));
+        const line = claudeFile(c.talk(a.callsign)).flatMap((e) => (e.type === "assistant" ? (e.message.content as any[]).filter((b) => b.type === "text").map((b) => String(b.text)) : typeof e.message?.content === "string" ? [e.message.content] : [])).flatMap((t) => t.split("\n")).find((l) => l.toLowerCase().includes(q));
         const hit = line ?? (a.title?.toLowerCase().includes(q) ? a.title : undefined);
         return hit ? [{ ...row, hit: hit.slice(0, 160), hitPoint: `p${Math.max(1, a.points - 1)}` }] : [];
       });
@@ -306,7 +324,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     },
     "points.history": (f) => {
       const s = c.need(archive.find((a) => a.sid === f.sid), "такой сессии в архиве нет");
-      const all = c.talk(s.callsign).length ? c.talk(s.callsign) : [{ type: "user", uuid: "h1", message: { role: "user", content: "Продолжи с прошлого раза." } }, { type: "assistant", uuid: "h2", message: { id: "mh2", content: [{ type: "text", text: `Работа по «${s.title}» доведена до точки. Тесты зелёные.` }] } }, { type: "result", uuid: "h3", duration_ms: 41_000 }];
+      const file = claudeFile(c.talk(s.callsign));
+      const all = file.length ? file : [{ type: "user", uuid: "h1", message: { role: "user", content: "Продолжи с прошлого раза." } }, { type: "assistant", uuid: "h2", message: { id: "mh2", content: [{ type: "text", text: `Работа по «${s.title}» доведена до точки. Тесты зелёные.` }] } }];
       const end = f.before ? Math.max(0, all.findIndex((e) => e.uuid === f.before)) : all.length;
       const start = Math.max(0, end - (f.limit ?? 80));
       return { events: all.slice(start, end), more: start > 0, point: f.point ?? `p${s.points}` };

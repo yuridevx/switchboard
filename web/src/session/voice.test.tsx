@@ -1,10 +1,10 @@
 // Разговор голосом: что звучит из ответа, когда реплика уходит сообщением и с какой срочностью, когда рот молчит,
-// когда голос выключается сам. Хук — на поддельном поставщике речи: тест сам зовёт уши и рот; лента — настоящая свёртка событий SDK.
+// когда голос выключается сам. Хук — на поддельном поставщике речи: тест сам зовёт уши и рот; лента — настоящая свёртка записей и живых кусков.
 import type { Ask, SessionRow } from "@sb/protocol";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { fold } from "../chat/fold.ts";
-import { done, reply, say, text, type Ev } from "../mock/convo.ts";
+import { done, reply, say, seated, text, type Ev } from "../mock/convo.ts";
 import type { Hearing, Speaking, Speech } from "../speech/contract.ts";
 import { phraseMouth, phrases } from "../speech/mouth.ts";
 import { IDLE_MS, spoken, useVoice, type VoiceIn } from "./voice.ts";
@@ -12,11 +12,10 @@ import { IDLE_MS, spoken, useVoice, type VoiceIn } from "./voice.ts";
 const T = 1_800_000_000_000;
 const MARKUP = /[*_`#|]/;
 
-/** Начало живого ответа и кусок его текста — как их шлёт SDK потоком. */
-const start = (id: string): Ev => ({ type: "stream_event", event: { type: "message_start", message: { id } } }) as Ev;
-const delta = (t: string): Ev => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } }) as Ev;
-/** Готовое сообщение ответа с тем же id, что у живого: заменяет живой текст. */
-const final = (id: string, t: string): Ev => ({ type: "assistant", uuid: "u-" + id, message: { id, role: "assistant", content: [text(t)] } }) as Ev;
+/** Кусок текста ответа, который ещё пишется, — живой печатью ленты. */
+const delta = (t: string): Ev => ({ t: "delta", part: "text", text: t });
+/** Запись ответа: встаёт на место живой печати. */
+const final = (t: string): Ev => reply([text(t)], T);
 
 const row = (state: SessionRow["state"], ask?: Ask): SessionRow => ({
   callsign: "site@laptop", state, spec: { name: "site", cwd: "/w" } as SessionRow["spec"], by: "~a@b.c", since: T, ...(ask ? { ask } : {}),
@@ -44,7 +43,7 @@ function voiceOn(events: Ev[], state: SessionRow["state"] = "busy") {
   const f = fakeSpeech();
   const send = vi.fn(), words = vi.fn(), failed = vi.fn();
   let s = row(state);
-  const props = (): VoiceIn => ({ s, view: fold(events), speech: f.speech, send, words, failed });
+  const props = (): VoiceIn => ({ s, view: fold(seated(events, "site@laptop")), speech: f.speech, send, words, failed });
   const h = renderHook((p: VoiceIn) => useVoice(p), { initialProps: props() });
   act(() => h.result.current.toggle());
   const show = (next: Partial<{ state: SessionRow["state"]; ask: Ask }> = {}) => {
@@ -73,7 +72,7 @@ describe("голос: реплика человека", () => {
 
   it("эталон 2 · перебил речь: рот молчит сразу на первом слове; реплика уходит «сейчас» с прозвучавшими словами", () => {
     const v = voiceOn([say("расскажи", T)]);
-    v.push(start("msg1"), delta("Первая фраза. Вторая фраза. Третья"));
+    v.push(delta("Первая фраза. Вторая фраза. Третья"));
     v.show();
     expect(v.log.add).toEqual(["Первая фраза. Вторая фраза. Третья"]);
     expect(v.h.result.current.state).toBe("speaking");
@@ -96,7 +95,7 @@ describe("голос: реплика человека", () => {
     expect(a.send).toHaveBeenCalledWith("ещё одно", undefined, {});
     // рот договорил и замолчал, сессия работает дальше
     const b = voiceOn([say("сделай", T)]);
-    b.push(start("msg1"), delta("Берусь за работу."));
+    b.push(delta("Берусь за работу."));
     b.show();
     expect(b.log.add).toHaveLength(1);
     b.mouth((m) => m.spoken("Берусь за работу."));
@@ -119,14 +118,14 @@ describe("голос: что звучит", () => {
   });
 
   it("эталон 5а · звучит только новое: голос включён в сессии с готовым ответом — рту ничего не ушло", () => {
-    const v = voiceOn([say("вопрос", T), reply([text("Уже сказанный ответ.")], T + 1_000), done(T + 2_000, 2_000, 0.01, 1, 1_000)], "idle");
+    const v = voiceOn([say("вопрос", T), reply([text("Уже сказанный ответ.")], T + 1_000), done(T + 2_000, 2_000)], "idle");
     v.show();
     expect(v.log.add).toEqual([]);
   });
 
   it("эталон 5б · звучит только новое: остаток прерванного ответа не звучит, ответ на новое сообщение — звучит", () => {
     const v = voiceOn([say("первый вопрос", T)]);
-    v.push(start("msg1"), delta("Первая фраза. "));
+    v.push(delta("Первая фраза. "));
     v.show();
     expect(v.log.add).toEqual(["Первая фраза. "]);
     v.ears((e) => e.words("подожди"));
@@ -136,11 +135,11 @@ describe("голос: что звучит", () => {
     v.ears((e) => e.turn("подожди, другой вопрос"));
     v.push(delta("Третья фраза. "));
     v.show();
-    // новое сообщение человека в ленте, следом — готовый текст прерванного ответа
-    v.push(say("подожди, другой вопрос", T + 5_000), final("msg1", "Первая фраза. Вторая фраза. Третья фраза. Четвёртая."));
+    // новое сообщение человека в ленте, следом — запись прерванного ответа: она встаёт на место его печати, до сообщения
+    v.push(say("подожди, другой вопрос", T + 5_000), final("Первая фраза. Вторая фраза. Третья фраза. Четвёртая."));
     v.show();
     expect(v.log.add).toEqual(["Первая фраза. "]);
-    v.push(start("msg2"), delta("Новый ответ."));
+    v.push(delta("Новый ответ."));
     v.show();
     expect(v.log.add).toEqual(["Первая фраза. ", "Новый ответ."]);
   });
@@ -173,7 +172,7 @@ describe("голос: вопрос, выключение, отказ", () => {
 
   it("эталон 7 · выключил — тишина: рот остановлен, уши остановлены, состояние off", () => {
     const v = voiceOn([say("расскажи", T)]);
-    v.push(start("msg1"), delta("Долгий ответ идёт. "));
+    v.push(delta("Долгий ответ идёт. "));
     v.show();
     expect(v.h.result.current.state).toBe("speaking");
     act(() => v.h.result.current.toggle());

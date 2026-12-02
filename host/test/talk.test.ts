@@ -363,7 +363,7 @@ describe("файл разговора и история флота", () => {
       ]);
       const [shot, big] = talk(s).filter((r) => r.kind === "tool");
       expect(shot).toMatchObject({ id: "t1", text: "снимок", pics: [{ name: "image-2.png", hash: sha(png), size: png.length }] });
-      expect(big).toMatchObject({ id: "t2", more: sha(Buffer.from(long)) });
+      expect(big).toMatchObject({ id: "t2", more: { name: "output.txt", hash: sha(Buffer.from(long)), size: Buffer.byteLength(long) } });
       expect((big as { text: string }).text).toBe(long.slice(0, TEXT_MAX));
       // запись с вложениями в истории — содержимое обоих уже в хранилище: загрузки шли раньше строки записи
       await shipped(s, "talk-2026-10-30.jsonl");
