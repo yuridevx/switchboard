@@ -1,7 +1,7 @@
 // «Флот → План»: календарь подписок Claude на две недели. Столбец — день; строка — аккаунт Claude.
 // Строка — сплошная лента окон аккаунта с чёткими границами: окно — отрезок между двумя обнулениями счётчика. Окно 10x — светлый блок,
 // дни на 5x — низкий блок. Граница блока и есть сброс. У идущего окна залито потраченное; у аккаунта в плане на нём ещё черта темпа и недобор до неё —
-// те же, что в строке аккаунта на вкладке «Claude», — и номер: место аккаунта в очереди траты.
+// те же, что в строке аккаунта на вкладке «Аккаунты», — и номер: место аккаунта в очереди траты.
 // События — флажки на границах: ▲ ваш апгрейд, ◆ откат в день оплаты; подпись со временем — в своей полосе над лентой, при тесноте — под лентой.
 // Наведение: вертикальная линия через все строки, подпись рядом с указателем — время, а на блоке или флажке — что это. Нажатие — пояснение под календарём.
 // Выключатель у имени — «в плане»: аккаунт вне плана остаётся строкой на своём месте со всеми окнами, приглушённо; аккаунт без счёта — строка с загрузкой счёта.
@@ -81,7 +81,7 @@ function Calendar({ rows, admin, onPlan, onBill }: { rows: Row[]; admin: boolean
               </span>
             </div>
             {list.map(({ c, p, rank }) => {
-              const who = short(c.name), on = !!p?.on, spent = meterOf(c.limits).week?.used ?? 0;
+              const who = short(c.name), on = !!p?.on, week = meterOf(c.limits).week, spent = week?.used ?? 0;
               // подписи флажков: над лентой; если рядом с предыдущей не помещается — под лентой
               let above = -Infinity, below = -Infinity;
               const labels = flags(p).map((s) => {
@@ -105,7 +105,7 @@ function Calendar({ rows, admin, onPlan, onBill }: { rows: Row[]; admin: boolean
                       const kind = kindOf(w), a = Math.max(w.from, start), b = Math.min(w.to, end), px = (x(b) - x(a)) * width;
                       const live = w.from <= now && w.to > now;
                       // темп идущего окна — итог правила машины; он о сроке, который машине назвала стратегия, поэтому есть только у аккаунта в плане
-                      const pace = live && c.led && c.pace !== undefined ? c.pace : undefined;
+                      const pace = live && c.led ? week?.pace : undefined;
                       const word = `${who} · ${WORD[kind]} · до ${whenWord(w.to)}`;
                       return (
                         <i key={w.from} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} className={`gl-win ${kind}${live ? " live" : ""}${w.from < start ? " cut-l" : ""}${w.to > end ? " cut-r" : ""}${picked(c.name, kind, w.from) ? " sel" : ""}`}

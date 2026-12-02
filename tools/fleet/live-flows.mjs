@@ -80,7 +80,7 @@ await check(async (t) => {
       await page.goBack(); await closed();
     });
     await rest("аккаунты и провайдеры — формы на месте: токен аккаунта и ключ провайдера; очередей нет", async () => {
-      await open("/fleet/claude", page.locator("[data-card=claude]"));
+      await open("/fleet/accounts", page.locator("[data-card=accounts]"));
       // форма — страница шага со своим адресом: на экран с кнопками возвращает «Назад» браузера
       await page.getByRole("button", { name: "Добавить аккаунт" }).first().click();
       await at(/do=account/); await page.getByLabel("Почта аккаунта").waitFor(); await page.getByLabel("Токен", { exact: true }).waitFor(); await shot("account-new");

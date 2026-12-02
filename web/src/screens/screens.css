@@ -87,7 +87,7 @@
 .cp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 8px; border-bottom: 1px solid var(--line); font-size: 15px; }
 .cp-head > b { font-weight: 600; }
 .cp-acts { display: inline-flex; align-items: center; gap: 6px; }
-.cp-row { display: grid; grid-template-columns: 26px 84px minmax(120px, 1fr) 28px 70px 144px auto 26px; align-items: center; gap: 2px 12px; min-height: 32px; padding: 3px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.cp-row { display: grid; grid-template-columns: 26px 84px minmax(120px, 1fr) 28px 70px 144px minmax(300px, auto) 26px; align-items: center; gap: 2px 12px; min-height: 32px; padding: 3px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .cp-name { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-weight: 600; }
 .cp-full { flex: none; color: var(--st-waiting); }
 .cp-num { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
@@ -110,16 +110,21 @@
 .wbar { position: relative; display: flex; height: 12px; min-width: 0; border-radius: 3px; background: var(--surface-2); }
 .wbar.thin { height: 5px; }
 .wbar .seg, .wbar .lag { display: block; flex: none; height: 100%; }
-.wbar .seg.fable { background: var(--st-busy); border-radius: 3px 0 0 3px; }
-.wbar .seg.other { background: var(--st-idle); }
 .wbar .seg.five { background: var(--muted); border-radius: 3px; }
+/* канал окна: первый канал вида — цветом «занята», второй — «свободна»; один цвет у полосы и у значка рычага */
+.wbar .seg[data-ch="fable"], .wbar .seg[data-ch="gemini"] { background: var(--st-busy); }
+.wbar .seg[data-ch="other"], .wbar .seg[data-ch="3p"] { background: var(--st-idle); }
+.wbar .seg[data-ch]:first-child { border-radius: 3px 0 0 3px; }
+.chan[data-ch="fable"] .chan-icon, .chan[data-ch="gemini"] .chan-icon { color: var(--st-busy); } .chan[data-ch="other"] .chan-icon, .chan[data-ch="3p"] .chan-icon { color: var(--st-idle); }
+/* аккаунт, у канала которого своя неделя: строка на канал, граница — под последней */
+.cp-row.top { border-bottom: 0; padding-bottom: 0; }
+.cp-row.sub { min-height: 28px; padding-top: 0; }
 .wbar .seg.off { background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / .55) 0 2px, transparent 2px 5px); }
 .wbar .lag { background: repeating-linear-gradient(135deg, var(--st-failed) 0 2px, transparent 2px 5px); }
 .wbar .pace { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--mantine-color-text); }
 /* рычаг канала: четыре режима в ряд, «все сюда», число сессий канала */
 .chan { display: grid; grid-template-columns: 16px auto 26px 14px; align-items: center; gap: 2px 4px; }
 .chan-icon { display: inline-flex; }
-.chan.fable .chan-icon { color: var(--st-busy); } .chan.other .chan-icon { color: var(--st-idle); }
 .chan-n { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .chan .pull { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .chan .pull:not(:disabled):hover { background: var(--surface-2); color: var(--mantine-color-text); }
@@ -152,6 +157,9 @@
   .cp-row .cp-left, .cp-row .cp-five, .cp-row .cp-levers { grid-column: 2 / -1; }
   .cp-row > .mantine-ActionIcon-root { grid-row: 1; grid-column: -2; }
   .cp-levers { flex-direction: column; }
+  /* строка на канал: рычаг один — по своей ширине, число сессий рядом с ним */
+  .cp-row.top .cp-levers, .cp-row.sub .cp-levers { align-items: flex-start; }
+  .cp-row.sub { padding-top: 6px; }
   .cp-bad { grid-column: 3 / -1; }
   .cp-route { grid-template-columns: minmax(0, 1fr) 28px; } .cp-route .cp-chips { grid-column: 1 / -1; grid-row: 2; }
 }

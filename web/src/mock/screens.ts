@@ -2,11 +2,11 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CLAUDE_CHANNELS, MODE_WORD } from "@sb/protocol";
+  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, type AccountKind, type Channel } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
-  /** ручной порядок траты аккаунтов Claude */ spend: { order: string[] | null };
+  /** ручной порядок траты аккаунтов */ spend: { order: string[] | null };
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
   keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
@@ -64,7 +64,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     p.online = !p.wait && (p.addr.startsWith("@") ? online(p.addr.slice(1)) : p.addr === MY_ADDR || (p.seen ?? 0) > T - 30 * MIN);
   }
   const devicesOf = (person: string) => passes.filter((p) => p.person === person).map((p) => ({ kid: p.kid, addr: p.addr, wait: p.wait, online: !!p.online, at: p.at, ...(p.seen ? { seen: p.seen } : {}) }));
-  for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (k.protocol === CLAUDE ? s.account === k.name : s.spec.key === k.name)).length;
+  for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
   for (const a of archive) Object.assign(a, { live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped", owner: machines[a.machine]?.owner ?? ME });
   const repos: Record<string, RepoClone[]> = {
     laptop: [
@@ -132,7 +132,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "keys.order": (f) => ((c.spend.order = f.names), {}),
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
-      if (f.name === CLAUDE && !keys.some((k) => k.protocol === CLAUDE)) throw new Refusal("no_account", "аккаунтов Claude у флота нет");
+      // каталог вида — по входу любого его аккаунта
+      if (isAccount(f.name) && !keys.some((k) => k.protocol === f.name)) throw new Refusal("no_account", `аккаунтов ${f.name === CLAUDE ? "Claude" : "Antigravity"} у флота нет`);
       // каталог Meta не отвечает: отказ чтения без своего блока на экране виден строкой в полосе наверху
       if (f.name === "meta-down") throw new Refusal("provider_error", "каталог моделей Meta не ответил: 502");
       return c.need(catalogs[f.name], `ключа ${f.name} нет`);
@@ -140,21 +141,23 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "keys.set": (f) => {
       const k = keys.find((x) => x.name === f.name);
       if (!k && !f.value) throw new Refusal("not_found", `ключа ${f.name} нет: первому сохранению нужно значение`);
-      if (f.protocol === CLAUDE) {
-        // аккаунт Claude: годовой токен виден каждой машине; новый токен — аккаунт снова годен
+      if (isAccount(f.protocol)) {
+        // аккаунт любого вида: вход виден каждой машине; новое значение — аккаунт снова годен. Каналы — по виду аккаунта
+        const kind: AccountKind = f.protocol, chans = KIND_CHANNELS[kind];
         const short = String(f.name).split("@")[0];
         const was = k?.channels ?? {};
         // «все сюда»: час нажатия ставит служба
-        const merged = (ch: "fable" | "other") => ({ mode: f.channels?.[ch]?.mode ?? was[ch]?.mode ?? ("auto" as const), ...(f.channels?.[ch]?.pull ? { pull: now() } : was[ch]?.pull ? { pull: was[ch]!.pull } : {}) });
-        const channels = { fable: merged("fable"), other: merged("other") };
-        const next = { name: f.name, protocol: CLAUDE, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, ...(k?.strategy ? { strategy: k.strategy } : {}), expires: f.value ? now() + 365 * DAY : k!.expires };
+        const merged = (ch: Channel) => ({ mode: f.channels?.[ch]?.mode ?? was[ch]?.mode ?? ("auto" as const), ...(f.channels?.[ch]?.pull ? { pull: now() } : was[ch]?.pull ? { pull: was[ch]!.pull } : {}) });
+        const channels = Object.fromEntries(chans.map((ch) => [ch, merged(ch)]));
+        // срок токена — у аккаунта Claude: год от записи значения
+        const next = { name: f.name, protocol: kind, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, ...(k?.strategy ? { strategy: k.strategy } : {}), ...(kind === CLAUDE ? { expires: f.value ? now() + 365 * DAY : k!.expires } : {}) };
         if (k) Object.assign(k, next);
         else keys.push(next);
-        const live = Object.values(sessions).filter((s) => s.spec.key === CLAUDE && s.account && s.state !== "stopped" && s.state !== "failed");
-        const chOf = (s: (typeof live)[number]) => (/fable/i.test(s.spec.model ?? "") ? "fable" : "other");
-        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return !!x && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!r || (r.strategy ? !!x.strategy : r.accounts.includes(name))); };
-        const word = { fable: "Fable", other: "обычные" };
-        for (const ch of CLAUDE_CHANNELS) {
+        const live = Object.values(sessions).filter((s) => s.spec.key === kind && s.account && s.state !== "stopped" && s.state !== "failed");
+        const chOf = (s: (typeof live)[number]) => channelOf(s.spec.model, kind);
+        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return x?.protocol === kind && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!r || (r.strategy ? !!x.strategy : r.accounts.includes(name))); };
+        const word = CHANNEL_WORD;
+        for (const ch of chans) {
           const set = f.channels?.[ch];
           if (!set) continue;
           // «все сюда»: сессии канала по всему флоту переходят на этот аккаунт сразу
@@ -178,7 +181,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
           if (!machines[m]?.online) continue;
           const a = list.find((x) => x.name === f.name);
           if (a && f.value) Object.assign(a, { ok: true, why: undefined });
-          else if (!a) list.push({ name: f.name, ok: true, limits: [] });
+          else if (!a) list.push({ name: f.name, kind, ok: true, limits: [] });
         }
         return {};
       }
@@ -196,8 +199,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       const on = Object.values(sessions).filter((s) => (s.spec.key === f.name || s.account === f.name) && s.state !== "stopped" && s.state !== "failed").map((s) => s.callsign);
       if (f.probe) return { sessions: on };
       keys.splice(keys.findIndex((k) => k.name === f.name), 1);
-      // аккаунт удалён: его сессии переходят на другой аккаунт машины
-      for (const s of Object.values(sessions)) if (s.account === f.name) c.setRow(s.callsign, { account: accounts[machineOf(s.callsign) ?? ""]?.find((a) => a.ok && a.name !== f.name)?.name });
+      // аккаунт удалён: его сессии переходят на другой аккаунт машины того же вида
+      for (const s of Object.values(sessions)) if (s.account === f.name) c.setRow(s.callsign, { account: accounts[machineOf(s.callsign) ?? ""]?.find((a) => a.ok && a.name !== f.name && (a.kind ?? CLAUDE) === s.spec.key)?.name });
       return {};
     },
 
