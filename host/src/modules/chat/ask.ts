@@ -30,9 +30,10 @@ const asText = (qs: Q[]): string =>
   qs.flatMap((q) => [`${q.question ?? ""}${q.multiSelect ? " (можно несколько — через запятую)" : ""}`, ...(q.options ?? []).map((o) => `· ${o.label}${o.description ? ` — ${o.description}` : ""}`)]).join("\n");
 const KIND_WORDS: Record<string, string> = { question: "вопрос", plan: "план", permission: "разрешение", form: "форма сервера", url: "вход на сервер" };
 
-type Feed = { viewers(cs: string): string[]; push(cs: string, event: unknown): void; /** весть родителю сессии */ news(s: SessionApi, text: string): void };
+/** answered — итог вопроса: отметка в разговоре сессии, её пишет ядро */
+type Feed = { viewers(cs: string): string[]; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void; /** весть родителю сессии */ news(s: SessionApi, text: string): void };
 
-export function questions(host: () => HostApi, asker: (s: SessionApi) => string | undefined, feed: Feed = { viewers: () => [], push() {}, news() {} }) {
+export function questions(host: () => HostApi, asker: (s: SessionApi) => string | undefined, feed: Feed = { viewers: () => [], answered() {}, news() {} }) {
   const open = new Map<string, Map<string, Pending>>();
   const closed = new Map<string, Set<string>>();
   const of = (cs: string) => open.get(cs) ?? open.set(cs, new Map()).get(cs)!;
@@ -82,7 +83,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       };
       const abort = () => {
         close();
-        feed.push(cs, { type: "ask.answered", ask: ask.id, kind: ask.kind, q: ask, answer: "cancelled", at: host().clock.now() });
+        // ход снял вопрос — отметка без отвечавшего
+        feed.answered(s, { id: ask.id, asked: { q: ask, answer: "cancelled" } });
         resolve(cancelled);
       };
       signal.addEventListener("abort", abort);
@@ -91,9 +93,9 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
         settle(answer, by, via) {
           close();
           host().log.info("answered", { callsign: cs, ask: ask.id, from: by, ...(via ? { via } : {}) });
-          // итог вопроса — в ленту: кто ответил, чем и откуда (кнопкой уведомления — via: push)
-          // событие несёт сам вопрос: из него страница собирает карточку ответа
-          feed.push(cs, { type: "ask.answered", ask: ask.id, kind: ask.kind, q: ask, by, answer, ...(via ? { via } : {}), at: host().clock.now() });
+          // итог вопроса — отметкой в разговоре: кто ответил, чем и откуда (кнопкой уведомления — via: push);
+          // отметка несёт сам вопрос: из него страница собирает карточку ответа
+          feed.answered(s, { id: ask.id, by, asked: { q: ask, answer, ...(via ? { via } : {}) } });
           resolve(answered(answer, by));
         },
       });

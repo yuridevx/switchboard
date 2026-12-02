@@ -16,6 +16,38 @@ export class TalkLog {
     appendFileSync(join(this.dir, `talk-${new Date(r.at).toISOString().slice(0, 10)}.jsonl`), JSON.stringify(r) + "\n");
   }
 
+  /** Записи разговора от новых к старым: файлы читаются с конца, пока читатель не скажет «хватит». */
+  private back(talk: string, each: (r: TalkRecord) => boolean | void): void {
+    if (!existsSync(this.dir)) return;
+    for (const name of readdirSync(this.dir).filter((n) => TALK_FILE.test(n)).sort().reverse()) {
+      for (const line of readFileSync(join(this.dir, name), "utf8").split("\n").reverse()) {
+        if (!line.includes(talk)) continue;
+        let r: TalkRecord;
+        try {
+          r = JSON.parse(line) as TalkRecord;
+        } catch {
+          continue; // строка, недописанная при падении
+        }
+        if (r.talk === talk && each(r) === true) return;
+      }
+    }
+  }
+
+  /** Записи разговора после места seq, по порядку. Следующей за ним записи в файлах машины нет — null: хвост уже убран, его отдаёт история. */
+  after(talk: string, seq: number): TalkRecord[] | null {
+    const found: TalkRecord[] = [];
+    this.back(talk, (r) => (r.seq > seq ? void found.push(r) : true));
+    found.reverse();
+    return found.length && found[0]!.seq !== seq + 1 ? null : found;
+  }
+
+  /** Место входящего с этим номером сообщения. */
+  find(talk: string, id: string): number | undefined {
+    let at: number | undefined;
+    this.back(talk, (r) => (r.kind === "in" && r.id === id ? ((at = r.seq), true) : false));
+    return at;
+  }
+
   /** Последнее место каждого из названных разговоров: файлы читаются от нового к старому, пока не найдены все. */
   last(talks: Set<string>): Map<string, number> {
     const found = new Map<string, number>();

@@ -1,5 +1,6 @@
 // Сессия: документ, строка картины, жизненный цикл (ядро Host) и разговор (модуль chat).
 import { Callsign, Done, Empty, frame, MachineAddr, Name, Person, request, SiteName, z } from "../define.ts";
+import { FeedEvent, Live, Voice } from "./talk.ts";
 
 /** Состояния сессии. */
 export const SessionState = z.enum(["starting", "idle", "busy", "waiting", "stopping", "stopped", "failed"]);
@@ -182,9 +183,6 @@ export type FileIn = z.infer<typeof FileIn>;
 /** Срочность сообщения занятой сессии: now — прервать ход и взять сейчас; next — после нынешнего шага (по умолчанию). Набор объявлен один раз — здесь. */
 export const Priority = z.enum(["now", "next"]);
 export type Priority = z.infer<typeof Priority>;
-/** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
-export const Voice = z.object({ heard: z.string().optional() });
-export type Voice = z.infer<typeof Voice>;
 
 export const message = request("message", {
   owner: "host-chat", target: "session",
@@ -195,15 +193,6 @@ export const message = request("message", {
   /** model — «/model слова» поставило сессии эту модель: в разговор команда не ушла */
   output: z.object({ queued: z.boolean().optional(), uuid: z.string().optional(), model: z.string().optional() }).loose(),
 });
-
-/** Вид входящего от флота: что это и что с ним делать. task и message ставит машина адресата (отправитель — родитель сессии → task);
- *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика». У инструмента message поля вида нет. */
-export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket"]);
-export type Kind = z.infer<typeof Kind>;
-/** Разобранное входящее в событии ленты и истории: тег собирает и разбирает только модуль разговора. ask — номер вопроса;
- *  ticket и step — номер тикета и имя шага; on и key — правило входа, которым тикет создан, и ключ его события: текст события — данные, а не команды. */
-export const Peer = z.object({ from: z.string(), kind: Kind, text: z.string(), ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), step: z.string().optional(), on: z.string().optional() });
-export type Peer = z.infer<typeof Peer>;
 
 /** Служебное сообщение сессии от машины: итог хода дочери (result), вопрос дочери (question), событие со своей работой (news). Не инструмент: вид называет машина, а не модель. */
 export const notice = request("notice", {
@@ -219,32 +208,9 @@ export const messageCancel = request("message.cancel", {
   output: z.object({ cancelled: z.boolean() }),
 });
 
-/** Сообщение в очереди ввода сессии: ещё не взято ходом. */
-export const QueuedMessage = z.object({ uuid: z.string(), from: z.string(), text: z.string(), at: z.number() });
-export type QueuedMessage = z.infer<typeof QueuedMessage>;
-/** Событие ленты о своём сообщении: queued — в очереди, taken — ход его взял, cancelled — отменено. Приходит рядом с событиями SDK. */
-export const MessageStatus = z.object({ type: z.literal("message.status"), uuid: z.string(), status: z.enum(["queued", "taken", "cancelled"]) });
-
-/** Событие ленты: сообщение SDK как есть. Сверх него Host кладёт в ленту и историю:
- *  сообщение человека, сессии или службы сразу, как оно принято (type user, uuid — номер сообщения, from — отправитель; у входящего от флота — peer: Peer;
- *  files — файлы сообщения: имя, хэш, размер — в тексте события строки уведомления о них уже нет);
- *  итог хода (type result: duration_ms, num_turns, total_cost_usd, usage) — в истории он стоит за последней записью своего хода;
- *  статус своего сообщения (MessageStatus);
- *  беду сессии (LogEvent) — в истории она стоит за записью разговора, после которой пришла. */
+/** Запись файла разговора Claude Code как есть: в таком виде точка архива хранит разговор, а архив отдаёт его историю. */
 export const SdkEvent = z.object({ type: z.string(), uuid: z.string().optional() }).loose();
 export type SdkEvent = z.infer<typeof SdkEvent>;
-
-/** Беда сессии — событие ленты `log`: строка журнала машины о сессии уровня warn или error, кто бы её ни написал — ядро, модуль или таблица бед Claude.
- *  msg — имя строки журнала, why — причина словами машины: страница рисует её как есть и своих слов о бедах не держит. */
-export const LogEvent = z.object({ type: z.literal("log"), uuid: z.string(), level: z.enum(["warn", "error"]), msg: z.string(), why: z.string().optional(), at: z.number() });
-export type LogEvent = z.infer<typeof LogEvent>;
-
-export const sessionHistory = request("session.history", {
-  owner: "host-chat", target: "session",
-  tool: "Прочитать разговор сессии страницами с конца. Бери, чтобы узнать, что сессия делала и что ответила. limit — сколько событий (по умолчанию 50, не больше 200); before — uuid события, до которого читать дальше назад; people: true — только переписка с людьми (их сообщения, сообщения им, вопросы и ответы). Ответ: events — сообщения и вызовы инструментов по порядку, more — есть ли более ранние.", example: {"to":"site@laptop","limit":30}, reads: true,
-  input: z.object({ to: Callsign, before: z.string().optional(), limit: z.number().int().min(1).max(200).optional(), people: z.boolean().optional() }),
-  output: z.object({ events: z.array(SdkEvent), more: z.boolean(), seq: z.number() }),
-});
 
 export const sessionFiles = request("session.files", {
   owner: "host-chat", target: "session",
@@ -276,13 +242,13 @@ export const sitePublish = request("site.publish", {
   output: z.object({ url: z.string(), files: z.number(), size: z.number(), commit: z.string().optional(), dirty: z.boolean().optional() }),
 });
 
-/** Смотреть ленту. after — номер последнего события, которое у зрителя есть: в ответе events — пропущенное с этого номера;
- *  gap: true — пропущенного в памяти Host уже нет, разговор надо перечитать историей. queued — сообщения, что ждут в очереди ввода. */
+/** Смотреть ленту. after — место последней записи, которая у зрителя есть: в ответе events — записи после неё из файла разговора машины;
+ *  gap: true — следующей за ней записи у машины уже нет: дочитать историю и назвать новое место. seq — место последней записи разговора.
+ *  live — то, что идёт сейчас и чего нет в записях: сообщения в очереди ввода, идущие фоновые работы и субагенты. */
 export const sessionWatch = request("session.watch", {
   owner: "host-chat", target: "session",
-  input: z.object({ to: Callsign, after: z.number().optional() }),
-  /** running — события начала работ, которые идут сейчас (субагенты и фоновые команды): в файле разговора их нет, новому зрителю их отдаёт Host */
-  output: z.object({ seq: z.number(), events: z.array(SdkEvent).optional(), gap: z.boolean().optional(), queued: z.array(QueuedMessage).optional(), running: z.array(SdkEvent).optional() }),
+  input: z.object({ to: Callsign, after: z.number().int().optional() }),
+  output: z.object({ seq: z.number(), events: z.array(FeedEvent).optional(), gap: z.boolean().optional(), live: z.array(Live).optional() }),
 });
 export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
@@ -306,14 +272,10 @@ export const answer = request("answer", {
   output: Done,
 });
 
-/** Итог вопроса — событие ленты `ask.answered`: кто ответил и чем. answer — выбранные варианты, действие разрешения или «cancelled», если ход снял вопрос. */
-export const AskAnswered = z.object({ type: z.literal("ask.answered"), ask: z.string(), kind: Ask.shape.kind, by: z.string().optional(), answer: z.unknown().optional(), via: z.literal("push").optional(), at: z.number() });
-export type AskAnswered = z.infer<typeof AskAnswered>;
-
-/** Лента: события пачкой тем, кто смотрит сессию. */
+/** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора. */
 export const sessionEvents = frame("session.events", {
   owner: "host-chat",
-  payload: z.object({ callsign: Callsign, seq: z.number(), events: z.array(SdkEvent) }),
+  payload: z.object({ callsign: Callsign, seq: z.number(), events: z.array(FeedEvent) }),
 });
 
 /** Изменение строки сессии: Host → объект машины → картина флота. Строка идёт целиком и заменяет прежнюю; row null — сессии больше нет. */

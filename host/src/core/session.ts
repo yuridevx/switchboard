@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 // Сессия: один разговор и его процесс у держателя. Запуск — значение Run; его конец решает одну ветку: наш close, остановка ОС или сбой.
 import { existsSync } from "node:fs";
-import type { EngineRecord, SessionRow, SessionState, TalkRecord } from "@sb/protocol";
+import type { EngineRecord, Live, SessionRow, SessionState, TalkRecord } from "@sb/protocol";
 import { within } from "./clock.ts";
 import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
 import { claudeTranslator, type Translator } from "./engine/claude.ts";
@@ -46,14 +46,14 @@ export class Session {
   private turnEnds: Array<() => void> = [];
   private changed: Array<() => void> = [];
   private sent = "";
-  /** номера сообщений, положенных во ввод: их запись сделана при вводе, эхо процесса записью не становится */
+  /** номера сообщений, положенных во ввод: их запись ведёт ядро, эхо процесса записью не становится */
   private said = new Set<string>();
   /** входящие, которые ход ещё не взял, по номеру сообщения: записью входящее становится, когда ход его взял */
   private waiting = new Map<string, EngineRecord>();
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
   private lastCall: { account?: string; status: number; why?: string } | undefined;
   /** переводчик сообщений процесса в записи разговора: свой у каждого запуска */
-  private engine: Translator = claudeTranslator((id) => this.said.has(id));
+  private engine: Translator = this.translator();
   private views = new Map<Module, SessionApi>();
 
   constructor(k: Kernel, rec: CoreRecord) {
@@ -81,7 +81,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last } = self.rec;
-          return { sessionId, cwd, by, since, last, queue: self.inbox.length, launch: self.launched, answered: self.answered, ...(self.rec.error ? { error: self.rec.error } : {}) };
+          return { sessionId, cwd, by, since, last, seq: self.rec.seq ?? 0, queue: self.inbox.length, launch: self.launched, answered: self.answered, ...(self.rec.error ? { error: self.rec.error } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -91,6 +91,8 @@ export class Session {
         remove: () => quiet(self.remove()),
         store: <T>() => self.k.disk.section<T>(m.name, self.callsign),
         sync: () => self.sync(),
+        tail: (seq) => (self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : []),
+        mark: (m) => self.record({ kind: "mark", ...m }),
         called: (c) => void (self.lastCall = c),
       };
       this.views.set(m, view);
@@ -154,18 +156,22 @@ export class Session {
   // ───────────────────────── ввод и вызовы SDK ─────────────────────────
 
   input(content: unknown, o: InputOpts = {}): void {
-    // from и words — для записи разговора: кто сказал и его слова без служебной обёртки; процессу они не идут
-    const { from, words, ...sdk } = o;
+    // поля записи разговора процессу не идут: кто сказал и его слова без служебной обёртки, тег входящего, файлы, голос
+    const { from, words, tag, files, voice, ...sdk } = o;
+    // номер сообщения есть у каждого ввода: по нему эхо процесса не становится второй записью
+    const id = o.uuid ?? randomUUID();
+    this.said.add(id);
     const take = () => {
-      this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...sdk });
+      this.inbox.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...sdk, uuid: id });
       this.wake();
     };
     const text = typeof words === "string" ? words : typeof content === "string" ? content : "";
     // метка стенда и пустой ввод — не реплики
     if (text) {
-      const rec: EngineRecord = { kind: "in", ...(typeof o.uuid === "string" ? { id: o.uuid } : {}), ...(typeof from === "string" ? { from } : {}), text };
-      // сообщение с номером ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить; без номера взятие не узнать — запись сразу
-      if (typeof o.uuid === "string") (this.said.add(o.uuid), this.waiting.set(o.uuid, rec));
+      const rec: EngineRecord = { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) };
+      // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
+      // Ввод без названного номера — команда Host самому харнесу: записью становится сразу
+      if (o.uuid) this.waiting.set(id, rec);
       else this.record(rec);
     }
     const run = this.run;
@@ -249,7 +255,7 @@ export class Session {
     };
     const run: Run = { q: null, hold, opened, done: null as never, ready: false, closing: false };
     this.run = run;
-    this.engine = claudeTranslator((id) => this.said.has(id));
+    this.engine = this.translator();
     try {
       run.q = k.sdk.query({ prompt: this.stream(run), options: { ...parts.options, ...plan.options, spawnClaudeCodeProcess } });
     } catch (e) {
@@ -314,8 +320,6 @@ export class Session {
         // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
         if (run.ready) this.record({ kind: "mark", what: "clear" });
         this.k.save();
-        // у работающего процесса разговор стал другим (/clear): ленте об этом говорит ядро — SDK своим событием говорит не всегда
-        if (run.ready) this.tell({ type: "conversation_reset", uuid: randomUUID(), new_conversation_id: m.session_id });
       }
     }
     // то же событием самого SDK: о разговоре, который ядро уже знает, второй раз не говорим
@@ -343,8 +347,10 @@ export class Session {
       const rec = this.waiting.get(id);
       if (rec) (this.waiting.delete(id), this.record(rec));
     }
-    for (const r of this.engine.records(m)) this.record(r);
-    this.k.each(this, "on.event", (mod, view) => mod.on?.event?.(view, m));
+    const step = this.engine.step(m);
+    for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
+    for (const r of step.records) this.record(r);
+    for (const l of step.live) this.tell(l);
     if (m.type === "system" && m.subtype === "session_state_changed") {
       run.seen = STATES[m.state];
       if (run.ready && !run.closing && run.seen) this.setState(run.seen);
@@ -458,7 +464,20 @@ export class Session {
     await this.launch("resume");
   }
 
-  /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной и дописывает в файл разговора журнала машины.
+  /** Переводчик сообщений процесса: свой у каждого запуска. */
+  private translator(): Translator {
+    return claudeTranslator((id) => this.said.has(id), () => this.k.clock.now());
+  }
+
+  /** Откат записан в разговор: отметка «открыт до записи перед сообщением id» — чтение истории и лента записи после неё не показывают.
+   *  Сообщения нет среди записей машины (разговор старше истории) — отметка ничего не скрывает. */
+  rewound(id: string, by: string, text: string): void {
+    const at = this.rec.talk ? this.k.talk.find(this.rec.talk, id) : undefined;
+    if (at === undefined) this.k.log.warn("rewind_mark", { callsign: this.callsign, why: `сообщения ${id} нет среди записей разговора на машине: история покажет и ушедшее` });
+    this.record({ kind: "mark", what: "open", upto: at === undefined ? (this.rec.seq ?? 0) : at - 1, harness: "claude", way: "own", by, text });
+  }
+
+  /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной, дописывает в файл разговора журнала машины и отдаёт модулям.
    *  Место сохраняется вместе с записью сессии при её обычных сохранениях; после падения Host оно берётся из файла разговора. */
   record(r: EngineRecord): void {
     const rec = this.rec;
@@ -470,12 +489,16 @@ export class Session {
     rec.seq = (rec.seq ?? 0) + 1;
     // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход
     const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.lastCall?.account ? { account: this.lastCall.account } : {}) } : {};
-    this.k.talk.append({ ...r, ...own, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord);
+    const full = { ...r, ...own, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
+    this.k.talk.append(full);
+    this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
 
-  /** Событие ядра в ленту сессии — той же дорогой, что события процесса. */
-  tell(m: Record<string, unknown>): void {
-    this.k.each(this, "on.event", (mod, view) => mod.on?.event?.(view, m));
+  /** Живой кусок ленты сессии — модулям: от движка и от ядра одной дорогой. */
+  tell(l: Live): void {
+    // повтор запроса к провайдеру — в счётчики машины
+    if (l.t === "note" && l.what === "retry") this.k.meter.count("provider.retry");
+    this.k.each(this, "on.live", (mod, view) => mod.on?.live?.(view, l));
   }
 
   async start(): Promise<void> {

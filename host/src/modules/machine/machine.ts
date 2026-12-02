@@ -1,7 +1,7 @@
-// Машина: папки для выбора, журнал машины (строки Host, Keeper и держателей) и беды из сообщений SDK — строками журнала (таблица — troubles.ts).
-// Журнал машины уходит в историю флота (ClickHouse) пачками с места остановки: файл на машине — источник, вызовы модели отправку не ждут.
+// Машина: папки для выбора и журнал машины (строки Host, Keeper и держателей).
+// Журнал машины и файлы разговоров уходят в историю флота (ClickHouse) пачками с места остановки: файл на машине — источник, вызовы модели отправку не ждут.
 import { existsSync, readdirSync } from "node:fs";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine } from "@sb/protocol";
@@ -9,13 +9,10 @@ import { limited } from "../../core/clock.ts";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
-import { troubles } from "./troubles.ts";
 
 /** Ошибка ОС → слово договора; остальное — ошибка модуля. */
 const WORDS: Record<string, string> = { ENOENT: "not_found", ENOTDIR: "not_found", ENAMETOOLONG: "not_found", EACCES: "no_access", EPERM: "no_access" };
 const FILE = /^[a-z]+-(\d{4}-\d{2}-\d{2})\.jsonl$/;
-
-type Msg = Record<string, any>;
 
 type JournalQuery = { part?: string; level?: "info" | "warn" | "error"; before?: number; limit?: number; of?: string; session?: string; since?: number; kind?: "stop" | "refuse" | "note" };
 const RANK = { info: 0, warn: 1, error: 2 };
@@ -126,9 +123,12 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   let shipTimer: unknown;
   /** история флота не приняла пачку: строка журнала — одна на отказ и одна на возврат */
   let behind = false;
+  /** отправка идёт: такт не ждёт */
+  let shipping = false;
   /** Отправка журнала: в полёте одна пачка, место файла сдвигается только после ответа службы. Отказ — строки ждут в файле, та же пачка уйдёт снова через минуту. */
   const ship = async () => {
     const places = host.store<Shipped>();
+    shipping = true;
     try {
       for (;;) {
         const sent = places.get()?.sent ?? {};
@@ -140,7 +140,11 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         if (stopped) break;
         // мест удалённых файлов журнала в записи нет
         const live = new Set(await readdir(host.journalDir).catch(() => [] as string[]));
-        places.set({ sent: { ...Object.fromEntries(Object.entries(sent).filter(([file]) => live.has(file))), [b.file]: b.next } });
+        // файл разговора прошлого дня, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история
+        const day = TALK_FILE.exec(b.file)?.[1];
+        const done = !!day && day < new Date(host.clock.now()).toISOString().slice(0, 10) && (await stat(join(host.journalDir, b.file))).size <= b.next;
+        if (done) (await unlink(join(host.journalDir, b.file)), live.delete(b.file));
+        places.set({ sent: Object.fromEntries(Object.entries({ ...sent, [b.file]: b.next }).filter(([file]) => live.has(file))) });
         if (behind) host.log.info("log_ship", { why: "история флота снова принимает журнал: отправка продолжилась с места остановки" });
         behind = false;
       }
@@ -148,10 +152,9 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       if (!behind && !stopped) host.log.warn("log_ship", { word: (e as { word?: string }).word ?? "offline", why: `история флота не приняла журнал: ${(e as { why?: string }).why ?? (e as Error).message} — строки ждут в файле` });
       behind = true;
     }
+    shipping = false;
     if (!stopped) shipTimer = host.clock.setTimeout(() => void ship(), behind ? SHIP_RETRY_MS : shipMs);
   };
-  /** процессы, чей init уже записан: новый процесс сессии пишет его снова */
-  const inited = new Set<string>();
   return {
     name: "host-machine",
     start(h) {
@@ -185,20 +188,11 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       "machine.metrics": () => numbers(last),
     },
     on: {
-      state(s, state) {
-        if (state === "starting") inited.delete(s.callsign);
-      },
-      event(s, m: Msg) {
-        const cs = s.callsign;
-        if (m.type === "system" && m.subtype === "api_retry") host.meter.count("provider.retry");
-        // init приходит на каждый ход: строки о процессе — один раз на процесс
-        const init = m.type === "system" && m.subtype === "init";
-        if (init && inited.has(cs)) return;
-        if (init) {
-          inited.add(cs);
-          host.log.info("sdk.init", { callsign: cs, why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
-        }
-        for (const { level, msg, ...fields } of troubles(m)) host.log[level](msg, { callsign: cs, ...fields });
+      // конец хода — досылка сразу: читатель истории и перевод на другой харнес не ждут такта отправки
+      record(_s, r) {
+        if (r.kind !== "end" || shipping || behind || stopped) return;
+        host.clock.clearTimeout(shipTimer);
+        void ship();
       },
     },
   };

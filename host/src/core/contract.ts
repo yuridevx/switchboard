@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { Frame, InputOf, Logger, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec } from "@sb/protocol";
+import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter } from "./meter.ts";
 
@@ -24,7 +24,13 @@ export type QueryPart = {
 };
 
 /** priority: now и next — срочности сообщения из договора; later — поле SDK «после конца идущего хода»: так встаёт во ввод шаг тикета. */
-export type InputOpts = { priority?: Priority | "later"; uuid?: string; /** кто сказал и его слова без служебной обёртки — в запись разговора; процессу не идут */ from?: string; words?: string; [k: string]: unknown };
+export type InputOpts = {
+  priority?: Priority | "later"; uuid?: string;
+  /** в запись разговора, процессу не идут: кто сказал и его слова без служебной обёртки; тег входящего от флота, файлы сообщения, сказано голосом */
+  from?: string; words?: string; tag?: Tag; files?: FileNote[]; voice?: Voice;
+};
+/** Отметка в разговоре, которую ведёт модуль: место, время и разговор ставит ядро. */
+export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked">;
 
 /** Сессия глазами модуля. */
 export interface SessionApi {
@@ -32,7 +38,7 @@ export interface SessionApi {
   readonly spec: Spec;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */
-  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс: attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
+  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** место последней записи разговора флота */ seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс: attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
   /** текст или блоки — в очередь ввода */
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
@@ -45,6 +51,10 @@ export interface SessionApi {
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
   sync(): void;
+  /** записи разговора после места seq из файла разговора машины, по порядку; null — следующей за ним записи у машины уже нет */
+  tail(seq: number): TalkRecord[] | null;
+  /** отметка в разговоре: событие, которое ведёт модуль */
+  mark(m: MarkOf): void;
   /** итог вызова модели этой сессии — его сообщает тот, кто вёл вызов к провайдеру: аккаунт встаёт в запись ответа модели */
   called(c: { account?: string; status: number; why?: string }): void;
 }
@@ -85,8 +95,10 @@ export interface Module {
   /** форма сервера MCP; хозяин один */
   elicit?(s: SessionApi, request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
   on?: {
-    /** сообщение SDK */
-    event?(s: SessionApi, m: any): void;
+    /** запись разговора: ядро поставило ей место и дописало в файл разговора */
+    record?(s: SessionApi, r: TalkRecord): void;
+    /** живой кусок ленты: то, что видно, только пока идёт */
+    live?(s: SessionApi, l: Live): void;
     state?(s: SessionApi, state: SessionState, was: SessionState): void | Promise<void>;
     /** сессии больше нет */
     removed?(callsign: string): void;
