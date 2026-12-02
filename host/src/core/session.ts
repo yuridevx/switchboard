@@ -48,6 +48,8 @@ export class Session {
   private sent = "";
   /** номера сообщений, положенных во ввод: их запись сделана при вводе, эхо процесса записью не становится */
   private said = new Set<string>();
+  /** итог последнего вызова модели: каким аккаунтом он ушёл */
+  private lastCall: { account?: string; status: number; why?: string } | undefined;
   /** переводчик сообщений процесса в записи разговора: свой у каждого запуска */
   private engine: Translator = claudeTranslator((id) => this.said.has(id));
   private views = new Map<Module, SessionApi>();
@@ -87,6 +89,7 @@ export class Session {
         remove: () => quiet(self.remove()),
         store: <T>() => self.k.disk.section<T>(m.name, self.callsign),
         sync: () => self.sync(),
+        called: (c) => void (self.lastCall = c),
       };
       this.views.set(m, view);
     }
@@ -454,8 +457,9 @@ export class Session {
       this.k.save();
     }
     rec.seq = (rec.seq ?? 0) + 1;
-    const project = r.kind === "out" && rec.spec.project ? { project: rec.spec.project } : {};
-    this.k.talk.append({ ...r, ...project, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord);
+    // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход
+    const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.lastCall?.account ? { account: this.lastCall.account } : {}) } : {};
+    this.k.talk.append({ ...r, ...own, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord);
   }
 
   /** Событие ядра в ленту сессии — той же дорогой, что события процесса. */

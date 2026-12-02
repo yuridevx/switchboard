@@ -45,6 +45,8 @@ export interface SessionApi {
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
   sync(): void;
+  /** итог вызова модели этой сессии — его сообщает тот, кто вёл вызов к провайдеру: аккаунт встаёт в запись ответа модели */
+  called(c: { account?: string; status: number; why?: string }): void;
 }
 
 export type Ctx = {

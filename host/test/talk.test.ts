@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TALK_FILE, TalkRecord } from "@sb/protocol";
+import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
@@ -50,6 +51,24 @@ describe("запись разговора", () => {
     expect("usage" in got[2]!).toBe(false);
     expect(got[3]).toMatchObject({ kind: "tool", id: "toolu_1", text: "fleet" });
     expect(got[5]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+  });
+
+  // шаг 2 дизайна: «итог вызова сообщают сессии — аккаунт встаёт в запись ответа» — чьё: код — расход считается по аккаунту вызова
+  it("аккаунт, которым ушёл вызов модели, стоит в записи ответа; следующий вызов ушёл соседу — в следующей записи сосед", async () => {
+    let host!: HostApi;
+    // тот, кто ведёт вызов к провайдеру: на стенде — подделка вместо модулей прокси и аккаунтов
+    const caller: Module = { name: "stand-caller", start: (h) => void (host = h) };
+    st = await stand({ modules: [chat(), caller] });
+    await st.open("site");
+    const called = (account: string) => host.session("site@laptop")!.called({ account, status: 200 });
+    const say = (n: number) => st!.proc("site@laptop").send({ type: "assistant", uuid: `a${n}`, message: { id: `msg_${n}`, model: "claude-fable-5-2", content: [{ type: "text", text: `ответ ${n}` }] } });
+    called("a@example.com");
+    say(1);
+    await until(() => talk(st!).length === 1, "первый ответ записан");
+    called("b@example.com");
+    say(2);
+    await until(() => talk(st!).length === 2, "два ответа записаны");
+    expect(talk(st).map((r) => (r.kind === "out" ? r.account : ""))).toEqual(["a@example.com", "b@example.com"]);
   });
 
   // эталон 3 дизайна: «номер записи» — чьё: код — страница сводит ленту по номеру

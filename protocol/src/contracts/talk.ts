@@ -1,6 +1,6 @@
 // Запись разговора: единственная форма разговора сессии для всех читателей флота — страницы, истории, других сессий, расхода.
 // Харнес (Claude Code, agy) знает только его движок в Host: движок переводит события харнеса в записи, ядро Host ставит записи место в разговоре.
-import { z } from "../define.ts";
+import { request, z } from "../define.ts";
 
 /** Род действия инструмента — общий для харнесов: по нему страница выбирает карточку, а модуль называет, что запретить.
  *  other — инструмент без общего рода: имя и вход как у харнеса. */
@@ -56,6 +56,18 @@ export type EngineRecord = Bare<TalkRecord>;
 
 /** Файл разговора в журнале машины: talk-<дата>.jsonl, по записи на строку. По имени файла история флота отличает записи разговора от строк журнала. */
 export const TALK_FILE = /^talk-(\d{4}-\d{2}-\d{2})\.jsonl$/;
+
+/** Разговор в каталоге истории: чей, на какой машине, когда последняя запись и сколько их; title — первое входящее;
+ *  hit — где нашлось слово: место записи и строка вокруг него. */
+export const TalkHit = z.object({ talk: z.string(), session: z.string(), machine: z.string(), last: z.number(), records: z.number(), title: z.string().optional(), hit: z.object({ seq: z.number(), text: z.string() }).optional() });
+export type TalkHit = z.infer<typeof TalkHit>;
+/** Каталог разговоров флота и поиск слов по ним — из истории в ClickHouse; новые первыми. Человек видит разговоры машин, до которых достаёт. */
+export const talkFind = request("talk.find", {
+  owner: "analytics", target: "service",
+  tool: "Разговоры сессий флота из истории: каталог, новые первыми, и поиск слов по ним. q — слова: у найденного разговора hit называет место записи и строку вокруг слова; session — позывной; project — проект. Разговор читает session_history.", example: { q: "кодовое слово" }, reads: true,
+  input: z.object({ q: z.string().optional(), session: z.string().optional(), project: z.string().optional(), limit: z.number().optional() }),
+  output: z.object({ talks: z.array(TalkHit) }),
+});
 
 /** Что скрывают отметки отката: отметка «открыт до N» на месте M скрывает записи между N и M. Одно правило на флот:
  *  им считают и чтение истории, и лента страницы. Ответ — пары мест [N, M]: записи на самих местах N и M видны. */

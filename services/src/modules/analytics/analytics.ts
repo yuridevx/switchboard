@@ -1,7 +1,7 @@
 // Аналитика — ClickHouse в стороне: вызовы модели, расход и история флота. Главной копии в нём нет: вызовы получены из блоков архива и доливаются заново,
 // история — из файлов журнала машин: машина шлёт их пачками с места остановки. Его отказ ломает только отчёты и чтение истории:
 // точки, подъём, поиск и вызовы модели от него не зависят.
-import { canReach, errFields, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow } from "@sb/protocol";
+import { canReach, errFields, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type TalkHit } from "@sb/protocol";
 import { outbound } from "../../env.ts";
 import type { Ctx, Deps, Env, Module, PointNote } from "../../env.ts";
 import { log } from "../../env.ts";
@@ -27,6 +27,10 @@ const CREATE_LOG = `CREATE TABLE IF NOT EXISTS ${LOG} (fleet String, machine Str
 const COLUMNS = new Set(["t", "part", "level", "msg", "callsign", "account", "status", "kind", "why", "fleet", "machine"]);
 /** Отбор по уровню — как у журнала машины: этот уровень и выше. */
 const LEVELS: Record<string, string[]> = { info: ["info", "warn", "error"], warn: ["warn", "error"], error: ["error"] };
+
+/** Сколько знаков вокруг найденного слова и сколько знаков первого входящего в заголовке разговора. */
+const AROUND = 60;
+const TITLE = 120;
 
 /** История разговоров: по записи на строку. Ключ — флот, разговор и место записи: повтор пачки записей не добавляет. data — запись целиком;
  *  у полей, по которым история отбирает, ищет и считает расход, свои колонки. */
@@ -266,6 +270,43 @@ export const analytics: Module = {
         throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
       }
       return {};
+    },
+
+    /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей; у найденного разговора — первая запись со словом. */
+    async "talk.find"(i: { q?: string; session?: string; project?: string; limit?: number }, ctx: Ctx) {
+      if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
+      const limit = Math.min(i.limit ?? 50, 200);
+      const params: Record<string, string> = { fleet: ctx.fleet, machines: `[${ctx.who.machines.map((m) => `'${m}'`).join(",")}]`, limit: String(limit) };
+      const where = ["fleet = {fleet:String}", "has({machines:Array(String)}, machine)"];
+      const add = (cond: string, name: string, value: string | undefined) => {
+        if (!value) return;
+        where.push(cond);
+        params[name] = value;
+      };
+      add("session = {session:String}", "session", i.session);
+      add(`talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND project = {project:String})`, "project", i.project);
+      const q = i.q?.trim();
+      // слово: разговоры, где оно есть, и первая запись с ним. Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
+      const found = q ? `, minIf(seq, positionCaseInsensitiveUTF8(text, {q:String}) > 0) AS hit, argMinIf(text, seq, positionCaseInsensitiveUTF8(text, {q:String}) > 0) AS hitText` : "";
+      if (q) params.q = q;
+      const query = `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records, argMinIf(text, seq, kind = 'in') AS title${found}
+        FROM ${TALK} FINAL WHERE ${where.join(" AND ")} GROUP BY talk ${q ? "HAVING countIf(positionCaseInsensitiveUTF8(text, {q:String}) > 0) > 0 " : ""}ORDER BY last DESC LIMIT {limit:UInt32} FORMAT JSON`;
+      let text: string;
+      try {
+        await ensure(ctx.env, ctx.fetch, TALK, CREATE_TALK);
+        text = await ch(ctx.env, ctx.fetch, query, undefined, params);
+      } catch (e) {
+        throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
+      }
+      const around = (s: string) => {
+        const at = s.toLowerCase().indexOf(q!.toLowerCase());
+        return s.slice(Math.max(0, at - AROUND), at + q!.length + AROUND);
+      };
+      const talks: TalkHit[] = (JSON.parse(text) as { data: Record<string, string | number>[] }).data.map((r) => ({
+        talk: String(r.talk), session: String(r.whose), machine: String(r.host), last: Number(r.last), records: Number(r.records),
+        ...(r.title ? { title: String(r.title).slice(0, TITLE) } : {}), ...(q ? { hit: { seq: Number(r.hit), text: around(String(r.hitText)) } } : {}),
+      }));
+      return { talks };
     },
 
     /** История флота: строки журналов машин, до которых человек достаёт, и строки служб о них, новые первыми. Строку службы без машины видит админ. */
