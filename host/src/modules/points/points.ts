@@ -243,21 +243,21 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
    *  dry — только проверка папки. files: keep — файлы папки не трогаются, встаёт только память харнеса.
    *  Перенос: прежняя машина снимает свежую точку и останавливает сессию; поднялась здесь — убирает её у себя, не поднялась — запускает снова.
    *  Прежняя машина не на связи — здесь встаёт копия последней точки со своим разговором: у разговора флота одна пишущая машина. */
-  async function source({ from, spec, dry, mkdir, number, title, parent }: OpenAsk, ctx: Ctx) {
-    if (from.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
-    const named = from.talk ? { talk: from.talk } : { session: from.session! };
+  async function source({ source: src, spec, dry, mkdir, number, title, parent }: OpenAsk, ctx: Ctx) {
+    if (src.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
+    const named = src.talk ? { talk: src.talk } : { session: src.session! };
     // перенос решает хозяин сессии: архив сверяет человека, начавшего его
-    let got = await host.call(pointsGet, { ...named, ...(from.point ? { point: from.point } : {}), ...(from.move ? { move: true } : {}), by: ctx.from }).catch((e: unknown) => {
+    let got = await host.call(pointsGet, { ...named, ...(src.point ? { point: src.point } : {}), ...(src.move ? { move: true } : {}), by: ctx.from }).catch((e: unknown) => {
       // точек нет — памяти харнеса взять неоткуда; запасного способа нет
       if (e instanceof Refusal && e.word === "not_found") throw new Refusal("no_memory", `памяти разговора нет: ${e.why ?? e.message}`);
       throw e;
     });
     const origin = got.session.callsign;
-    const away = from.move && machineOf(origin) !== host.machine;
+    const away = src.move && machineOf(origin) !== host.machine;
     /** разговор флота, который прежняя машина отпустила: его место — последнее, дальше пишет эта машина */
     let talk: { id: string; seq: number } | undefined;
     let released = false;
-    if (away && !dry && !from.point) {
+    if (away && !dry && !src.point) {
       // прежняя машина отпускает: свежая точка и остановка. Не на связи — берём последнюю точку архива: машина могла умереть
       try {
         const fresh = await host.call(pointsSave, { to: origin, move: true }, { from: ctx.from, trace: ctx.trace });
@@ -271,7 +271,9 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       }
     }
     try {
-      return await bringUp(got, { spec, move: from.move, mode: from.files ?? "point", dry, talk, mkdir, number, title, parent }, ctx);
+      // тот же разговор харнеса продолжается здесь, только когда его больше никто не ведёт: прежняя машина отпустила или он и был на этой машине.
+      // Иначе здесь встаёт копия: прежняя машина может вернуться со своей сессией
+      return await bringUp(got, { spec, same: !!src.move && (released || !away), released, mode: src.files ?? "point", dry, talk, mkdir, number, title, parent }, ctx);
     } catch (e) {
       // не поднялась — прежняя машина запускает сессию снова
       if (released) await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: origin, why: (x as Error).message }));
@@ -279,12 +281,15 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     }
   }
 
-  async function bringUp(got: Awaited<ReturnType<typeof host.call<typeof pointsGet>>>, { spec: given, move, mode, dry: dryRun, talk, mkdir, number, title, parent }: Pick<OpenAsk, "spec" | "dry" | "mkdir" | "number" | "title" | "parent"> & { move?: boolean; mode: "keep" | "point"; talk?: { id: string; seq: number } }, ctx: Ctx) {
+  async function bringUp(got: Awaited<ReturnType<typeof host.call<typeof pointsGet>>>, { spec: given, same, released, mode, dry: dryRun, talk, mkdir, number, title, parent }: Pick<OpenAsk, "spec" | "dry" | "mkdir" | "number" | "title" | "parent"> & { same: boolean; released: boolean; mode: "keep" | "point"; talk?: { id: string; seq: number } }, ctx: Ctx) {
     const sid = got.session.sid;
     const where = given.cwd ?? got.session.cwd;
     const dir = where ? clientPath(where, homedir()) : null;
     if (!dir) throw new Refusal("bad_dir", `папка ${where}: нужен путь от ~ или полный`);
     const here = host.sessions().find((s) => s.info.sessionId === sid);
+    // сессия этого разговора харнеса стоит на этой машине: память точки легла бы поверх её памяти. Под своим именем это откат на месте;
+    // под другим именем — копия, и она берётся своей памятью машины (source без point, с upto), а не из точки
+    if (here && given.name && given.name !== sessionName(here.callsign)) throw new Refusal("bad_input", `${here.callsign} стоит на этой машине: копия из её точки легла бы поверх её памяти — копию до записи открывает source.upto без point`);
     if (here && here.state !== "stopped" && here.state !== "failed") throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
     const git = got.point.git ? (JSON.parse(got.point.git) as Summary) : undefined;
     const near = host.sessions().filter((s) => resolve(s.info.cwd) === resolve(dir) && s.state !== "stopped" && s !== here).map((s) => s.callsign);
@@ -308,7 +313,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       ctx.log.info("raise", { callsign: here.callsign, sid, point: got.point.point, why: "откат на месте" });
       return { callsign: here.callsign };
     }
-    // перенос — тот же разговор продолжает здесь; копия — новый разговор от файла точки
+    // перенос — тот же разговор харнеса продолжает здесь; копия — новый разговор харнеса от памяти точки
     // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; пара и родитель остаются на прежнем месте
     const { wing: _wing, parent: _parent, ...kept } = got.session.spec ?? ({} as Partial<Spec>);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
@@ -317,7 +322,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть.
     // перенос, который прежняя машина отпустила, продолжает её разговор флота с его места; иначе у сессии свой разговор — «из разговора T до записи N»
     const open = (doc: Spec) => host.open(doc, {
-      by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}), memory: { id: sid, copy: !move },
+      by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}), memory: { id: sid, copy: !same },
       ...(talk ? { talk, opened: { way: "memory" as const } } : { opened: { way: "memory" as const, ...place } }),
     });
     const s = await open(spec).catch((e: unknown) => {
@@ -327,10 +332,10 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       return open(rest);
     });
     // ветка линии: перенос продолжает точку своей же сессии, копия — точку чужой
-    markOf(s).update((m) => ({ ...m, ...(move ? { point: got.point.point } : { origin: `${sid}/${got.point.point}` }) }));
-    ctx.log.info("raise", { callsign: s.callsign, sid, point: got.point.point, why: move ? "перенос" : "копия" });
-    if (move && machineOf(got.session.callsign) !== host.machine) {
-      // прежняя машина убирает сессию у себя; не на связи — отказ в журнале, сессию там уберёт человек
+    markOf(s).update((m) => ({ ...m, ...(same ? { point: got.point.point } : { origin: `${sid}/${got.point.point}` }) }));
+    ctx.log.info("raise", { callsign: s.callsign, sid, point: got.point.point, why: same ? "перенос" : "копия" });
+    if (released) {
+      // прежняя машина отпустила сессию — убирает её у себя; отказ — в журнале, сессию там уберёт человек
       await host.call(sessionRemove, { to: got.session.callsign }, { from: ctx.from }).catch((e: unknown) => ctx.log.warn("raise_release", { callsign: got.session.callsign, why: (e as Error).message }));
     }
     return { callsign: s.callsign };

@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenFrom } from "@sb/protocol";
+import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource } from "@sb/protocol";
 import { limited } from "./clock.ts";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
@@ -123,39 +123,39 @@ export function coreModule(k: Kernel): Module {
 
   /** Открыть разговор с прошлым. Источник — сессия этой машины, точка не названа: копия своей памятью харнеса. Иначе прошлое берёт поставщик —
    *  модуль, который держит память харнеса снимками: он кладёт её на место и открывает сессию. Запасного способа нет: памяти нет — отказ словом. */
-  async function openFrom(from: OpenFrom, spec: Partial<Spec>, o: { dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> }, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }> {
-    if (!from.session && !from.talk) throw new Refusal("bad_input", "from: назовите session — позывной сессии — или talk — номер разговора");
-    const src = from.session ? k.sessions.get(from.session) : [...k.sessions.values()].find((x) => x.rec.talk === from.talk);
-    if (src && !from.point) {
-      if (from.move) throw new Refusal("bad_input", `${src.callsign} уже на этой машине: перенос — на другую машину`);
+  async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: { dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> }, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }> {
+    if (!ask.session && !ask.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
+    const src = ask.session ? k.sessions.get(ask.session) : [...k.sessions.values()].find((x) => x.rec.talk === ask.talk);
+    if (src && !ask.point) {
+      if (ask.move) throw new Refusal("bad_input", `${src.callsign} уже на этой машине: перенос — на другую машину`);
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
-      const upto = from.upto === undefined ? undefined : await keptUpto(src, from.upto);
+      const upto = ask.upto === undefined ? undefined : await keptUpto(src, ask.upto);
       // документ копии — документ источника с названными отличиями; пара и родитель остаются у источника
       const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
       const copy = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}),
         memory: { id: src.rec.sessionId, copy: true, ...(upto ? { upto } : {}) },
-        opened: { way: "own", ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(from.upto !== undefined ? { upto: from.upto } : {}) },
+        opened: { way: "own", ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(ask.upto !== undefined ? { upto: ask.upto } : {}) },
       });
       return { callsign: copy.callsign };
     }
     const m = k.sourceOwner;
     if (!m) throw new Refusal("no_memory", "памяти этого разговора на машине нет, а модуля, который взял бы её из архива, в этом Host нет");
-    return m.source!({ from, spec, ...o }, ctx);
+    return m.source!({ source: ask, spec, ...o }, ctx);
   }
 
   self.requests = {
-    async "session.open"({ spec, prompt, mkdir, number, from, dry, pair }: { spec: Partial<Spec>; prompt?: string; mkdir?: boolean; number?: boolean; from?: OpenFrom; dry?: boolean; pair?: boolean }, ctx) {
-      if (dry && !from) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен from");
+    async "session.open"({ spec, prompt, mkdir, number, source, dry, pair }: { spec: Partial<Spec>; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; dry?: boolean; pair?: boolean }, ctx) {
+      if (dry && !source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
       if (spec.wing && pair) throw new Refusal("bad_spec", "pair открывает нового ведомого: wing в документе при этом не называют");
       // сессия, открытая сессией, — её дочь: итог хода уйдёт родителю. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
       // проект — ядро, кусочки — их модуль; выдумывать проект модели не приходится
       const bySession = kindOf(ctx.from) === "session";
       const child = { ...spec, ...(bySession && !spec.parent ? { parent: ctx.from } : {}) };
       const parent = bySession ? { parent: () => docOf(ctx.from) } : {};
-      // прошлое разговора — одна операция: откуда его взять, говорит from; без него сессия начинает с чистого листа
-      const opened = from
-        ? await openFrom(from, child, { dry, mkdir, number, title: prompt, ...parent }, ctx)
+      // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
+      const opened = source
+        ? await openFrom(source, child, { dry, mkdir, number, title: prompt, ...parent }, ctx)
         : { callsign: (await k.open(child as Spec, { by: ctx.from, title: prompt, mkdir, number, ...parent })).callsign };
       if ("check" in opened) return { check: opened.check };
       const s = session(opened.callsign);

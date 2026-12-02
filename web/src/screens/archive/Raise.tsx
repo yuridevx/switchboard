@@ -1,5 +1,5 @@
-// Поднять сессию из архива: на машине, копией, переносом живой сессии или откатом на месте. Один диалог, четыре вида.
-import { pointsRaise, sessionStop, type ArchSession, type InputOf, type OutputOf } from "@sb/protocol";
+// Поднять сессию из архива: на машине, копией, переносом живой сессии или откатом на месте. Один диалог, четыре вида — и один вход: session.open с source.
+import { sessionOpen, sessionStop, type ArchSession, type InputOf, type OpenCheck } from "@sb/protocol";
 import { Button, Group, SegmentedControl, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
@@ -9,13 +9,12 @@ import { nFiles } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
 export type RaiseKind = "raise" | "copy" | "move" | "rollback";
-type Check = NonNullable<OutputOf<typeof pointsRaise>["check"]>;
 export type Step = { word: string; state: "wait" | "run" | "done" | "failed"; why?: string };
 
 export const RAISE_TITLE: Record<RaiseKind, string> = { raise: "Поднять на машине", copy: "Копия сессии", move: "Перенести на машину", rollback: "Откатить к точке" };
 
 /** Проверка папки словами: что станет с файлами при подъёме. */
-export function checkWord(c: Check, files: "keep" | "point"): { word: string; bad: boolean } {
+export function checkWord(c: OpenCheck, files: "keep" | "point"): { word: string; bad: boolean } {
   const keep = files === "keep" ? " Файлы папки не трогаются, встанет только разговор." : "";
   switch (c.folder) {
     case "nogit": return { word: `${c.dir}: точка без git — файлы папки не трогаются, встанет только разговор.`, bad: false };
@@ -27,14 +26,19 @@ export function checkWord(c: Check, files: "keep" | "point"): { word: string; ba
   }
 }
 
-/** Ввод points.raise по виду действия. Перенос живой сессии идёт без точки: прежняя машина снимает свежую. */
-export function raiseInput(kind: RaiseKind, s: ArchSession, f: { machine: string; name: string; cwd: string; files: "keep" | "point"; point?: string; /** провайдер и точная модель новой сессии: выбраны — уходят всегда */ key?: string; model?: string }): InputOf<typeof pointsRaise> {
-  const doc = f.key && f.model ? { key: f.key, model: f.model } : {};
-  const base = { to: "@" + f.machine, sid: s.sid, files: f.files, ...(f.cwd && f.cwd !== s.cwd ? { cwd: f.cwd } : {}), ...doc };
-  if (kind === "rollback") return { to: "@" + s.machine, sid: s.sid, files: f.files, ...(f.point ? { point: f.point } : {}), ...doc };
-  if (kind === "move") return { ...base, move: true };
-  if (kind === "copy") return { ...base, name: f.name, ...(f.point ? { point: f.point } : {}) };
-  return { ...base, move: true, ...(f.name && f.name !== s.callsign.split("@")[0] ? { name: f.name } : {}), ...(f.point ? { point: f.point } : {}) };
+/** Чем сессию архива называют при открытии: разговором флота, когда архив его знает, иначе позывным. */
+export const sourceOf = (s: ArchSession): { talk: string } | { session: string } => (s.talk ? { talk: s.talk } : { session: s.callsign });
+
+/** Ввод session.open по виду действия: источник и точка — в source, имя, папка, провайдер и модель новой сессии — в spec.
+ *  Подъём и перенос — move; перенос живой сессии идёт без точки: прежняя машина снимает свежую. Копия — без move, с именем. Откат — на машину сессии, с точкой. */
+export function raiseInput(kind: RaiseKind, s: ArchSession, f: { machine: string; name: string; cwd: string; files: "keep" | "point"; point?: string; /** провайдер и точная модель новой сессии: уходят, когда они не те, что у источника */ key?: string; model?: string }): InputOf<typeof sessionOpen> {
+  const doc = f.key && f.model && (f.key !== s.key || f.model !== s.model) ? { key: f.key, model: f.model } : {};
+  const point = f.point ? { point: f.point } : {};
+  if (kind === "rollback") return { to: "@" + s.machine, spec: doc, source: { ...sourceOf(s), ...point, files: f.files } };
+  const to = "@" + f.machine, spec = { ...(f.cwd && f.cwd !== s.cwd ? { cwd: f.cwd } : {}), ...doc };
+  if (kind === "move") return { to, spec, source: { ...sourceOf(s), move: true, files: f.files } };
+  if (kind === "copy") return { to, spec: { name: f.name, ...spec }, source: { ...sourceOf(s), ...point, files: f.files } };
+  return { to, spec: { ...(f.name && f.name !== s.callsign.split("@")[0] ? { name: f.name } : {}), ...spec }, source: { ...sourceOf(s), move: true, ...point, files: f.files } };
 }
 
 /** Порядок машин для подъёма: сначала те, где уже идут сессии этого проекта, дальше остальные по имени. Ответ — машины и какие из них ближние. */
@@ -66,7 +70,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   // провайдер и модель — из документа точки; у точки прежней системы их нет — поле пустое, и выбрать их нужно здесь
   const [doc, setDoc] = useState<{ key?: string; model?: string }>(s.key && s.model ? { key: s.key, model: s.model } : {});
   const offers = useOffers();
-  const [check, setCheck] = useState<Check | null>(null);
+  const [check, setCheck] = useState<OpenCheck | null>(null);
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [why, setWhy] = useState("");
   const form = { machine: machine ?? "", name, cwd, files, point, ...doc };
@@ -74,7 +78,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   const probe = async () => {
     setWhy("");
     try {
-      const r = await api.call(pointsRaise, { ...raiseInput(kind === "move" ? "raise" : kind, s, form), dryRun: true });
+      const r = await api.call(sessionOpen, { ...raiseInput(kind, s, form), dry: true });
       setCheck(r.check ?? null);
     } catch (e) {
       setCheck(null);
@@ -92,7 +96,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
         await api.call(sessionStop, { to: s.callsign });
         setSteps(at(++i));
       }
-      const r = await api.call(pointsRaise, raiseInput(kind, s, form));
+      const r = await api.call(sessionOpen, raiseInput(kind, s, form));
       setSteps(words.map((word) => ({ word, state: "done" })));
       if (r.callsign) onDone(r.callsign);
     } catch (e) {

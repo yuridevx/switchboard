@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны страницы дизайна «Связь сессий и знание о флоте»: входящее от флота рисуется из поля peer — отправитель и вид словом;
 // заполнение контекста берётся из строки сессии, запросов по таймеру у страницы сессии нет; в окне подъёма точки поле модели есть всегда.
-import { notice, pointsList, pointsRaise, sessionCall, type ArchSession } from "@sb/protocol";
+import { notice, pointsList, sessionCall, sessionOpen, type ArchSession } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -105,7 +105,7 @@ describe("эталоны страницы «Связь сессий»", () => {
     await waitFor(() => expect(calls(spy, sessionCall.name, "compact")).toHaveLength(1));
   });
 
-  it("окно подъёма: поле модели есть всегда; у точки без провайдера и модели оно пустое, с выбранной моделью подъём называет key и model", async () => {
+  it("окно подъёма: поле модели есть всегда; у точки без провайдера и модели оно пустое, с выбранной моделью подъём называет key и model в документе новой сессии", async () => {
     // чьё: факт — перенос 15 нояб., подъём такой точки отказывает key_required; устав — поля формы не прячутся
     const sessions = (await waitFor(() => apiModule.api.call(pointsList, {}))).sessions as ArchSession[];
     const fresh = sessions.find((s) => s.key && s.model)!, old = sessions.find((s) => !s.key)!;
@@ -128,8 +128,8 @@ describe("эталоны страницы «Связь сессий»", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /Модель/ }).textContent).toContain("Opus 5.5"));
     fireEvent.click(screen.getByRole("button", { name: "Сделать копию" }));
     await waitFor(() => expect(raised).not.toBe(""));
-    const sent = calls(spy, pointsRaise.name).map((c) => c[1] as { key?: string; model?: string });
-    expect(sent.at(-1)).toMatchObject({ key: "claude", model: expect.stringMatching(/^claude-opus-5-5/) });
+    const sent = calls(spy, sessionOpen.name).map((c) => c[1] as { spec: { key?: string; model?: string } });
+    expect(sent.at(-1)!.spec).toMatchObject({ key: "claude", model: expect.stringMatching(/^claude-opus-5-5/) });
     expect(mock.state.sessions[raised]!.spec).toMatchObject({ key: "claude", model: expect.stringMatching(/^claude-opus-5-5/) });
   });
 });

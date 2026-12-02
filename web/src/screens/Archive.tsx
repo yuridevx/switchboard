@@ -168,6 +168,8 @@ function Detail({ s, q, onBack }: { s: ArchSession; q: string; onBack: () => voi
   const live = useFleet((f) => f.sessions[s.callsign]);
   const nameOf = useMachineName();
   const points = useCall(pointsList, { sid: s.sid });
+  // разговор флота сессии знает ответ о её точках: им её называют при открытии
+  const source = points.data?.sessions[0]?.talk;
   // выбранная точка живёт в адресе: ссылкой можно поделиться; точка с найденным словом выбрана сразу, пока человек не выбрал сам
   const [sp, setSp] = useSearchParams();
   const [chose, setChose] = useState(false);
@@ -315,7 +317,7 @@ function Detail({ s, q, onBack }: { s: ArchSession; q: string; onBack: () => voi
             onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { await qc.invalidateQueries({ queryKey: ["points.list"] }); setDialog(null); onBack(); } }} />
         )}
         {dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (
-          <Raise kind={dialog.kind} s={s} point={dialog.point} onClose={() => setDialog(null)} onDone={(c) => { void qc.invalidateQueries({ queryKey: ["points.list"] }); setDialog(null); go(`/work/${c}`); }} />
+          <Raise kind={dialog.kind} s={source ? { ...s, talk: source } : s} point={dialog.point} onClose={() => setDialog(null)} onDone={(c) => { void qc.invalidateQueries({ queryKey: ["points.list"] }); setDialog(null); go(`/work/${c}`); }} />
         )}
       </Page>
     </>

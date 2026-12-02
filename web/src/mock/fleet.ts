@@ -2,7 +2,7 @@
 import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
-  CLAUDE, type FeedEvent, isRecord, kindOf, type Kind, type Live, type TalkRecord, toolLine, type TroubleAt, visible,
+  CLAUDE, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -137,6 +137,9 @@ export function createMock(o: MockOptions = {}) {
   /** Разговор сессии записями: место записи — её номер по порядку, как у ядра Host. Откат и очистка записей не убирают — их скрывает отметка. */
   const talks = new Map<string, TalkRecord[]>();
   const talk = (c: string) => talks.get(c) ?? (talks.set(c, []), talks.get(c)!);
+  /** Разговор флота, который ведёт сессия: свой с первой записи; перенесённая продолжает разговор прежней машины. */
+  const moved = new Map<string, string>();
+  const talkOf = (c: string) => moved.get(c) ?? `talk-${c}`;
   /** беды сессий — строки журнала машины; after — место записи, за которой беда встала */
   const troubles = new Map<string, TroubleAt[]>();
   /** идущие работы сессий — субагенты и фоновые команды: новому зрителю их отдаёт подписка */
@@ -145,7 +148,7 @@ export function createMock(o: MockOptions = {}) {
   const watched = new Set<string>();
   /** Событие сессии: запись встаёт в разговор на следующее место, беда — в журнал, работа — в идущие; зрителям — кадр ленты с местом последней записи. */
   const emit = (c: string, given: readonly Ev[]): FeedEvent[] => {
-    const events = seated(given, c, talk(c).length);
+    const events = seated(given, c, talk(c).length, talkOf(c));
     for (const e of events) {
       if (isRecord(e)) talk(c).push(e);
       else if (e.t === "trouble") (troubles.get(c) ?? (troubles.set(c, []), troubles.get(c)!)).push({ after: talk(c).length, level: e.level, msg: e.msg, at: e.at, ...(e.why ? { why: e.why } : {}) });
@@ -302,9 +305,12 @@ export function createMock(o: MockOptions = {}) {
     // провайдер из документа точки: у трёх старых сессий — точки прежней системы, провайдера и точной модели в них нет
     ...(i < 9 ? { key: CLAUDE } : {}),
   }));
+  /** Место точек сессии архива в разговоре флота, по точке: разговор и место его записи. У точек прежней системы места нет. */
+  const places = new Map<string, Array<{ talk: string; seq: number }>>();
+  for (const a of archive) if (a.key) places.set(a.sid, Array.from({ length: a.points }, (_, i) => ({ talk: talkOf(a.callsign), seq: Math.round(((talks.get(a.callsign)?.length ?? 0) * (i + 1)) / a.points) })));
   const POINT_LABELS = ["Задача принята, план из трёх шагов", "Найдена причина: стили меню на узких экранах", "Правка внесена, тесты 5 из 6", "Тесты 6 из 6, снимки приложены", "Ревью: два замечания исправлены", "Раздел дописан, ссылки проверены", "Откат правки: ломала вход", "Вторая попытка: тесты зелёные", "Выложено на тестовый стенд", "Готово: итог отправлен"];
   /** Точка называется тем, чем закончился ход. */
-  const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, turns: 2 + i * 3, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: (0xa41f9c2 + i * 7919).toString(16).slice(0, 7) }));
+  const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, turns: 2 + i * 3, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: (0xa41f9c2 + i * 7919).toString(16).slice(0, 7), ...places.get(s.sid)?.[i] }));
   const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], note: ["Вопрос в строке сессии; правка ленты", "Архив: поиск по словам", "Права по проектам", "Один сервер MCP"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"] })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
@@ -473,6 +479,82 @@ export function createMock(o: MockOptions = {}) {
     return { items: rest.slice(0, limit), more: rest.length > limit };
   };
 
+  /** Что будет с папкой при открытии из точки — проверка машины. */
+  const folderCheck = (cwd: string, machine: string): OpenCheck => {
+    const dir = cwd || "~/projects/site";
+    const shared = Object.values(sessions).filter((s) => machineOf(s.callsign) === machine && s.spec.cwd === dir && s.state !== "stopped").map((s) => s.callsign);
+    const folder = /nope|other/.test(dir) ? "other" : /new|empty/.test(dir) ? "empty" : shared.length ? "shared" : /dirty/.test(dir) ? "dirty" : "same";
+    return { folder, dir, files: folder === "dirty" ? 3 : 0, branch: "sb/point", sessions: folder === "shared" ? shared : [] };
+  };
+  /** Сессия с прошлым разговора встаёт на машине: документ, первый свободный номер к имени, строка в картине. */
+  const seat = (m: string, spec: SessionRow["spec"], o: { number?: boolean; title?: string }): string => {
+    let name = spec.name;
+    if (o.number) for (let i = 1; sessions[`${name}@${m}`]; i++) name = `${spec.name}-${i}`;
+    const c = `${name}@${m}`;
+    if (sessions[c]) throw new Refusal("name_taken", `сессия ${c} уже есть`);
+    // как Host: провайдер и точная модель обязательны; аккаунт Claude выбирает машина
+    if (!spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
+    if (!spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
+    sessions[c] = { callsign: c, state: "idle", spec: { ...spec, name }, by: MY_ADDR, since: now(), last: now(), ...(spec.key === CLAUDE ? { account: pickAccount(m) } : {}), cache: filled(0.2, 0, windowOf(spec)), ...(o.title ? { title: o.title } : {}) };
+    delta({ sessions: [{ callsign: c, row: sessions[c] }] });
+    return c;
+  };
+  /** Открыть сессию с прошлым разговора, как машина. Источник — сессия этой машины, точка не названа: копия своей памятью харнеса.
+   *  Иначе прошлое — из точки архива: откат на месте, копия или перенос. Копия ведёт свой разговор — он начинается отметкой открытия;
+   *  перенос, который прежняя машина отпустила, продолжает её разговор. Памяти нет — отказ no_memory. */
+  const openSource = (m: string, source: OpenSource, given: Partial<SessionRow["spec"]>, f: { dry?: boolean; number?: boolean; prompt?: string }): { callsign: string } | { check: OpenCheck } => {
+    if (!source.session && !source.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
+    const title = f.prompt ? String(f.prompt).slice(0, 60) : undefined;
+    const open = (way: "own" | "memory", o: { from?: string; upto?: number }) => ({ kind: "mark" as const, what: "open" as const, harness: "claude", way, by: MY_ADDR, at: now(), ...(o.from ? { from: o.from } : {}), ...(o.upto !== undefined ? { upto: o.upto } : {}) });
+    const here = Object.values(sessions).find((s) => machineOf(s.callsign) === m && (source.session ? s.callsign === source.session : talkOf(s.callsign) === source.talk));
+    if (here && !source.point) {
+      if (source.move) throw new Refusal("bad_input", `${here.callsign} уже на этой машине: перенос — на другую машину`);
+      if (f.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
+      // копия «до записи N»: разговор режется по началу хода — следующая запись должна быть входящим
+      if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
+      // документ копии — документ источника с названными отличиями; пара и родитель остаются у источника
+      const { wing: _wing, parent: _parent, title: _title, ...same } = here.spec;
+      const c = seat(m, { ...same, ...given, name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
+      emit(c, [open("own", { from: talkOf(here.callsign), upto: source.upto })]);
+      return { callsign: c };
+    }
+    if (source.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
+    // сессия архива — по разговору флота или по позывному: тогда последняя с ним
+    const src = [...archive].sort((a, b) => b.last - a.last).find((a) => (source.talk ? places.get(a.sid)?.some((p) => p.talk === source.talk) : a.callsign === source.session));
+    const pts = src ? archPoints(src) : [], pt = source.point ? pts.find((p) => p.point === source.point) : pts.at(-1);
+    if (!src || !pt) throw new Refusal("no_memory", `памяти разговора нет: ${!src ? (source.talk ? `точек разговора ${source.talk}` : `сессии ${source.session}`) : `точки ${source.point}`} в архиве нет`);
+    // откат на месте: сессия этого разговора стоит на этой машине, новой не называют
+    const back = !source.move && !given.name && machineOf(src.callsign) === m ? sessions[src.callsign] : undefined;
+    if (back && back.state !== "stopped" && back.state !== "failed") throw new Refusal("running", `${back.callsign} ещё идёт: остановите её перед откатом`);
+    const check = folderCheck(given.cwd ?? src.cwd ?? "", m);
+    if (f.dry) return { check };
+    if (check.folder === "other") throw new Refusal("bad_dir", `${check.dir}: другой репозиторий`);
+    if (back) {
+      // та же сессия запускается с памятью точки: отметка в её разговоре скрывает записи после точки
+      setRow(back.callsign, { state: "idle", last: now(), error: undefined });
+      emit(back.callsign, [{ ...open("memory", { upto: pt.seq }), text: `Откат к точке${pt.label ? ` «${pt.label}»` : ""}` }]);
+      return { callsign: back.callsign };
+    }
+    // документ — тот, с каким сессия сохранялась, с названными отличиями: провайдер и модель точки, если их не назвали
+    const was = sessions[src.callsign];
+    const name = given.name ?? src.callsign.split("@")[0]!;
+    const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", pieces: ["base"], backup: true, ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
+    const c = seat(m, doc, { number: f.number, title: title ?? src.title });
+    // перенос без точки: прежняя машина на связи снимает свежую точку и отпускает сессию — её разговор продолжается здесь с того же места
+    const gone = !!source.move && !!was && was.callsign !== c && !!machines[machineOf(was.callsign)!]?.online;
+    if (gone && !source.point) {
+      live.delete(was.callsign);
+      moved.set(c, talkOf(was.callsign));
+      talks.set(c, talk(was.callsign));
+      talks.delete(was.callsign);
+      emit(c, [open("memory", {})]);
+    } else emit(c, [open("memory", { from: pt.talk, upto: pt.seq })]);
+    // прежняя машина убирает сессию у себя; не на связи — сессия остаётся на ней, её уберёт человек
+    if (gone) setRow(was.callsign, null);
+    if (source.move) Object.assign(src, { machine: m, callsign: c, live: true });
+    return { callsign: c };
+  };
+
   const H: Record<string, (f: any) => unknown> = {
     whoami: () => ({ addr: MY_ADDR, person: ME, admin: true, machines: Object.keys(machines), fleet: "home" }),
     redeem: () => ({ key: "home:k1a2b3:mockmockmockmockmock", addr: MY_ADDR }),
@@ -509,6 +591,14 @@ export function createMock(o: MockOptions = {}) {
 
     "session.open": (f) => {
       const m = mach(f);
+      if (f.dry && !f.source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
+      // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
+      if (f.source) {
+        const opened = openSource(m, f.source, f.spec ?? {}, f);
+        // первая задача идёт тем же путём, что любое сообщение
+        if ("callsign" in opened && f.prompt) H.message!({ to: opened.callsign, text: f.prompt });
+        return opened;
+      }
       let name = String(f.spec.name);
       if (f.number) for (let i = 1; sessions[`${name}@${m}`]; i++) name = `${f.spec.name}-${i}`;
       const c = `${name}@${m}`;
@@ -519,7 +609,6 @@ export function createMock(o: MockOptions = {}) {
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
       sessions[c] = { callsign: c, state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name, ...(wing ? { wing } : {}) }, by: MY_ADDR, since: now(), last: now(), ...(f.spec.key === CLAUDE ? { account: pickAccount(m) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
-      if (f.resume) (talks.delete(c), emit(c, shortTurn(now() - 30 * MIN, "Продолжим с прошлого раза.", `Разговор ${f.resume} продолжен${f.fork ? " копией" : ""}.`)));
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       if (wing) {
         sessions[wing] = { callsign: wing, state: "idle", spec: { ...sessions[c].spec, name: `${name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), ...(sessions[c].account ? { account: sessions[c].account } : {}), cache: filled(0.02, 0, windowOf(f.spec)) };
@@ -603,12 +692,6 @@ export function createMock(o: MockOptions = {}) {
       news(c, f.upto ? `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${out.cut}${f.files ? ", файлы возвращены" : ""}.` : "Разговор очищен: начат заново.");
       return out;
     },
-    "machine.conversations": (f) => {
-      mach(f);
-      const here = Object.values(sessions).find((x) => x.spec.cwd === f.cwd && machineOf(x.callsign) === String(f.to).slice(1));
-      const rows = [["7e6eb2c6-73ab-4290-8286-f98d91d104f5", "Почини мобильное меню: на узких экранах кнопка уезжает за край", 12 * MIN, 412_000], ["53502722-b9da-4943-82c2-201f9e95efa2", "Обнови зависимости и прогони тесты", 3 * HOUR, 199_797], ["d17a4f49-0c1e-4c7b-9a51-2f6f3f0e9b11", "Разберись, почему падает сборка на CI", DAY, 1_240_000], ["1c681a70-b6a7-4fb2-b783-9de0a319be5a", "Напиши раздел README про выкладку", 3 * DAY, 88_300], ["90e911a9-81a8-4d2c-8c49-d92507b11402", "Сравни два варианта кэша и предложи один", 9 * DAY, 640_500]] as const;
-      return { conversations: rows.map(([id, title, ago, size], i) => ({ id, title, at: now() - ago, size, ...(i === 0 && here ? { live: here.callsign } : {}) })) };
-    },
     "session.call": (f) => {
       const { c } = sess(f);
       const args: any[] = f.args === undefined ? [] : Array.isArray(f.args) ? f.args : [f.args];
@@ -688,7 +771,7 @@ export function createMock(o: MockOptions = {}) {
      *  Отметки отката и очистки уже применены; беды отрезка стоят за своими записями. */
     "session.history": (f) => {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
-      const c = String(f.to ?? [...talks].find(([, list]) => list[0]?.talk === f.talk)?.[0] ?? "");
+      const c = String(f.to ?? [...talks.keys()].find((x) => talkOf(x) === f.talk) ?? "");
       const all = visible(talk(c)).filter((r) => (f.before === undefined || r.seq < f.before) && (f.after === undefined || r.seq > f.after));
       const limit = Math.min(f.limit ?? 80, 200);
       const forward = f.after !== undefined && f.before === undefined;
@@ -696,7 +779,7 @@ export function createMock(o: MockOptions = {}) {
       const first = records[0]?.seq ?? 0, last = records.at(-1)?.seq ?? 0;
       // беда до первой записи разговора встаёт раньше неё — after: 0
       const told = records.length ? (troubles.get(c) ?? []).filter((t) => t.after <= last && (t.after >= first || (t.after === 0 && first === all[0]?.seq && !forward))) : [];
-      return { talk: `talk-${c}`, records, more: all.length > records.length, ...(told.length ? { troubles: told } : {}) };
+      return { talk: talkOf(c), records, more: all.length > records.length, ...(told.length ? { troubles: told } : {}) };
     },
     "files.put": (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).filter((x) => !BLOBS.has(x.hash)).map((x) => [x.hash, `mock:${x.hash}`])) }),
     "files.get": (f) => {
@@ -852,7 +935,7 @@ export function createMock(o: MockOptions = {}) {
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
   /** ручной порядок траты аккаунтов: одна запись у службы ключей; машина по ней ставит строки ответа */
   const spend: { order: string[] | null } = { order: null };
-  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs, archPoints, journal, talk, emit, need, mach, sess, delta, setRow, row };
+  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));

@@ -26,10 +26,11 @@ export type MockCtx = {
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
   keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
+  /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<"me" | "fleet", Record<string, unknown>>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => Array<{ t: number; part: string; level: "info" | "warn" | "error"; msg: string; machine: string; trace: string }>;
   /** разговор сессии записями и запись в него: место записи ставит мок флота */
-  talk: (c: string) => TalkRecord[]; emit: (c: string, items: readonly Ev[]) => unknown;
+  talk: (c: string) => TalkRecord[]; /** разговор флота, который ведёт сессия */ talkOf: (c: string) => string; emit: (c: string, items: readonly Ev[]) => unknown;
   need: <T>(v: T | undefined, why: string) => T; mach: (f: Frame) => string; sess: (f: Frame) => { c: string; s: SessionRow };
   delta: (d: object) => void; setRow: (c: string, patch: Partial<SessionRow> | null) => void;
   row: (callsign: string, state: SessionRow["state"], project: string | undefined, r?: Record<string, unknown>) => SessionRow;
@@ -101,13 +102,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   });
   let bot: { bot: string; on: boolean } = { bot: "switchboard_fleet_bot", on: true };
   const reports: Array<{ at: number; part: string; level: string; msg: string; who: string }> = [{ at: T - 26 * MIN, part: "host", level: "error", msg: "host-profiles: сведение example/sb-research не прошло: нет доступа", who: "@laptop" }];
-
-  const folderCheck = (cwd: string, machine: string) => {
-    const dir = cwd || "~/projects/site";
-    const shared = Object.values(sessions).filter((s) => machineOf(s.callsign) === machine && s.spec.cwd === dir && s.state !== "stopped").map((s) => s.callsign);
-    const folder = /nope|other/.test(dir) ? "other" : /new|empty/.test(dir) ? "empty" : shared.length ? "shared" : /dirty/.test(dir) ? "dirty" : "same";
-    return { folder, dir, files: folder === "dirty" ? 3 : 0, branch: "sb/point" as string | null, sessions: folder === "shared" ? shared : [] };
-  };
 
   return {
     /* пропуска и люди */
@@ -272,45 +266,19 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       const { c: cs } = c.sess(f);
       if (f.move && Object.values(sessions).some((s) => s.spec.wing && s.callsign === cs)) throw new Refusal("has_wing", `${cs} ведёт ведомого: сначала снимите пару`);
       const a = archive.find((x) => x.callsign === cs);
-      if (a) (a.points++, (a.last = now()));
+      // место точки в разговоре флота — его последняя запись на момент точки
+      const place = { talk: c.talkOf(cs), seq: c.talk(cs).length };
+      if (a) (a.points++, (a.last = now()), c.places.get(a.sid)?.push(place));
       if (f.stop || f.move) c.setRow(cs, { state: "stopped", doing: undefined });
-      return { point: "p" + (a?.points ?? 1) };
-    },
-    "points.raise": (f) => {
-      const m = c.mach(f);
-      const src = c.need(archive.find((a) => a.sid === f.sid), "такой сессии в архиве нет");
-      const check = folderCheck(f.cwd ?? src.cwd ?? "", m);
-      if (f.dryRun) return { check };
-      if (check.folder === "other") throw new Refusal("bad_dir", `${check.dir}: другой репозиторий`);
-      const here = sessions[src.callsign] && machineOf(src.callsign) === m && !f.name ? sessions[src.callsign] : undefined;
-      if (here && !f.move) {
-        // откат на месте: та же сессия запускается с точки
-        if (here.state !== "stopped" && here.state !== "failed") throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
-        c.setRow(here.callsign, { state: "idle", last: now(), error: undefined, result: `Откат к точке ${f.point ?? "последней"}` });
-        return { callsign: here.callsign };
-      }
-      const name = f.name ?? src.callsign.split("@")[0];
-      const cs = `${name}@${m}`;
-      if (sessions[cs]) throw new Refusal("name_taken", `сессия ${cs} уже есть`);
-      // как Host: провайдер и модель — названные в запросе, иначе из документа точки; нет ни там, ни там — отказ
-      const key = f.key ?? src.key, model = f.model ?? (src.key ? src.model : undefined);
-      if (!key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
-      if (!model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      // поднятая сессия продолжает разговор точки: записи встают в её разговор на свои места
-      c.emit(cs, visible(c.talk(src.callsign)).map(({ talk: _talk, seq: _seq, session: _session, ...r }) => r as Ev));
-      sessions[cs] = c.row(cs, "idle", src.project, { title: src.title, cwd: f.cwd ?? src.cwd, last: now(), since: now(), model });
-      sessions[cs].spec = { ...sessions[cs].spec, key };
-      c.delta({ sessions: [{ callsign: cs, row: sessions[cs] }] });
-      // перенос: прежняя машина отпускает сессию
-      if (f.move && sessions[src.callsign] && src.callsign !== cs) c.setRow(src.callsign, null);
-      if (f.move) Object.assign(src, { machine: m, callsign: cs, live: true });
-      return { callsign: cs };
+      return { point: "p" + (a?.points ?? 1), ...place };
     },
     "points.list": (f) => {
       if (f.sid) {
         const s = c.need(archive.find((a) => a.sid === f.sid), "такой сессии в архиве нет");
         const pts = c.archPoints(s);
-        return { sessions: [s], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), more: false };
+        // разговор сессии — тот, что она вела на последней точке
+        const held = c.places.get(s.sid)?.at(-1)?.talk;
+        return { sessions: [{ ...s, ...(held ? { talk: held } : {}) }], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), more: false };
       }
       const q = String(f.q ?? "").trim().toLowerCase();
       const found = archive.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since)).flatMap((a) => {

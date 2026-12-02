@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenFrom, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter } from "./meter.ts";
 
@@ -135,7 +135,7 @@ export type OpenOpts = {
   parent?: () => Promise<Spec | undefined>;
 };
 /** Просьба открыть сессию с прошлым разговора: откуда его взять и чем документ новой сессии отличается от документа источника. */
-export type OpenAsk = { from: OpenFrom; spec: Partial<Spec>; dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> };
+export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> };
 
 /** Host глазами модуля. */
 export interface HostApi {

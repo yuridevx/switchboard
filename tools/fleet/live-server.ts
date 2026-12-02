@@ -3,7 +3,7 @@
 // Сервер MCP (список инструментов, вызов; путь входа клиента — в live-oauth.mjs), здоровье, точка → архив → поиск → разговор → перенос на другую машину.
 // Части (SB2_PART): near — всё на первой машине; far — копия поднята на второй машине (точка и архив — общие шаги обеих частей).
 import { check } from "./harness.mjs";
-import { say, turn } from "./turn.mjs";
+import { say, tool, turn } from "./turn.mjs";
 
 await check(async (t) => {
   const near = t.only("near"), far = t.only("far");
@@ -73,7 +73,7 @@ await check(async (t) => {
   });
   if (t.second) await far("копия открыта на другой машине из точки архива: у неё свой разговор, первой записью — отметка «из разговора»", async () => {
     const cwd = `${await t.tmp(t.second)}/raised-${t.tag}`;
-    const r = await t.must("session.open", { to: "@" + t.second, spec: { name: "raised" + t.tag, cwd }, from: { session: source.callsign } });
+    const r = await t.must("session.open", { to: "@" + t.second, spec: { name: "raised" + t.tag, cwd }, source: { session: source.callsign } });
     if (!r.callsign) throw new Error("копия не открыта: " + JSON.stringify(r));
     // копия своя, проверочная: уборка — обвязки
     const copy = t.own(r.callsign, cwd);
@@ -82,5 +82,32 @@ await check(async (t) => {
     if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory" || first.from !== mine) throw new Error(`первая запись копии: ${JSON.stringify(first).slice(0, 200)}; разговор источника ${mine}`);
     if (first.talk === mine) throw new Error("копия пишет в разговор источника");
     return `${r.callsign} · из разговора ${first.from} до записи ${first.upto}`;
+  });
+  // дизайн «Gemini во флоте», эталон 8: тот же харнес на другой машине — родной памятью из точки; разговор флота тот же, пишет в него одна машина
+  if (t.second) await far("перенос на другую машину: тот же разговор флота продолжается с места, сессия помнит сказанное, прежняя машина её убрала", async () => {
+    const word = "перенос-" + t.tag;
+    const mover = await t.session({ name: "mv", backup: true, prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
+    const last = (await mover.records()).at(-1)!;
+    const cwd = `${await t.tmp(t.second)}/moved-${t.tag}`;
+    const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
+    if (!r.callsign) throw new Error("сессия не перенесена: " + JSON.stringify(r));
+    const moved = t.own(r.callsign, cwd);
+    await moved.idle();
+    const asked = await moved.send(turn(say("слово: {прошлый итог}")));
+    // записи новой машины — хвост её файла разговора после места, на котором прежняя остановилась: истории флота для этого не нужно
+    const tail = await t.wait("ответ перенесённой сессии", async () => {
+      const w = await t.must("session.watch", { to: moved.callsign, after: last.seq });
+      await t.must("session.unwatch", { to: moved.callsign });
+      const got = ((w.events ?? []) as any[]).filter((e) => "kind" in e);
+      const at = got.findIndex((x) => x.kind === "in" && x.id === asked);
+      return at >= 0 && got.slice(at).some((x) => x.kind === "end") && got;
+    });
+    const first = tail[0];
+    if (first.talk !== last.talk || first.seq !== last.seq + 1) throw new Error(`разговор и место: было ${last.talk} · ${last.seq}, первая запись новой машины — ${first.talk} · ${first.seq}`);
+    if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory") throw new Error(`первая запись новой машины: ${JSON.stringify(first).slice(0, 160)}`);
+    const said = tail.filter((x) => x.kind === "out").flatMap((x) => x.parts).filter((p: any) => p.t === "text").map((p: any) => p.text).join(" ");
+    if (!said.includes(word)) throw new Error(`после переноса слово не названо: ${said.slice(0, 120)}`);
+    await t.wait("прежняя машина убрала сессию", async () => !(await mover.row()));
+    return `${mover.callsign} → ${moved.callsign} · разговор ${first.talk}, места ${last.seq} → ${tail.at(-1).seq}`;
   });
 });

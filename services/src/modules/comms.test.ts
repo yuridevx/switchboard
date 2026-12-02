@@ -103,7 +103,7 @@ describe("знание о флоте", () => {
   // Правил записи в справке нет: их даёт сам Claude Code (дизайн «Память флота»)
   it("страница «Память»: три слоя, пути к сырью и правило «пишут сильные модели» без имён моделей; инструкции ведут на неё одной строкой", async () => {
     const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/memory" }, "klaptop", SESSION)).result.contents[0].text as string;
-    for (const word of ["Ядро", "Записи", "Сырьё", "session_history", "machine_conversations", "points_list", "сильные модели", "не состояние работы"]) expect(page, word).toContain(word);
+    for (const word of ["Ядро", "Записи", "Сырьё", "session_history", "points_list", "сильные модели", "не состояние работы"]) expect(page, word).toContain(word);
     expect(page).not.toMatch(/claude-|opus|fable|sonnet|haiku/i);
     expect(RULES.split("\n").filter((l) => l.includes("fleet://guide/memory"))).toHaveLength(1);
     expect(RULES.length).toBeLessThanOrEqual(4096);

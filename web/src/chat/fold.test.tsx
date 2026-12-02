@@ -121,6 +121,9 @@ describe("отметки разговора", () => {
     expect(feed({ kind: "mark", what: "open", harness: "agy", was: "claude", way: "history", at: T }).rows).toMatchObject([{ k: "sys", text: "Сессия переведена: claude → agy" }]);
     // разговор просто открыт — не событие для человека
     expect(feed({ kind: "mark", what: "open", harness: "claude", way: "own", at: T }).rows).toEqual([]);
+    // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — разговор копии начинается отметкой «из разговора T до записи N»:
+    // она — строка ленты, а место в исходном разговоре записей копии не скрывает
+    expect(feed({ kind: "mark", what: "open", harness: "claude", way: "memory", from: "t-1", upto: 40, at: T }, say("Дальше", T)).rows).toMatchObject([{ k: "sys", text: "Копия разговора" }, { k: "me", text: "Дальше" }]);
   });
 });
 

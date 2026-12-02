@@ -67,7 +67,7 @@ export const ArchSession = z.object({
   hitPoint: z.string().optional(),
   /** документ сессии на последней точке: с ним сессию поднимают (отдаёт points.get) */
   spec: Spec.optional(),
-  /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, from.talk) */
+  /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, source.talk) */
   talk: z.string().optional(),
   /** сессия с этим позывным сейчас есть на машине и не остановлена */
   live: z.boolean().optional(),

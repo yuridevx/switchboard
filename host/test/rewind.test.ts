@@ -1,4 +1,4 @@
-// Откат разговора в той же сессии, инструменты и вести ведущей, разговоры папки, поля вопроса, время живых событий.
+// Откат разговора в той же сессии, инструменты и вести ведущей, поля вопроса, время живых событий.
 import { afterEach, describe, expect, it } from "vitest";
 import { visible } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
@@ -17,13 +17,13 @@ const bot = (uuid: string, text: string) => ({ type: "assistant", uuid, message:
 /** Разговор из 6 записей: три реплики человека и три ответа. */
 const SIX = [user("h1", "Почини меню"), bot("a1", "починил"), user("h2", "Теперь подвал"), bot("a2", "сделал"), user("h3", "И шапку"), bot("a3", "готово")];
 
-/** Стенд с разговором: функции SDK отвечают этими записями и этим списком разговоров папки. */
-function withTalk(s: Stand, said: unknown[], listed: unknown[] = []): void {
+/** Стенд с разговором: функции SDK отвечают этими записями. */
+function withTalk(s: Stand, said: unknown[]): void {
   const calls = s.sdk.fnCalls;
   (s.sdk as any).functions = new Proxy({}, {
     get: (_t, name: string) => async (...args: unknown[]) => {
       calls.push({ name, args });
-      return name === "getSessionMessages" ? said : name === "listSessions" ? listed : {};
+      return name === "getSessionMessages" ? said : {};
     },
   });
 }
@@ -288,26 +288,6 @@ describe("идут сейчас", () => {
     proc.send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
     await proc.settle();
     expect(((await st.request("session.watch", { to: CS }, "phone~yuri@example.com")).result as { live?: any[] }).live).toBeUndefined();
-  });
-});
-
-describe("разговоры папки", () => {
-  it("три разговора, новые раньше; у занятого — позывной сессии; папки нет — отказ", async () => {
-    st = await stand({ modules: [chat()] });
-    const { s } = await st.open("site");
-    withTalk(st, [], [
-      { sessionId: "old", summary: "Старое", lastModified: 100, fileSize: 10 },
-      { sessionId: s.rec.sessionId, summary: "s", firstPrompt: "Почини меню", lastModified: 300, fileSize: 30 },
-      { sessionId: "mid", summary: "s", customTitle: "Названный", lastModified: 200 },
-    ]);
-    const r = await st.request("machine.conversations", { to: "@laptop", cwd: st.dir }, PULT);
-    expect(r.result).toEqual({ conversations: [
-      { id: s.rec.sessionId, title: "Почини меню", at: 300, size: 30, live: CS },
-      { id: "mid", title: "Названный", at: 200, size: 0 },
-      { id: "old", title: "Старое", at: 100, size: 10 },
-    ] });
-    expect(st.sdk.fnCalls.find((c) => c.name === "listSessions")!.args).toEqual([{ dir: st.dir }]);
-    expect(await st.request("machine.conversations", { to: "@laptop", cwd: st.dir + "/нет" }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
   });
 });
 

@@ -1,4 +1,4 @@
-import { accountList, analyticsQuery, answer, buildsDeploy, buildsList, contract, createApi, type Frame, invite, keeperState, keysList, ledgerRead, machineDirs, machineJournal, message, messageCancel, obsRecent, obsStats, passes, peopleList, peopleSet, pointsHistory, pointsList, pointsRaise, prefsGet, prefsSet, profileList, profileView, reachDevices, revoke, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, whoami } from "@sb/protocol";
+import { accountList, analyticsQuery, answer, buildsDeploy, buildsList, contract, createApi, type Frame, invite, keeperState, keysList, ledgerRead, machineDirs, machineJournal, message, messageCancel, obsRecent, obsStats, passes, peopleList, peopleSet, pointsHistory, pointsList, prefsGet, prefsSet, profileList, profileView, reachDevices, revoke, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, whoami } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { fold, type Local } from "./chat/fold.ts";
 import { nPoints, nTools, nTurns } from "./lib/time.ts";
@@ -195,7 +195,7 @@ describe("мок флота", () => {
     await api.call(buildsDeploy, { build: 411 });
     expect((await api.call(buildsList, {})).stable).toBe(411);
   });
-  it("новая сессия появляется в картине; поднятая из архива — на другой машине с тем же разговором", async () => {
+  it("новая сессия появляется в картине; перенесённая — на другой машине с тем же разговором", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     const deltas: Frame[] = [];
@@ -209,9 +209,13 @@ describe("мок флота", () => {
     const found = await api.call(pointsList, { q: "шапка" });
     expect(found.sessions[0]).toMatchObject({ callsign: "site@laptop" });
     expect(found.sessions[0].hit).toMatch(/[Шш]апк/);
-    const up = await api.call(pointsRaise, { to: "@server", sid: found.sessions[0].sid });
+    const was = await api.call(sessionHistory, { to: "site@laptop" });
+    const up = await api.call(sessionOpen, { to: "@server", spec: {}, source: { session: found.sessions[0].callsign, move: true } });
     expect(up.callsign).toBe("site@server");
-    expect((await api.call(sessionHistory, { to: "site@server" })).records.length).toBeGreaterThan(5);
+    const now = await api.call(sessionHistory, { to: "site@server" });
+    expect(now.talk).toBe(was.talk);
+    expect(now.records.length).toBeGreaterThan(5);
+    expect(now.records.map((r) => r.seq)).toEqual(expect.arrayContaining(was.records.map((r) => r.seq)));
   });
   it("аналитика недоступна — отказ словом; остальное отвечает", async () => {
     const m = quiet();

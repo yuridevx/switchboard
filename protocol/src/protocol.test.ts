@@ -122,7 +122,7 @@ describe("инструменты: одна таблица для страниц�
   });
   it("ведущая управляет ведомым инструментами: откат и действия session.call из закрытого списка; отката файлов отдельным методом и запроса сжатия нет", () => {
     const tools = contract.tools().map((d) => d.name);
-    expect(tools).toEqual(expect.arrayContaining(["session.rewind", "session.call", "machine.conversations"]));
+    expect(tools).toEqual(expect.arrayContaining(["session.rewind", "session.call", "session.open"]));
     expect(contract.request("session.compact")).toBeUndefined();
     const call = contract.request("session.call")!;
     expect(call.input.safeParse({ to: "a@b", method: "rewindFiles" }).success).toBe(false);

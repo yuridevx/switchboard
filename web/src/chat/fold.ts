@@ -206,7 +206,9 @@ function mark(w: Work, r: Rec<"mark">) {
     else push(w, { k: "sys", icon: "archive", text: stats });
   } else if (r.what === "clear") push(w, { k: "sys", icon: "rotate-ccw", text: "Разговор очищен" });
   else if (r.what === "open") {
-    if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
+    // копия: её разговор начинается отметкой — откуда он взят; место в исходном разговоре записей этого не скрывает
+    if (r.from) push(w, { k: "sys", icon: "git-branch", text: r.text || "Копия разговора" });
+    else if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
     else if (r.harness && r.was) push(w, { k: "sys", icon: "arrow-left-right", text: `Сессия переведена: ${r.was} → ${r.harness}` });
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»

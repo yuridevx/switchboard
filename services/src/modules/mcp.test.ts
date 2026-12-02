@@ -31,7 +31,8 @@ describe("сервер MCP", () => {
     const open = tools.find((t) => t.name === "session_open")!;
     expect(open.description).toContain("Открыть");
     expect(open.inputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["to", "spec"]) });
-    expect(open.inputSchema.properties.spec.required).toEqual(expect.arrayContaining(["name", "cwd"]));
+    // с from в документе называют только отличия: откуда взять прошлое разговора — поля from
+    expect(Object.keys(open.inputSchema.properties.source.properties).sort()).toEqual(["files", "move", "point", "session", "talk", "upto"]);
   });
 
   it("вызов инструмента идёт тем же входом: ответ службы, права и отказ словом", async () => {

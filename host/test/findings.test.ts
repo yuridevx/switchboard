@@ -70,11 +70,17 @@ describe("находки: пределы шагов SDK на часах ядра
     expect(await asked).toMatchObject({ ok: false, error: "sdk_error" });
   });
 
-  it("разговоры папки: список не получен за предел — отказ sdk_error", async () => {
+  it("копия до записи: Claude не отдал разговор за предел — отказ sdk_error, копия не открыта", async () => {
     st = await stand({ modules: [chat()] });
-    mute(st, "listSessions");
-    const asked = st.request("machine.conversations", { to: "@laptop", cwd: st.dir }, PULT);
+    await st.open("site");
+    // разговор флота с входящим на месте 1: копия «до записи 0» спрашивает у харнеса его память
+    await st.request("message", { to: CS, text: "привет" }, PULT);
+    await st.settle(CS);
+    await st.turn(CS);
+    mute(st, "getSessionMessages");
+    const asked = st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, upto: 0 } }, PULT);
     await st.clock.due(30_000);
     expect(await asked).toMatchObject({ ok: false, error: "sdk_error" });
+    expect(st.kernel.sessions.has("copy@laptop")).toBe(false);
   });
 });

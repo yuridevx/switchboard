@@ -269,7 +269,7 @@ export function Profiles() {
   const mergeIn = async (c: RepoClone) => {
     if (!machine || !c.dir) return;
     const r = await act(sessionOpen, { to: "@" + machine, spec: { name: "merge-" + c.repo.split("/").pop()!.toLowerCase().replace(/[^a-z0-9_-]/g, "-"), cwd: c.dir }, prompt: mergeTask(c) });
-    if (r) go(`/work/${r.callsign}`);
+    if (r?.callsign) go(`/work/${r.callsign}`);
   };
   const clones = list.data?.repos ?? [];
   const bad = clones.filter((c) => c.state === "error" || c.state === "conflict");

@@ -58,7 +58,7 @@ describe("ядро: открытие и документ", () => {
     expect(st.kernel.sessions.get("linked@laptop")!.rec.cwd).toBe(realpathSync.native(real));
   });
 
-  it("number — первый свободный номер; mkdir создаёт папку; resume продолжает разговор по id; fork без resume — отказ", async () => {
+  it("number — первый свободный номер; mkdir создаёт папку", async () => {
     st = await stand();
     const to = "@laptop";
     expect((await st.request("session.open", { to, spec: { name: "site", cwd: st.dir }, number: true })).result).toMatchObject({ callsign: "site-1@laptop" });
@@ -67,15 +67,6 @@ describe("ядро: открытие и документ", () => {
     expect(await st.request("session.open", { to, spec: { name: "lost", cwd: dir } })).toMatchObject({ ok: false, error: "bad_dir" });
     expect((await st.request("session.open", { to, spec: { name: "made", cwd: dir }, mkdir: true })).ok).toBe(true);
     expect(existsSync(dir)).toBe(true);
-    expect((await st.request("session.open", { to, spec: { name: "old", cwd: st.dir }, resume: "conv-1" })).ok).toBe(true);
-    expect(st.kernel.sessions.get("old@laptop")!.rec.sessionId).toBe("conv-1");
-    expect((st.sdk.last("old@laptop")!.options as any).resume).toBe("conv-1");
-    expect(await st.request("session.open", { to, spec: { name: "x", cwd: st.dir }, fork: true })).toMatchObject({ ok: false, error: "bad_spec" });
-    // разговор, который уже ведёт сессия, второй сессией не открывается — только копией
-    expect(await st.request("session.open", { to, spec: { name: "twin", cwd: st.dir }, resume: "conv-1" })).toMatchObject({ ok: false, error: "conversation_taken" });
-    expect(st.kernel.sessions.has("twin@laptop")).toBe(false);
-    expect((await st.request("session.open", { to, spec: { name: "copy", cwd: st.dir }, resume: "conv-1", fork: true })).ok).toBe(true);
-    expect(st.kernel.sessions.get("copy@laptop")!.rec.sessionId).not.toBe("conv-1");
   });
 
   it("заголовок при открытии — из первого сообщения: в опциях запуска и в строке", async () => {
@@ -353,10 +344,16 @@ describe("points", () => {
     s.rec.spec = { ...s.rec.spec, wing: "x@laptop" };
     expect(await st.request("points.save", { to: CS, move: true })).toMatchObject({ ok: false, error: "has_wing" });
 
-    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [] });
-    const check = await st.request("points.raise", { to: "@laptop", sid: "sid-old", name: "docs-copy", dryRun: true });
-    expect(check.result).toMatchObject({ check: { folder: "nogit", files: 0, sessions: [] } });
+    // проверка без запуска: ответ — что будет с папкой; сессия не запущена, память харнеса не положена
+    // чьё: код — проверка папки без запуска у открытия из точки (points.ts, dry)
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [{ path: "sid-old.jsonl", size: 5, blocks: [{ hash: "0".repeat(64), url: `${store.url}/b` }] }] });
+    const started = st.sdk.queries.length;
+    const check = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server", point: "p1" }, dry: true });
+    expect(check.result).toEqual({ check: { folder: "nogit", dir: expect.any(String), files: 0, branch: null, sessions: [] } });
     expect(st.kernel.sessions.has("docs-copy@laptop")).toBe(false);
+    expect(st.sdk.queries.length).toBe(started);
+    expect(store.seen.filter((x) => x.method === "GET")).toEqual([]);
+    expect(existsSync(join(projectDir(st.dir), "sid-old.jsonl"))).toBe(false);
   });
 
   it("перенос: прежняя машина снимает точку и останавливает сессию; не поднялась здесь — запускает снова; блока нет — missing", async () => {
@@ -371,7 +368,7 @@ describe("points", () => {
       got.push(f.point);
       return { session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1 }, point: { point: "p9", at: 1 }, files: [{ path: "sid-x.jsonl", size: 5, blocks: [{ hash: "0".repeat(64), url: `${gone.url}/b` }] }] };
     };
-    const r = await st.request("points.raise", { to: "@laptop", sid: "sid-x", move: true });
+    const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } });
     expect(r).toMatchObject({ ok: false, error: "missing" });
     expect(got).toEqual([undefined, "p9"]);
     expect(asked).toEqual(["save docs@server move=true", "start docs@server"]);
