@@ -2,7 +2,7 @@
 // Сообщения процесса → шаги для ядра: записи разговора, живые куски ленты, строки журнала о бедах и то, что сообщение значит для сессии
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит общий переводчик Claude Code из договора;
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
-import { claudeTranslator as translate, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
+import { claudeTranslator as translate, HISTORY_HEAD, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryPlace } from "./memory.ts";
@@ -79,8 +79,14 @@ export function claudeEngine(sdk: ClaudeSdk): Engine {
       /** свой разговор процесса: харнес может начать его заново */
       let current = o.id;
       /** сообщение ввода в форме SDK: номер сообщения — uuid */
+      /** история разговора, переведённого с другого харнеса: вложение в первое сообщение — блоком текста перед словами человека */
+      let history = o.history;
       const said = async function* (input: AsyncIterable<Input>) {
-        for await (const { id, content, ...rest } of input) yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
+        for await (const { id, content: given, ...rest } of input) {
+          const content = history ? [{ type: "text", text: `${HISTORY_HEAD}\n\n${history}` }, ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
+          history = undefined;
+          yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
+        }
       };
       const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin), ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
 

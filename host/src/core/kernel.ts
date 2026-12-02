@@ -244,7 +244,7 @@ export class Kernel {
     const hooks: Record<string, unknown[]> = {};
     const append: string[] = [];
     const plugins: unknown[] = [];
-    const proxy: { address?: string } = {};
+    const proxy: { address?: string; window?: number } = {};
     const holders = new Map<string, string>();
     const claim = (word: string, target: Record<string, unknown>, from: Record<string, unknown> | undefined, who: string) => {
       for (const [k, v] of Object.entries(from ?? {})) {
@@ -271,8 +271,9 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, mcpServers: servers, settings: st, append: text, hooks: h, plugins: plugs, defaults, proxy: via, ...rest } = part;
+      const { env: e, mcpServers: servers, settings: st, append: text, hooks: h, plugins: plugs, defaults, proxy: via, window, ...rest } = part;
       if (via) claim("прокси", proxy, { address: via }, m.name);
+      if (window) claim("окно", proxy, { window }, m.name);
       if (defaults) lower.push(defaults);
       const core = Object.keys(rest).find((k) => CORE_OPTIONS.has(k));
       if (core) return void conflicts.push(`${m.name}: опция ${core} — её держит ядро`);
@@ -292,7 +293,7 @@ export class Kernel {
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
       env: this.env(env), servers: mcpServers, ...(append.length ? { append: append.join("\n\n") } : {}), ...(proxy.address ? { proxy: proxy.address } : {}),
-      ...(typeof model === "string" ? { model } : {}), free: (s.rec.spec.mode ?? "all") === "all",
+      ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), free: (s.rec.spec.mode ?? "all") === "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
     };
     return { launch, options: { ...other, hooks, ...(plugins.length ? { plugins } : {}), ...(Object.keys(settings).length ? { settings } : {}) }, conflicts };
@@ -557,7 +558,7 @@ export class Kernel {
     const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);
     const rec = { callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
-      ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}) };
+      ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };
     const s = new Session(this, rec);
     let parts: Parts;
     this.opening.add(callsign);
@@ -589,7 +590,7 @@ export class Kernel {
       throw new Refusal("open_failed", errFields(e).why);
     }
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор
-    if (o.opened) s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
+    if (o.opened) s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
     return s;
   }
 

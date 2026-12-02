@@ -794,6 +794,7 @@ export function make(): Module {
       return {
         // имя модели Antigravity процессу идёт как есть: суффикс окна — правило Claude Code
         model: pair.protocol === GEMINI ? pair.model : procModel(pair),
+        ...(pair.window ? { window: pair.window } : {}),
         env: { ...launchEnv(pair), CLAUDE_CODE_OAUTH_TOKEN: FLEET_WORD },
         ...(pair.settings ? { defaults: { settings: pair.settings } } : {}),
       };

@@ -42,10 +42,11 @@ export type Wire = {
 };
 
 /** Запуск, общий для харнесов: собран ядром из вкладов модулей. env — окружение процесса; servers — серверы инструментов по именам;
- *  append — добавка к системному промпту; proxy — адрес прокси модели на машине; model — имя модели для процесса; free — «разрешено всё»;
+ *  append — добавка к системному промпту; proxy — адрес прокси модели на машине; model — имя модели для процесса; window — её окно, токены;
+ *  free — «разрешено всё»;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро. */
 export type Launching = {
-  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy?: string; model?: string; free: boolean;
+  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy?: string; model?: string; window?: number; free: boolean;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
   elicit(request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
 };
@@ -57,6 +58,8 @@ export type StartOpts = Launching & {
   start: Launch;
   /** fork — чья память копируется; upto — до какого сообщения харнеса она берётся; title — заголовок нового разговора */
   fork?: string; upto?: string; title?: string;
+  /** история разговора текстом — разговор переведён с другого харнеса: она идёт вложением в первый ход, записью не становится */
+  history?: string;
   /** вклады модулей в форме опций Claude Code (хуки, плагины, настройки): их понимает только его движок */
   options: Record<string, unknown>;
   input: AsyncIterable<Input>;

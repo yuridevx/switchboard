@@ -20,6 +20,8 @@ export type CoreRecord = {
   since: number;
   last?: number;
   fork?: string;
+  /** история разговора, переведённого с другого харнеса: ждёт первого хода нового харнеса — идёт в него вложением */
+  history?: string;
   error?: string;
   /** заголовок до первого слова SDK: из документа или первого сообщения */
   title?: string;

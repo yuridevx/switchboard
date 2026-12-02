@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { Refusal, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { HISTORY_HEAD, Refusal, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
 import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
@@ -129,6 +129,8 @@ export function agyEngine(a: AgyOpts): Engine {
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = o.start === "attach";
       const waiting: Input[] = [];
       let closing = false;
+      /** история разговора, переведённого с другого харнеса: вложение-ресурс в первый ход (agy читает его как прошлое — опыт 2 дек.) */
+      let history = o.history;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
       const asking = new Set<AbortController>();
       const dropAsks = () => { for (const a of asking) a.abort(); asking.clear(); };
@@ -205,9 +207,11 @@ export function agyEngine(a: AgyOpts): Engine {
       function pump(): void {
         if (busy || closing || !waiting.length) return;
         const m = waiting.shift()!;
-        const prompt = promptOf(m.content);
+        const said = promptOf(m.content);
         // пустой ввод — не ход
-        if (!prompt.length) return void (emit({ taken: [m.id] }), pump());
+        if (!said.length) return void (emit({ taken: [m.id] }), pump());
+        const prompt = history ? [{ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain", text: `${HISTORY_HEAD}\n\n${history}` } }, ...said] : said;
+        history = undefined;
         busy = true;
         emit({ taken: [m.id], state: "busy", moved: true });
         conn.call("session/prompt", { sessionId: sid, prompt }).then((r) => finish(String(r?.stopReason ?? "error"), r?.usage), (e: Error) => finish("error", undefined, e.message));
