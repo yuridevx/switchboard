@@ -7,12 +7,14 @@
 // Канал сессии на её аккаунте выключили или нажали «все сюда» — идущие вызовы таких сессий машина обрывает: claude повторяет вызов сам, повтор идёт на новый аккаунт.
 // Числа окон — из заголовков ответов Claude; они общие для флота: машина сообщает их службе ключей и берёт оттуда то, что видели другие. Каждый вызов, решение и событие аккаунта — строка журнала машины
 // (call, route, account.*): историю читают из ClickHouse, от него выбор не зависит.
+// Привязка едет с разговором: разговор открыт с прошлым (копия, перенос, подъём из точки) — аккаунт и срок кэша называет его последний ответ в истории флота;
+// пока кэш тёплый, сессия остаётся на том аккаунте правилом тёплой сессии. История не ответила — обычный выбор.
 // Аккаунт без свежих ответов (новый, без сессий) машина пробует сама, когда её спрашивают об аккаунтах: разовый claude с ответом в одно слово
 // идёт через прокси этим аккаунтом — окна приходят теми же заголовками, что у любого вызова.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, ticketNew, type Account as AccountOut, type Model, type Offer, type Protocol, type SessionState, type TalkRecord } from "@sb/protocol";
+import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type Model, type Offer, type Protocol, type SessionState, type TalkRecord } from "@sb/protocol";
 import { limited } from "../../core/clock.ts";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
@@ -65,6 +67,8 @@ const FRESH_MS = 120_000;
 /** Обход аккаунтов: раз в этот срок машина сама спрашивает у Claude окна аккаунтов, о которых флот столько же ничего не слышал, — и закрытых:
  *  сброс лимитов человеком иначе не заметить до прежнего часа. Срок — решение агента 16 нояб. (слово пользователя — «периодический перезапрос», без числа). */
 const ROUND_MS = 600_000;
+/** Сколько последних записей разговора читается, чтобы узнать аккаунт и кэш его последнего ответа. */
+const CARRY = 20;
 /** Предел пробы: ответ на account.list не ждёт дольше. */
 const PROBE_MS = READ_MS - 2_000;
 /** Кто делает вызов пробы: в строке журнала вместо позывного. */
@@ -118,6 +122,8 @@ export function make(): Module {
   const late = new Set<string>();
   /** в идущем ходе модель сменили: ответ прежней модели до конца хода — не тревога */
   const swapped = new Set<string>();
+  /** идущее чтение аккаунта разговора, открытого с прошлым: первый вызов сессии ждёт его */
+  const carrying = new Map<string, Promise<void>>();
   /** пара, только что сверенная с каталогом: проверка документа и запись о паре читают каталог один раз */
   const fresh = new Map<string, Pair>();
 
@@ -379,6 +385,27 @@ export function make(): Module {
     event(MACHINE_RULES.model, s.callsign, why, s.spec.project);
   }
 
+  /** Разговор открыт с прошлым: привязка едет с ним. Ответы разговора talk (до места upto) из истории флота называют аккаунт последнего вызова и его кэш —
+   *  тем же правилом, каким его считала прежняя сессия. Модель документа другая — её кэш холодный: обычный выбор. Сессию с привязкой чтение не трогает. */
+  function carry(s: SessionApi, talk: string, upto?: number): void {
+    if (!onClaude(s) || seatOf(s).get()?.account || stopping) return;
+    const run = (async () => {
+      const { records } = await limit(host.call(sessionHistory, { talk, limit: CARRY, ...(upto !== undefined ? { before: upto + 1 } : {}) }), READ_MS, `история не ответила за ${READ_MS / 1000} с`);
+      const outs = records.filter((r): r is Extract<TalkRecord, { kind: "out" }> => r.kind === "out" && !r.under && !!r.usage && !!r.model);
+      const last = outs.at(-1);
+      const pair = await pairOf(s);
+      if (!last?.account || pair.key !== CLAUDE || last.model !== pair.model || seatOf(s).get()?.account) return;
+      const cache = outs.reduce<Cache | undefined>((was, r) => cacheOf(r.usage!, r.model!, pair, was, r.at), undefined)!;
+      if ((hours(cache).until ?? 0) <= now()) return;
+      caches.set(s.callsign, cache);
+      seatOf(s).update((x) => ({ ...x, account: last.account, cache }));
+      s.sync();
+      host.log.info("account.carried", { callsign: s.callsign, account: last.account, talk, why: `${s.callsign}: аккаунт ${last.account} — с разговором, кэш тёплый до ${clock(hours(cache).until!)}` });
+    })().catch((e: unknown) => host.log.warn("accounts", { callsign: s.callsign, why: `${s.callsign}: аккаунт разговора ${talk} не узнан — ${say(e)}; выбор по лестнице` }))
+      .finally(() => carrying.delete(s.callsign));
+    carrying.set(s.callsign, run);
+  }
+
   /** Размер запроса и прочитанное из кэша — в запись кэша. Запись ответа без счёта её не трогает. */
   function used(s: SessionApi, model: string, pair: Pair, usage: Parameters<typeof cacheOf>[0] | undefined): void {
     if (!usage) return;
@@ -540,6 +567,8 @@ export function make(): Module {
       }
       const s = sessionOf(sessionId);
       if (!s) throw new Refusal("unknown_session", `сессии ${sessionId} на ${host.machine} нет`);
+      // разговор открыт с прошлым: его аккаунт читается из истории — первый вызов ждёт конца чтения
+      await carrying.get(s.callsign);
       const pair = await pairOf(s);
       if (pair.key === CLAUDE) {
         // ключи перечитываются — маршрут ждёт конца чтения: иначе токен аккаунта сессии ещё не прочитан, и она ушла бы на соседа
@@ -725,6 +754,8 @@ export function make(): Module {
       record(s, r) {
         if (r.under) return;
         if (r.kind === "out") said(s, r);
+        // открыт своей памятью харнеса: кэш провайдера тот же, что у прошлого разговора — копии называет его отметка, перенос продолжает свой
+        if (r.kind === "mark" && r.what === "open" && r.way !== "history") carry(s, r.from ?? r.talk, r.upto);
         // разговор сжат: кэш написан заново, размер — после сжатия
         const c = cacheOfSession(s);
         if (r.kind === "mark" && r.what === "compact" && c) caches.set(s.callsign, { ...c, at: now(), size: r.size ?? 0 });
@@ -741,6 +772,7 @@ export function make(): Module {
       removed(callsign) {
         disarm(callsign);
         caches.delete(callsign);
+        carrying.delete(callsign);
         late.delete(callsign);
         swapped.delete(callsign);
       },

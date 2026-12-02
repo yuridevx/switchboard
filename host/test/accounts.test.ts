@@ -289,6 +289,44 @@ describe("привязка сессии", () => {
     const stored = JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine;
     expect(Object.keys(stored)).toEqual(["accounts"]);
   });
+
+  /** Запись ответа разговора в истории флота: аккаунт вызова и счёт со сроком кэша в час. */
+  const answered = (talk: string, seq: number, at: number, account: string) => ({ talk, seq, at, session: CS, kind: "out", harness: "claude", model: OPUS, account, parts: [{ t: "text", text: "сделано" }], usage: { in: 10, out: 5, cached: 9000, written: 100, ttl: 3600 } });
+
+  // чьё: слово пользователя 2 дек. — «попадать в кэш аккаунта, если ещё горячий»; код — тёплая сессия остаётся на своём аккаунте. Дизайн «Gemini во флоте», эталон 29
+  it("разговор открыт копией, последний ответ прошлого — на B, срок его кэша не вышел — вызов копии идёт на B без нового выбора; срок вышел — выбор лестницей", async () => {
+    // новая сессия выбрала бы A; контроллер с B на A не переводит — давление выше меньше чем в 1,5 раза
+    await fleet({ [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 25 } });
+    const { s: src } = await st!.open("site", claude(OPUS));
+    await st!.turn(CS);
+    const talk = src.rec.talk!;
+    const asked: any[] = [];
+    st!.services.handlers["session.history"] = (f: any) => (asked.push({ talk: f.talk, limit: f.limit, before: f.before }), { talk: f.talk, records: [answered(talk, 2, T0 - 20 * 60_000, A), answered(talk, 4, T0 - 10 * 60_000, B)], more: false });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } })).toMatchObject({ ok: true });
+    const copy = st!.kernel.sessions.get("copy@laptop")!;
+    expect(await routed(copy.rec.sessionId)).toBe(B);
+    expect(asked).toEqual([{ talk, limit: 20, before: undefined }]);
+    expect(row("copy@laptop").account).toBe(B);
+    expect(journal("account.carried")).toMatchObject([{ callsign: "copy@laptop", account: B, talk }]);
+    expect(journal("account.moved")).toEqual([]);
+    // последний ответ был десять минут назад, срок кэша — час
+    st!.clock.advance(51 * 60_000);
+    expect(await routed(copy.rec.sessionId)).toBe(A);
+    expect(journal("account.moved")).toMatchObject([{ callsign: "copy@laptop", account: A, from: B }]);
+    expect(journal("account.moved")[0].why).toContain("кэш остыл");
+  });
+
+  // чьё: дизайн «Gemini во флоте» — «записи нет, история не ответила или срок вышел — обычный выбор лестницей»
+  it("разговор открыт копией, история не ответила — сессия открыта, вызов идёт по лестнице, причина — строкой журнала", async () => {
+    await fleet({ [A]: { week: 0.4, hours: 21 }, [B]: { week: 0.4, hours: 25 } });
+    await st!.open("site", claude(OPUS));
+    await st!.turn(CS);
+    st!.services.handlers["session.history"] = () => { throw Object.assign(new Error("история флота не подключена"), { word: "no_history" }); };
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } })).toMatchObject({ ok: true });
+    expect(await routed(st!.kernel.sessions.get("copy@laptop")!.rec.sessionId)).toBe(A);
+    expect(journal("accounts").filter((l) => l.callsign === "copy@laptop").map((l) => l.why)).toEqual([expect.stringContaining("не узнан")]);
+    expect(journal("account.carried")).toEqual([]);
+  });
 });
 
 describe("отказы Claude", () => {
