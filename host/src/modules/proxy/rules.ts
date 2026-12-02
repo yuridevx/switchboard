@@ -1,9 +1,10 @@
 // Правила замены текста запроса к модели: где искать, для каких моделей, что искать (литерал или регулярка RE2), что править
 // (совпадение, строка, абзац, весь блок) и как (заменить, удалить). Правила идут по порядку, каждое — к выходу предыдущего.
 // Модель правил — museclaude; регулярки — re2js: линейное время на длинных промптах, без нативной сборки.
+// Формы тела запроса правила не знают: тексты по областям им подаёт диалект прокси (dialect.ts).
 import { RE2JS } from "re2js";
 
-/** Где лежит текст запроса: system — промпт и system-сообщения посреди разговора, user, assistant, tool_result — ответ инструмента. */
+/** Где лежит текст запроса — область, общая для харнесов: system — промпт и system-сообщения посреди разговора, user, assistant, tool_result — ответ инструмента. */
 export type Scope = "system" | "user" | "assistant" | "tool_result";
 export const SCOPES: Scope[] = ["system", "user", "assistant", "tool_result"];
 
@@ -166,41 +167,4 @@ export function compile(rules: Rule[]) {
 export function applyRules(rules: Rule[], scope: Scope, text: string, model = ""): { after: string; hits: Hits } {
   const hits: Hits = {};
   return { after: compile(rules).apply(scope, model, text, hits), hits };
-}
-
-type Block = { type?: string; text?: string; content?: unknown };
-type Message = { role?: string; content?: unknown };
-/** Тело запроса Messages API: правке подлежат только тексты. */
-export type MessagesBody = { model?: string; system?: unknown; messages?: Message[] };
-
-/**
- * Правила над запросом Messages API на месте: system (строка или блоки) и system-сообщения — system; тексты сообщений — роль;
- * текст ответа инструмента — tool_result. Остальное не трогается. Ответ — срабатывания; пусто — тело не менялось.
- */
-export function editRequest(body: MessagesBody, rules: ReturnType<typeof compile>): Hits {
-  const hits: Hits = {};
-  if (rules.empty) return hits;
-  const model = typeof body.model === "string" ? body.model : "";
-  const one = (scope: Scope, text: string) => rules.apply(scope, model, text, hits);
-  const blocks = (scope: Scope, list: Block[]) => {
-    for (const b of list) if (b?.type === "text" && typeof b.text === "string") b.text = one(scope, b.text);
-  };
-  if (typeof body.system === "string") body.system = one("system", body.system);
-  else if (Array.isArray(body.system)) blocks("system", body.system as Block[]);
-  for (const m of body.messages ?? []) {
-    const scope: Scope = m.role === "system" ? "system" : m.role === "assistant" ? "assistant" : "user";
-    if (typeof m.content === "string") {
-      m.content = one(scope, m.content);
-      continue;
-    }
-    if (!Array.isArray(m.content)) continue;
-    for (const b of m.content as Block[]) {
-      if (b?.type === "text" && typeof b.text === "string") b.text = one(scope, b.text);
-      else if (b?.type === "tool_result") {
-        if (typeof b.content === "string") b.content = one("tool_result", b.content);
-        else if (Array.isArray(b.content)) blocks("tool_result", b.content as Block[]);
-      }
-    }
-  }
-  return hits;
 }

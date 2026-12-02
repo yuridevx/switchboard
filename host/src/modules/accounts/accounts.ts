@@ -35,7 +35,7 @@ type Seat = { account?: string; at?: number; held?: boolean; cut?: boolean; wait
 export type Route = { /** позывной сессии; у пробы аккаунта и проверки ключа сессии нет */ callsign: string; to: string; signal?: AbortSignal; protocol: Protocol; account?: string; token?: string; key?: string; name?: string; model?: string; window?: number; env?: Record<string, string> };
 /** Что делать с ответом: отдать сессии; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
-export type Answered = { status: number; headers: Record<string, string | string[] | undefined>; path: string; ms: number; hops: number; waited: boolean; model?: string; /** что провайдер написал в отказе */ why?: string };
+export type Answered = { status: number; headers: Record<string, string | string[] | undefined>; path: string; ms: number; hops: number; waited: boolean; model?: string; /** сколько раз сработали правила замены в теле вызова */ rules?: number; /** что провайдер написал в отказе */ why?: string };
 export type AccountsApi = {
   /** Маршрут вызова сессии. skip — аккаунты, которые этот вызов уже пробовал; asked — имя модели из вызова. Маршрут в полёте, пока не назван done. */
   route(sessionId: string, skip?: string[], asked?: string): Promise<Route>;
@@ -587,7 +587,7 @@ export function make(): Module {
       const req = r.headers["request-id"];
       // отказ несёт причину словами провайдера: строка о сессии уходит в её ленту — человек видит, что именно отклонено
       const refused = r.status >= 400 ? { why: `вызов модели отклонён (${r.status})${r.why ? `: ${r.why}` : ""}` } : {};
-      const line = { ...(route.callsign === PROBE ? { probe: true } : { callsign: route.callsign }), path: r.path, status: r.status, ms: r.ms, hops: r.hops, ...(r.model ? { model: r.model } : {}), ...(typeof req === "string" ? { req } : {}), ...refused };
+      const line = { ...(route.callsign === PROBE ? { probe: true } : { callsign: route.callsign }), path: r.path, status: r.status, ms: r.ms, hops: r.hops, ...(r.model ? { model: r.model } : {}), ...(r.rules ? { rules: r.rules } : {}), ...(typeof req === "string" ? { req } : {}), ...refused };
       const name = route.account;
       // итог вызова — сессии: аккаунт (или ключ провайдера), которым ушёл именно этот вызов, встаёт в запись ответа
       host.session(route.callsign)?.called({ ...(name ?? route.name ? { account: name ?? route.name } : {}), status: r.status, ...(r.why ? { why: r.why } : {}) });
