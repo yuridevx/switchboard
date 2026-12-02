@@ -72,7 +72,7 @@ export function seenWord(ask: Pick<Ask, "to" | "seen">, me?: string): string {
   return names.length ? `Вопрос видят: ${names.join(", ")}` : "";
 }
 
-/** Отвеченный вопрос для карточки ленты: по каждому вопросу — варианты и что выбрано; свой ответ встаёт вариантом в конец. q — вопрос, как он был задан (поле q события ask.answered). */
+/** Отвеченный вопрос для карточки ленты: по каждому вопросу — варианты и что выбрано; свой ответ встаёт вариантом в конец. q — вопрос, как он был задан (поле asked.q отметки разговора answer). */
 export function askedOf(q: Ask, answer: unknown): Array<{ question: string; options: string[]; chosen: string[] }> {
   const a = answer as { answers?: Record<string, string>; action?: string; message?: string } | string | undefined;
   if (q.kind === "permission" || q.kind === "plan") {
@@ -94,7 +94,7 @@ export function askedOf(q: Ask, answer: unknown): Array<{ question: string; opti
   });
 }
 
-/** Итог вопроса словами: кто ответил и чем. Событие ленты ask.answered. */
+/** Итог вопроса словами: кто ответил и чем — из отметки разговора answer. */
 export function askOutcome(e: { kind?: string; by?: string; answer?: unknown; via?: string }, me?: string): { text: string; dim: string } {
   const a = e.answer as { answers?: Record<string, string>; action?: string; message?: string } | string | undefined;
   if (a === "cancelled") return { text: "вопрос снят", dim: "" };

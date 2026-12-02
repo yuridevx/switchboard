@@ -1,5 +1,6 @@
 // Откат разговора в той же сессии, инструменты и вести ведущей, разговоры папки, поля вопроса, время живых событий.
 import { afterEach, describe, expect, it } from "vitest";
+import { visible } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
@@ -39,7 +40,7 @@ describe("откат разговора", () => {
     expect(q.calls.filter((c) => c.name === "rewindFiles" || c.name === "interrupt" || c.name === "close")).toEqual([]);
   });
 
-  it("только разговор: та же сессия поднята на разговоре, обрезанном до последней оставшейся записи; файлы не трогались; в ленте и в истории — след отката", async () => {
+  it("только разговор: та же сессия поднята на разговоре, обрезанном до последней оставшейся записи; файлы не трогались; в ленте — след отката отметкой", async () => {
     st = await stand({ modules: [chat()] });
     const { q, s } = await st.open("site");
     const id = s.rec.sessionId;
@@ -54,10 +55,7 @@ describe("откат разговора", () => {
     expect(s.state).toBe("idle");
     expect(q.calls.some((c) => c.name === "rewindFiles")).toBe(false);
     await st.clock.due(WINDOW_MS);
-    const mark = events(st).find((e) => e.type === "conversation_reset");
-    expect(mark).toMatchObject({ text: "Откат к «Теперь подвал»", after: "a1" });
-    const h = (await st.request("session.history", { to: CS }, PULT)).result as { events: any[] };
-    expect(h.events.map((e) => e.uuid ?? e.type).slice(0, 3)).toEqual(["h1", "a1", mark.uuid]);
+    expect(events(st).find((e) => e.kind === "mark" && e.what === "open")).toMatchObject({ text: "Откат к «Теперь подвал»", by: PULT, way: "own", harness: "claude" });
   });
 
   it("обрезка держится до первого ответа после отката: упавший до него процесс поднимается с ней же, после ответа — без неё", async () => {
@@ -66,8 +64,7 @@ describe("откат разговора", () => {
     withTalk(st, SIX);
     await st.request("session.rewind", { to: CS, upto: "h2" }, PULT);
     expect(s.rec.upto).toBe("a1");
-    // файл разговора ещё хранит ушедшее — история его уже не показывает; повтор старой записи при запуске обрезку не снимает
-    expect(((await st.request("session.history", { to: CS }, PULT)).result as { events: any[] }).events.map((e) => e.uuid).filter((u) => /^[ha][0-9]$/.test(u))).toEqual(["h1", "a1"]);
+    // повтор старой записи при запуске обрезку не снимает
     st.proc(CS).send({ ...user("h1", "Почини меню"), isReplay: true });
     await st.proc(CS).settle();
     expect(s.rec.upto).toBe("a1");
@@ -92,8 +89,7 @@ describe("откат разговора", () => {
     expect(order).toEqual(["files:true", "files:false", "close"]);
     expect(q.calls.find((c) => c.name === "rewindFiles")!.args[0]).toBe("h2");
     await st.clock.due(WINDOW_MS);
-    const mark = events(st).find((e) => e.type === "conversation_reset");
-    expect(mark.text).toBe("Откат к «Теперь подвал» · файлы возвращены: 3");
+    expect(events(st).find((e) => e.kind === "mark" && e.what === "open").text).toBe("Откат к «Теперь подвал» · файлы возвращены: 3");
   });
 
   it("снимка файлов нет — отказ no_checkpoint, разговор и процесс прежние", async () => {
@@ -130,12 +126,12 @@ describe("откат разговора", () => {
     expect(sent.queued).toBe(true);
     expect((await st.request("session.rewind", { to: CS, upto: "h3" }, PULT)).ok).toBe(true);
     await st.clock.due(WINDOW_MS);
-    expect(events(st).find((e) => e.type === "message.status" && e.uuid === sent.uuid && e.status === "cancelled")).toBeDefined();
+    expect(events(st).find((e) => e.t === "queue" && e.id === sent.uuid && e.status === "cancelled")).toBeDefined();
     await st.settle(CS);
     expect(st.proc(CS).inputs.some((i) => i.message.content === "а ещё вот это")).toBe(false);
   });
 
-  it("без сообщения — очистка: в сессию ушёл ввод /clear; разговор сессии — новый; в ленте «Разговор очищен»", async () => {
+  it("без сообщения — очистка: в сессию ушёл ввод /clear; разговор сессии — новый; в ленте — одна отметка очистки", async () => {
     st = await stand({ modules: [chat()] });
     const { proc, s } = await st.open("site");
     withTalk(st, SIX);
@@ -143,18 +139,34 @@ describe("откат разговора", () => {
     expect((await st.request("session.rewind", { to: CS }, PULT)).result).toEqual({ cut: 6 });
     await until(() => proc.inputs.some((i) => i.message.content === "/clear"), "ввод /clear");
     expect(st.sdk.of(CS)).toHaveLength(1);
-    // процесс после /clear называет новый разговор в init; событие сброса от SDK о том же разговоре второй строки не даёт
+    // процесс после /clear называет новый разговор в init — ядро пишет отметку; событие сброса от SDK о том же разговоре второй отметки не даёт
     proc.send({ type: "system", subtype: "init", session_id: "11111111-2222-4333-8444-555555555555", model: "m" });
     proc.send({ type: "conversation_reset", new_conversation_id: "11111111-2222-4333-8444-555555555555", trigger: "clear" });
     await proc.settle();
     await st.clock.due(WINDOW_MS);
-    const mark = events(st).find((e) => e.type === "conversation_reset");
-    expect(events(st).filter((e) => e.type === "conversation_reset")).toHaveLength(1);
-    expect(mark.text).toBe("Разговор очищен");
+    expect(events(st).filter((e) => e.kind === "mark" && e.what === "clear")).toHaveLength(1);
     expect(s.rec.sessionId).toBe("11111111-2222-4333-8444-555555555555");
-    // след очистки — и в истории нового разговора: перечитанная лента его покажет
-    withTalk(st, [user("n1", "новое")]);
-    expect(((await st.request("session.history", { to: CS }, PULT)).result as { events: any[] }).events.map((e) => e.text ?? e.uuid)).toEqual(["Разговор очищен", "n1"]);
+  });
+
+  // дизайн «Gemini во флоте»: откат — отметка «разговор открыт до записи N» — чьё: код — история и лента скрывают ушедшее одним правилом
+  it("откат пишет отметку open с местом записи перед сообщением: ушедших записей читатель больше не видит", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const words = ["Почини меню", "Теперь подвал", "И шапку"];
+    const ids: string[] = [];
+    for (const [n, text] of words.entries()) {
+      ids.push(((await st.request("message", { to: CS, text }, PULT)).result as { uuid: string }).uuid);
+      await st.settle(CS);
+      await st.turn(CS, [bot(`a${n + 1}`, "сделано")]);
+    }
+    // по ходу на сообщение: входящее, ответ, конец хода
+    expect(st.talk().map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "end"], [4, "in"], [5, "out"], [6, "end"], [7, "in"], [8, "out"], [9, "end"]]);
+    // файл разговора харнеса знает сообщения под теми же номерами
+    withTalk(st, ids.flatMap((id, n) => [user(id, words[n]), bot(`a${n + 1}`, "сделано")]));
+    expect((await st.request("session.rewind", { to: CS, upto: ids[1] }, PULT)).ok).toBe(true);
+    const mark = st.talk().find((r) => r.kind === "mark");
+    expect(mark).toMatchObject({ seq: 10, what: "open", upto: 3, way: "own", harness: "claude", by: PULT, text: "Откат к «Теперь подвал»" });
+    expect(visible(st.talk()).map((r) => r.seq)).toEqual([1, 2, 3, 10]);
   });
 
   it("сообщения с таким номером нет — not_found; номер ответа инструмента — bad_input; сессия работает дальше", async () => {
@@ -232,21 +244,21 @@ describe("ведущая и ведомый", () => {
 });
 
 describe("лента и вопросы", () => {
-  it("живое событие ленты несёт время машины; запись со своим временем не трогается", async () => {
+  it("живой кусок начала работы и запись разговора несут время машины; время в сообщении процесса записи не задаёт", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
     await st.request("session.watch", { to: CS }, PULT);
     const t0 = st.clock.now();
-    proc.send({ type: "assistant", uuid: "a1", message: { content: [{ type: "tool_use", id: "t1", name: "Agent", input: { description: "ищу" } }] } });
+    proc.send({ type: "system", subtype: "task_started", task_id: "t1", tool_use_id: "tu1", description: "ищу", task_type: "local_agent" });
     proc.send({ type: "user", uuid: "u1", timestamp: "2026-11-10T10:00:00.000Z", message: { role: "user", content: "из файла" } });
     await proc.settle();
     await st.clock.due(WINDOW_MS);
     const got = events(st);
-    expect(got[0].at).toBe(t0);
-    expect(got[1].at).toBeUndefined();
+    expect(got.find((e) => e.t === "task").at).toBe(t0);
+    expect(got.find((e) => e.kind === "in")).toMatchObject({ text: "из файла", at: t0 });
   });
 
-  it("вопрос о разрешении несёт правило, путь и причину; событие ответа несёт сам вопрос", async () => {
+  it("вопрос о разрешении несёт правило, путь и причину; отметка ответа несёт сам вопрос", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site", { mode: "ask" });
     await st.request("session.watch", { to: CS }, PULT);
@@ -256,8 +268,8 @@ describe("лента и вопросы", () => {
     expect(row).toMatchObject({ kind: "permission", rule: "Bash(rm -rf dist *)", blocked: "~/projects/site/dist", notes: "папка вне правил проекта" });
     await st.request("answer", { to: CS, ask: "toolu_p1", answer: { action: "allow" } }, PULT);
     await st.clock.due(WINDOW_MS);
-    const done = events(st).find((e) => e.type === "ask.answered");
-    expect(done).toMatchObject({ by: PULT, answer: { action: "allow" }, q: { id: "toolu_p1", kind: "permission", rule: "Bash(rm -rf dist *)" } });
+    const done = events(st).find((e) => e.kind === "mark" && e.what === "answer");
+    expect(done).toMatchObject({ id: "toolu_p1", by: PULT, asked: { answer: { action: "allow" }, q: { id: "toolu_p1", kind: "permission", rule: "Bash(rm -rf dist *)" } } });
     expect(typeof done.at).toBe("number");
   });
 });
@@ -271,12 +283,11 @@ describe("идут сейчас", () => {
     proc.send({ type: "system", subtype: "task_started", task_id: "t2", description: "tail -f auth.log", task_type: "local_bash", is_backgrounded: true });
     proc.send({ type: "system", subtype: "task_notification", task_id: "t1", status: "completed" });
     await proc.settle();
-    const r = (await st.request("session.watch", { to: CS }, PULT)).result as { running?: any[] };
-    expect(r.running).toMatchObject([{ subtype: "task_started", task_id: "t2" }]);
-    expect(r.running![0].at).toBe(t0);
+    const r = (await st.request("session.watch", { to: CS }, PULT)).result as { live?: any[] };
+    expect(r.live).toEqual([{ t: "task", id: "t2", title: "tail -f auth.log", bg: true, at: t0 }]);
     proc.send({ type: "system", subtype: "background_tasks_changed", tasks: [] });
     await proc.settle();
-    expect(((await st.request("session.watch", { to: CS }, "phone~yuri@example.com")).result as { running?: any[] }).running).toBeUndefined();
+    expect(((await st.request("session.watch", { to: CS }, "phone~yuri@example.com")).result as { live?: any[] }).live).toBeUndefined();
   });
 });
 
@@ -302,14 +313,12 @@ describe("разговоры папки", () => {
 
 describe("разговор без сведений", () => {
   // чьё: факт — у разговора без заголовка, начатого задачей другой сессии, getSessionInfo отвечает пусто, а записи в файле есть (опыт на флоте в коробке 18 нояб.)
-  it("сведений о сессии SDK не дал, записи есть: история читается, остановленная сессия продолжает тот же разговор", async () => {
+  it("сведений о сессии SDK не дал, записи есть: остановленная сессия продолжает тот же разговор", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     const said = [{ type: "user", uuid: "h1", message: { content: "<fleet from=\"lead@laptop\" kind=\"task\">сделай</fleet>" } }, { type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "принято" }] } }];
     const calls = st.sdk.fnCalls;
     (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async (...args: unknown[]) => (calls.push({ name, args }), name === "getSessionInfo" ? undefined : name === "getSessionMessages" ? said : {}) });
-    const h = (await st.request("session.history", { to: CS }, PULT)).result as { events: any[] };
-    expect(h.events.map((e) => e.uuid)).toEqual(["h1", "a1"]);
     expect(await st.request("session.stop", { to: CS }, PULT)).toMatchObject({ ok: true });
     expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
     await until(() => s.state === "idle", "старт");

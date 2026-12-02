@@ -1,5 +1,6 @@
 // Эталоны страницы (дизайн «Файлы сессии», 15–22): номер эталона — номер теста. Флот — мок; хранилище — его содержимое по хэшу.
-import { SEND_TOOL, SITE_TOOL, type SessionRow } from "@sb/protocol";
+// Эталон 24 (дизайн «Gemini во флоте: один разговор, любые харнесы»), часть файлов: файл и сайт флота узнаются у любого харнеса.
+import { SEND_TOOL, type SdkEvent, type SessionRow, SITE_TOOL, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -7,9 +8,12 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { fold } from "../chat/fold.ts";
+import { type Event, fold } from "../chat/fold.ts";
+import { type Ev, got, type Rec, reply, seated, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
+import { claudeFile } from "../mock/screens.ts";
 import { BLOBS, goneTurn, showTurn } from "../mock/show.ts";
+import { recordsOf } from "../screens/archive/records.ts";
 import { Composer } from "./Composer.tsx";
 import { Md, Rows } from "./Feed.tsx";
 // куски страницы, которые лента грузит при первом показе, загружены заранее: показ не ждёт чтения модулей с диска
@@ -62,17 +66,18 @@ const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, e
 const sha = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.buffer as ArrayBuffer))].map((x) => x.toString(16).padStart(2, "0")).join("");
 const gets = () => calls.filter((c) => c.name === "files.get");
 /** Лента из событий разговора — как её сворачивает страница. */
-const feed = (events: unknown[]) => {
-  const view = fold(events as never);
+const show = (events: readonly Event[]) => {
+  const view = fold(events);
   return page(<Rows rows={view.rows} view={view} />);
 };
+/** Лента из записей мока: места им ставятся по порядку, как у ядра Host. */
+const feed = (events: Ev[]) => show(seated(events, "docs@laptop"));
 const sent = (path: string) => document.querySelector(`.fileshow[data-file="${path}"]`) as HTMLElement;
 const turn = () => showTurn(Date.now() - 60_000, "docs@laptop", "Покажи время ответа за сутки.");
 /** Ответ вызова отправки файла с этим путём: имя, хэш, размер. */
-function answerOf(events: any[], path: string): { name: string; hash: string; size: number } {
-  const blocks = events.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
-  const id = blocks.find((b: any) => b.type === "tool_use" && b.input?.path === path).id;
-  return JSON.parse(blocks.find((b: any) => b.type === "tool_result" && b.tool_use_id === id).content);
+function answerOf(events: Rec[], path: string): { name: string; hash: string; size: number } {
+  const call = events.flatMap((e) => (e.kind === "out" ? e.parts : [])).find((p) => p.t === "call" && p.input.path === path) as { id: string };
+  return JSON.parse(events.find((e): e is Extract<Rec, { kind: "tool" }> => e.kind === "tool" && e.id === call.id)!.text);
 }
 
 describe("файлы: человек загружает", () => {
@@ -117,7 +122,7 @@ describe("файлы: человек загружает", () => {
     expect(doc.textContent).toContain("2,3 МБ");
     expect(screen.getByRole("button", { name: "Скачать spec.pdf" })).toBeTruthy();
     // документ не читается, пока его не скачивают
-    expect(gets().map((c) => c.input.hash)).not.toContain((turn()[0] as any).files[1].hash);
+    expect(gets().map((c) => c.input.hash)).not.toContain((turn()[0] as Extract<Rec, { kind: "in" }>).files![1]!.hash);
   });
 });
 
@@ -136,6 +141,20 @@ describe("файлы: сессия отправила", () => {
     expect(document.querySelector('[data-step="file"] img.filepic')).toBeTruthy();
     expect(gets().filter((c) => c.input.hash === hash)).toHaveLength(before);
     expect(before).toBe(1);
+  });
+
+  // чьё: договор — «pics — картинки результата (имя, хэш, размер)»: картинка результата инструмента — файл флота
+  it("картинка результата инструмента — файлом флота: превью в карточке, по нажатию — целиком листом страницы, новой вкладки нет", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const at = Date.now();
+    feed([reply([use("r1", "Read", "read", { path: "shots/header-390.png" })], at), { ...got("r1", "", at), pics: [answerOf(turn(), "shots/header-390.png")] }]);
+    // карточка чтения свёрнута: картинка — в её теле
+    expect(document.querySelector(".me-pic")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    await waitFor(() => expect(document.querySelector('.me-pic[data-file="header-390.png"] img')).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Открыть целиком: header-390.png" }));
+    expect(open).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-step="file"] img.filepic')).toBeTruthy();
   });
 
   it("эталон 18 · вид не показывается (архив): строка со «скачать»; файл скачивается под своим именем", async () => {
@@ -171,6 +190,21 @@ describe("файлы: сессия отправила", () => {
     expect(document.querySelector('[data-step="file"] iframe.htmlframe')?.getAttribute("src")).toBe(frame.getAttribute("src"));
   });
 
+  // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — эталон 24, часть файлов: инструмент флота узнаётся по сути, а не по написанию имени
+  it("эталон 24 · файл и сайт флота стоят в ленте сами у любого харнеса: имя сервера fleet харнес пишет по-своему", () => {
+    const at = Date.now();
+    feed([
+      { kind: "out", harness: "agy", model: "gemini-3.5-pro", at, parts: [use("f1", "mcp_fleet_file_send", "other", { to: "docs@laptop", path: "out/отчёт.zip", title: "Отчёт" }), use("s1", "mcp_fleet_site_publish", "other", { to: "docs@laptop", dir: "out/site", title: "Сайт отчёта" })] },
+      got("f1", JSON.stringify({ name: "отчёт.zip", hash: "b40f93d17a2c5e06b40f93d17a2c5e06b40f93d17a2c5e06b40f93d17a2c5e06", size: 48210 }), at),
+      got("s1", JSON.stringify({ url: "/mock/s/3f9a1c7e5b2d4f608a1c3e5f7b9d0c2e/index.html", files: 3, size: 9318 }), at),
+    ]);
+    expect(sent("out/отчёт.zip").textContent).toContain("Отчёт");
+    expect(screen.getByRole("button", { name: "Скачать отчёт.zip" })).toBeTruthy();
+    expect(document.querySelector('.fileshow[data-site="out/site"] iframe.htmlframe')).toBeTruthy();
+    // в стопке строк инструментов их нет
+    expect(document.querySelectorAll(".toolrow")).toHaveLength(0);
+  });
+
   it("эталон 20 · блок ```mermaid: схема; не разобралась — текст блока", async () => {
     page(<Md text={"Так идёт отправка:\n\n```mermaid\nsequenceDiagram\n  C->>H: file_send\n```\n\n```mermaid\nэто не схема\n```"} />);
     const blocks = await waitFor(() => {
@@ -203,11 +237,12 @@ describe("файлы: сессия отправила", () => {
   });
 
   it("эталон 21 · содержимого нет или вызов отказан: слово на месте файла, лента цела", async () => {
+    const at = Date.now();
     const refused = [
-      { type: "assistant", uuid: "a9", message: { role: "assistant", content: [{ type: "tool_use", id: "t9", name: SEND_TOOL, input: { to: "nightcheck@server", path: "out/нет.png", title: "Снимок" } }] } },
-      { type: "user", uuid: "u9", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t9", is_error: true, content: "no_file: out/нет.png: такого файла нет (trace t1)" }] } },
-      { type: "assistant", uuid: "a10", message: { role: "assistant", content: [{ type: "tool_use", id: "t10", name: SITE_TOOL, input: { to: "nightcheck@server", dir: "out/пусто" } }] } },
-      { type: "user", uuid: "u10", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t10", is_error: true, content: "no_index: out/пусто: в папке нет index.html (trace t2)" }] } },
+      reply([use("t9", SEND_TOOL, "other", { to: "nightcheck@server", path: "out/нет.png", title: "Снимок" })], at),
+      got("t9", "no_file: out/нет.png: такого файла нет (trace t1)", at, undefined, true),
+      reply([use("t10", SITE_TOOL, "other", { to: "nightcheck@server", dir: "out/пусто" })], at),
+      got("t10", "no_index: out/пусто: в папке нет index.html (trace t2)", at, undefined, true),
     ];
     feed([...goneTurn(Date.now() - 60_000, "nightcheck@server", "Проверь флот.", "Три машины из четырёх на сборке 412."), ...refused]);
     // ответ есть, содержимого в хранилище нет
@@ -223,14 +258,15 @@ describe("файлы: сессия отправила", () => {
   });
 
   it("эталон 22 · лента архива, машина выключена: файлы и сайт показываются так же", async () => {
-    // разговор из архива: только записи разговора — вызовы и ответы; машины и её сессии во флоте нет
-    const archived = turn().filter((e: any) => e.type === "assistant" || e.type === "user");
+    // разговор из архива — файл разговора Claude Code: страница переводит его в записи общим переводчиком; машины и её сессии во флоте нет
+    const file = claudeFile(seated(turn(), "gone@offline") as TalkRecord[]) as SdkEvent[];
     expect(session("gone@offline")).toBeUndefined();
-    feed(archived);
+    show(recordsOf(file, "sid-1", "gone@offline", "~yuri@example.com").events);
     await waitFor(() => expect(sent("out/latency.svg").querySelector("img.pic")).toBeTruthy());
     await waitFor(() => expect(sent("shots/header-390.png").querySelector("img.pic")).toBeTruthy());
     expect(document.querySelector('.fileshow[data-site="out/site"] iframe.htmlframe')).toBeTruthy();
-    expect(document.querySelector('.me-pic[data-file="maket.png"]')).toBeTruthy();
+    // сообщение человека из файла — его пузырём: отправителя в файле нет, это хозяин сессии архива
+    expect(document.querySelector(".me")?.textContent).toContain("Покажи время ответа за сутки.");
     // страница ходила только в службу файлов: запросов машине нет
     expect([...new Set(calls.map((c) => c.name))]).toEqual(["files.get"]);
   });

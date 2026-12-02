@@ -1,6 +1,6 @@
 // «Архив»: каталог сессий с поиском по словам; сессия архива — разговор с точками в ленте и линия точек по дням;
 // поднять, копия, перенос, откат, вызовы модели, выгрузка на свой компьютер, удаление.
-import { parsePass, peopleList, pointsCalls, pointsDelete, pointsHistory, pointsList, pointsStats, type ArchPoint, type ArchSession, type OutputOf } from "@sb/protocol";
+import { parsePass, peopleList, pointsCalls, pointsDelete, pointsHistory, pointsList, pointsStats, type ArchPoint, type ArchSession, type OutputOf, type SdkEvent } from "@sb/protocol";
 import { ActionIcon, Badge, Button, CopyButton, Group, Loader, Menu, SegmentedControl, Select, Table, Text, TextInput } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { create } from "zustand";
 import { act, isMock, keyStore } from "../api.ts";
-import { fold, type Msg } from "../chat/fold.ts";
+import { fold } from "../chat/fold.ts";
 import { Failed, modelWord, useCall, useMachineName, useWide } from "../common.tsx";
 import { ago, byDay, bytesWord, day, hhmm, kilo, nCalls, nPoints, nSessions, nTurns } from "../lib/time.ts";
 import { useSplit } from "../lib/Split.tsx";
@@ -18,6 +18,7 @@ import { Rows } from "../session/Feed.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { Raise, RAISE_TITLE, type RaiseKind } from "./archive/Raise.tsx";
+import { recordsOf } from "./archive/records.ts";
 import { fireCount } from "./fleet/Machines.tsx";
 
 /** Сводка архива: сколько сессий в нём, сколько из них идёт сейчас, сколько только в архиве, сколько живых сессий точек не сохраняет. */
@@ -55,11 +56,11 @@ export function Hit({ text, q }: { text: string; q: string }) {
   return <>{text.slice(0, at)}<mark>{text.slice(at, at + q.length)}</mark>{text.slice(at + q.length)}</>;
 }
 
-/** Строки ленты, сложенные из одной записи разговора, — отдельным куском: ключ строки начинается с номера её записи. */
-export function runsOfRecord<R extends { key: string }>(rows: R[], uuid?: string): Array<{ hit: boolean; rows: R[] }> {
+/** Строки ленты, сложенные из найденных записей разговора, — отдельным куском: ключ строки начинается с места её записи. */
+export function runsOfRecord<R extends { key: string }>(rows: R[], places: readonly number[] = []): Array<{ hit: boolean; rows: R[] }> {
   const out: Array<{ hit: boolean; rows: R[] }> = [];
   for (const r of rows) {
-    const hit = !!uuid && r.key.startsWith(uuid + ":");
+    const hit = places.some((seq) => r.key.startsWith(seq + ":"));
     const last = out.at(-1);
     if (last && last.hit === hit) last.rows.push(r);
     else out.push({ hit, rows: [r] });
@@ -179,23 +180,23 @@ function Detail({ s, q, onBack }: { s: ArchSession; q: string; onBack: () => voi
   const [open, setOpen] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ kind: RaiseKind; point?: string } | { kind: "calls"; point?: string } | { kind: "pull"; point?: string } | { kind: "delete" } | null>(null);
   // разговор читается страницами с конца: «Раньше» догружает предыдущую
-  const [events, setEvents] = useState<Msg[]>([]);
+  const [events, setEvents] = useState<SdkEvent[]>([]);
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const first = useCall(pointsHistory, { sid: s.sid, limit: 80 });
   useEffect(() => {
     if (!first.data) return;
-    setEvents(first.data.events as Msg[]);
+    setEvents(first.data.events);
     setMore(first.data.more);
     setLoading(false);
   }, [first.data]);
   const earlier = async () => {
-    const before = events.find((e) => e.uuid)?.uuid as string | undefined;
+    const before = events.find((e) => e.uuid)?.uuid;
     if (!before) return;
     setLoading(true);
     const r = await act(pointsHistory, { sid: s.sid, before, limit: 80 });
     setLoading(false);
-    if (r) { setEvents([...(r.events as Msg[]), ...events]); setMore(r.more); }
+    if (r) { setEvents([...r.events, ...events]); setMore(r.more); }
   };
   // найденная запись может лежать раньше загруженной страницы: дочитываем назад, пока она не появится (не больше восьми страниц)
   const pages = useRef(0);
@@ -205,7 +206,9 @@ function Detail({ s, q, onBack }: { s: ArchSession; q: string; onBack: () => voi
     pages.current++;
     void earlier();
   }, [hitHere, more, loading, events.length]);
-  const view = useMemo(() => fold(events), [events]);
+  // файл разговора Claude Code → записи разговора: свёртка у страницы одна
+  const talk = useMemo(() => recordsOf(events, s.sid, s.callsign, s.owner), [events, s.sid, s.callsign, s.owner]);
+  const view = useMemo(() => fold(talk.events), [talk]);
   const feed = useRef<HTMLDivElement>(null);
   useHits(feed, q, hitHere ? events.length : 0);
   const list = points.data?.points ?? [];
@@ -283,7 +286,7 @@ function Detail({ s, q, onBack }: { s: ArchSession; q: string; onBack: () => voi
               {loading && !events.length ? <Loader size="sm" style={{ alignSelf: "center" }} /> : first.error ? <Failed error={first.error} retry={first.refetch} /> : parts.map((part, i) => (
                 // всё, что после выбранной точки, приглушено: так выглядит разговор «на точке»
                 <div key={i} className={selAt >= 0 && i > selAt ? "after-point" : undefined} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  {runsOfRecord(part.rows, s.hitUuid).map((run, j) => (run.hit
+                  {runsOfRecord(part.rows, s.hitUuid ? talk.places.get(s.hitUuid) : undefined).map((run, j) => (run.hit
                     ? <div key={j} data-hit className="hit-record"><Rows rows={run.rows as never} view={view} /></div>
                     : <Rows key={j} rows={run.rows as never} view={view} />))}
                   {part.point && <div className="pointmark"><button type="button" aria-pressed={selected === part.point} onClick={() => setPoint(part.point === last ? undefined : part.point)}>{pointOf(part.point)?.label ?? "точка"} · {hhmm(pointOf(part.point)?.at ?? 0)}</button></div>}

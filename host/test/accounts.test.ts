@@ -337,7 +337,7 @@ describe("отказы Claude", () => {
     const { s } = await st!.open("site", claude());
     await call(s.rec.sessionId);
     // ответ записал разговор в часовой кэш аккаунта A
-    await st!.turn(CS, [{ type: "assistant", uuid: "a1", parent_tool_use_id: null, message: { model: FABLE, content: [], usage: { input_tokens: 2, cache_creation_input_tokens: 9000, cache_creation: { ephemeral_1h_input_tokens: 9000 } } } }]);
+    await st!.turn(CS, [{ type: "assistant", uuid: "a1", parent_tool_use_id: null, message: { model: FABLE, content: [{ type: "text", text: "готово" }], usage: { input_tokens: 2, cache_creation_input_tokens: 9000, cache_creation: { ephemeral_1h_input_tokens: 9000 } } } }]);
     busy = true;
     expect((await call(s.rec.sessionId)).status).toBe(200);
     busy = false;

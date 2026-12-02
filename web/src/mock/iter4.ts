@@ -1,7 +1,7 @@
 // Мок флота — наблюдение первого класса и находки архива в формах службы: числа Host (последнее окно и ряды),
 // машины в сводке здоровья, сводка архива, запись и точка найденного слова, время замера аккаунта. Ложатся поверх iter2.ts.
 import { type Frame, type HostMetrics, Refusal } from "@sb/protocol";
-import type { MockCtx } from "./screens.ts";
+import { claudeFile, type MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
 const MIN = 60_000;
@@ -71,7 +71,7 @@ export function iter4Handlers(c: MockCtx, base: H): H {
       return {
         ...r,
         sessions: r.sessions.map((s) => {
-          const e = c.talk(s.callsign).find((x) => textOf(x).toLowerCase().includes(q));
+          const e = claudeFile(c.talk(s.callsign)).find((x) => textOf(x).toLowerCase().includes(q));
           if (!e) return s;
           const text = textOf(e), at = text.toLowerCase().indexOf(q);
           return { ...s, hitUuid: e.uuid, hit: (at > 60 ? "…" : "") + text.slice(Math.max(0, at - 60), at + q.length + 60).replace(/\s+/g, " ") + (at + q.length + 60 < text.length ? "…" : "") };

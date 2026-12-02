@@ -1,5 +1,4 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { randomUUID } from "node:crypto";
 import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch } from "@sb/protocol";
 import { limited } from "./clock.ts";
 import { tildePath } from "./paths.ts";
@@ -260,8 +259,8 @@ export function coreModule(k: Kernel): Module {
         throw new Refusal("open_failed", `session.rewind ${to}: ${(e as Error).message}`);
       }
       const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.filesChanged?.length ?? 0}` : ""}`;
-      // след отката — в ленту и в историю: встаёт за последней оставшейся записью
-      s.tell({ type: "conversation_reset", uuid: randomUUID(), after: kept, text: words });
+      // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
+      s.rewound(upto!, ctx.from, words);
       rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${cut}${changed ? ", файлы возвращены" : ""}.`);
       k.log.info("rewind", { callsign: to, cut, files: !!changed });
       return out;
@@ -339,13 +338,11 @@ export function coreModule(k: Kernel): Module {
 
   self.on = {
     // режим сменили в самой сессии — документ следует за ней
-    event(s, m) {
-      const mode = (m as { permissionMode?: string }).permissionMode;
-      if (!mode) return;
-      const name = Object.keys(MODES).find((key) => MODES[key] === mode);
+    live(s, l) {
+      if (l.t !== "mode") return;
       const rec = k.sessions.get(s.callsign)?.rec;
-      if (!name || !rec || (rec.spec.mode ?? "all") === name) return;
-      rec.spec = { ...rec.spec, mode: name as Spec["mode"] };
+      if (!rec || (rec.spec.mode ?? "all") === l.mode) return;
+      rec.spec = { ...rec.spec, mode: l.mode as Spec["mode"] };
       k.save();
     },
     state(view, state) {

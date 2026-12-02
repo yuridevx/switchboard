@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { fail, isReply, newId, ok, type Frame, type Link, type LinkState, type LogLine, type Reply, type Transport } from "@sb/protocol";
+import { fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Reply, type Transport } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
@@ -15,6 +15,9 @@ import { marks, signal, unmet, until } from "./signal.ts";
 
 export { FakeClock, FakeHolders, FakeSdk, StartError, signal, until };
 export type { FakeProc, FakeQuery };
+
+/** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
+export const callEnd = (usage: Record<string, unknown> = {}, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_delta", usage } });
 
 // ожидание без своего предела кончается пределом теста: после теста ошибка называет, чего ждали
 afterEach(() => {
@@ -135,6 +138,8 @@ export type Stand = {
   error?: StartError;
   /** строки журнала Host */
   journal(): LogLine[];
+  /** записи файлов разговора машины, по порядку записи; каждая строка обязана пройти схему договора */
+  talk(): TalkRecord[];
   /** запрос от страницы через соединение */
   request(type: string, fields?: Record<string, unknown>, from?: string): Promise<Reply>;
   /** открыть сессию и дождаться готовности */
@@ -179,7 +184,12 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     journal() {
       const j = join(home, "journal");
       if (!existsSync(j)) return [];
-      return readdirSync(j).flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as LogLine));
+      return readdirSync(j).filter((f) => !TALK_FILE.test(f)).flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as LogLine));
+    },
+    talk() {
+      const j = join(home, "journal");
+      if (!existsSync(j)) return [];
+      return readdirSync(j).filter((f) => TALK_FILE.test(f)).sort().flatMap((f) => readFileSync(join(j, f), "utf8").split("\n").filter(Boolean).map((l) => TalkRecord.parse(JSON.parse(l))));
     },
     request: (type, fields, from) => link.request(type, fields, from),
     async open(name, spec = {}, from) {

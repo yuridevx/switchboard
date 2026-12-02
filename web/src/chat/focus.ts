@@ -5,8 +5,8 @@ import { toolLook } from "./tools.ts";
 
 export type Steps = { k: "steps"; key: string; title: string; rows: Row[] };
 export type Item = Row | Steps;
-/** Эти инструменты на виду и в фокусе: ждут человека. */
-const IN_THE_OPEN = new Set(["AskUserQuestion", "ExitPlanMode"]);
+/** Эти действия на виду и в фокусе: вопрос и план ждут человека. */
+const inTheOpen = (tool?: Tool) => tool?.kind === "ask" || tool?.kind === "plan";
 
 function title(hidden: Row[], tools: Record<string, Tool>) {
   const counts = new Map<string, number>();
@@ -42,7 +42,7 @@ function foldTurn(turn: Row[], tools: Record<string, Tool>, out: Item[]) {
       final = { k: "reply", key: `${r.key}-final`, parts: [tail] };
       parts = parts.slice(0, -1);
     }
-    const open = parts.filter((p) => p.k === "tool" && IN_THE_OPEN.has(String(tools[p.id]?.name)));
+    const open = parts.filter((p) => p.k === "tool" && inTheOpen(tools[p.id]));
     if (open.length) shown.push({ k: "reply", key: `${r.key}-open`, parts: open });
     const rest = parts.filter((p) => !open.includes(p));
     if (rest.length) hidden.push({ ...r, parts: rest });
@@ -73,7 +73,7 @@ export function exportMd(cs: string, v: View): string {
   const out = [`# ${cs}\n`];
   for (const r of v.rows) {
     if (r.k === "me") out.push(`## ${r.from ? r.from.replace(/^.*~/, "") : "Вы"}\n\n${r.text}\n`);
-    else if (r.k === "in") out.push(r.via === "owner" ? `## ${r.from} → вам\n\n${r.text}\n` : `## ${r.from || "сессия"} → сессии\n\n${r.text}\n`);
+    else if (r.k === "in") out.push(`## ${r.from || "сессия"} → сессии\n\n${r.text}\n`);
     else if (r.k === "reply") {
       const text = r.parts.flatMap((p) => (p.k === "text" ? [p.text] : p.k === "tool" ? [`- \`${v.tools[p.id]?.name}\` ${JSON.stringify(v.tools[p.id]?.input ?? {})}`] : [])).join("\n\n");
       if (text) out.push(`## Claude\n\n${text}\n`);

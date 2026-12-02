@@ -3,7 +3,7 @@ import { sessionCall } from "@sb/protocol";
 import { IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, api, sayError } from "../api.ts";
-import { taskIcon, type Task, type Tool, type View } from "../chat/fold.ts";
+import type { Task, Tool, View } from "../chat/fold.ts";
 import { agentSteps, isAgent } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
 import { duration, plural } from "../lib/time.ts";
@@ -36,12 +36,12 @@ function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
 }
 
 export type Run = { id: string; task?: Task; tool?: Tool };
-/** Что идёт сейчас у сессии: незаконченные задачи (субагенты и фоновые команды) и субагенты, о которых SDK ещё не прислал задачу. */
+/** Что идёт сейчас у сессии: незаконченные задачи (субагенты и фоновые команды) и субагенты, о которых харнес ещё не прислал задачу. */
 export function runningOf(v: View): Run[] {
   const tasks: Run[] = Object.values(v.tasks).filter((t) => !t.end).map((t) => ({ id: t.id, task: t, tool: t.tool ? v.tools[t.tool] : undefined }));
   const bare: Run[] = Object.values(v.tools).filter((t) => isAgent(t) && !t.result && !t.task).map((t) => ({ id: t.id, tool: t }));
   // субагенты — раньше команд; внутри — по времени запуска
-  const agent = (r: Run) => (r.tool ? isAgent(r.tool) : taskIcon(r.task?.type) === "bot");
+  const agent = (r: Run) => (r.tool ? isAgent(r.tool) : !!r.task?.agent);
   return [...tasks, ...bare].sort((x, y) => Number(agent(y)) - Number(agent(x)) || (startedOf(x) ?? 0) - (startedOf(y) ?? 0));
 }
 /** Когда работа началась на машине: время события задачи, иначе — вызова субагента. Часы страницы сюда не попадают: после перезагрузки и с другого устройства строка показывает то же. */
@@ -52,8 +52,8 @@ export const runTime = (r: Run, now: number): string => { const at = startedOf(r
 function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view: View; now: number }) {
   const [open, setOpen] = useState(false);
   const { task, tool } = run;
-  const agent = tool ? isAgent(tool) : taskIcon(task?.type) === "bot";
-  const kind = agent ? (typeof tool?.input?.subagent_type === "string" ? tool.input.subagent_type : "субагент") : task?.type === "monitor" ? "монитор" : "команда";
+  const agent = tool ? isAgent(tool) : !!task?.agent;
+  const kind = agent ? (typeof tool?.input?.subagent_type === "string" ? tool.input.subagent_type : "субагент") : "команда";
   const desc = task?.desc || (typeof tool?.input?.description === "string" ? tool.input.description : "") || run.id;
   const doing = task?.summary ?? (task?.last ? `сейчас: ${task.last}` : "");
   const steps = tool && agent ? agentSteps(tool, task) : (task?.steps ?? 0);

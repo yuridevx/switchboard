@@ -1,42 +1,43 @@
 import { accountList, analyticsQuery, answer, buildsDeploy, buildsList, contract, createApi, type Frame, invite, keeperState, keysList, ledgerRead, machineDirs, machineJournal, message, messageCancel, obsRecent, obsStats, passes, peopleList, peopleSet, pointsHistory, pointsList, pointsRaise, prefsGet, prefsSet, profileList, profileView, reachDevices, revoke, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, whoami } from "@sb/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { fold } from "./chat/fold.ts";
+import { fold, type Local } from "./chat/fold.ts";
 import { nPoints, nTools, nTurns } from "./lib/time.ts";
 import { toolLook } from "./chat/tools.ts";
-import { researchTurn, siteTurn } from "./mock/convo.ts";
+import { done, type Ev, peer, reply, researchTurn, say, seated, siteTurn, text } from "./mock/convo.ts";
 import { createMock } from "./mock/fleet.ts";
-import { mergeEvents } from "./session/talk.ts";
 import { applyFrame, emptyPicture, isMine, waitsYou, type Picture } from "./store/fleet.ts";
 
 const T = 1_800_000_000_000;
 const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
+/** Лента из записей и живых кусков: места записям ставятся по порядку, как у ядра Host. */
+const feed = (...events: Ev[]) => fold(seated(events, "site@laptop"));
 
 describe("свёртка разговора", () => {
   it("ход: сообщение человека, ответ с инструментами, итог хода; список дел — последний", () => {
-    const v = fold(siteTurn(T, "Почини шапку"));
+    const v = feed(...siteTurn(T, "Почини шапку"));
     expect(v.rows[0]).toMatchObject({ k: "me", text: "Почини шапку" });
-    expect(v.rows.at(-1)).toMatchObject({ k: "res" });
+    // итог хода: число шагов — вызовы модели за ход, контекст — по последнему из них; стоимости в строке нет
+    expect(v.rows.at(-1)).toEqual({ k: "res", key: "13:0", bits: ["ход закончен", "53 с", "6 шагов", "40 тыс в контексте"] });
     expect(v.rows.filter((r) => r.k === "reply").length).toBeGreaterThan(3);
     expect(v.todos?.every((t) => t.status === "completed")).toBe(true);
-    const edit = Object.values(v.tools).find((t) => t.name === "Edit")!;
+    const edit = Object.values(v.tools).find((t) => t.kind === "edit")!;
     expect(toolLook(edit)).toMatchObject({ word: "Правка", sum: "src/components/Header.tsx", body: "diff" });
     expect(edit.result?.error).toBe(false);
   });
   it("шаги субагента лежат в его карточке, а не в ленте", () => {
-    const v = fold(researchTurn(T, "Разберись"));
-    const task = Object.values(v.tools).find((t) => t.name === "Task")!;
+    const v = feed(...researchTurn(T, "Разберись"));
+    const task = Object.values(v.tools).find((t) => t.kind === "agent")!;
     expect(task.steps.length).toBe(2);
     expect(task.result?.text).toMatch(/три файла/);
     expect(v.rows.filter((r) => r.k === "me").length).toBe(1);
   });
-  it("входящее от флота — строка с отправителем и видом из поля peer; тег страница не разбирает", () => {
-    const say = (uuid: string, content: string, peer?: object) => ({ type: "user", uuid, message: { role: "user", content }, ...(peer ? { peer } : {}) });
-    const v = fold([
-      say("u1", '<fleet from="lead@laptop" kind="task">\nНайди вызовы\n</fleet>', { from: "lead@laptop", kind: "task", text: "Найди вызовы" }),
-      say("u2", '<fleet from="wing@laptop" kind="question" ask="q7">\nКакую ветку брать?\n</fleet>', { from: "wing@laptop", kind: "question", text: "Какую ветку брать?", ask: "q7" }),
-      say("u3", '<fleet from=".factory" kind="ticket" ticket="site-9" on="disk" key="c:">\nДиск занят на 91%\n</fleet>', { from: ".factory", kind: "ticket", text: "Диск занят на 91%", ticket: "site-9", on: "disk", key: "c:" }),
-      say("u4", '<fleet from=".factory" kind="ticket" ticket="site-7" step="ревью">\nПроверь срезы\n</fleet>', { from: ".factory", kind: "ticket", text: "Проверь срезы", ticket: "site-7", step: "ревью" }),
-    ]);
+  it("входящее от флота — строка с отправителем и видом из тега записи", () => {
+    const v = feed(
+      peer("lead@laptop", "Найди вызовы", T, "task"),
+      peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
+      peer(".factory", "Диск занят на 91%", T, "ticket", { ticket: "site-9", on: "disk", key: "c:" }),
+      peer(".factory", "Проверь срезы", T, "ticket", { ticket: "site-7", step: "ревью" }),
+    );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
     expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
     // тикет, заведённый событием правила входа: в шапке — номер и имя правила
@@ -44,46 +45,45 @@ describe("свёртка разговора", () => {
     // шаг тикета от службы «Фабрика»: номер и шаг — в шапке карточки
     expect(v.rows[3]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-7 · ревью", text: "Проверь срезы" });
   });
-  // прежние теги из кода ушли целиком: старая запись разговора без поля peer показывается текстом, как есть
-  it("запись прежней системы с тегом и без peer — обычный текст", () => {
-    const old = '<fleet-message from="lead@laptop">\nНайди вызовы\n</fleet-message>';
-    const v = fold([{ type: "user", uuid: "u1", message: { role: "user", content: old } }]);
-    expect(v.rows[0]).toMatchObject({ k: "me", text: old });
+  // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — отправителя называет запись; текст страница не разбирает
+  it("кто написал, решает отправитель записи: человек — пузырь, машина без отправителя — её строка или команда харнеса", () => {
+    const v = feed(
+      say("Привет", T, { from: "phone~anya@example.com" }),
+      { kind: "in", text: "/compact сохрани список файлов", at: T },
+      { kind: "out", harness: "claude", parts: [text("Сжато до 12 тыс.")], at: T },
+      { kind: "in", text: "Сессия продолжена после перезапуска машины", at: T },
+    );
+    expect(v.rows[0]).toMatchObject({ k: "me", from: "phone~anya@example.com", text: "Привет" });
+    // ответ харнеса без вызова модели сразу за командой — её вывод, а не реплика
+    expect(v.rows[1]).toMatchObject({ k: "cmd", name: "/compact", args: "сохрани список файлов", out: "Сжато до 12 тыс." });
+    expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: "@laptop", text: "Сессия продолжена после перезапуска машины" });
+    expect(v.rows).toHaveLength(3);
   });
-  it("история итогов хода не хранит: новый ввод после ответа закрывает прошлый ход строкой «ход закончен»", () => {
-    const say = (uuid: string, text: string, extra = {}) => ({ type: "user", uuid, message: { role: "user", content: text }, ...extra });
-    const reply = (uuid: string, text: string) => ({ type: "assistant", uuid, message: { id: "m" + uuid, content: [{ type: "text", text }] } });
-    const v = fold([say("1", "Первый вопрос"), reply("2", "Первый ответ"), say("3", "Второй вопрос"), reply("4", "Второй ответ"), { type: "result", uuid: "5", duration_ms: 2000 }]);
-    expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "res", "me", "reply", "res"]);
-    expect(v.rows[2]).toMatchObject({ k: "res", bits: ["ход закончен"] });
-    // после прерывания и после настоящего итога вторая строка не добавляется
-    const w = fold([say("1", "Вопрос"), reply("2", "Ответ"), { type: "result", uuid: "3" }, say("4", "Ещё")]);
-    expect(w.rows.filter((r) => r.k === "res").length).toBe(1);
+  // чьё: дизайн «Gemini во флоте» — конец хода — запись: строки «ход закончен» без записи конца страница не ставит
+  it("конец хода — запись: без неё новый ввод строку итога не ставит, ход остаётся открытым", () => {
+    const v = feed(say("Первый вопрос", T), reply([text("Первый ответ")], T), say("Второй вопрос", T), reply([text("Второй ответ")], T));
+    expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "me", "reply"]);
+    expect(v.open).toBe(true);
+    const w = feed(say("Вопрос", T), reply([text("Ответ")], T), done(T, 2000), say("Ещё", T));
+    expect(w.rows.map((r) => r.k)).toEqual(["me", "reply", "res", "me"]);
+    expect(w.open).toBe(false);
   });
-  it("своё сообщение видно сразу; в очереди — помечено и прошлый ход не закрывает; запись ленты с тем же текстом заменяет его", () => {
-    const local = (uuid: string, text: string, queued: boolean) => ({ type: "user", uuid, message: { role: "user", content: text }, _local: true, ...(queued ? { _queued: true } : {}) });
-    const reply = (uuid: string, text: string) => ({ type: "assistant", uuid, message: { id: "m" + uuid, content: [{ type: "text", text }] } });
-    const base = [{ type: "user", uuid: "1", message: { role: "user", content: "Начни" } }, reply("2", "Работаю"), local("local-1", "И подвал", true)];
-    const v = fold(base);
+  it("своё сообщение видно сразу: уходит, принято, не ушло; конец хода переводит принятое в очередь в «отправлено»", () => {
+    const base = [...seated([say("Начни", T), reply([text("Работаю")], T)], "site@laptop")];
+    const local = (state: Local["state"], more: Partial<Local> = {}): Local => ({ local: "local-1", text: "И подвал", state, ...more });
+    const v = fold([...base, local("sending")]);
     expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "me"]);
-    expect(v.rows[2]).toMatchObject({ k: "me", text: "И подвал", state: "queued", uuid: "local-1" });
+    expect(v.rows[2]).toMatchObject({ k: "me", text: "И подвал", state: "sending", uuid: "local-1" });
+    // сессия приняла сообщение: строка несёт его номер — по нему отмена
+    expect(fold([...base, local("queued", { id: "m7" })]).rows[2]).toMatchObject({ state: "queued", uuid: "m7" });
+    expect(fold([...base, local("lost", { why: "Машина не на связи" })]).rows[2]).toMatchObject({ state: "lost", why: "Машина не на связи" });
     // ход кончился — сообщение ушло сессии
-    expect(fold([...base, { type: "result", uuid: "3" }]).rows[2]).toMatchObject({ state: "sent" });
-    // лента прислала это сообщение — показанное заранее убрано, повтора нет
-    const merged = mergeEvents(base, [{ type: "user", uuid: "9", message: { role: "user", content: "И подвал" } }]);
-    expect(merged.map((e) => e.uuid)).toEqual(["1", "2", "9"]);
-    // отправленное не в очередь — обычный пузырь, прошлый ход закрыт
-    expect(fold([base[0], base[1], local("local-2", "Дальше", false)]).rows.map((r) => r.k)).toEqual(["me", "reply", "res", "me"]);
+    expect(fold([...base, local("queued", { id: "m7" }), ...seated([done(T, 1000)], "site@laptop", 2)]).rows[2]).toMatchObject({ state: "sent" });
   });
   it("числительные склоняются одной функцией", () => {
     expect([1, 2, 4, 5, 11, 21, 24, 112].map(nPoints)).toEqual(["1 точка", "2 точки", "4 точки", "5 точек", "11 точек", "21 точка", "24 точки", "112 точек"]);
     expect(nTurns(2)).toBe("2 хода");
     expect(nTools(24)).toBe("24 инструмента");
-  });
-  it("история и живое сливаются по uuid без повторов", () => {
-    const a = [{ type: "user", uuid: "1" }, { type: "assistant", uuid: "2" }];
-    expect(mergeEvents(a, [{ type: "assistant", uuid: "2" }, { type: "result", uuid: "3" }]).map((e) => e.uuid)).toEqual(["1", "2", "3"]);
-    expect(mergeEvents(a, [{ type: "assistant", uuid: "2" }])).toBe(a);
   });
 });
 
@@ -161,10 +161,10 @@ describe("мок флота", () => {
     await expect(api.call(message, { to: "nightcheck@server", text: "Проверь ещё раз" })).resolves.toMatchObject({ queued: false });
     expect(m.state.sessions["nightcheck@server"].state).toBe("busy");
     // занятая сессия: сообщение ждёт конца хода и до этого в разговор не попадает; из очереди его можно снять
-    const before = (await api.call(sessionHistory, { to: "site@laptop" })).events.length;
+    const before = (await api.call(sessionHistory, { to: "site@laptop" })).records.length;
     const q = (await api.call(message, { to: "site@laptop", text: "И подвал" })) as { queued?: boolean; uuid?: string };
     expect(q).toMatchObject({ queued: true });
-    expect((await api.call(sessionHistory, { to: "site@laptop" })).events.length).toBe(before);
+    expect((await api.call(sessionHistory, { to: "site@laptop" })).records.length).toBe(before);
     await expect(api.call(messageCancel, { to: "site@laptop", uuid: q.uuid! })).resolves.toEqual({ cancelled: true });
     // второй раз снимать нечего
     await expect(api.call(messageCancel, { to: "site@laptop", uuid: q.uuid! })).resolves.toEqual({ cancelled: false });
@@ -211,7 +211,7 @@ describe("мок флота", () => {
     expect(found.sessions[0].hit).toMatch(/[Шш]апк/);
     const up = await api.call(pointsRaise, { to: "@server", sid: found.sessions[0].sid });
     expect(up.callsign).toBe("site@server");
-    expect((await api.call(sessionHistory, { to: "site@server" })).events.length).toBeGreaterThan(5);
+    expect((await api.call(sessionHistory, { to: "site@server" })).records.length).toBeGreaterThan(5);
   });
   it("аналитика недоступна — отказ словом; остальное отвечает", async () => {
     const m = quiet();

@@ -1,0 +1,813 @@
+<title>Gemini во флоте</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* раскладка: сверху карта «разговор у флота, харнес сменный»; ниже — запись разговора, её путь в ClickHouse, одна операция «открыть разговор», управление через MCP,
+   прокси с общими правилами, точки ядра для модулей, аккаунты, единый язык экранов, что уходит, вход, журнал, факты, договор, эталоны, гейт, порядок */
+:root {
+  --bg: #f4f6f5; --card: #ffffff; --fg: #18201d; --muted: #5f6b66; --line: #d5dbd8; --soft: #e9eeec;
+  --accent: #0f7a5c; --accent-soft: #d7efe6; --goog: #3a5bd9; --goog-soft: #e1e7fb; --warn: #a8620a; --warn-soft: #fbecd2; --bad: #b3372b; --bad-soft: #f8dedb; --code: #eef1ef; --chg: #fff3b0;
+  --display: "Space Grotesk", "Segoe UI", sans-serif; --text: Inter, "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121715; --card: #1a211e; --fg: #e6ece9; --muted: #95a39d; --line: #313b37; --soft: #222a27;
+  --accent: #58c4a2; --accent-soft: #1b3a30; --goog: #8ea4ff; --goog-soft: #222b4a; --warn: #f0b05c; --warn-soft: #40301a; --bad: #f08a7e; --bad-soft: #472320; --code: #202825; --chg: #4a4318; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121715; --card: #1a211e; --fg: #e6ece9; --muted: #95a39d; --line: #313b37; --soft: #222a27;
+  --accent: #58c4a2; --accent-soft: #1b3a30; --goog: #8ea4ff; --goog-soft: #222b4a; --warn: #f0b05c; --warn-soft: #40301a; --bad: #f08a7e; --bad-soft: #472320; --code: #202825; --chg: #4a4318; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 400 15px/1.5 var(--text); padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 34px; }
+h1 { font: 600 30px/1.15 var(--display); margin: 0; text-wrap: balance; }
+.lead { color: var(--muted); max-width: 68ch; margin: 6px 0 0; }
+h2 { font: 600 19px/1.25 var(--display); margin: 0 0 12px; text-wrap: balance; }
+section.read > h2::after { content: " ✓ прочитал"; font: 500 12px var(--text); color: var(--accent); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.scroll { overflow-x: auto; }
+svg { display: block; width: 100%; height: auto; font-family: var(--text); }
+.map svg { min-width: 880px; } .open svg { min-width: 840px; } .kinds svg { min-width: 820px; }
+.n rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.n.ours rect { fill: var(--accent-soft); stroke: var(--accent); }
+.n.goog rect { fill: var(--goog-soft); stroke: var(--goog); }
+.n text { fill: var(--fg); font-size: 15px; font-weight: 600; }
+.n text.sub { fill: var(--muted); font-size: 12px; font-weight: 400; }
+.n text.mono { font-family: var(--mono); font-size: 12.5px; font-weight: 500; }
+.a path { stroke: var(--muted); stroke-width: 2; fill: none; }
+.a text { fill: var(--muted); font-size: 12px; }
+.zone { fill: none; stroke: var(--line); stroke-dasharray: 5 5; }
+.zone-t { fill: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+[data-x] { cursor: pointer; }
+[data-x]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.n[data-x]:hover rect, .n.on rect { stroke: var(--accent); stroke-width: 2.5; }
+.a[data-x]:hover path, .a.on path { stroke: var(--accent); stroke-width: 3; }
+.a[data-x]:hover text, .a.on text { fill: var(--accent); }
+.dim .n:not(.hot), .dim .a:not(.hot) { opacity: .3; }
+.why { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; min-height: 64px; }
+.why b { font: 600 15px var(--display); }
+.why p { margin: 0; max-width: 72ch; }
+pre { margin: 0; background: var(--code); border-radius: 8px; padding: 10px 12px; font: 400 12.5px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
+.nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.num { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; text-align: left; font: inherit; color: inherit; display: grid; gap: 2px; align-content: start; }
+.num:hover, .num.on { border-color: var(--accent); }
+.num b { font: 600 24px var(--display); font-variant-numeric: tabular-nums; }
+.num span { color: var(--muted); font-size: 13px; }
+.et { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 10px; }
+.e { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 8px; align-content: start; min-width: 0; text-align: left; font: inherit; color: inherit; }
+button.e:hover, button.e.on { border-color: var(--accent); }
+.e .io { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; font-size: 13px; }
+.e .io > div { background: var(--soft); border-radius: 8px; padding: 8px; overflow-wrap: anywhere; min-width: 0; }
+.e .io > div.out { background: var(--accent-soft); }
+.e .src { color: var(--muted); font-size: 12px; }
+.e b { font: 600 14px var(--display); }
+.e pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.e .tag { font: 500 11px var(--text); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.gate { white-space: pre-wrap; font: 400 13px/1.6 var(--mono); overflow-wrap: anywhere; }
+.order { display: grid; gap: 8px; counter-reset: s; }
+.o { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 12px 12px 46px; position: relative; display: grid; gap: 4px; counter-increment: s; min-width: 0; }
+.o::before { content: counter(s); position: absolute; left: 12px; top: 12px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 600 13px var(--display); display: grid; place-items: center; }
+.o b { font: 600 15px var(--display); }
+.o .done { color: var(--muted); font-size: 13.5px; overflow-wrap: anywhere; }
+code { font: 400 13px var(--mono); background: var(--code); border-radius: 4px; padding: 0 4px; }
+.steps { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.step { flex: 1 1 150px; min-width: 0; border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; text-align: left; font: inherit; color: inherit; display: grid; gap: 4px; align-content: start; background: var(--card); }
+.step:hover, .step.on { border-color: var(--accent); }
+.step .who { font: 500 11px var(--text); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.step .what { font-weight: 600; overflow-wrap: anywhere; }
+.step.bad { border-color: var(--bad); background: var(--bad-soft); }
+.step.warn { border-color: var(--warn); background: var(--warn-soft); }
+.arrow { align-self: center; color: var(--muted); font-size: 18px; flex: none; }
+.grp { display: grid; gap: 8px; }
+.grp + .grp { margin-top: 14px; }
+.grp > span { font: 500 11px var(--text); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1.5px solid transparent; background: var(--soft); border-radius: 999px; padding: 5px 12px; font: 500 13.5px var(--text); color: inherit; }
+.chip:hover, .chip.on { border-color: var(--accent); }
+.chip.same { background: var(--accent-soft); }
+.chip.other { background: var(--warn-soft); }
+.chip.no { background: var(--bad-soft); }
+.shot { border: 1px solid var(--line); border-radius: 8px; display: block; width: 100%; height: auto; }
+.chg { background: var(--chg); border-radius: 3px; }
+.step.chg, .e.chg, .num.chg, .chip.chg { background: var(--chg); }
+.n.chg rect { fill: var(--chg); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+button { cursor: pointer; }
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Gemini во флоте: один разговор, любые харнесы</h1>
+  <p class="lead">Разговор сессии принадлежит флоту, а не программе, которая его ведёт. Каждая реплика пишется одной нейтральной записью в ClickHouse; из этих записей разговор открывает любой харнес — Claude Code или агент Google <code>agy</code> — на любой машине. Сессия на подписке Antigravity становится частным случаем.</p>
+</header>
+
+<section id="b-map" data-block>
+  <h2>Разговор — у флота, харнес — сменный</h2>
+  <div class="card map" data-explain>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 430" role="img" aria-label="Харнесы claude и agy говорят каждый со своим движком в Host. Движки отдают ядру записи разговора одной формы. Ядро пишет их в журнал машины, журнал уходит в историю в ClickHouse. Историю читают страница, другие сессии и поиск. Из истории ядро открывает разговор любым харнесом. Вызовы модели обоих харнесов идут через прокси машины с общими правилами и аккаунтами.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke" stroke="none"/></marker>
+      </defs>
+      <rect class="zone" x="14" y="14" width="586" height="402" rx="10"/><text class="zone-t" x="28" y="32">машина</text>
+      <rect class="zone" x="614" y="14" width="188" height="402" rx="10"/><text class="zone-t" x="724" y="32">флот</text>
+      <rect class="zone" x="816" y="14" width="170" height="402" rx="10"/><text class="zone-t" x="830" y="32">провайдеры</text>
+
+      <g class="n" data-x="core" data-path="rec open" tabindex="0"><rect x="34" y="70" width="356" height="58" rx="10"/><text x="212" y="95" text-anchor="middle">Ядро Host</text><text class="sub" x="212" y="114" text-anchor="middle">ведёт сессию и пишет записи разговора</text></g>
+      <g class="n ours" data-x="journal" data-path="rec" tabindex="0"><rect x="420" y="70" width="160" height="58" rx="10"/><text x="500" y="95" text-anchor="middle">Журнал машины</text><text class="sub" x="500" y="114" text-anchor="middle">очередь отправки</text></g>
+      <g class="n" data-x="engc" data-path="rec" tabindex="0"><rect x="34" y="190" width="170" height="58" rx="10"/><text x="119" y="215" text-anchor="middle">Движок Claude Code</text><text class="sub" x="119" y="234" text-anchor="middle">Claude Agent SDK</text></g>
+      <g class="n ours" data-x="enga" data-path="rec" tabindex="0"><rect x="220" y="190" width="170" height="58" rx="10"/><text x="305" y="215" text-anchor="middle">Движок agy</text><text class="sub" x="305" y="234" text-anchor="middle">протокол ACP</text></g>
+      <g class="n" data-x="cc" data-path="rec call" tabindex="0"><rect x="34" y="310" width="170" height="58" rx="10"/><text x="119" y="335" text-anchor="middle">claude</text><text class="sub" x="119" y="354" text-anchor="middle">харнес Anthropic</text></g>
+      <g class="n goog" data-x="agy" data-path="rec call" tabindex="0"><rect x="220" y="310" width="170" height="58" rx="10"/><text x="305" y="335" text-anchor="middle">agy</text><text class="sub" x="305" y="354" text-anchor="middle">харнес Google, как есть</text></g>
+      <g class="n ours" data-x="proxy" data-path="call" tabindex="0"><rect x="420" y="310" width="160" height="58" rx="10"/><text x="500" y="335" text-anchor="middle">Прокси машины</text><text class="sub" x="500" y="354" text-anchor="middle">правила · аккаунты</text></g>
+
+      <g class="n ours" data-x="talk" data-path="rec open" tabindex="0"><rect x="628" y="70" width="160" height="58" rx="10"/><text x="708" y="95" text-anchor="middle">История</text><text class="sub" x="708" y="114" text-anchor="middle">ClickHouse</text></g>
+      <g class="n" data-x="readers" data-path="rec" tabindex="0"><rect x="628" y="190" width="160" height="58" rx="10"/><text x="708" y="215" text-anchor="middle">Читатели</text><text class="sub" x="708" y="234" text-anchor="middle">страница · сессии · поиск</text></g>
+
+      <g class="n" data-x="anth" data-path="call" tabindex="0"><rect x="830" y="286" width="142" height="44" rx="10"/><text x="901" y="313" text-anchor="middle">Anthropic</text></g>
+      <g class="n goog" data-x="goog" data-path="call" tabindex="0"><rect x="830" y="346" width="142" height="44" rx="10"/><text x="901" y="373" text-anchor="middle">Antigravity</text></g>
+
+      <g class="a" data-x="a-rec" data-path="rec" tabindex="0"><path d="M119 188 L119 130" marker-end="url(#ah)"/><path d="M305 188 L305 130" marker-end="url(#ah)"/><text x="212" y="164" text-anchor="middle">записи одной формы</text></g>
+      <g class="a" data-x="a-sdk" data-path="rec" tabindex="0"><path d="M119 250 L119 308" marker-end="url(#ah)" marker-start="url(#ah)"/><text x="129" y="284">SDK</text></g>
+      <g class="a" data-x="a-acp" data-path="rec" tabindex="0"><path d="M305 250 L305 308" marker-end="url(#ah)" marker-start="url(#ah)"/><text x="315" y="284">ACP</text></g>
+      <g class="a" data-x="a-write" data-path="rec" tabindex="0"><path d="M392 99 L418 99" marker-end="url(#ah)"/><path d="M582 99 L626 99" marker-end="url(#ah)"/><text x="604" y="152" text-anchor="middle">отправка с курсором</text></g>
+      <g class="a" data-x="a-read" data-path="rec" tabindex="0"><path d="M708 130 L708 188" marker-end="url(#ah)"/><text x="718" y="164">чтение</text></g>
+      <g class="a" data-x="a-open" data-path="open" tabindex="0"><path d="M708 68 L708 50 L212 50 L212 68" marker-end="url(#ah)"/><text x="460" y="43" text-anchor="middle">открыть разговор из истории</text></g>
+      <g class="a" data-x="a-callc" data-path="call" tabindex="0"><path d="M119 370 L119 394 L500 394 L500 370" marker-end="url(#ah)"/><text x="300" y="409" text-anchor="middle">вызовы модели</text></g>
+      <g class="a" data-x="a-calla" data-path="call" tabindex="0"><path d="M392 339 L418 339" marker-end="url(#ah)"/></g>
+      <g class="a" data-x="a-prov" data-path="call" tabindex="0"><path d="M582 330 L828 310" marker-end="url(#ah)"/><path d="M582 350 L828 366" marker-end="url(#ah)"/><text x="705" y="306" text-anchor="middle">токен аккаунта</text></g>
+    </svg>
+    </div>
+    <div class="legend"><span><i style="background:var(--accent-soft);border:1px solid var(--accent)"></i>новое и изменённое во флоте</span><span><i style="background:var(--goog-soft);border:1px solid var(--goog)"></i>Google</span><span><i style="background:var(--card);border:1px solid var(--line)"></i>как есть</span></div>
+    <div class="why" aria-live="polite"><b>Три общих вещи вместо двух систем рядом: запись разговора, операция «открыть разговор», прокси.</b><p>Нажмите на любой узел или стрелку.</p></div>
+  </div>
+</section>
+
+<section id="b-record" data-block>
+  <h2>Запись разговора</h2>
+  <div class="et" data-explain>
+    <button class="e" data-x="r-in"><span class="tag">in</span><b>Входящее</b><div class="io"><div>человек, сессия, система</div><span>→</span><div class="out">текст, от кого, файлы</div></div></button>
+    <button class="e" data-x="r-out"><span class="tag">out</span><b>Ответ модели</b><div class="io"><div>текст · рассуждение · вызов инструмента</div><span>→</span><div class="out">модель, аккаунт, токены вызова</div></div></button>
+    <button class="e" data-x="r-tool"><span class="tag">tool</span><b>Результат инструмента</b><div class="io"><div>номер вызова</div><span>→</span><div class="out">текст, картинки, ошибка</div></div></button>
+    <button class="e" data-x="r-end"><span class="tag">end</span><b>Конец хода</b><div class="io"><div>почему кончился</div><span>→</span><div class="out"><span class="chg" data-chg="arch-end-no-tokens">итог, время — токены только в ответах модели</span></div></div></button>
+    <button class="e" data-x="r-mark"><span class="tag">mark</span><b>Событие разговора</b><div class="io"><div>сжатие · перевод · откат · вопрос и ответ</div><span>→</span><div class="out">след в разговоре</div></div></button>
+    <button class="e chg" data-chg="mem-card" data-x="r-mem"><span class="tag">не запись · хранилище файлов флота</span><b>Память харнеса</b><div class="io"><div>родные файлы разговора харнеса, снимком на конце хода</div><span>→</span><div class="out">как есть; назад — только тому же харнесу</div></div></button>
+    <div class="why" aria-live="polite" style="grid-column:1/-1"><b>Пять видов записи — весь разговор любого харнеса.</b><p>Номер записи — разговор и место в нём; его ставит ядро при записи. Нажмите на карточку: пример.</p></div>
+  </div>
+</section>
+
+<section id="b-path" data-block>
+  <h2>Путь записи в ClickHouse</h2>
+  <div class="card" data-explain>
+    <div class="steps">
+      <button class="step" data-x="p-say"><span class="who">харнес</span><span class="what">сказал или вызвал инструмент</span></button><span class="arrow">→</span>
+      <button class="step" data-x="p-eng"><span class="who">движок</span><span class="what">запись нейтральной формы</span></button><span class="arrow">→</span>
+      <button class="step" data-x="p-core"><span class="who">ядро</span><span class="what">номер, строка в журнал машины<span class="chg" data-chg="arch3-core-out">, запись — модулям; зрителям её шлёт чат</span></span></button><span class="arrow">→</span>
+      <button class="step" data-x="p-ship"><span class="who">машина</span><span class="what">отправка с места остановки</span></button><span class="arrow">→</span>
+      <button class="step" data-x="p-ch"><span class="who">ClickHouse</span><span class="what">таблица истории</span></button><span class="arrow">→</span>
+      <button class="step" data-x="p-read"><span class="who">читатели</span><span class="what">один запрос чтения</span></button>
+      <button class="step warn" data-x="p-down"><span class="who">ClickHouse недоступен</span><span class="what">строки ждут в журнале; сессии работают</span></button>
+      <button class="step chg" data-chg="arch-flush" data-x="p-flush"><span class="who">конец хода · <span class="chg" data-chg="arch2-flush">перевод на другой харнес</span></span><span class="what">очередь досылается сразу, без шага ожидания</span></button>
+      <button class="step chg" data-chg="arch-tail" data-x="p-tail"><span class="who">хвост у машины</span><span class="what">зрителю — записи, которых ClickHouse ещё не принял</span></button>
+    </div>
+    <div class="why" aria-live="polite"><b>Тот же путь, каким в ClickHouse уже едет журнал машины.</b><p>Нажмите на шаг.</p></div>
+  </div>
+</section>
+
+<section id="b-open" data-block>
+  <h2>Одна операция: открыть разговор</h2>
+  <div class="card open" data-explain>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 310" role="img" aria-label="Перевод на другой харнес, перенос на другую машину, копия сессии, откат к записи и подъём из архива — одна операция: открыть разговор до записи N харнесом H на машине M. У операции три способа: своя память харнеса на этой машине; память харнеса из снимка в точке; история вложением в первый ход.">
+      <g class="n" data-x="u-move" data-path="hist" tabindex="0"><rect x="20" y="20" width="230" height="42" rx="8"/><text x="135" y="46" text-anchor="middle">Перевод на другой харнес</text></g>
+      <g class="n" data-x="u-machine" data-path="mem" tabindex="0"><rect x="20" y="76" width="230" height="42" rx="8"/><text x="135" y="102" text-anchor="middle">Перенос на другую машину</text></g>
+      <g class="n" data-x="u-copy" data-path="own mem" tabindex="0"><rect x="20" y="132" width="230" height="42" rx="8"/><text x="135" y="158" text-anchor="middle">Копия сессии</text></g>
+      <g class="n" data-x="u-rewind" data-path="own mem" tabindex="0"><rect x="20" y="188" width="230" height="42" rx="8"/><text x="135" y="214" text-anchor="middle">Откат к записи</text></g>
+      <g class="n" data-x="u-raise" data-path="mem" tabindex="0"><rect x="20" y="244" width="230" height="42" rx="8"/><text x="135" y="270" text-anchor="middle">Подъём из архива</text></g>
+
+      <g class="n ours" data-x="o-op" data-path="own mem hist" tabindex="0"><rect x="350" y="104" width="250" height="98" rx="10"/><text x="475" y="136" text-anchor="middle">Открыть разговор</text><text class="sub" x="475" y="158" text-anchor="middle">какой · до какой записи</text><text class="sub" x="475" y="176" text-anchor="middle">каким харнесом · на какой машине</text></g>
+
+      <g class="n" data-x="w-own" data-path="own" tabindex="0"><rect x="700" y="28" width="280" height="62" rx="10"/><text x="840" y="54" text-anchor="middle">Своя память харнеса</text><text class="sub" x="840" y="74" text-anchor="middle">тот же харнес, та же машина</text></g>
+      <g class="n ours chg" data-chg="mem-way" data-x="w-mem" data-path="mem" tabindex="0"><rect x="700" y="122" width="280" height="62" rx="10"/><text x="840" y="148" text-anchor="middle">Память харнеса из снимка</text><text class="sub" x="840" y="168" text-anchor="middle">тот же харнес · родной формат, кэш цел</text></g>
+      <g class="n ours" data-x="w-hist" data-path="hist" tabindex="0"><rect x="700" y="216" width="280" height="62" rx="10"/><text x="840" y="242" text-anchor="middle">История вложением</text><text class="sub" x="840" y="262" text-anchor="middle">другой харнес · работает у любого</text></g>
+
+      <g class="a" data-x="a-uses" data-path="own mem hist" tabindex="0"><path d="M252 41 L348 124" marker-end="url(#ah)"/><path d="M252 97 L348 138" marker-end="url(#ah)"/><path d="M252 153 L348 153" marker-end="url(#ah)"/><path d="M252 209 L348 168" marker-end="url(#ah)"/><path d="M252 265 L348 182" marker-end="url(#ah)"/></g>
+      <g class="a" data-x="a-ways" data-path="own mem hist" tabindex="0"><path d="M602 132 L698 62" marker-end="url(#ah)"/><path d="M602 153 L698 153" marker-end="url(#ah)"/><path d="M602 174 L698 244" marker-end="url(#ah)"/></g>
+    </svg>
+    </div>
+    <div class="why" aria-live="polite"><b>Пять нынешних механизмов становятся одной операцией с тремя способами.</b><p><span class="chg" data-chg="arch2-ways">Способ следует из входа, запасного нет: тот же харнес — родная память (своя на диске или из снимка в точке), другой харнес — история вложением.</span> Нажмите на узел.</p></div>
+  </div>
+</section>
+
+<section id="b-mcp" data-block>
+  <h2>Управление — теми же запросами, сессиям через MCP</h2>
+  <div class="et" data-explain>
+    <button class="e" data-x="m-update"><span class="tag">session_update</span><b>Перевести сессию</b><div class="io"><div>ключ и модель другого харнеса</div><span>→</span><div class="out">тот же разговор, новый харнес</div></div></button>
+    <button class="e" data-x="m-open"><span class="tag">session_open</span><b>Открыть из истории</b><div class="io"><div>чей разговор, до какой записи</div><span>→</span><div class="out">копия или перенос</div></div></button>
+    <button class="e" data-x="m-rewind"><span class="tag">session_rewind</span><b>Откатить</b><div class="io"><div>до какой записи</div><span>→</span><div class="out">тот же разговор, короче</div></div></button>
+    <button class="e" data-x="m-history"><span class="tag">session_history</span><b>Прочитать разговор</b><div class="io"><div>сессия, отрезок</div><span>→</span><div class="out">записи — и когда машина не на связи</div></div></button>
+    <div class="why" aria-live="polite" style="grid-column:1/-1"><b>Новых инструментов нет.</b><p>Запрос флота и инструмент MCP — одно и то же: что может человек со страницы, может сессия, если пропуск её пускает. Нажмите на карточку.</p></div>
+  </div>
+</section>
+
+<section id="b-proxy" data-block>
+  <h2>Прокси: одни правила и одна лестница на любом диалекте</h2>
+  <div class="card" data-explain>
+    <div class="steps">
+      <button class="step" data-x="x-door"><span class="who">дверь диалекта</span><span class="what">чей запрос: сессия и модель</span></button><span class="arrow">→</span>
+      <button class="step" data-x="x-rules"><span class="who">правила</span><span class="what">замены по областям текста</span></button><span class="arrow">→</span>
+      <button class="step" data-x="x-acc"><span class="who">лестница</span><span class="what">аккаунт и его токен</span></button><span class="arrow">→</span>
+      <button class="step" data-x="x-send"><span class="who">провайдер</span><span class="what">вызов уходит как есть</span></button><span class="arrow">→</span>
+      <button class="step" data-x="x-verdict"><span class="who">вердикт</span><span class="what">поток · следующий аккаунт · ждать</span></button><span class="arrow">→</span>
+      <button class="step" data-x="x-log"><span class="who">журнал</span><span class="what">строка call со срабатываниями правил</span></button>
+    </div>
+    <div class="why" aria-live="polite"><b>Диалект — это только дверь и обходчик тела.</b><p>Нажмите на шаг.</p></div>
+  </div>
+  <div class="et" style="margin-top:10px" data-explain>
+    <button class="e" data-x="d-anth"><span class="tag">диалект Anthropic · claude</span><b>Области правил</b><div class="io"><div>system · messages по ролям · tool_result</div><span>→</span><div class="out">system · user · assistant · tool_result</div></div></button>
+    <button class="e" data-x="d-gem"><span class="tag">диалект Gemini · agy</span><b>Те же области</b><div class="io"><div>systemInstruction · contents по ролям · functionResponse</div><span>→</span><div class="out">system · user · assistant · tool_result</div></div></button>
+    <div class="why" aria-live="polite" style="grid-column:1/-1"><b>Правило пишется один раз и действует на оба харнеса.</b><p>Нажмите на карточку: какой текст куда относится.</p></div>
+  </div>
+</section>
+
+<section id="b-hooks" data-block>
+  <h2>Модули — на точках ядра, а не на хуках харнеса</h2>
+  <div class="card" data-explain>
+    <div class="steps">
+      <button class="step" data-x="k-reset"><span class="who">точка</span><span class="what">контекст начат заново</span></button>
+      <button class="step" data-x="k-start"><span class="who">точка</span><span class="what">перед ходом</span></button>
+      <button class="step" data-x="k-before"><span class="who">точка</span><span class="what">перед инструментом</span></button>
+      <button class="step" data-x="k-after"><span class="who">точка</span><span class="what">после инструмента</span></button>
+      <button class="step" data-x="k-end"><span class="who">точка</span><span class="what">конец хода</span></button>
+    </div>
+    <div class="grp chg" data-chg="arch2-hook-ways" style="margin-top:14px"><span>как точку даёт движок agy</span><div class="steps">
+      <button class="step" data-x="k-own"><span class="who">движок сам · по ACP</span><span class="what">контекст заново · перед ходом · конец хода</span></button>
+      <button class="step" data-x="k-bridge"><span class="who">хук agy → дверь сессии в прокси машины</span><span class="what">перед инструментом · добавка посреди хода</span></button>
+    </div></div>
+    <div class="why" aria-live="polite"><b>Код модуля пишется один раз; точку исполняет движок своими средствами.</b><p><span class="chg" data-chg="arch2-hooks-in">Идёт в этой работе, после живой проверки.</span> Нажмите на точку — кто ею пользуется и как её даёт каждый харнес.</p></div>
+  </div>
+</section>
+
+<section id="b-accounts" data-block>
+  <h2>Аккаунты: одна лестница на оба вида</h2>
+  <div class="card kinds" data-explain>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 300" role="img" aria-label="У вида аккаунта свои каналы, у канала свои окна. У Claude каналы Fable и обычные тратят одну неделю. У Antigravity у канала gemini и канала 3p свои неделя и пять часов. Все окна приходят к одному правилу: давление — остаток недели, делённый на часы до сброса.">
+      <text class="zone-t" x="20" y="18">вид аккаунта</text><text class="zone-t" x="250" y="18">канал — по модели сессии</text><text class="zone-t" x="480" y="18">окна канала</text><text class="zone-t" x="770" y="18">выбор</text>
+      <g class="n" data-x="k-claude" data-path="c" tabindex="0"><rect x="20" y="54" width="170" height="54" rx="10"/><text x="105" y="78" text-anchor="middle">Claude</text><text class="sub" x="105" y="96" text-anchor="middle">годовой токен</text></g>
+      <g class="n ours" data-x="k-gem" data-path="g" tabindex="0"><rect x="20" y="194" width="170" height="54" rx="10"/><text x="105" y="218" text-anchor="middle">Antigravity</text><text class="sub" x="105" y="236" text-anchor="middle">вход с обменом</text></g>
+      <g class="n" data-x="c-claude" data-path="c" tabindex="0"><rect x="250" y="34" width="170" height="40" rx="8"/><text class="mono" x="335" y="59" text-anchor="middle">fable</text></g>
+      <g class="n" data-x="c-claude" data-path="c" tabindex="0"><rect x="250" y="88" width="170" height="40" rx="8"/><text class="mono" x="335" y="113" text-anchor="middle">other</text></g>
+      <g class="n ours" data-x="c-gem" data-path="g" tabindex="0"><rect x="250" y="174" width="170" height="40" rx="8"/><text class="mono" x="335" y="199" text-anchor="middle">gemini</text></g>
+      <g class="n ours" data-x="c-3p" data-path="g" tabindex="0"><rect x="250" y="228" width="170" height="40" rx="8"/><text class="mono" x="335" y="253" text-anchor="middle">3p</text></g>
+      <g class="n" data-x="w-claude" data-path="c" tabindex="0"><rect x="480" y="48" width="230" height="66" rx="10"/><text x="595" y="76" text-anchor="middle">одна неделя и 5 часов</text><text class="sub" x="595" y="96" text-anchor="middle">у Fable в неделе свой потолок</text></g>
+      <g class="n ours" data-x="w-gem" data-path="g" tabindex="0"><rect x="480" y="174" width="230" height="40" rx="8"/><text class="mono" x="595" y="199" text-anchor="middle">gemini-weekly · gemini-5h</text></g>
+      <g class="n ours" data-x="w-gem" data-path="g" tabindex="0"><rect x="480" y="228" width="230" height="40" rx="8"/><text class="mono" x="595" y="253" text-anchor="middle">3p-weekly · 3p-5h</text></g>
+      <g class="n" data-x="press" data-path="c g" tabindex="0"><rect x="770" y="112" width="210" height="76" rx="10"/><text x="875" y="140" text-anchor="middle">Давление</text><text class="sub" x="875" y="159" text-anchor="middle">остаток недели ÷</text><text class="sub" x="875" y="175" text-anchor="middle">часы до её сброса</text></g>
+      <g class="a" data-x="a-kind" data-path="c" tabindex="0"><path d="M192 74 L248 56" marker-end="url(#ah)"/><path d="M192 88 L248 106" marker-end="url(#ah)"/></g>
+      <g class="a" data-x="a-kind" data-path="g" tabindex="0"><path d="M192 214 L248 196" marker-end="url(#ah)"/><path d="M192 228 L248 246" marker-end="url(#ah)"/></g>
+      <g class="a" data-x="a-win" data-path="c" tabindex="0"><path d="M422 54 L478 70" marker-end="url(#ah)"/><path d="M422 108 L478 92" marker-end="url(#ah)"/></g>
+      <g class="a" data-x="a-win" data-path="g" tabindex="0"><path d="M422 194 L478 194" marker-end="url(#ah)"/><path d="M422 248 L478 248" marker-end="url(#ah)"/></g>
+      <g class="a" data-x="a-press" data-path="c g" tabindex="0"><path d="M712 81 L768 124" marker-end="url(#ah)"/><path d="M712 194 L768 166" marker-end="url(#ah)"/><path d="M712 248 L768 180" marker-end="url(#ah)"/></g>
+    </svg>
+    </div>
+    <div class="why" aria-live="polite"><b>Вид — это таблица: каналы и их окна.</b><p>Режимы каналов, «все сюда», ручной порядок, подключение проектов и переход сессии на другой аккаунт остаются одним кодом. Нажмите на узел.</p></div>
+  </div>
+  <div class="card" style="margin-top:10px" data-explain>
+    <div class="steps">
+      <button class="step" data-x="v-pick"><span class="who">лестница</span><span class="what">аккаунт канала с наибольшим давлением</span></button><span class="arrow">→</span>
+      <button class="step" data-x="v-200"><span class="who">провайдер · 200</span><span class="what">поток идёт сессии</span></button>
+      <button class="step warn" data-x="v-401"><span class="who">401</span><span class="what">аккаунт выбыл, вызов — следующему</span></button>
+      <button class="step warn" data-x="v-429"><span class="who">429</span><span class="what">окна перечитаны, вызов — следующему</span></button>
+      <button class="step bad" data-x="v-none"><span class="who">годных нет</span><span class="what">сессия ждёт сброса — или её переводят на другой харнес</span></button>
+    </div>
+    <div class="why" aria-live="polite"><b>Один вызов модели.</b><p>Нажмите на шаг.</p></div>
+  </div>
+</section>
+
+<section id="b-screen" data-block>
+  <h2>Единый язык экранов</h2>
+  <div class="card">
+    <picture><source srcset="accounts-1280-dark.png" media="(prefers-color-scheme: dark)"><img class="shot" src="accounts-1280-light.png" alt="Экран «Флот», вкладка «Аккаунты»: секции Claude и Gemini одним языком. Строка — окно аккаунта: полоса недели по каналам, черта темпа, процент, время до сброса, пятичасовое окно и рычаги каналов этого окна. У Claude одна строка с двумя каналами, у Gemini — по строке на канал. Ниже подключение проектов к аккаунтам обоих видов." width="1280" height="900"></picture>
+  </div>
+  <div class="card" style="margin-top:10px" data-explain>
+    <div class="grp"><span>строка аккаунта — окно; сегменты и рычаги — каналы, которые его тратят</span><div class="chips">
+      <button class="chip same" data-x="g-row">Claude: 1 окно · 2 канала</button><button class="chip same" data-x="g-row">Gemini: 2 окна · по каналу</button><button class="chip same" data-x="g-tab">одна вкладка «Аккаунты»</button>
+    </div></div>
+    <div class="grp"><span>карточка инструмента — по роду действия, а не по имени у харнеса</span><div class="chips">
+      <button class="chip same" data-x="g-kind">команда</button><button class="chip same" data-x="g-kind">правка файла</button><button class="chip same" data-x="g-kind">чтение</button><button class="chip same" data-x="g-kind">поиск</button><button class="chip same" data-x="g-kind">страница из сети</button><button class="chip same" data-x="g-kind">список дел</button><button class="chip same" data-x="g-kind">субагент</button><button class="chip same" data-x="g-kind">вопрос</button><button class="chip same" data-x="g-kind">план</button><button class="chip other" data-x="g-other">прочее — имя и вход как есть</button>
+    </div></div>
+    <div class="grp"><span>лента сессии</span><div class="chips">
+      <button class="chip same" data-x="g-feed">одна лента для любого харнеса</button><button class="chip same" data-x="g-mark">перевод и откат — строкой в разговоре</button><button class="chip same" data-x="g-pick">Gemini — в общем списке моделей</button>
+    </div></div>
+    <div class="why" aria-live="polite"><b>Страница не знает, какой харнес ведёт сессию.</b><p>Нажмите на плашку.</p></div>
+  </div>
+</section>
+
+<section id="b-replace" data-block>
+  <h2>Что уходит и что остаётся</h2>
+  <div class="card" data-explain>
+    <div class="grp"><span>уходит</span><div class="chips">
+      <button class="chip no" data-x="z-file">файл харнеса как источник истории</button><button class="chip no" data-x="z-points">чтение истории, вызовов и поиск из точек архива</button><button class="chip no" data-x="z-queue">очередь разбора точек ради расхода</button><button class="chip no chg" data-chg="arch-calls" data-x="z-calls">таблица вызовов модели и её доливка</button><button class="chip no" data-x="z-fts">свой поиск по архиву</button><button class="chip no" data-x="z-ends">отдельное хранение итогов хода</button><button class="chip no" data-x="z-uuid">сведение ленты по номеру харнеса</button><button class="chip no" data-x="z-ways">пять способов продолжить разговор</button><button class="chip no" data-x="z-sdk">форма Claude SDK у девяти читателей</button><button class="chip no" data-x="z-offline">«машина не на связи — истории нет»</button>
+    </div></div>
+    <div class="grp"><span>остаётся</span><div class="chips">
+      <button class="chip same chg" data-chg="mem-point" data-x="z-git">точка: память харнеса и снимок папки (git)</button><button class="chip same" data-x="z-journal">журнал машины и его отправка</button><button class="chip same" data-x="z-live">живая лента зрителям</button><button class="chip same" data-x="z-own">своя память харнеса на диске</button>
+    </div></div>
+    <div class="grp"><span>первая версия agy: отказ словом</span><div class="chips">
+      <button class="chip other" data-x="z-files">откат файлов снимками харнеса</button><button class="chip other chg" data-chg="arch2-agy-upto" data-x="z-upto">откат и копия «до записи» — если agy не обрезает свою память</button><button class="chip other" data-x="z-side">фоновые задачи и побочный вопрос</button><button class="chip other" data-x="z-plug">кусочки: скилы и правила Claude Code</button>
+    </div></div>
+    <div class="why" aria-live="polite"><b>Замена, а не второй путь рядом.</b><p>Нажмите на плашку.</p></div>
+  </div>
+</section>
+
+<section id="b-login" data-block>
+  <h2>Вход Antigravity: один раз человек, дальше флот</h2>
+  <div class="card" data-explain>
+    <div class="steps">
+      <button class="step" data-x="i-human"><span class="who">человек · один раз</span><span class="what">входит в Google через agy во временной папке</span></button><span class="arrow">→</span>
+      <button class="step" data-x="i-tool"><span class="who">команда key-gemini</span><span class="what">переносит вход в ключ флота, папку удаляет</span></button><span class="arrow">→</span>
+      <button class="step" data-x="i-keys"><span class="who">службы · ключи</span><span class="what">меняют вход на токен на 60 минут</span></button><span class="arrow">→</span>
+      <button class="step" data-x="i-host"><span class="who">машина</span><span class="what">берёт токен и срок, после срока — заново</span></button><span class="arrow">→</span>
+      <button class="step" data-x="i-stub"><span class="who">процесс agy</span><span class="what">у него запись-заглушка: настоящий токен ставит прокси</span></button>
+    </div>
+    <div class="why" aria-live="polite"><b>Вход аккаунта живёт в одном месте — у служб ключей.</b><p>Нажмите на шаг.</p></div>
+  </div>
+</section>
+
+<section id="b-log" data-block>
+  <h2>Журнал</h2>
+  <div class="et" data-explain>
+    <button class="e" data-x="l-talk"><span class="tag">машина · новый файл журнала</span><pre>talk  t-7c70…  #41  out  site@laptop  agy  gemini-4-neon-high</pre></button>
+    <button class="e chg" data-chg="arch-open-mark" data-x="l-open"><span class="tag">машина · запись разговора, отдельной строки нет</span><pre>talk  t-7c70…  #44  mark  open  site@laptop  claude → agy  history</pre></button>
+    <button class="e" data-x="l-call"><span class="tag">машина · прежняя строка, новое поле</span><pre>call  site@laptop  yuri.g  gemini-4-neon-high  200  4130 мс  rules 2</pre></button>
+    <button class="e" data-x="l-skip"><span class="tag">машина · новая строка</span><pre>engine.skip  site@laptop  plugins 3</pre></button>
+    <button class="e" data-x="l-key"><span class="tag">машина · прежняя строка</span><pre>key  yuri.g  until 14:55</pre></button>
+    <button class="e" data-x="l-lim"><span class="tag">службы · прежняя строка</span><pre>account.limits  yuri.g  gemini-5h  0.72</pre></button>
+    <div class="why" aria-live="polite" style="grid-column:1/-1"><b>Разговор едет в ClickHouse тем же путём, что и журнал.</b><p>Нажмите на строку.</p></div>
+  </div>
+</section>
+
+<section id="b-facts" data-block>
+  <h2>Факты опытов 2 дек.</h2>
+  <div class="nums" data-explain>
+    <button class="num chg" data-chg="mem-f-cache" data-x="f-store"><b>22 176 из 22 178</b><span>токенов Claude прочитал из кэша после возобновления родной памятью</span></button>
+    <button class="num chg" data-chg="mem-f-native" data-x="f-native"><b>528 КБ</b><span>файлов разговора agy перенесены в пустую папку данных — разговор открылся</span></button>
+    <button class="num" data-x="f-attach"><b>3 из 3</b><span>фактов чужого разговора agy назвал по истории вложением</span></button>
+    <button class="num" data-x="f-arch"><b>1,13 ГБ</b><span>весь нынешний архив прода: 38 сессий, 469 точек</span></button>
+    <button class="num" data-x="f-ship"><b>5 с</b><span>шаг отправки журнала машины; пачка до 4 МиБ</span></button>
+    <button class="num" data-x="f-rules"><b>25 строк</b><span>из движка правил знают форму тела Anthropic</span></button>
+    <button class="num" data-x="f-readers"><b>9 мест</b><span>читают разговор в форме Claude SDK</span></button>
+    <button class="num" data-x="f-prefix"><b>8 из 8</b><span>запросов agy пришли на адрес с номером сессии</span></button>
+    <button class="num" data-x="f-token"><b>200 и 401</b><span>решает токен, который поставил прокси, а не токен agy</span></button>
+    <button class="num" data-x="f-stub"><b>8 запросов · 200</b><span>agy с записью-заглушкой и токеном от прокси</span></button>
+    <button class="num" data-x="f-init"><b>ход цел</b><span>после повторного initialize посреди хода</span></button>
+    <button class="num" data-x="f-life"><b>60 минут</b><span>живёт токен доступа Google</span></button>
+    <button class="num" data-x="f-quota"><b>4 окна</b><span>в ответе квоты: по два на группу моделей</span></button>
+    <button class="num" data-x="f-cat"><b>20 моделей</b><span>в каталоге agy, из них 6 — Claude</span></button>
+    <button class="num chg" data-chg="mem-f-flag" data-x="f-modes"><b>1 флаг запуска</b><span>«разрешать всё» у agy; среди его четырёх режимов такого нет</span></button>
+    <button class="num chg" data-chg="one-f-fake" data-x="f-fake"><b>0 аккаунтов</b><span>нужно настоящему agy в коробке: ход и команда прошли против двойника Antigravity</span></button>
+    <button class="num chg" data-chg="one-f-ch" data-x="f-ch"><b>26 мс</b><span>чтение хвоста разговора в 10 000 записей из ClickHouse</span></button>
+    <button class="num chg" data-chg="p2-f-refuse" data-x="f-refuse"><b>1 против 9</b><span>вызовов agy на отказ 403 и на 429: 0,2 с против 145 с</span></button>
+    <button class="num chg" data-chg="p2-f-perm" data-x="f-perm"><b>2 из 5</b><span>действий agy спрашивает: команды — да, правка файлов в папке — нет</span></button>
+    <button class="num chg" data-chg="p2-f-ask" data-x="f-ask"><b>конец хода</b><span>так agy задаёт вопрос человеку; ответ — следующим вводом</span></button>
+    <button class="num chg" data-chg="mem-f-hooks" data-x="f-hooks"><b>6 событий</b><span>у собственных хуков agy: до и после инструмента, начало, до и после модели, конец</span></button>
+    <div class="why" aria-live="polite" style="grid-column:1/-1"><b>Всё — замеры на agy 1.5.21 и Claude Agent SDK 0.3.332, Windows и WSL.</b><p>Нажмите на число: команда и ответ.</p></div>
+  </div>
+</section>
+
+<section id="b-contract" data-block>
+  <h2>Договор</h2>
+  <div class="et" data-explain>
+    <button class="e" data-x="c-rec"><b>Запись разговора</b><div class="io"><div>сообщения Claude SDK как есть</div><span>→</span><div class="out">in · out · tool · end · mark</div></div></button>
+    <button class="e chg" data-chg="arch-history-name" data-x="c-read"><b>session.history</b><div class="io"><div>отвечает машина из файла харнеса · points.history</div><span>→</span><div class="out">то же имя и инструмент; отвечает история</div></div></button>
+    <button class="e chg" data-chg="arch-live" data-x="c-live"><b>session.events</b><div class="io"><div>сообщения Claude SDK как есть</div><span>→</span><div class="out">записи + живые куски одной формы</div></div></button>
+    <button class="e" data-x="c-find"><b>talk.find</b><div class="io"><div>поиск по архиву машины</div><span>→</span><div class="out">поиск по истории флота</div></div></button>
+    <button class="e" data-x="c-watch"><b>session.watch</b><div class="io"><div>счётчик в памяти Host</div><span>→</span><div class="out">место записи в разговоре</div></div></button>
+    <button class="e" data-x="c-update"><b>session.update</b><div class="io"><div>ключ другого харнеса — нельзя</div><span>→</span><div class="out">перевод сессии</div></div></button>
+    <button class="e" data-x="c-open"><b>session.open</b><div class="io"><div>resume · fork с диска машины<span class="chg" data-chg="arch2-open-in"> · points.raise</span></div><span>→</span><div class="out">from: разговор и запись<span class="chg" data-chg="arch2-open-out"> — единственный вход копии, переноса и подъёма</span></div></div></button>
+    <button class="e chg" data-chg="arch-points" data-x="c-points"><b>points.*</b><div class="io"><div>разговор + снимок папки</div><span>→</span><div class="out">место в разговоре, <span class="chg" data-chg="mem-c-points">память харнеса</span> и снимок папки; реестр точек — один, у службы точек<span class="chg" data-chg="arch2-one-entry">; points.raise уходит в session.open</span></div></div></button>
+    <button class="e" data-x="c-logw"><b>log.write</b><div class="io"><div>файлы журнала</div><span>→</span><div class="out">+ файлы разговора — в таблицу истории</div></div></button>
+    <button class="e" data-x="c-keys"><b>Ключи: вид gemini</b><div class="io"><div>claude · anthropic · openai · meta · chatgpt</div><span>→</span><div class="out">+ gemini; каналы — по виду</div></div></button>
+    <button class="e" data-x="c-value"><b>keys.value · keys.limits · keys.models</b><div class="io"><div>для аккаунта Claude</div><span>→</span><div class="out">для аккаунта любого вида</div></div></button>
+    <button class="e chg" data-chg="arch-windows" data-x="c-list"><b>account.list</b><div class="io"><div>срок и темп — на аккаунт</div><span>→</span><div class="out">список окон одной формой: каналы окна, срок, темп</div></div></button>
+    <button class="e" data-x="c-engine"><b>Движок сессии</b><div class="io"><div>один: Claude Agent SDK</div><span>→</span><div class="out">реестр: claude · agy; одна форма</div></div></button>
+  </div>
+  <div class="card" style="margin-top:10px"><div class="why" id="contract-why" aria-live="polite" style="margin-top:0;border-top:0;padding-top:0"><b>Запросов становится меньше: <span class="chg" data-chg="arch3-count">+1, −7</span>.</b><p>Нажмите на карточку: пример.</p></div></div>
+</section>
+
+<section id="b-etalons" data-block>
+  <h2>Эталоны</h2>
+  <div class="et">
+    <div class="e chg" data-chg="arch3-e1"><span class="tag">тело — в сьюте фич</span><b>1 · Ход — записями</b><div class="io"><div>фичи «ход» и «инструмент» на харнесе claude</div><span>→</span><div class="out">in, out, tool, end — места подряд; своего теста у эталона нет</div></div><span class="src">чьё: слово пользователя 2 дек. — «универсальный протокол записи истории»</span></div>
+    <div class="e chg" data-chg="arch3-e2"><span class="tag">тело — в сьюте фич</span><b>2 · Тот же ход у agy</b><div class="io"><div>те же фичи «ход» и «инструмент» на харнесе agy</div><span>→</span><div class="out">те же записи тех же видов; у вызова род «команда»; своего теста нет</div></div><span class="src">чьё: слово пользователя — «универсальный»; факт — события ACP</span></div>
+    <div class="e"><span class="tag">ядро</span><b>3 · Номер записи</b><div class="io"><div>перезапуск Host посреди разговора</div><span>→</span><div class="out">следующая запись — следующее место; повторов и дыр нет</div></div><span class="src">чьё: код — страница сводит ленту по номеру</span></div>
+    <div class="e"><span class="tag">машина</span><b>4 · Отправка с места остановки</b><div class="io"><div>ClickHouse отказал, потом ответил</div><span>→</span><div class="out">строки не потеряны и не удвоены; сессия всё это время работает</div></div><span class="src">чьё: слово пользователя 15 нояб. — «вся история в ClickHouse»; код — так едет журнал</span></div>
+    <div class="e"><span class="tag">службы</span><b>5 · Чтение истории</b><div class="io"><div><span class="chg" data-chg="arch-history-name-e5">session.history</span>: отрезок с конца; машина не на связи</div><span>→</span><div class="out">записи отрезка по порядку; ответ тот же, что при машине на связи</div></div><span class="src">чьё: слово пользователя — «история в ClickHouse»</span></div>
+    <div class="e"><span class="tag">службы</span><b>6 · Откат — отметка</b><div class="io"><div>разговор из 9 записей, отметка «открыт до 5»</div><span>→</span><div class="out">чтение отдаёт 1…5 и отметку; записи 6…9 в таблице целы</div></div><span class="src">чьё: слово пользователя 15 нояб. — история хранит всё</span></div>
+    <div class="e chg" data-chg="mem-e7"><span class="tag"><span class="chg" data-chg="arch2-e7-owner">модуль точек</span><span class="chg" data-chg="arch3-e7"> · файлы называет движок стенда</span></span><b>7 · Память харнеса — снимком</b><div class="io"><div>конец хода; движок называет файлы своего разговора</div><span>→</span><div class="out">блоки файлов в хранилище как есть; не изменилось — нового снимка нет; в точке — место в разговоре</div></div><span class="src">чьё: слово пользователя 2 дек. — «хранить нейтив формат»; код — так точки снимают файлы разговора сейчас</span></div>
+    <div class="e chg" data-chg="mem-e8"><span class="tag">ядро · открыть разговор</span><b>8 · Тот же харнес, другая машина</b><div class="io"><div>файлов разговора на диске нет; снимок памяти есть</div><span>→</span><div class="out">файлы на месте до запуска; ядро открыло разговор как свою память; вложения истории нет<span class="chg" data-chg="arch3-e8"> — что харнес помнит, держит фича «память переносится файлами»</span></div></div><span class="src">чьё: слово пользователя 2 дек. — «Claude → Claude, Gemini → Gemini — нейтив формат»; факт — agy открыл разговор по перенесённым файлам</span></div>
+    <div class="e chg" data-chg="mem-e29"><span class="tag">аккаунты · открыть разговор</span><b>29 · Аккаунт едет с разговором</b><div class="io"><div>открыть тем же харнесом; последний ответ — на аккаунте A, срок его кэша не вышел; затем — вышел</div><span>→</span><div class="out">сессия на аккаунте A без нового выбора; срок вышел — обычный выбор лестницей</div></div><span class="src">чьё: слово пользователя 2 дек. — «попадать в кэш аккаунта, если ещё горячий»; код — тёплая сессия остаётся на своём аккаунте</span></div>
+    <div class="e"><span class="tag">ядро · открыть разговор</span><b>9 · Другой харнес</b><div class="io"><div>разговор Claude; открыть движком agy</div><span>→</span><div class="out">новый разговор agy, история вложением в первый ход; отметка «перевод»; вложение записью не становится</div></div><span class="src">чьё: слово пользователя 2 дек. — «перевод через переоткрытие истории»; факт — 3 из 3</span></div>
+    <div class="e"><span class="tag">ядро · открыть разговор</span><b>10 · До записи</b><div class="io"><div>открыть до места 5: откат и копия</div><span>→</span><div class="out"><span class="chg" data-chg="mem-e10">тот же харнес открыт родной памятью до места 5:</span> <span class="chg" data-chg="arch3-e10">движок получил место 5; что харнес помнит, держит фича «открыть до записи»;</span> у копии свой разговор с отметкой «из …»</div></div><span class="src">чьё: код — откат и копия есть сейчас</span></div>
+    <div class="e"><span class="tag">ядро · открыть разговор</span><b>11 · История не влезает</b><div class="io"><div><span class="chg" data-chg="arch-window-e11">контекст последнего ответа больше окна новой модели</span></div><span>→</span><div class="out">отказ too_long до остановки прежнего харнеса; сессия работает как работала</div></div><span class="src">чьё: устав — система ловит и отказывает словом</span></div>
+    <div class="e"><span class="tag">ядро</span><b>12 · Перевод ждёт хода</b><div class="io"><div>session.update на другой харнес посреди хода</div><span>→</span><div class="out">ход доходит до конца, затем перевод; отложенное названо в ответе</div></div><span class="src">чьё: код — так смена ключа с перезапуском ждёт хода сейчас</span></div>
+    <div class="e chg" data-chg="mem-e13"><span class="tag">движок agy</span><b>13 · Разрешение и «разрешено всё»</b><div class="io"><div><span class="chg" data-chg="arch3-e13-in">смена режима на «разрешено всё» и с него у живой сессии agy</span></div><span>→</span><div class="out"><span class="chg" data-chg="arch3-e13-out">перезапуск после хода: процесс запущен с флагом или без него; сам вопрос и «разрешено всё» — фичи сьюта «разрешение» и «разрешено всё»</span></div></div><span class="src">чьё: слово пользователя 4 нояб. — новая сессия в «разрешено всё»; факт — у agy это флаг запуска</span></div>
+    <div class="e chg" data-chg="arch3-e14"><span class="tag">тело — в сьюте фич</span><b>14 · Обновление Host посреди хода</b><div class="io"><div>фича «подключение к живому процессу» на каждом харнесе</div><span>→</span><div class="out">ход не снят; записи продолжаются со следующего места; своего теста нет</div></div><span class="src">чьё: устав — обновление Host сессий не останавливает; факт — ход цел</span></div>
+    <div class="e chg" data-chg="arch3-e15"><span class="tag">тело — в сьюте фич</span><b>15 · Процесс умер</b><div class="io"><div>фича «своя память» на каждом харнесе</div><span>→</span><div class="out">один запуск со своей памятью — помнит слово; «второй сбой — failed» держит прежний эталон ядра: харнеса он не знает</div></div><span class="src">чьё: устав — закрытый список веток восстановления</span></div>
+    <div class="e"><span class="tag">движок agy · Linux</span><b>16 · Запись-заглушка</b><div class="io"><div>запуск agy</div><span>→</span><div class="out"><span class="chg" data-chg="mem-e16">папка данных agy — в папке Host: в ней запись входа без refresh-токена и его разговоры</span>; папка человека не тронута</div></div><span class="src">чьё: факт — с refresh-токеном agy ломается; устав — вход человека не трогаем</span></div>
+    <div class="e"><span class="tag">прокси</span><b>17 · Дверь agy</b><div class="io"><div>POST /agy/‹сессия›/v1internal:…</div><span>→</span><div class="out">тот же путь без префикса в Google, токен выбранного аккаунта; чужой номер — 403</div></div><span class="src">чьё: факт — 8 из 8; код — чужая сессия у двери Claude получает 403</span></div>
+    <div class="e"><span class="tag">прокси</span><b>18 · Правило на двух диалектах</b><div class="io"><div>правило «example.com → ***», область user; тот же текст в теле Anthropic и в теле Gemini</div><span>→</span><div class="out">одна и та же замена в обоих; вызовы инструментов и рассуждения не тронуты; в строке call — rules 1</div></div><span class="src">чьё: слово пользователя 2 дек. — «правила и замена в прокси»</span></div>
+    <div class="e"><span class="tag">аккаунты</span><b>19 · Лестница по каналу</b><div class="io"><div>два аккаунта Antigravity; у первого gemini-5h = 1</div><span>→</span><div class="out">сессия на модели Gemini идёт на второй; сессия на Claude Sonnet — по давлению канала 3p</div></div><span class="src">чьё: слово пользователя 2 дек. — «аккаунт-менеджмент как и для Claude»</span></div>
+    <div class="e"><span class="tag">аккаунты</span><b>20 · Давление окна</b><div class="io"><div>остаток недели 0,6, до сброса 2 дня</div><span>→</span><div class="out">одно и то же число у аккаунта Claude и у канала Antigravity</div></div><span class="src">чьё: слово пользователя 1 дек. — давление: остаток ÷ часы до срока</span></div>
+    <div class="e"><span class="tag">аккаунты</span><b>21 · Отказ провайдера</b><div class="io"><div>401; затем 429 от Google</div><span>→</span><div class="out">401: аккаунт выбыл, вызов у следующего; 429: окна спрошены ×1, вызов у следующего; годных нет — no_account</div></div><span class="src">чьё: устав — ветка «отказ по лимиту или негодному токену»</span></div>
+    <div class="e"><span class="tag">службы · ключи</span><b>22 · Вход Google</b><div class="io"><div>keys.set gemini; keys.value до срока и после</div><span>→</span><div class="out">обмен при записи ×1, негодный вход не записан; до срока обменов 0, после — 1; until = срок − 5 минут</div></div><span class="src">чьё: код — так устроен вход ChatGPT; факт — 60 минут</span></div>
+    <div class="e"><span class="tag">службы</span><b>23 · Расход — из записей</b><div class="io"><div>три записи out с токенами вызова</div><span>→</span><div class="out">три строки расхода с моделью и аккаунтом; очереди разбора нет</div></div><span class="src">чьё: код — расход считается по вызовам разговора</span></div>
+    <div class="e"><span class="tag">страница</span><b>24 · Одна лента</b><div class="io"><div>одинаковый ход записями от claude и от agy</div><span>→</span><div class="out">одинаковые строки и карточки ленты</div></div><span class="src">чьё: слово пользователя 2 дек. — «единый визуальный язык»</span></div>
+    <div class="e chg" data-chg="arch3-e25"><span class="tag">тело — в сьюте фич</span><b>25 · Точки для модулей</b><div class="io"><div>фичи «точки хода» и «точки инструмента» на каждом харнесе</div><span>→</span><div class="out">добавка попала в ход; возврат хода дал ещё один ход; запрет остановил действие; своего теста нет</div></div><span class="src">чьё: слово пользователя 2 дек. — «переиспользовать код модулей без дубликации»</span></div>
+    <div class="e chg" data-chg="arch-e26"><span class="tag">страница · шов</span><b>26 · Шов истории и живого</b><div class="io"><div>история отдала записи до 40: отправка отстаёт; подписка «после 40»</div><span>→</span><div class="out">записи 41…47 из очереди машины; в ленте 1…47 без повторов и дыр</div></div><span class="src">чьё: код — зритель дочитывает пропущенное по номеру</span></div>
+    <div class="e chg" data-chg="arch-e27"><span class="tag">ядро · открыть разговор</span><b>27 · Открытие досылает очередь</b><div class="io"><div>перевод сразу после конца хода; затем — ClickHouse не принимает</div><span>→</span><div class="out">во вложении есть последний ответ; при отказе — отказ словом до остановки прежнего харнеса, сессия работает</div></div><span class="src">чьё: слово пользователя 2 дек. — «перевод через переоткрытие истории»; устав — отказ словом</span></div>
+    <div class="e chg" data-chg="arch-e28"><span class="tag">службы</span><b>28 · Беда в истории — из журнала</b><div class="io"><div>строка журнала уровня warn о сессии между записями 41 и 42</div><span>→</span><div class="out">чтение истории отдаёт её между 41 и 42; в таблице истории такой записи нет</div></div><span class="src">чьё: код — беда стоит в истории за записью, после которой пришла</span></div>
+  </div>
+</section>
+
+<section id="b-suite" data-block>
+  <h2><span class="chg" data-chg="suite-block">Сьют фич движка: универсальное поведение любого харнеса</span></h2>
+  <div class="card map" data-explain>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 300" role="img" aria-label="Один сьют фич гоняется через движок каждого харнеса: Claude Code, agy и любого следующего. Харнес везде настоящий, закреплённой версии. В коробке — весь флот на одном компьютере — модель поддельная: это ворота слияния. На тестовом флоте после слияния провайдер настоящий, там идут только швы.">
+      <g class="n ours chg" data-chg="arch3-suite-count" data-x="q-suite" data-path="s" tabindex="0"><rect x="370" y="16" width="260" height="58" rx="10"/><text x="500" y="41" text-anchor="middle">Сьют фич</text><text class="sub" x="500" y="60" text-anchor="middle">22 обязательные · 13 по объявлению</text></g>
+      <g class="n" data-x="q-engc" data-path="s c" tabindex="0"><rect x="110" y="122" width="220" height="50" rx="10"/><text x="220" y="152" text-anchor="middle">Движок Claude Code</text></g>
+      <g class="n ours" data-x="q-enga" data-path="s a" tabindex="0"><rect x="390" y="122" width="220" height="50" rx="10"/><text x="500" y="152" text-anchor="middle">Движок agy</text></g>
+      <g class="n" data-x="q-next" data-path="s x" tabindex="0"><rect x="670" y="122" width="220" height="50" rx="10" stroke-dasharray="6 5"/><text x="780" y="152" text-anchor="middle">Движок следующего CLI</text></g>
+      <g class="n ours chg" data-chg="arch3-suite-box" data-x="q-stand" data-path="s c a x" tabindex="0"><rect x="110" y="226" width="330" height="56" rx="10"/><text x="275" y="250" text-anchor="middle">Коробка · ворота слияния</text><text class="sub" x="275" y="269" text-anchor="middle">настоящий харнес · поддельная модель</text></g>
+      <g class="n ours chg" data-chg="arch3-suite-fleet" data-x="q-live" data-path="s c a x" tabindex="0"><rect x="560" y="226" width="330" height="56" rx="10"/><text x="725" y="250" text-anchor="middle">Тестовый флот · после слияния</text><text class="sub" x="725" y="269" text-anchor="middle">настоящий провайдер · только швы</text></g>
+      <g class="a" data-x="qa-one" data-path="s c a x" tabindex="0"><path d="M440 76 L240 120" marker-end="url(#ah)"/><path d="M500 76 L500 120" marker-end="url(#ah)"/><path d="M560 76 L760 120" marker-end="url(#ah)"/><text x="300" y="96" text-anchor="middle">одно тело проверки</text></g>
+      <g class="a" data-x="qa-run" data-path="s c a x" tabindex="0"><path d="M220 174 L260 224" marker-end="url(#ah)"/><path d="M470 174 L320 224" marker-end="url(#ah)"/><path d="M530 174 L680 224" marker-end="url(#ah)"/><path d="M780 174 L740 224" marker-end="url(#ah)"/></g>
+    </svg>
+    </div>
+    <div class="why" aria-live="polite"><b>Поведение харнеса закреплено один раз — общие модули пишутся по нему.</b><p>Нажмите на узел или стрелку.</p></div>
+  </div>
+  <div class="card chg" data-chg="arch3-suite-home" style="margin-top:10px" data-explain>
+    <div class="steps">
+      <button class="step" data-x="qs-row"><span class="who">фича</span><span class="what">строка общего списка живых проверок</span></button><span class="arrow">→</span>
+      <button class="step" data-x="qs-seat"><span class="who">харнес</span><span class="what">параметр: ключ и модель пробной сессии</span></button><span class="arrow">→</span>
+      <button class="step" data-x="qs-model"><span class="who">коробка</span><span class="what">харнес настоящий; подделана только модель — диалектом провайдера</span></button><span class="arrow">→</span>
+      <button class="step" data-x="qs-count"><span class="who">число</span><span class="what">считается только проверка, которая может упасть</span></button>
+      <button class="step warn" data-x="qs-part"><span class="who">стенд Host</span><span class="what">эталоны частей, как сейчас; свойств харнеса на нём нет</span></button>
+    </div>
+    <div class="why" aria-live="polite"><b>Сьют не заводит своего прогона: записей обмена и подделки харнеса нет.</b><p>Нажмите на шаг.</p></div>
+  </div>
+  <div class="card" style="margin-top:10px" data-explain>
+    <div class="grp"><span>обязательные — их несёт любой движок</span><div class="chips">
+      <button class="chip same" data-x="ft-1">ход</button><button class="chip same" data-x="ft-2">инструмент</button><button class="chip same" data-x="ft-3">роды действий</button><button class="chip same" data-x="ft-4">инструменты флота</button><button class="chip same" data-x="ft-5">добавка к промпту</button><button class="chip same" data-x="ft-6">прерывание</button><button class="chip same" data-x="ft-7">второе сообщение посреди хода</button><button class="chip same" data-x="ft-8">срочное сообщение</button><button class="chip same" data-x="ft-9">разрешение</button><button class="chip same" data-x="ft-10">«разрешено всё»</button><button class="chip same" data-x="ft-11">расход вызова</button><button class="chip same" data-x="ft-12">вызовы через прокси</button><button class="chip same" data-x="ft-13">правило прокси</button><button class="chip same" data-x="ft-14">отказ провайдера</button><button class="chip same" data-x="ft-15">своя память</button><button class="chip same" data-x="ft-16">память переносится файлами</button><button class="chip same" data-x="ft-17">история вложением</button><button class="chip same" data-x="ft-18">подключение к живому процессу</button><button class="chip same" data-x="ft-19">точки хода</button><button class="chip same chg" data-chg="arch3-points-must" data-x="fo-6">точки инструмента</button><button class="chip same" data-x="ft-20">штатная остановка</button><button class="chip same" data-x="ft-21">версия закреплена</button>
+    </div></div>
+    <div class="grp"><span>по объявлению движка — <span class="chg" data-chg="arch3-absent">не объявил: запрос отказывает словом, и это проверяется; у фичи без запроса клетка «нет» — в числа не идёт</span></span><div class="chips">
+      <button class="chip other" data-x="fo-1">печать по кускам</button><button class="chip other" data-x="fo-2">смена модели на лету</button><button class="chip other" data-x="fo-3">открыть до записи</button><button class="chip other" data-x="fo-4">сжатие</button><button class="chip other" data-x="fo-5">кэш после возобновления</button><button class="chip other" data-x="fo-7">откат файлов</button><button class="chip other" data-x="fo-8">фоновые задачи</button><button class="chip other" data-x="fo-9">побочный вопрос</button><button class="chip other" data-x="fo-10">субагенты</button><button class="chip other" data-x="fo-11">вопрос модели человеку</button><button class="chip other" data-x="fo-12">подсказка следующего ввода</button><button class="chip other" data-x="fo-13">кусочки харнеса</button><button class="chip other" data-x="fo-14">картинка во вводе</button>
+    </div></div>
+    <div class="grp"><span><span class="chg" data-chg="arch3-why-must">зачем фича обязательна — общий модуль, который на ней стоит; своего списка фич у модуля нет</span></span><div class="chips">
+      <button class="chip " data-x="m-chat">чат</button><button class="chip " data-x="m-acc">аккаунты</button><button class="chip " data-x="m-proxy">прокси</button><button class="chip " data-x="m-points">точки и архив</button><button class="chip " data-x="m-move">перевод между харнесами</button><button class="chip " data-x="m-mods">документы · память · фабрика</button><button class="chip " data-x="m-host">обновление Host</button>
+    </div></div>
+    <div class="why" aria-live="polite"><b>Проверка говорит записями разговора и запросами флота — харнеса она не знает.</b><p>Нажмите на фичу: шаги и что ожидаем; на модуль — какие фичи ему нужны.</p></div>
+  </div>
+</section>
+
+<section id="b-gate" data-block>
+  <h2>Гейт</h2>
+  <div class="card"><div class="gate">Гейт: дубликаты <span class="chg" data-chg="arch3-gate-counts">ответственности 6 → 0 · состояния 4 → 0 · логики 4 → 0 · смысла 3 → 0 · других 10 → 0 · лишние коммуникации 6 → 0</span> · циклы 0 → 0<span class="chg" data-chg="arch3-gate-found">
+  третий проход (сьют фич и готовность к коду): сьют заводил свой прогон — запись обмена харнеса и подделку, которая её проигрывает, — рядом с коробкой,
+    где харнес настоящий, а подделана модель: фичи — строки общего списка живых проверок, харнес — параметр, записей обмена нет;
+    «какой харнес что умеет» держали объявление движка и списки нужных фич у модулей, а за отсутствующую фичу отвечали двое — движок отказом
+    и ядро выключением модуля: остаётся объявление движка и отказ словом, строка engine.skip значит одно — движок не несёт вклад;
+    одно свойство закрепляли эталон дизайна, фича сьюта и шаг живой проверки: тело одно — в сьюте, эталоны 1, 2, 14, 15, 25 ссылаются на фичи,
+    шесть шагов живой проверки ушли в сьют;
+    итог вызова модели шёл бы двумя путями (прокси → аккаунты и прокси → ядро): один — прокси → модуль аккаунтов → сессия, им же едет аккаунт в запись;
+    записи зрителям слали бы ядро и модуль чата: ядро пишет и отдаёт модулям, зрителям шлёт чат</span><span class="chg" data-chg="arch2-gate-found">
+  второй проход: память харнеса снимали бы и ядро, и модуль точек — один владелец: файлы называет движок, снимает и кладёт модуль точек, память — часть точки;
+    срок тёплого кэша — одно правило у модуля аккаунтов, запись несёт только то, что назвал провайдер;
+    копию, перенос и подъём открывали два запроса (points.raise и session.open) — один вход session.open, ядро о точках не знает;
+    открытие родной памятью ждало ответа ClickHouse — ждёт только перевод на другой харнес; три точки ядра из пяти у agy шли через его хуки — их даёт сам движок по ACP</span>
+  ответственность: историю отдавали машина (session.history) и архив (points.history) — один запрос; аккаунты второго вида — та же лестница;
+    «продолжить разговор» решали ядро, откат, копия, архив и список разговоров с диска — одна операция
+  состояние: разговор лежал в файле харнеса, в блоках архива, в поиске архива и кусками у модуля чата (итоги хода) — одна история;
+    память харнеса — рабочая копия самого харнеса, флот её не читает
+  логика: «какой аккаунт взять» — одна лестница на оба вида; «что править правилом» — один движок правил; «канал по модели» — одно правило
+  смысл: «номер записи» значил номер харнеса и счётчик в памяти — теперь место в разговоре; каналы Antigravity — словами Google
+  других: второго формата ленты, второго архива, второго поиска, второго прокси и второго способа восстановить сессию нет
+  коммуникации: расход считался через очередь и разбор блоков архива — прямо из записей; история перечитывалась с диска целиком на каждый запрос;
+    токен берётся по сроку, а не на каждый вызов
+Числа: харнесы 1 → 2 · формы разговора у читателей 1 чужая (Claude SDK, 9 мест) → 1 своя (движки — единственные, кто знает харнес)
+  способы продолжить разговор 5 → 1 операция · <span class="chg" data-chg="arch2-gate-stores">хранилища разговора, которые читает флот, 4 → 1; память харнеса (его файл и снимок в точке) флот возит как есть — решение 2</span> · <span class="chg" data-chg="arch2-gate-numbers">запросы договора +1 (talk.find) −7 (points.history, points.calls,
+  points.call, points.stats, points.raise, machine.conversations, analytics.fill); session.history остаётся — отвечает история; points.list остаётся — точки разговора</span>
+  виды ключа 5 → 6 · виды аккаунта 1 → 2 · каналы 2 → 4 · окна 3 → 7
+  таблицы ClickHouse <span class="chg" data-chg="mem-gate-tables">+1 (история)</span> <span class="chg" data-chg="arch-gate-tables">−1 (вызовы модели) · владелец таблиц истории — одна служба</span> · очереди 1 → 0 · объекты записей архива на машину → <span class="chg" data-chg="arch2-gate-registry">только реестр точек: память харнеса и снимки папок</span>
+  каналы связи +2 (stdio к agy; дверь прокси для agy<span class="chg" data-chg="arch2-gate-door"> — в неё же идут два хука agy, второго местного адреса у Host нет</span>) · секреты +1 на аккаунт Antigravity · настройки 0 · инструменты +1 (key-gemini), −1 (выгрузка точки)
+  ожидаемые ветки сбоев 0 новых · эталоны <span class="chg" data-chg="arch-gate-etalons">+29</span><span class="chg" data-chg="arch3-gate-suite">: со своим тестом 24, пять (1, 2, 14, 15, 25) — фичи сьюта
+  сьют фич движка: 22 обязательные и 13 по объявлению — строки списка живых проверок; в коробке 44 из 44 на двух харнесах; новых механизмов проверки 0</span>
+Работа: большая — меняет формат и хранилище разговора (запись в ClickHouse вместо файла харнеса и точек), границу движка сессий, договор ключей и поток вызова модели
+<span class="chg" data-chg="ans-decided">Решено пользователем 2 дек.:
+  1. Одна работа, а не две: история и Gemini идут одним порядком шагов.
+  2. Память харнеса — снимком его родных файлов, у обоих харнесов одним механизмом; зеркала SDK в ClickHouse нет.
+     Перенос внутри одной системы (Claude → Claude, Gemini → Gemini) идёт родным форматом и попадает в кэш аккаунта, пока тот горячий;
+     история вложением — только другому харнесу.
+  3. Токен аккаунта Antigravity держит и ставит прокси флота; старт — на отдельном аккаунте.
+     Цена, если Google сочтёт это нарушением условий: доступ этого аккаунта к Antigravity; аккаунт Google не трогают.
+  4. «На чисто, старое в архив»: разговоры в историю не переносятся — она начинается с выкладки. Живые сессии работают дальше: харнес помнит
+     разговор сам, кэш цел; лента на странице и чтение разговора другой сессией начинаются с выкладки. Перевод такой сессии на другой харнес
+     несёт только записи после выкладки. Старые точки (469 штук, 1,13 ГБ) лежат в хранилище файлов как есть; на странице не видны, достаёт агент.
+  5. Устав меняется в двух строках: «Сессиями управляет движок: Claude Agent SDK у Claude Code, agy по ACP у Antigravity. Разговор — записи флота»
+     и «…записи — в базе своего модуля, файлы — в R2, история разговоров и журнал — в ClickHouse».
+  6. Windows: записи входа agy в хранилище ОС нет — Host кладёт заглушку; запись человека есть — не трогаем, токен ставит прокси.
+     Опыт шага 1 не прошёл — сессии Gemini только на Linux и WSL.
+  7. Точки ядра для модулей — в этой работе, последним шагом. Кусочки для agy — отдельной работой после.
+  8. История читается только из ClickHouse; машина отдаёт лишь хвост, которого он ещё не принял (гейт и слово «история в ClickHouse»).
+Решено рекомендованным, без вопроса: удаление точки убирает память харнеса и снимок папки; разговор из истории не удаляется — история хранит всё.
+</span><span class="chg" data-chg="arch2-clean">Следует из решения 4 и устава (без кодовых миграций): у сессии, пережившей выкладку, записи идут с номера 1 с выкладки — откат и копия «до записи»
+  возможны только к записям после неё; откат к началу и копия целиком работают. Расход тоже считается с выкладки: прежняя таблица вызовов модели
+  лежит в ClickHouse как есть, код её не читает, достаёт агент.
+<span class="chg" data-chg="p2-upto">Решено рекомендованным при «делай» (правило устава о развилке без ответа): откат и копия «до записи» у agy отказывают словом — открыть свою память
+  до записи он не умеет; откат к началу, копия целиком, перенос и подъём у agy работают. Развилок пользователю 0.</span>
+</span><span class="chg" data-chg="p2-unproven"><span class="chg" data-chg="impl-3">Шаг 3 при реализации (2 дек.): события ленты идут одним списком — записи и живые куски в порядке, в каком случились; отметок четыре — сжатие, открытие, очистка, итог вопроса; обвязка живых проверок читает записи хвостом файла разговора машины и от ClickHouse не зависит; счёт токенов вызова берётся из его конца.
+</span><span class="chg" data-chg="exp-plan">План тестов и слепое расширение (2 дек.): 19 флоу, 212 сценариев — 123 основных пути и 89 веток сбоя; 91 дописан слепым расширением, ссылок на код исправлено 69.
+  По нему же поправлен код первого шага: входящее становится записью, когда ход его взял; очистка — отметка в том же разговоре флота.
+</span><span class="chg" data-chg="one-unproven">Снято опытами 2 дек.: хуки agy зовут внешнюю команду — добавка и запрет с причиной; отказы прокси 401, 403 и 429; на что agy просит разрешения;
+  как agy задаёт вопрос человеку; родная память agy переносится файлами; Claude после возобновления читает кэш;
+  история в ClickHouse на разговоре в 10 000 записей; настоящий agy проходит ход с текстом и ход с командой против двойника Antigravity.
+Один аккаунт Antigravity (слово пользователя 2 дек.: «второго аккаунта не будет»). Всё, чему нужны два аккаунта, идёт в коробке на двойнике Antigravity без аккаунтов:
+  лестница между аккаунтами с разными окнами, 401, 429, «годных нет», выключение канала, «все сюда». На флоте единственный аккаунт даёт швы с настоящим Google:
+  перенос входа, обмен токена и каталог из служб, настоящий вызов и настоящая квота.
+Не доказано, снимает шаг 1: перенос входа, обмен refresh-токена у Google и каталог из служб — на единственном аккаунте, вход в браузере делает человек один раз;
+  agy закреплённой версии на раннере Linux против двойника (на Windows — доказано); заглушка входа на Windows без входа.
+Не проверяется на одном аккаунте и принято: тело настоящего отказа 429 у Google (решение идёт по статусу и по запросу квоты, тело не читается);
+  аккаунт другого тарифа в той же лестнице.</span>
+Риск вне кода: файлы разговора харнесов — их внутреннее дело. Флот их не разбирает, а возит как есть: записи он строит из сообщений харнеса.<span class="chg" data-chg="mem-risk">
+  Раскладка этих файлов может смениться с версией харнеса: версии закреплены, при обновлении — <span class="chg" data-chg="arch3-risk">сьют в коробке на новой версии до слияния: фича «память переносится файлами».</span></span></div></div>
+</section>
+
+<section id="b-order" data-block>
+  <h2>Порядок реализации</h2>
+  <div class="order">
+    <div class="o"><b>Опыты — до кода</b><span class="done">Готово: <span class="chg" data-chg="arch3-order-facts">3 оставшихся факта (8 сняты 2 дек.)</span> из строки «Не доказано» в этом дизайне командой и числом. Любой отказ — правка дизайна до шага 2.</span></div>
+    <div class="o"><b>Запись разговора</b><span class="done">Готово: форма записи в договоре; движок Claude отдаёт записи; ядро нумерует и пишет в журнал машины; таблица истории; <span class="chg" data-chg="arch-order-read">чтение из истории готово в службах, session.history пока отвечает машина</span><span class="chg" data-chg="arch3-order-2">; поиск по истории (talk.find) отвечает из неё — первый читатель записей, запрос новый и ничьих читателей не ломает; итог вызова модуль аккаунтов сообщает сессии — аккаунт встаёт в запись ответа. Тесты: Host — эталоны 3–4, служб — эталоны 5–6. В коробке: слово пробного хода находится в истории через talk.find; прежний список живых проверок зелёный.</span></span></div>
+    <div class="o"><b>Читатели — на записи</b><span class="done">Готово: <span class="chg" data-chg="ans-order-clean">история ведётся с выкладки этого шага, прежние разговоры не переносятся; </span>лента страницы, чтение разговора сессией, итог хода человеку, счётчики кэша и расход читают записи; <span class="chg" data-chg="arch-order-readers">session.history отвечает история; хранение итогов хода, очередь разбора, таблица вызовов модели и её доливка удалены. Тесты фронта и Host зелёные; эталоны 23–24, 26, 28</span>; мест, читающих форму Claude SDK вне движка: <span class="chg" data-chg="arch2-order-9">9 → 2 (остаются точки и архив — их снимает следующий шаг)</span> (гейт импортов).<span class="chg" data-chg="arch3-order-3"> Обвязка живых проверок читает записи: весь список в коробке зелёный. Сьют поднят на харнесе claude: 18 обязательных фич из 22 — остальным нужны шаги 4, 8 и 11.</span></span></div>
+    <div class="o"><b>Открыть разговор</b><span class="done">Готово: <span class="chg" data-chg="mem-order-open">память харнеса — снимком файлов, которые называет движок (у живых сессий она уже лежит в точках)</span>; одна операция в ядре; откат, копия, перенос и подъём — через неё; <span class="chg" data-chg="mem-order-point">точка — место в разговоре, память харнеса и снимок папки; аккаунт едет с разговором (эталон 29)</span>; экран «Архив» читает историю. Удалены чтение истории и вызовов из точек, поиск архива, список разговоров с диска, выгрузка точки<span class="chg" data-chg="arch2-order-open">, запрос «поднять из точки»: вход — session.open с from. Тесты Host +4, служб +2 (эталоны 7, 8, 10, 29<span class="chg" data-chg="arch3-order-4"> — по одному тесту, движок стенда; сьют: «память переносится файлами» — 19 на claude</span>; мест, читающих форму Claude SDK вне движка: 2 → 0</span>). В коробке: перенос сессии между двумя машинами — помнит кодовое слово.</span></div>
+    <div class="o"><b>Прокси по диалектам</b><span class="done">Готово: дверь и обходчик тела — на диалект; правила и лестница общие; срабатывания правил в строке call. Тесты Host +3 (эталоны 17–18).</span></div>
+    <div class="o"><b>Вид аккаунта gemini</b><span class="done">Готово: вход с обменом в службах; каналы и окна таблицей вида; окна Antigravity в обходе аккаунтов. Тесты служб +3, Host +4 (эталоны 19–22); прежние эталоны лестницы Claude зелёные без правки ожиданий. <span class="chg" data-chg="one-order-6">Обмен токена и каталог из служб проверены на единственном аккаунте: 200 и 20 моделей агента.</span></span></div>
+    <div class="o"><b>Движок agy</b><span class="done">Готово: реестр движков, переводчик ACP в записи, запись-заглушка<span class="chg" data-chg="arch3-order-7">; поддельной модели коробки — диалект Antigravity. Тесты Host +2 на стенде с поддельным процессом agy (эталоны 13, 16). Сьют в коробке на двух харнесах: 38 из 38 фич, доступных к этому шагу, — по 19; по объявлению — «прошла» или «запрос отказал словом»</span>.</span></div>
+    <div class="o"><b>Перевод между харнесами</b><span class="done">Готово: session.update с ключом другого харнеса и session.open из истории, оба — инструментами MCP. <span class="chg" data-chg="arch2-order-move">Тесты Host +4 (эталоны 9, 11, 12, 27 — им нужны два движка).</span><span class="chg" data-chg="arch3-order-8"> Сьют: «история вложением» — 40 из 40.</span> В коробке: сессия Claude → Gemini → Claude помнит кодовое слово, в истории две отметки перевода.</span></div>
+    <div class="o"><b>Страница</b><span class="done">Готово: вкладка «Аккаунты» одним языком, карточки по роду действия, Gemini в списке моделей, строка перевода в ленте. Тесты фронта; снимки на 1280 и 390 в светлой и тёмной теме; жесты мышью и пальцем сценарием <code>docs/designs/v2-gemini/shots.mjs</code> — 10 жестов.</span></div>
+    <div class="o"><b>Перенос входа и живая проверка: Windows и WSL</b><span class="done">Готово: <code>node tools/fleet/key-gemini.ts test cli ‹почта›</code> — ключ вида gemini в списке, временных папок 0. На тестовом флоте на каждой ОС <span class="chg" data-chg="arch3-order-10">4 шва из 4: история при машине не на связи, <span class="chg" data-chg="one-order-10">выключение канала переводит на второй ключ того же аккаунта (два входа одного аккаунта — два ключа флота), </span>перевод Claude ⇄ Gemini, перенос на другую машину; и швы сьюта с настоящим провайдером на каждом харнесе — ход с инструментом флота, расход и срок кэша, кэш после возобновления. Прерывание, смену модели, вопрос о разрешении, обновление Host и правило прокси держит сьют в коробке — здесь они не повторяются.</span></span></div>
+    <div class="o"><b>Точки ядра для модулей</b><span class="done">Готово: документы, память и фабрика подписаны на пять точек; хуков SDK в модулях 0 (гейт импортов). <span class="chg" data-chg="arch3-order-11">Сьют: «точки хода» и «точки инструмента» на двух харнесах — 44 из 44 обязательных</span>; прежние эталоны модулей зелёные.</span></div>
+    <div class="o"><b><span class="chg" data-chg="arch-order-last">Устав</span></b><span class="done">Готово: строка устава о движке и разговоре; исключения agy рядом с исключениями Claude Code<span class="chg" data-chg="ans-order-charter">; строка о хранении: история разговоров и журнал — в ClickHouse</span>.</span></div>
+  </div>
+</section>
+</div>
+
+<script>
+// пояснения: клик по узлу, стрелке, шагу, числу, плашке или карточке — короткий текст, у вызова — пример; ховер подсвечивает путь
+(() => {
+  const X = {
+    core: ["Ядро Host", "Ведёт сессию: запуск, остановка, ввод, держатель процесса. Новое: ядро само нумерует и пишет записи разговора и само решает, как открыть разговор. Какой харнес ведёт сессию, знает только по имени движка."],
+    journal: ["Журнал машины", "Файлы строк на диске машины, которые машина уже отправляет в ClickHouse: журнал Host и службы машины. Записи разговора — ещё одно семейство файлов рядом. Файл — очередь: строка лежит в нём, пока ClickHouse её не принял."],
+    engc: ["Движок Claude Code", "Claude Agent SDK и рядом с ним переводчик его сообщений в записи. Единственное место флота, которое знает форму сообщений Claude Code: сейчас её знают девять мест."],
+    enga: ["Движок agy", "Клиент протокола ACP и переводчик его событий в те же записи. Проверяется сам, с поддельным agy на входе. Добавку ядра и модулей к системному промпту (позывной, правила флота, закреплённое документов) agy принимает при создании разговора — опыт: модель её видит. Папка данных agy — внутри папки Host; «разрешено всё» — его флаг запуска.", "session/new { \"cwd\": \"…\", \"mcpServers\": [ … ], \"_meta\": { \"antigravity\": { \"systemPrompt\": { \"append\": \"‹знание о флоте›\" } } } }\nagy acp --gemini-dir ‹папка Host›/agy --dangerously-skip-permissions --cloud_code_endpoint http://127.0.0.1:‹порт›/agy/‹сессия›"],
+    cc: ["claude", "Харнес Anthropic. Свой разговор он по-прежнему пишет себе на диск — это его рабочая память. Флот её не читает и не разбирает: возит снимком файлов как есть."],
+    "agy": ["agy", "Официальный агент Google Antigravity в режиме сервера ACP. Программу флот не меняет: запускает в держателе процессов, как claude, с закреплённой версией и выключенным самообновлением. Программу закреплённой версии кладёт на машину сборка Host — рядом с claude; самообновление выключено.", "agy acp --cloud_code_endpoint http://127.0.0.1:‹порт›/agy/‹сессия›\nAGY_CLI_DISABLE_AUTO_UPDATE=1"],
+    proxy: ["Прокси машины", "Один прокси и один порт на оба харнеса. У каждого своя дверь: путь запроса и форма тела. Правила замены, выбор аккаунта, подстановка токена, вердикт на отказ и строка журнала — общие."],
+    talk: ["История", "Одна таблица ClickHouse: записи разговоров. Запись находится по разговору и месту. Память харнесов сюда не едет — она лежит снимками в хранилище файлов. Владеет таблицей одна служба истории: она принимает строки от машин и одна отвечает на чтение, поиск и расход. Отдельной таблицы вызовов модели нет: расход — запрос по записям ответа.", "sb2_talk      (fleet, talk, seq, at, kind, session, machine, project, harness, model, account, from, text, data)   ORDER BY (fleet, talk, seq)"],
+    readers: ["Читатели", "Страница, другая сессия через MCP, поиск, экран архива, расчёт расхода, Telegram. Все читают записи одним запросом. Живую ленту зрители по-прежнему получают от машины кадрами — теми же записями."],
+    anth: ["Anthropic", "Вызовы claude идут как сейчас."],
+    goog: ["Antigravity", "Адрес, куда agy ходит сам: вызовы модели потоком, квота аккаунта, каталог. Аккаунт определяется только токеном.", "POST https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent\nPOST …/v1internal:retrieveUserQuotaSummary"],
+    "a-rec": ["Записи одной формы", "Оба движка отдают ядру одно и то же: записи разговора и живые куски ответа, пока он печатается. Отсюда одна лента, один архив и одна история у любого харнеса."],
+    "a-sdk": ["Claude Agent SDK", "Как сейчас: движок ведёт claude через SDK и переводит его сообщения в записи. Память claude остаётся его файлами на диске; своего хранилища разговора SDK от Host не получает."],
+    "a-acp": ["ACP по stdio", "Agent Client Protocol версии 1 — открытый протокол «клиент ↔ агент», JSON-RPC по строке на сообщение.", "→ { \"method\": \"session/prompt\", \"params\": { \"sessionId\": \"43e1…\", \"prompt\": [ { \"type\": \"text\", \"text\": \"…\" } ] } }\n← { \"method\": \"session/update\", \"params\": { \"update\": { \"sessionUpdate\": \"agent_message_chunk\", \"content\": { \"type\": \"text\", \"text\": \"done\" } } } }\n← { \"result\": { \"stopReason\": \"end_turn\", \"usage\": { \"inputTokens\": 4247, \"outputTokens\": 101 } } }"],
+    "a-write": ["Отправка с курсором", "Машина помнит, сколько байт каждого файла уже принято, и шлёт дальше с этого места пачками раз в 5 секунд. Место сдвигается только после ответа «принято». Этот механизм уже возит журнал; запись разговора — ещё один файл в нём.", "log.write { \"file\": \"talk-2026-12-02.jsonl\", \"pos\": 184320, \"lines\": [ \"{…}\", \"{…}\" ] }\n← {}"],
+    "a-read": ["Чтение", "Один запрос на всё чтение истории: отрезок разговора по местам. Не зависит от того, на связи ли машина сессии.", "session.history { \"to\": \"site@laptop\", \"before\": 120, \"limit\": 80 }\n← { \"talk\": \"t-7c70c9d5\", \"records\": [ { \"seq\": 40, \"kind\": \"in\", … }, … ] }"],
+    "a-open": ["Открыть разговор из истории", "По запросу человека или сессии ядро машины открывает разговор: тому же харнесу — его родной памятью (своей на диске или из снимка в точке), другому — записями истории вложением. Так делаются перевод, перенос, копия, откат и подъём из архива."],
+    "a-callc": ["Вызовы claude", "Как сейчас: claude зовёт прокси как Anthropic API, сессию называет заголовком."],
+    "a-calla": ["Вызовы agy", "agy умеет слать весь свой трафик на заданный адрес. У каждой сессии адрес прокси со своим номером в пути: по нему прокси узнаёт сессию — своих заголовков сессии у agy нет.", "POST http://127.0.0.1:‹порт›/agy/‹сессия›/v1internal:streamGenerateContent"],
+    "a-prov": ["Токен аккаунта", "Прокси выбрасывает слово-заглушку харнеса и ставит токен аккаунта, который выбрала лестница. Тело уходит как есть, кроме замен по правилам."],
+    "r-in": ["Входящее", "Сообщение человеку не принадлежит харнесу: кто написал, чем (страница, Telegram, другая сессия), текст и файлы. Записью оно становится, когда ход его взял; до того оно в очереди ввода. Номер сообщения (id) один у флота и у харнеса: по нему идут статус очереди, отмена и точный откат.", "{ \"talk\": \"t-7c70c9d5\", \"seq\": 40, \"at\": 1796190000000, \"kind\": \"in\", \"id\": \"a0a446ca-…\",\n  \"from\": \"~yuri@example.com\", \"text\": \"Запусти echo fleet-probe\" }"],
+    "r-out": ["Ответ модели", "Части ответа по порядку: текст, рассуждение, вызов инструмента. У вызова — номер, имя инструмента у харнеса, род действия и вход в общих полях. При записи — модель, аккаунт и токены этого вызова модели: вход, выход, прочитано из кэша, записано в кэш. Рядом — срок кэша (ttl), если провайдер назвал его в ответе: Claude называет, движок кладёт как есть. Это единственное место токенов: из них считаются расход, итог хода и срок тёплого кэша. До какого часа кэш тёплый, считает одно место — модуль аккаунтов, тем же правилом, что сейчас: срок из ответа, иначе поле ключа; движок, ядро и страница его не вычисляют. По последней записи ответа модуль аккаунтов узнаёт, на каком аккаунте разговор и тёплый ли он ещё. Каким аккаунтом ушёл вызов — и когда свой аккаунт полон и вызов ушёл соседу, — знает модуль аккаунтов: прокси отдаёт ему ответ на каждый вызов, как сейчас. Он один раз сообщает сессии итог вызова — аккаунт, статус, причина отказа; ядро ставит аккаунт в следующую запись ответа. Пишет запись одно ядро и один раз: готовую запись никто не дописывает. Итоговые токены вызова харнес называет после последней части ответа — поэтому счёт несёт последняя запись вызова: движок придерживает её до конца вызова.", "{ \"talk\": \"t-7c70c9d5\", \"seq\": 41, \"kind\": \"out\", \"harness\": \"agy\", \"model\": \"gemini-4-neon-high\", \"account\": \"yuri.g@example.com\",\n  \"parts\": [ { \"t\": \"think\", \"text\": \"Нужна одна команда…\" },\n             { \"t\": \"call\", \"id\": \"call_1629…913\", \"tool\": \"run_command\", \"kind\": \"command\", \"input\": { \"command\": \"echo fleet-probe\" } } ],\n  \"usage\": { \"in\": 4247, \"out\": 101, \"cached\": 16515, \"written\": 0 } }"],
+    "r-tool": ["Результат инструмента", "Отдельная запись, потому что приходит позже вызова. Картинки — файлами флота, в записи — ссылки.", "{ \"talk\": \"t-7c70c9d5\", \"seq\": 42, \"kind\": \"tool\", \"id\": \"call_1629…913\", \"text\": \"fleet-probe\" }"],
+    "r-end": ["Конец хода", "Почему ход кончился (ответил, прерван, ошибка, отказ), итоговый текст для того, кто дал задачу, время. Сейчас это отдельно помнит модуль чата, потому что в файле разговора харнеса такой записи нет. Харнес может отдать ошибку вызова обычным текстом и кончить ход как обычный — так делает agy. Поэтому причину «ошибка» ставит ядро: последний вызов модели в ходе кончился отказом — конец хода с ошибкой и словами отказа. Итог вызова ядро получает тем же одним сообщением, что и аккаунт для записи ответа, — от модуля аккаунтов; второго пути «прокси → ядро» нет, строка журнала call остаётся одна.", "{ \"talk\": \"t-7c70c9d5\", \"seq\": 43, \"kind\": \"end\", \"stop\": \"done\", \"text\": \"done\", \"ms\": 6100 }"],
+    "r-mark": ["Событие разговора", "Всё, что меняет разговор, но не реплика: сжатие со сводкой и размером контекста после него, открытие разговора (перевод на другой харнес, откат «открыт до записи N», копия), очистка (харнес начал свой разговор заново — разговор флота тот же; чтение не показывает ничего до неё, как при откате к началу) и итог вопроса человеку — кто ответил и чем. Отметка открытия несёт документ сессии: по нему каталог знает, чем разговор поднять. Смены модели и аккаунта среди отметок нет: модель и аккаунт несёт каждая запись ответа, смену видно по соседним записям. Вопроса, который ещё ждёт ответа, тоже нет: он живёт в строке сессии. Снимка папки и беды сессии среди отметок нет — у них свои владельцы: реестр точек и журнал; беду чтение истории берёт из журнала по времени.", "{ \"talk\": \"t-7c70c9d5\", \"seq\": 44, \"kind\": \"mark\", \"what\": \"open\", \"harness\": \"agy\", \"was\": \"claude\", \"way\": \"history\", \"by\": \"~yuri@example.com\" }\n{ \"talk\": \"t-7c70c9d5\", \"seq\": 90, \"kind\": \"mark\", \"what\": \"open\", \"upto\": 61, \"by\": \"lead@laptop\" }"],
+    "r-mem": ["Память харнеса", "У каждого харнеса своя память разговора — его собственные файлы: у Claude Code файл разговора с папкой субагентов, у agy база разговора с папкой журналов. Флот их не читает и не правит. Владелец один: какие файлы — называет движок; снимает их блоками и кладёт на место модуль точек машины — тот же, что возит точки сейчас; реестр и блоки — у службы точек. Отдельного снимка памяти нет: память — часть точки, снимается с ней на конце хода и встаёт на место, когда тот же харнес открывает разговор на другой машине. Родной формат — значит без потерь и с тем же кэшем аккаунта. Записью разговора память не является и в ClickHouse не едет.", "claude:  ‹папка харнеса›/projects/‹папка›/‹разговор›.jsonl + ‹разговор›/\nagy:     ‹папка данных›/antigravity-cli/conversations/‹разговор›.db + brain/‹разговор›/ + annotations/‹разговор›.pbtxt"],
+    "p-say": ["Харнес", "claude присылает сообщение SDK, agy — событие ACP. Дальше этой точки их форма не идёт."],
+    "p-eng": ["Движок", "Переводит событие харнеса в запись. Куски печатающегося ответа идут зрителям живыми кадрами и записью не становятся — запись появляется, когда часть ответа готова."],
+    "p-core": ["Ядро", "Ставит записи следующее место в разговоре, дописывает строку в файл разговора в журнале и отдаёт запись модулям. Зрителям её шлёт модуль чата — владелец подписки зрителей, как сейчас; хвост после места зрителя он берёт у ядра: файл разговора читает только ядро. Место и номер разговора флота хранятся вместе с сессией, поэтому после перезапуска Host счёт продолжается. Номер разговора флота — свой, не номер разговора харнеса: харнес сменился или начал свой разговор заново — разговор флота тот же."],
+    "p-ship": ["Машина", "Существующая отправка журнала: пачка до 4 МиБ раз в 5 секунд, место в файле сдвигается после ответа «принято». Вложение записи — картинка или результат инструмента больше пачки — ядро кладёт блоком под его хэшем рядом с файлом разговора; в хранилище файлов блок несёт та же отправка машины перед строкой записи. В записи — хэш блока и начало текста, строк длиннее пачки в файле разговора не бывает. Конец хода запускает досылку сразу, не дожидаясь пяти секунд. Файл разговора прошлого дня, ушедший в историю целиком, машина убирает: хвост зрителю после этого отдаёт история."],
+    "p-ch": ["ClickHouse", "Повторная отправка той же строки ничего не удваивает: запись заменяет саму себя по разговору и месту."],
+    "p-read": ["Читатели", "Страница берёт прошлое из истории, а всё после последнего прочитанного места — у машины. Шов — по номеру записи. Сессия, читающая чужой разговор, видит его по конец последнего хода: конец хода досылает очередь сразу."],
+    "p-down": ["ClickHouse недоступен", "Строки копятся в файле журнала и уедут, когда он вернётся. Сессии работают: харнес помнит разговор сам. Страница показывает записи с начала простоя — они в файле журнала машины. Чтение более раннего и перевод на другой харнес отказывают словом: им нужна история. Откат, копия и перенос тем же харнесом идут родной памятью и работают: их отметка встаёт в очередь, как любая запись."],
+    "p-flush": ["Дослать сейчас", "Шаг в 5 секунд — для строк, которых никто не ждёт. Запись «конец хода» будит ту же отправку сразу: к моменту, когда разговор читают, он уже в истории. Открытие другим харнесом — единственное, что читает историю, — сначала досылает очередь до последней записи и ждёт ответа «принято» с пределом; не дождалось — отказ словом, сессия работает как работала. Поэтому оно читает историю из одного места. Открытие родной памятью ответа ClickHouse не ждёт: разговор оно берёт из памяти харнеса."],
+    "p-tail": ["Хвост у машины", "Зритель называет последнее место, которое прочитал в истории; машина отдаёт записи после него из файла журнала — по номеру записи, а не с места отправки: между чтением истории и подпиской часть очереди успевает уехать, и «только непринятое» дало бы дыру. Дальше шлёт новые кадрами. Следующей записи в файле нет — ответ gap: страница дочитывает историю и называет новое место. Это не второй путь чтения истории: у машины читается только хвост за последним местом зрителя. Как бы ни отставала отправка, в ленте нет ни повторов, ни дыр."],
+    "u-move": ["Перевод на другой харнес", "Сессия на Claude упёрлась в лимиты — её переводят на Gemini, и наоборот. Разговор, позывной, папка и место в списке те же; в ленте — строка перевода. Новый харнес получает историю вложением: записи с последнего сжатия."],
+    "u-machine": ["Перенос на другую машину", "Сейчас — через точку архива с копией файла разговора. Теперь — открыть разговор на другой машине родной памятью харнеса из снимка: прежняя машина останавливает сессию, снимает свежую точку и отдаёт разговор; новая продолжает счёт с места точки, ответа ClickHouse для этого не ждут — очередь прежней машины доедет сама. Прежняя машина не на связи или умерла посреди хода — на новой встаёт копия с новым разговором «из разговора T до записи N», где N — место последней точки: харнес помнит до неё, записи после неё остаются в истории прежнего разговора. У разговора всегда одна пишущая машина, записи двух машин под одним номером не встретятся. Точки нет — отказ no_memory словом. Папка едет снимком git, как сейчас."],
+    "u-copy": ["Копия сессии", "Новая сессия со своим разговором, который начинается отметкой «из разговора T до записи N». Тот же харнес получает копию родной памяти; другой харнес — историю вложением."],
+    "u-rewind": ["Откат к записи", "Тот же разговор открывается до записи N; в истории остаётся отметка, а записи после N никуда не деваются — чтение их просто не показывает. Что скрыто отметкой, решает одна функция договора: ею считают и чтение истории, и лента. Режут по началу хода: следующая запись — входящее. Его номер сообщения у флота и у Claude один, по нему Claude обрезает свою память точно; расход считается и по скрытым записям. agy открыть свою память до записи не умеет: откат и копия «до записи» у него отказывают словом, как откат файлов; откат к началу, копия целиком, перенос и подъём работают. Истории вложением тому же харнесу нет. Откат к началу — это очистка: откат без названной записи; харнес начинает свой разговор заново, разговор флота тот же."],
+    "u-raise": ["Подъём из архива", "Архив — это та же история и те же точки: остановленная или удалённая сессия открывается так же, как живая, — родной памятью из последней точки."],
+    "o-op": ["Открыть разговор", "Единственный способ дать харнесу прошлое. Способ следует из входа: тот же харнес — родная память, другой — история вложением. Историю читает только открытие другим харнесом — перед ним машина досылает свою очередь, чтобы история была полной; родной памяти ClickHouse не нужен. Вход у операции один на каждое действие: перевод — session.update, откат — session.rewind, копия, перенос и подъём — session.open с from. Модуль не ответил на объявление «разговор открывается» за свой предел — отказ словом до запуска, сессия не открыта.", "open { talk: \"t-7c70c9d5\", upto: 61, harness: \"agy\", machine: \"server\" }"],
+    "w-own": ["Своя память харнеса", "Харнес уже держит этот разговор у себя на этой машине — он просто продолжает. Так сессия переживает перезапуск процесса и Host, и ClickHouse для этого не нужен."],
+    "w-mem": ["Память харнеса из снимка", "Файлов разговора на этой машине нет, но в точке лежит их снимок. Модуль точек машины кладёт файлы на место перед запуском; ядро открывает разговор так же, как свою память, и харнес возобновляет его сам, как после обычного перезапуска. Опыт: agy открыл разговор по файлам, перенесённым в пустую папку данных; Claude после возобновления прочитал из кэша 22 176 токенов из 22 178. Последнюю запись ответа модуль аккаунтов читает из истории сам, одним чтением, когда ядро объявляет «разговор открывается»; ядро о ней не знает. По ней он оставляет сессию на её аккаунте, пока кэш тёплый, — тем же правилом и в том же месте, что держит тёплую сессию сейчас. Записи нет, история не ответила или срок вышел — обычный выбор лестницей. На другой машине кэш попадёт, только если совпали папка и ОС: харнес пишет их в свой системный промпт.", "claude:  файлы → ‹папка харнеса›/projects/…        затем resume ‹разговор›\nagy:     файлы → ‹папка данных›/antigravity-cli/…   затем session/load ‹разговор›"],
+    "w-hist": ["История вложением", "Новый разговор харнеса; первым ходом он получает записи прошлого разговора одним вложением. Работает у любого харнеса и между любыми двумя. Вложение записью не становится. Только для другого харнеса: тот же открывается родной памятью. Если контекст последнего ответа (его токены входа) больше окна новой модели — отказ too_long: сначала сожмите. Порога «с запасом» нет.","session/prompt { \"prompt\": [\n  { \"type\": \"resource\", \"resource\": { \"uri\": \"fleet://talk/t-7c70c9d5\", \"mimeType\": \"text/markdown\", \"text\": \"# Разговор до этого места…\" } },\n  { \"type\": \"text\", \"text\": \"‹новое сообщение›\" } ] }"],
+    "a-uses": ["Пять задач — одна операция", "Сейчас у каждой свой механизм: возобновление с диска, обрезка файла при запуске, копия средствами Claude Code, подъём из точки архива, выбор разговора с диска машины."],
+    "a-ways": ["Три способа", "Способ следует из входа: тот же харнес на той же машине — своя память; тот же харнес, а разговора на диске нет — память из снимка; другой харнес — история вложением. Запасного способа нет: родная память не открылась — отказ словом."],
+    "m-update": ["Перевести сессию", "Тот же запрос, которым меняют модель. Если модель принадлежит другому харнесу, ядро дожидается конца хода, останавливает прежний харнес и открывает разговор новым.", "session_update { \"to\": \"site@laptop\", \"patch\": { \"key\": \"gemini\", \"model\": \"gemini-4-neon-high\" } }\n← { \"later\": [\"key\", \"model\"] }   // ход идёт: перевод — по его концу"],
+    "m-open": ["Открыть из истории", "Новая сессия с прошлым: копия чужого или своего разговора, перенос на другую машину, подъём остановленной.", "session_open { \"to\": \"@server\", \"spec\": { \"name\": \"site-2\", \"cwd\": \"~/projects/site\", \"key\": \"gemini\", \"model\": \"gemini-4-neon-high\" },\n  \"from\": { \"session\": \"site@laptop\", \"upto\": 61 } }"],
+    "m-rewind": ["Откатить", "Запись называют её местом в разговоре — номером, который виден в истории любому читателю.", "session_rewind { \"to\": \"site@laptop\", \"upto\": 61 }"],
+    "m-history": ["Прочитать разговор", "Ведущая сессия читает разговор ведомой, сессия фабрики — разговор исполнителя. Теперь — и когда машина той сессии выключена, и одним видом у любого харнеса.", "session_history { \"to\": \"site@laptop\", \"limit\": 40 }"],
+    "x-door": ["Дверь диалекта", "По пути запроса прокси понимает, чей он. Дверь даёт четыре вещи: какая это сессия, какая модель, как обойти тексты тела и в какой форме сказать харнесу отказ самого прокси (нет аккаунта, чужая сессия, правила не прочитаны) — у каждого диалекта своя форма ошибки.","claude:  POST /v1/messages                      сессия — заголовок, модель — поле model\nagy:     POST /agy/‹сессия›/v1internal:…        сессия — путь, модель — поле model над request"],
+    "x-rules": ["Правила", "Правило флота — «в таких-то областях текста заменить или убрать то-то, для таких-то моделей». Движок правил о форме тела не знает: ему дают текст и область. Срабатывания считаются и идут в журнал.", "{ \"name\": \"Внутренние адреса\", \"scopes\": [\"user\", \"tool_result\"], \"kind\": \"literal\", \"unit\": \"match\",\n  \"action\": \"replace\", \"pattern\": \"internal.example.com\", \"replacement\": \"example.com\", \"models\": [\"gemini-*\"] }"],
+    "x-acc": ["Лестница", "Та же часть Host, что выбирает аккаунт Claude: по виду аккаунта и каналу модели."],
+    "x-send": ["Провайдер", "Запрос уходит тем же диалектом, каким пришёл: перевода форматов между харнесами нет."],
+    "x-verdict": ["Вердикт", "200 — поток сессии. 401 — аккаунт выбыл, тот же вызов уходит следующему. 429 — окна аккаунта перечитаны, вызов уходит следующему. Годных нет — отказ со сроком сброса. Отказ «годных нет» дверь отдаёт в форме, которую харнес не повторяет: agy на 403 делает 1 вызов и кончает ход за 0,2 с, а на 429 повторяет 9 раз две с половиной минуты."],
+    "x-log": ["Строка call", "Сессия, аккаунт, модель, статус, время — и сколько раз сработало каждое правило. Сейчас счётчик срабатываний считается и выбрасывается.", "{ \"msg\": \"call\", \"callsign\": \"site@laptop\", \"account\": \"yuri.g@example.com\", \"model\": \"gemini-4-neon-high\", \"status\": 200, \"ms\": 4130,\n  \"rules\": { \"Внутренние адреса\": 2 } }"],
+    "d-anth": ["Тело Anthropic", "system — системный промпт; сообщения человека — user; ответы модели — assistant; результаты инструментов — tool_result. Не правятся: рассуждения, входы вызовов инструментов, картинки.", "system[].text                         → system\nmessages[role=user].content[].text    → user\nmessages[role=assistant]…text         → assistant\ncontent[type=tool_result].content     → tool_result"],
+    "d-gem": ["Тело Gemini", "Те же четыре области на другой форме. Не правятся те же вещи: рассуждения, входы вызовов функций.", "request.systemInstruction.parts[].text              → system\nrequest.contents[role=user].parts[].text            → user\nrequest.contents[role=model].parts[].text           → assistant\nparts[].functionResponse.response (строки)          → tool_result"],
+    "k-reset": ["Контекст начат заново", "Новый разговор, сжатие, открытие из истории. Пользуются: документы и память — заново кладут свои оглавления. claude: хук начала сессии и первый ход. agy: хук не нужен — новый разговор, сжатие и открытие начинает сам движок и кладёт добавку в следующий ход."],
+    "k-start": ["Перед ходом", "Модуль может добавить к сообщению контекст. Пользуются: документы — сверка изменившихся страниц. claude: хук отправки сообщения. agy: хук не нужен — ход начинает движок, добавка идёт частью того же session/prompt."],
+    "k-before": ["Перед инструментом", "Модуль может запретить действие со словами причины. Пользуются: память — замок записи по модели; фабрика — проверка вердикта «сдал». Модуль называет не имя инструмента харнеса, а род действия и путь файла или имя инструмента флота. claude: хук перед инструментом. agy: его собственный хук перед инструментом — отвечает «разрешить», «запретить» с причиной или «спросить». Хук agy — команда: она зовёт дверь своей сессии в прокси машины и возвращает ответ модуля. Предел ответа называет подписчик точки, как у хука сейчас. Опыт 2 дек.: хук agy запретил команду, и модель дословно назвала причину запрета. Модуль не ответил за свой предел — точка идёт без его вклада, строка журнала; мост хука запрещает действие, только когда не ответил сам Host — в том числе отказом 403.", "hooks.json в папке настроек сессии:\n{ \"fleet\": { \"PreToolUse\": [ { \"matcher\": \"*\", \"hooks\": [ { \"command\": \"‹мост к Host› ‹сессия›\" } ] } ] } }\nstdin:  { \"toolCall\": { \"name\": \"run_command\", \"args\": { \"CommandLine\": \"rm -rf build\" } }, \"conversationId\": \"…\" }\nstdout: { \"decision\": \"deny\", \"reason\": \"память кусочка пишут только модели из списка\" }"],
+    "k-after": ["После инструмента", "Модуль узнаёт, что действие сделано, и может добавить контекст посреди хода. Пользуются: память — сведение клона после правки и след чтения; документы — сверка изменившихся страниц между вызовами в долгом ходе. claude: хуки после инструмента и после пачки вызовов. agy: что действие сделано, движок знает из события ACP о вызове — хук для этого не нужен; добавку посреди хода несёт хук agy «перед вызовом модели»."],
+    "k-end": ["Конец хода", "Модуль может вернуть ход со словами «продолжай, потому что…». Пользуются: фабрика — ход без вердикта. Вход точки один у любого харнеса: последние слова ответа, идёт ли фоновая работа и возвращён ли этот ход уже раз — счёт ведёт движок. claude: хук остановки. agy: хук не нужен — конец хода движок получает ответом на session/prompt; ход возвращён — движок шлёт причину новым ходом."],
+    "k-own": ["Движок сам", "Три точки из пяти у agy идут без его хуков: ход начинает и кончает сам движок — он шлёт session/prompt и получает на него ответ. Добавку модуля он кладёт частью хода, возврат хода — новым ходом. Обмена «agy → Host» для них нет."],
+    "k-bridge": ["Хук agy → дверь сессии", "Две вещи движок сам сделать не может: запретить действие до его начала и вставить текст посреди хода. Для них у agy два хука — «перед инструментом» и «перед вызовом модели». Хук — команда: она шлёт вход на тот же местный адрес, куда agy шлёт вызовы модели, — на дверь своей сессии в прокси машины; второго местного адреса у Host нет. Прокси передаёт вход ядру, ядро зовёт подписчиков точки и отвечает. Чужой номер сессии — 403. Host не ответил за предел точки или уходит — «перед инструментом» отказывает действию словом, добавки нет; строка журнала.", "POST http://127.0.0.1:‹порт›/agy/‹сессия›/point/before\n{ \"toolCall\": { \"name\": \"run_command\", \"args\": { \"CommandLine\": \"rm -rf build\" } } }\n← { \"decision\": \"deny\", \"reason\": \"память кусочка пишут только модели из списка\" }"],
+    "k-claude": ["Аккаунт Claude", "Как сейчас. План подписок, счета, потолок Fable и «аккаунт полон» остаются только у него."],
+    "k-gem": ["Аккаунт Antigravity", "Ключ флота вида gemini: имя — почта, значение — вход Google. В документе сессии стоит общее имя «gemini», как «claude» у аккаунтов Claude: чей токен возьмёт вызов, решает машина."],
+    "c-claude": ["Каналы Claude", "Канал — по модели сессии: Fable или обычные. Оба тратят одну неделю аккаунта."],
+    "c-gem": ["Канал gemini", "Модели Gemini: Neon, Carbon, Hydrogen, Orchestrator. Имя канала — как у Google в ответе квоты."],
+    "c-3p": ["Канал 3p", "Сторонние модели по подписке Google: Claude Opus и Sonnet. Имя — как у Google: 3p, «third party»."],
+    "w-claude": ["Окна Claude", "Числа приходят заголовками каждого ответа Claude."],
+    "w-gem": ["Окна Antigravity", "Числа — из ответа квоты: остаток доли и час сброса на каждое окно. Машина спрашивает квоту сама токеном аккаунта: в обходе аккаунтов раз в 10 минут и после отказа 429 — только та машина, где идут сессии этого вида. Запрос бесплатный, модель не зовёт.", "POST …/v1internal:retrieveUserQuotaSummary\n← { \"groups\": [ { \"displayName\": \"Gemini Models\", \"buckets\": [\n     { \"bucketId\": \"gemini-weekly\", \"window\": \"weekly\", \"remainingFraction\": 0.93, \"resetTime\": \"2026-12-08T08:24:02Z\" },\n     { \"bucketId\": \"gemini-5h\", \"window\": \"5h\", \"remainingFraction\": 0.99, \"resetTime\": \"2026-12-02T05:01:29Z\" } ] },\n   { \"displayName\": \"Claude and GPT models\", \"buckets\": [ { \"bucketId\": \"3p-weekly\", … }, { \"bucketId\": \"3p-5h\", … } ] } ] }"],
+    press: ["Давление", "Одно число на аккаунт и окно: какую долю недели осталось потратить за оставшиеся часы. Сессия берёт аккаунт с наибольшим давлением среди открытых; тёплую сессию правило не дёргает зря — всё как у Claude."],
+    "a-kind": ["Вид → каналы", "Набор каналов задаёт вид. Одно правило «модель → канал» на флот: им считают и машина, и страница."],
+    "a-win": ["Канал → окна", "У Claude оба канала смотрят на одну неделю. У Antigravity у канала своя неделя и свои пять часов, со своим часом сброса."],
+    "a-press": ["Окна → выбор", "Правило выбора не знает имён окон: ему нужны остаток длинного окна, час его сброса и закрыто ли короткое."],
+    "v-pick": ["Аккаунт канала", "Среди аккаунтов вида, у которых канал включён и окна открыты, — первый по режиму «первым», затем по ручному порядку, затем по давлению. Подключение проекта действует внутри вида: назвал проект аккаунты этого вида — берутся они; не назвал ни одного — любой аккаунт вида. Иначе сессию проекта с аккаунтами Claude нельзя было бы перевести на Gemini."],
+    "v-200": ["200", "Ответ идёт сессии потоком. Строка call в журнале."],
+    "v-401": ["401", "Токен не годен: аккаунт помечен негодным, человеку — обращение «аккаунт», тот же вызов уходит следующему аккаунту. Тело запроса прежнее: аккаунт — только токен."],
+    "v-429": ["429", "Лимит. У Claude закрытое окно называет сам ответ; у Antigravity машина спрашивает квоту аккаунта и отдаёт вызов следующему. Форму отказа Google снимает шаг 1. Окна после запроса квоты открыты — вызов всё равно уходит следующему аккаунту, а этот не помечается: «аккаунт полон» есть только у Claude. Короткая пауза провайдера — срок повтора в ответе не больше минуты — один повтор на том же аккаунте, как у Claude."],
+    "v-none": ["Годных нет", "Сессия получает отказ со словами «нет аккаунта до ‹час сброса›» и ждёт. Теперь есть второй выход: человек или ведущая сессия переводит её на другой харнес — разговор продолжается на аккаунтах другого вида."],
+    "g-row": ["Строка — окно", "Один компонент на любой вид аккаунта. У Claude оба канала тратят одну неделю — одна полоса с двумя сегментами и два рычага. У Antigravity у канала своя неделя — две полосы, у каждой свой рычаг."],
+    "g-tab": ["Одна вкладка", "Вкладка «Claude» становится вкладкой «Аккаунты» с секциями по видам. Порядок траты и подключение проектов — общие для всех аккаунтов."],
+    "g-kind": ["Род действия", "Движок называет род действия и кладёт вход в общие поля: команда — command; правка — path, old, new; чтение — path; поиск — query. Таблица «имя инструмента харнеса → род» живёт в движке. Странице остаётся одна таблица карточек по родам.", "claude: Bash { command }            → command { command }\nagy:    run_command (kind execute)  → command { command }\nclaude: Edit { file_path, old_string, new_string } → edit { path, old, new }\nagy:    kind edit, diff { path, oldText, newText } → edit { path, old, new }"],
+    "g-other": ["Прочее", "Инструмент, у которого нет общего рода, рисуется как сейчас рисуется неизвестный: имя и вход как есть."],
+    "g-feed": ["Одна лента", "Лента строится из записей, а не из сообщений Claude SDK. Одинаковый ход у claude и у agy даёт одинаковые строки."],
+    "g-mark": ["Строка в разговоре", "Перевод, откат, сжатие, копия — события разговора; лента показывает их строкой на своём месте, история хранит их записью."],
+    "g-pick": ["Список моделей", "Каталог Antigravity встаёт группой «Gemini» рядом с «Claude». Выбор модели другого харнеса в живой сессии — это перевод."],
+    "z-file": ["Файл харнеса как источник", "Сейчас каждое чтение истории заново читает весь файл разговора Claude Code через SDK. Файл остаётся рабочей памятью claude, но флот его больше не читает."],
+    "z-points": ["История из точек", "Сейчас точка архива — единственное место, откуда читается разговор остановленной сессии, считаются её вызовы и ищутся слова. Всё это уходит в историю. Сами файлы разговора в точке остаются — как память харнеса."],
+    "z-queue": ["Очередь разбора", "Расход сейчас получается так: точка → очередь → чтение блоков разговора → строки вызовов. Теперь токены вызова лежат в записи ответа модели — расход считается прямо из истории."],
+    "z-calls": ["Таблица вызовов модели", "Отдельная таблица в ClickHouse, куда разбор точек складывал вызовы, и запрос её доливки. Те же числа уже лежат в записях ответа: расход — запрос по ним, второго места нет."],
+    "z-fts": ["Поиск по архиву", "Свой текстовый указатель на каждую машину. Поиск идёт по истории во всём флоте одним запросом."],
+    "z-ends": ["Итоги хода отдельно", "Модуль чата хранит до 200 итогов хода и вклеивает их в историю, потому что файл харнеса их не содержит. Итог хода — запись."],
+    "z-uuid": ["Сведение по номеру харнеса", "Страница сводит историю с лентой по номеру записи Claude Code, а счётчик ленты живёт в памяти Host и сбрасывается с перезапуском. Номер записи — место в разговоре."],
+    "z-ways": ["Пять способов", "Возобновление с диска, обрезка при запуске (откат), копия средствами Claude Code, подъём из точки, выбор разговора с диска машины."],
+    "z-sdk": ["Форма Claude SDK у читателей", "Её разбирают лента, чат, аккаунты, беды машины, фабрика, точки, архив, расход и чтение разговора сессией. Остаётся одно место — движок Claude. До шага «Открыть разговор» форму Claude Code читает ещё экран архива — разговоры, сохранённые точками; он зовёт тот же переводчик, что и движок: второго разбора на странице нет."],
+    "z-offline": ["Машина не на связи", "Сейчас страница не может показать разговор сессии, чья машина выключена. История отвечает сама."],
+    "z-git": ["Точка", "Точка = место в разговоре + память харнеса (его родные файлы) + снимок папки (пакет git с несохранёнными правками). Снимается, как сейчас: на конце хода и при остановке. Подъём = файлы харнеса на место, снимок папки развёрнут, харнес возобновляет разговор."],
+    "z-journal": ["Журнал машины", "Файлы журнала, их отправка и история флота не меняются — к ним добавляется файл разговора."],
+    "z-live": ["Живая лента", "Зрители сессии по-прежнему получают кадры от машины сразу; печать ответа по кускам в историю не пишется."],
+    "z-own": ["Своя память харнеса", "claude и agy продолжают помнить разговор сами — так сессия переживает перезапуск без ClickHouse."],
+    "z-files": ["Откат файлов", "У claude откат файлов делают его собственные снимки; у agy таких нет. Откат разговора работает у обоих, откат файлов у agy — отказ словом."],
+    "z-upto": ["Откат и копия «до записи» у agy", "Тому же харнесу разговор открывается только родной памятью. У Claude память обрезается по номеру сообщения. agy этого не умеет — отказ словом: разговор agy откатывается к началу, копируется целиком, переносится и поднимается, но не режется посередине. Запасного пути историей вложением нет."],
+    "z-side": ["Фоновые задачи и побочный вопрос", "Панели спрашивают у процесса то, чего в протоколе agy нет: отказ словом."],
+    "z-plug": ["Кусочки", "Скилы, правила и настройки в формате Claude Code agy не читает. У него свои плагины, скилы и правила в своих форматах — перенос кусочков на них отдельной работой после этой."],
+    "i-human": ["Вход человека", "Один раз на аккаунт. Вход делает сам agy — родной вход Google в браузере. Папка временная и своя, чтобы вход флота не занял место личного входа человека."],
+    "i-tool": ["key-gemini", "Запускает вход agy во временной домашней папке на Linux или в WSL, берёт из его записи refresh-токен, пишет ключом флота и удаляет папку. Значение не идёт ни через аргументы, ни в вывод. Имя ключа флота — аргумент команды: второй вход того же аккаунта записывается вторым ключом под другим именем.", "node tools/fleet/key-gemini.ts test cli yuri.g@example.com\n→ аккаунт yuri.g@example.com записан: вид gemini, вход принят"],
+    "i-keys": ["Службы меняют вход", "Первый раз — при записи ключа: негодный вход виден сразу. Дальше — когда токен просят, а до его конца меньше 5 минут: не больше 24 обменов в сутки на аккаунт. Обмену нужен клиент входа самого agy — он зашит в программу agy; служба хранит его секретом Worker'а, в репо его нет.", "POST https://oauth2.googleapis.com/token\ngrant_type=refresh_token&refresh_token=…&client_id=‹приложение agy›\n← 200 { \"access_token\": \"…\", \"expires_in\": 3599 }"],
+    "i-host": ["Машина берёт токен", "Один запрос на все вызовы, что идут разом. Отказ bad_token машина помнит, пока ключ не запишут заново: сессиям — 401, человеку — одно обращение.", "keys.value { \"name\": \"yuri.g@example.com\" }\n← { \"value\": \"‹токен доступа›\", \"protocol\": \"gemini\", \"until\": 1796223300000 }"],
+    "i-stub": ["Запись-заглушка", "Без записи входа agy не стартует, а с настоящим входом сам ходил бы к Google мимо прокси. Поэтому у процесса — запись без refresh-токена с пустым словом вместо токена. На Linux она лежит в папке данных agy внутри папки Host — там же, где его разговоры. На Windows — в хранилище учётных данных пользователя ОС: опыт первого шага; не пройдёт — сессии Gemini только на Linux и WSL.", "{ \"token\": { \"access_token\": \"fleet\", \"token_type\": \"Bearer\", \"expiry\": \"2027-12-01T00:00:00Z\" },\n  \"auth_method\": \"consumer\", \"id_token_email\": \"fleet@stub\" }"],
+    "l-talk": ["Запись разговора", "Каждая запись — строка файла разговора в журнале машины; в ClickHouse она попадает в таблицу истории со своими полями: разговор, место, вид, сессия, харнес, модель, аккаунт, текст.", "{ \"talk\": \"t-7c70c9d5\", \"seq\": 41, \"at\": 1796190004130, \"kind\": \"out\", \"session\": \"site@laptop\", \"harness\": \"agy\", \"model\": \"gemini-4-neon-high\", … }"],
+    "l-open": ["Разговор открыт", "Каждое открытие разговора — отметка в самом разговоре: кто, до какой записи, каким харнесом, каким из трёх способов. Отдельной строки журнала нет: запись едет в ClickHouse тем же путём и там же ищется.", "{ \"talk\": \"t-7c70c9d5\", \"seq\": 44, \"kind\": \"mark\", \"what\": \"open\", \"session\": \"site@laptop\", \"upto\": 40, \"was\": \"claude\", \"harness\": \"agy\", \"way\": \"history\", \"by\": \"lead@laptop\" }"],
+    "l-call": ["Вызов модели", "На каждый вызов: сессия, аккаунт, модель, статус, время — и срабатывания правил.", "{ \"msg\": \"call\", \"callsign\": \"site@laptop\", \"account\": \"yuri.g@example.com\", \"model\": \"gemini-4-neon-high\", \"status\": 200, \"ms\": 4130, \"rules\": { \"Внутренние адреса\": 2 } }"],
+    "l-skip": ["Чего движок не несёт", "Одна строка на запуск: что сессии досталось бы у другого харнеса и не досталось здесь. Видна и в ленте сессии.", "{ \"msg\": \"engine.skip\", \"level\": \"warn\", \"callsign\": \"site@laptop\", \"why\": \"движок agy не несёт: plugins 3\" }"],
+    "l-key": ["Машина взяла токен", "Каждый раз, когда машина берёт токен у служб. По смене until в истории видно, когда вход обновился.", "{ \"msg\": \"key\", \"key\": \"yuri.g@example.com\", \"until\": 1796223300000 }"],
+    "l-lim": ["Окно изменилось", "Строка истории на каждую смену числа окна — те же строки, что у аккаунтов Claude.", "{ \"msg\": \"account.limits\", \"account\": \"yuri.g@example.com\", \"win\": \"gemini-5h\", \"used\": 0.72 }"],
+    "f-store": ["Кэш после возобновления", "Claude: ход, затем возобновление того же разговора новым процессом. С диска — из кэша прочитано 22 010 токенов, записано 25. После того как файл разговора убрали и вернули из внешнего хранилища — прочитано 22 176 из 22 178, записано 0. Родное возобновление даёт тот же текст запроса байт в байт — кэш аккаунта попадает. Та же машина, папка и аккаунт.", "с диска:        cache_read 22 010 · cache_write 25\nиз хранилища:   cache_read 22 176 · cache_write 0 · ответ «барсук-41»"],
+    "f-native": ["Родная память agy", "Разговор создан при одной папке данных; его файлы — база разговора, папка журналов и пометки, 527 832 байта — скопированы в пустую папку. agy с этой папкой открыл разговор и назвал кодовое слово. Контроль: пустая папка без копии — «Session not found».", "‹папка данных›/antigravity-cli/conversations/‹разговор›.db · 524 288\n‹папка данных›/antigravity-cli/brain/‹разговор›/… · 4 файла\n‹папка данных›/antigravity-cli/annotations/‹разговор›.pbtxt · 56\nsession/load → ответ; «Какое слово?» → «барсук-41»\nпустая папка: session/load → Session not found"],
+    "f-attach": ["История вложением", "Новый разговор agy; первым ходом — вложение с пятью записями «чужого» разговора и вопрос. Ответ назвал кодовое слово, версию node и рабочую папку; следующий ход слово помнит.", "resource fleet://history/site@laptop (5 записей) + вопрос\n← «Кодовое слово проекта: барсук-41, версия node: v24.22.1, рабочая папка: docs.»"],
+    "f-arch": ["Нынешний архив", "Весь архив прода с копиями файлов разговоров и снимками папок. Для ClickHouse это малый объём.", "points_stats → { \"sessions\": 38, \"points\": 469, \"blocks\": 2270, \"bytes\": 1131515202 }"],
+    "f-ship": ["Отправка журнала", "Машина уже шлёт файлы журнала в ClickHouse: опрос раз в 5 секунд, пачка до 4 МиБ, место в файле сдвигается после ответа. Запись разговора едет этим же путём."],
+    "f-rules": ["Движок правил", "Сопоставление, замена, единицы правки и выбор по модели о форме тела не знают. Форму тела Anthropic знает один обходчик на 25 строк — второй такой же нужен для тела Gemini."],
+    "f-readers": ["Читатели формы Claude SDK", "Лента страницы, чат, аккаунты, беды машины, фабрика, точки, архив, расход, чтение разговора сессией. После работы — один: движок Claude."],
+    "f-prefix": ["Адрес с номером сессии", "Прозрачный прокси на 127.0.0.1, agy запущен с адресом …/s/probe-session. Старт и один ход: все 8 запросов пришли с префиксом, все 200. Заголовков, называющих сессию, у agy нет.", "POST /s/probe-session/v1internal:loadCodeAssist → 200\n…\nPOST /s/probe-session/v1internal:streamGenerateContent → 200 ×2\nзаголовки: accept-encoding, authorization, content-length, content-type, host, user-agent"],
+    "f-token": ["Токен ставит прокси", "Прокси подставлял свой заголовок вместо присланного agy. Негодный — Google 401, хотя у agy был годный. Годный — 200. Поле проекта в теле переписывали на пустое и чужое — тоже 200: аккаунт — это только токен."],
+    "f-stub": ["Запись-заглушка", "WSL, пустая домашняя папка, запись входа без refresh-токена, настоящий токен только у прокси: каталог 20 моделей, ход «pong», 8 запросов — все 200. С refresh-токеном в заглушке agy идёт обновлять его мимо прокси и перестаёт работать."],
+    "f-init": ["initialize посреди хода", "Повторный initialize на живом процессе, пока идёт ход: ответ сразу, ход доходит до конца. А перечитывание своей памяти (session/load) посреди хода ход снимает — поэтому после обновления Host движок её не трогает: процесс и так всё помнит, а история у флота своя."],
+    "f-life": ["Срок токена", "Из записи входа: обновлена в 23:31:57, годна до 00:31:56. У Claude токен годовой, у ChatGPT — 10 дней.", "\"expires_in\": 3599"],
+    "f-quota": ["Квота", "Две группы моделей, в каждой неделя и пять часов.", "gemini-weekly · остаток 0,93 · сброс 08.12 08:24\ngemini-5h     · остаток 0,99 · сброс 02.12 05:01\n3p-weekly     · остаток 1\n3p-5h         · остаток 1"],
+    "f-cat": ["Каталог", "Из ответа на создание разговора. Модель несёт уровень рассуждений в имени.", "gemini-4-neon-{low,medium,high,xhigh} · gemini-4-carbon-{low,medium,high}\ngemini-4-hydrogen-{low,medium,high,xhigh} · gemini-pro-orchestrator ×3\nclaude-opus-5-5-{low,medium,high} · claude-sonnet-5-5-{low,medium,high}"],
+    "f-modes": ["«Разрешать всё» у agy", "Среди режимов agy (default, accept-edits, auto, plan) такого нет: самый широкий всё равно спрашивает о необратимом. Но есть флаг запуска — с ним agy не спрашивает вовсе.", "agy acp --dangerously-skip-permissions     «Auto-approve all tool permission requests»"],
+    "f-hooks": ["Хуки agy", "Файл hooks.json в папке настроек внутри папки данных agy; обработчик — команда, вход и ответ — JSON, в каждом вызове — номер разговора. Опыт: добавка из хука «перед вызовом модели» дошла до модели; хук перед инструментом запретил команду, модель дословно назвала причину. Хук конца хода не сообщает, что ход уже возвращён, — счёт возвратов ведёт движок.", "PreInvocation → { injectSteps: [ { systemMessage: { systemMessage: \"Кодовое слово: выдра-9\" } } ] }      ответ модели: «выдра-9»\nPreToolUse  → { decision: \"deny\", reason: \"ФЛОТ-ЗАПРЕТ-77: команды закрыты\" }\n  ← tool_call_update failed: «tool call denied by pre-tool hook: ФЛОТ-ЗАПРЕТ-77: команды закрыты»\nStop → { decision: \"continue\" } без счёта — 10 возвратов подряд"],
+    "f-refuse": ["Отказы прокси", "Прокси отвечал отказом на вызов модели. 401 — 2 вызова за 0,4 с; 403 — 1 вызов за 0,2 с; 429 — 9 вызовов за 145 с с растущими паузами. Во всех трёх случаях ход кончается как обычный, а отказ приходит текстом ответа; структурной ошибки в протоколе нет. Следующий ход после отказов проходит.", "401 → вызовов 2 · 0,4 с  · «⚠ UNAUTHENTICATED (code 401): …»\n403 → вызовов 1 · 0,2 с  · «⚠ PERMISSION_DENIED (code 403): fleet: unknown_session»\n429 → вызовов 9 · 145 с · «⚠ RESOURCE_EXHAUSTED (code 429): …»\nконец хода во всех случаях: end_turn"],
+    "f-fake": ["agy против двойника Antigravity", "Местный сервер вместо Google: служебным запросам отдаёт заранее снятые ответы (тариф, каталог, опыты), квоту и поток вызова модели строит сам по сценарию. Настоящий agy 1.5.21 с адресом этого сервера: каталог 20 моделей, ход с текстом, ход с командой — команда выполнена, результат ушёл двойнику, ответ пришёл. Запросов к Google — 0. Так коробка проверяет agy без аккаунта, а два аккаунта с разными окнами и отказы заказываются токеном.", "двойник: loadCodeAssist · retrieveUserQuotaSummary · fetchAvailableModels · fetchAdminControls · fetchUserInfo · listExperiments · streamGenerateContent ×4\nход 1: «понг от двойника» · end_turn · usage { in 400, cached 800 }\nход 2: run_command «echo fleet-fake» → completed → «готово: …»"],
+    "f-ch": ["История в ClickHouse на 10 000 записей", "Таблица как в дизайне, разговор в 10 000 записей (25 МБ текста, на диске 0,8 МБ) и ещё 40 разговоров рядом. Запись пачками по 200 — 103 мс на пачку. Чтение: хвост 80 записей — 26 мс, отрезок из середины — 20 мс, «после места» — 9 мс, разговор целиком — 445 мс. Поиск слова по 30 000 записей — 716 мс. Расход — 15 мс. Повтор той же пачки записей не добавляет.", "запись:  50 пачек по 200 · 5,3 с · пачка 103 мс\nчтение:  хвост 26 мс · середина 20 мс · после места 9 мс · целиком 445 мс\nпоиск:   716 мс на 30 000 записей · расход 15 мс"],
+    "f-perm": ["Запросы разрешения", "Чистая папка данных, режим по умолчанию. Запись, чтение и правка файла в рабочей папке идут без вопроса. Команда оболочки — с вопросом: удаление файла и запись за пределы папки. У вопроса — номер вызова и два ответа: разрешить раз, отказать раз.", "write_file · read_file · edit_file   → без вопроса\nrun_command «Remove-Item note.txt»   → session/request_permission [allow_once, reject_once]\nrun_command «echo … > ../файл»       → session/request_permission [allow_once, reject_once]"],
+    "f-ask": ["Вопрос модели человеку", "agy зовёт инструмент вопроса с вариантами и кончает ход: вопрос приходит вызовом инструмента и текстом ответа. Отдельного запроса к клиенту нет — ответ человека уходит следующим вводом. Для флота это вопрос человеку обычного вида: запись «вопрос», сессия ждёт, ответ — следующий ход.", "tool_call ask_question { questions: [ { question: \"Which color do you prefer?\", options: [\"red\", \"blue\"] } ] }\nagent_message «Which color do you prefer? [1] red [2] blue»\nstopReason: end_turn"],
+    "c-rec": ["Запись разговора", "Новый тип договора — единственная форма разговора для всех читателей. Поле data несёт части ответа, вход и результат инструмента.", "Record = { talk, seq, at, kind: \"in\"|\"out\"|\"tool\"|\"end\"|\"mark\", session, project?, harness?, model?, account?, from?, id?, text?, under?, … }"],
+    "c-read": ["session.history", "Имя запроса и инструмент прежние — сессиям, справке и скилам переучиваться не надо. Меняется отвечающий: служба истории из ClickHouse вместо машины; чтение истории точки архива сливается сюда же (talk — разговор остановленной или удалённой сессии). Отметки отката уже применены; строки журнала о бедах сессии встают между записями по времени. Беды приходят рядом с записями отдельным списком: у каждой — место записи, за которой она стоит.", "session.history { \"to\": \"site@laptop\" | \"talk\": \"t-…\", \"before\"?: 120, \"after\"?: 40, \"limit\"?: 80, \"people\"?: true }\n← { \"talk\": \"t-7c70c9d5\", \"records\": [ … ], \"more\": true,\n    \"troubles\": [ { \"after\": 41, \"level\": \"warn\", \"msg\": \"sdk.hook\", \"why\": \"хук не сработал\", \"at\": 1796190004000 } ] }"],
+    "c-live": ["session.events — живая лента", "Кадр зрителям несёт события одним списком в том порядке, в каком они случились: запись — та же, что в истории, со своим местом; живой кусок — то, что видно, только пока идёт: печать части ответа, ход инструмента и фоновой работы, очередь ввода, сжатие, слова харнеса о ходе работы, беда сессии. У куска нет места, в историю он не идёт; форма одна у любого харнеса, строит её движок. Список один, а не два: печать ответа и запись, которая её заменяет, должны прийти в своём порядке. Без этой формы страница разбирала бы поток Claude SDK мимо движка.", "session.events { \"callsign\": \"site@laptop\", \"seq\": 47, \"events\": [\n  { \"t\": \"delta\", \"part\": \"text\", \"text\": \"Гот\" },\n  { \"seq\": 46, \"kind\": \"out\", … },\n  { \"t\": \"run\", \"id\": \"call_1629…913\", \"secs\": 12 },\n  { \"seq\": 47, \"kind\": \"tool\", … },\n  { \"t\": \"queue\", \"id\": \"a0a446ca-…\", \"status\": \"queued\", \"from\": \"~yuri@example.com\", \"text\": \"…\" } ] }"],
+    "c-find": ["talk.find", "Поиск слов по разговорам флота, до которых человек достаёт; каталог архива — тот же запрос без слов.", "talk.find { \"q\": \"кодовое слово\", \"project\"?: \"site\" }\n← { \"talks\": [ { \"talk\": \"t-7c70c9d5\", \"session\": \"site@laptop\", \"title\": \"…\", \"last\": 1796190000000, \"hit\": { \"seq\": 40, \"text\": \"…кодовое слово проекта…\" } } ] }"],
+    "c-watch": ["session.watch", "Зритель называет последнее место, которое у него есть; машина отдаёт записи после него из файла разговора по номеру и дальше шлёт новые. Следующей за названной записи у машины нет — gap: дочитать историю. Очередь ввода и идущие фоновые работы приходят живыми кусками: в записях их нет.", "session.watch { \"to\": \"site@laptop\", \"after\": 43 }\n← { \"seq\": 47, \"events\": [ …записи 44–47… ], \"live\": [ …очередь, идущие работы… ] }\n← { \"seq\": 47, \"gap\": true }   // записи 44 в файле машины нет: дочитать историю"],
+    "c-update": ["session.update", "Смена ключа на ключ другого харнеса перестаёт быть отказом.", "session.update { \"to\": \"site@laptop\", \"patch\": { \"key\": \"gemini\", \"model\": \"gemini-4-neon-high\" } }\n← {}        // свободна: переведена\n← { \"later\": [\"key\", \"model\"] }   // занята: по концу хода\n← отказ too_long: история с последнего сжатия не влезает в окно модели — сначала сожмите"],
+    "c-open": ["session.open", "Поля «возобновить с диска» и «копия с диска» и отдельный запрос «поднять из точки» заменяет одно: откуда взять прошлое. Это единственный вход копии, переноса и подъёма — человеку и сессии. Что было у подъёма из точки, едет в from: какая точка (без неё — последняя), вернуть ли файлы папки к точке, проверка папки без запуска. Тот же харнес, а его памяти нет ни на диске, ни в точке — отказ no_memory словом; истории вложением тому же харнесу нет.", "session.open { \"to\": \"@server\", \"spec\": { … }, \"from\": { \"session\": \"site@laptop\" | \"talk\": \"t-…\", \"upto\"?: 61, \"move\"?: true, \"point\"?: \"p12\", \"files\"?: \"keep\" | \"point\" }, \"dry\"?: true }\n← { \"callsign\": \"site-2@server\" }\n← { \"check\": { \"folder\": \"same\", \"dir\": \"~/projects/site\", … } }   // dry: что будет с папкой"],
+    "c-points": ["points.*", "Точка перестаёт быть источником истории: это место в разговоре, память харнеса и снимок папки. Остаются: снять, удалить и список точек разговора (points.list) — реестр точек один, у службы точек; отметки о снимке в разговоре нет. Отдельного запроса «поднять из точки» (points.raise) нет: копия, перенос и подъём — один вход session.open с полем from. Память харнеса и папку из точки кладёт на место модуль точек машины: ядро перед запуском объявляет «разговор открывается», модуль точек на это отвечает; о точках ядро не знает. История точки уходит в session.history, каталог и поиск — в talk.find, вызовы — в расход по записям. Удаление точки убирает память харнеса и снимок папки; разговор из истории не удаляется.","points.save { \"to\": \"site@laptop\" }\n← { \"point\": \"p12\", \"talk\": \"t-7c70c9d5\", \"seq\": 61, \"git\": \"a41f9c2\" }"],
+    "c-logw": ["log.write", "Запрос прежний. Строки файлов разговора службы кладут в таблицу истории. Таблицу называет имя файла: talk-… — история разговоров, остальное — журнал.", "log.write { \"file\": \"talk-2026-12-02.jsonl\", \"pos\": 184320, \"lines\": [ … ] }"],
+    "c-keys": ["Вид ключа gemini", "Шестой вид ключа флота и второй вид аккаунта. Режимы каналов те же: выключен, по счёту, первым; «все сюда» — тоже.", "keys.set { \"name\": \"yuri.g@example.com\", \"protocol\": \"gemini\", \"value\": \"‹refresh-токен›\" }\nkeys.set { \"name\": \"yuri.g@example.com\", \"protocol\": \"gemini\", \"channels\": { \"3p\": { \"mode\": \"off\" } } }"],
+    "c-value": ["Токен, окна, каталог", "Срок токена (until) уже есть у входа ChatGPT. Окна любого вида машины сообщают тем же запросом; имена окон Antigravity — как у Google. Каталог — у Antigravity токеном первого годного аккаунта.", "keys.value  → { \"value\": \"…\", \"protocol\": \"gemini\", \"until\": 1796223300000 }\nkeys.limits { \"name\": \"…\", \"limits\": [ { \"name\": \"gemini-5h\", \"used\": 0.01, \"resets\": 1796187689000, \"at\": … } ] }\nkeys.models { \"name\": \"gemini\" } → { \"models\": [ { \"id\": \"gemini-4-neon-high\", \"family\": \"Gemini 4 Neon\", \"window\": 1048576 }, … ] }"],
+    "c-list": ["account.list", "Аккаунты обоих видов одной формой — списком окон. У окна: каналы, которые его тратят, неделя, пять часов, срок и черта темпа. Какие окна у вида и какие каналы их тратят, знает только машина; страница рисует окна как пришли и своей таблицы видов не держит.", "{ \"name\": \"yuri.g@example.com\", \"ok\": true, \"windows\": [\n  { \"channels\": [\"gemini\"], \"week\": { \"used\": 0.07, \"resets\": 1796718242000 }, \"five\": { \"used\": 0.01, \"resets\": 1796187689000 }, \"due\": 1796718242000, \"pace\": 0.49 },\n  { \"channels\": [\"3p\"], \"week\": { … }, \"five\": { … }, \"due\": 1796856000000, \"pace\": 0.32 } ] }\n{ \"name\": \"yuri@example.com\", \"ok\": true, \"windows\": [ { \"channels\": [\"fable\", \"other\"], \"week\": { \"used\": 0.4, \"fable\": 0.1, … }, \"five\": { … }, \"due\": …, \"pace\": 0.3 } ] }"],
+    "c-engine": ["Движок сессии", "Внутренний шов Host. Движок умеет одно и то же у любого харнеса: начать разговор (с нуля, со своей памятью или с историей вложением), назвать файлы своей памяти для снимка, принять ввод, отдать записи и живые куски, прервать, снять сообщение с очереди, сменить модель и режим, исполнить точки ядра. Чего не умеет — отказывает словом. Действия одного харнеса (перечитать плагины, занятость контекста, фоновые задачи) идут прежним запросом session.call. Объявление у движка одно — список фич «по объявлению»: по нему ядро отказывает словом и session.call знает свои действия; второго списка нет. Движки — зависимость ядра, как сейчас SDK: модулем движок не является и в реестр модулей не входит. Имя движка ядру называет хозяин ключа провайдера — модуль аккаунтов — вкладом в запуск сессии: видов ключей ядро не знает. Перед запуском ядро объявляет модулям «разговор открывается» и ждёт их с пределом: модуль точек кладёт память харнеса на место, отправка машины досылает очередь, когда открывает другой харнес, модуль аккаунтов привязывает аккаунт. Модули и ядро методов Claude SDK по имени больше не зовут.","движки: { claude: ‹Claude Agent SDK + переводчик›, agy: ‹ACP + переводчик› }\nдвижок сессии = вид ключа её провайдера: gemini → agy, иначе claude"],
+    "q-suite": ["Сьют фич", "Набор проверок, написанный против договора движка: записи разговора, «открыть разговор», точки ядра, вызовы через прокси. Тело проверки одно на все харнесы; сообщений Claude Code и событий agy оно не знает. Свойство харнеса закреплено один раз — здесь: эталон дизайна о том же ссылается на фичу и своего теста не имеет."],
+    "q-engc": ["Движок Claude Code", "Ведёт харнес в проверке так же, как в работе: начать разговор, принять ввод, прервать, сменить модель, остановить — и объявляет, какие фичи «по объявлению» несёт. Объявление одно и живёт в движке: его читает ядро, чтобы отказать словом, и сьют, чтобы знать, чего ждать."],
+    "q-enga": ["Движок agy", "То же самое для agy. Что он не объявил, сьют проверяет на отказ словом."],
+    "q-next": ["Следующий CLI", "Новый харнес входит во флот так: пишется движок и его объявление; поддельной модели коробки добавляется диалект его провайдера, если он новый; ключ этого провайдера встаёт в коробку — и те же строки списка идут на нём. Вне движка добавляются только таблицы: диалект прокси (дверь и обходчик тела), вид ключа и вид аккаунта (каналы и окна). Ядро, общий код модулей и проверки не правятся. Красная обязательная фича — харнес во флот не входит."],
+    "q-stand": ["Коробка", "Весь флот на одном компьютере, идёт на каждом слиянии: платформа, службы, ClickHouse, две машины с Host — и настоящий харнес закреплённой версии. Подделана одна модель: её в воротах слияния не проверить. Ловит и поломку движка с ядром, и то, что харнес новой версии повёл себя иначе, — до слияния. Смена версии харнеса — обычное слияние через эти ворота: отдельного правила «при обновлении SDK — живая проверка» не нужно.", "готово: каждая обязательная фича × каждый харнес — зелёная\n2 харнеса: 44 из 44"],
+    "q-live": ["Тестовый флот", "После слияния, на настоящем провайдере и самой дешёвой модели — только то, чего поддельная модель не докажет: расход и срок кэша в ответе провайдера, кэш после возобновления. Остальные фичи доказаны в коробке и здесь не повторяются.", "готово: швы с провайдером зелёные на каждом харнесе"],
+    "qa-one": ["Одно тело проверки", "Шаги и ожидания — в записях разговора и запросах флота. Харнес — параметр прогона."],
+    "qa-run": ["Где идёт", "Каждая фича идёт через каждый харнес в коробке. Фича, чьё свойство требует настоящего провайдера, идёт ещё и на тестовом флоте. Итог — таблица «фича × харнес»."],
+    "qs-row": ["Фича — строка списка", "У флота уже есть один список живых проверок и одна обвязка для них: проверка говорит запросами флота, ждёт сигнал системы, сама убирает свои сессии. Фича сьюта — проверка на этой обвязке и строка этого списка: в коробке она идёт на каждом слиянии, на тестовом флоте — после него. Проверки, которые уже закрепляют то же у Claude Code — смена модели, откат, обновление Host посреди хода, негодный токен, — становятся фичами: им добавляется параметр «харнес»."],
+    "qs-seat": ["Харнес — параметр", "Обвязка открывает пробные сессии на названном ключе и модели. Ключ вида gemini — сессию ведёт agy, иначе claude. Ход проверки — сценарий «вызови команду, ответь словом»; имя инструмента харнеса для рода «команда» или «правка» даёт таблица родов его движка — проверка называет род.", "ход( команда: \"echo fleet-probe\", ответ: \"готово\" )\nclaude → Bash { command }      agy → run_command { CommandLine }"],
+    "qs-model": ["Подделана только модель", "Двойник модели исполняет сценарий хода и уже говорит тремя диалектами. Для agy добавляется четвёртый — Antigravity: вызов модели потоком, каталог, квота, обмен входа. Отказы 401 и 429 двойник отдаёт по заказу, как сейчас у аккаунтов Claude. Записанного обмена и подделки харнеса, которая его проигрывает, нет: харнес в воротах — сам. Не доказано: agy закреплённой версии ставится на раннер и проходит ход на двойнике — снимает первый шаг порядка. Не пройдёт — строки agy идут только на тестовом флоте, а переводчик движка agy держат эталоны на стенде."],
+    "qs-count": ["Что идёт в число", "Проверка, которая не может упасть, проверкой не считается. Фича по объявлению, у которой есть запрос, проверяется с обеих сторон: объявлена — прошла, не объявлена — запрос отказал словом. У фичи без запроса — субагенты, подсказка следующего ввода, печать по кускам — отказывать нечему: в таблице клетка «нет», в числа она не идёт. Числа «готово» — только по обязательным."],
+    "qs-part": ["Стенд Host", "Остаётся тем, что есть: настоящее ядро на поддельных SDK, процессе в держателе, связи и часах. На нём — эталоны частей: номер записи, отправка, открытие разговора, лестница, прокси. Подделка agy на стенде — поддельный процесс в том же держателе. Что делает настоящий харнес, стенд не утверждает — это держит сьют."],
+    "ft-1": ["Ход", "Ввод «ответь одним словом». Записи входящего, ответа и конца хода с местами подряд; сессия занята между входящим и концом хода, затем свободна."],
+    "ft-2": ["Инструмент", "Ввод «выполни команду». Ответ с вызовом — номер, род «команда», вход с командой; затем результат с тем же номером и выводом."],
+    "ft-3": ["Роды действий", "Правка файла, чтение, поиск. У вызовов роды «правка» (путь, было, стало), «чтение» (путь), «поиск»; неизвестный инструмент — «прочее» с именем и входом как есть."],
+    "ft-4": ["Инструменты флота", "Сервер инструментов флота с пропуском сессии. Сервер получил вызов с заголовками пропуска и позывного; в записи — имя инструмента флота."],
+    "ft-5": ["Добавка к промпту", "Добавка с секретным словом; ввод «назови слово». Ответ его называет — так знание о флоте доходит до модели у любого харнеса."],
+    "ft-6": ["Прерывание", "«Прервать» посреди долгой команды. Конец хода «прерван»; следующий ход принят и отвечен."],
+    "ft-7": ["Второе сообщение посреди хода", "Два ввода подряд. Оба хода дошли; порядок записей — как порядок ввода."],
+    "ft-8": ["Срочное сообщение", "Ввод с пометкой «сейчас» посреди хода. Идущий ход прерван, срочное взято следующим."],
+    "ft-9": ["Разрешение", "Режим «спрашивать»; действие, требующее разрешения. Вопрос с номером вызова; «да» — выполнено; «нет» — не выполнено, модель получила отказ."],
+    "ft-10": ["«разрешено всё»", "Тот же сценарий в режиме «разрешено всё». Вопросов 0, действие выполнено."],
+    "ft-11": ["Расход вызова", "Любой ход. В записи ответа — модель, токены входа и выхода, прочитано из кэша и записано в кэш, срок кэша; занятое окно и его размер."],
+    "ft-12": ["Вызовы через прокси", "Ход при прокси-свидетеле. Каждый вызов модели пришёл на прокси и назвал сессию; провайдеру ушёл токен прокси, а не слово процесса."],
+    "ft-13": ["Правило прокси", "Правило замены для текста человека. Провайдер получил текст с заменой; вход вызова инструмента и рассуждение не тронуты."],
+    "ft-14": ["Отказ провайдера", "Годных аккаунтов нет: дверь прокси отвечает харнесу своим отказом. Ход кончается записью «конец хода» с причиной «ошибка» и словами отказа не позже предела; следующий ход после возврата аккаунта проходит. Отказы 401 и 429 одного аккаунта до харнеса не доходят — их забирает лестница."],
+    "ft-15": ["Своя память", "Ход с кодовым словом; процесс убит и поднят. На «какое слово?» — называет."],
+    "ft-16": ["Память переносится файлами", "Движок называет файлы разговора; они перенесены в пустую папку харнеса. Разговор открыт, слово названо; без файлов — отказ словом."],
+    "ft-17": ["История вложением", "Новый разговор; первым ходом — чужая история из пяти записей. Называет её факты, следующий ход их помнит; вложение записью не стало."],
+    "ft-18": ["Подключение к живому процессу", "Ход идёт; движок пересоздан и подключён к тому же процессу — так обновляется Host. Ход дошёл до конца; записи продолжились со следующего места без повторов."],
+    "ft-19": ["Точки хода", "Модуль-свидетель на трёх точках, которые даёт сам движок: добавка перед ходом дошла до модели; возврат в конце хода дал ещё один ход, второй подряд — нет; «контекст начат заново» названа после нового разговора и после открытия."],
+    "ft-20": ["Штатная остановка", "Остановка свободной сессии и остановка посреди хода. Процесс вышел после закрытия ввода; посреди хода — прерывание, конец хода, выход; не вышел за предел — принудительно, со строкой журнала."],
+    "ft-21": ["Версия закреплена", "Запуск. Движок называет версию харнеса; после прогона версия та же — самообновление выключено."],
+    "fo-1": ["Печать по кускам", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Длинный ответ. Зритель получает куски раньше готовой записи; кусков в записях нет. Claude Code — да; agy — да."],
+    "fo-2": ["Смена модели на лету", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Смена модели в свободной сессии. Процесс тот же; следующий ответ — новой моделью. Claude Code — да; agy — да. Не объявлена — смена идёт перезапуском после хода."],
+    "fo-3": ["Открыть до записи", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Разговор из трёх ходов открыт родной памятью до конца первого. Сказанное в первом помнит, во втором и третьем — нет. Claude Code — да; agy — нет: откат и копия «до записи» у него отказывают словом."],
+    "fo-4": ["Сжатие", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Команда сжатия. Отметка «сжатие»; следующий ход отвечает; занятое окно уменьшилось. Claude Code — да; agy — да, своей командой."],
+    "fo-5": ["Кэш после возобновления", "Только на тестовом флоте: нужен настоящий провайдер. Запроса у фичи нет — не объявлена: клетка «нет». Ход; возобновление родной памятью; ход. У второго хода токены «из кэша» больше нуля — перенос внутри одной системы не теряет кэш аккаунта. Claude Code — да; agy — да."],
+    "fo-6": ["Точки инструмента", "Обязательная: на запрете перед инструментом стоят замок записи памяти и проверка вердикта фабрики — без неё они молча не действуют. Запрет перед инструментом — действие не выполнено, причина у модели; «после инструмента» названа с номером вызова; добавка посреди хода дошла до модели. Claude Code — да (его хуки); agy — да (его хуки зовут Host через дверь сессии в прокси)."],
+    "fo-7": ["Откат файлов", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Файлы возвращены к записи N. Claude Code — да (свои снимки файлов); agy — нет."],
+    "fo-8": ["Фоновые задачи", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Список задач, остановка, вывод. Claude Code — да; agy — нет."],
+    "fo-9": ["Побочный вопрос", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Ответ без записи в разговор. Claude Code — да; agy — нет."],
+    "fo-10": ["Субагенты", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Записи субагента под вызовом родителя. Claude Code — да; agy — снять фактом живого прогона."],
+    "fo-11": ["Вопрос модели человеку", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Вопрос с вариантами, ответ доходит до модели. Claude Code — да, запросом к клиенту; agy — да: вопрос приходит вызовом инструмента и концом хода, ответ уходит следующим вводом (опыт 2 дек.). У флота это одна запись «вопрос» и одна «ответ»."],
+    "fo-12": ["Подсказка следующего ввода", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Подсказка после хода. Claude Code — да; agy — нет."],
+    "fo-13": ["Кусочки харнеса", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Скилы и правила в формате харнеса загружены. Claude Code — да; у agy свои форматы — отдельная работа."],
+    "fo-14": ["Картинка во вводе", "Если движок фичу объявил — она проходит; не объявил — запрос отвечает отказом словом. Модель описывает вложенную картинку. Claude Code — да; agy — да, объявлено им самим."],
+    "m-chat": ["Чат", "Лента, итог хода тому, кто дал задачу, вопросы человеку. На обязательных фичах модуль стоит без проверок — их несёт любой движок. Фичу по объявлению он спрашивает запросом: нет её — отказ словом от движка. Своего списка фич у модуля нет, и ядро модуль в сессии не выключает.", "стоит на: ход · инструмент · прерывание · срочное сообщение · разрешение\nпо объявлению: печать по кускам · вопрос модели человеку"],
+    "m-acc": ["Аккаунты", "Лестница, тёплая сессия, перевод на другой аккаунт. На обязательных фичах модуль стоит без проверок — их несёт любой движок. Фичу по объявлению он спрашивает запросом: нет её — отказ словом от движка. Своего списка фич у модуля нет, и ядро модуль в сессии не выключает.", "стоит на: расход вызова · вызовы через прокси · отказ провайдера\nпо объявлению: смена модели на лету (нет — перезапуск после хода)"],
+    "m-proxy": ["Прокси", "Правила замены на вызовах любого харнеса. На обязательных фичах модуль стоит без проверок — их несёт любой движок. Фичу по объявлению он спрашивает запросом: нет её — отказ словом от движка. Своего списка фич у модуля нет, и ядро модуль в сессии не выключает.", "стоит на: вызовы через прокси · правило прокси"],
+    "m-points": ["Точки и архив", "Снимок памяти харнеса, перенос, копия, откат, подъём. На обязательных фичах модуль стоит без проверок — их несёт любой движок. Фичу по объявлению он спрашивает запросом: нет её — отказ словом от движка. Своего списка фич у модуля нет, и ядро модуль в сессии не выключает.", "стоит на: своя память · память переносится файлами\nпо объявлению: открыть до записи"],
+    "m-move": ["Перевод между харнесами", "Тот же разговор — другим харнесом. На обязательных фичах модуль стоит без проверок — их несёт любой движок. Фичу по объявлению он спрашивает запросом: нет её — отказ словом от движка. Своего списка фич у модуля нет, и ядро модуль в сессии не выключает.", "стоит на: история вложением"],
+    "m-mods": ["Документы · память · фабрика", "Оглавления и сверка, замок записи, проверка вердикта и возврат хода. На обязательных фичах модуль стоит без проверок — их несёт любой движок. Фичу по объявлению он спрашивает запросом: нет её — отказ словом от движка. Своего списка фич у модуля нет, и ядро модуль в сессии не выключает.", "стоит на: добавка к промпту · точки хода · точки инструмента"],
+    "m-host": ["Обновление Host", "Host подменяется, сессии идут. На обязательных фичах модуль стоит без проверок — их несёт любой движок. Фичу по объявлению он спрашивает запросом: нет её — отказ словом от движка. Своего списка фич у модуля нет, и ядро модуль в сессии не выключает.", "стоит на: подключение к живому процессу · штатная остановка"],
+  };
+  const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  for (const box of document.querySelectorAll("[data-explain]")) {
+    const out = box.querySelector(".why") ?? box.parentElement.querySelector("#contract-why");
+    const items = [...box.querySelectorAll("[data-x]")];
+    const show = (el) => {
+      const [title, text, json] = X[el.dataset.x] ?? [el.dataset.x, ""];
+      for (const i of items) i.classList.toggle("on", i === el);
+      out.innerHTML = `<b>${esc(title)}</b><p>${esc(text)}</p>${json ? `<pre>${esc(json)}</pre>` : ""}`;
+    };
+    const svg = box.querySelector("svg");
+    for (const el of items) {
+      el.addEventListener("click", () => show(el));
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); show(el); } });
+      if (!svg || !el.dataset.path) continue;
+      const paths = el.dataset.path.split(" ");
+      el.addEventListener("mouseenter", () => { svg.classList.add("dim"); for (const i of items) i.classList.toggle("hot", (i.dataset.path ?? "").split(" ").some((p) => paths.includes(p))); });
+      el.addEventListener("mouseleave", () => { svg.classList.remove("dim"); for (const i of items) i.classList.remove("hot"); });
+    }
+  }
+  window.__explained = X;
+})();
+</script>
+<script>
+// метки «прочитал»: клавиша A (латинская или русская) над блоком
+(() => {
+  const KEY = "v2-gemini.read";
+  let read = [];
+  try { read = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch {}
+  let over = null;
+  const draw = () => { for (const s of document.querySelectorAll("[data-block]")) s.classList.toggle("read", read.includes(s.id)); };
+  for (const s of document.querySelectorAll("[data-block]")) s.addEventListener("mouseenter", () => (over = s));
+  document.addEventListener("keydown", (e) => {
+    if (!(e.code === "KeyA" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") || e.ctrlKey || e.metaKey || e.altKey || !over) return;
+    read = read.includes(over.id) ? read.filter((x) => x !== over.id) : [...read, over.id];
+    try { localStorage.setItem(KEY, JSON.stringify(read)); } catch {}
+    draw();
+  });
+  draw();
+})();
+</script>

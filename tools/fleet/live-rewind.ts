@@ -2,25 +2,26 @@
 // Одна сессия на ключе флота: три хода правят файл; откат «разговор и файлы» дважды подряд, затем «только разговор», показ, очистка;
 // пара: ведущая читает историю ведомого, сжимает и откатывает его инструментами и получает вести; разговоры папки.
 // Части (SB2_PART): rewind — откат и очистка одной сессии; pair — ведущая и ведомый.
+import type { InRecord, TalkRecord } from "@sb/protocol";
 import { check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
-
-type Ev = { type: string; subtype?: string; uuid?: string; text?: string; isCompactSummary?: boolean; message?: { content?: unknown }; peer?: { from: string; kind: string; text: string } };
 
 await check(async (t: any) => {
   const stepRewind = t.only("rewind"), stepPair = t.only("pair");
   const flat = (text: string) => text.replace(/\s+/g, " ").trim();
-  /** Сообщения человека в разговоре: без входящих от флота. */
-  const humans = async (s: any) => ((await s.history()) as Ev[]).filter((e) => e.type === "user" && typeof e.message?.content === "string" && !String(e.message.content).startsWith("<"));
+  /** Записи разговора сессии: скрытые отметками отката и очистки уже не отдаются. */
+  const records = async (s: any): Promise<TalkRecord[]> => s.records();
+  /** Сообщения человека в разговоре: входящие от человека или его устройства, без входящих от флота и команд Host харнесу. */
+  const humans = async (s: any) => (await records(s)).filter((r): r is InRecord => r.kind === "in" && !r.tag && !!r.from?.includes("~"));
   /** Виды записей разговора — для «видел» в красной строке. */
-  const kinds = (ev: Ev[]) => "записи разговора: " + (ev.map((e) => e.subtype ?? e.type).join(", ") || "нет");
-  /** Разговор очищен: в истории след сброса и ни одного ответа модели. Очистка идёт вводом сессии — ответ на запрос приходит раньше неё. */
+  const kinds = (rs: TalkRecord[]) => "записи разговора: " + (rs.map((r) => (r.kind === "mark" ? `mark ${r.what}` : r.kind)).join(", ") || "нет");
+  /** Разговор очищен: отметка очистки видна, ответов модели нет — очистка скрыла всё до себя. Очистка идёт вводом сессии — ответ на запрос приходит раньше неё. */
   const cleared = (s: any) => {
-    let ev: Ev[] = [];
+    let rs: TalkRecord[] = [];
     return t.wait(`разговор ${s.callsign} очищен`, async () => {
-      ev = await s.history();
-      return ev.some((e) => e.type === "conversation_reset") && !ev.some((e) => e.type === "assistant");
-    }, () => kinds(ev));
+      rs = await records(s);
+      return rs.some((r) => r.kind === "mark" && r.what === "clear") && !rs.some((r) => r.kind === "out");
+    }, () => kinds(rs));
   };
 
   /* Откат и очистка одной сессии */
@@ -43,23 +44,25 @@ await check(async (t: any) => {
   });
 
   await stepRewind("показ: записи и файлы до отката, ничего не тронуто", async () => {
-    const before = (await s.history()).length;
+    const before = (await records(s)).length;
     const r = await t.must("session.rewind", { to: s.callsign, upto: u3, files: true, dry: true });
     if (r.nofiles) throw new Error("снимка файлов нет: " + r.nofiles);
     if (!r.cut || !r.files?.length || r.text === undefined) throw new Error("показ: " + JSON.stringify(r));
-    if ((await s.history()).length !== before || !/три/.test(await s.file("note.txt"))) throw new Error("показ тронул разговор или файл");
+    if ((await records(s)).length !== before || !/три/.test(await s.file("note.txt"))) throw new Error("показ тронул разговор или файл");
     return `уйдёт записей ${r.cut}, файлов ${r.files.length}, текст «${r.text.slice(0, 30)}…»`;
   });
 
-  // откат отвечает после дела: файлы возвращены, сессия поднята на обрезанном разговоре, след отката в истории
+  // откат отвечает после дела: файлы возвращены, сессия поднята на обрезанном разговоре, в разговоре — отметка «открыт до записи перед сообщением»
   await stepRewind("откат «разговор и файлы» к третьему сообщению: файл вернулся, лента обрезана, сессия та же", async () => {
     const before = (await humans(s)).length;
     const r = await t.must("session.rewind", { to: s.callsign, upto: u3, files: true });
     const text = await s.file("note.txt");
     if (/три/.test(text) || !/два/.test(text)) throw new Error("файл не вернулся: " + JSON.stringify(text));
     const after = await humans(s);
-    if (after.length !== before - 1 || after.some((e) => e.uuid === u3)) throw new Error(`в разговоре людских сообщений ${after.length}, было ${before}`);
-    if (!((await s.history()) as Ev[]).some((e) => e.type === "conversation_reset" && /Откат к/.test(e.text ?? ""))) throw new Error("следа отката в истории нет");
+    if (after.length !== before - 1 || after.some((e) => e.id === u3)) throw new Error(`в разговоре людских сообщений ${after.length}, было ${before}`);
+    const rs = await records(s);
+    const mark = rs.find((x) => x.kind === "mark" && x.what === "open" && x.way === "own" && typeof x.upto === "number" && /Откат к/.test(x.text ?? ""));
+    if (!mark) throw new Error(`отметки отката в разговоре нет; ${kinds(rs)}`);
     await t.wait("сессия с тем же позывным свободна", async () => (await s.row())?.state === "idle");
     return `ушло ${r.cut}, файл: ${flat(text)}, людских сообщений ${before} → ${after.length}`;
   });
@@ -96,7 +99,7 @@ await check(async (t: any) => {
     if (!/четыре/.test(await s.file("note.txt"))) throw new Error("ход не записал файл");
     const r = await t.must("session.rewind", { to: s.callsign, upto: u });
     if (!/четыре/.test(await s.file("note.txt"))) throw new Error("файл изменился при откате без файлов");
-    if ((await humans(s)).some((e) => e.uuid === u)) throw new Error("сообщение осталось в разговоре");
+    if ((await humans(s)).some((e) => e.id === u)) throw new Error("сообщение осталось в разговоре");
     return `ушло ${r.cut}, файл прежний`;
   });
 
@@ -119,22 +122,22 @@ await check(async (t: any) => {
     await cleared(s);
     if ((await humans(s)).length) throw new Error("в очищенном разговоре остались сообщения человека");
     await s.idle();
-    return `записей ${(await s.history()).length}`;
+    return `записей ${(await records(s)).length}`;
   });
 
   /* Пара */
   let lead: any, wing: any;
-  /** Входящие ведущей от ведомого: вид и текст, по порядку прихода. */
-  const fromWing = async () => ((await lead.history()) as Ev[]).filter((e) => e.peer?.from === wing.callsign).map((e) => e.peer!);
+  /** Входящие ведущей от ведомого: вид тега и текст, по порядку прихода. */
+  const fromWing = async () => (await records(lead)).flatMap((r) => (r.kind === "in" && r.from === wing.callsign ? [{ kind: r.tag?.kind, text: r.text }] : []));
   /** Вести ведущей о ведомом. */
   const news = async () => (await fromWing()).filter((p) => p.kind === "news").map((p) => p.text);
   /** Ведущая даёт ведомому задачу ответить словом; итог хода ведомого приходит ей входящим вида result — и она на него ответила. */
   const exchange = async (word: string, ...then: unknown[]) => {
     await lead.turn(script(tool("mcp__fleet__message", { to: wing.callsign, text: script(say(word)) }), say("жду итога"), ...then));
     await t.wait(`ведущая приняла итог ведомого «${word}»`, async () => {
-      const ev = (await lead.history()) as Ev[];
-      const at = ev.findIndex((e) => e.peer?.from === wing.callsign && e.peer.kind === "result" && e.peer.text.includes(word));
-      return at >= 0 && ev.slice(at + 1).some((e) => e.type === "result");
+      const rs = await records(lead);
+      const at = rs.findIndex((r) => r.kind === "in" && r.from === wing.callsign && r.tag?.kind === "result" && r.text.includes(word));
+      return at >= 0 && rs.slice(at + 1).some((r) => r.kind === "end");
     });
   };
 
@@ -158,13 +161,12 @@ await check(async (t: any) => {
     for (let i = 1; i <= 2; i++) await wing.turn(script(say(`часть ${i}: ` + "велосипед едет, пока крутятся колёса, цепь тянет звезду, а руль держит путь; ".repeat(25))));
     const before = (await news()).length;
     await t.must("session.call", { to: wing.callsign, method: "compact" });
-    // сжатие идёт вводом сессии: его конец — сводка сжатия в разговоре ведомого (запись человека isCompactSummary;
-    // у системных записей истории подвида нет — границу сжатия по ним не отличить)
-    let ev: Ev[] = [];
-    await t.wait("граница сжатия в разговоре ведомого", async () => {
-      ev = await wing.history();
-      return ev.some((e) => e.isCompactSummary);
-    }, () => kinds(ev));
+    // сжатие идёт вводом сессии: его конец — отметка compact в разговоре ведомого; прежние сжатия скрыты очисткой первого шага пары
+    let rs: TalkRecord[] = [];
+    await t.wait("отметка сжатия в разговоре ведомого", async () => {
+      rs = await records(wing);
+      return rs.some((r) => r.kind === "mark" && r.what === "compact");
+    }, () => kinds(rs));
     await wing.idle();
     // очистка человеком весть даёт — она же барьер: весть о сжатии, будь она, пришла бы ведущей раньше вести об очистке
     await t.must("session.rewind", { to: wing.callsign });

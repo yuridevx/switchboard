@@ -19,7 +19,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFrame, emptyPicture, httpTransport, newId } from "@sb/protocol";
+import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } from "@sb/protocol";
 import { dev, fleetEnv } from "../dev.mjs";
 import { appendSteps } from "./steps.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
@@ -88,9 +88,19 @@ const STOP = Symbol("первый красный шаг останавливае
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
 const short = (v) => (v === undefined || v === null || v === false ? "ещё нет" : typeof v === "string" ? v : JSON.stringify(v)).slice(0, 160);
-/** Текст записи человека: строкой или блоками текста. */
-const saidBy = (e) => (typeof e.message?.content === "string" ? e.message.content : Array.isArray(e.message?.content) ? e.message.content.filter((c) => c.type === "text").map((c) => c.text).join("\n") : "");
-const textOf = (events) => events.filter((e) => e.type === "assistant").flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : [])).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+/** Текст ответа модели в записях разговора: текстовые части записей ответа основного разговора. */
+export const textOf = (records) => records.filter((r) => r.kind === "out" && !r.under).flatMap((r) => r.parts).filter((p) => p.t === "text").map((p) => p.text).join("\n");
+/** Вызовы инструментов в записях разговора: части call записей ответа; tool — только этого инструмента (имя у харнеса). */
+export const callsOf = (records, tool) => records.filter((r) => r.kind === "out").flatMap((r) => r.parts).filter((p) => p.t === "call" && (!tool || p.tool === tool));
+/** Результат вызова инструмента по номеру вызова: запись tool. */
+export const resultOf = (records, id) => records.find((r) => r.kind === "tool" && r.id === id);
+/** Что вернул последний вызов инструмента, чьё имя кончается на tool и чей вход подошёл: сам вызов, текст результата и был ли это отказ. Вызова нет — ошибка. */
+export function answerOf(records, tool, fits = () => true) {
+  const call = callsOf(records).findLast((c) => c.tool.endsWith(tool) && fits(c.input));
+  if (!call) throw new Error(`вызова ${tool} в разговоре нет`);
+  const res = resultOf(records, call.id);
+  return { call, text: res?.text ?? "", refused: !!res?.error };
+}
 
 /** Обвязка одной проверки. o: title — название; transport — провод общего клиента; clock — часы; budgetMs; lane — дорожка; part — часть (SB2_PART);
  *  tag — метка; machine, second — машины; base и key — адрес флота и пропуск устройства (серверу инструментов, странице); seat — { key, model } пробных сессий; away — человек проверки не на связи: без соединения картины;
@@ -326,24 +336,31 @@ export function kit(o) {
       if (x?.state === "failed") throw new Error(`${cs}: сессия упала — ${x.error ?? "причина не названа"}`);
       return x;
     };
-    /** Итог хода за своим сообщением: записи хода и текст ответа. find — где в истории это сообщение; нет find — первый итог в разговоре. */
+    /** Записи разговора сессии с начала — хвостом файла разговора её машины: обвязка читает как зритель и сразу уходит, история флота ей не нужна.
+     *  Отметки отката и очистки применены правилом договора. Хвоста у машины уже нет (разговор старше суток) — записи из истории флота. */
+    const records = async () => {
+      const r = await must("session.watch", { to: cs, after: 0 });
+      await must("session.unwatch", { to: cs });
+      return visible(r.gap ? (await must("session.history", { to: cs, limit: 200 })).records : (r.events ?? []).filter(isRecord));
+    };
+    /** Итог хода за своим сообщением: записи хода, запись конца хода и текст ответа. find — где среди записей это сообщение; нет find — первый итог в разговоре. */
     const endOf = (find) => wait(`итог хода ${cs}`, async () => {
       const x = await row();
       seen = `строка сессии — ${x?.state ?? "нет"}${x?.wait ? `, годных аккаунтов Claude нет до ${new Date(x.wait).toISOString()}` : ""}`;
-      // ход идёт: итога в истории ещё нет — историю не спрашиваем
+      // ход идёт: конца хода среди записей ещё нет — разговор не читаем
       if (x?.state === "busy" || x?.state === "starting") return undefined;
-      const { events } = await must("session.history", { to: cs, limit: 200 });
-      const at = find ? find(events) : -1;
-      if (find && at < 0) return void (seen += ", сообщения в истории ещё нет");
-      const after = events.slice(at + 1);
-      const end = after.findIndex((e) => e.type === "result");
-      if (end < 0) return void (seen += `, последняя запись — ${after.at(-1)?.type ?? "своё сообщение"}`);
-      return { events: after.slice(0, end + 1), text: textOf(after.slice(0, end)) };
+      const all = await records();
+      const at = find ? find(all) : -1;
+      if (find && at < 0) return void (seen += ", сообщения среди записей ещё нет");
+      const after = all.slice(at + 1);
+      const end = after.findIndex((r) => r.kind === "end");
+      if (end < 0) return void (seen += `, последняя запись — ${after.at(-1)?.kind ?? "своё сообщение"}`);
+      return { records: after.slice(0, end + 1), end: after[end], text: textOf(after.slice(0, end)) };
     }, () => seen);
     /** Итог хода за сообщением с номером uuid (без uuid — первый итог в разговоре). */
-    const ended = (uuid) => endOf(uuid ? (events) => events.findIndex((e) => e.uuid === uuid) : undefined);
-    /** Итог хода за сообщением, которое ушло не через обвязку (его отправила страница): последняя запись человека с этим текстом. */
-    const after = (text) => endOf((events) => events.findLastIndex((e) => e.type === "user" && saidBy(e).includes(text)));
+    const ended = (uuid) => endOf(uuid ? (all) => all.findIndex((r) => r.kind === "in" && r.id === uuid) : undefined);
+    /** Итог хода за сообщением, которое ушло не через обвязку (его отправила страница): последнее входящее с этим текстом. */
+    const after = (text) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.text.includes(text)));
     const send = async (text, more) => {
       const sent = await must("message", { to: cs, text, ...more });
       if (!sent.uuid) throw new Error(`message: номера сообщения нет — ${JSON.stringify(sent).slice(0, 120)}`);
@@ -353,8 +370,18 @@ export function kit(o) {
       callsign: cs, machine, cwd, row,
       /** Сессия свободна. */
       idle: () => wait(`${cs} свободна`, async () => (await row())?.state === "idle", () => seen),
-      /** Записи разговора — последние 200. */
-      history: async () => (await must("session.history", { to: cs, limit: 200 })).events,
+      /** Записи разговора сессии с начала, по порядку мест. */
+      records,
+      /** История флота, догнавшая разговор: ответ session.history, когда в ней уже есть запись на месте seq. Записи и строки журнала машина
+       *  отправляет одной досылкой: беды до этой записи в ответе тоже есть. Нужен ClickHouse. */
+      history(seq, limit = 200) {
+        let last = 0;
+        return wait(`запись ${seq} разговора ${cs} в истории флота`, async () => {
+          const h = await must("session.history", { to: cs, limit });
+          last = h.records.at(-1)?.seq ?? 0;
+          return last >= seq && h;
+        }, () => `последняя запись в истории — ${last || "нет"}`);
+      },
       /** Содержимое файла папки сессии глазами машины; файла нет — пустая строка. */
       file: (name) => node(machine, `const p=${JSON.stringify(cwd + "/" + name)};process.stdout.write(fs.existsSync(p)?fs.readFileSync(p,"utf8"):"")`),
       /** Сообщение без ожидания: номер сообщения. */
@@ -370,9 +397,9 @@ export function kit(o) {
         await wait(`${cs} стоит на шаге сценария`, async () => {
           const x = await row();
           seen = `строка сессии — ${x?.state ?? "нет"}`;
-          const { events } = await must("session.history", { to: cs, limit: 200 });
-          const at = events.findIndex((e) => e.uuid === uuid);
-          return at >= 0 && JSON.stringify(events.slice(at + 1).filter((e) => e.type === "assistant")).includes(g.id);
+          const all = await records();
+          const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
+          return at >= 0 && JSON.stringify(all.slice(at + 1).filter((r) => r.kind === "out")).includes(g.id);
         }, () => seen);
         return { uuid, release: async () => (await g.open(), ended(uuid)) };
       },
@@ -440,11 +467,12 @@ export function kit(o) {
   /** Дело красного шага — файл case-<метка>.json рядом со снимками: шаг и причина, окно времени, запросы шага с trace и исходом, свои сессии
    *  (строка и хвост разговора), где стояли страницы. Собирается до уборки: сессии ещё есть. Чтения флота — за один предел. */
   async function leaveCase() {
-    const tail = (events) => events.slice(-8).map((e) => ({ type: e.type, ...(e.subtype ? { subtype: e.subtype } : {}), ...(e.uuid ? { uuid: e.uuid } : {}), text: (saidBy(e) || textOf([e])).slice(0, 160) }));
+    const tail = (all) => all.filter(isRecord).slice(-8).map((r) => ({ seq: r.seq, kind: r.kind, ...(r.id ? { id: r.id } : {}), text: String(r.text ?? r.why ?? textOf([r])).slice(0, 160) }));
     const read = Promise.all([
       Promise.all(mine.map(async (cs) => {
-        const h = await raw("session.history", { to: cs, limit: 200 });
-        return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events) } : { history: `${h.error} ${h.why ?? ""}`.trim() }) };
+        const h = await raw("session.watch", { to: cs, after: 0 });
+        if (h.ok) await raw("session.unwatch", { to: cs });
+        return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events ?? []) } : { records: `${h.error} ${h.why ?? ""}`.trim() }) };
       })),
       whereOnPages(),
     ]);

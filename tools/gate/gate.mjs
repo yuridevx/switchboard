@@ -6,6 +6,8 @@
 // 4. У имени договора один хозяин — это правило исполняет сам `@sb/protocol` при загрузке (второе объявление бросает).
 // 6. Живая проверка и тест части не ждут времени сами: таймер, сон и своё число предела — только у обвязки (tools/fleet/harness.mjs),
 //    стендов, моков и часов теста. Ждут сигнал системы, часы теста или перечитанный факт. Правило читает TypeScript и JavaScript.
+// 7. Форму Claude Code читает один переводчик: его (claudeTranslator) и запись файла разговора Claude Code (SdkEvent) берут из договора только
+//    движок Claude в Host и архив точек — служба и экран. Остальные читатели знают записи разговора и живые куски.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -118,6 +120,25 @@ function timers(base) {
   return bad;
 }
 
+/** Имена формы Claude Code в договоре и кто вправе их брать. */
+const CLAUDE_FORM = new Set(["claudeTranslator", "SdkEvent"]);
+const CLAUDE_READERS = ["host/src/core/engine/", "services/src/modules/archive/", "web/src/screens/Archive.tsx", "web/src/screens/archive/"];
+/** Импорт формы Claude Code из договора мимо движка и архива: каждое место — строкой. Тесты, стенды и моки собирают вход сами — в правило не входят. */
+function claudeForm(rel, text) {
+  if (/\.test\.tsx?$/.test(rel) || ["/test/", "/stand/", "/mock/"].some((dir) => rel.includes(dir)) || CLAUDE_READERS.some((p) => rel.startsWith(p))) return [];
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, false);
+  const bad = [];
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || st.moduleSpecifier.text !== "@sb/protocol") continue;
+    const named = st.importClause?.namedBindings;
+    for (const el of named && ts.isNamedImports(named) ? named.elements : []) {
+      const name = (el.propertyName ?? el.name).text;
+      if (CLAUDE_FORM.has(name)) bad.push(`${rel}: ${name} — форму Claude Code читают только движок Claude в Host и архив точек; остальным — записи разговора`);
+    }
+  }
+  return bad;
+}
+
 export function check(base = root) {
   const bad = [...timers(base)];
   for (const pkg of Object.keys(ALLOWED)) bad.push(...cycles(base, pkg));
@@ -126,7 +147,9 @@ export function check(base = root) {
     if (!fs.existsSync(dir)) continue;
     for (const file of files(dir)) {
       const rel = path.relative(base, file).replaceAll(path.sep, "/");
-      for (const imp of ts.preProcessFile(fs.readFileSync(file, "utf8"), true, true).importedFiles) {
+      const text = fs.readFileSync(file, "utf8");
+      bad.push(...claudeForm(rel, text));
+      for (const imp of ts.preProcessFile(text, true, true).importedFiles) {
         const name = imp.fileName;
         if (name.startsWith("@sb/")) {
           const target = name.slice(4).split("/")[0];

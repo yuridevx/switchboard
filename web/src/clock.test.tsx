@@ -32,7 +32,7 @@ describe("часы теста", () => {
     await act(() => vi.advanceTimersByTimeAsync(1600 - 90 - 1));
     expect(doing()).toBe("Правит src/components/Header.tsx");
     await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(doing()).toBe("Ищет файлы");
+    expect(doing()).toBe("Файлы по маске src/**/*.ts");
     // время двигал только тест
     expect(Date.now() - t0).toBe(1600);
     // тест кончился: таймеров мока не осталось ни на часах теста, ни настоящих (их и не заводилось — проверено выше)

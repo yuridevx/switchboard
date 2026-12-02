@@ -52,12 +52,32 @@ function clickhouse(s: Stand) {
       }).filter((r) => !word || r.found).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get("param_limit")));
       return Response.json({ data });
     }
-    if (q.startsWith("SELECT talk")) return Response.json({ data: mine.filter((r) => r.session === p.get("param_session")).sort((a, b) => Number(b.at) - Number(a.at) || Number(b.seq) - Number(a.seq)).slice(0, 1).map((r) => ({ talk: r.talk })) });
+    if (q.startsWith("SELECT talk, machine, session")) {
+      // чей разговор: по номеру — он сам, по сессии — её последний
+      const by = q.includes("talk = {talk:String}") ? mine.filter((r) => r.talk === p.get("param_talk")) : mine.filter((r) => r.session === p.get("param_session"));
+      return Response.json({ data: by.sort((a, b) => Number(b.at) - Number(a.at) || Number(b.seq) - Number(a.seq)).slice(0, 1).map((r) => ({ talk: r.talk, machine: r.machine, session: r.session })) });
+    }
+    if (q.includes("FROM sb2_log")) {
+      // беды сессии: строки журнала её машины уровня warn и error за время из параметров
+      const [from, to] = [Number(p.get("param_from")), p.get("param_to") === null ? Infinity : Number(p.get("param_to"))];
+      const rows = [...log.values()].filter((r) => r.fleet === p.get("param_fleet") && r.machine === p.get("param_machine") && r.session === p.get("param_session") && (r.level === "warn" || r.level === "error") && Number(r.at) * 1000 >= from && Number(r.at) * 1000 < to);
+      return Response.json({ data: rows.sort((a, b) => Number(a.at) - Number(b.at)).map((r) => ({ ms: String(Math.round(Number(r.at) * 1000)), level: r.level, msg: r.msg, text: r.text })) });
+    }
     const own = mine.filter((r) => r.talk === p.get("param_talk"));
-    if (q.includes("kind = 'mark'")) return Response.json({ data: own.filter((r) => r.kind === "mark" && "upto" in JSON.parse(String(r.data))).sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => ({ data: r.data })) });
+    if (q.includes("min(at)")) {
+      const later = own.filter((r) => Number(r.seq) > Number(p.get("param_seq")));
+      return Response.json({ data: [{ ms: String(Math.round(Math.min(...later.map((r) => Number(r.at))) * 1000)), n: String(later.length) }] });
+    }
+    if (q.includes("kind = 'mark' AND (JSONHas")) return Response.json({ data: own.filter((r) => r.kind === "mark" && ("upto" in JSON.parse(String(r.data)) || JSON.parse(String(r.data)).what === "clear")).sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => ({ data: r.data })) });
     const hidden = [...q.matchAll(/NOT \(seq > (\d+) AND seq < (\d+)\)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
-    const fits = (r: Row) => !hidden.some(([a, b]) => Number(r.seq) > a && Number(r.seq) < b) && (!q.includes("{before:") || Number(r.seq) < Number(p.get("param_before"))) && (!q.includes("{after:") || Number(r.seq) > Number(p.get("param_after")));
-    return Response.json({ data: own.filter(fits).sort((a, b) => Number(b.seq) - Number(a.seq)).slice(0, Number(p.get("param_limit"))).map((r) => ({ data: r.data })) });
+    // только переписка с людьми: то же правило, что в запросе службы
+    const human = (r: Row) => {
+      const d = JSON.parse(String(r.data)) as { from?: string; what?: string };
+      return (r.kind === "in" && !!d.from?.includes("~")) || (r.kind === "out" && (String(r.data).includes('"kind":"ask"') || String(r.data).includes("reach_send"))) || (r.kind === "mark" && d.what === "answer");
+    };
+    const fits = (r: Row) => !hidden.some(([a, b]) => Number(r.seq) > a && Number(r.seq) < b) && (!q.includes("{before:") || Number(r.seq) < Number(p.get("param_before"))) && (!q.includes("{after:") || Number(r.seq) > Number(p.get("param_after"))) && (!q.includes("position(JSONExtractString(data, 'from'), '~')") || human(r));
+    const up = q.includes("ORDER BY seq ASC");
+    return Response.json({ data: own.filter(fits).sort((a, b) => (up ? 1 : -1) * (Number(a.seq) - Number(b.seq))).slice(0, Number(p.get("param_limit"))).map((r) => ({ data: r.data })) });
   };
   return { talk, log };
 }
@@ -112,7 +132,7 @@ describe("история разговоров: записи в ClickHouse", () =
     expect(seqs(await read(s, { talk: "t-1", after: 10 }))).toEqual([11, 12]);
     // платформу чтение не спрашивает: машина сессии может быть не на связи
     expect(s.seen.delivered).toEqual([]);
-    expect(await read(s, { session: "нет@laptop" })).toEqual({ talk: "", records: [], more: false });
+    expect(await read(s, { session: "нет@laptop" })).toEqual({ talk: "", machine: "", session: "", records: [], more: false });
   });
 
   // эталон 6 дизайна: «откат — отметка» — чьё: слово пользователя 15 нояб. — история хранит всё; правило скрытия — одно, из договора
@@ -230,5 +250,91 @@ describe("расход из записей", () => {
     expect((await state()).machines.find((m) => m.machine === "laptop")).toEqual({ machine: "laptop", rows: 4, last: T + 4000 });
     s.state.net = () => new Response("down", { status: 503 });
     expect(await state()).toMatchObject({ ok: false, error: expect.stringContaining("503"), machines: [] });
+  });
+});
+
+type History = { talk: string; records: TalkRecord[]; more: boolean; troubles?: Array<{ after: number; at: number; level: string; msg: string; why?: string }> };
+const history = async (s: Stand, i: Record<string, unknown>, as = "kyura1") => (await s.ask("session.history", i, as)).result as History;
+/** Строка журнала машины о сессии. */
+const logLine = (at: number, level: string, msg: string, why: string, callsign = "site@laptop") => JSON.stringify({ t: at, level, part: "host", msg, callsign, why });
+
+describe("session.history: разговор записями из истории", () => {
+  // эталон 5 дизайна — чьё: слово пользователя 2 дек. — «история в ClickHouse»: чтение не зависит от того, на связи ли машина
+  it("отрезок с конца и раньше него по позывному; вперёд от места; машина сессии не спрашивается", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    await write(s, [...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два"), ...turn("t-1", 9, "три")]);
+    const tail = await history(s, { to: "site@laptop", limit: 5 });
+    expect([tail.talk, seqs(tail), tail.more]).toEqual(["t-1", [8, 9, 10, 11, 12], true]);
+    const head = await history(s, { to: "site@laptop", before: 8 });
+    expect([seqs(head), head.more]).toEqual([[1, 2, 3, 4, 5, 6, 7], false]);
+    // страница знает место 4 и дочитывает вперёд: с него, а не с конца
+    const next = await history(s, { to: "site@laptop", after: 4, limit: 3 });
+    expect([seqs(next), next.more]).toEqual([[5, 6, 7], true]);
+    expect(s.seen.delivered).toEqual([]);
+  });
+
+  // чьё: дизайн — «talk — разговор остановленной или удалённой сессии»
+  it("разговор по его номеру читается без сессии; отметка очистки скрывает всё до себя, в таблице записи целы", async () => {
+    const s = stand(undefined, { env: CH });
+    const { talk } = clickhouse(s);
+    await write(s, [...turn("t-1", 1, "раз"), { ...base("t-1", 5), kind: "mark", what: "clear" }, ...turn("t-1", 6, "два")]);
+    expect(seqs(await history(s, { talk: "t-1" }))).toEqual([5, 6, 7, 8, 9]);
+    expect(talk.size).toBe(9);
+    expect(await history(s, { talk: "t-нет" })).toEqual({ talk: "", records: [], more: false });
+  });
+
+  // эталон 28 дизайна — чьё: код — беда стоит в истории за записью, после которой пришла; чьё: дизайн — в таблице разговоров её нет
+  it("беда сессии из журнала машины стоит между записями по времени; чужая сессия и строки info в ответ не идут", async () => {
+    const s = stand(undefined, { env: CH });
+    const { talk } = clickhouse(s);
+    await write(s, [...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два")]);
+    await write(s, [
+      logLine(T + 2500, "warn", "sdk.hook", "хук PreToolUse не сработал"),
+      logLine(T + 2600, "info", "sdk.api_retry", "попытка 2 из 10"),
+      logLine(T + 6500, "error", "sdk.result", "ход остановлен: лимит"),
+      logLine(T + 2700, "error", "sdk.result", "чужая беда", "api@laptop"),
+    ], 0, "klaptop", "host-2026-12-02.jsonl");
+    const whole = await history(s, { to: "site@laptop" });
+    expect(whole.troubles).toEqual([
+      { after: 2, at: T + 2500, level: "warn", msg: "sdk.hook", why: "хук PreToolUse не сработал" },
+      { after: 6, at: T + 6500, level: "error", msg: "sdk.result", why: "ход остановлен: лимит" },
+    ]);
+    expect(talk.size).toBe(8);
+    // отрезок из середины берёт беды только своего времени: беда после записи 6 — у отрезка с ней
+    expect((await history(s, { to: "site@laptop", before: 5 })).troubles).toEqual([{ after: 2, at: T + 2500, level: "warn", msg: "sdk.hook", why: "хук PreToolUse не сработал" }]);
+  });
+
+  // чьё: код — только переписка с людьми
+  it("people: входящие от людей, вопрос человеку и итог вопроса; вызовы инструментов и реплики сессий — нет", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    await write(s, [
+      { ...base("t-1", 1), kind: "in", from: "pult~yuri@example.com", text: "сделай" },
+      { ...base("t-1", 2), kind: "out", harness: "claude", parts: [{ t: "call", id: "c1", tool: "Bash", kind: "command", input: { command: "ls" } }] },
+      { ...base("t-1", 3), kind: "tool", id: "c1", text: "a.ts" },
+      { ...base("t-1", 4), kind: "in", from: "lead@laptop", text: "как дела?" },
+      { ...base("t-1", 5), kind: "out", harness: "claude", parts: [{ t: "call", id: "c2", tool: "AskUserQuestion", kind: "ask", input: { questions: [{ question: "Ветка?" }] } }] },
+      { ...base("t-1", 6), kind: "mark", what: "answer", id: "c2", by: "pult~yuri@example.com", asked: { q: { id: "c2" }, answer: "main" } },
+      { ...base("t-1", 7), kind: "end", stop: "done", text: "готово" },
+    ]);
+    expect(seqs(await history(s, { to: "site@laptop", people: true }))).toEqual([1, 5, 6]);
+  });
+
+  // ветки отказа — чьё: устав — отказ словом; права по машинам
+  it("чужая сессия и чужой разговор — forbidden; без адресата и limit больше 200 — bad_input; ClickHouse лёг или не подключён — analytics_unavailable", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    await write(s, turn("t-9", 1, "чужое").map((r) => ({ ...r, session: "bot@oleg-mac" })), 0, "kolegm");
+    const asked = s.seen.net.length;
+    expect(await s.ask("session.history", { to: "bot@oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(s.seen.net.length).toBe(asked);
+    expect(await s.ask("session.history", { talk: "t-9" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(seqs(await history(s, { talk: "t-9" }, "koleg1"))).toEqual([1, 2, 3, 4]);
+    expect(await s.ask("session.history", {})).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("session.history", { to: "site@laptop", limit: 500 })).toMatchObject({ ok: false, error: "bad_input" });
+    s.state.net = () => new Response("down", { status: 503 });
+    expect(await s.ask("session.history", { to: "site@laptop" })).toMatchObject({ ok: false, error: "analytics_unavailable", why: expect.stringContaining("503") });
+    expect(await stand().ask("session.history", { to: "site@laptop" })).toMatchObject({ ok: false, error: "analytics_unavailable" });
   });
 });

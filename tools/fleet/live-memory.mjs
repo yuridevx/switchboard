@@ -3,7 +3,7 @@
 // сессия на модели из списка пишет; смена модели закрывает запись со следующего вызова; дочерняя берёт кусочки родителя;
 // чтение, запись и отказ видны строками следа в журнале машины и в истории флота.
 // Модели — аккаунты Claude: SB2_WEAK и SB2_STRONG (по умолчанию claude-haiku-5-5 и claude-opus-5-5). Свои сессии и файлы памяти убирает обвязка.
-import { check } from "./harness.mjs";
+import { callsOf, check, resultOf } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 const WEAK = process.env.SB2_WEAK ?? "claude-haiku-5-5", STRONG = process.env.SB2_STRONG ?? "claude-opus-5-5";
@@ -43,7 +43,8 @@ await check(async (t) => {
     const line = await traced(weak, "refused");
     if (line.model !== WEAK || line.piece !== piece.id || line.record !== `live-${t.tag}` || line.level !== "info") throw new Error(`строка следа: ${JSON.stringify(line)}`);
     // причина дошла до модели ответом инструмента
-    if (!JSON.stringify(reply.events).includes("Память только для чтения")) throw new Error("причины отказа нет в разговоре сессии");
+    const res = resultOf(reply.records, callsOf(reply.records, "Write")[0]?.id);
+    if (!res?.text.includes("Память только для чтения")) throw new Error(`причины отказа нет в результате записи: ${res?.text.slice(0, 160) ?? "результата нет"}`);
     return `${weak.callsign} · ${WEAK} · файлов 0 · причина в разговоре`;
   });
 

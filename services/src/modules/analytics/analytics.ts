@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { canReach, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type TalkHit } from "@sb/protocol";
+import { canReach, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type TalkHit, type TroubleAt } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { costOf, prices } from "../archive/contract.ts";
 
@@ -43,22 +43,58 @@ function talkRow(fleet: string, machine: string, line: string): string | null {
   return JSON.stringify({ fleet, talk: r.talk, seq: r.seq, at: r.at / 1000, kind: r.kind, session: r.session, machine, ...own, text, data: JSON.stringify(r) });
 }
 
+/** Только переписка с людьми: входящие от людей, ответы с вопросом человеку или сообщением ему, итоги вопросов. Человека называет адрес с «~». */
+const PEOPLE = `((kind = 'in' AND position(JSONExtractString(data, 'from'), '~') > 0) OR (kind = 'out' AND (position(data, '"kind":"ask"') > 0 OR position(data, 'reach_send') > 0)) OR (kind = 'mark' AND JSONExtractString(data, 'what') = 'answer'))`;
+/** Сколько бед сессии отдаёт один отрезок истории. */
+const TROUBLES = 200;
+
+type Segment = { talk: string; machine: string; session: string; records: TalkRecord[]; more: boolean };
 /** Отрезок разговора по местам записей, по порядку. Разговор называют сам или сессией — тогда берётся её последний разговор.
- *  before и after — места: записи раньше before, позже after; limit — сколько с конца отрезка. Записи, скрытые отметкой «открыт до N», не отдаются. */
-export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { talk?: string; session?: string; before?: number; after?: number; limit?: number }): Promise<{ talk: string; records: TalkRecord[]; more: boolean }> {
+ *  before и after — места: записи раньше before, позже after; limit — сколько с конца отрезка. Записи, скрытые отметкой отката или очистки, не отдаются.
+ *  machine и session — чей разговор: по ним вход проверяет доступ и находит беды сессии. */
+export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { talk?: string; session?: string; before?: number; after?: number; limit?: number; people?: boolean }): Promise<Segment> {
   await ensure(env, f, TALK, CREATE_TALK);
   const data = async (query: string, params: Record<string, string>) => (JSON.parse(await ch(env, f, query, undefined, params)) as { data: Record<string, string>[] }).data;
-  const talk = i.talk ?? (await data(`SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String} ORDER BY at DESC, seq DESC LIMIT 1 FORMAT JSON`, { fleet, session: i.session ?? "" }))[0]?.talk;
-  if (!talk) return { talk: "", records: [], more: false };
+  const own = i.talk
+    ? await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND talk = {talk:String} ORDER BY seq DESC LIMIT 1 FORMAT JSON`, { fleet, talk: i.talk })
+    : await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String} ORDER BY at DESC, seq DESC LIMIT 1 FORMAT JSON`, { fleet, session: i.session ?? "" });
+  const { talk, machine = "", session = "" } = own[0] ?? {};
+  if (!talk) return { talk: "", machine: "", session: "", records: [], more: false };
   const params: Record<string, string> = { fleet, talk };
-  // отметки отката разговора: что они скрывают, считает правило договора
-  const marks = (await data(`SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND kind = 'mark' AND JSONHas(data, 'upto') ORDER BY seq FORMAT JSON`, params)).map((r) => JSON.parse(r.data!) as TalkRecord);
+  // отметки отката и очистки разговора: что они скрывают, считает правило договора
+  const marks = (await data(`SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND kind = 'mark' AND (JSONHas(data, 'upto') OR JSONExtractString(data, 'what') = 'clear') ORDER BY seq FORMAT JSON`, params)).map((r) => JSON.parse(r.data!) as TalkRecord);
   const where = ["fleet = {fleet:String}", "talk = {talk:String}", ...hiddenBy(marks).map(([from, to]) => `NOT (seq > ${from} AND seq < ${to})`)];
   if (i.before !== undefined) (where.push("seq < {before:UInt32}"), (params.before = String(i.before)));
   if (i.after !== undefined) (where.push("seq > {after:UInt32}"), (params.after = String(i.after)));
+  if (i.people) where.push(PEOPLE);
   const limit = Math.min(i.limit ?? 80, 200);
-  const rows = await data(`SELECT data FROM ${TALK} FINAL WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT {limit:UInt32} FORMAT JSON`, { ...params, limit: String(limit + 1) });
-  return { talk, records: rows.slice(0, limit).map((r) => JSON.parse(r.data!) as TalkRecord).reverse(), more: rows.length > limit };
+  // «после места» читается от него вперёд, остальное — с конца: ответ в обоих случаях по порядку мест
+  const order = i.after !== undefined && i.before === undefined ? "ASC" : "DESC";
+  const rows = await data(`SELECT data FROM ${TALK} FINAL WHERE ${where.join(" AND ")} ORDER BY seq ${order} LIMIT {limit:UInt32} FORMAT JSON`, { ...params, limit: String(limit + 1) });
+  const records = rows.slice(0, limit).map((r) => JSON.parse(r.data!) as TalkRecord);
+  return { talk, machine, session, records: order === "ASC" ? records : records.reverse(), more: rows.length > limit };
+}
+
+/** Беды сессии за время отрезка: строки журнала машины о ней уровня warn и error. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.
+ *  Отрезок с конца разговора берёт беды до нынешнего часа; отрезок из середины — до первой записи после него. */
+async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment, tail: boolean): Promise<TroubleAt[]> {
+  const first = seg.records[0], last = seg.records.at(-1);
+  if (!first || !last) return [];
+  await ensure(env, f, LOG, CREATE_LOG);
+  const data = async (query: string, params: Record<string, string>) => (JSON.parse(await ch(env, f, query, undefined, params)) as { data: Record<string, string | number>[] }).data;
+  const params: Record<string, string> = { fleet, machine: seg.machine, session: seg.session, from: String(first.at), limit: String(TROUBLES) };
+  let upto = "";
+  if (!tail) {
+    const next = await data(`SELECT toUnixTimestamp64Milli(min(at)) AS ms, count() AS n FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND seq > {seq:UInt32} FORMAT JSON`, { fleet, talk: seg.talk, seq: String(last.seq) });
+    if (Number(next[0]?.n ?? 0) > 0) (upto = " AND at < fromUnixTimestamp64Milli({to:Int64})"), (params.to = String(next[0]!.ms));
+  }
+  const rows = await data(`SELECT toUnixTimestamp64Milli(at) AS ms, level, msg, text FROM ${LOG} FINAL
+    WHERE fleet = {fleet:String} AND machine = {machine:String} AND session = {session:String} AND level IN ('warn', 'error') AND at >= fromUnixTimestamp64Milli({from:Int64})${upto}
+    ORDER BY at LIMIT {limit:UInt32} FORMAT JSON`, params);
+  return rows.map((r) => {
+    const at = Number(r.ms);
+    return { after: seg.records.findLast((x) => x.at <= at)?.seq ?? 0, at, level: r.level === "error" ? "error" as const : "warn" as const, msg: String(r.msg), ...(r.text ? { why: String(r.text) } : {}) };
+  });
 }
 
 /** Таблицы, заведённые в этом экземпляре Worker'а. */
@@ -209,6 +245,26 @@ export const analytics: Module = {
         throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
       }
       return {};
+    },
+
+    /** Разговор сессии записями — из истории: машина сессии для чтения не нужна. Человек читает разговоры машин, до которых достаёт. */
+    async "session.history"(i: { to?: string; talk?: string; before?: number; after?: number; limit?: number; people?: boolean }, ctx: Ctx) {
+      if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
+      if (!i.to && !i.talk) throw new Refusal("bad_input", "session.history: назовите to — позывной сессии — или talk — номер разговора");
+      const reach = (machine: string | null) => {
+        if (!machine || !canReach(ctx.who, machine)) throw new Refusal("forbidden", `до машины ${machine ?? i.to} вы не достаёте`);
+      };
+      // по позывному машина известна до чтения: чужой разговор не читается вовсе
+      if (i.to && !i.talk) reach(machineOf(i.to));
+      try {
+        const seg = await readTalk(ctx.env, ctx.fetch, ctx.fleet, { ...(i.talk ? { talk: i.talk } : { session: i.to }), before: i.before, after: i.after, limit: i.limit, people: i.people });
+        if (seg.talk) reach(seg.machine);
+        const troubles = i.people ? [] : await troublesOf(ctx.env, ctx.fetch, ctx.fleet, seg, i.before === undefined);
+        return { talk: seg.talk, records: seg.records, more: seg.more, ...(troubles.length ? { troubles } : {}) };
+      } catch (e) {
+        if (e instanceof Refusal) throw e;
+        throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
+      }
     },
 
     /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей; у найденного разговора — первая запись со словом. */

@@ -1,43 +1,53 @@
-// Инструменты claude одной таблицей — общей для страницы и Host: подпись по-русски, значок, суть одной строкой, как рисовать тело.
-// Страница берёт отсюда вид карточки инструмента, Host — строку «чем занят ход» в картине флота.
+// Инструменты одной таблицей — общей для страницы и Host: подпись по-русски, значок, суть одной строкой, как рисовать тело.
+// Вид карточки следует из рода действия вызова в записи разговора: харнес называет инструмент по-своему, род действия у них общий.
+// Имя инструмента даёт только подпись. Страница берёт отсюда карточку, Host — строку «чем занят ход» в картине флота.
+import type { Action } from "./contracts/talk.ts";
 
 export type ToolBody = "command" | "diff" | "read" | "todos" | "ask" | "plan" | "agent" | "output" | "plain";
 export type ToolKind = { word: string; icon: string; keys?: string[]; body?: ToolBody; open?: boolean };
 type Input = Record<string, any>;
+/** Вызов инструмента, как он лежит в записи ответа: имя у харнеса, род действия и вход в общих полях рода. */
+export type Call = { name?: string; kind?: Action; input?: Input };
 
-const AGENT: ToolKind = { word: "Субагент", icon: "bot", keys: ["description"], body: "agent" };
+/** Род действия: подпись, значок и тело карточки у любого харнеса. */
+const ACTION_LOOK: Record<Exclude<Action, "other">, Required<Pick<ToolKind, "word" | "icon" | "body">> & { open?: boolean }> = {
+  command: { word: "Команда", icon: "terminal", body: "command" },
+  edit: { word: "Правка", icon: "file-pen", body: "diff", open: true },
+  read: { word: "Чтение", icon: "file-text", body: "read" },
+  search: { word: "Поиск", icon: "search", body: "output" },
+  fetch: { word: "Страница", icon: "globe", body: "output" },
+  todos: { word: "Задачи", icon: "list-checks", body: "todos", open: true },
+  agent: { word: "Субагент", icon: "bot", body: "agent" },
+  ask: { word: "Вопрос", icon: "message-circle-question", body: "ask", open: true },
+  plan: { word: "План", icon: "clipboard-list", body: "plan", open: true },
+};
+
 const TASKS: ToolKind = { word: "Задачи", icon: "list-checks", keys: ["subject", "taskId"] };
 const CRON: ToolKind = { word: "Расписание", icon: "calendar-clock", keys: ["reason", "prompt", "cron"] };
 const STOP_TASK: ToolKind = { word: "Остановка задачи", icon: "square", keys: ["task_id", "shell_id"] };
 const OUTPUT_OF: ToolKind = { word: "Вывод задачи", icon: "terminal", keys: ["task_id", "bash_id"] };
 const WORKTREE: ToolKind = { word: "Ворктри", icon: "git-branch", keys: ["name", "action"] };
 
-/** Инструменты файлов сервера fleet: отправить файл человеку и поднять сайт. Лента рисует их не строкой инструмента, а самим файлом и сайтом. */
+/** Инструменты файлов сервера fleet у процесса Claude Code: отправить файл человеку и поднять сайт; инструмент вердикта шага тикета.
+ *  Читатель записей узнаёт инструмент флота у любого харнеса через fleetTool. */
 export const SEND_TOOL = "mcp__fleet__file_send";
 export const SITE_TOOL = "mcp__fleet__site_publish";
-/** Инструмент вердикта шага тикета у процесса сессии. */
 export const TICKET_SET_TOOL = "mcp__fleet__ticket_set";
 
+/** Инструмент сервера fleet по имени у харнеса: «file_send», «site_publish», «ticket_set»… Харнесы пишут имя сервера по-разному — суть одна. */
+export const fleetTool = (name: string | undefined): string | undefined => /^mcp_{1,2}fleet_{1,2}(.+)$/.exec(name ?? "")?.[1];
+
+/** Подписи инструментов по имени у харнеса: своя подпись у действия общего рода и вид инструмента без общего рода. */
 export const TOOL_KINDS: Record<string, ToolKind> = {
   [SEND_TOOL]: { word: "Отправка файла", icon: "file-text", keys: ["title", "path"] },
   [SITE_TOOL]: { word: "Сайт", icon: "globe", keys: ["title", "dir"] },
-  Bash: { word: "Команда", icon: "terminal", keys: ["command"], body: "command" },
-  PowerShell: { word: "PowerShell", icon: "terminal", keys: ["command"], body: "command" },
-  Edit: { word: "Правка", icon: "file-pen", keys: ["file_path"], body: "diff", open: true },
-  MultiEdit: { word: "Правки", icon: "file-pen", keys: ["file_path"], body: "diff", open: true },
-  Write: { word: "Запись файла", icon: "file-plus", keys: ["file_path"], body: "diff" },
-  NotebookEdit: { word: "Ячейка блокнота", icon: "notebook-pen", keys: ["notebook_path"], body: "diff" },
-  Read: { word: "Чтение", icon: "file-text", body: "read" },
-  Grep: { word: "Поиск", icon: "search", body: "output", keys: ["pattern", "path", "glob"] },
-  Glob: { word: "Файлы по маске", icon: "folder-search", keys: ["pattern", "path"], body: "output" },
-  WebFetch: { word: "Страница", icon: "globe", keys: ["url"], body: "output" },
-  WebSearch: { word: "Поиск в сети", icon: "search", keys: ["query"], body: "output" },
-  TodoWrite: { word: "Задачи", icon: "list-checks", body: "todos", open: true },
-  Agent: AGENT,
-  Task: AGENT,
+  PowerShell: { word: "PowerShell", icon: "terminal" },
+  MultiEdit: { word: "Правки", icon: "file-pen" },
+  Write: { word: "Запись файла", icon: "file-plus", open: false },
+  NotebookEdit: { word: "Ячейка блокнота", icon: "notebook-pen", open: false },
+  Glob: { word: "Файлы по маске", icon: "folder-search" },
+  WebSearch: { word: "Поиск в сети", icon: "search" },
   Skill: { word: "Скил", icon: "sparkles", keys: ["skill", "command"], body: "output" },
-  AskUserQuestion: { word: "Вопрос", icon: "message-circle-question", body: "ask", open: true },
-  ExitPlanMode: { word: "План", icon: "clipboard-list", body: "plan", open: true },
   EnterPlanMode: { word: "Режим плана", icon: "clipboard-list" },
   Monitor: { word: "Наблюдение", icon: "radar", keys: ["description", "command"] },
   TaskStop: STOP_TASK,
@@ -65,40 +75,50 @@ function short(text: unknown): string {
   return first.length > SUM_MAX ? `${first.slice(0, SUM_MAX)}…` : first;
 }
 
-/** Суть вызова одной строкой: главный довод инструмента. */
-export function toolSummary(name: string, input: Input = {}, keys: string[] | undefined = TOOL_KINDS[name]?.keys ?? (TOOL_KINDS[name] ? [] : undefined)): string {
-  if (name === "Read") return [input.file_path, input.offset ? `с ${input.offset}` : "", input.limit ? `${input.limit} строк` : ""].filter(Boolean).join(" · ");
-  if (name === "TodoWrite") {
-    const todos = (input.todos ?? []) as Input[];
+/** Суть вызова одной строкой: главный довод действия — из общих полей его рода; у инструмента без общего рода — из его полей. */
+export function toolSummary({ name = "", kind = "other", input: i = {} }: Call): string {
+  if (kind === "command") return short(i.command);
+  if (kind === "read") return [i.path, i.offset ? `с ${i.offset}` : "", i.limit ? `${i.limit} строк` : ""].filter(Boolean).join(" · ");
+  if (kind === "edit") return short(i.path);
+  if (kind === "search") return [i.query, i.path, i.glob].filter(Boolean).map(short).join(" · ");
+  if (kind === "fetch") return short(i.url);
+  if (kind === "todos") {
+    const todos = (i.todos ?? []) as Input[];
     return `${todos.filter((t) => t.status === "completed").length} из ${todos.length} готово`;
   }
-  if (name === "AskUserQuestion") return short(input.questions?.[0]?.question);
-  if (keys) {
-    // одно поле — первое из есть; поиск — все
-    const present = keys.filter((k) => input[k]).map((k) => short(input[k]));
-    return name === "Grep" || name === "Glob" ? present.join(" · ") : (present[0] ?? "");
-  }
-  return short(Object.values(input).find((v) => typeof v === "string"));
+  if (kind === "ask") return short(i.questions?.[0]?.question);
+  if (kind === "agent") return short(i.description);
+  if (kind === "plan") return "";
+  const known = TOOL_KINDS[name];
+  if (known) return short((known.keys ?? []).map((k) => i[k]).find(Boolean));
+  return short(Object.values(i).find((v) => typeof v === "string"));
 }
 
-/** Подпись инструмента по-русски; инструмент сервера MCP — «сервер · инструмент»; незнакомый — как назван. */
-export function toolWord(name: string): string {
+/** Подпись по-русски: своя у известного инструмента, иначе — рода действия; инструмент сервера MCP — «сервер · инструмент»; незнакомый — как назван. */
+export function toolWord(name: string, kind: Action = "other"): string {
   const known = TOOL_KINDS[name];
   if (known) return known.word;
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (kind !== "other") return ACTION_LOOK[kind].word;
+  const mcp = /^mcp_{1,2}(.+?)_{1,2}(.+)$/.exec(name);
   return mcp ? `${mcp[1]} · ${mcp[2]}` : name;
 }
 
 /** Подпись, значок, суть и вид тела — всё, что нужно карточке инструмента. */
-export function toolLook(tool: { name?: string; input?: Input } | undefined) {
+export function toolLook(tool: Call | undefined) {
   const name = tool?.name ?? "";
+  const kind = tool?.kind ?? "other";
   const known = TOOL_KINDS[name];
-  return { word: toolWord(name), icon: known?.icon ?? "wrench", body: (known?.body ?? "plain") as ToolBody, open: !!known?.open, sum: toolSummary(name, tool?.input ?? {}) };
+  const act = kind === "other" ? undefined : ACTION_LOOK[kind];
+  return {
+    word: toolWord(name, kind), icon: known?.icon ?? act?.icon ?? "wrench", body: (act?.body ?? known?.body ?? "plain") as ToolBody,
+    open: known?.open ?? !!act?.open, sum: toolSummary(tool ?? {}),
+  };
 }
 
 /** «Чем занят ход» одной строкой для картины флота: подпись и суть. */
-export function toolLine(name: string, input: Input = {}, max = 120): string {
-  const sum = toolSummary(name, input);
-  const line = sum ? `${toolWord(name)} ${sum}` : toolWord(name);
+export function toolLine(tool: Call, max = 120): string {
+  const sum = toolSummary(tool);
+  const word = toolWord(tool.name ?? "", tool.kind);
+  const line = sum ? `${word} ${sum}` : word;
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }

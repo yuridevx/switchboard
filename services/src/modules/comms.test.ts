@@ -154,6 +154,30 @@ describe("ответ инструмента — только нужное мод
     expect(text.length).toBeLessThan(JSON.stringify(history).length / 2);
   });
 
+  // чьё: слово пользователя 15 нояб. — «не возвращать поля бесполезные»; у записи разговора служебное — счёт токенов и то, что читатель назвал сам
+  it("история записями: счёта токенов, аккаунта, разговора и сессии у записи модели нет; место, вид, текст, части ответа и итог на месте", () => {
+    const base = { talk: "t-1", session: "site@laptop", at: 1 };
+    const records = {
+      talk: "t-1", more: false,
+      records: [
+        { ...base, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
+        { ...base, seq: 2, kind: "out", harness: "claude", model: "claude-opus-5-5", account: "a@example.com", project: "site", usage: { in: 3, out: 412, cached: 184_220 },
+          parts: [{ t: "text", text: "Смотрю пакеты." }, { t: "call", id: "t1", tool: "Bash", kind: "command", input: { command: "tshark -r dump.pcap" } }] },
+        { ...base, seq: 3, kind: "tool", id: "t1", text: "88 пакетов" },
+        { ...base, seq: 4, kind: "end", stop: "done", text: "готово", ms: 4200 },
+      ],
+    };
+    expect(lean(records)).toEqual({
+      talk: "t-1", more: false,
+      records: [
+        { at: 1, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
+        { at: 1, seq: 2, kind: "out", model: "claude-opus-5-5", parts: [{ t: "text", text: "Смотрю пакеты." }, { t: "call", id: "t1", tool: "Bash", kind: "command", input: { command: "tshark -r dump.pcap" } }] },
+        { at: 1, seq: 3, kind: "tool", id: "t1", text: "88 пакетов" },
+        { at: 1, seq: 4, kind: "end", stop: "done", text: "готово", ms: 4200 },
+      ],
+    });
+  });
+
   // чьё: код — пустое вне событий разговора несёт смысл: «сессий нет», «сборка не назначена»
   it("ответ не о разговоре не меняется: пустой список и null остаются", () => {
     const list = { machines: [], sessions: [], stable: null, title: "" };

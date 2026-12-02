@@ -8,7 +8,7 @@ const dealt = {
   check: "оповещение о сбое", step: "оповещение админу показано уведомлением", why: "ждал: уведомление с меткой проверки · видел: уведомлений с меткой нет (всего 0)", tag: "c7912c",
   fleet: "test", machines: ["devbox"], from: T, to: T + 210_000,
   calls: [{ type: "ledger.add", trace: "t0k5", at: T - 500, ms: 120, ok: true }, { type: "whoami", trace: "t9zz", at: T + 10, ms: 30, ok: false, word: "bad_key" }, { type: "message", trace: "t7aa", at: T + 20 }],
-  sessions: [{ callsign: "al-c7912c@devbox", row: { state: "idle" }, tail: [{ type: "user" }, { type: "result" }] }],
+  sessions: [{ callsign: "al-c7912c@devbox", row: { state: "idle" }, tail: [{ seq: 1, kind: "in" }, { seq: 2, kind: "end" }] }],
 };
 const line = (t, part, msg, more = {}) => ({ t, level: "info", part, msg, ...more });
 
@@ -49,7 +49,7 @@ test("след словами: причина, запросы шага с исх
   const text = render(dealt, [line(T + 400, "services", "оповещение о сбое", { level: "warn", trace: "t0k5", sent: 4 })], ["журнал машины devbox — offline"]);
   assert.match(text, /^оповещение о сбое · ✗ оповещение админу показано уведомлением\nпричина: ждал: уведомление/);
   assert.match(text, /  ledger\.add · ok · 120 мс · t0k5\n  whoami · bad_key · 30 мс · t9zz\n  message · ответа нет · t7aa/);
-  assert.match(text, /  al-c7912c@devbox · idle · хвост: user result/);
+  assert.match(text, /  al-c7912c@devbox · idle · хвост: in end/);
   assert.match(text, /не прочитано: журнал машины devbox — offline/);
   assert.match(text, /services warn · оповещение о сбое \{"trace":"t0k5","sent":4\}$/);
 });

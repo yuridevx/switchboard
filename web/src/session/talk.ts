@@ -1,49 +1,53 @@
-// Разговор сессии на странице: история страницами, лента по подписке с номерами, свёртка в строки.
-// Своё сообщение видно сразу и ведёт свой статус: уходит, в очереди, принято, не ушло. Вопросы сбоку живут здесь же.
+// Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
+// Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { message, messageCancel, sessionCall, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type Frame, type Priority, type SdkEvent, type Voice } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, sessionCall, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
-import { fold, type Msg, type View } from "../chat/fold.ts";
+import { type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 
-/** Текст сообщения человека в записи ленты; не сообщение человека — null. */
-function userText(e: SdkEvent): string | null {
-  if (e.type !== "user") return null;
-  const c = (e as Msg).message?.content;
-  if (typeof c === "string") return c;
-  if (!Array.isArray(c) || c.some((b: Msg) => b.type === "tool_result")) return null;
-  return c.filter((b: Msg) => b.type === "text").map((b: Msg) => String(b.text)).join("\n");
+/** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
+export function placed(records: readonly TalkRecord[], troubles: readonly TroubleAt[] = []): FeedEvent[] {
+  const out: FeedEvent[] = [];
+  let k = 0;
+  const put = (before: number) => {
+    for (; k < troubles.length && troubles[k]!.after < before; k++) {
+      const { after: _after, ...t } = troubles[k]!;
+      out.push({ t: "trouble", ...t });
+    }
+  };
+  for (const r of records) (put(r.seq), out.push(r));
+  put(Infinity);
+  return out;
 }
 
-/** Слияние истории и живого по uuid: порядок истории, новое — в конец. Запись ленты с тем же текстом заменяет своё сообщение, показанное заранее. */
-export function mergeEvents(base: SdkEvent[], add: SdkEvent[]): SdkEvent[] {
-  // статус сообщения несёт номер самого сообщения: его ключ — номер вместе со статусом
-  const key = (e: SdkEvent) => (e.type === "message.status" ? `${e.uuid}:${(e as Msg).status}` : e.uuid);
-  const seen = new Set(base.map(key).filter(Boolean));
-  const fresh = add.filter((e) => !e.uuid || !seen.has(key(e)));
-  if (!fresh.length) return base;
-  const echoed = new Set<SdkEvent>();
-  for (const e of fresh) {
-    const text = (e as Msg)._local ? null : userText(e);
-    if (text === null) continue;
-    const mine = base.find((b) => (b as Msg)._local && !echoed.has(b) && userText(b)?.trim() === text.trim());
-    if (mine) echoed.add(mine);
+/** Номер сообщения, о котором говорит событие машины: кусок очереди или запись входящего. */
+const told = (e: FeedEvent): string | undefined => (isRecord(e) ? (e.kind === "in" ? e.id : undefined) : e.t === "queue" ? e.id : undefined);
+
+/** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
+ *  запись дальше следующего места — дыра: с неё события не берутся. Сообщение, о котором сказала машина, — уже не своя строка страницы. */
+export function append(list: readonly Event[], add: readonly FeedEvent[], last: number): { list: Event[]; last: number; hole: boolean } {
+  const fresh: FeedEvent[] = [];
+  let hole = false;
+  for (const e of add) {
+    if (!isRecord(e)) fresh.push(e);
+    else if (e.seq === last + 1) (fresh.push(e), (last = e.seq));
+    else if (e.seq > last) {
+      hole = true;
+      break;
+    }
   }
-  return [...(echoed.size ? base.filter((b) => !echoed.has(b)) : base), ...fresh];
+  const said = new Set(fresh.map(told).filter(Boolean));
+  return { list: [...list.filter((e) => !(isLocal(e) && e.id && said.has(e.id))), ...fresh], last, hole };
 }
 
-/** Пропуск в ленте: пачка из n событий кончается номером seq, а у зрителя последним был last. Сколько событий потеряно. */
-export const missed = (last: number, seq: number, n: number): number => Math.max(0, seq - n - last);
-
-/** Своё сообщение получило номер у сессии: показанное заранее берёт этот номер; запись ленты с ним уже пришла — показанное заранее лишнее. */
-export function bindLocal(events: SdkEvent[], local: string, uuid: string, state: "queued" | "sent"): SdkEvent[] {
-  if (events.some((e) => e.uuid === uuid)) return events.filter((e) => e.uuid !== local);
-  return events.map((e) => (e.uuid === local ? ({ ...e, uuid, _state: state } as SdkEvent) : e));
+/** Своё сообщение получило номер у сессии. Машина о нём уже сказала — своя строка лишняя; иначе она берёт этот номер. */
+export function bindLocal(list: readonly Event[], local: string, id: string, state: "queued" | "sent"): Event[] {
+  if (list.some((e) => !isLocal(e) && told(e) === id)) return list.filter((e) => !(isLocal(e) && e.local === local));
+  return list.map((e) => (isLocal(e) && e.local === local ? { ...e, id, state } : e));
 }
-
-const setState = (events: SdkEvent[], id: string, state: string, extra: object = {}): SdkEvent[] => events.map((e) => (e.uuid === id ? ({ ...e, _state: state, ...extra } as SdkEvent) : e));
 
 export type FileOut = FileRef;
 export type { Priority };
@@ -51,7 +55,7 @@ export type { Priority };
 export type Aside = { id: string; q: string; a?: string; state: "wait" | "done" | "bad" };
 
 export type Talk = {
-  view: View; events: SdkEvent[]; loading: boolean; error: unknown; more: boolean; loadMore(): void;
+  view: View; events: Event[]; loading: boolean; error: unknown; more: boolean; loadMore(): void;
   /** отправить: сообщение сразу в ленте; отказ — оно остаётся с пометкой «не ушло» */
   send(text: string, files?: FileOut[], priority?: Priority, voice?: Voice): Promise<boolean>;
   /** снять своё сообщение с очереди сессии; снято — его текст, чтобы вернуть в поле ввода */
@@ -65,132 +69,145 @@ export type Talk = {
 
 let localSeq = 0;
 const HISTORY = 80;
+/** Сколько записей берёт один запрос дочитки: предел запроса истории. */
+const CATCH_UP = 200;
 
 export function useTalk(callsign: string): Talk {
-  const [events, setEvents] = useState<SdkEvent[]>([]);
+  const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [more, setMore] = useState(false);
   const [asides, setAsides] = useState<Aside[]>([]);
-  const first = useRef<string | undefined>(undefined);
-  /** номер последнего события ленты у этого зрителя; null — подписка ещё не ответила */
-  const seq = useRef<number | null>(null);
+  /** лента страницы: один хозяин — эта ссылка, состояние React её показывает */
+  const list = useRef<Event[]>([]);
+  const change = useCallback((to: (list: Event[]) => Event[]) => setEvents((list.current = to(list.current))), []);
   /** что отправляли: для повтора */
   const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority }>());
-  const eventsRef = useRef<SdkEvent[]>(events);
-  eventsRef.current = events;
   const online = useFleet((f) => f.machines[machineOfCall(callsign)]?.online !== false);
-  const [epoch, setEpoch] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    setEvents([]);
+    /** место последней записи у страницы; нет — история не прочитана: место назовёт машина */
+    let last: number | undefined;
+    /** идёт чтение истории или подписка: кадры ленты ждут её конца */
+    let busy = true;
+    const waiting: Frame[] = [];
+    change(() => []);
     setAsides([]);
     setLoading(true);
     setError(null);
-    seq.current = null;
-    if (!online) return void setLoading(false);
-    /** номер события, на котором прочитан разговор; null — ещё не прочитан */
-    let readAt: number | null = null;
-    const history = () =>
-      api.call(sessionHistory, { to: callsign, limit: HISTORY }).then(
-        (r) => {
+    setMore(false);
+
+    /** История: первый отрезок — с конца разговора; дочитка — после последнего места, пока отрезок не кончится. Отказ — словами на месте ленты. */
+    const read = async (first: boolean): Promise<void> => {
+      try {
+        for (let rest = true; rest; ) {
+          const r = await api.call(sessionHistory, first ? { to: callsign, limit: HISTORY } : { to: callsign, after: last ?? 0, limit: CATCH_UP });
           if (!alive) return;
-          readAt = r.seq;
-          first.current = r.events[0]?.uuid;
-          setMore(r.more);
-          setEvents((live) => mergeEvents(r.events, live));
-          setLoading(false);
-        },
-        (e) => alive && (setError(e), setLoading(false)),
-      );
-    /** дочитать пропущенное: что помнит Host — событиями, иначе разговор перечитывается */
-    const catchUp = (after: number) =>
-      act(sessionWatch, { to: callsign, after }).then((r) => {
-        if (!r || !alive) return;
-        seq.current = r.seq;
-        if (r.gap) void history();
-        else if (r.events?.length) setEvents((e) => mergeEvents(e, r.events!));
-      });
+          const seg = placed(r.records, r.troubles);
+          // до первого отрезка в ленте могут стоять только свои строки страницы
+          change((l) => (first ? [...seg, ...l] : [...l, ...seg]));
+          if (first) setMore(r.more);
+          last = Math.max(last ?? 0, r.records.at(-1)?.seq ?? 0);
+          setError(null);
+          rest = !first && r.more && r.records.length > 0;
+        }
+      } catch (e) {
+        if (alive) setError(e);
+      }
+    };
+    /** Подписка с места последней записи: записи после него и снимок живого — очередь ввода и идущие работы.
+     *  gap — следующей записи у машины уже нет: её дочитывает история, подписка идёт с нового места; не дочитала — лента идёт с места машины. */
+    const watch = async (again = true): Promise<void> => {
+      const from = last;
+      const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
+      if (!r || !alive) return;
+      if (r.gap && again) return read(false).then(() => watch(false));
+      if (r.gap) setError(new Error(`История разговора отстала от машины: записи с ${(from ?? 0) + 1} по ${r.seq} не прочитаны`));
+      // снимок заменяет прежнее живое; беды остаются: у них есть место в истории
+      const a = append(list.current.filter((e) => isLocal(e) || isRecord(e) || e.t === "trouble"), [...(r.events ?? []), ...(r.live ?? [])], from ?? r.seq);
+      last = Math.max(a.last, r.seq);
+      change(() => a.list);
+    };
+    /** Кадр ленты: события дописываются по порядку. Дыра в местах — история дочитывает, подписка идёт заново. */
+    const take = (f: Frame): void => {
+      const a = append(list.current, f.events as FeedEvent[], last ?? 0);
+      last = a.last;
+      change(() => a.list);
+      if (a.hole || (f.seq as number) > a.last) void sync(() => read(false).then(() => watch()));
+    };
+    const sync = async (what: () => Promise<void>): Promise<void> => {
+      busy = true;
+      await what();
+      busy = false;
+      // кадры, пришедшие за это время: что уже есть в ленте, не повторится
+      while (alive && !busy && waiting.length) take(waiting.shift()!);
+    };
     const onFrame = (f: Frame) => {
       if (!alive || f.type !== "session.events" || f.callsign !== callsign) return;
-      const list = f.events as SdkEvent[];
-      const at = f.seq as number;
-      if (seq.current !== null && missed(seq.current, at, list.length) > 0) void catchUp(seq.current);
-      if (seq.current !== null) seq.current = Math.max(seq.current, at);
-      setEvents((e) => mergeEvents(e, list));
+      if (busy) waiting.push(f);
+      else take(f);
     };
-    const watch = () => act(sessionWatch, { to: callsign }).then((r) => {
-      if (!r || !alive) return;
-      seq.current = r.seq;
-      // разговор прочитан раньше, чем встала подписка: что случилось между ними, кадром уже не придёт — дочитывается
-      if (readAt !== null && r.seq > readAt) void catchUp(readAt);
-      // что уже ждёт в очереди сессии — видно сразу
-      // работы, которые идут сейчас: в файле разговора их нет — их отдаёт Host со своим временем начала
-      if (r.running?.length) setEvents((e) => mergeEvents(e, r.running!));
-      if (r.queued?.length) setEvents((e) => mergeEvents(e, r.queued!.flatMap((q) => [{ type: "user", uuid: q.uuid, from: q.from, message: { role: "user", content: q.text } }, { type: "message.status", uuid: q.uuid, status: "queued" }] as SdkEvent[])));
-    });
-    let opened = false;
+
+    const history = read(true).then(() => alive && setLoading(false));
+    // машина не на связи: разговор читается из истории, смотреть и писать некому
+    if (!online) return () => void (alive = false);
     const link = api.transport.open("watch", {
       machine: machineOfCall(callsign),
       onFrame,
-      // соединение вернулось после обрыва: подписка заново и дочитка пропущенного
-      onState: (s) => {
-        if (s !== "open") return;
-        if (opened && seq.current !== null) void catchUp(seq.current);
-        // подписка — когда соединение зрителя уже стоит: закрытое перед ним (другая сессия той же машины, перезагрузка) объявляет зрителя ушедшим,
-        // и подписка, пришедшая раньше этого, снялась бы
-        if (!opened) watch();
-        opened = true;
-      },
+      // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
+      // Соединение вернулось после обрыва — подписка заново с последнего места.
+      onState: (s) => void (s === "open" && sync(() => history.then(() => watch()))),
     });
-    void history();
     return () => {
       alive = false;
       link.close();
       quietly(sessionUnwatch, { to: callsign });
     };
-  }, [callsign, online, epoch]);
+  }, [callsign, online, change]);
 
   const loadMore = useCallback(() => {
-    if (!first.current) return;
-    void act(sessionHistory, { to: callsign, before: first.current, limit: HISTORY }).then((r) => {
+    const first = list.current.find((e): e is TalkRecord => !isLocal(e) && isRecord(e))?.seq;
+    if (first === undefined) return;
+    void act(sessionHistory, { to: callsign, before: first, limit: HISTORY }).then((r) => {
       if (!r) return;
-      first.current = r.events[0]?.uuid ?? first.current;
       setMore(r.more);
-      setEvents((e) => mergeEvents(r.events, e));
+      change((l) => [...placed(r.records, r.troubles), ...l]);
     });
-  }, [callsign]);
+  }, [callsign, change]);
 
   const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice) => {
-    const id = `local-${++localSeq}`;
-    sent.current.set(id, { text, files, priority });
-    setEvents((e) => [...e, { type: "user", uuid: id, message: { role: "user", content: text }, _local: true, _state: "sending", ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) } as SdkEvent]);
+    const local = `local-${++localSeq}`;
+    sent.current.set(local, { text, files, priority });
+    const patch = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === local ? { ...e, ...p } : e)));
+    change((l) => [...l, { local, text, state: "sending", ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) }]);
     try {
       const r = await api.call(message, { to: callsign, text, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
-      sent.current.delete(id);
-      setEvents((e) => (r.uuid ? bindLocal(e, id, r.uuid, r.queued ? "queued" : "sent") : setState(e, id, r.queued ? "queued" : "sent")));
+      sent.current.delete(local);
+      const state = r.queued ? "queued" : "sent";
+      if (r.uuid) change((l) => bindLocal(l, local, r.uuid!, state));
+      else patch({ state });
       return true;
     } catch (err) {
-      setEvents((e) => setState(e, id, "lost", { _why: sayError(err) }));
+      patch({ state: "lost", why: sayError(err) });
       return false;
     }
-  }, [callsign]);
+  }, [callsign, change]);
 
   const cancel = useCallback(async (id: string) => {
     try {
       const r = await api.call(messageCancel, { to: callsign, uuid: id });
       if (!r.cancelled) return notifications.show({ message: "Сообщение уже ушло сессии", color: "orange" }), null;
-      setEvents((e) => setState(e, id, "cancelled"));
-      const was = eventsRef.current.find((e) => e.uuid === id);
-      return (was && userText(was)) || null;
+      // о снятом скажет машина куском очереди; текст — из того, что о сообщении уже есть в ленте
+      const was = list.current.find((e) => (isLocal(e) ? e.id === id : !isRecord(e) && e.t === "queue" && e.id === id && e.text !== undefined)) as { text?: string } | undefined;
+      return was?.text || null;
     } catch (err) {
       notifications.show({ title: "Не получилось", message: sayError(err), color: "red" });
       return null;
     }
   }, [callsign]);
 
-  const drop = useCallback((id: string) => (sent.current.delete(id), setEvents((e) => e.filter((x) => x.uuid !== id))), []);
+  const drop =useCallback((id: string) => (sent.current.delete(id), change((l) => l.filter((e) => !(isLocal(e) && e.local === id)))), [change]);
   const resend = useCallback((id: string) => {
     const was = sent.current.get(id);
     if (!was) return;
@@ -209,17 +226,7 @@ export function useTalk(callsign: string): Talk {
   }, [callsign]);
   const dropAside = useCallback((id: string) => setAsides((a) => a.filter((x) => x.id !== id)), []);
 
-  // разговор начат заново — история прежнего не нужна
-  // след сброса остаётся в истории: перечитанная лента его покажет, но второй раз перечитывать не станет
-  const resets = useRef(new Set<string>());
-  const reset = events.find((e) => e.type === "conversation_reset" && !(e as Msg)._seen && !resets.current.has(String(e.uuid)))?.uuid;
-  useEffect(() => {
-    if (!reset) return;
-    resets.current.add(String(reset));
-    setEpoch((n) => n + 1);
-  }, [reset]);
-
-  const view = useMemo(() => fold(events as Msg[]), [events]);
+  const view = useMemo(() => fold(events), [events]);
   return { view, events, loading, error, more, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 

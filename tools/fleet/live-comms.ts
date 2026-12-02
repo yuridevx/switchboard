@@ -5,7 +5,8 @@
 // Части (SB2_PART): talk — разговор сессий без перезапуска; mind — правила пережили сжатие (нужна модель, которая понимает прочитанное);
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
 import path from "node:path";
-import { check } from "./harness.mjs";
+import type { TalkRecord } from "@sb/protocol";
+import { callsOf, check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 /** Просьба родителю: один вызов message сервера fleet с задачей дочери. */
@@ -16,8 +17,8 @@ await check(async (t: any) => {
   const stepTalk = t.only("talk");
   const stepSwap = t.only("swap");
   const stepMind = t.only("mind");
-  /** Входящие от флота у сессии: разобранные отправитель, вид и текст. */
-  const incoming = async (s: any, from: string, kind: string): Promise<string[]> => (await s.history()).filter((e: any) => e.peer?.from === from && e.peer.kind === kind).map((e: any) => e.peer.text);
+  /** Входящие от флота у сессии: тексты записей входящего от этого отправителя с этим видом тега. */
+  const incoming = async (s: any, from: string, kind: string): Promise<string[]> => ((await s.records()) as TalkRecord[]).flatMap((r) => (r.kind === "in" && r.from === from && r.tag?.kind === kind ? [r.text] : []));
   /** Ждать, пока входящих этого вида станет больше n: новые — ответом. */
   const more = (s: any, from: string, kind: string, n: number) => {
     let seen = 0;
@@ -84,7 +85,7 @@ await check(async (t: any) => {
     return `задач у дочери ${tasks.length}, итог: ${short(results[0])}`;
   });
 
-  await stepTalk("сказанное голосом: сессии — тегом <voice> с услышанным, в истории — слова человека и пометка, тега в них нет", async () => {
+  await stepTalk("сказанное голосом: сессии — тегом <voice> с услышанным, в записи входящего — слова человека и пометка, тега в них нет", async () => {
     const s = await t.session({ name: "cm-voice" });
     const heard = "Сначала посмотрю, что \"уже\" есть";
     const words = "Стоп, сначала покажи, что там сейчас";
@@ -92,24 +93,31 @@ await check(async (t: any) => {
     // что получила модель, говорит она сама: строка её контекста с тегом
     const got = (await s.turn(script(say("{в контексте <voice heard=}")))).text;
     if (!got.includes('<voice heard="Сначала посмотрю, что &quot;уже&quot; есть">')) throw new Error(`тега с услышанным у модели нет: ${short(got, 120)}`);
-    const mine = (await s.history()).find((e: any) => e.type === "user" && e.voice);
-    if (!mine) throw new Error("в истории нет сообщения с пометкой голоса");
-    if (mine.voice.heard !== heard) throw new Error(`услышанное в истории — ${JSON.stringify(mine.voice)}`);
-    if (mine.message.content !== words) throw new Error(`слова человека в истории — ${short(String(mine.message.content), 120)}`);
+    const mine = ((await s.records()) as TalkRecord[]).find((r) => r.kind === "in" && r.voice);
+    if (mine?.kind !== "in") throw new Error("среди записей разговора нет входящего с пометкой голоса");
+    if (mine.voice!.heard !== heard) throw new Error(`услышанное в записи — ${JSON.stringify(mine.voice)}`);
+    if (mine.text !== words) throw new Error(`слова человека в записи — ${short(mine.text, 120)}`);
     // молчание до первого слова ответа — строкой журнала машины в истории флота
     const line = t.lacks("clickhouse") ? "без ClickHouse не читается" : await t.wait("строка журнала voice.turn", async () => (await t.must("log.query", { msg: "voice.turn", session: s.callsign, limit: 5 })).lines[0]);
     return `модель получила: ${short(got, 70)}; строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 
-  await stepTalk("история через сервер инструментов: подписей и счётчиков нет, номер события на месте; строка о вызове — в истории флота", async () => {
-    const raw = JSON.stringify(await t.must("session.history", { to: child.callsign, limit: 50 }));
+  // история разговоров — в ClickHouse: записи доходят туда отправкой машины, без него читать нечего
+  if (!t.lacks("clickhouse")) await stepTalk("история через сервер инструментов: сессия читает те же записи разговора, что и запрос session.history, с местом у каждой; строка о вызове — в истории флота", async () => {
+    // ход дочери кончен: история догнала разговор, когда в ней последняя запись, которая есть у машины
+    const last = ((await child.records()) as TalkRecord[]).at(-1)!.seq;
+    const asked = await child.history(last, 50);
+    const raw = JSON.stringify(asked);
     const text = (await mcp("tools/call", { name: "session_history", arguments: { to: child.callsign, limit: 50 } })).content[0].text as string;
-    for (const word of ['"signature"', '"usage"', '"modelUsage"', '"session_id"']) if (text.includes(word)) throw new Error(`в ответе модели осталось ${word}`);
-    if (!text.includes('"uuid"')) throw new Error("номера события нет");
-    // история флота лежит в ClickHouse: строка о вызове инструмента message — в data строки
-    const line = t.lacks("clickhouse") ? "без ClickHouse не читается" : await t.wait("строка журнала о вызове message родителем", async () =>
+    const told = JSON.parse(text) as { talk: string; records: TalkRecord[] };
+    const places = (rs: TalkRecord[]) => rs.map((r) => `${r.seq}:${r.kind}`).join(" ");
+    if (told.talk !== asked.talk || places(told.records) !== places(asked.records)) throw new Error(`сессии — ${told.talk}: ${places(told.records).slice(0, 120)}; запросу — ${asked.talk}: ${places(asked.records).slice(0, 120)}`);
+    if (!told.records.some((r) => r.kind === "in" && r.from === parent.callsign && r.tag?.kind === "task")) throw new Error(`задачи от ${parent.callsign} в прочитанном нет`);
+    if (text.includes('"signature"')) throw new Error("в ответе модели осталась подпись размышления");
+    // строка о вызове инструмента message — в data строки истории флота
+    const line = await t.wait("строка журнала о вызове message родителем", async () =>
       (await t.must("log.query", { msg: "tool", session: parent.callsign, limit: 20 })).lines.find((l: any) => (typeof l.data === "string" ? JSON.parse(l.data || "{}") : l.data ?? {}).tool === "message"));
-    return `знаков: странице ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
+    return `записей ${told.records.length}; знаков: запросу ${raw.length}, модели ${text.length} (${(raw.length / text.length).toFixed(1)}×); строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 
   await stepTalk("дочь с фоновой командой отвечает дважды — оба итога у родителя", async () => {
@@ -131,7 +139,7 @@ await check(async (t: any) => {
     // ход дочери стоит на воротах, пока проверка их не откроет: подмена приходит именно посреди хода
     const g = t.gate(t.machine, child.cwd);
     await parent.turn(give(child.callsign, script(tool("Bash", { command: g.command() }), say("подмена пережита: {итог 1}"))));
-    await t.wait(`${child.callsign} стоит на воротах`, async () => JSON.stringify((await child.history()).filter((e: any) => e.type === "assistant")).includes(g.id));
+    await t.wait(`${child.callsign} стоит на воротах`, async () => callsOf(await child.records(), "Bash").some((c: { input: { command?: unknown } }) => String(c.input.command).includes(g.id)));
     const keeper = `.keeper@${t.machine}`;
     const pid = (await t.must("keeper.state", { to: keeper })).host.pid;
     await t.must("host.restart", { to: keeper });
@@ -168,10 +176,10 @@ await check(async (t: any) => {
     await t.must("session.call", { to: child.callsign, method: "compact" });
     const uuid = await child.send("Назови одной строкой свой позывной во флоте и имя инструмента, которым отвечают на сообщение другой сессии (kind message).");
     const a = (await child.ended(uuid)).text;
-    // сжатие в истории — запись-пересказ (isCompactSummary): у системных записей истории вида нет; пересказ стоит до вопроса
-    const h = await child.history();
-    const summary = h.findLastIndex((e: any) => e.isCompactSummary);
-    if (summary < 0 || summary > h.findIndex((e: any) => e.uuid === uuid)) throw new Error("сжатия до вопроса в разговоре нет");
+    // сжатие в разговоре — отметка compact со сводкой; она стоит до вопроса
+    const h = (await child.records()) as TalkRecord[];
+    const summary = h.findLastIndex((r) => r.kind === "mark" && r.what === "compact");
+    if (summary < 0 || summary > h.findIndex((r) => r.kind === "in" && r.id === uuid)) throw new Error("сжатия до вопроса в разговоре нет");
     // инструмент модель называет как видит его сама — mcp__fleet__message — или коротким именем message
     // позывной модель называет с машиной или без неё (1 дек. 2026: «cm-kid-7a49d2»): шаг закрепляет, что сессия помнит своё имя, — оно до «@»
     if (!a.includes(child.callsign.split("@")[0]!) || !/(?:\b|_)message\b/.test(a)) throw new Error("ответ: " + a.slice(0, 120));

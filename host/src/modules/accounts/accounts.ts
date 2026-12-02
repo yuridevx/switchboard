@@ -12,7 +12,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, ticketNew, type Account as AccountOut, type Model, type Offer, type Protocol, type SessionState } from "@sb/protocol";
+import { CLAUDE, findModels, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, ticketNew, type Account as AccountOut, type Model, type Offer, type Protocol, type SessionState, type TalkRecord } from "@sb/protocol";
 import { limited } from "../../core/clock.ts";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
@@ -72,7 +72,6 @@ const PROBE = "проба";
 /** Настройки ключа провайдера из ответа службы ключей. */
 type KeyConfig = { protocol: string; base?: string; env?: Record<string, string>; settings?: Record<string, unknown>; cache?: number };
 /** Имя модели у записи, которую процесс написал сам (ошибка API, прерывание): модель её не давала. */
-const SYNTHETIC = "<synthetic>";
 /** Предел шага смены: сколько ждём, пока живой процесс примет новую модель, — как у остальных шагов сессии. */
 const SWAP_MS = 30_000;
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
@@ -119,8 +118,6 @@ export function make(): Module {
   const late = new Set<string>();
   /** в идущем ходе модель сменили: ответ прежней модели до конца хода — не тревога */
   const swapped = new Set<string>();
-  /** модель последнего ответа в основном разговоре: ей принадлежит размер, который вызов называет в конце */
-  const answered = new Map<string, string>();
   /** пара, только что сверенная с каталогом: проверка документа и запись о паре читают каталог один раз */
   const fresh = new Map<string, Pair>();
 
@@ -363,13 +360,13 @@ export function make(): Module {
     compacts.delete(callsign);
   }
 
-  /** Ответ модели в основном разговоре: запись кэша и сверка модели с документом. Сверяется только Claude: стороннему провайдеру модель в каждый вызов ставит машина. */
-  function said(s: SessionApi, m: { message?: { model?: string; usage?: Parameters<typeof cacheOf>[0] } }): void {
-    const model = m.message?.model;
+  /** Запись ответа модели в основном разговоре: запись кэша и сверка модели с документом. Сверяется только Claude: стороннему провайдеру модель в каждый вызов ставит машина.
+   *  Счёт токенов несёт последняя запись вызова — итоговый, каким его назвал провайдер в конце. */
+  function said(s: SessionApi, r: Extract<TalkRecord, { kind: "out" }>): void {
+    const model = r.model;
     const pair = seatOf(s).get()?.pair;
-    if (!model || model === SYNTHETIC || !pair || pair.key !== s.spec.key || pair.model !== s.spec.model) return;
-    answered.set(s.callsign, model);
-    used(s, model, pair, m.message?.usage);
+    if (!model || !pair || pair.key !== s.spec.key || pair.model !== s.spec.model) return;
+    used(s, model, pair, r.usage);
     if (pair.protocol !== CLAUDE || swapped.has(s.callsign)) return;
     const other = model === pair.model ? undefined : model;
     if (other === seatOf(s).get()?.answers) return;
@@ -382,8 +379,7 @@ export function make(): Module {
     event(MACHINE_RULES.model, s.callsign, why, s.spec.project);
   }
 
-  /** Размер запроса и прочитанное из кэша — в запись кэша. Ответ без размера записи не трогает: у путей с переводом провайдер называет размер
-   *  в конце вызова, и его несёт событие потока, а не сам ответ. */
+  /** Размер запроса и прочитанное из кэша — в запись кэша. Запись ответа без счёта её не трогает. */
   function used(s: SessionApi, model: string, pair: Pair, usage: Parameters<typeof cacheOf>[0] | undefined): void {
     if (!usage) return;
     const c = cacheOf(usage, model, pair, cacheOfSession(s), now());
@@ -683,7 +679,6 @@ export function make(): Module {
       // кэш новой модели холодный до её первого ответа; привязка к аккаунту Claude остаётся, пока провайдер тот же
       seatOf(s).set({ ...(pair.key === was?.pair?.key ? { account: was.account, at: was.at } : {}), pair, ran: was?.ran });
       caches.delete(s.callsign);
-      answered.delete(s.callsign);
       disarm(s.callsign);
       const live = s.state === "idle" || s.state === "busy" || s.state === "waiting";
       if (live) {
@@ -727,19 +722,12 @@ export function make(): Module {
       };
     },
     on: {
-      event(s, m) {
-        if (m.type === "assistant" && !m.parent_tool_use_id && !m.isReplay) said(s, m);
-        // конец вызова в основном разговоре: итоговые числа запроса
-        if (m.type === "stream_event" && !m.parent_tool_use_id && m.event?.type === "message_delta" && m.event.usage) {
-          const pair = seatOf(s).get()?.pair, model = answered.get(s.callsign);
-          if (pair && model && pair.key === s.spec.key && pair.model === s.spec.model) used(s, model, pair, m.event.usage);
-        }
+      record(s, r) {
+        if (r.under) return;
+        if (r.kind === "out") said(s, r);
         // разговор сжат: кэш написан заново, размер — после сжатия
         const c = cacheOfSession(s);
-        if (m.type === "system" && m.subtype === "compact_boundary" && c) {
-          const meta = (m.compact_metadata ?? m.compactMetadata ?? {}) as { post_tokens?: number; postTokens?: number };
-          caches.set(s.callsign, { ...c, at: now(), size: meta.post_tokens ?? meta.postTokens ?? 0 });
-        }
+        if (r.kind === "mark" && r.what === "compact" && c) caches.set(s.callsign, { ...c, at: now(), size: r.size ?? 0 });
       },
       state(s, state: SessionState) {
         if (state === "idle") {
@@ -753,7 +741,6 @@ export function make(): Module {
       removed(callsign) {
         disarm(callsign);
         caches.delete(callsign);
-        answered.delete(callsign);
         late.delete(callsign);
         swapped.delete(callsign);
       },

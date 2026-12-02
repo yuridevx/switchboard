@@ -1,5 +1,7 @@
 // Оформление карточек ленты: правки, ошибки, автораскрытие, значки, тон строк, входящие, размышление, подсказки ввода.
 import { fold } from "../chat/fold.ts";
+import { editsOf } from "../chat/tools.ts";
+import { reply, seated, use } from "../mock/convo.ts";
 import { clampSplit } from "../lib/Split.tsx";
 import { askedOf } from "../chat/answers.ts";
 import { runningOf, runTime, startedOf } from "./Dock.tsx";
@@ -7,7 +9,6 @@ import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Row, Task, Tool, View } from "../chat/fold.ts";
-import { editsOf } from "./diff.ts";
 import { FeedEnvProvider, Md, Rows, toolSecs } from "./Feed.tsx";
 import { safeHref } from "./Markdown.tsx";
 
@@ -19,8 +20,7 @@ afterEach(cleanup);
 
 const tool = (t: Partial<Tool>): Tool => ({ id: "t1", steps: [], ...t });
 const view = (tools: Tool[], tasks: Task[] = []): View => ({
-  rows: [], tools: Object.fromEntries(tools.map((t) => [t.id, t])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])), hint: "", compacting: false, thinking: null, cost: 0,
-  open: false, status: {}, stream: {}, replies: new Map(), sub: 0, n: 0,
+  rows: [], tools: Object.fromEntries(tools.map((t) => [t.id, t])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])), hint: "", compacting: false, thinking: null, open: false,
 });
 /** Лента из одного ответа с вызовами инструментов. */
 function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string } = {}) {
@@ -31,30 +31,29 @@ const rows = (list: Row[]) => render(<MantineProvider><Rows rows={list} view={vi
 const line = () => screen.getAllByRole("button", { expanded: true })[0] ?? screen.getAllByRole("button")[0]!;
 
 describe("правки", () => {
-  it("ввод инструмента разбирается в правки: Edit — одна, MultiEdit — список, NotebookEdit и Write — новый текст", () => {
-    expect(editsOf({ old_string: "a", new_string: "b" })).toEqual([{ before: "a", after: "b" }]);
-    expect(editsOf({ edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "d" }] })).toHaveLength(2);
-    expect(editsOf({ new_source: "print(1)", cell_id: "c3" })).toEqual([{ before: null, after: "print(1)" }]);
+  it("вход действия «правка» разбирается в правки: одна замена, список замен, новый текст целиком", () => {
+    expect(editsOf({ old: "a", new: "b" })).toEqual([{ before: "a", after: "b" }]);
+    expect(editsOf({ edits: [{ old: "a", new: "b" }, { old: "c", new: "d" }] })).toEqual([{ before: "a", after: "b" }, { before: "c", after: "d" }]);
     expect(editsOf({ content: "x" })).toEqual([{ before: null, after: "x" }]);
     expect(editsOf({})).toEqual([]);
   });
-  it("MultiEdit раскрыт сам и показывает каждую правку; replace_all — подсказкой «все вхождения»", () => {
-    feed([tool({ name: "MultiEdit", input: { file_path: "a.ts", replace_all: true, edits: [{ old_string: "один", new_string: "раз" }, { old_string: "два", new_string: "пара" }] }, result: { text: "ok", pics: [], error: false } })]);
+  it("список замен раскрыт сам и показывает каждую правку; «все вхождения» — подсказкой", () => {
+    feed([tool({ name: "MultiEdit", kind: "edit", input: { path: "a.ts", all: true, edits: [{ old: "один", new: "раз" }, { old: "два", new: "пара" }] }, result: { text: "ok", pics: [], error: false } })]);
     expect(document.querySelectorAll("pre.diff")).toHaveLength(2);
     expect(screen.getByText(/раз/)).toBeTruthy();
     expect(screen.getByText(/пара/)).toBeTruthy();
     expect(screen.getByText("все вхождения")).toBeTruthy();
   });
-  it("NotebookEdit показывает новый текст ячейки и её номер", () => {
-    feed([tool({ name: "NotebookEdit", input: { notebook_path: "n.ipynb", cell_id: "c3", new_source: "print(42)" } })]);
+  it("ячейка блокнота свёрнута; раскрытая показывает новый текст", () => {
+    feed([tool({ name: "NotebookEdit", kind: "edit", input: { path: "n.ipynb", content: "print(42)" } })]);
+    expect(screen.queryByText("print(42)")).toBeNull();
     fireEvent.click(screen.getAllByRole("button")[0]!);
     expect(screen.getByText("print(42)")).toBeTruthy();
-    expect(screen.getByText("ячейка c3")).toBeTruthy();
   });
   it("ошибка правки видна текстом, а не одним словом; у списка дел — тоже", () => {
     feed([
-      tool({ id: "e", name: "Edit", input: { file_path: "a.ts", old_string: "a", new_string: "b" }, result: { text: "String to replace not found in file", pics: [], error: true } }),
-      tool({ id: "w", name: "TodoWrite", input: { todos: [{ content: "дело", status: "pending" }] }, result: { text: "InputValidationError: todos", pics: [], error: true } }),
+      tool({ id: "e", name: "Edit", kind: "edit", input: { path: "a.ts", old: "a", new: "b" }, result: { text: "String to replace not found in file", pics: [], error: true } }),
+      tool({ id: "w", name: "TodoWrite", kind: "todos", input: { todos: [{ content: "дело", status: "pending" }] }, result: { text: "InputValidationError: todos", pics: [], error: true } }),
     ]);
     expect(screen.getByText("String to replace not found in file").className).toBe("tool-err");
     expect(screen.getByText("InputValidationError: todos")).toBeTruthy();
@@ -64,8 +63,8 @@ describe("правки", () => {
 describe("раскрытие", () => {
   it("правка и список дел раскрыты сами, команда — нет; нажатие сворачивает раскрытое", () => {
     feed([
-      tool({ id: "e", name: "Edit", input: { file_path: "a.ts", old_string: "было", new_string: "стало" }, result: { text: "ok", pics: [], error: false } }),
-      tool({ id: "b", name: "Bash", input: { command: "ls -la" }, result: { text: "итого 0", pics: [], error: false } }),
+      tool({ id: "e", name: "Edit", kind: "edit", input: { path: "a.ts", old: "было", new: "стало" }, result: { text: "ok", pics: [], error: false } }),
+      tool({ id: "b", name: "Bash", kind: "command", input: { command: "ls -la" }, result: { text: "итого 0", pics: [], error: false } }),
     ]);
     expect(screen.getByText(/стало/)).toBeTruthy();
     expect(screen.queryByText("итого 0")).toBeNull();
@@ -74,35 +73,35 @@ describe("раскрытие", () => {
   });
   it("субагент в ленте свёрнут и пока идёт, и с итогом — его шаги в блоке «Идут сейчас»; у идущего — чип типа и «сейчас: …»", () => {
     const task: Task = { id: "k", desc: "поиск", bg: false, started: Date.now(), last: "Grep", steps: 2 };
-    const { unmount } = feed([tool({ name: "Agent", task: "k", input: { subagent_type: "Explore", prompt: "найди вход" } })], { tasks: [task] });
+    const { unmount } = feed([tool({ name: "Agent", kind: "agent", task: "k", input: { subagent_type: "Explore", prompt: "найди вход" } })], { tasks: [task] });
     expect(screen.queryByText("найди вход")).toBeNull();
     expect(screen.getByText("Explore").className).toBe("toolchip");
     expect(screen.getByText("сейчас: Grep")).toBeTruthy();
     unmount();
-    feed([tool({ name: "Agent", input: { subagent_type: "Explore", prompt: "найди вход" }, result: { text: "нашёл", pics: [], error: false } })]);
+    feed([tool({ name: "Agent", kind: "agent", input: { subagent_type: "Explore", prompt: "найди вход" }, result: { text: "нашёл", pics: [], error: false } })]);
     expect(screen.queryByText("найди вход")).toBeNull();
   });
   it("план ждёт одобрения и свёрнут, пока его показывает карточка вопроса; команда ждёт разрешения", () => {
-    feed([tool({ id: "p", name: "ExitPlanMode", input: { plan: "шаг первый" } }), tool({ id: "b", name: "Bash", input: { command: "rm x" } })], { waiting: "p" });
+    feed([tool({ id: "p", name: "ExitPlanMode", kind: "plan", input: { plan: "шаг первый" } }), tool({ id: "b", name: "Bash", kind: "command", input: { command: "rm x" } })], { waiting: "p" });
     expect(screen.getByText("ждёт одобрения")).toBeTruthy();
     expect(screen.queryByText("шаг первый")).toBeNull();
     cleanup();
-    feed([tool({ id: "b", name: "Bash", input: { command: "rm x" } })], { waiting: "b" });
+    feed([tool({ id: "b", name: "Bash", kind: "command", input: { command: "rm x" } })], { waiting: "b" });
     expect(screen.getByText("ждёт разрешения")).toBeTruthy();
   });
 });
 
 describe("подсказки ввода", () => {
-  it("Bash — описание и «$», PowerShell — «PS>»; у поиска в сети — его запрос", () => {
+  it("команда — описание и «$» у любого харнеса; у страницы из сети — что на ней искали", () => {
     feed([
-      tool({ id: "b", name: "Bash", input: { command: "ls", description: "Список файлов" } }),
-      tool({ id: "p", name: "PowerShell", input: { command: "dir" } }),
-      tool({ id: "f", name: "WebFetch", input: { url: "https://example.com", prompt: "что на странице" } }),
+      tool({ id: "b", name: "Bash", kind: "command", input: { command: "ls", description: "Список файлов" } }),
+      tool({ id: "p", name: "run_command", kind: "command", input: { command: "dir" } }),
+      tool({ id: "f", name: "WebFetch", kind: "fetch", input: { url: "https://example.com", prompt: "что на странице" } }),
     ]);
     for (const b of screen.getAllByRole("button", { expanded: false })) fireEvent.click(b);
     expect(screen.getByText("Список файлов").className).toBe("toolhint");
     expect(screen.getByText("$ ls")).toBeTruthy();
-    expect(screen.getByText("PS> dir")).toBeTruthy();
+    expect(screen.getByText("$ dir")).toBeTruthy();
     expect(screen.getByText("что на странице").className).toBe("toolhint");
   });
 });
@@ -126,11 +125,11 @@ describe("значки и тон", () => {
 });
 
 describe("входящие и размышление", () => {
-  it("сообщение сессии — разметкой, со значком и режимом словами; длинное сворачивается обратно", async () => {
-    rows([{ k: "in", key: "1", via: "session", from: "pen@wsl", tag: "bypassPermissions", text: "**готово** " + "я".repeat(1000), at: "12:00" }]);
+  it("сообщение сессии — разметкой, со значком; ждёт в очереди — помечено; длинное сворачивается обратно", async () => {
+    rows([{ k: "in", key: "1", via: "session", from: "pen@wsl", text: "**готово** " + "я".repeat(1000), at: "12:00", state: "queued" }]);
     expect((await screen.findByText("готово")).tagName).toBe("STRONG");
     expect(document.querySelector('[data-icon="messages-square"]')).toBeTruthy();
-    expect(screen.getByText(/разрешено всё/)).toBeTruthy();
+    expect(screen.getByText(/12:00 · в очереди/)).toBeTruthy();
     expect(document.querySelector(".peer-clamp")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "показать всё" }));
     expect(document.querySelector(".peer-clamp")).toBeNull();
@@ -169,23 +168,26 @@ describe("разметка", () => {
 
 describe("«Идут сейчас»: время и вид", () => {
   const T0 = Date.parse("2026-11-10T12:00:00Z"), MIN = 60_000;
-  const agent = (id: string, extra: object) => ({ type: "assistant", uuid: "a-" + id, ...extra, message: { id: "m-" + id, role: "assistant", content: [{ type: "tool_use", id, name: "Task", input: { description: "Права службы оплаты", subagent_type: "Explore", prompt: "проверь" } }] } });
+  /** Вызов субагента записью ответа: время записи — время машины. */
+  const agent = (id: string, at: number) => reply([use(id, "Task", "agent", { description: "Права службы оплаты", subagent_type: "Explore", prompt: "проверь" })], at);
+  const feedOf = (events: Parameters<typeof seated>[0]) => fold(seated(events, "audit@server"));
   it("время строки — от начала работы на машине, а не от открытия страницы: началось 5 минут назад — «5 мин», и столько же после перечитывания ленты", () => {
-    const events = [agent("ag1", { timestamp: new Date(T0 - 5 * MIN).toISOString() }), { type: "system", subtype: "task_started", uuid: "s1", task_id: "t1", tool_use_id: "ag1", description: "Права службы оплаты", task_type: "local_agent", timestamp: new Date(T0 - 5 * MIN).toISOString() }];
-    const first = runningOf(fold(events as never));
+    const events = [agent("ag1", T0 - 5 * MIN), { t: "task" as const, id: "t1", call: "ag1", title: "Права службы оплаты", agent: true, at: T0 - 5 * MIN }];
+    const first = runningOf(feedOf(events));
     expect(first).toHaveLength(1);
     expect(startedOf(first[0]!)).toBe(T0 - 5 * MIN);
     expect(runTime(first[0]!, T0)).toBe(runTime({ id: "x", task: { id: "x", desc: "", bg: false, started: T0 - 5 * MIN } }, T0));
     expect(runTime(first[0]!, T0)).toMatch(/^5 мин/);
     // та же лента, свёрнутая позже (страницу открыли заново): начало то же
-    expect(startedOf(runningOf(fold(events as never))[0]!)).toBe(T0 - 5 * MIN);
+    expect(startedOf(runningOf(feedOf(events))[0]!)).toBe(T0 - 5 * MIN);
   });
-  it("живое событие без timestamp берёт время машины из at; субагент без события задачи — время своего вызова; времени нет нигде — строка без времени, а не «0 с»", () => {
-    const live = runningOf(fold([agent("ag2", { at: T0 - 3 * MIN }), { type: "system", subtype: "task_started", uuid: "s2", task_id: "t2", tool_use_id: "ag2", description: "x", task_type: "local_agent", at: T0 - 2 * MIN }] as never));
+  it("работа считает время от своего начала на машине; субагент без куска работы — от времени своего вызова; начала нет нигде — строка без времени, а не «0 с»", () => {
+    const live = runningOf(feedOf([agent("ag2", T0 - 3 * MIN), { t: "task", id: "t2", call: "ag2", title: "x", agent: true, at: T0 - 2 * MIN }]));
     expect(startedOf(live[0]!)).toBe(T0 - 2 * MIN);
-    const bare = runningOf(fold([agent("ag3", { at: T0 - 4 * MIN })] as never));
+    const bare = runningOf(feedOf([agent("ag3", T0 - 4 * MIN)]));
     expect(startedOf(bare[0]!)).toBe(T0 - 4 * MIN);
-    const blind = runningOf(fold([agent("ag4", {})] as never));
+    // фоновая работа, начала которой харнес не назвал
+    const blind = runningOf(feedOf([{ t: "task", id: "bg", title: "npm run dev", bg: true }]));
     expect(startedOf(blind[0]!)).toBeUndefined();
     expect(runTime(blind[0]!, T0)).toBe("");
   });

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Наблюдение первого класса и находки архива: ряды и числа Host, машины в сводке здоровья, оповещения о машине и сессии,
 // переход к найденной записи, сводка архива, время замера лимитов, номера сообщений вызова.
-import { accountList, CLAUDE, createApi, HostMetrics, keysList, machineMetrics, obsHealth, obsSeries, pointsList, pointsStats, type Account } from "@sb/protocol";
+import { accountList, CLAUDE, createApi, HostMetrics, keysList, machineMetrics, obsHealth, obsSeries, pointsHistory, pointsList, pointsStats, type Account } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "./shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -13,7 +13,9 @@ import * as apiModule from "./api.ts";
 import { columns } from "./lib/accounts.ts";
 import { hostLine, HostNumbers, seriesPoints, sessionsWord } from "./lib/metrics.tsx";
 import { createMock } from "./mock/fleet.ts";
+import { fold } from "./chat/fold.ts";
 import { runsOfRecord, statsLines } from "./screens/Archive.tsx";
+import { recordsOf } from "./screens/archive/records.ts";
 import { Machine } from "./screens/Machine.tsx";
 import { alertsToSave } from "./screens/settings/Fleetwide.tsx";
 import { callParts } from "./screens/settings/Proxy.tsx";
@@ -85,11 +87,12 @@ describe("оповещения о сбоях", () => {
 
 describe("архив: найденная запись и сводка", () => {
   it("строки найденной записи идут отдельным куском; без записи лента — один кусок", () => {
-    const rows = [{ key: "u1:0" }, { key: "u2:0" }, { key: "u2:1" }, { key: "u3:0" }, { key: "r7" }];
-    expect(runsOfRecord(rows, "u2").map((r) => [r.hit, r.rows.map((x) => x.key)])).toEqual([[false, ["u1:0"]], [true, ["u2:0", "u2:1"]], [false, ["u3:0", "r7"]]]);
+    // событие файла разговора даёт записи на местах 2 и 3: их строки — найденный кусок
+    const rows = [{ key: "1:0" }, { key: "2:0" }, { key: "2:1" }, { key: "3:0" }, { key: "4:0" }, { key: "l7" }];
+    expect(runsOfRecord(rows, [2, 3]).map((r) => [r.hit, r.rows.map((x) => x.key)])).toEqual([[false, ["1:0"]], [true, ["2:0", "2:1", "3:0"]], [false, ["4:0", "l7"]]]);
     expect(runsOfRecord(rows).map((r) => r.hit)).toEqual([false]);
-    // номер другой записи с тем же началом не цепляется
-    expect(runsOfRecord([{ key: "u22:0" }], "u2")[0]!.hit).toBe(false);
+    // место другой записи с тем же началом не цепляется
+    expect(runsOfRecord([{ key: "22:0" }], [2])[0]!.hit).toBe(false);
   });
   it("мок: поиск называет запись с найденным словом и строку с окружением", async () => {
     const api = quiet();
@@ -101,6 +104,12 @@ describe("архив: найденная запись и сводка", () => {
     const withRecord = found.sessions.filter((s) => s.hitUuid);
     expect(withRecord.length).toBeGreaterThan(0);
     for (const s of withRecord) expect(s.hit!.toLowerCase()).toContain(word);
+    // найденное событие файла разговора страница переводит в записи: по его номеру лента архива находит их строки
+    const s = withRecord[0]!;
+    const talk = recordsOf((await api.call(pointsHistory, { sid: s.sid, limit: 200 })).events, s.sid, s.callsign, s.owner);
+    const hit = runsOfRecord(fold(talk.events).rows, talk.places.get(s.hitUuid!)).filter((r) => r.hit);
+    expect(hit).toHaveLength(1);
+    expect(JSON.stringify(hit[0]!.rows).toLowerCase()).toContain(word);
   });
   it("сводка архива: всего и по машинам, пустые машины не показаны, большие первыми", async () => {
     const st = await quiet().call(pointsStats, {});

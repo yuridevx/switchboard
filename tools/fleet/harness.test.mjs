@@ -19,8 +19,11 @@ function fleet({ mode = "instant" } = {}) {
     else sessions[cs] = { ...sessions[cs], ...row };
     onFrame({ type: "roster.delta", rev: ++rev, sessions: [{ callsign: cs, row: row === null ? null : sessions[cs] }] });
   };
+  /** Запись разговора сессии: место ставит поддельный флот, как ядро машины. */
+  const rec = (cs, r) => void history[cs].push({ talk: "t-" + cs, seq: history[cs].length + 1, at: 0, session: cs, ...r });
   const end = (cs, k) => {
-    history[cs].push({ type: "assistant", uuid: "a" + k, message: { content: [{ type: "text", text: "ответ " + k }] } }, { type: "result", uuid: "r" + k });
+    rec(cs, { kind: "out", harness: "claude", parts: [{ t: "text", text: "ответ " + k }] });
+    rec(cs, { kind: "end", stop: "done", text: "ответ " + k });
     push(cs, { state: "idle" });
   };
   const on = {
@@ -40,16 +43,18 @@ function fleet({ mode = "instant" } = {}) {
     },
     message(f) {
       const k = ++n, cs = f.to;
-      history[cs].push({ type: "user", uuid: "u" + k });
+      rec(cs, { kind: "in", id: "u" + k, text: f.text });
       push(cs, { state: "busy" });
       const gate = /\[ -f '([^']+)' \]/.exec(parse(f.text)?.[0]?.fields?.command ?? "")?.[1];
       if (gate) {
-        history[cs].push({ type: "assistant", uuid: "t" + k, message: { content: [{ type: "tool_use", name: "Bash", input: { command: parse(f.text)[0].fields.command } }] } });
+        rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: "t" + k, tool: "Bash", kind: "command", input: { command: parse(f.text)[0].fields.command } }] });
         held.push({ cs, k, gate });
       } else if (mode === "instant") end(cs, k);
       return { uuid: "u" + k };
     },
-    "session.history": (f) => ({ events: history[f.to].slice(-(f.limit ?? 50)), more: false, seq: 0 }),
+    // хвост файла разговора машины после места: записей после него нет — ответ без events
+    "session.watch": (f) => ({ seq: history[f.to].length, ...(history[f.to].length > f.after ? { events: history[f.to].slice(f.after) } : {}) }),
+    "session.unwatch": () => ({}),
     "session.remove": (f) => (push(f.to, null), {}),
     "project.set": () => ({}),
     whoami: () => ({ person: "~t@box.test" }),
@@ -103,7 +108,7 @@ test("ход короче опроса: ход прошёл раньше отв�
   assert.equal(code, 0);
   assert.equal(first.text, "ответ 2");
   assert.equal(second.text, "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
-  assert.equal(second.events.at(-1).type, "result");
+  assert.equal(second.records.at(-1).kind, "end");
   assert.equal(s.clock.now(), new FakeClock().now()); // ни одного ожидания по времени
 });
 
@@ -216,7 +221,7 @@ test("«посреди хода» держится: ход стоит на ша�
   }));
   assert.equal(code, 0);
   assert.equal(during, "busy");
-  assert.equal(reply.events.at(-1).type, "result");
+  assert.equal(reply.records.at(-1).kind, "end");
   assert.equal((await s.t.picture).sessions?.["talk-abc123@m1"], undefined); // сессия убрана
 });
 
@@ -257,7 +262,7 @@ test("дело красного шага: шаг и причина, запрос
   assert.deepEqual(c.calls.map((q) => [q.type, q.ok, q.word]).slice(0, 2), [["нет такого запроса", false, "unknown_type"], ["message", true, undefined]]);
   assert.ok(!c.calls.some((q) => q.type === "whoami"));
   for (const q of c.calls) assert.ok(s.calls.some((f) => f.type === q.type && f.trace === q.trace), `trace запроса ${q.type} не тот, что ушёл флоту`);
-  assert.deepEqual(c.sessions.map((x) => [x.callsign, x.row.state, x.tail.at(-1).type]), [["rw-abc123@m1", "busy", "user"]]);
+  assert.deepEqual(c.sessions.map((x) => [x.callsign, x.row.state, x.tail.at(-1).kind, x.tail.at(-1).text]), [["rw-abc123@m1", "busy", "in", "пиши"]]);
 
   const green = stand();
   await green.finish(green.t.run(async (t) => { await t.step("шаг", async () => {}); }));

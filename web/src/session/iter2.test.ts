@@ -2,6 +2,7 @@
 import type { Ask, MachineRow, SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { fold } from "../chat/fold.ts";
+import { type Ev, seated } from "../mock/convo.ts";
 import { rowMark } from "../common.tsx";
 import { groupsByMachine, holderOf, litOf, matches, treeOf, whyMine } from "../lib/work.ts";
 import { tabInto } from "../shell/NewSession.tsx";
@@ -14,6 +15,7 @@ import { showKind, svgUrl } from "./html.tsx";
 import { pairRows } from "./Inspector.tsx";
 
 const ME = "~yuri@example.com";
+const T = 1_800_000_000_000;
 const row = (callsign: string, r: Partial<SessionRow> & { parent?: string; wing?: string; pieces?: string[] } = {}): SessionRow => {
   const { parent, wing, pieces, ...rest } = r;
   // как на машине: сессию, открытую сессией, ядро записывает её дочерью
@@ -152,12 +154,17 @@ describe("лента", () => {
     expect(svgUrl("<svg/>")).toBe("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E");
   });
   it("итог вопроса — строкой ленты: кто ответил и чем; ход снял вопрос — «вопрос снят»; ответ из уведомления помечен", () => {
-    const v = fold([
-      { type: "ask.answered", uuid: "a1", ask: "q1", kind: "question", by: "phone" + ME, answer: { answers: { "Ветка?": "main" } }, via: "push", at: 1 },
-      { type: "ask.answered", uuid: "a2", ask: "q2", kind: "permission", by: "pult~anya@example.com", answer: { action: "deny", message: "не трогай dist" }, at: 2 },
-      { type: "ask.answered", uuid: "a3", ask: "q3", kind: "plan", answer: "cancelled", at: 3 },
-    ]);
-    expect(v.rows.map((r) => (r.k === "line" ? r.text + (r.dim ?? "") : r.k))).toEqual(["отвечено: main · phone yuri · из уведомления", "отвечено: отклонить: не трогай dist · pult anya", "вопрос снят"]);
+    // отметка разговора answer: кто ответил и чем. Сам вопрос в отметке есть — карточка; нет вопроса, или ход его снял, — строка
+    const answered = (id: string, by: string | undefined, asked: { q?: unknown; answer?: unknown; via?: "push" }): Ev => ({ kind: "mark", what: "answer", id, ...(by ? { by } : {}), asked: { q: undefined, ...asked }, at: T });
+    const plan = { id: "q3", kind: "plan", text: "## План", at: T };
+    const v = fold(seated([
+      answered("q1", "phone" + ME, { answer: { answers: { "Ветка?": "main" } }, via: "push" }),
+      answered("q2", "pult~anya@example.com", { q: { id: "q2", kind: "form", text: "Доступ", at: T }, answer: { action: "decline" } }),
+      answered("q3", undefined, { q: plan, answer: "cancelled" }),
+      answered("q4", "pult" + ME, { q: { id: "q4", kind: "question", text: "Ветка?", options: [{ label: "main" }, { label: "dev" }], at: T }, answer: { answers: { "Ветка?": "dev" } } }),
+    ], "site@laptop"));
+    expect(v.rows.slice(0, 3).map((r) => (r.k === "line" ? r.text + (r.dim ?? "") : r.k))).toEqual(["отвечено: main · phone yuri · из уведомления", "отвечено: отказ · pult anya", "вопрос снят"]);
+    expect(v.rows[3]).toMatchObject({ k: "asked", kind: "question", qs: [{ question: "Ветка?", options: ["main", "dev"], chosen: ["dev"] }], who: "pult yuri" });
     expect(askOutcome({ kind: "plan", by: "pult" + ME, answer: { action: "allow_always" } }, ME)).toEqual({ text: "отвечено: одобрить и разрешать правки", dim: " · вы (pult)" });
     expect(askOutcome({ kind: "form", answer: { action: "accept", content: { a: 1 } } }).text).toBe("отвечено: форма заполнена");
   });

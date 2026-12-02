@@ -1,7 +1,7 @@
 // Хранилище Host: store/<модуль>.json — { machine, sessions: { callsign: … } }, store/core.json — { sessions: [запись] }. Запись сразу: временный файл и rename.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SessionState, Spec } from "@sb/protocol";
+import type { EngineRecord, SessionState, Spec } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
@@ -29,6 +29,8 @@ export type CoreRecord = {
    *  очистка и смена харнеса разговор флота не меняют; у копии он новый */
   talk?: string;
   seq?: number;
+  /** входящие, которые ход ещё не взял, по номеру сообщения: процесс переживает подмену Host, и взять их может уже при новом */
+  waiting?: Record<string, EngineRecord>;
 };
 
 type Sections = { machine?: unknown; sessions?: Record<string, unknown> };

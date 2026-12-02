@@ -206,35 +206,35 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   /* ===== Рабочие сессии: с ними человек говорит на экране «Документы» ===== */
   const open = (callsign: string, name: string, title: string, seed: Ev[]) => {
     c.sessions[callsign] = c.row(callsign, "idle", name, { title, last: c.T - 3 * HOUR, cwd: `~/projects/${name}`, pieces: ["base"], context: 0.18 });
-    c.talk(callsign).push(...seed);
+    c.emit(callsign, seed);
   };
   {
     const a = uid("t"), t = c.T - 3 * HOUR - 4 * MIN;
     open("show@server", "bot", "Срезы и страницы", [
       said("[Бот]\nПокажи, как баг идёт от входа до ревью", t),
-      reply([text("Соберу путь из устава фабрики и тикетов за неделю."), use(a, "Bash", { command: "node tools/draw-flow.mjs bug --days 7", description: "Путь бага по уставу и тикетам" })], t + 5_000),
+      reply([text("Соберу путь из устава фабрики и тикетов за неделю."), use(a, "Bash", "command", { command: "node tools/draw-flow.mjs bug --days 7", description: "Путь бага по уставу и тикетам" })], t + 5_000),
       got(a, "pages/flow-bug.html  9,4 КБ\nшагов 5 · тикетов 41", t + 21_000),
       reply([text("Нарисовал срез «Как баг идёт от входа до ревью» — он в корне проекта.\n\nНа нём видно закреплённое из устава и из самого среза. Одно предлагаю вписать в устав: **баг без места в коде к кодерам не идёт**. Сейчас груминг такие пропускает.")], t + 26_000),
-      done(t + 27_000, 27_000, 0.09, 2, 31_000),
+      done(t + 27_000, 27_000),
     ]);
     const b = uid("t"), u = c.T - 2 * 24 * HOUR;
     open("show@laptop", "sb", "Срезы и страницы", [
       said("[Switchboard]\nПокажи, как запрос идёт от страницы до сессии", u),
-      reply([text("Соберу путь из договора и манифестов частей."), use(b, "Bash", { command: "node tools/draw-flow.mjs request", description: "Путь запроса по договору" })], u + 4_000),
+      reply([text("Соберу путь из договора и манифестов частей."), use(b, "Bash", "command", { command: "node tools/draw-flow.mjs request", description: "Путь запроса по договору" })], u + 4_000),
       got(b, "pages/flow-request.html  8,1 КБ\nчастей 4", u + 15_000),
       reply([text("Нарисовал срез «Как запрос идёт от страницы до сессии». Предлагаю вписать в устав: **страница не ходит в платформу мимо служб** — гейт импортов это уже проверяет.")], u + 19_000),
-      done(u + 20_000, 20_000, 0.07, 2, 28_000),
+      done(u + 20_000, 20_000),
     ]);
   }
   open("cto@server", "bot", "СТО", [
     said("Разбери, почему эталоны луж красные, и нарисуй разбор страницей.", c.T - 21 * HOUR),
     reply([text("Четыре эталона из шести красные по одной причине: бот дочитывает умение и только потом уходит из лужи. Разбор — документ «Почему лужи красные» на месте «Лужи и огонь».")], c.T - 20 * HOUR),
-    done(c.T - 20 * HOUR + 1_000, 61_000, 0.31, 6, 44_000),
+    done(c.T - 20 * HOUR + 1_000, 61_000),
   ]);
   open("arch@laptop", "sb", "Архитектор", [
     said("Сверь манифесты частей с графом импортов.", c.T - 30 * HOUR),
     reply([text("Сверил: импортов мимо контракта нет, объявленные зависимости совпадают с настоящими.")], c.T - 30 * HOUR + 40_000),
-    done(c.T - 30 * HOUR + 41_000, 41_000, 0.12, 3, 37_000),
+    done(c.T - 30 * HOUR + 41_000, 41_000),
   ]);
   /** Рабочей сессией может быть любая сессия проекта: её фабрика — фабрика её проекта. */
   const siteOf = (callsign: string) => { const p = c.sessions[callsign]?.spec.project; return p && sites[p] ? p : undefined; };
@@ -267,14 +267,14 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       // проверки у сказанного словами ещё нет: её напишет фабрика
       s.thens[id] = { note: "проверку напишет фабрика" };
       put(s, { ...target, offers: [...offersOf(s, target.doc), offer] }, callsign, talk);
-      return [reply([text(`Нарисовал в документе «${target.title}»: **${offer.text}**.\n\nПроверки у этого пока нет: после вашего «да» оно будет держаться на слове, а фабрика получит тикет её написать.`)], now()), done(now(), 4_000, 0.02, 1, 33_000)];
+      return [reply([text(`Нарисовал в документе «${target.title}»: **${offer.text}**.\n\nПроверки у этого пока нет: после вашего «да» оно будет держаться на слове, а фабрика получит тикет её написать.`)], now()), done(now(), 4_000)];
     }];
     // слова к документу, который мок умеет перерисовать: новая версия страницы и предложения на ней
     const again = row ? s.redraw[row.id] : undefined;
     if (row && again) {
       const a = uid("t");
       return [
-        () => [reply([text("Понял. Перерисую срез: добавлю шаг до груминга и покажу, что через него идёт."), use(a, "Bash", { command: "node tools/draw-flow.mjs bug --days 7 --step dedupe", description: "Перерисовать путь бага с новым шагом" })], now())],
+        () => [reply([text("Понял. Перерисую срез: добавлю шаг до груминга и покажу, что через него идёт."), use(a, "Bash", "command", { command: "node tools/draw-flow.mjs bug --days 7 --step dedupe", description: "Перерисовать путь бага с новым шагом" })], now())],
         () => {
           delete s.redraw[row.id];
           // страница перерисована по комментариям: они на неё отвечены
@@ -284,7 +284,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
           put(s, { ...asPut(row, "между инбоксом и грумингом встал шаг «Дедуп»"), page: again.page, offers: [...offersOf(s, row.id), ...add.map((p) => ({ id: p.id, text: p.text, ...(p.held ? { held: p.held } : {}) }))] }, callsign, talk);
           return [got(a, "pages/flow-bug.html  10,2 КБ\nшагов 6 · предложений 2", now())];
         },
-        () => [reply([text("Перерисовал: между инбоксом и грумингом встал шаг «Дедуп».\n\nЧтобы так и осталось, предлагаю закрепить две части — они ждут слова на странице:\n\n1. **Повтор открытого бага дописывается в него заметкой, а не новым тикетом**\n2. **К кодерам баг идёт только после дедупа**\n\nРоли «Дедуп» в уставе ещё нет: после вашего «да» её заведёт СТО.")], now()), done(now(), 9_000, 0.06, 2, 36_000)],
+        () => [reply([text("Перерисовал: между инбоксом и грумингом встал шаг «Дедуп».\n\nЧтобы так и осталось, предлагаю закрепить две части — они ждут слова на странице:\n\n1. **Повтор открытого бага дописывается в него заметкой, а не новым тикетом**\n2. **К кодерам баг идёт только после дедупа**\n\nРоли «Дедуп» в уставе ещё нет: после вашего «да» её заведёт СТО.")], now()), done(now(), 9_000)],
       ];
     }
     // комментарии к секциям документа — строки «имя секции»: слова. Сессия правит секции и кладёт новую версию: «не закрепляй»
@@ -300,20 +300,20 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
           s.notes = s.notes.filter((n) => n.page !== row.id);
           put(s, { ...asPut(row, freed.length === asked.length ? "секции стали рабочими" : "секции поправлены по комментариям"), offers: offersOf(s, row.id) }, callsign, talk);
           const left = asked.length - freed.length;
-          return [reply([text([freed.length ? `Рабочими стали: ${freed.length}.` : "", left ? `Поправил и положил новую версию — ${left === 1 ? "секция снова ждёт" : "секции снова ждут"} вашего слова.` : ""].filter(Boolean).join(" "))], now()), done(now(), 6_000, 0.03, 2, 34_000)];
+          return [reply([text([freed.length ? `Рабочими стали: ${freed.length}.` : "", left ? `Поправил и положил новую версию — ${left === 1 ? "секция снова ждёт" : "секции снова ждут"} вашего слова.` : ""].filter(Boolean).join(" "))], now()), done(now(), 6_000)];
         },
       ];
     }
-    if (row) return [() => [reply([text(`Записал к документу «${row.title}». В прототипе по комментариям перерисовывается только срез «Как баг идёт от входа до ревью».`)], now()), done(now(), 3_000, 0.01, 1, 33_000)]];
+    if (row) return [() => [reply([text(`Записал к документу «${row.title}». В прототипе по комментариям перерисовывается только срез «Как баг идёт от входа до ревью».`)], now()), done(now(), 3_000)]];
     // просьба показать: новый срез на месте, о котором речь; в нём ничего не закреплено — он одноразовый
     const a = uid("t"), id = `view-${++views}`, title = cap(words.replace(/^(покажи|нарисуй|покажите)[,:]?\s+/i, "").replace(/[.?!]+$/, "")) || "Срез", page = draw(name, id, title, place), code = /deps/.test(page);
     return [
-      () => [reply([text(code ? `Соберу срез из графа импортов — только «${where}» и его соседи.` : "Соберу срез из устава фабрики и тикетов за неделю."), use(a, "Bash", { command: code ? `node tools/draw-deps.mjs ${place.split("/")[0] || "."}` : "node tools/draw-flow.mjs --days 7", description: code ? "Соседи системы по графу импортов" : "Путь работы по уставу и тикетам" })], now())],
+      () => [reply([text(code ? `Соберу срез из графа импортов — только «${where}» и его соседи.` : "Соберу срез из устава фабрики и тикетов за неделю."), use(a, "Bash", "command", { command: code ? `node tools/draw-deps.mjs ${place.split("/")[0] || "."}` : "node tools/draw-flow.mjs --days 7", description: code ? "Соседи системы по графу импортов" : "Путь работы по уставу и тикетам" })], now())],
       () => {
         put(s, { doc: id, place, kind: VIEW, title, about: `Показывает: ${title.charAt(0).toLowerCase()}${title.slice(1)}`, page, why: "документ", made: { from: code ? "код" : "устав фабрики · тикеты за 7 дней", by: callsign, commit: s.commit } }, callsign, talk);
         return [got(a, `pages/${id}.html  8,7 КБ`, now())];
       },
-      () => [reply([text(`Нарисовал срез «${title}» — он лежит на месте «${where}». В нём ничего не закреплено: он одноразовый.\n\nСкажите на нём, что должно быть иначе, — перерисую и предложу, что закрепить.`)], now()), done(now(), 8_000, 0.05, 2, 35_000)],
+      () => [reply([text(`Нарисовал срез «${title}» — он лежит на месте «${where}». В нём ничего не закреплено: он одноразовый.\n\nСкажите на нём, что должно быть иначе, — перерисую и предложу, что закрепить.`)], now()), done(now(), 8_000)],
     ];
   };
 

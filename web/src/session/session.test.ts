@@ -1,10 +1,10 @@
-// Разговор с сессией: чистая логика — свёртка ленты, статусы своих сообщений, номера ленты, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { createApi, message, messageCancel, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, type Ask, type Frame, type MachineRow, type SessionRow } from "@sb/protocol";
+// Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
+import { createApi, message, messageCancel, notice, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, type Ask, type Frame, type Live, type MachineRow, type SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
-import { fold, todoProgress } from "../chat/fold.ts";
+import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
-import { researchTurn, siteTurn } from "../mock/convo.ts";
+import { done, type Ev, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
 import { freeName, nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, answeredAll, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
@@ -12,83 +12,115 @@ import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { mergeLater } from "./doc.ts";
 import { arrange, offersOf, offerWord } from "./ModelPicker.tsx";
 import { showKind, textOf } from "./html.tsx";
-import { bindLocal, draft, mergeEvents, missed } from "./talk.ts";
+import { append, bindLocal, draft } from "./talk.ts";
 
 const T = 1_800_000_000_000;
 const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
-const say = (uuid: string, text: string, extra = {}) => ({ type: "user", uuid, message: { role: "user", content: text }, ...extra });
-const reply = (uuid: string, text: string) => ({ type: "assistant", uuid, message: { id: "m" + uuid, content: [{ type: "text", text }] } });
-const delta = (type: "text_delta" | "thinking_delta", text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: type === "text_delta" ? { type, text } : { type, thinking: text } } });
+/** Лента из записей и живых кусков: места записям ставятся по порядку, как у ядра Host. */
+const feed = (...events: Ev[]) => fold(seated(events, "site@laptop"));
+const delta = (part: "text" | "think", said: string, under?: string): Live => ({ t: "delta", part, text: said, ...(under ? { under } : {}) });
+const waits = (id: string, status: "queued" | "cancelled", more: object = {}): Live => ({ t: "queue", id, status, ...more });
 
 describe("лента: живой ответ", () => {
-  it("поток: текст растёт с пометкой «идёт»; готовое сообщение заменяет его без пометки", () => {
-    const start = { type: "stream_event", event: { type: "message_start", message: { id: "msg1" } } };
-    const live = fold([say("1", "Привет"), start, delta("thinking_delta", "Думаю"), delta("text_delta", "Пишу "), delta("text_delta", "ответ")]);
+  it("печать: текст растёт с пометкой «идёт»; запись ответа встаёт на её место без пометки", () => {
+    const live = feed(say("Привет", T), delta("think", "Думаю"), delta("text", "Пишу "), delta("text", "ответ"));
     const r = live.rows.at(-1)!;
     expect(r).toMatchObject({ k: "reply", parts: [{ k: "think", text: "Думаю", live: true }, { k: "text", text: "Пишу ответ", live: true }] });
-    const done = fold([say("1", "Привет"), start, delta("text_delta", "Пишу ответ"), { type: "assistant", uuid: "2", message: { id: "msg1", content: [{ type: "text", text: "Пишу ответ целиком" }] } }]);
-    expect(done.rows.at(-1)).toMatchObject({ k: "reply", parts: [{ k: "text", text: "Пишу ответ целиком" }] });
+    const done = feed(say("Привет", T), delta("text", "Пишу ответ"), reply([text("Пишу ответ целиком")], T));
+    expect(done.rows).toHaveLength(2);
+    expect(done.rows.at(-1)).toMatchObject({ k: "reply", key: "2:0", parts: [{ k: "text", text: "Пишу ответ целиком" }] });
     expect((done.rows.at(-1) as any).parts[0].live).toBeUndefined();
   });
+  // чьё: код — один вызов модели харнес отдаёт несколькими записями: запись снимает только ту печать, которую несёт сама
+  it("запись рассуждения не гасит текст, который ещё печатается; запись стоит раньше печати", () => {
+    const v = feed(say("Привет", T), delta("think", "Думаю"), delta("text", "Пишу"), { kind: "out", harness: "claude", model: "claude-fable-5-2", parts: [{ t: "think", text: "Думаю целиком" }], at: T });
+    expect(v.rows.slice(1)).toMatchObject([{ k: "reply", key: "2:0", parts: [{ k: "think", text: "Думаю целиком" }] }, { k: "reply", parts: [{ k: "text", text: "Пишу", live: true }] }]);
+  });
+  it("печать субагента идёт в карточку его вызова; конец хода гасит печать, текст остаётся", () => {
+    const v = feed(say("Найди", T), reply([use("a1", "Task", "agent", { description: "поиск" })], T), delta("text", "Ищу", "a1"), delta("text", "Отвечу"), { kind: "end", stop: "interrupted", at: T });
+    expect(v.tools.a1!.steps).toMatchObject([{ k: "reply", parts: [{ k: "text", text: "Ищу", live: false }] }]);
+    expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "reply", "sys"]);
+    expect(v.rows[2]).toMatchObject({ parts: [{ k: "text", text: "Отвечу", live: false }] });
+  });
   it("«Размышляет…» и «Сжимаю контекст…» — состояние вида, не строки ленты", () => {
-    const v = fold([say("1", "Привет"), { type: "system", subtype: "thinking_tokens", estimated_tokens: 120 }, { type: "system", subtype: "status", status: "compacting" }]);
+    const v = feed(say("Привет", T), { t: "status", thinking: 120 }, { t: "status", compacting: true });
     expect(v.thinking).toBe(120);
     expect(v.compacting).toBe(true);
     expect(v.rows.length).toBe(1);
-    expect(fold([say("1", "Привет"), { type: "system", subtype: "status", status: "compacting" }, { type: "result", uuid: "2" }]).compacting).toBe(false);
+    const ended = feed(say("Привет", T), { t: "status", thinking: 120 }, { t: "status", compacting: true }, done(T, 1000));
+    expect([ended.compacting, ended.thinking]).toEqual([false, null]);
   });
 });
 
 describe("лента: свои сообщения и отправители", () => {
-  it("статус Host: «в очереди» снимает поставленную страницей строку «ход закончен»; «взято» и «отменено» меняют пометку", () => {
-    const base = [say("1", "Начни"), reply("2", "Работаю"), say("m1", "И подвал", { from: "pult~yuri@example.com" })];
-    // без статуса новое сообщение закрывает прошлый ход
-    expect(fold(base).rows.map((r) => r.k)).toEqual(["me", "reply", "res", "me"]);
-    const queued = fold([...base, { type: "message.status", uuid: "m1", status: "queued" }]);
+  it("очередь ввода: сообщение ждёт хода — помечено; снято — помечено; ход его взял — строка одна, на месте записи", () => {
+    const base = [say("Начни", T), reply([text("Работаю")], T)];
+    const queued = feed(...base, waits("m1", "queued", { from: MY_ADDR, text: "И подвал" }));
     expect(queued.rows.map((r) => r.k)).toEqual(["me", "reply", "me"]);
-    expect(queued.rows[2]).toMatchObject({ state: "queued", from: "pult~yuri@example.com" });
-    expect(fold([...base, { type: "message.status", uuid: "m1", status: "queued" }, { type: "message.status", uuid: "m1", status: "taken" }]).rows[2]).toMatchObject({ state: "taken" });
-    expect(fold([...base, { type: "message.status", uuid: "m1", status: "queued" }, { type: "message.status", uuid: "m1", status: "cancelled" }]).rows[2]).toMatchObject({ state: "cancelled" });
-    // конец хода не переводит в «отправлено» то, о чём уже сказал Host
-    expect(fold([...base, { type: "message.status", uuid: "m1", status: "queued" }, { type: "result", uuid: "9" }]).rows.find((r) => r.k === "me" && r.uuid === "m1")).toMatchObject({ state: "queued" });
+    expect(queued.rows[2]).toMatchObject({ uuid: "m1", text: "И подвал", state: "queued", from: MY_ADDR });
+    expect(feed(...base, waits("m1", "queued", { from: MY_ADDR, text: "И подвал" }), waits("m1", "cancelled")).rows[2]).toMatchObject({ state: "cancelled", text: "И подвал" });
+    // конец хода не переводит в «отправлено» то, о чём сказала машина
+    expect(feed(...base, waits("m1", "queued", { from: MY_ADDR, text: "И подвал" }), done(T, 1000)).rows.find((r) => r.k === "me" && r.uuid === "m1")).toMatchObject({ state: "queued" });
+    // ход взял сообщение: запись входящего с тем же номером — кусок очереди не рисуется
+    const taken = feed(...base, waits("m1", "queued", { from: MY_ADDR, text: "И подвал" }), done(T, 1000), say("И подвал", T, { id: "m1" }));
+    expect(taken.rows.map((r) => r.k)).toEqual(["me", "reply", "res", "me"]);
+    expect(taken.rows[3]).toMatchObject({ key: "4:0", uuid: "m1", text: "И подвал" });
+    expect((taken.rows[3] as { state?: string }).state).toBeUndefined();
   });
-  it("сообщение службы — строка с отправителем; документ — именем файла; картинка — картинкой", () => {
-    const v = fold([
-      say("1", "Диск /var занят на 91%", { from: ".factory" }),
-      { type: "user", uuid: "2", message: { role: "user", content: [{ type: "text", text: "Смотри" }, { type: "document", title: "отчёт.pdf", source: { type: "base64", media_type: "application/pdf", data: "AAAA" } }, { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBOR" } }] } },
-    ]);
+  it("в очереди сообщение сессии — входящим с отправителем и видом, человека с другого устройства — пузырём с подписью", () => {
+    const v = feed(waits("m1", "queued", { from: "lead@laptop", text: "Найди вызовы", tag: { kind: "task" }, at: T }), waits("m2", "queued", { from: "phone~yuri@example.com", text: "И подвал" }));
+    expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы", state: "queued" });
+    expect(v.rows[1]).toMatchObject({ k: "me", from: "phone~yuri@example.com", state: "queued" });
+  });
+  it("сообщение службы — строка с отправителем; файлы сообщения человека — именем, хэшем и размером; сказанное голосом помечено", () => {
+    const v = feed(
+      peer(".factory", "Диск /var занят на 91%", T),
+      say("Смотри", T, { files: [{ name: "отчёт.pdf", hash: "ab".repeat(32), size: 2048 }], voice: { heard: "первая фраза" } }),
+    );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "service", from: ".factory", text: "Диск /var занят на 91%" });
-    expect(v.rows[1]).toMatchObject({ k: "me", text: "Смотри", files: [{ name: "отчёт.pdf" }], pics: ["data:image/png;base64,iVBOR"] });
+    expect(v.rows[1]).toMatchObject({ k: "me", text: "Смотри", files: [{ name: "отчёт.pdf", size: 2048 }], voice: { heard: "первая фраза" } });
   });
-  it("своё сообщение получает номер сессии; запись ленты с этим номером не даёт повтора", () => {
-    const mine = { type: "user", uuid: "local-1", message: { role: "user", content: "И подвал" }, _local: true, _state: "sending" };
-    const bound = bindLocal([say("1", "Начни"), mine], "local-1", "m7", "queued");
-    expect(bound.map((e) => e.uuid)).toEqual(["1", "m7"]);
-    expect(bound[1]).toMatchObject({ _state: "queued", _local: true });
-    expect(mergeEvents(bound, [say("m7", "И подвал", { from: "pult~yuri@example.com" })])).toBe(bound);
+  it("своё сообщение получает номер сессии; событие машины с этим номером не даёт повтора", () => {
+    const mine: Local = { local: "local-1", text: "И подвал", state: "sending" };
+    const hello = say("Начни", T);
+    const [first] = seated([hello], "site@laptop");
+    const bound = bindLocal([first!, mine], "local-1", "m7", "queued");
+    expect(bound[1]).toEqual({ local: "local-1", id: "m7", text: "И подвал", state: "queued" });
+    // машина сказала о сообщении куском очереди — своя строка страницы ушла, строка одна
+    const told = append(bound, [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1);
+    expect(told.list.filter(isLocal)).toEqual([]);
+    expect(fold(told.list).rows.filter((r) => r.k === "me").map((r) => r.uuid)).toEqual([hello.id, "m7"]);
     // лента успела раньше ответа на запрос — показанное заранее убирается
-    expect(bindLocal([say("m7", "И подвал"), mine], "local-1", "m7", "sent").map((e) => e.uuid)).toEqual(["m7"]);
-    expect(fold(bound).rows.at(-1)).toMatchObject({ k: "me", state: "queued" });
-    expect(fold([say("1", "Начни"), { ...mine, _state: "lost" }]).rows.at(-1)).toMatchObject({ state: "lost" });
+    const early = append([first!, mine], [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1).list;
+    expect(bindLocal(early, "local-1", "m7", "queued").filter(isLocal)).toEqual([]);
   });
-  it("пропуск в ленте считается по номерам", () => {
-    expect(missed(10, 12, 2)).toBe(0);
-    expect(missed(10, 15, 2)).toBe(3);
-    expect(missed(10, 9, 1)).toBe(0);
+  // чьё: слово пользователя 2 дек. — «история в ClickHouse»: место записи одно на флот, по нему лента не повторяется и видит дыру
+  it("лента дописывается по местам: место, которое уже есть, не повторяется; место дальше следующего — дыра, с неё события не берутся", () => {
+    const recs = seated([say("раз", T), reply([text("два")], T), done(T, 1000), say("три", T)], "site@laptop");
+    const two = append([], recs.slice(0, 2), 0);
+    expect([two.last, two.hole, two.list.length]).toEqual([2, false, 2]);
+    // пачка с уже показанной записью и новой: берётся только новая
+    const three = append(two.list, [recs[1]!, recs[2]!, { t: "hint", text: "дальше" }], two.last);
+    expect([three.last, three.hole, three.list.length]).toEqual([3, false, 4]);
+    // запись 4 пришла раньше записи 3: дыра
+    const gap = append(two.list, [{ t: "hint", text: "до дыры" }, recs[3]!, { t: "hint", text: "после дыры" }], two.last);
+    expect([gap.last, gap.hole]).toEqual([2, true]);
+    expect(gap.list.slice(2)).toEqual([{ t: "hint", text: "до дыры" }]);
   });
 });
 
 describe("инструменты и фокус", () => {
   it("правка — счёт строк; субагент — число шагов; список дел — сколько готово", () => {
-    expect(editStat({ id: "1", name: "Edit", input: { old_string: "a\nb", new_string: "a\nb\nc" }, steps: [] })).toEqual({ plus: 3, minus: 2 });
-    expect(editStat({ id: "1", name: "Write", input: { content: "x\ny" }, steps: [] })).toEqual({ plus: 2, minus: 0 });
-    expect(editStat({ id: "1", name: "Bash", input: {}, steps: [] })).toBeNull();
-    const v = fold(researchTurn(T, "Разберись"));
-    expect(agentSteps(Object.values(v.tools).find((t) => t.name === "Task")!)).toBe(2);
+    expect(editStat({ id: "1", name: "Edit", kind: "edit", input: { old: "a\nb", new: "a\nb\nc" }, steps: [] })).toEqual({ plus: 3, minus: 2 });
+    expect(editStat({ id: "1", name: "Write", kind: "edit", input: { content: "x\ny" }, steps: [] })).toEqual({ plus: 2, minus: 0 });
+    expect(editStat({ id: "1", name: "MultiEdit", kind: "edit", input: { edits: [{ old: "a", new: "b\nc" }, { old: "d\ne", new: "f" }] }, steps: [] })).toEqual({ plus: 3, minus: 3 });
+    expect(editStat({ id: "1", name: "Bash", kind: "command", input: {}, steps: [] })).toBeNull();
+    const v = feed(...researchTurn(T, "Разберись"));
+    expect(agentSteps(Object.values(v.tools).find((t) => t.kind === "agent")!)).toBe(2);
     expect(todoProgress([{ content: "a", status: "completed" }, { content: "b", status: "in_progress" }, { content: "c", status: "pending" }])).toEqual({ done: 1, of: 3 });
   });
   it("фокус: ход — сообщение, одна строка шагов, итоговый текст и итог; выгрузка — markdown с ролями", () => {
-    const v = fold(siteTurn(T, "Почини шапку"));
+    const v = feed(...siteTurn(T, "Почини шапку"));
     const f = focused(v);
     expect(f.map((r) => r.k)).toEqual(["me", "steps", "reply", "res"]);
     expect(f[1]).toMatchObject({ k: "steps" });
@@ -96,8 +128,14 @@ describe("инструменты и фокус", () => {
     expect((f[2] as any).parts).toHaveLength(1);
     const md = exportMd("site@laptop", v);
     expect(md).toMatch(/^# site@laptop/);
-    expect(md).toContain("## Вы\n\nПочини шапку");
+    expect(md).toContain("## yuri@example.com\n\nПочини шапку");
     expect(md).toContain("## Claude");
+  });
+  // чьё: код — вопрос и план ждут человека: в фокусе они на виду у любого харнеса, по роду действия, а не по имени инструмента
+  it("фокус: вопрос и план на виду по роду действия — как бы харнес ни звал инструмент", () => {
+    const v = feed(say("Спроси", T), reply([use("q1", "ask_user", "ask", { questions: [{ question: "Ветка?" }] }), use("b1", "run_command", "command", { command: "ls" })], T), done(T, 1000));
+    const open = focused(v).filter((r) => r.k === "reply");
+    expect(open).toMatchObject([{ parts: [{ k: "tool", id: "q1" }] }]);
   });
   it("HTML узнаётся по языку блока и по началу документа; текст кода достаётся из дерева подсветки", () => {
     expect(showKind("html", "<p>x</p>")).toBe("html");
@@ -212,37 +250,74 @@ describe("новая сессия", () => {
 });
 
 describe("мок отвечает в формах Host", () => {
-  it("лента: сообщение занятой сессии — событие с номером и отправителем и статус «в очереди»; отмена — статус «отменено»; в разговор оно не попало", async () => {
+  it("лента: сообщение занятой сессии — кусок очереди с номером и отправителем; отмена — кусок «снято»; записью разговора оно не стало", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     const seen: Frame[] = [];
     m.transport.open("watch", { machine: "laptop", onFrame: (f) => seen.push(f) });
     const w = await api.call(sessionWatch, { to: "site@laptop" });
-    const before = (await api.call(sessionHistory, { to: "site@laptop" })).events.length;
+    const before = (await api.call(sessionHistory, { to: "site@laptop" })).records.length;
     const r = await api.call(message, { to: "site@laptop", text: "И подвал" });
     expect(r).toMatchObject({ queued: true });
     const events = seen.flatMap((f) => f.events as any[]);
-    expect(events[0]).toMatchObject({ type: "user", uuid: r.uuid, from: "pult~yuri@example.com" });
-    // живое событие мечено временем машины
-    expect(events[1]).toEqual({ type: "message.status", uuid: r.uuid, status: "queued", at: expect.any(Number) });
-    expect(seen.at(-1)!.seq).toBe(w.seq + 2);
-    expect((await api.call(sessionWatch, { to: "site@laptop" })).queued).toMatchObject([{ uuid: r.uuid, text: "И подвал" }]);
+    expect(events).toEqual([{ t: "queue", id: r.uuid, status: "queued", from: "pult~yuri@example.com", text: "И подвал", at: T }]);
+    // кадр несёт место последней записи разговора: очередь его не двигает
+    expect(seen.at(-1)!.seq).toBe(w.seq);
+    // новому зрителю очередь отдаёт подписка — снимком живого
+    expect((await api.call(sessionWatch, { to: "site@laptop" })).live).toMatchObject([{ t: "queue", id: r.uuid, status: "queued", text: "И подвал" }]);
     await expect(api.call(messageCancel, { to: "site@laptop", uuid: r.uuid! })).resolves.toEqual({ cancelled: true });
-    expect(seen.flatMap((f) => f.events as any[]).at(-1)).toEqual({ type: "message.status", uuid: r.uuid, status: "cancelled", at: expect.any(Number) });
-    expect((await api.call(sessionHistory, { to: "site@laptop" })).events.length).toBe(before);
+    expect(seen.flatMap((f) => f.events as any[]).at(-1)).toEqual({ t: "queue", id: r.uuid, status: "cancelled" });
+    expect((await api.call(sessionWatch, { to: "site@laptop" })).live).toBeUndefined();
+    expect((await api.call(sessionHistory, { to: "site@laptop" })).records.length).toBe(before);
   });
-  it("дочитка: after — пропущенное событиями; слишком давно — gap", async () => {
+  it("очередь: ход кончился — сообщение взято записью входящего с тем же номером, на следующем месте разговора", async () => {
+    const m = quiet();
+    const api = createApi(m.transport);
+    const seen: Frame[] = [];
+    m.transport.open("watch", { machine: "server", onFrame: (f) => seen.push(f) });
+    const w = await api.call(sessionWatch, { to: "ingest@server" });
+    const r = await api.call(message, { to: "ingest@server", text: "И отчёт" });
+    for (let i = 0; i < 7; i++) m.tick();
+    const records = seen.flatMap((f) => f.events as any[]).filter((e) => "kind" in e);
+    expect(records.map((x) => x.seq)).toEqual(records.map((_, i) => w.seq + 1 + i));
+    expect(records.slice(-2)).toMatchObject([{ kind: "end", stop: "done" }, { kind: "in", id: r.uuid, from: "pult~yuri@example.com", text: "И отчёт" }]);
+    expect(m.state.sessions["ingest@server"]).toMatchObject({ state: "busy" });
+  });
+  it("подписка: after — записи после места зрителя, live — идущие работы; место, которого машина уже не помнит, — gap", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     const w = await api.call(sessionWatch, { to: "ingest@server" });
+    // фоновая команда идёт: в записях её нет — её отдаёт снимок живого
+    expect(w.live).toMatchObject([{ t: "task", id: "bg1", title: "npm run dev", bg: true }]);
     m.tick();
     m.tick();
     const again = await api.call(sessionWatch, { to: "ingest@server", after: w.seq });
     expect(again.seq).toBe(w.seq + 2);
-    expect(again.events).toHaveLength(2);
-    expect(await api.call(sessionWatch, { to: "ingest@server", after: again.seq })).toEqual({ seq: again.seq });
-    for (let i = 0; i < 260; i++) await api.call(message, { to: "site@laptop", text: "ещё " + i });
-    expect((await api.call(sessionWatch, { to: "site@laptop", after: 0 })).gap).toBe(true);
+    expect(again.events!.map((e) => (e as { seq: number }).seq)).toEqual([w.seq + 1, w.seq + 2]);
+    expect((await api.call(sessionWatch, { to: "ingest@server", after: again.seq })).events).toBeUndefined();
+    for (let i = 0; i < 260; i++) await api.call(notice, { to: "docs@laptop", kind: "news", text: "весть " + i });
+    expect(await api.call(sessionWatch, { to: "docs@laptop", after: 0 })).toMatchObject({ gap: true });
+  });
+  // чьё: договор — «Отрезок — limit записей с конца; before и after — места; отметки отката уже применены»
+  it("история — запрос службы: отрезок с конца, «раньше» по месту, «после места» — вперёд от него; машина без связи истории не мешает", async () => {
+    const m = quiet();
+    const api = createApi(m.transport);
+    const all = await api.call(sessionHistory, { to: "docs@laptop", limit: 200 });
+    const places = all.records.map((r) => r.seq);
+    expect(places).toEqual(places.map((_, i) => i + 1));
+    const tail = await api.call(sessionHistory, { to: "docs@laptop", limit: 5 });
+    expect([tail.records.map((r) => r.seq), tail.more]).toEqual([places.slice(-5), true]);
+    const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0]!.seq });
+    expect(prev.records.map((r) => r.seq)).toEqual(places.slice(-10, -5));
+    const next = await api.call(sessionHistory, { to: "docs@laptop", after: 3, limit: 4 });
+    expect([next.records.map((r) => r.seq), next.more]).toEqual([[4, 5, 6, 7], true]);
+    expect((await api.call(sessionHistory, { to: "docs@laptop", after: places.at(-1)! })).records).toEqual([]);
+    // машина base2 не на связи: разговор её сессии читается
+    expect(m.state.machines.base2!.online).toBe(false);
+    expect((await api.call(sessionHistory, { to: "crawler@base2" })).records).toMatchObject([{ kind: "in", seq: 1 }]);
+    // беды сессии стоят в ответе со своим местом: за какой записью
+    const cipher = await api.call(sessionHistory, { to: "cipher@server" });
+    expect(cipher.troubles!.map((t) => t.after)).toEqual([0, 2, 2, 2, 4, 4]);
   });
   it("документ: посреди хода усилие применится после хода, проект — сразу; пара открывает ведомого и снимается", async () => {
     const m = quiet();
@@ -272,16 +347,5 @@ describe("мок отвечает в формах Host", () => {
     await call("mcpToggle", ["playwright", false]);
     expect((await call("mcpStatus") as any[])[1]).toEqual({ name: "playwright", status: "disabled" });
     expect(await call("sideQuestion", ["а тесты?"])).toMatchObject({ response: expect.stringContaining("а тесты?") });
-  });
-});
-
-describe("слияние ленты", () => {
-  it("статус сообщения не теряется как повтор его номера; тот же статус дважды — один раз", () => {
-    const base = [say("m1", "И подвал")];
-    const st = { type: "message.status", uuid: "m1", status: "queued" };
-    const merged = mergeEvents(base, [st]);
-    expect(merged).toHaveLength(2);
-    expect(mergeEvents(merged, [st])).toBe(merged);
-    expect(mergeEvents(merged, [{ type: "message.status", uuid: "m1", status: "taken" }])).toHaveLength(3);
   });
 });

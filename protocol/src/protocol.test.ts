@@ -47,16 +47,27 @@ describe("protocol", () => {
   });
 });
 
-import { toolLine, toolLook, toolWord } from "./index.ts";
+import { fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
 describe("инструменты: одна таблица для страницы и Host", () => {
-  it("подпись по-русски, суть вызова одной строкой, сервер MCP — «сервер · инструмент»", () => {
-    expect(toolLine("Bash", { command: "npm test\nnpm run build" })).toBe("Команда npm test");
-    expect(toolLine("Read", { file_path: "src/a.ts", offset: 10, limit: 5 })).toBe("Чтение src/a.ts · с 10 · 5 строк");
-    expect(toolLine("TodoWrite", { todos: [{ status: "completed" }, { status: "pending" }] })).toBe("Задачи 1 из 2 готово");
+  // чьё: слово пользователя 2 дек. — «единый визуальный язык»: карточку выбирает род действия, а не имя инструмента у харнеса
+  it("подпись и суть вызова — по роду действия и общим полям; своя подпись у известного инструмента; сервер MCP — «сервер · инструмент»", () => {
+    expect(toolLine({ name: "Bash", kind: "command", input: { command: "npm test\nnpm run build" } })).toBe("Команда npm test");
+    expect(toolLine({ name: "run_command", kind: "command", input: { command: "npm test" } })).toBe("Команда npm test");
+    expect(toolLine({ name: "Read", kind: "read", input: { path: "src/a.ts", offset: 10, limit: 5 } })).toBe("Чтение src/a.ts · с 10 · 5 строк");
+    expect(toolLine({ name: "TodoWrite", kind: "todos", input: { todos: [{ status: "completed" }, { status: "pending" }] } })).toBe("Задачи 1 из 2 готово");
+    expect(toolLine({ name: "Grep", kind: "search", input: { query: "TODO", path: "src", glob: "*.ts" } })).toBe("Поиск TODO · src · *.ts");
     expect(toolWord("mcp__fleet__message")).toBe("fleet · message");
-    expect(toolLine("Unknown", { x: "первое строковое" })).toBe("Unknown первое строковое");
-    expect(toolLine("Bash", { command: "x".repeat(300) }, 40).length).toBe(40);
-    expect(toolLook({ name: "Edit", input: { file_path: "a.ts" } })).toEqual({ word: "Правка", icon: "file-pen", body: "diff", open: true, sum: "a.ts" });
+    expect(toolWord("mcp_fleet_message")).toBe("fleet · message");
+    expect(toolLine({ name: "Unknown", input: { x: "первое строковое" } })).toBe("Unknown первое строковое");
+    expect(toolLine({ name: "Bash", kind: "command", input: { command: "x".repeat(300) } }, 40).length).toBe(40);
+    // одна карточка у двух харнесов: правка файла
+    const edit = { word: "Правка", icon: "file-pen", body: "diff", open: true, sum: "a.ts" };
+    expect(toolLook({ name: "Edit", kind: "edit", input: { path: "a.ts" } })).toEqual(edit);
+    expect(toolLook({ name: "edit_file", kind: "edit", input: { path: "a.ts" } })).toEqual(edit);
+    expect(toolLook({ name: "Write", kind: "edit", input: { path: "a.ts" } })).toEqual({ word: "Запись файла", icon: "file-plus", body: "diff", open: false, sum: "a.ts" });
+    // инструмент без общего рода — карточкой с именем и входом
+    expect(toolLook({ name: "browser_open", kind: "other", input: { url: "https://example.com" } })).toEqual({ word: "browser_open", icon: "wrench", body: "plain", open: false, sum: "https://example.com" });
+    expect([fleetTool("mcp__fleet__file_send"), fleetTool("mcp_fleet_site_publish"), fleetTool("Bash")]).toEqual(["file_send", "site_publish", undefined]);
   });
   it("соединение закрыто словом access — переподключение сразу и без «нет связи»; обычный обрыв — closed", () => {
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];

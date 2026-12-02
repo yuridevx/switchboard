@@ -2,7 +2,7 @@
 // Своя сессия останавливается; тикет ей создаётся и поднимает её сам (письмо остановленной получило бы отказ); сессия сдаёт тикет
 // инструментом ticket_set; история флота отдаёт движения тикета по имени строки. Ключ и модель — SB2_KEY и SB2_MODEL.
 // Проекта проверки на флоте может не быть — тогда она его заводит и в конце убирает: это меняет общее для флота, проверка идёт одна (дорожка «одна»).
-import { check } from "./harness.mjs";
+import { answerOf, check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 /** Проект проверки: один на флот, тикеты в нём копятся — номер своего тикета проверка узнаёт из ответа. */
@@ -65,15 +65,14 @@ await check(async (t) => {
         const r = await go("site.remove", { name });
         if (!r.ok && r.error !== "no_site") return r;
       });
-      await s.turn(script(
+      const { records } = await s.turn(script(
         tool("Write", { file_path: `${s.cwd}/site/index.html`, content: `<!doctype html><meta charset="utf-8"><section id="a" data-block><h2>Блок ${t.tag}</h2></section>` }),
         tool("mcp__fleet__site_publish", { to: s.callsign, dir: "site", name }),
         say("выложено"),
       ));
-      const blocks = (await s.history()).flatMap((e: any) => (Array.isArray(e.message?.content) ? e.message.content : []));
-      const use = blocks.findLast((b: any) => b.type === "tool_use" && String(b.name).endsWith("site_publish"));
-      const res = blocks.find((b: any) => b.type === "tool_result" && b.tool_use_id === use?.id);
-      const url = JSON.parse(typeof res?.content === "string" ? res.content : (res?.content ?? []).map((c: any) => c.text ?? "").join("")).url as string;
+      const site = answerOf(records, "site_publish");
+      if (site.refused) throw new Error(`сайт не выложен: ${site.text.slice(0, 200)}`);
+      const url = JSON.parse(site.text).url as string;
       const post = async (path: string, body: unknown) => (await fetch(url + path, { method: "POST", body: JSON.stringify(body) })).json();
       // комментарий — как его пишет панель страницы: со страницей, к которой он оставлен; отказ базы сайта — красный шаг, а не «комментариев 0»
       for (const text of ["первый " + t.tag, "второй", "третий"]) {

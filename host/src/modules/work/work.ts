@@ -111,7 +111,8 @@ export function make(): Module {
         given.set(uuid, { callsign, ticket: i.ticket });
         // тикет — новым ходом: ввод ждёт конца идущего хода, а не вклинивается в него. Иначе следующий тикет той же сессии
         // приходил бы посреди хода, которым она сдаёт прошлый
-        s.input(envelope(FROM, "ticket", text, { ticket: i.ticket, on: i.on, key: i.key }), { priority: "later", uuid });
+        const attrs = { ticket: i.ticket, ...(i.on ? { on: i.on } : {}), ...(i.key ? { key: i.key } : {}) };
+        s.input(envelope(FROM, "ticket", text, attrs), { priority: "later", uuid, from: FROM, words: text, tag: { kind: "ticket", ...attrs } });
         host.log.info("work", { callsign, kind: "given", why: word(i.ticket) + edge });
         return { callsign };
       },
@@ -194,10 +195,9 @@ export function make(): Module {
       };
     },
     on: {
-      event(_s, msg) {
-        // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода
-        const uuids: unknown[] = Array.isArray(msg?.user_message_uuids) ? msg.user_message_uuids : msg?.type === "user" && typeof msg.uuid === "string" ? [msg.uuid] : [];
-        for (const u of uuids) given.delete(u as string);
+      record(_s, r) {
+        // ход взял тикет: входящее стало записью разговора
+        if (r.kind === "in" && r.id) given.delete(r.id);
       },
       state(s: SessionApi, state) {
         if (state === "failed") lost(s.callsign, s.spec.project, `сессия остановилась со сбоем${s.info.error ? `: ${s.info.error}` : ""}`);
