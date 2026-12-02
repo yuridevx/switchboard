@@ -94,6 +94,8 @@ export class Kernel {
   private frameOwners = new Map<string, Module>();
   private specOwners = new Map<string, Module>();
   private decider: Module | undefined;
+  /** модуль, который берёт прошлое разговора из своего хранилища */
+  sourceOwner: Module | undefined;
   private eliciter: Module | undefined;
   private abort = new AbortController();
   private inflight = new Set<Promise<unknown>>();
@@ -161,6 +163,10 @@ export class Kernel {
       if (m.decide) {
         if (this.decider) why.push(`решения: два хозяина — ${this.decider.name} и ${m.name}`);
         this.decider = m;
+      }
+      if (m.source) {
+        if (this.sourceOwner) why.push(`прошлое разговора: два хозяина — ${this.sourceOwner.name} и ${m.name}`);
+        this.sourceOwner = m;
       }
       if (m.elicit) {
         if (this.eliciter) why.push(`формы: два хозяина — ${this.eliciter.name} и ${m.name}`);
@@ -532,13 +538,16 @@ export class Kernel {
       if (dir) mkdirSync(dir, { recursive: true });
     }
     const cwd = this.folder(spec.cwd);
-    const copy = o.fork && o.resume;
-    // один разговор — одна сессия: занятый продолжается только копией
-    const holder = o.resume && !copy ? [...this.sessions.values()].find((x) => x.rec.sessionId === o.resume) : undefined;
-    if (holder) throw new Refusal("conversation_taken", `разговор ${o.resume} ведёт ${holder.callsign}`);
+    const mem = o.memory;
+    const copy = mem?.copy ? mem.id : undefined;
+    // один разговор харнеса — одна сессия: занятый продолжается только копией
+    const holder = mem && !copy ? [...this.sessions.values()].find((x) => x.rec.sessionId === mem.id) : undefined;
+    if (holder) throw new Refusal("conversation_taken", `разговор ${mem!.id} ведёт ${holder.callsign}`);
     // заголовок до первого слова SDK: из документа, иначе начало первой задачи
     const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);
-    const rec = { callsign, spec, cwd, sessionId: o.resume && !copy ? o.resume : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(title ? { title } : {}) };
+    const rec = { callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+      // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
+      ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);
     let parts: Parts;
     this.opening.add(callsign);
@@ -565,10 +574,12 @@ export class Kernel {
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     try {
-      await s.launch(copy ? "fork" : o.resume ? "resume" : "spawn", parts);
+      await s.launch(copy ? "fork" : mem ? "resume" : "spawn", parts);
     } catch (e) {
       throw new Refusal("open_failed", errFields(e).why);
     }
+    // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор
+    if (o.opened) s.record({ kind: "mark", what: "open", harness: "claude", way: o.opened.way, by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
     return s;
   }
 

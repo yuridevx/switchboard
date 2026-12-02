@@ -71,11 +71,16 @@ await check(async (t) => {
     if (!r.events.length) throw new Error("событий нет");
     return `событий ${r.events.length}`;
   });
-  if (t.second) await far("копия поднята на другой машине", async () => {
+  if (t.second) await far("копия открыта на другой машине из точки архива: у неё свой разговор, первой записью — отметка «из разговора»", async () => {
     const cwd = `${await t.tmp(t.second)}/raised-${t.tag}`;
-    const r = await t.must("points.raise", { to: "@" + t.second, sid, name: "raised" + t.tag, cwd });
+    const r = await t.must("session.open", { to: "@" + t.second, spec: { name: "raised" + t.tag, cwd }, from: { session: source.callsign } });
+    if (!r.callsign) throw new Error("копия не открыта: " + JSON.stringify(r));
     // копия своя, проверочная: уборка — обвязки
-    if (r.callsign) t.own(r.callsign, cwd);
-    return String(r.callsign);
+    const copy = t.own(r.callsign, cwd);
+    const first = await t.wait("отметка открытия в разговоре копии", async () => (await copy.records())[0]);
+    const mine = (await source.records())[0]?.talk;
+    if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory" || first.from !== mine) throw new Error(`первая запись копии: ${JSON.stringify(first).slice(0, 200)}; разговор источника ${mine}`);
+    if (first.talk === mine) throw new Error("копия пишет в разговор источника");
+    return `${r.callsign} · из разговора ${first.from} до записи ${first.upto}`;
   });
 });

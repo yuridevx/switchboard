@@ -67,6 +67,8 @@ export const ArchSession = z.object({
   hitPoint: z.string().optional(),
   /** документ сессии на последней точке: с ним сессию поднимают (отдаёт points.get) */
   spec: Spec.optional(),
+  /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, from.talk) */
+  talk: z.string().optional(),
   /** сессия с этим позывным сейчас есть на машине и не остановлена */
   live: z.boolean().optional(),
   /** владелец машины: удалить сессию архива может он и админ */
@@ -79,6 +81,8 @@ export const ArchPoint = z.object({
   until: z.number().optional(),
   /** от какой точки продолжена: `точка` той же сессии или `сессия/точка` — у поднятой копии. Нет — первая точка новой сессии */
   base: z.string().optional(),
+  /** место точки в разговоре флота: разговор и его последняя запись на момент точки */
+  talk: z.string().optional(), seq: z.number().optional(),
 });
 export type ArchPoint = z.infer<typeof ArchPoint>;
 
@@ -88,6 +92,8 @@ export const pointsPut = request("points.put", {
   input: z.object({
     sid: z.string(), callsign: Callsign, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(), title: z.string().optional(), model: z.string().optional(),
     cwd: z.string().optional(), project: z.string().optional(), git: z.string().optional(), turns: z.number().optional(), tokens: z.number().optional(),
+    /** место точки в разговоре флота */
+    talk: z.string().optional(), seq: z.number().optional(),
     files: z.array(z.object({ path: z.string(), blocks: z.array(z.string()), size: z.number() })),
     /** текст новых сообщений для поиска: uuid, роль, текст */
     text: z.array(z.object({ uuid: z.string(), role: z.string(), text: z.string() })).optional(),
@@ -111,8 +117,9 @@ export const pointsStats = request("points.stats", {
 });
 export const pointsGet = request("points.get", {
   owner: "archive", target: "service",
-  /** expect — последняя точка, которую видел человек: в архиве уже другая — отказ changed. move и by — перенос от имени человека by: не владелец машины сессии и не админ — not_owner. */
-  input: z.object({ sid: z.string(), point: z.string().optional(), expect: z.string().optional(), move: z.boolean().optional(), by: z.string().optional() }),
+  /** Сессию архива называют её номером sid, разговором флота talk или позывным session — тогда берётся последняя сессия с ним.
+   *  move и by — перенос от имени человека by: не владелец машины сессии и не админ — not_owner. */
+  input: z.object({ sid: z.string().optional(), talk: z.string().optional(), session: z.string().optional(), point: z.string().optional(), move: z.boolean().optional(), by: z.string().optional() }),
   output: z.object({ session: ArchSession, point: ArchPoint, files: z.array(z.object({ path: z.string(), size: z.number(), blocks: z.array(z.object({ hash: z.string(), url: z.string() })) })) }),
 });
 export const pointsHistory = request("points.history", {

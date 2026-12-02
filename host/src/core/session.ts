@@ -81,7 +81,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last } = self.rec;
-          return { sessionId, cwd, by, since, last, seq: self.rec.seq ?? 0, queue: self.inbox.length, launch: self.launched, answered: self.answered, ...(self.rec.error ? { error: self.rec.error } : {}) };
+          return { sessionId, cwd, by, since, last, ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: self.inbox.length, launch: self.launched, answered: self.answered, ...(self.rec.error ? { error: self.rec.error } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -94,7 +94,7 @@ export class Session {
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         queue: () => Object.entries(self.rec.waiting ?? {}).map(([id, w]) => self.queued(id, w)),
         forget: (id) => self.drop([id]),
-        mark: (m) => self.record({ kind: "mark", ...m }),
+        mark: (m) => self.record({ kind: "mark", ...(m.what === "open" ? { harness: "claude" } : {}), ...m }),
         called: (c) => void (self.lastCall = c),
       };
       this.views.set(m, view);
@@ -230,7 +230,8 @@ export class Session {
   private async plan(kind: Launch): Promise<{ start: Launch; options: Record<string, unknown> }> {
     const { sessionId: id, fork } = this.rec;
     if (kind === "spawn") return { start: kind, options: { sessionId: id, ...(this.rec.title ? { title: this.rec.title } : {}) } };
-    if (kind === "fork") return { start: kind, options: { resume: fork, forkSession: true, sessionId: id } };
+    // копия до сообщения: память берётся до него, пока у копии нет своих записей
+    if (kind === "fork") return { start: kind, options: { resume: fork, forkSession: true, sessionId: id, ...(this.rec.upto ? { resumeSessionAt: this.rec.upto } : {}) } };
     if (kind === "attach" || (await within(this.k.clock, hasConversation(this.k.sdk.functions, id), STEP_MS, () => false))) return { start: kind, options: { resume: id, ...(kind !== "attach" && this.rec.upto ? { resumeSessionAt: this.rec.upto } : {}) } };
     return this.plan(fork ? "fork" : "spawn");
   }
