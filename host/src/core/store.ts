@@ -29,8 +29,9 @@ export type CoreRecord = {
    *  очистка и смена харнеса разговор флота не меняют; у копии он новый */
   talk?: string;
   seq?: number;
-  /** входящие, которые ход ещё не взял, по номеру сообщения: процесс переживает подмену Host, и взять их может уже при новом */
-  waiting?: Record<string, EngineRecord>;
+  /** очередь ввода: входящие, которые ход ещё не взял, по номеру сообщения — когда приняты и запись, которой они станут.
+   *  Процесс переживает подмену Host, и взять их может уже при новом */
+  waiting?: Record<string, { at: number; rec: EngineRecord }>;
 };
 
 type Sections = { machine?: unknown; sessions?: Record<string, unknown> };

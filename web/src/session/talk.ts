@@ -84,6 +84,8 @@ export function useTalk(callsign: string): Talk {
   /** что отправляли: для повтора */
   const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority }>());
   const online = useFleet((f) => f.machines[machineOfCall(callsign)]?.online !== false);
+  /** подписка на ленту стоит: своё сообщение уходит после неё — иначе его записи прошли бы мимо страницы */
+  const watching = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     let alive = true;
@@ -152,15 +154,18 @@ export function useTalk(callsign: string): Talk {
     const history = read(true).then(() => alive && setLoading(false));
     // машина не на связи: разговор читается из истории, смотреть и писать некому
     if (!online) return () => void (alive = false);
+    let subscribed = () => {};
+    watching.current = new Promise<void>((r) => (subscribed = r));
     const link = api.transport.open("watch", {
       machine: machineOfCall(callsign),
       onFrame,
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
       // Соединение вернулось после обрыва — подписка заново с последнего места.
-      onState: (s) => void (s === "open" && sync(() => history.then(() => watch()))),
+      onState: (s) => void (s === "open" && sync(() => history.then(() => watch())).then(subscribed)),
     });
     return () => {
       alive = false;
+      subscribed();
       link.close();
       quietly(sessionUnwatch, { to: callsign });
     };
@@ -182,6 +187,7 @@ export function useTalk(callsign: string): Talk {
     const patch = (p: Partial<Local>) => change((l) => l.map((e) => (isLocal(e) && e.local === local ? { ...e, ...p } : e)));
     change((l) => [...l, { local, text, state: "sending", ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) }]);
     try {
+      await watching.current;
       const r = await api.call(message, { to: callsign, text, ...(files?.length ? { files } : {}), ...(priority && priority !== "next" ? { priority } : {}), ...(voice ? { voice } : {}) });
       sent.current.delete(local);
       const state = r.queued ? "queued" : "sent";

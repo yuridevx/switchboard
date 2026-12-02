@@ -287,6 +287,35 @@ describe("лента: шов истории и живого", () => {
       live: [{ t: "queue", id: uuid, status: "queued", from: PULT, text: "ещё", at: st.clock.now() }, { t: "task", id: "t1", title: "сборка", bg: true, at: st.clock.now() }],
     });
   });
+
+  // гейт архитектора: очередь ввода сессии ведёт одно место — ядро Host; чьё: код — процесс переживает подмену Host, очистка разговора очередь не снимает
+  it("очередь ввода — у ядра: после нового Host зритель видит ждущее сообщение и оно становится записью, когда ход его взял; очистка его не снимает", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    const uuid = ((await st.request("message", { to: CS, text: "ещё" }, PULT)).result as { uuid: string }).uuid;
+    const at = st.clock.now();
+    const home = st.home, holders = st.holders;
+    await st.kernel.shutdown("подмена");
+    const next = await stand({ home, holders, modules: [chat()] });
+    st = next;
+    await until(() => !!next.kernel.sessions.get(CS)?.live, "сессия поднята новым Host");
+    const waiting = { t: "queue", id: uuid, status: "queued", from: PULT, text: "ещё", at };
+    expect((await watch(next)).live).toEqual([waiting]);
+    // процесс очистил разговор: отметка в разговоре есть, а сообщение по-прежнему ждёт хода
+    const p = next.proc(CS);
+    p.send({ type: "system", subtype: "init", session_id: "s-new", model: "claude-fable-5-2" });
+    await p.settle();
+    expect(talk(next).map((r) => (r.kind === "mark" ? r.what : r.kind))).toEqual(["clear"]);
+    expect((await watch(next)).live).toEqual([waiting]);
+    // ход взял сообщение, принятое прежним Host: оно становится записью и из очереди уходит
+    p.send({ type: "assistant", uuid: "a1", user_message_uuids: [uuid], message: { id: "msg_1", model: "claude-fable-5-2", content: [{ type: "text", text: "взял" }] } });
+    p.send({ type: "result", subtype: "success", result: "взял" });
+    await p.settle();
+    expect(talk(next).map((r) => [r.kind, r.kind === "in" ? r.id : ""])).toEqual([["mark", ""], ["in", uuid], ["out", ""], ["end", ""]]);
+    expect((await watch(next)).live).toBeUndefined();
+  });
 });
 
 describe("файл разговора и история флота", () => {

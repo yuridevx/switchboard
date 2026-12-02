@@ -31,8 +31,6 @@ const MODELS_SHOWN = 12;
 type Part = { people?: string[]; unread?: string[]; result?: string; title?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
-/** Сообщение в очереди ввода: живой кусок ленты — ждёт, пока ход его возьмёт. */
-type Queued = Extract<Live, { t: "queue" }>;
 /** Идущая работа: живые куски о ней, сложенные в один. */
 type Running = Extract<Live, { t: "task" }>;
 
@@ -83,8 +81,6 @@ export function make(): Module {
   let host: HostApi;
   const viewers = new Map<string, Set<string>>();
   const batches = new Map<string, { events: FeedEvent[]; timer: unknown }>();
-  /** сообщения, которые ход ещё не взял: их видно зрителям и их можно отменить */
-  const queued = new Map<string, Queued[]>();
   /** чем занят ход и когда строка об этом уходила в картину */
   const doing = new Map<string, { text: string; at: number }>();
   const compacting = new Set<string>();
@@ -122,16 +118,12 @@ export function make(): Module {
     return api.attach(s, text, files, ctx.signal);
   }
 
-  /** Сообщение — во ввод процесса и в ленту сразу, живым куском очереди: записью оно станет, когда ход его возьмёт, — с тем же номером.
+  /** Сообщение — в очередь ввода сессии: её ведёт ядро — зрителям оно сразу идёт живым куском очереди, записью станет, когда ход его возьмёт, — с тем же номером.
    *  text — слова отправителя, body — то, что уходит процессу: с тегом входящего и строкой уведомления о файлах. */
   function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { tag?: Tag; files?: FileIn[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
-    const to = s.callsign;
     const waits = s.state !== "idle";
     s.input(body, { priority, uuid, from, words: text, ...more });
     if (isHuman(from)) spoken.set(uuid, text);
-    const q: Queued = { t: "queue", id: uuid, status: "queued", from, text, at: host.clock.now(), ...more };
-    queued.set(to, [...(queued.get(to) ?? []), q]);
-    push(to, q);
     return { queued: waits, uuid };
   }
 
@@ -243,15 +235,6 @@ export function make(): Module {
     b.events.push(event);
   }
 
-  /** Сообщение ушло из очереди ввода: ход его взял (об этом говорит сама запись) или его сняли — тогда зрителям живой кусок. */
-  function unqueue(cs: string, id: string, cancelled: boolean): void {
-    const was = queued.get(cs) ?? [];
-    const left = was.filter((q) => q.id !== id);
-    if (left.length === was.length) return;
-    queued.set(cs, left);
-    if (cancelled) push(cs, { t: "queue", id, status: "cancelled" });
-  }
-
   /** Ход взял сообщение: первая запись хода говорит, кто его начал; сообщение человека — его слово для этого хода. */
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
@@ -268,7 +251,6 @@ export function make(): Module {
     spoken.delete(id);
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
-    unqueue(cs, id, false);
     took(s, id);
   }
 
@@ -334,8 +316,8 @@ export function make(): Module {
       /** Отмена своего сообщения, пока ход его не взял. */
       async "message.cancel"({ to, uuid }: { to: string; uuid: string }, ctx: Ctx) {
         const s = session(to);
-        const mine = (queued.get(to) ?? []).find((q) => q.id === uuid);
-        if (!mine) return { cancelled: false };
+        const mine = s.queue().find((q) => q.t === "queue" && q.id === uuid);
+        if (mine?.t !== "queue") return { cancelled: false };
         const author = mine.from ?? "";
         // отменяет автор: тот же человек с любого своего устройства или та же сессия
         if ((personOf(author) ?? author) !== (personOf(ctx.from) ?? ctx.from)) throw new Refusal("not_owner", `${to}: сообщение ${uuid} отправил ${author} — отменяет он`);
@@ -344,7 +326,7 @@ export function make(): Module {
         });
         if (r === false) return { cancelled: false };
         spoken.delete(uuid);
-        unqueue(to, uuid, true);
+        s.forget(uuid);
         return { cancelled: true };
       },
 
@@ -359,7 +341,7 @@ export function make(): Module {
         flush(to);
         (viewers.get(to) ?? viewers.set(to, new Set()).get(to)!).add(ctx.from);
         const seq = s.info.seq;
-        const live: Live[] = [...(queued.get(to) ?? []), ...(running.get(to)?.values() ?? [])];
+        const live: Live[] = [...s.queue(), ...(running.get(to)?.values() ?? [])];
         const base = { seq, ...(live.length ? { live } : {}) };
         if (after === undefined || after >= seq) return base;
         const events = s.tail(after);
@@ -408,12 +390,8 @@ export function make(): Module {
           // ход кончился — слово человека этого хода следующему не достаётся
           said.delete(cs);
         }
-        // разговор очищен или откачен: сообщения, ждавшие хода, ушли вместе с ним — зритель видит их снятыми
-        if (r.kind === "mark" && (r.what === "clear" || (r.what === "open" && r.upto !== undefined))) {
-          for (const q of [...(queued.get(cs) ?? [])]) unqueue(cs, q.id, true);
-          // у очищенного разговора заголовка ещё нет
-          if (r.what === "clear") merge(s, { title: undefined });
-        }
+        // у очищенного разговора заголовка ещё нет
+        if (r.kind === "mark" && r.what === "clear") merge(s, { title: undefined });
       },
       live(s, l) {
         const cs = s.callsign;
@@ -449,9 +427,8 @@ export function make(): Module {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
-        // процесса нет — очереди ввода и идущих работ у него тоже нет; принятое и не взятое ушло вместе с ним
+        // процесса нет — идущих работ у него тоже нет; принятое и не взятое ушло вместе с ним
         if (state === "stopped" || state === "failed") {
-          queued.delete(s.callsign);
           voiced.delete(s.callsign);
           if (part(s).opens?.length || part(s).open) merge(s, { opens: [], open: false });
         }
@@ -465,7 +442,6 @@ export function make(): Module {
       },
       removed(cs) {
         viewers.delete(cs);
-        queued.delete(cs);
         doing.delete(cs);
         compacting.delete(cs);
         running.delete(cs);

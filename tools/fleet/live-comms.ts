@@ -186,7 +186,8 @@ await check(async (t: any) => {
     return short(a, 90);
   });
 
-  await stepTalk("карточки входящего от флота стоят в разговоре ведущей на выложенной странице", async () => {
+  // страница, открытая после разговора, читает его из истории флота: без ClickHouse читать нечего
+  if (!t.lacks("clickhouse")) await stepTalk("карточки входящего от флота стоят в разговоре ведущей на выложенной странице", async () => {
     const page = await t.page({ console: true });
     await page.goto(t.base + "/#/work/" + parent.callsign);
     await page.locator(".pcard").first().waitFor({ state: "attached" });

@@ -92,6 +92,8 @@ export class Session {
         store: <T>() => self.k.disk.section<T>(m.name, self.callsign),
         sync: () => self.sync(),
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
+        queue: () => Object.entries(self.rec.waiting ?? {}).map(([id, w]) => self.queued(id, w)),
+        forget: (id) => self.drop([id]),
         mark: (m) => self.record({ kind: "mark", ...m }),
         called: (c) => void (self.lastCall = c),
       };
@@ -136,6 +138,8 @@ export class Session {
     this.state = state;
     this.rec.state = state;
     this.rec.error = state === "failed" ? error : undefined;
+    // процесса нет — очереди ввода у него тоже нет: принятое и не взятое ушло вместе с ним
+    if (state === "stopped" || state === "failed") this.drop(Object.keys(this.rec.waiting ?? {}));
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
     if (isBusy(state) && !isBusy(was)) this.answered = false;
@@ -171,8 +175,12 @@ export class Session {
       const rec: EngineRecord = { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) };
       // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
       // Ввод без названного номера — команда Host самому харнесу: записью становится сразу
-      if (o.uuid) (this.rec.waiting = { ...this.rec.waiting, [id]: rec }), this.k.save();
-      else this.record(rec);
+      if (o.uuid) {
+        const w = { at: this.k.clock.now(), rec };
+        this.rec.waiting = { ...this.rec.waiting, [id]: w };
+        this.k.save();
+        this.tell(this.queued(id, w));
+      } else this.record(rec);
     }
     const run = this.run;
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
@@ -344,11 +352,11 @@ export class Session {
     // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода — входящее встаёт записью перед ними
     const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
     for (const id of taken) {
-      const rec = this.rec.waiting?.[id];
-      if (!rec) continue;
+      const w = this.rec.waiting?.[id];
+      if (!w) continue;
       const { [id]: _taken, ...rest } = this.rec.waiting!;
       this.rec.waiting = Object.keys(rest).length ? rest : undefined;
-      this.record(rec);
+      this.record(w.rec);
       this.k.save();
     }
     const step = this.engine.step(m);
@@ -463,9 +471,26 @@ export class Session {
     this.k.save();
     // ждавшие сообщения были к разговору, которого больше нет
     this.inbox.length = 0;
-    this.rec.waiting = undefined;
+    this.drop(Object.keys(this.rec.waiting ?? {}));
     if (run) await this.shut(run, false);
     await this.launch("resume");
+  }
+
+  /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */
+  private queued(id: string, w: { at: number; rec: EngineRecord }): Live {
+    const r = w.rec.kind === "in" ? w.rec : undefined;
+    return { t: "queue", id, status: "queued", at: w.at, text: r?.text ?? "", ...(r?.from ? { from: r.from } : {}), ...(r?.tag ? { tag: r.tag } : {}), ...(r?.files ? { files: r.files } : {}), ...(r?.voice ? { voice: r.voice } : {}) };
+  }
+
+  /** Снять с очереди ввода то, что ход уже не возьмёт: записью оно не станет, зрителям — «снято». */
+  private drop(ids: string[]): void {
+    const left = { ...this.rec.waiting };
+    const gone = ids.filter((id) => id in left);
+    if (!gone.length) return;
+    for (const id of gone) delete left[id];
+    this.rec.waiting = Object.keys(left).length ? left : undefined;
+    this.k.save();
+    for (const id of gone) this.tell({ t: "queue", id, status: "cancelled" });
   }
 
   /** Переводчик сообщений процесса: свой у каждого запуска. */
