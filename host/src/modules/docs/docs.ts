@@ -6,11 +6,10 @@
 //    секции, скилы, строки индекса. Что сессии уже дано, машина помнит в её разделе. Сессии уходит разница — по роду содержимого:
 //    закреплённое — на старте процесса в системный промпт (после описания системы документов), на ходу заметкой; скилы — папкой
 //    плагина Claude Code и штатным «перечитать плагины»; индекс — в начале разговора и после сжатия целиком, страницами не
-//    длиннее предела добавки хука, на ходу — заметкой строками изменившихся документов.
+//    длиннее предела добавки, на ходу — заметкой строками изменившихся документов.
 //    Поводы сверки: старт процесса; разговор начался заново (сжатие, очистка); сигнал службы «документы проекта изменились»;
-//    у сессии сменили теги — процесс при этом тот же. На ходу сверка идёт на границе хода: перед ходом и после пачки вызовов
-//    инструментов. На старте процесса Claude Code хук начала сессии не зовёт (опыт 30 нояб. 2026, SDK 0.3.332), поэтому
-//    индекс первому ходу процесса даёт хук перед ходом.
+//    у сессии сменили теги — процесс при этом тот же. На ход модуль подписан точками ядра: индекс — точкой «контекст начат
+//    заново» (её же движок называет на первом ходе процесса), сверка — перед ходом и на границе пачки вызовов инструментов.
 // Служба не ответила в предел — сессия работает с тем, что ей дано, в журнале машины строка с причиной; следующий повод
 // сверит заново: данное не менялось, значит, разница придёт вся.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -22,9 +21,9 @@ import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import type { ChatApi } from "../chat/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 
-/** Предел хука у Claude Code, секунды: один вопрос службе документов с пределом чтения. */
-const HOOK_S = READ_MS / 1000 + 5;
-/** Сколько страниц индекса машина отдаёт за раз: у события хука столько добавок, сколько у него обработчиков. */
+/** Предел точки, секунды: один вопрос службе документов с пределом чтения. */
+const POINT_S = READ_MS / 1000 + 5;
+/** Сколько добавок индекса сессия получает за раз: страниц больше — последняя добавка называет остаток. */
 export const BRIEF_SLOTS = 6;
 
 /** Что сессия должна иметь: ответ службы документов по её тегам. */
@@ -219,32 +218,25 @@ export function make(): Module {
       let indexed = false;
       // сколько сигналов проекта эта сессия уже отработала
       let heard = signals.get(project) ?? 0;
-      // страницы индекса одного события: их спрашивают один раз, а отдают по одной на обработчик
-      let pages: Promise<string[]> | null = null, handed = 0;
-      const load = async (): Promise<string[]> => {
+      /** Индекс проекта целиком: добавок не больше BRIEF_SLOTS, страниц больше — последняя добавка говорит об этом. */
+      const index = async (): Promise<string[]> => {
         try {
           const want = first ?? (await ask());
           first = null;
           indexed = true;
           s.store<Has>().update((h) => ({ ...(h ?? NOTHING(tagsOf())), docs: Object.fromEntries(want.index.flatMap((l) => (l.doc ? [[l.doc, l.rev ?? 0]] : []))) }));
-          return pagesOf(want.index);
+          const pages = pagesOf(want.index);
+          return pages.length > BRIEF_SLOTS ? [...pages.slice(0, BRIEF_SLOTS - 1), `Индекс проекта длиннее: ещё страниц ${pages.length - BRIEF_SLOTS + 1}. Оглавление места — doc_list {place}.`] : pages;
         } catch (e) {
           warn(e, "индекс проекта не получен");
           return [];
         }
       };
-      /** Страница индекса номер n для события: обработчиков BRIEF_SLOTS, каждый отдаёт свою; страниц больше — последняя говорит об этом. */
-      const page = (event: "SessionStart" | "UserPromptSubmit", n: number) => async () => {
-        const all = await (pages ??= load());
-        if (++handed === BRIEF_SLOTS) (pages = null), (handed = 0);
-        const text = n === BRIEF_SLOTS - 1 && all.length > BRIEF_SLOTS ? `Индекс проекта длиннее: ещё страниц ${all.length - BRIEF_SLOTS + 1}. Оглавление места — doc_list {place}.` : all[n];
-        return text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : {};
-      };
       /** Сверка на ходу: был сигнал о документах проекта или у сессии сменили теги — ей уходит разница. */
-      const news = (event: "UserPromptSubmit" | "PostToolBatch") => async () => {
+      const news = async (): Promise<string[]> => {
         const now = signals.get(project) ?? 0, given = s.store<Has>().get() ?? NOTHING([]), tags = tagsOf(), retag = !same(given.tags, tags);
-        // индекса в разговоре ещё нет — его несут страницы этого же события; сверка придёт следующей границей
-        if (!indexed || (now === heard && !retag)) return {};
+        // индекса в разговоре ещё нет — сверять не с чем: он придёт целиком
+        if (!indexed || (now === heard && !retag)) return [];
         const at = host.clock.now();
         try {
           const want = await ask();
@@ -252,28 +244,28 @@ export function make(): Module {
           const d = diffOf(given, want, tags, s.callsign, indexed);
           if (d.skills) {
             putSkills(project, want.skills);
-            // «перечитать плагины» — документированный вызов Claude Code; ждать его внутри хука нельзя: хук держит ход
+            // «перечитать плагины» — документированный вызов Claude Code; ждать его внутри точки нельзя: точка держит ход
             void s.sdk("reloadPlugins").catch((e: unknown) => warn(e, "плагины не перечитаны"));
           }
           s.store<Has>().set(d.next);
           if (d.note || d.skills) told(retag ? "tags" : "changed", at, { fixed: d.fixed, gone: d.gone, skills: d.skills ? want.skills.length : 0, index: d.index });
-          return d.note ? { hookSpecificOutput: { hookEventName: event, additionalContext: d.note } } : {};
+          return d.note ? [d.note] : [];
         } catch (e) {
           warn(e, "сверка не прошла: сессия работает с тем, что ей дано");
-          return {};
+          return [];
         }
       };
-      const slots = Array.from({ length: BRIEF_SLOTS }, (_, n) => n);
       return {
         append: fixed ? `${DOCS_BRIEF}\n\n${fixed}` : DOCS_BRIEF,
         plugins: [{ type: "local", path: skillsDir(project) }],
-        hooks: {
-          // разговор начался заново — очистка или сжатие: прежнего индекса в нём нет
-          SessionStart: slots.map((n) => ({ timeout: HOOK_S, hooks: [page("SessionStart", n)] })),
-          // первый ход процесса — индекс: на старте хук начала сессии не зовётся; дальше — сверка, если был повод
-          UserPromptSubmit: [...slots.map((n) => ({ timeout: HOOK_S, hooks: [async () => (indexed && !pages ? {} : page("UserPromptSubmit", n)())] })), { timeout: HOOK_S, hooks: [news("UserPromptSubmit")] }],
+        points: {
+          // разговор начался заново — очистка или сжатие — либо это первый ход процесса: индекса в контексте нет
+          fresh: index,
+          // индекс не дошёл (служба не ответила) — его несёт этот ход; дошёл — сверка, если был повод
+          turn: () => (indexed ? news() : index()),
           // посреди долгого хода: заметка встаёт между пачками вызовов инструментов
-          PostToolBatch: [{ timeout: HOOK_S, hooks: [news("PostToolBatch")] }],
+          after: (call) => (call ? undefined : news()),
+          limits: { fresh: POINT_S, turn: POINT_S, after: POINT_S },
         },
       };
     },

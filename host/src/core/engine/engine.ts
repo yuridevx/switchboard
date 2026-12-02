@@ -1,7 +1,7 @@
 // Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
 // разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
 import type { EngineRecord, Live, SessionState } from "@sb/protocol";
-import type { PermissionResult } from "../contract.ts";
+import type { ModulePoints, PermissionResult } from "../contract.ts";
 import type { Hold } from "../holders.ts";
 import type { Line } from "./troubles.ts";
 
@@ -44,11 +44,13 @@ export type Wire = {
 /** Запуск, общий для харнесов: собран ядром из вкладов модулей. env — окружение процесса; servers — серверы инструментов по именам;
  *  append — добавка к системному промпту; proxy — адрес прокси модели на машине; model — имя модели для процесса; window — её окно, токены;
  *  free — «разрешено всё»;
- *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро. */
+ *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
+ *  points — точки хода сессии, сведённые ядром из точек модулей в одну пятёрку: как дать точку харнесу, знает движок. */
 export type Launching = {
   env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy?: string; model?: string; window?: number; free: boolean;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
   elicit(request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
+  points: ModulePoints;
 };
 
 export type StartOpts = Launching & {
@@ -60,7 +62,7 @@ export type StartOpts = Launching & {
   fork?: string; upto?: string; title?: string;
   /** история разговора текстом — разговор переведён с другого харнеса: она идёт вложением в первый ход, записью не становится */
   history?: string;
-  /** вклады модулей в форме опций Claude Code (хуки, плагины, настройки): их понимает только его движок */
+  /** вклады модулей в форме опций Claude Code (плагины, настройки): их понимает только его движок */
   options: Record<string, unknown>;
   input: AsyncIterable<Input>;
   /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */

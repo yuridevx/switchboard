@@ -31,6 +31,12 @@ function common(kind: Action, i: Input): Input {
   return i;
 }
 
+/** Вызов инструмента Claude Code — род действия и вход в общих полях рода: одна таблица на запись разговора и на точку хода перед инструментом. */
+export const claudeCall = (name: string, input: Input): { kind: Action; input: Input } => {
+  const kind = ACTION[name] ?? "other";
+  return { kind, input: common(kind, input) };
+};
+
 /** Текст результата инструмента: строка либо текстовые блоки. */
 const resultText = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? (content as Block[]).flatMap((b) => (b.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n") : "");
 
@@ -111,8 +117,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       if (b.type === "text" && b.text) return [{ t: "text", text: b.text }];
       if (b.type === "thinking" && b.thinking) return [{ t: "think", text: b.thinking }];
       if ((b.type === "tool_use" || b.type === "server_tool_use" || b.type === "mcp_tool_use") && b.id && b.name) {
-        const kind = ACTION[b.name] ?? "other";
-        return [{ t: "call", id: b.id, tool: b.name, kind, input: common(kind, b.input ?? {}) }];
+        return [{ t: "call", id: b.id, tool: b.name, ...claudeCall(b.name, b.input ?? {}) }];
       }
       return [];
     });

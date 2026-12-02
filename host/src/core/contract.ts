@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter } from "./meter.ts";
 
@@ -7,7 +7,7 @@ import type { Meter } from "./meter.ts";
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
 
 /** Вклад модуля в опции запуска сессии. env, mcpServers, settings и остальные ключи — у ключа один хозяин; добавка к системному
- *  промпту, хуки и плагины складываются от всех модулей. */
+ *  промпту, плагины и точки хода складываются от всех модулей. Хуков харнеса модуль не отдаёт: на ход он подписан точками. */
 export type QueryPart = {
   env?: Record<string, string>;
   mcpServers?: Record<string, unknown>;
@@ -20,11 +20,36 @@ export type QueryPart = {
   window?: number;
   /** плагины Claude Code — папки на диске: кусочки профиля, скилы документов проекта */
   plugins?: unknown[];
-  /** timeout — предел хуков этого отбора в секундах: его держит Claude Code */
-  hooks?: Record<string, Array<{ matcher?: string; timeout?: number; hooks: Array<(...a: any[]) => Promise<unknown>> }>>;
+  /** точки хода сессии, на которые подписан модуль: они замкнуты на то, что вклад собрал на этом запуске процесса */
+  points?: ModulePoints;
   /** данные ниже по силе: уступают тому же ключу env и settings у любого модуля и в конфликт не идут */
   defaults?: { env?: Record<string, string>; settings?: Record<string, unknown> };
   [option: string]: unknown;
+};
+
+/** Вызов инструмента глазами модуля — как в записи разговора: имя у харнеса, род действия и вход в общих полях рода (у правки path,
+ *  у команды command…); у инструмента без общего рода — вход как у харнеса. */
+export type ToolCall = Pick<Extract<OutPart, { t: "call" }>, "tool" | "kind" | "input">;
+/** Конец хода: again — этот ход уже возвращали; last — последние слова модели; pending — у харнеса живы фоновые работы или побудки: ход вернётся сам. */
+export type TurnEnd = { again: boolean; last?: string; pending: boolean };
+export type PointName = "fresh" | "turn" | "before" | "after" | "end";
+type Answer<T> = T | void | Promise<T | void>;
+/** Точки хода сессии, на которые подписан модуль: поле points его вклада в запуск. Как дать точку харнесу, знает движок: модуль хуков харнеса не знает.
+ *  Точки всех модулей ядро сводит в одну пятёрку: тексты складываются по порядку модулей, у before выигрывает первый запрет,
+ *  у end — первые слова возврата. Ошибка модуля в точке — строка журнала, точка идёт без его вклада. */
+export type ModulePoints = {
+  /** контекст модели начат заново (новый разговор, очистка, сжатие) или это первый ход процесса: тексты в контекст */
+  fresh?(): Answer<string[]>;
+  /** перед ходом: тексты в контекст */
+  turn?(): Answer<string[]>;
+  /** перед вызовом инструмента: причина запрета; ничего — действие идёт */
+  before?(call: ToolCall): Answer<string>;
+  /** после вызова инструмента (call) или на границе пачки вызовов (null): тексты в контекст */
+  after?(call: ToolCall | null): Answer<string[]>;
+  /** ход кончается: слова, с которыми его вернуть; ничего — ход кончен */
+  end?(e: TurnEnd): Answer<string>;
+  /** пределы точек, секунды: дольше — точка снята, ход идёт дальше. У сводной точки — наибольший из названных модулями */
+  limits?: Partial<Record<PointName, number>>;
 };
 
 /** priority: now и next — срочности сообщения из договора; later — поле SDK «после конца идущего хода»: так встаёт во ввод шаг тикета. */

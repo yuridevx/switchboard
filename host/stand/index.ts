@@ -11,12 +11,12 @@ import type { Session } from "../src/core/session.ts";
 import type { CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
-import { FakeAgy, FakeHolders, type FakeProc } from "./holders.ts";
+import { FakeAgy, FakeHolders, type FakeProc, type PointAnswer } from "./holders.ts";
 import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 
 export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
-export type { AgyUsage, FakeProc, FakeQuery };
+export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
 export const callEnd = (usage: Record<string, unknown> = {}, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_delta", usage } });

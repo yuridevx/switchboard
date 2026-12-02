@@ -2,15 +2,15 @@
 // ввод — тегом вида ticket. Граница тикетов: служба сказала «заново» — перед тикетом разговор очищается командой Claude Code; не сказала,
 // а разговор большой — сжимается; последний ход начал человек — разговор не трогаем.
 // «В работе» значит, что сессия работает: любой её ход, который кончился, пока тикет у неё, — ни вердикта, ни сна, ни передачи, —
-// возвращается один раз штатным хуком остановки Claude Code; кончился снова — тикету «стоп» с последними словами сессии. Ход не трогаем,
+// возвращается один раз точкой ядра «конец хода»; кончился снова — тикету «стоп» с последними словами сессии. Ход не трогаем,
 // пока жива фоновая работа, стоит побудка или его начал человек: это машина знает сама и служб не спрашивает.
-// Проверка поста — скрипт из определения: машина запускает его перед вердиктом «сдал» штатным хуком перед вызовом инструмента;
+// Проверка поста — скрипт из определения: машина запускает его перед вердиктом «сдал» точкой ядра «перед вызовом инструмента»;
 // код не 0 — вердикт не уходит, тикету — возврат с выводом скрипта. Что проверять, знает тикет: машина спрашивает его в момент вердикта.
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете. В памяти — только ввод, который дан
 // и ходом ещё не взят; после перезапуска Host восстанавливать нечего.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, Refusal, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
-import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
+import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
+import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import type { AccountsApi } from "../accounts/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -18,16 +18,14 @@ import { RUN_MS } from "../shell/contract.ts";
 
 /** Работу сессии даёт только служба «Фабрика». */
 const FROM = FACTORY;
-/** Инструмент вердикта у процесса сессии. */
-const SET_TOOL = TICKET_SET_TOOL;
-/** Предел хука проверки поста у Claude Code, секунды: сама проверка ограничена сроком из определения, он не больше предела запуска скрипта машины. */
-const CHECK_HOOK_S = RUN_MS / 1000;
-/** Предел хука конца хода, секунды: вопрос службам «какие тикеты в работе у сессии» и «стоп» тикету; службы не успели — ход кончается как есть. */
-const STOP_HOOK_S = 30;
+/** Инструмент вердикта сервера fleet: у любого харнеса — по имени инструмента флота. */
+const SET_TOOL = fleetTool(TICKET_SET_TOOL);
+/** Предел проверки поста, секунды: сама проверка ограничена сроком из определения, он не больше предела запуска скрипта машины. */
+const CHECK_S = RUN_MS / 1000;
+/** Предел конца хода, секунды: вопрос службам «какие тикеты в работе у сессии» и «стоп» тикету; службы не успели — ход кончается как есть. */
+const END_S = 30;
 /** Сколько знаков последних слов сессии идёт в причину «стопа». */
 const SAID = 300;
-/** Что Claude Code говорит хуку конца хода. */
-type Ended = { stop_hook_active?: boolean; background_tasks?: unknown[]; session_crons?: unknown[]; last_assistant_message?: string };
 
 export function make(): Module {
   let host: HostApi;
@@ -118,81 +116,63 @@ export function make(): Module {
       },
     },
     compose(s) {
-      /** Вердикт «сдал» не принят: причина — сессии. */
-      const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } });
-      return {
-        hooks: {
-          // «сдал» тикету поста с проверкой: сначала скрипт на этой машине, в папке сессии, с пределом из определения
-          PreToolUse: [
-            {
-              matcher: SET_TOOL,
-              timeout: CHECK_HOOK_S,
-              hooks: [
-                async (input: { tool_input?: { ticket?: string; verdict?: string } }) => {
-                  const id = input.tool_input?.ticket;
-                  if (input.tool_input?.verdict !== "done" || !id) return {};
-                  let check;
-                  try {
-                    const t = await own(s.callsign, id);
-                    if (!t) return {};
-                    check = t.check;
-                  } catch (e) {
-                    // службы не ответили — не ответят и вердикту: отказ словом, сессия сдаст позже
-                    return deny(`Тикет не принят: не удалось узнать проверку поста — ${(e as Error).message}. Сдай ещё раз.`);
-                  }
-                  if (!check) return {};
-                  // как запустить проверку и что считать её исходом — одно на пост и на правило входа: помощники договора
-                  const o = checkOutcome(check, await host.call(shellRun, checkRun(check, "@" + host.machine, s.info.cwd)));
-                  host.log.info("work", { callsign: s.callsign, kind: "checked", why: `тикет ${id}: ${o.good ? `проверка «${check.run}» прошла` : o.text.split("\n")[0]}` });
-                  if (o.good) return {};
-                  const note = o.text;
-                  // возврат записывает машина: тикет остаётся у этой сессии, второй возврат ставит его в «стоп»
-                  const set = await host.call(ticketSet, { ticket: id, verdict: "back", note }).catch((e: unknown) => {
-                    failed(s.callsign, "checked", `тикет ${id}: возврат проверки не записан`)(e);
-                    return undefined;
-                  });
-                  return deny(set?.state === "stop" ? `Тикет встал: ${note}\nЭто второй возврат — больше его не сдавай.` : `Тикет не принят: ${note}\nИсправь и сдай снова.`);
-                },
-              ],
-            },
-          ],
-          // ход кончается, а тикет всё ещё в работе у сессии. Сначала то, что машина знает сама: жива фоновая работа или стоит побудка —
-          // ход вернётся сам; ход начал человек — пост отвечает человеку и держит тикет дальше. Тогда служб не спрашиваем. Иначе —
-          // вопрос службам; первый раз ход возвращается с напоминанием, второй подряд (о нём говорит сам хук) — тикету «стоп»
-          Stop: [
-            {
-              timeout: STOP_HOOK_S,
-              hooks: [
-                async (input: Ended) => {
-                  const cs = s.callsign;
-                  if (input.background_tasks?.length || input.session_crons?.length || host.module<ChatApi>("host-chat")?.human(cs)) return {};
-                  let open: string[];
-                  try {
-                    open = await held(cs, s.spec.project);
-                  } catch (e) {
-                    failed(cs, "held", "тикеты в работе не названы")(e);
-                    return {};
-                  }
-                  if (!open.length) return {};
-                  const ids = open.join(", ");
-                  if (input.stop_hook_active) {
-                    const said = (input.last_assistant_message ?? "").trim().slice(-SAID);
-                    const why = `ход кончился без вердикта${said ? `: ${said}` : ""}`;
-                    for (const id of open) await host.call(ticketSet, { ticket: id, verdict: "stop", note: why }).catch(failed(cs, "stopped", `${word(id)}: «стоп» не записан`));
-                    host.log.info("work", { callsign: cs, kind: "stopped", why: `${ids}: ${why}` });
-                    return {};
-                  }
-                  host.log.info("work", { callsign: cs, kind: "reminded", why: open.map(word).join(", ") });
-                  return {
-                    decision: "block",
-                    reason: `Тикет не сдан: ${ids}. «В работе» значит, что ты работаешь. Сдай его инструментом ticket_set — verdict done (сделано), back (вернуть с замечанием) или stop (нужен человек), заметка — в note. Ждёшь чужого тикета — усыпи свой: after с его номером, он вернётся тебе с итогом. Ждёшь времени, ответа или свою дочернюю сессию — усыпи на срок: in (40m, 2h); в note — где работа и что дальше. Не твоё — передай: to. Кончишь ход ещё раз без этого — тикет встанет с твоими последними словами.`,
-                  };
-                },
-              ],
-            },
-          ],
+      const points: ModulePoints = {
+        // «сдал» тикету поста с проверкой: сначала скрипт на этой машине, в папке сессии, с пределом из определения.
+        // Ответ — причина, с которой вердикт не принят
+        async before(call) {
+          if (fleetTool(call.tool) !== SET_TOOL) return;
+          const { ticket: id, verdict } = call.input as { ticket?: string; verdict?: string };
+          if (verdict !== "done" || !id) return;
+          let check;
+          try {
+            const t = await own(s.callsign, id);
+            if (!t) return;
+            check = t.check;
+          } catch (e) {
+            // службы не ответили — не ответят и вердикту: отказ словом, сессия сдаст позже
+            return `Тикет не принят: не удалось узнать проверку поста — ${(e as Error).message}. Сдай ещё раз.`;
+          }
+          if (!check) return;
+          // как запустить проверку и что считать её исходом — одно на пост и на правило входа: помощники договора
+          const o = checkOutcome(check, await host.call(shellRun, checkRun(check, "@" + host.machine, s.info.cwd)));
+          host.log.info("work", { callsign: s.callsign, kind: "checked", why: `тикет ${id}: ${o.good ? `проверка «${check.run}» прошла` : o.text.split("\n")[0]}` });
+          if (o.good) return;
+          const note = o.text;
+          // возврат записывает машина: тикет остаётся у этой сессии, второй возврат ставит его в «стоп»
+          const set = await host.call(ticketSet, { ticket: id, verdict: "back", note }).catch((e: unknown) => {
+            failed(s.callsign, "checked", `тикет ${id}: возврат проверки не записан`)(e);
+            return undefined;
+          });
+          return set?.state === "stop" ? `Тикет встал: ${note}\nЭто второй возврат — больше его не сдавай.` : `Тикет не принят: ${note}\nИсправь и сдай снова.`;
         },
+        // ход кончается, а тикет всё ещё в работе у сессии. Сначала то, что машина знает сама: жива фоновая работа или стоит побудка —
+        // ход вернётся сам; ход начал человек — пост отвечает человеку и держит тикет дальше. Тогда служб не спрашиваем. Иначе —
+        // вопрос службам; первый раз ход возвращается с напоминанием, второй подряд (о нём говорит сама точка) — тикету «стоп»
+        async end(e) {
+          const cs = s.callsign;
+          if (e.pending || host.module<ChatApi>("host-chat")?.human(cs)) return;
+          let open: string[];
+          try {
+            open = await held(cs, s.spec.project);
+          } catch (x) {
+            failed(cs, "held", "тикеты в работе не названы")(x);
+            return;
+          }
+          if (!open.length) return;
+          const ids = open.join(", ");
+          if (e.again) {
+            const said = (e.last ?? "").trim().slice(-SAID);
+            const why = `ход кончился без вердикта${said ? `: ${said}` : ""}`;
+            for (const id of open) await host.call(ticketSet, { ticket: id, verdict: "stop", note: why }).catch(failed(cs, "stopped", `${word(id)}: «стоп» не записан`));
+            host.log.info("work", { callsign: cs, kind: "stopped", why: `${ids}: ${why}` });
+            return;
+          }
+          host.log.info("work", { callsign: cs, kind: "reminded", why: open.map(word).join(", ") });
+          return `Тикет не сдан: ${ids}. «В работе» значит, что ты работаешь. Сдай его инструментом ticket_set — verdict done (сделано), back (вернуть с замечанием) или stop (нужен человек), заметка — в note. Ждёшь чужого тикета — усыпи свой: after с его номером, он вернётся тебе с итогом. Ждёшь времени, ответа или свою дочернюю сессию — усыпи на срок: in (40m, 2h); в note — где работа и что дальше. Не твоё — передай: to. Кончишь ход ещё раз без этого — тикет встанет с твоими последними словами.`;
+        },
+        limits: { before: CHECK_S, end: END_S },
       };
+      return { points };
     },
     on: {
       record(_s, r) {

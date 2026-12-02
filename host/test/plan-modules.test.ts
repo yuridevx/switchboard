@@ -345,7 +345,7 @@ describe("план v2: сведение кусочков", () => {
     writeFileSync(join(home, "profiles", "team__kit", "base", "CLAUDE.md"), "основа");
     const { proc } = await st!.open("site", { pieces: ["team/kit/base"] });
     const before = git.calls.length;
-    await proc.hook("PostToolUse", { tool_name: "Write", tool_input: { file_path: join(home, "profiles", "team__kit", "base", "memory", "note.md") } });
+    await proc.point("PostToolUse", { tool_name: "Write", tool_input: { file_path: join(home, "profiles", "team__kit", "base", "memory", "note.md") } });
     await until(() => git.calls.length > before, "сведение после записи");
     expect(git.calls.slice(before)[0]!.args[0]).toBe("add");
   });

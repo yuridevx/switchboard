@@ -2,7 +2,9 @@
 // Сообщения процесса → шаги для ядра: записи разговора, живые куски ленты, строки журнала о бедах и то, что сообщение значит для сессии
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит общий переводчик Claude Code из договора;
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
-import { claudeTranslator as translate, HISTORY_HEAD, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
+// Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
+import { claudeCall, claudeTranslator as translate, HISTORY_HEAD, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
+import type { ModulePoints, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryPlace } from "./memory.ts";
@@ -45,6 +47,66 @@ function translator(sent: (id: string) => boolean, now: () => number) {
   };
 }
 
+/** Сколько добавок в контекст несёт событие начала разговора и событие хода: у события Claude Code столько добавок, сколько у него
+ *  обработчиков, и у каждой свой предел объёма (опыт 30 нояб. 2026: несколько добавок одного события доходят все). */
+const SLOTS = 7;
+/** Что Claude Code говорит хукам о вызове инструмента и о конце хода. */
+type ToolHook = { tool_name?: unknown; tool_input?: unknown };
+type StopHook = { stop_hook_active?: boolean; last_assistant_message?: string; background_tasks?: unknown[]; session_crons?: unknown[] };
+
+/** Вызов инструмента из входа хука — род и общие поля, как в записи разговора: таблица родов одна, у договора. */
+const callOf = (h: ToolHook): ToolCall => {
+  const tool = String(h.tool_name ?? "");
+  return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
+};
+
+/** Точки хода — хуками Claude Code. SessionStart — fresh; UserPromptSubmit — fresh, если в этом процессе её ещё не было (на старте процесса
+ *  Claude Code хук начала сессии не зовёт: опыт 30 нояб. 2026, SDK 0.3.332), затем turn; PreToolUse — before; PostToolUse и PostToolBatch —
+ *  after с вызовом и без; Stop — end. Точки нет — нет и хука. Предел точки — timeout хука: его держит Claude Code. */
+function hooksOf(p: ModulePoints): Record<string, unknown[]> {
+  /** точки одного события идут подряд: предел события — сумма их пределов */
+  const limit = (...names: PointName[]) => {
+    const s = names.reduce((sum, n) => sum + (p.limits?.[n] ?? 0), 0);
+    return s ? { timeout: s } : {};
+  };
+  const added = (event: string, text: string | undefined) => (text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : {});
+  /** fresh в этом процессе уже названа */
+  let begun = false;
+  const fresh = async () => {
+    begun = true;
+    return (await p.fresh?.()) ?? [];
+  };
+  /** Тексты события — по одному на обработчик: точку спрашивают один раз на событие, каждый обработчик отдаёт свой текст;
+   *  текстов больше, чем обработчиков, — остаток идёт в последний. */
+  const spread = (event: string, names: PointName[], texts: () => Promise<string[]>) => {
+    let asked: Promise<string[]> | null = null, handed = 0;
+    return Array.from({ length: SLOTS }, (_, n) => ({
+      ...limit(...names),
+      hooks: [async () => {
+        const all = await (asked ??= texts());
+        if (++handed === SLOTS) (asked = null), (handed = 0);
+        return added(event, n === SLOTS - 1 ? all.slice(n).join("\n\n") : all[n]);
+      }],
+    }));
+  };
+  const before = async (h: ToolHook) => {
+    const why = await p.before!(callOf(h));
+    return why ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } } : {};
+  };
+  const after = (event: string, call: (h: ToolHook) => ToolCall | null) => [{ ...limit("after"), hooks: [async (h: ToolHook) => added(event, ((await p.after!(call(h))) ?? []).join("\n\n"))] }];
+  const end = async (h: StopHook) => {
+    const words = await p.end!({ again: !!h.stop_hook_active, ...(h.last_assistant_message ? { last: h.last_assistant_message } : {}), pending: !!(h.background_tasks?.length || h.session_crons?.length) });
+    return words ? { decision: "block", reason: words } : {};
+  };
+  return {
+    ...(p.fresh ? { SessionStart: spread("SessionStart", ["fresh"], fresh) } : {}),
+    ...(p.fresh || p.turn ? { UserPromptSubmit: spread("UserPromptSubmit", ["fresh", "turn"], async () => [...(begun ? [] : await fresh()), ...((await p.turn?.()) ?? [])]) } : {}),
+    ...(p.before ? { PreToolUse: [{ ...limit("before"), hooks: [before] }] } : {}),
+    ...(p.after ? { PostToolUse: after("PostToolUse", callOf), PostToolBatch: after("PostToolBatch", () => null) } : {}),
+    ...(p.end ? { Stop: [{ ...limit("end"), hooks: [end] }] } : {}),
+  };
+}
+
 /** Как начать разговор — опциями SDK: resume — только свой разговор; копия до сообщения берёт память до него. */
 function launchOptions(o: StartOpts): Record<string, unknown> {
   if (o.start === "spawn") return { sessionId: o.id, ...(o.title ? { title: o.title } : {}) };
@@ -52,7 +114,7 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
   return { resume: o.id, ...(o.start !== "attach" && o.upto ? { resumeSessionAt: o.upto } : {}) };
 }
 
-/** Опции query(): общий запуск — именами SDK, вклады модулей — как есть. Режим «разрешено всё» — пока модуль не назвал другой. */
+/** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой. */
 function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unknown> {
   return {
     permissionMode: "bypassPermissions",
@@ -66,6 +128,7 @@ function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unk
     pathToClaudeCodeExecutable: bin,
     canUseTool: o.decide,
     onElicitation: o.elicit,
+    hooks: hooksOf(o.points),
   };
 }
 

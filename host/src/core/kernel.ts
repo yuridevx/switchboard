@@ -9,7 +9,7 @@ import {
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type Reply, type RequestDef, type Spec, type Transport,
 } from "@sb/protocol";
 import { realClock, within, type Clock } from "./clock.ts";
-import type { Ctx, DecideOpts, HostApi, Module, OpenOpts, PermissionResult, QueryPart, SessionApi } from "./contract.ts";
+import type { Ctx, DecideOpts, HostApi, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
@@ -32,9 +32,9 @@ const KILL_MS = 30_000;
 /** Окружение машины, которое доходит до claude; остальное про Claude подброшено мимо Host. */
 const OWN_ENV = /^(CLAUDE|ANTHROPIC)_/i;
 const KEPT_ENV = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
-/** Опции query(), которые держит ядро: процесс, разговор, решения. */
 /** Сколько знаков первого сообщения идёт в заголовок. */
 const TITLE_MAX = 80;
+const POINTS: PointName[] = ["fresh", "turn", "before", "after", "end"];
 
 export type Sdk = {
   query(p: { prompt: AsyncIterable<any>; options: Record<string, unknown> }): any;
@@ -79,7 +79,8 @@ export class StartError extends Error {
   }
 }
 
-const CORE_OPTIONS = new Set(["prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title"]);
+/** Опции query(), которые держит ядро: процесс, разговор, решения; хуки — на ход модуль подписан точками, харнесу их даёт движок. */
+const CORE_OPTIONS = new Set(["prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title", "hooks"]);
 export class Kernel {
   readonly sessions = new Map<string, Session>();
   readonly mods: Module[];
@@ -241,7 +242,6 @@ export class Kernel {
     const mcpServers: Record<string, unknown> = {};
     const settings: Record<string, unknown> = {};
     const options: Record<string, unknown> = {};
-    const hooks: Record<string, unknown[]> = {};
     const append: string[] = [];
     const plugins: unknown[] = [];
     const proxy: { address?: string; window?: number } = {};
@@ -256,6 +256,7 @@ export class Kernel {
       }
     };
     const lower: Array<NonNullable<QueryPart["defaults"]>> = [];
+    const subs: Array<{ m: Module; p: ModulePoints }> = [];
     const live = this.mods.filter((m) => m.compose);
     const got = await Promise.all(
       live.map((m) =>
@@ -271,7 +272,7 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, mcpServers: servers, settings: st, append: text, hooks: h, plugins: plugs, defaults, proxy: via, window, ...rest } = part;
+      const { env: e, mcpServers: servers, settings: st, append: text, plugins: plugs, points, defaults, proxy: via, window, ...rest } = part;
       if (via) claim("прокси", proxy, { address: via }, m.name);
       if (window) claim("окно", proxy, { window }, m.name);
       if (defaults) lower.push(defaults);
@@ -283,7 +284,7 @@ export class Kernel {
       claim("опция", options, rest, m.name);
       if (text) append.push(text);
       if (plugs) plugins.push(...plugs);
-      for (const [event, matchers] of Object.entries(h ?? {})) (hooks[event] ??= []).push(...matchers);
+      if (points) subs.push({ m, p: points });
     });
     for (const d of lower) {
       for (const [k, v] of Object.entries(d.env ?? {})) if (!(k in env)) env[k] = v;
@@ -295,8 +296,39 @@ export class Kernel {
       env: this.env(env), servers: mcpServers, ...(append.length ? { append: append.join("\n\n") } : {}), ...(proxy.address ? { proxy: proxy.address } : {}),
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), free: (s.rec.spec.mode ?? "all") === "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
+      points: this.points(s, subs),
     };
-    return { launch, options: { ...other, hooks, ...(plugins.length ? { plugins } : {}), ...(Object.keys(settings).length ? { settings } : {}) }, conflicts };
+    return { launch, options: { ...other, ...(plugins.length ? { plugins } : {}), ...(Object.keys(settings).length ? { settings } : {}) }, conflicts };
+  }
+
+  /** Точки хода сессии — одна пятёрка из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
+   *  по порядку списка модулей: тексты складываются; у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
+   *  Ошибка модуля — как любая его ошибка вне запроса: строка журнала, точка идёт без его вклада. Предел точки — наибольший из названных. */
+  private points(s: Session, subs: Array<{ m: Module; p: ModulePoints }>): ModulePoints {
+    /** ответы подписчиков точки по порядку; enough — ответ, после которого остальных не зовём */
+    const ask = async <T>(name: PointName, call: (p: ModulePoints) => T | void | Promise<T | void>, enough: (r: T) => boolean = () => false): Promise<T[]> => {
+      const got: T[] = [];
+      for (const { m, p } of subs) {
+        if (!p[name]) continue;
+        const r = await this.guard(m, `points.${name}`, s.callsign, () => call(p));
+        if (r === undefined) continue;
+        got.push(r as T);
+        if (enough(r as T)) break;
+      }
+      return got;
+    };
+    const texts = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["fresh"]>>) => (await ask(name, call)).flat();
+    const word = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["before"]>>) => (await ask(name, call, (r) => !!r)).find((r) => r);
+    const has = (name: PointName) => subs.some(({ p }) => p[name]);
+    const limits = Object.fromEntries(POINTS.map((n) => [n, Math.max(0, ...subs.map(({ p }) => p.limits?.[n] ?? 0))]).filter(([, max]) => max));
+    return {
+      ...(has("fresh") ? { fresh: () => texts("fresh", (p) => p.fresh!()) } : {}),
+      ...(has("turn") ? { turn: () => texts("turn", (p) => p.turn!()) } : {}),
+      ...(has("before") ? { before: (call) => word("before", (p) => p.before!(call)) } : {}),
+      ...(has("after") ? { after: (call) => texts("after", (p) => p.after!(call)) } : {}),
+      ...(has("end") ? { end: (e) => word("end", (p) => p.end!(e)) } : {}),
+      limits,
+    };
   }
 
   /** Вклад самого ядра: сервер инструментов флота, промпт и режим из документа. Модель — у хозяина пары «провайдер · модель». */
