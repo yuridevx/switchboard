@@ -8,7 +8,7 @@ await check(async (t) => {
   const s = await t.session({ name: "bar" });
   // «Архив», «Расход» и «История» аккаунтов читают историю флота — она в ClickHouse
   const history = t.lacks("clickhouse") ? [] : ["/archive", "/spend", "/fleet/history"];
-  const routes = ["/work", "/work/" + s.callsign, ...history, "/fleet", "/fleet/claude", "/fleet/providers", "/fleet/profiles", "/fleet/releases", "/factory", "/observe", "/observe/journal", "/observe/analytics", "/settings", "/settings/alerts", "/settings/people", "/settings/passes", "/settings/proxy", "/new", ...[t.machine, t.second].filter(Boolean).map((m) => "/machine/" + m)];
+  const routes = ["/work", "/work/" + s.callsign, ...history, "/fleet", "/fleet/accounts", "/fleet/providers", "/fleet/profiles", "/fleet/releases", "/factory", "/observe", "/observe/journal", "/observe/analytics", "/settings", "/settings/alerts", "/settings/people", "/settings/passes", "/settings/proxy", "/new", ...[t.machine, t.second].filter(Boolean).map((m) => "/machine/" + m)];
   let page;
   for (const r of routes) await t.step(r, async () => {
     page ??= await t.page({ width: 1280, height: 900 });

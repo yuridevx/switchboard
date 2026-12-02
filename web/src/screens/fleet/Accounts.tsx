@@ -1,4 +1,5 @@
-// Экраны «Флот»: «Claude» — аккаунты Claude (годовые токены, заведённые один раз на весь флот) с рычагами каналов и подключением проектов;
+// Экраны «Флот»: «Аккаунты» — аккаунты флота обоих видов (Claude — годовые токены, заведённые один раз на весь флот; Antigravity — вход записывает
+// инструмент флота) с рычагами каналов и подключением проектов;
 // «План» — календарь плана подписок: какие аккаунты ведёт стратегия, их окна и шаги, загрузка счетов;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с аккаунтами.
 import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysOrder, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow } from "@sb/protocol";
@@ -164,8 +165,8 @@ function Providers({ keys, machines, refresh }: { keys: KeyRow[]; machines: stri
   );
 }
 
-/** part — какой экран: аккаунты Claude, провайдеры или история. */
-export function Accounts({ part }: { part: "claude" | "plan" | "providers" | "history" }) {
+/** part — какой экран: аккаунты, план подписок, провайдеры или история. */
+export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "history" }) {
   const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
   const machines = useFleet((f) => f.machines);
@@ -176,7 +177,7 @@ export function Accounts({ part }: { part: "claude" | "plan" | "providers" | "hi
   const people = useCall(peopleList, {});
   const strategy = useCall(strategyGet, part === "plan" ? {} : null);
   const failed = keys.error ?? list.error ?? strategy.error;
-  // порядок строк — от машины: ручной либо по лестнице выбора
+  // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от машины: ручной либо по лестнице выбора
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["keys.list"] }), qc.invalidateQueries({ queryKey: ["account.list"] }), qc.invalidateQueries({ queryKey: ["keys.models"] }), qc.invalidateQueries({ queryKey: ["strategy.get"] })]);
   /** Счёт: из PDF в браузере вынимается текст, стратегия распознаёт поля и пересчитывает план; сам файл никуда не уходит. */
@@ -189,7 +190,7 @@ export function Accounts({ part }: { part: "claude" | "plan" | "providers" | "hi
   const [form, setForm] = useState<{ email?: string } | null>(null);
   const [asking, setAsking] = useState(false);
   /** Запись свойств аккаунта: экран и лента перечитываются. */
-  const save = async (c: Column, patch: Patch) => (await act(keysSet, { name: c.name, protocol: CLAUDE, ...patch })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }));
+  const save = async (c: Column, patch: Patch) => (await act(keysSet, { name: c.name, protocol: c.kind, ...patch })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }));
   // порядок траты: ручной — у каждого аккаунта своё место; по стратегии — мест нет, порядок считает выбор
   const manual = !!keys.data?.order;
   const order = async (names: string[] | null) => (await act(keysOrder, { names })) && refresh();
@@ -218,11 +219,11 @@ export function Accounts({ part }: { part: "claude" | "plan" | "providers" | "hi
     <Stack>
       {failed ? <Failed error={failed} retry={() => void refresh()} /> : null}
       {part === "history" && <div className="card" data-card="history"><Moves /></div>}
-      {part === "claude" && <>
+      {part === "accounts" && <>
         <ClaudePools cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} manual={manual} onSave={(c, patch) => void save(c, patch)}
           actions={<>
             <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} disabled={!online[0]} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
-            {admin && <Tooltip label="Добавить аккаунт"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
+            {admin && <Tooltip label="Добавить аккаунт Claude"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
           </>}
           onUp={(c, above) => { const names = cols.map((x) => x.name).filter((n) => n !== c.name); names.splice(names.indexOf(above.name), 0, c.name); void order(names); }}
           onOrder={(on) => void order(on ? cols.map((c) => c.name) : null)}
@@ -231,7 +232,7 @@ export function Accounts({ part }: { part: "claude" | "plan" | "providers" | "hi
         {keys.data && !cols.length && <Text size="sm" className="muted">Аккаунтов нет</Text>}
         <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.email ? `Токен ${form.email}` : "Новый аккаунт Claude"}>{form && <TokenForm email={form.email} onDone={() => (setForm(null), void refresh())} />}</Page>
       </>}
-      {part === "plan" && <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} onBill={(file) => void bill(file)}
+      {part === "plan" && <PlanPage cols={cols.filter((c) => c.kind === CLAUDE)} plans={strategy.data?.accounts ?? []} admin={admin} onBill={(file) => void bill(file)}
         onPlan={async (c, on) => (await act(strategySet, { account: c.name, on })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}
     </Stack>

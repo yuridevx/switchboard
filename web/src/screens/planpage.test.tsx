@@ -22,7 +22,7 @@ vi.hoisted(() => {
 vi.mock("../lib/pdf.ts", () => ({ pdfText: vi.fn() }));
 
 let mock: Mock;
-function page(part: "plan" | "claude" = "plan") {
+function page(part: "plan" | "accounts" = "plan") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={qc}><MemoryRouter><Accounts part={part} /></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
@@ -253,11 +253,11 @@ describe("план подписок", () => {
     for (const b of bills) expect(b.disabled).toBe(true);
   });
 
-  it("9 · номера очереди траты у идущих окон аккаунтов плана — от 1 без пропусков, в порядке секции «В плане» вкладки «Claude»", async () => {
+  it("9 · номера очереди траты у идущих окон аккаунтов плана — от 1 без пропусков, в порядке секции «В плане» вкладки «Аккаунты»", async () => {
     // источник: слово пользователя 1 дек. — вопрос об относительном ранге на использование
     // машина отдаёт аккаунты в обратном порядке: номер берётся из порядка машины, а не из порядка строк календаря или имён
     remap("account.list", (r: { accounts: { name: string }[] }) => ({ ...r, accounts: [...r.accounts].reverse() }));
-    page("claude");
+    page("accounts");
     const queue = await waitFor(() => {
       const names = [...document.querySelectorAll<HTMLElement>('[data-section="plan"] .cp-row[data-account]')].map((e) => e.dataset.account!);
       expect(names).toHaveLength(15);

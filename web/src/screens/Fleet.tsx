@@ -34,5 +34,5 @@ export function TabsPage({ title, base, tabs, links }: { title: string; base: st
 }
 
 export function Fleet() {
-  return <TabsPage title="Флот" base="/fleet" tabs={[["claude", "Claude", () => <Accounts part="claude" />], ["plan", "План", () => <Accounts part="plan" />], ["providers", "Провайдеры", () => <Accounts part="providers" />], ["history", "История", () => <Accounts part="history" />], ["machines", "Машины", () => <Machines />], ["profiles", "Профили", () => <Profiles />], ["releases", "Выпуски", () => <Releases />]]} />;
+  return <TabsPage title="Флот" base="/fleet" tabs={[["accounts", "Аккаунты", () => <Accounts part="accounts" />], ["plan", "План", () => <Accounts part="plan" />], ["providers", "Провайдеры", () => <Accounts part="providers" />], ["history", "История", () => <Accounts part="history" />], ["machines", "Машины", () => <Machines />], ["profiles", "Профили", () => <Profiles />], ["releases", "Выпуски", () => <Releases />]]} />;
 }

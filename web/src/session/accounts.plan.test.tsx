@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны страницы дизайна «Аккаунты и модели»: в разговоре нет аккаунта и его лимитов; список моделей один в трёх местах; закреп — личный и сверху;
 // «/model» ставит модель документом сессии; час кэша и расхождение модели приходят в строке сессии.
-import { CLAUDE, keysList, keysModels, message, sessionUpdate } from "@sb/protocol";
+import { CLAUDE, isAccount, keysList, keysModels, KINDS, message, sessionUpdate } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -36,9 +36,11 @@ const inList = (label: string) => listbox()!.querySelector(`[aria-label="${label
 async function modelList(): Promise<string[]> {
   fireEvent.click(await screen.findByRole("button", { name: /^Модель/ }));
   // каталоги провайдеров приходят по одному: список читается, когда пришли все
-  const keys = (await waitFor(() => apiModule.api.call(keysList, {}))).keys.filter((k) => k.protocol !== CLAUDE).map((k) => k.name);
+  // провайдеры списка: аккаунты одного вида — один провайдер с общим каталогом, ключ провайдера — сам себе провайдер
+  const rows = (await waitFor(() => apiModule.api.call(keysList, {}))).keys;
+  const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind)), ...rows.filter((k) => !isAccount(k.protocol)).map((k) => k.name)];
   // каталог провайдера, который не ответил, моделей в список не даёт: остальные в списке остаются
-  const all = (await waitFor(() => Promise.all([CLAUDE, ...keys].map((name) => apiModule.api.call(keysModels, { name }).then((r) => r.models.length, () => 0))))).reduce((n, r) => n + r, 0);
+  const all = (await waitFor(() => Promise.all(names.map((name) => apiModule.api.call(keysModels, { name }).then((r) => r.models.length, () => 0))))).reduce((n, r) => n + r, 0);
   await waitFor(() => expect(offers().length).toBe(all));
   return offers();
 }

@@ -2,7 +2,7 @@
 import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
-  CLAUDE, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  CLAUDE, GEMINI, GEMINI_CHANNELS, KIND_CHANNELS, KINDS, WINDOWS, channelOf, isAccount, type AccountKind, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -57,11 +57,14 @@ export function createMock(o: MockOptions = {}) {
     base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "Ubuntu 22.04", keeper: false },
   };
 
-  /** Аккаунт Claude для новой сессии машины: первый с принятым токеном. */
-  /** Выбор аккаунта новой сессии обычной модели: выключенный канал не берётся, «первым» — раньше остальных. */
-  const pickAccount = (m: string): string | undefined => {
-    const mode = (name: string) => keys.find((k) => k.name === name)?.channels?.other?.mode ?? "auto";
-    const fit = (accounts[m] ?? []).filter((a) => a.ok && mode(a.name) !== "off");
+  /** Аккаунт новой сессии машины — вида её провайдера, с принятым входом: выключенный канал не берётся, «первым» — раньше остальных.
+   *  У Claude мок выбирает по каналу обычных моделей, у Antigravity — по каналу модели. У ключа провайдера аккаунта нет. */
+  const pickAccount = (m: string, spec: { key?: string; model?: string } = {}): string | undefined => {
+    const kind = spec.key ?? CLAUDE;
+    if (!isAccount(kind)) return undefined;
+    const ch: Channel = kind === CLAUDE ? "other" : channelOf(spec.model, kind);
+    const mode = (name: string) => keys.find((k) => k.name === name)?.channels?.[ch]?.mode ?? "auto";
+    const fit = (accounts[m] ?? []).filter((a) => (a.kind ?? CLAUDE) === kind && a.ok && mode(a.name) !== "off");
     return (fit.find((a) => mode(a.name) === "first") ?? fit[0])?.name;
   };
 
@@ -251,8 +254,8 @@ export function createMock(o: MockOptions = {}) {
     return [{ name: "seven_day", used: week, fable, resets: T + days * DAY, at: T - 2 * MIN }, { name: "seven_day_overage_included", used: Math.min(1, fable / CAP), resets: T + days * DAY, at: T - 2 * MIN }];
   };
   const MORE = ["lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "crm", "ext", "sup"];
-  const acct = (name: string, fable: number, other: number, days: number, more: Partial<Account> = {}): Account => ({ name, ok: true, limits: lim(fable, other, days), ...more });
-  /** Аккаунты Claude глазами машин: числа — из ответов Claude каждой машине; один аккаунт у двух машин — одни и те же числа. */
+  const acct = (name: string, fable: number, other: number, days: number, more: Partial<Account> = {}): Account => ({ name, kind: CLAUDE, ok: true, limits: lim(fable, other, days), ...more });
+  /** Аккаунты глазами машин: числа — из ответов провайдера каждой машине; один аккаунт у двух машин — одни и те же числа. */
   const accounts: Record<string, Account[]> = {
     laptop: [acct("yuri@example.com", 0.37, 0.1, 3.2), acct("work@example.com", 0.495, 0.43, 5.4), acct("team@example.com", 0.36, 0.64, 1.9, { ok: false, why: "Claude не принял токен" })],
     server: [acct("yuri@example.com", 0.37, 0.1, 3.2), acct("ops@example.com", 0.23, 0.49, 0.9), acct("night@example.com", 0.04, 0.11, 5), acct("team@example.com", 0.36, 0.64, 1.9, { ok: false, why: "Claude не принял токен" })],
@@ -261,6 +264,18 @@ export function createMock(o: MockOptions = {}) {
     hub: MORE.map((n, k) => acct(`${n}@example.com`, ((k * 37) % 45) / 100, ((k * 53) % 50) / 100, 0.4 + ((k * 29) % 62) / 10)),
     base2: [],
   };
+  /** Аккаунты Antigravity: у канала (gemini — модели Gemini, 3p — Claude и GPT) свои неделя и пять часов, имена окон — из таблицы договора.
+   *  На канал: доля недели, дней до её сброса, доля пяти часов, минут до их сброса. Один аккаунт — с отозванным входом. */
+  const gLim = (per: Record<(typeof GEMINI_CHANNELS)[number], [week: number, days: number, five: number, min: number]>): Account["limits"] => GEMINI_CHANNELS.flatMap((ch) => {
+    const [week, days, five, min] = per[ch];
+    return [{ name: WINDOWS[ch].week, used: week, resets: T + days * DAY, at: T - 3 * MIN }, { name: WINDOWS[ch].five, used: five, resets: T + min * MIN, at: T - 3 * MIN }];
+  });
+  const gAccounts: Account[] = [
+    { name: "yuri.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.41, 4.6, 0.72, 95], "3p": [0.08, 6.2, 0.05, 280] }) },
+    { name: "lab.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.07, 2.1, 0.12, 210], "3p": [0.63, 2.1, 1, 48] }) },
+    { name: "ops.g@example.com", kind: GEMINI, ok: false, why: "Google отозвал вход: invalid_grant", limits: [] },
+  ];
+  for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })));
   /** Каталоги провайдеров: служба ключей спрашивает провайдера на каждый запрос списка и копии не держит. */
   const W = (id: string, window: number) => ({ id, window });
   const catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }> = {
@@ -271,6 +286,11 @@ export function createMock(o: MockOptions = {}) {
       W("grok-5", 256_000), W("grok-5-fast", 256_000), W("llama-5-405b", 128_000), W("llama-5-70b", 128_000), W("mistral-large-4", 128_000), W("codestral-3", 256_000),
     ] },
     "meta-muse": { models: [W("muse-spark-1.3", 256_000), W("muse-spark-mini", 128_000)] },
+    // каталог Antigravity — модели агента agy: семейство называет поставщик модели; модель Claude в нём идёт через подписку Google
+    [GEMINI]: { models: ([
+      ["gemini-4-neon-high", "Gemini 4 Neon (High)", "Gemini", 1_048_576], ["gemini-4-neon-low", "Gemini 4 Neon (Low)", "Gemini", 1_048_576], ["gemini-4-hydrogen", "Gemini 4 Hydrogen", "Gemini", 1_048_576],
+      ["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (Thinking)", "Claude", 1_000_000],
+    ] as const).map(([id, name, family, window]) => ({ id, name, family, window })) },
     [CLAUDE]: { models: ([
       ["claude-fable-5-2", "Fable 5.2", "Fable", 1_000_000], ["claude-fable-5-1", "Fable 5.1", "Fable", 1_000_000], ["claude-fable-5", "Fable 5", "Fable", 1_000_000],
       ["claude-opus-5-5", "Opus 5.5", "Opus", 1_000_000], ["claude-opus-5", "Opus 5", "Opus", 1_000_000], ["claude-opus-4-8", "Opus 4.8", "Opus", 1_000_000], ["claude-opus-4-7", "Opus 4.7", "Opus", 1_000_000], ["claude-opus-4-6", "Opus 4.6", "Opus", 1_000_000], ["claude-opus-4-5-20251101", "Opus 4.5", "Opus", 200_000],
@@ -292,6 +312,8 @@ export function createMock(o: MockOptions = {}) {
   if (sessions["docs@laptop"]) Object.assign(sessions["docs@laptop"]!, { answers: "claude-opus-5-5", cache: { ...sessions["docs@laptop"]!.cache, until: T + 46 * MIN } });
   // сессии на провайдере: аккаунта Claude у них нет
   for (const [c, model] of [["audit@server", "glm-5.3"], ["crawler@base2", "deepseek-v4"]] as const) if (sessions[c]) { sessions[c]!.spec = { ...sessions[c]!.spec, key: "orca", model }; delete sessions[c]!.account; }
+  // сессии на Antigravity: аккаунт выбирает машина, как у Claude; канал — по модели: две на моделях Gemini, одна на модели Claude
+  for (const [c, model, account] of [["shots-diff@laptop", "gemini-4-neon-high", "yuri.g@example.com"], ["ingest-check@server", "gemini-4-hydrogen", "yuri.g@example.com"], ["header-css@laptop", "claude-sonnet-5-5-high", "lab.g@example.com"]] as const) if (sessions[c]) Object.assign(sessions[c]!, { spec: { ...sessions[c]!.spec, key: GEMINI, model }, account });
   // каталоги собраны: занятое в контексте — доля окна модели каждой сессии
   windowOf = (spec) => catalogs[spec.key ?? CLAUDE]?.models.find((m) => m.id === (spec.model ?? ""))?.window ?? WINDOW;
   for (const s of Object.values(sessions)) s.cache = { ...s.cache!, size: Math.round((shares.get(s.callsign) ?? 0.31) * windowOf(s.spec)) };
@@ -339,9 +361,10 @@ export function createMock(o: MockOptions = {}) {
   ];
   const YEAR = 365 * DAY;
   const claudeKey = (name: string, daysAgo: number, mode: "auto" | "first" = "auto"): KeyRow => ({ name, protocol: CLAUDE, at: T - daysAgo * DAY, tail: "…" + name.slice(0, 2) + "AA", channels: { fable: { mode }, other: { mode } }, expires: T - daysAgo * DAY + YEAR });
-  /** Ключи флота: аккаунты Claude (годовые токены) и провайдеры. */
+  /** Ключи флота: аккаунты Claude (годовые токены), аккаунты Antigravity (вход записал инструмент флота) и провайдеры. */
   const keys: KeyRow[] = [
     claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3), claudeKey("anya@example.com", 200), ...MORE.map((n, k) => claudeKey(`${n}@example.com`, 5 + k * 9)),
+    ...gAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: GEMINI, at: T - (4 + i * 3) * DAY, tail: "…" + a.name.slice(0, 2) + "Gx", channels: { gemini: { mode: i === 0 ? "first" : "auto" }, "3p": { mode: "auto" } } })),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
     { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
@@ -501,10 +524,10 @@ export function createMock(o: MockOptions = {}) {
     if (o.number) for (let i = 1; sessions[`${name}@${m}`]; i++) name = `${spec.name}-${i}`;
     const c = `${name}@${m}`;
     if (sessions[c]) throw new Refusal("name_taken", `сессия ${c} уже есть`);
-    // как Host: провайдер и точная модель обязательны; аккаунт Claude выбирает машина
+    // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
     if (!spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
     if (!spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-    sessions[c] = { callsign: c, state: "idle", spec: { ...spec, name }, by: MY_ADDR, since: now(), last: now(), ...(spec.key === CLAUDE ? { account: pickAccount(m) } : {}), cache: filled(0.2, 0, windowOf(spec)), ...(o.title ? { title: o.title } : {}) };
+    sessions[c] = { callsign: c, state: "idle", spec: { ...spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(spec.key) ? { account: pickAccount(m, spec) } : {}), cache: filled(0.2, 0, windowOf(spec)), ...(o.title ? { title: o.title } : {}) };
     delta({ sessions: [{ callsign: c, row: sessions[c] }] });
     return c;
   };
@@ -614,10 +637,10 @@ export function createMock(o: MockOptions = {}) {
       if (sessions[c]) throw new Refusal("name_taken", `сессия ${c} уже есть`);
       if (!f.mkdir && /nope|нет-такой/.test(String(f.spec.cwd))) throw new Refusal("bad_input", `spec.cwd: папка не найдена — ${f.spec.cwd}`);
       const wing = f.pair ? `${name}-wing@${m}` : undefined;
-      // как Host: провайдер и точная модель обязательны; аккаунт Claude выбирает машина
+      // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      sessions[c] = { callsign: c, state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name, ...(wing ? { wing } : {}) }, by: MY_ADDR, since: now(), last: now(), ...(f.spec.key === CLAUDE ? { account: pickAccount(m) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
+      sessions[c] = { callsign: c, state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name, ...(wing ? { wing } : {}) }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       if (wing) {
         sessions[wing] = { callsign: wing, state: "idle", spec: { ...sessions[c].spec, name: `${name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), ...(sessions[c].account ? { account: sessions[c].account } : {}), cache: filled(0.02, 0, windowOf(f.spec)) };
@@ -636,11 +659,11 @@ export function createMock(o: MockOptions = {}) {
     "session.update": (f) => {
       const { c, s } = sess(f);
       const patch = { ...f.patch };
-      // как Host: модель проверяется по каталогу провайдера; сменился провайдер — аккаунт Claude выбирает машина, у провайдера аккаунта нет
+      // как Host: модель проверяется по каталогу провайдера; сменился провайдер — аккаунт его вида выбирает машина, у ключа провайдера аккаунта нет
       if ("model" in patch || "key" in patch) {
         const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
         if (!catalogs[key]?.models.some((x) => x.id === model)) throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}`);
-        setRow(c, { account: key === CLAUDE ? (s.account ?? pickAccount(machineOf(c) ?? "")) : undefined, answers: undefined });
+        setRow(c, { account: (key === (s.spec.key ?? CLAUDE) ? s.account : undefined) ?? pickAccount(machineOf(c) ?? "", { key, model }), answers: undefined });
       }
       // как Host: parent: null снимает родителя, в документ null не идёт
       const free = patch.parent === null;
@@ -844,12 +867,15 @@ export function createMock(o: MockOptions = {}) {
       return {};
     },
 
-    // числа аккаунта — общие для флота: по окну самое свежее из того, что видели машины; годность токена и «полон» — у спрошенной машины
+    // числа аккаунта — общие для флота: по окну самое свежее из того, что видели машины; годность входа и «полон» — у спрошенной машины
     "account.list": (f) => {
       const here = accounts[mach(f)] ?? [];
       const all = Object.values(accounts).flat();
+      /** канал, по которому мок ставит строки вида в порядок траты */
+      const LEAD: Record<AccountKind, Channel> = { claude: "other", gemini: "gemini" };
       return {
-        accounts: keys.filter((k) => k.protocol === "claude" && all.some((a) => a.name === k.name)).map((k) => {
+        accounts: keys.filter((k) => isAccount(k.protocol) && all.some((a) => a.name === k.name)).map((k) => {
+          const kind = k.protocol as AccountKind;
           const mine = here.find((a) => a.name === k.name) ?? all.find((a) => a.name === k.name)!;
           const limits: typeof mine.limits = [];
           for (const l of all.filter((a) => a.name === k.name).flatMap((a) => a.limits)) {
@@ -862,17 +888,23 @@ export function createMock(o: MockOptions = {}) {
           if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
           // темп — итог правила машины: срок — конец окна, названного стратегией, иначе сброс недели; черта темпа — сколько должно быть потрачено к этому часу,
           // чтобы остаток шёл не быстрее обычной недели с запасом в треть
-          // срок и темп машина называет у недели аккаунта; неделя есть в ответе всегда — ещё не начатая идёт с нулём
-          const week = limits.find((l) => l.name === "seven_day") ?? (limits.push({ name: "seven_day", used: 0 }), limits.at(-1)!), due = k.strategy?.to ?? week.resets ?? T + 7 * DAY;
-          Object.assign(week, { due, pace: Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3) });
-          return { ...mine, limits };
+          // срок и темп машина называет у недели каждого канала (у Claude неделя одна на оба канала); у годного аккаунта неделя есть в ответе всегда —
+          // ещё не начатая идёт с нулём; вход не принят и окон машина не видела — недели нет
+          for (const name of new Set(KIND_CHANNELS[kind].map((ch) => WINDOWS[ch].week))) {
+            const week = limits.find((l) => l.name === name) ?? (mine.ok ? (limits.push({ name, used: 0 }), limits.at(-1)!) : undefined);
+            if (!week) continue;
+            const due = k.strategy?.to ?? week.resets ?? T + 7 * DAY;
+            Object.assign(week, { due, pace: Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3) });
+          }
+          return { ...mine, kind, limits };
         })
-          // строки — в порядке траты: ручной порядок, иначе «первым», дальше — по давлению: остаток на оставшиеся часы
+          // строки вида — рядом, в порядке траты: ручной порядок, иначе «первым», дальше — по давлению: остаток на оставшиеся часы
           .sort((x, y) => {
             const rank = (n: string) => { const i = spend.order?.indexOf(n) ?? -1; return i < 0 ? 1e9 : i; };
-            const tier = (n: string) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === n)?.channels?.other?.mode ?? "auto"];
-            const need = (a: typeof x) => ((1 - (a.limits.find((l) => l.name === "seven_day")?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (a.limits.find((l) => l.name === "seven_day")?.due ?? 0) - now());
-            return spend.order ? rank(x.name) - rank(y.name) : tier(y.name) - tier(x.name) || need(y) - need(x);
+            const tier = (a: typeof x) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === a.name)?.channels?.[LEAD[a.kind]]?.mode ?? "auto"];
+            const week = (a: typeof x) => a.limits.find((l) => l.name === WINDOWS[LEAD[a.kind]].week);
+            const need = (a: typeof x) => ((1 - (week(a)?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (week(a)?.due ?? 0) - now());
+            return KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || (spend.order ? rank(x.name) - rank(y.name) : tier(y) - tier(x) || need(y) - need(x));
           }),
       };
     },

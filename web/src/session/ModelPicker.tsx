@@ -15,7 +15,7 @@ export type Offer = Found & { group: string; label: string; window?: number };
 export const offerId = (o: { key: string; model: string }) => `${o.key}/${o.model}`;
 /** Закреплённые модели — личная настройка: одна на всех устройствах человека. */
 export const PINS = "models.pins";
-const providerWord = (key: string) => (key === CLAUDE ? "Claude" : key === GEMINI ? "Antigravity" : key);
+const providerWord = (key: string) => (key === CLAUDE ? "Claude" : key === GEMINI ? "Gemini" : key);
 
 /** Каталоги → список: порядок — как отдали провайдеры; группа — провайдер и семейство модели. */
 export function offersOf(catalogs: Array<{ key: string; models: Array<{ id: string; name?: string; family?: string; window?: number }> }>): Offer[] {
