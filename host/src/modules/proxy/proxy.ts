@@ -1,5 +1,5 @@
-// Прокси модели на 127.0.0.1: через него идёт каждый запрос claude к модели. Сессия — по x-claude-code-session-id; куда идти и чьим секретом —
-// маршрут модуля аккаунтов на каждом вызове. Прокси только везёт вызов: ставит токен аккаунта или ключ провайдера и по слову соседа отдаёт ответ,
+// Прокси модели на 127.0.0.1: через него идёт каждый запрос харнеса к модели. Чей запрос и где в его теле тексты, знает диалект — дверь харнеса
+// (dialect.ts); куда идти и чьим секретом — маршрут модуля аккаунтов на каждом вызове. Прокси только везёт вызов: ставит токен аккаунта или ключ провайдера и по слову соседа отдаёт ответ,
 // шлёт тот же вызов на следующий аккаунт или ждёт короткую паузу. Правила флота — из ключа proxy.rules настроек флота.
 // Тела ответа не читает и переписку не пишет: её пишет сам claude в файл сессии; у отказа провайдера читает причину — она идёт в строку журнала вызова.
 // Недоступный прокси и оборванный поток claude повторяет сам.
@@ -12,8 +12,9 @@ import { PROXY_RULES, prefsGet, READ_MS, Refusal } from "@sb/protocol";
 import { limited, type Clock } from "../../core/clock.ts";
 import type { HostApi, Module } from "../../core/contract.ts";
 import type { AccountsApi, Answered, Route } from "../accounts/contract.ts";
-import { compile, editRequest, type Rule, type Scope } from "./rules.ts";
-import { countTokens, messages, sendJson, anthropicError } from "./muse/handle.ts";
+import { enter } from "./dialect.ts";
+import { compile, type Hits, type Rule, type Scope } from "./rules.ts";
+import { countTokens, messages, sendJson } from "./muse/handle.ts";
 import { museVersion } from "./muse/headers.ts";
 import { bytesOf, refusalText, send } from "./upstream.ts";
 
@@ -21,13 +22,11 @@ type Json = Record<string, any>;
 const refuse = (word: string, why?: string) => new Refusal(word, why);
 
 const RULES = PROXY_RULES;
-const SESSION_HEADER = "x-claude-code-session-id";
 const NAME = /^[A-Za-z0-9_-]+$/;
 /** Незаконченным вызовам при остановке: потом обрыв — claude повторит их на новом Host. */
 const STOP_MS = 5_000;
 /** Запрос и ответ провайдера, которые прокси передаёт: заголовки соединения — своё у каждой стороны. */
 const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "te", "trailer"]);
-const MESSAGES = /^\/v1\/messages(\/count_tokens)?(\?|$)/;
 const CHECK_PROMPT = "Ответь одним словом: ok";
 
 /** Перевод протокола нужен провайдеру Meta: у него Responses API, а не Messages. */
@@ -156,12 +155,15 @@ export function make(): Module {
       if (!res.writableFinished) ac.abort();
       calls.delete(ac);
     });
-    const say = (status: number, type: string, word: string, why?: string) => {
-      const e = anthropicError(status, type, why ? `${word}: ${why}` : word);
+    // дверь диалекта: чья сессия, путь у провайдера, несёт ли тело разговор
+    const door = enter(req), d = door.dialect;
+    /** Отказ самого прокси — в форме ошибки провайдера этого харнеса: статус по слову выбирает диалект. */
+    const say = (word: string, why?: string) => {
+      const e = d.refuse(word, why ? `${word}: ${why}` : word);
       if (!res.headersSent) sendJson(res, e.status, e.body);
       else res.destroy();
     };
-    const sid = String(req.headers[SESSION_HEADER] ?? "");
+    const sid = door.session;
     const acc = checks.has(sid) ? null : accounts();
     /** аккаунты, которые этот вызов уже пробовал: не больше, чем их есть — у соседа кончатся годные */
     const tried: string[] = [];
@@ -174,27 +176,23 @@ export function make(): Module {
       } catch (e) {
         const { word, why } = e as { word: string; why?: string };
         host.log.warn("proxy", { word, why: `${sid || "без id сессии"}: ${why ?? word}` });
-        // чужому процессу маршрута нет; годных аккаунтов нет — отказ лимита, сессия ждёт сброса; вход ключа умер — 401: claude сразу показывает причину
-        // (замер 18 нояб.: на 401 — 2 вызова за 3 с, на 529 — 11 за 185 с); прочее — временно: claude повторит
-        if (word === "unknown_session") say(403, "permission_error", word, why);
-        else if (word === "bad_token") say(401, "authentication_error", word, why);
-        else if (word === "no_account") say(429, "rate_limit_error", word, why);
-        else say(529, "overloaded_error", word, why);
+        say(word, why);
         return null;
       }
     };
     let route: Route | null = null;
     try {
-      const path = req.url ?? "/";
+      const path = door.path;
       const body = await readBody(req);
+      /** тело с разговором; у остальных запросов харнеса тело идёт как есть */
       let anth: Json | null = null;
-      if (req.method === "POST" && MESSAGES.test(path)) {
+      if (door.texts) {
         try {
           anth = JSON.parse(body.toString("utf8"));
         } catch {
-          return say(400, "invalid_request_error", "bad_json", "тело запроса — не JSON");
+          return say("bad_json", "тело запроса — не JSON");
         }
-        if (typeof anth?.model === "string") asked = anth.model as string;
+        asked = anth ? d.model(anth) : undefined;
       }
       route = await routed();
       if (!route) return;
@@ -202,17 +200,21 @@ export function make(): Module {
       if (set instanceof Error) {
         const { word, why } = set as unknown as { word: string; why?: string };
         host.log.warn("proxy", { word, why });
-        return say(529, "overloaded_error", word, why);
+        return say(word, why);
       }
-      const edited = !!anth && Object.keys(editRequest(anth, set)).length > 0;
+      // правила — по текстам тела, которые называет диалект; срабатывания идут в строку журнала вызова
+      const hits: Hits = {};
+      if (anth && !set.empty) d.walk(anth, (scope, text) => set.apply(scope, asked ?? "", text, hits));
+      const fired = Object.values(hits).reduce((n, x) => n + x, 0);
+      const edited = fired > 0;
       let waited = false;
       for (;;) {
         // какое имя модели слать, решил хозяин пары: прокси только подставляет
-        const named = !!anth && !!route.model && anth.model !== route.model;
-        if (named) anth!.model = route.model;
-        const model = anth ? (anth.model as string | undefined) : undefined;
+        const named = !!anth && !!route.model && d.model(anth) !== route.model;
+        if (named) d.rename(anth!, route.model!);
+        const model = anth ? d.model(anth) : undefined;
         const sent = anth && (edited || named) ? Buffer.from(JSON.stringify(anth)) : body;
-        const seen = (status: number, headers: Answered["headers"], ms: number, why?: string) => acc?.answer(route!, { status, headers, path, ms, hops: tried.length, waited, ...(model ? { model } : {}), ...(why ? { why } : {}) }) ?? ({ act: "pass" } as const);
+        const seen = (status: number, headers: Answered["headers"], ms: number, why?: string) => acc?.answer(route!, { status, headers, path, ms, hops: tried.length, waited, ...(model ? { model } : {}), ...(fired ? { rules: fired } : {}), ...(why ? { why } : {}) }) ?? ({ act: "pass" } as const);
         const t0 = Date.now();
         // подсчёт токенов стороннему провайдеру не уходит: адрес есть не у каждого (OpenRouter отвечает 404), а оценку прокси даёт сам — одну для любого стороннего пути
         if (route.key && anth && path.startsWith("/v1/messages/count_tokens")) return countTokens(res, anth, { key: "", base: "", version: "", dialect: "openai", author: "", label: route.name ?? "" });
@@ -220,7 +222,7 @@ export function make(): Module {
           const meta = route.protocol === "meta";
           const chatgpt = route.protocol === "chatgpt";
           const label = meta ? "Meta" : (route.name ?? "провайдер");
-          if (!anth) return say(404, "not_found_error", "not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
+          if (!anth) return say("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
           const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), version: meta ? await muse(route.to) : "", dialect: meta ? ("meta" as const) : chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}) };
           const refused = await messages(res, anth, creds, ac.signal, (why) => host.log.info("gap", { why: `${sid}: ${why}` }), host.clock);
           seen(res.statusCode, {}, Date.now() - t0, refused);
@@ -252,11 +254,11 @@ export function make(): Module {
       }
     } catch (e) {
       const { word, why } = e as { word?: string; why?: string };
-      if (word) return say(529, "overloaded_error", word, why);
+      if (word) return say(word, why);
       if (ac.signal.aborted || route?.signal?.aborted) return void res.destroy();
       host.meter.count("provider.failed");
       host.log.warn("proxy", { word: "upstream", why: String((e as Error).message ?? e) });
-      say(502, "api_error", "upstream", String((e as Error).message ?? e));
+      say("upstream", String((e as Error).message ?? e));
     } finally {
       if (route) acc?.done(route);
     }
