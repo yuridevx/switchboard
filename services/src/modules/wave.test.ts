@@ -664,6 +664,8 @@ describe("ключи флота: аккаунт Antigravity", () => {
     ] });
     // первый аккаунт ответил 401 — каталог пришёл токеном второго
     expect(s.seen.net.filter((n) => n.url === CATALOG).map((n) => (n.init!.headers as Record<string, string>).authorization)).toEqual(["Bearer tok-rt-a", "Bearer tok-rt-b"]);
+    // чьё: факт — опыт 2 дек. 2026: модели каталога Google отбирает по версии и номеру сборки agy в имени клиента
+    expect((s.seen.net.find((n) => n.url === CATALOG)!.init!.headers as Record<string, string>)["user-agent"]).toMatch(/^antigravity\/cli\/\d+\.\d+\.\d+ \(aidev_client; .*\bcl=\d+;/);
     // аккаунт Antigravity — не провайдер со своим каталогом
     expect(await s.ask("keys.models", { name: "a@example.com" }, "kanya1")).toMatchObject({ ok: false, error: "no_key" });
   });

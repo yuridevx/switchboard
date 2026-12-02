@@ -1177,6 +1177,8 @@ describe("аккаунты Antigravity", () => {
     st!.clock.advance(600_000);
     await until(() => st!.services.of("keys.limits").length === 1, "окна G1 у флота");
     expect(quotas(api.hits)).toMatchObject([{ account: G1, headers: { authorization: `Bearer tok-${G1}` } }]);
+    // чьё: факт — опыт 2 дек. 2026: квоту спрашивает клиент с именем закреплённого выпуска agy — версия и номер сборки
+    expect(quotas(api.hits)[0]!.headers["user-agent"]).toMatch(/^antigravity\/cli\/\d+\.\d+\.\d+ \(aidev_client; .*\bcl=\d+;/);
     const byName = (l: Array<[string, number, number]>) => l.sort((x, y) => x[0].localeCompare(y[0]));
     const expected = byName(Object.entries(windows).map(([n, w]) => [n, w!.used, T0 + w!.hours * HOUR]));
     const sent = st!.services.of("keys.limits")[0] as any;

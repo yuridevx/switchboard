@@ -1,6 +1,6 @@
 // Программа agy закреплённой версии на машине. Пакета npm у agy нет: выпуск качается по адресу из манифеста официального установщика
 // (https://antigravity.google/cli/install.sh) — адрес несёт версию и номер выпуска, рядом хэш sha512. Host кладёт программу в свою папку данных
-// один раз на версию: `<папка данных>/agy-bin/<версия>/agy`. Самообновление у процесса выключено — версию меняет только правка PIN здесь.
+// один раз на версию: `<папка данных>/agy-bin/<версия>/agy`. Самообновление у процесса выключено — версию меняет только правка: версия и номер сборки — в договоре (ANTIGRAVITY), адрес и хэш — PIN здесь.
 // SB_AGY — готовый файл agy вместо скачивания: флот в коробке и раннеры берут его из своего кэша.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,11 +8,11 @@ import { chmodSync, createWriteStream, existsSync, mkdirSync, renameSync, rmSync
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { Logger } from "@sb/protocol";
+import { ANTIGRAVITY, type Logger } from "@sb/protocol";
 
 /** Закреплённый выпуск: манифест установщика на 2 дек. 2026. В архиве Linux один файл — antigravity; у Windows выпуск — сам exe. */
 export const PIN = {
-  version: "1.5.22",
+  version: ANTIGRAVITY.version,
   files: {
     "linux-x64": { url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.22-5241614164164608/linux-x64/cli_linux_x64.tar.gz", sha512: "eeaee801572073a8fa8c1b9faaac62fd2d7e9b76e8b9bd27d5f14707cfa5c64ee8661e08e57ebba8a25efe0714c5fe9d029a29e0412c352eb6714c9699d1fb35" },
     "win32-x64": { url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.22-5241614164164608/windows-x64/cli_windows_x64.exe", sha512: "635c1024383e3779f3590a0e4462bc9ff1585c2eec4d6090f60ae5652f3a3b72d176449fbb064ec303e8c5df8785f8c7296fa85744ec929af334075b55f9b824" },
