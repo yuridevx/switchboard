@@ -2,8 +2,8 @@
 // Claude Code даёт её харнесу хуками SDK и возвращает ответ в его форме. Форму хуков здесь знает только этот файл: тесты модулей
 // зовут точку помощником стенда (proc.point) и формы харнеса не видят.
 import { afterEach, describe, expect, it } from "vitest";
-import type { Module, ModulePoints, ToolCall, TurnEnd } from "../src/core/contract.ts";
-import { stand, type FakeQuery, type Stand } from "../stand/index.ts";
+import type { Module } from "../src/core/contract.ts";
+import { probe, stand, type FakeQuery, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -12,24 +12,6 @@ afterEach(async () => {
 });
 
 const CS = "site@laptop";
-/** Что модуль-проба ответит на точку; чего нет — на точку он не подписан. */
-type Says = { fresh?: string[]; turn?: string[]; before?: string | (() => string | undefined); after?: string[]; end?: string; limits?: ModulePoints["limits"] };
-/** Модуль-проба: вкладом в запуск подписан на названные точки, пишет, какая точка и с чем до него дошла. */
-function probe(name: string, says: Says) {
-  const seen: Array<[string, unknown?]> = [];
-  const module: Module = {
-    name,
-    compose: () => ({ points: {
-      ...(says.fresh ? { fresh: () => (seen.push(["fresh"]), says.fresh) } : {}),
-      ...(says.turn ? { turn: () => (seen.push(["turn"]), says.turn) } : {}),
-      ...("before" in says ? { before: (call: ToolCall) => (seen.push(["before", call]), typeof says.before === "function" ? says.before() : says.before) } : {}),
-      ...(says.after ? { after: (call: ToolCall | null) => (seen.push(["after", call]), says.after) } : {}),
-      ...("end" in says ? { end: (e: TurnEnd) => (seen.push(["end", e]), says.end) } : {}),
-      ...(says.limits ? { limits: says.limits } : {}),
-    } }),
-  };
-  return { module, seen };
-}
 /** Ответы обработчиков события, которым было что сказать харнесу. */
 const said = (out: unknown[]) => out.filter((o) => Object.keys(o as object).length);
 const added = (event: string, text: string) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: text } });

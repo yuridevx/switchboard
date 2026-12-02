@@ -14,6 +14,7 @@ import { FakeClock } from "./clock.ts";
 import { FakeAgy, FakeHolders, type FakeProc, type PointAnswer } from "./holders.ts";
 import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
+export { probe, type Says } from "./probe.ts";
 
 export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };

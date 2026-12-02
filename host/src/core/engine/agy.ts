@@ -307,11 +307,11 @@ export function agyEngine(a: AgyOpts): Engine {
           };
           const added = (texts: string[]) => (texts.length ? { injectSteps: texts.map((text) => ({ systemMessage: { systemMessage: text } })) } : {});
           if (name === "PreInvocation") {
-            // первое обращение к модели в этом процессе — контекст для неё начат: fresh; затем turn — раз на ход: у первого обращения хода
-            // номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после инструментов — больше
+            // точки — на начале хода: у его первого обращения к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после
+            // инструментов — больше. Первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
+            if (Number(event.invocationNum ?? 0) > 0) return {};
             const first = !begun;
             begun = true;
-            if (Number(event.invocationNum ?? 0) > 0 && !first) return {};
             return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
           }
           if (name === "PreToolUse") {
