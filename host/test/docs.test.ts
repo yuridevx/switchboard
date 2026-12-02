@@ -53,10 +53,6 @@ async function fleet(answer: Fn, o: { home?: string; holders?: FakeHolders; modu
   await st.kernel.start();
   return st;
 }
-type Added = { hookEventName?: string; additionalContext?: string };
-/** Добавки события — от тех обработчиков, что её отдали, в порядке обработчиков. */
-const adds = (out: unknown[]) => (out as Array<{ hookSpecificOutput?: Added } | undefined>).flatMap((o) => (o?.hookSpecificOutput ? [o.hookSpecificOutput] : []));
-const texts = (out: unknown[]) => adds(out).map((a) => a.additionalContext);
 const prompt = { hook_event_name: "UserPromptSubmit", prompt: "сделай срез" };
 const again = (source: string) => ({ hook_event_name: "SessionStart", source });
 /** Сигнал служб «в документах проекта site новое». */
@@ -105,15 +101,15 @@ describe("старт процесса: системный промпт, скил
     const index: DocsLine[] = Array.from({ length: 9 }, (_, n) => ({ text: `- d-${n} — ${"строка ".repeat(1200)}`.slice(0, 9000), doc: `d-${n}`, rev: 1, by: "~yuri@example.com" }));
     const s = await fleet(() => ({ ...EMPTY, index }));
     const { proc } = await s.open("coder", { project: "site" });
-    const first = texts(await proc.hook("UserPromptSubmit", prompt));
+    const first = (await proc.point("UserPromptSubmit", prompt)).texts;
     expect(first).toHaveLength(BRIEF_SLOTS);
     expect(first.slice(0, BRIEF_SLOTS - 1)).toEqual(index.slice(0, BRIEF_SLOTS - 1).map((l) => l.text));
     expect(first.at(-1)).toContain("ещё страниц 4");
     // первый ход — из ответа старта: второго вопроса нет; второй ход индекс не несёт
     expect(s.services.of("doc.session")).toHaveLength(1);
-    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
     // разговор начался заново — индекс снова, свежим вопросом
-    expect(texts(await proc.hook("SessionStart", again("compact")))).toEqual(first);
+    expect((await proc.point("SessionStart", again("compact"))).texts).toEqual(first);
     expect(s.services.of("doc.session")).toHaveLength(2);
   });
 
@@ -154,14 +150,14 @@ describe("старт процесса: системный промпт, скил
   });
 
   // эталон 22 — чьё: код — сессии без проекта документам сказать нечего
-  it("эталон 22 · сессия без проекта: вопроса doc.session нет, плагина нет, хуков документов нет", async () => {
+  it("эталон 22 · сессия без проекта: вопроса doc.session нет, плагина нет, точек документов нет", async () => {
     expect(await docs().compose!({ spec: {}, callsign: "free@laptop" } as never)).toEqual({});
     const s = await fleet(byTags);
     const { q, proc } = await s.open("free", {});
     expect(s.services.of("doc.session")).toHaveLength(0);
     expect(optsOf(q).plugins).toBeUndefined();
     expect(optsOf(q).systemPrompt.append ?? "").not.toContain(DOCS_BRIEF);
-    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
   });
 
   // эталон 23 — чьё: код — папка скилов одна на проект; сессии проекта, стартующие вместе, пишут её по одной.
@@ -185,11 +181,11 @@ describe("сверка на ходу", () => {
     const s = await fleet(() => ({ ...EMPTY, skills: [{ ...SKILL, rev, text: `версия ${rev}` }], index: [HEAD, CHARTER] }));
     const { q, proc } = await s.open("coder", { project: "site" });
     const seen = reloads(q);
-    await proc.hook("UserPromptSubmit", prompt);
+    await proc.point("UserPromptSubmit", prompt);
     expect(readFileSync(skillMd("deploy"), "utf8")).toContain("версия 1");
     rev = 2;
     changed();
-    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
     expect(readFileSync(skillMd("deploy"), "utf8")).toContain("версия 2");
     expect(seen).toHaveLength(1);
     expect(lines().filter((l) => l.why === "changed")).toMatchObject([{ level: "info", callsign: ME, skills: 1, fixed: 0, index: 0 }]);
@@ -199,9 +195,9 @@ describe("сверка на ходу", () => {
   it("эталон 35 · тег добавили: процесс тот же, в следующий ход заметка — новые теги, закреплённое тега и строки его документов", async () => {
     const s = await fleet(byTags);
     const { proc } = await s.open("coder", { project: "site" });
-    await proc.hook("UserPromptSubmit", prompt);
+    await proc.point("UserPromptSubmit", prompt);
     expect(await update({ tags: ["ui"] })).toMatchObject({ ok: true, result: { now: ["tags"], later: [] } });
-    const [note, ...more] = texts(await proc.hook("UserPromptSubmit", prompt));
+    const [note, ...more] = (await proc.point("UserPromptSubmit", prompt)).texts;
     expect(more).toEqual([]);
     expect(note).toMatch(/^Документы проекта изменились:/);
     expect(note).toContain("- Теги сессии теперь: ui.");
@@ -219,15 +215,15 @@ describe("сверка на ходу", () => {
   it("эталон 36 · тег сняли: заметка «Больше не действует»; следующая граница хода без повода — тихо и без вопроса службе", async () => {
     const s = await fleet(byTags);
     const { proc } = await s.open("coder", { project: "site", tags: ["ui"] });
-    await proc.hook("UserPromptSubmit", prompt);
+    await proc.point("UserPromptSubmit", prompt);
     expect((await update({ tags: [] })).ok).toBe(true);
-    const [note] = texts(await proc.hook("UserPromptSubmit", prompt));
+    const [note] = (await proc.point("UserPromptSubmit", prompt)).texts;
     expect(note).toContain("- Теги сессии теперь: нет.");
     expect(note).toContain("- Больше не действует: «Кнопки».");
     expect(note).toContain("- Ушёл из индекса: документ d-ui.");
     const asked = s.services.of("doc.session").length;
-    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
-    expect(adds(await proc.hook("PostToolBatch", {}))).toEqual([]);
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
+    expect((await proc.point("PostToolBatch", {})).texts).toEqual([]);
     expect(s.services.of("doc.session")).toHaveLength(asked);
   });
 
@@ -236,20 +232,20 @@ describe("сверка на ходу", () => {
     let plan: DocsLine = { text: "- d-plan — План работ", doc: "d-plan", rev: 1, by: "lead@laptop" };
     const s = await fleet(() => ({ ...EMPTY, index: [HEAD, plan] }));
     const { proc } = await s.open("coder", { project: "site" });
-    await proc.hook("UserPromptSubmit", prompt);
+    await proc.point("UserPromptSubmit", prompt);
     // изменился документ, которого у сессии нет: ответ службы тот же
     changed();
-    expect(adds(await proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
     expect(s.services.of("doc.session")).toHaveLength(2);
     // версию положила сама сессия
     plan = { ...plan, rev: 2, by: ME };
     changed();
-    expect(adds(await proc.hook("PostToolBatch", {}))).toEqual([]);
+    expect((await proc.point("PostToolBatch", {})).texts).toEqual([]);
     expect(s.services.of("doc.session")).toHaveLength(3);
     // чужая версия того же документа — заметка
     plan = { ...plan, rev: 3, by: "lead@laptop" };
     changed();
-    expect(texts(await proc.hook("PostToolBatch", {}))).toEqual(["Документы проекта изменились:\n- Изменён: d-plan — План работ"]);
+    expect((await proc.point("PostToolBatch", {})).texts).toEqual(["Документы проекта изменились:\n- Изменён: d-plan — План работ"]);
     expect(lines().filter((l) => l.why === "changed")).toHaveLength(1);
   });
 
@@ -257,18 +253,18 @@ describe("сверка на ходу", () => {
   it("эталон 38 · сверка переживает перезапуск: тот же ответ службы — индекс первым ходом есть, сверка после него без повода молчит, сигнал без разницы — тихо", async () => {
     const s = await fleet(byTags);
     const { proc } = await s.open("coder", { project: "site" });
-    await proc.hook("UserPromptSubmit", prompt);
+    await proc.point("UserPromptSubmit", prompt);
     const { home, holders } = s;
     await s.kernel.shutdown("подмена");
     const t = await fleet(byTags, { home, holders });
     await until(() => t.kernel.sessions.get(ME)?.state === "idle", "сессия после перезапуска");
     expect(t.services.of("doc.session")).toHaveLength(1);
-    expect(texts(await t.proc(ME).hook("UserPromptSubmit", prompt))).toEqual(["# Сайт\n- charter — Устав фабрики"]);
+    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики"]);
     expect(t.services.of("doc.session")).toHaveLength(1);
-    expect(adds(await t.proc(ME).hook("PostToolBatch", {}))).toEqual([]);
+    expect((await t.proc(ME).point("PostToolBatch", {})).texts).toEqual([]);
     expect(t.services.of("doc.session")).toHaveLength(1);
     changed();
-    expect(adds(await t.proc(ME).hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual([]);
     expect(t.services.of("doc.session")).toHaveLength(2);
   });
 
@@ -279,12 +275,12 @@ describe("сверка на ходу", () => {
     const s = await fleet((f) => ({ ...EMPTY, prompt: [ROOT, ...(pinned && tagsIn(f).includes("fight") ? [FIGHT] : [])], index: [HEAD, CHARTER] }));
     const fighter = await s.open("fighter", { project: "site", tags: ["fight"] });
     const plain = await s.open("plain", { project: "site" });
-    await fighter.proc.hook("UserPromptSubmit", prompt);
-    await plain.proc.hook("UserPromptSubmit", prompt);
+    await fighter.proc.point("UserPromptSubmit", prompt);
+    await plain.proc.point("UserPromptSubmit", prompt);
     pinned = true;
     changed();
-    expect(texts(await fighter.proc.hook("UserPromptSubmit", prompt))).toEqual(["Документы проекта изменились:\n- Теперь действует (тег «fight», документ d-fight): Хвост боя\n  Хвост боя — 3 с после удара"]);
-    expect(adds(await plain.proc.hook("UserPromptSubmit", prompt))).toEqual([]);
+    expect((await fighter.proc.point("UserPromptSubmit", prompt)).texts).toEqual(["Документы проекта изменились:\n- Теперь действует (тег «fight», документ d-fight): Хвост боя\n  Хвост боя — 3 с после удара"]);
+    expect((await plain.proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
     expect(s.services.of("doc.session").at(-1)).toMatchObject({ tags: [] });
   });
 
@@ -294,10 +290,10 @@ describe("сверка на ходу", () => {
     const s = await fleet(() => ({ ...EMPTY, prompt: [root], skills: [SKILL], index: [HEAD, CHARTER] }));
     const { q, proc } = await s.open("coder", { project: "site" });
     const seen = reloads(q);
-    await proc.hook("UserPromptSubmit", prompt);
+    await proc.point("UserPromptSubmit", prompt);
     root = { ...ROOT, at: 2, text: "Срез проверяет другая сессия, не автор" };
     changed();
-    expect(texts(await proc.hook("PostToolBatch", {}))).toEqual(["Документы проекта изменились:\n- Закреплённое изменено (документ charter): Не автор\n  Срез проверяет другая сессия, не автор"]);
+    expect((await proc.point("PostToolBatch", {})).texts).toEqual(["Документы проекта изменились:\n- Закреплённое изменено (документ charter): Не автор\n  Срез проверяет другая сессия, не автор"]);
     expect(seen).toHaveLength(0);
   });
 });

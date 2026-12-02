@@ -76,3 +76,21 @@ test("форма Claude Code вне движка: модуль Host, служб�
   // порядок — порядок пакетов в правиле
   assert.deepEqual(check(base), [`services/src/modules/archive/archive.ts: ${why}`, `host/src/modules/chat/chat.ts: ${why}`, `web/src/screens/archive/records.ts: ${why}`]);
 });
+
+// чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», шаг «Точки ядра для модулей»: хуков SDK в модулях 0
+test("хуки харнеса вне движка: модуль Host с ключом hooks во вкладе и имя хука SDK в коде Host — правило красное; движок, точки модуля, комментарий и своё слово hooks — нет", () => {
+  const base = tree({
+    "host/src/core/engine/claude.ts": "export const hooks = { PreToolUse: [], Stop: [] };\n",
+    "host/src/core/kernel.ts": 'export const first = (event: string) => event === "UserPromptSubmit";\n',
+    "host/src/modules/docs/docs.ts": ["// перед ходом — точка turn: у Claude Code её даёт хук UserPromptSubmit, это знает движок", 'export const make = () => ({ compose: () => ({ points: { turn: () => ["заметка"] } }) });', ""].join("\n"),
+    "host/src/modules/profiles/view.ts": ["const has: Record<string, number> = {};", "has.hooks = 1;", "export function hooks(file: { hooks?: unknown[] }) {", "  return file.hooks ?? has;", "}", ""].join("\n"),
+    "host/src/modules/work/work.ts": ["export const make = () => ({", "  compose: () => ({ hooks: { PreToolUse: [] } }),", "});", ""].join("\n"),
+    "host/test/points.test.ts": 'export const event = "PreToolUse";\n',
+  });
+  assert.deepEqual(check(base), [
+    "host/src/core/kernel.ts:1: имя хука UserPromptSubmit — хуки харнеса знает только его движок (host/src/core/engine/)",
+    "host/src/modules/work/work.ts:2: ключ hooks — хуков харнеса модуль не отдаёт: на ход он подписан точками ядра (поле points вклада)",
+    "host/src/modules/work/work.ts:2: имя хука PreToolUse — хуки харнеса знает только его движок (host/src/core/engine/)",
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -41,7 +41,8 @@ async function fleet(extra: (clone: string) => void = () => {}) {
 
 const open = (name: string, model: string, pieces?: string[]) => st!.open(name, { key: "claude", model, ...(pieces ? { pieces } : {}) });
 const write = (file: string) => ({ tool_name: "Write", tool_input: { file_path: file, content: "новая запись" } });
-const denied = (out: unknown[]) => (out[0] as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } } | undefined)?.hookSpecificOutput;
+/** Причина, с которой точка «перед инструментом» запретила действие; нет её — действие идёт. */
+const denied = async (p: FakeProc, input: Record<string, unknown>) => (await p.point("PreToolUse", input)).deny;
 const trail = () => st!.journal().filter((l) => l.msg === "memory");
 const settingsOf = (cs: string) => (st!.sdk.last(cs)!.options as { settings?: Record<string, unknown> }).settings;
 
@@ -53,7 +54,7 @@ describe("память флота: один старт, запись по мод
     await open("weak", HAIKU, [GAME]);
     const part = (cs: string) => {
       const o = st!.sdk.last(cs)!.options as Record<string, any>;
-      return { settings: o.settings, plugins: o.plugins, dirs: o.additionalDirectories, hooks: Object.fromEntries(Object.entries(o.hooks as Record<string, Array<{ matcher?: string }>>).map(([event, list]) => [event, list.map((m) => m.matcher)])) };
+      return { settings: o.settings, plugins: o.plugins, dirs: o.additionalDirectories, hooks: st!.proc(cs).hookEvents };
     };
     expect(part("strong@laptop").settings).toEqual({ autoMemoryDirectory: memory });
     expect(part("weak@laptop")).toEqual(part("strong@laptop"));
@@ -64,10 +65,8 @@ describe("память флота: один старт, запись по мод
     const { memory } = await fleet();
     const { proc } = await open("site", HAIKU, [GAME]);
     const fresh = join(memory, "new-note.md"), old = join(memory, "movement-rules.md");
-    const no = denied(await proc.hook("PreToolUse", write(fresh)));
-    expect(no).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
-    expect(no!.permissionDecisionReason).toBe(`Память только для чтения: модель ${HAIKU} не из пишущих память. Важное для памяти скажи в ответе тому, кто дал задачу.`);
-    expect(denied(await proc.hook("PreToolUse", { tool_name: "Edit", tool_input: { file_path: old, old_string: "через", new_string: "без" } }))?.permissionDecision).toBe("deny");
+    expect(await denied(proc, write(fresh))).toBe(`Память только для чтения: модель ${HAIKU} не из пишущих память. Важное для памяти скажи в ответе тому, кто дал задачу.`);
+    expect(await denied(proc, { tool_name: "Edit", tool_input: { file_path: old, old_string: "через", new_string: "без" } })).toBeDefined();
     expect(existsSync(fresh)).toBe(false);
     expect(readFileSync(old, "utf8")).toBe("Разворот на месте — через остановку.\n");
     expect(trail()).toMatchObject([
@@ -75,7 +74,7 @@ describe("память флота: один старт, запись по мод
       { level: "info", callsign: CS, model: HAIKU, piece: GAME, record: "movement-rules", op: "refused" },
     ]);
     // запись мимо памяти замок не трогает
-    expect(await proc.hook("PreToolUse", write(join(st!.dir, "notes.md")))).toEqual([{}]);
+    expect(await denied(proc, write(join(st!.dir, "notes.md")))).toBeUndefined();
   });
 
   // эталон 3 — чьё: слово пользователя 19 нояб. («остальные читают»)
@@ -83,12 +82,12 @@ describe("память флота: один старт, запись по мод
     const { memory } = await fleet();
     const { proc } = await open("site", HAIKU, [GAME]);
     const read = { tool_name: "Read", tool_input: { file_path: join(memory, "movement-rules.md") } };
-    // до вызова чтения хуков нет: отказать некому
-    expect(await proc.hook("PreToolUse", read)).toEqual([]);
-    await proc.hook("PostToolUse", read);
+    // чтение замок не трогает
+    expect(await denied(proc, read)).toBeUndefined();
+    await proc.point("PostToolUse", read);
     expect(trail()).toMatchObject([{ level: "info", callsign: CS, model: HAIKU, piece: GAME, record: "movement-rules", op: "read" }]);
     // файл вне памяти кусочка следа не даёт
-    await proc.hook("PostToolUse", { tool_name: "Read", tool_input: { file_path: join(st!.dir, "readme.md") } });
+    await proc.point("PostToolUse", { tool_name: "Read", tool_input: { file_path: join(st!.dir, "readme.md") } });
     expect(trail()).toHaveLength(1);
   });
 
@@ -97,9 +96,9 @@ describe("память флота: один старт, запись по мод
     const { memory, git } = await fleet();
     const { proc } = await open("site", OPUS, [GAME]);
     const fresh = write(join(memory, "new-note.md"));
-    expect(await proc.hook("PreToolUse", fresh)).toEqual([{}]);
+    expect(await denied(proc, fresh)).toBeUndefined();
     const before = git.length;
-    await proc.hook("PostToolUse", fresh);
+    await proc.point("PostToolUse", fresh);
     expect(trail()).toMatchObject([{ level: "info", callsign: CS, model: OPUS, piece: GAME, record: "new-note", op: "write" }]);
     await until(() => git.length > before, "сведение после записи");
     expect(git[before]![0]).toBe("add");
@@ -110,10 +109,10 @@ describe("память флота: один старт, запись по мод
     const { memory } = await fleet();
     const { proc, s } = await open("site", OPUS, [GAME]);
     const note = write(join(memory, "new-note.md"));
-    expect(await proc.hook("PreToolUse", note)).toEqual([{}]);
+    expect(await denied(proc, note)).toBeUndefined();
     const restarts = s.restarts;
     expect(await st!.request("session.update", { to: CS, patch: { model: SONNET } }, PULT)).toMatchObject({ ok: true, result: { now: ["model"], later: [] } });
-    expect(denied(await proc.hook("PreToolUse", note))).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(SONNET) });
+    expect(await denied(proc, note)).toContain(SONNET);
     expect(s.restarts).toBe(restarts);
     expect(st!.proc(CS)).toBe(proc);
   });
@@ -123,10 +122,10 @@ describe("память флота: один старт, запись по мод
     const { memory } = await fleet();
     const { proc, s } = await open("site", SONNET, [GAME]);
     const note = write(join(memory, "new-note.md"));
-    expect(denied(await proc.hook("PreToolUse", note))?.permissionDecision).toBe("deny");
+    expect(await denied(proc, note)).toBeDefined();
     const restarts = s.restarts;
     expect(await st!.request("session.update", { to: CS, patch: { model: OPUS } }, PULT)).toMatchObject({ ok: true, result: { now: ["model"], later: [] } });
-    expect(await proc.hook("PreToolUse", note)).toEqual([{}]);
+    expect(await denied(proc, note)).toBeUndefined();
     expect(s.restarts).toBe(restarts);
     expect(st!.proc(CS)).toBe(proc);
   });
@@ -138,7 +137,7 @@ describe("память флота: один старт, запись по мод
     const note = write(join(memory, "new-note.md"));
     const tryWith = async (model: string) => {
       await st!.request("session.update", { to: CS, patch: { model } }, PULT);
-      return denied(await proc.hook("PreToolUse", note))?.permissionDecision ?? "allow";
+      return (await denied(proc, note)) === undefined ? "allow" : "deny";
     };
     for (const model of ["claude-opus-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-5[1m]"]) expect(await tryWith(model), model).toBe("allow");
     for (const model of ["claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5", "muse-wonder-1.0", "gpt-6.2-astra", "anthropic/claude-opus-5-5", "model-of-tomorrow"]) expect(await tryWith(model), model).toBe("deny");
@@ -182,7 +181,7 @@ describe("память флота: дочерняя берёт кусочки р
     await until(() => st!.kernel.sessions.get("kid@laptop")?.state === "idle", "дочерняя готова");
     expect(st!.kernel.sessions.get("kid@laptop")!.rec.spec).toMatchObject({ pieces: [GAME], parent: "boss@laptop" });
     expect(settingsOf("kid@laptop")).toEqual({ autoMemoryDirectory: memory });
-    expect(denied(await st!.proc("kid@laptop").hook("PreToolUse", write(join(memory, "new-note.md"))))?.permissionDecision).toBe("deny");
+    expect(await denied(st!.proc("kid@laptop"), write(join(memory, "new-note.md")))).toBeDefined();
     // человек открывает сессию без кусочков — наследовать не у кого
     await st!.request("session.open", { to: "@laptop", spec: { name: "solo", cwd: st!.dir, key: "claude", model: OPUS } }, PULT);
     expect(st!.kernel.sessions.get("solo@laptop")!.rec.spec.pieces).toBeUndefined();

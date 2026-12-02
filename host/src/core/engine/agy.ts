@@ -105,6 +105,7 @@ export function agyEngine(a: AgyOpts): Engine {
     copies: false,
 
     start(o: StartOpts): Wire {
+      // o.points — точки хода модулей: точки agy — следующим слиянием
       const bin = a.bin();
       if (!bin) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });

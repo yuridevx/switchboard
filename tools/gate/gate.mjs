@@ -8,6 +8,8 @@
 //    стендов, моков и часов теста. Ждут сигнал системы, часы теста или перечитанный факт. Правило читает TypeScript и JavaScript.
 // 7. Форму Claude Code читает один переводчик (claudeTranslator), и берёт его из договора только движок Claude в Host.
 //    Остальные читатели знают записи разговора и живые куски.
+// 8. Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
+//    точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -121,7 +123,7 @@ function timers(base) {
 }
 
 /** Имена формы Claude Code в договоре и кто вправе их брать. */
-const CLAUDE_FORM = new Set(["claudeTranslator"]);
+const CLAUDE_FORM = new Set(["claudeTranslator", "claudeCall"]);
 const CLAUDE_READERS = ["host/src/core/engine/"];
 /** Импорт формы Claude Code из договора мимо движка: каждое место — строкой. Тесты, стенды и моки собирают вход сами — в правило не входят. */
 function claudeForm(rel, text) {
@@ -139,6 +141,27 @@ function claudeForm(rel, text) {
   return bad;
 }
 
+/** Имена хуков Claude SDK, которыми движок даёт точки ядра, и кто вправе их знать. */
+const SDK_HOOKS = new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolBatch"]);
+const HOOK_OWNERS = ["host/src/core/engine/"];
+/** Хуки харнеса вне движка: ключ hooks в объекте модуля Host (вклад в запуск хуков не несёт) и имя хука SDK в коде Host — именем, ключом
+ *  или строкой. Каждое место — строкой с файлом и номером строки. Комментарий — текст, а не код: в правило не входит. */
+function harnessHooks(rel, text) {
+  if (!rel.startsWith("host/src/") || /\.test\.tsx?$/.test(rel) || HOOK_OWNERS.some((p) => rel.startsWith(p))) return [];
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+  const at = (n) => `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  const inModule = rel.startsWith("host/src/modules/");
+  const bad = [];
+  const visit = (n) => {
+    const key = (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n) || ts.isMethodDeclaration(n)) && ts.isObjectLiteralExpression(n.parent);
+    if (inModule && key && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) && n.name.text === "hooks") bad.push(`${at(n)}: ключ hooks — хуков харнеса модуль не отдаёт: на ход он подписан точками ядра (поле points вклада)`);
+    if ((ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && SDK_HOOKS.has(n.text)) bad.push(`${at(n)}: имя хука ${n.text} — хуки харнеса знает только его движок (${HOOK_OWNERS[0]})`);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return bad;
+}
+
 export function check(base = root) {
   const bad = [...timers(base)];
   for (const pkg of Object.keys(ALLOWED)) bad.push(...cycles(base, pkg));
@@ -148,7 +171,7 @@ export function check(base = root) {
     for (const file of files(dir)) {
       const rel = path.relative(base, file).replaceAll(path.sep, "/");
       const text = fs.readFileSync(file, "utf8");
-      bad.push(...claudeForm(rel, text));
+      bad.push(...claudeForm(rel, text), ...harnessHooks(rel, text));
       for (const imp of ts.preProcessFile(text, true, true).importedFiles) {
         const name = imp.fileName;
         if (name.startsWith("@sb/")) {

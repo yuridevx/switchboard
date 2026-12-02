@@ -7,7 +7,7 @@ import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { make as work } from "../src/modules/work/work.ts";
-import { FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+import { FakeHolders, stand, until, type FakeProc, type PointAnswer, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -25,7 +25,8 @@ const take = async (p: FakeProc) => {
   p.send({ type: "assistant", uuid: "a" + p.inputs.length, message: { role: "assistant", content: [{ type: "text", text: "беру" }] }, user_message_uuids: [p.inputs.at(-1)!.uuid] });
   await p.settle();
 };
-const reminded = (out: unknown[]) => out.filter((o) => (o as { decision?: string } | undefined)?.decision === "block") as { reason: string }[];
+/** Возвраты хода: слова, с которыми точка «конец хода» вернула ход. */
+const reminded = (a: PointAnswer) => (a.back === undefined ? [] : [{ reason: a.back }]);
 const lines = (s: Stand) => s.journal().filter((l) => l.msg === "work");
 /** Тикеты проекта site у служб: ticket.list отвечает, как настоящие службы, — по номеру либо по проекту, сессии и состоянию;
  *  ticket.set принимает вердикт. */
@@ -88,20 +89,20 @@ describe("дать работу сессии", () => {
     await give(st, "cto", "site-7");
     await until(() => proc.inputs.length === 1, "шаг во вводе");
     // пока ход шаг не взял, напоминать не о чем
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     await take(proc);
-    const blocks = reminded(await proc.hook("Stop", { stop_hook_active: false, background_tasks: [] }));
+    const blocks = reminded(await proc.point("Stop", { stop_hook_active: false, background_tasks: [] }));
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.reason).toContain("site-7");
     expect(blocks[0]!.reason).toContain("ticket_set");
-    // что возврат уже был, говорит сам хук: второго нет (тикету — «стоп», это эталон 21)
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: true }))).toHaveLength(0);
+    // что возврат уже был, говорит сама точка: второго нет (тикету — «стоп», это эталон 21)
+    expect(reminded(await proc.point("Stop", { stop_hook_active: true }))).toHaveLength(0);
     await st.turn("cto@laptop");
     // следом посту пишет человек: его ход кончается без напоминания, хотя тикет ещё в работе
     await st.request("message", { to: "cto@laptop", text: "какой прогресс?" }, PULT);
     await until(() => proc.inputs.length === 2, "сообщение человека");
     await take(proc);
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     await st.turn("cto@laptop");
     expect(lines(st).map((l) => l.kind)).toEqual(["given", "reminded", "stopped"]);
 
@@ -110,9 +111,9 @@ describe("дать работу сессии", () => {
     await give(st, "cto", "site-8");
     await until(() => proc.inputs.length === 3, "второй шаг");
     await take(proc);
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false, background_tasks: [{ id: "b1" }] }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false, background_tasks: [{ id: "b1" }] }))).toHaveLength(0);
     ticketsAre(st, { id: "site-7", state: "stop", session: "cto@laptop" }, { id: "site-8", state: "done", session: "cto@laptop" });
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
   });
 
   // эталон 16 — чьё: код (процесс сессии переживает подмену службы машины, ввод у него на руках; что тикет в работе, знают службы)
@@ -135,7 +136,7 @@ describe("дать работу сессии", () => {
     // правило конца хода у нового Host то же: тикет в работе у сессии — по ответу служб — ход без вердикта возвращается
     ticketsAre(st, { id: "site-1", state: "work", session: "dev-a@laptop" }, { id: "site-2", state: "work", session: "dev-b@laptop" });
     await take(a.proc);
-    const blocks = reminded(await a.proc.hook("Stop", { stop_hook_active: false }));
+    const blocks = reminded(await a.proc.point("Stop", { stop_hook_active: false }));
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.reason).toMatch(/^Тикет не сдан: site-1\./);
   });
@@ -173,22 +174,22 @@ describe("дать работу сессии", () => {
     await take(proc);
     // «сдал» получил отказ — тикет по-прежнему в работе у этой сессии: ход возвращается, ему названа отсрочка
     ticketsAre(st, { id: "site-5", state: "work", session: "dev@laptop" });
-    const blocks = reminded(await proc.hook("Stop", { stop_hook_active: false }));
+    const blocks = reminded(await proc.point("Stop", { stop_hook_active: false }));
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.reason).toContain("site-5");
     expect(blocks[0]!.reason).toContain("усыпи свой: after");
     // шаг отложен, передан другой сессии или закрыт — он уже не у этой сессии
     ticketsAre(st, { id: "site-5", state: "wait", session: "dev@laptop" });
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     ticketsAre(st, { id: "site-5", state: "work", session: "dev-2@laptop" });
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     ticketsAre(st, { id: "site-5", state: "done", session: "dev@laptop" });
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     // службы не ответили — напоминания нет, причина в журнале
     st.services.handlers["ticket.list"] = () => {
       throw new Error("службы недоступны");
     };
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     expect(lines(st).filter((l) => l.kind === "held")).toMatchObject([{ callsign: "dev@laptop" }]);
     expect(lines(st).filter((l) => l.kind === "reminded")).toHaveLength(1);
   });
@@ -259,8 +260,8 @@ describe("дать работу сессии", () => {
     let run = "echo test-7-red; exit 1";
     st.services.handlers["ticket.list"] = (f) => ({ tickets: [{ id: f.ticket, project: "site", title: "Срезы", text: "", state: "work", session: "dev@laptop", by: "~yuri@example.com", returns: 0, since: 1, moved: 1, check: { run, for: "30s" } }] });
     st.services.handlers["ticket.set"] = (f) => ({ id: f.ticket, state: "work" });
-    const denied = (out: unknown[]) => out.map((o) => (o as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } } | undefined)?.hookSpecificOutput).filter((o) => o?.permissionDecision === "deny");
-    const done = () => proc.hook("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "done", note: "готово" } });
+    const denied = (a: PointAnswer) => (a.deny === undefined ? [] : [{ permissionDecisionReason: a.deny }]);
+    const done = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "done", note: "готово" } });
     // первый «сдал»: скрипт вернул 1 — вердикт не ушёл, машина записала возврат с выводом скрипта
     const first = denied(await done());
     expect(first).toHaveLength(1);
@@ -278,7 +279,7 @@ describe("дать работу сессии", () => {
     expect(st.services.of("ticket.set")).toHaveLength(1);
     expect(lines(st).filter((l) => l.kind === "checked")).toHaveLength(2);
     // вердикт не «сдал» и шаг без проверки скрипт не запускают
-    await proc.hook("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "stop", note: "вопрос" } });
+    await proc.point("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "stop", note: "вопрос" } });
     st.services.handlers["ticket.list"] = (f) => ({ tickets: [{ id: f.ticket, project: "site", title: "Ревью", text: "", state: "work", session: "dev@laptop", by: "~yuri@example.com", returns: 0, since: 1, moved: 1 }] });
     expect(denied(await done())).toHaveLength(0);
     expect(lines(st).filter((l) => l.kind === "checked")).toHaveLength(2);
@@ -298,10 +299,10 @@ describe("дать работу сессии", () => {
     await give(st, "coder", "site-7");
     await until(() => proc.inputs.length === 1, "тикет во вводе");
     await take(proc);
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false, last_assistant_message: "смотрю срезы" }))).toHaveLength(1);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false, last_assistant_message: "смотрю срезы" }))).toHaveLength(1);
     expect(st.services.of("ticket.set")).toEqual([]);
-    // тот же ход кончился снова: о возврате говорит сам хук
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: true, last_assistant_message: "жду срез 9" }))).toHaveLength(0);
+    // тот же ход кончился снова: о возврате говорит сама точка
+    expect(reminded(await proc.point("Stop", { stop_hook_active: true, last_assistant_message: "жду срез 9" }))).toHaveLength(0);
     const set = st.services.of("ticket.set");
     expect(set).toHaveLength(1);
     expect(set[0]).toMatchObject({ ticket: "site-7", verdict: "stop" });
@@ -318,15 +319,15 @@ describe("дать работу сессии", () => {
     await until(() => proc.inputs.length === 1, "тикет во вводе");
     await take(proc);
     // фон жив — ход вернётся сам
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false, background_tasks: [{ id: "b1" }] }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false, background_tasks: [{ id: "b1" }] }))).toHaveLength(0);
     await st.turn("coder@laptop");
     // следующий ход — по итогу фона; ввод тикета взят раньше
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false, background_tasks: [] }))).toHaveLength(1);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false, background_tasks: [] }))).toHaveLength(1);
     await st.turn("coder@laptop");
     // то же с побудкой
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false, session_crons: [{ id: "c1" }] }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false, session_crons: [{ id: "c1" }] }))).toHaveLength(0);
     await st.turn("coder@laptop");
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false, session_crons: [] }))).toHaveLength(1);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false, session_crons: [] }))).toHaveLength(1);
     expect(lines(st).filter((l) => l.kind === "reminded")).toHaveLength(2);
   });
 
@@ -342,13 +343,13 @@ describe("дать работу сессии", () => {
     await st.request("message", { to: "cto@laptop", text: "что с шапкой?" }, PULT);
     await until(() => proc.inputs.length === 2, "сообщение человека");
     await take(proc);
-    expect(reminded(await proc.hook("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     await st.turn("cto@laptop");
     // следующий ход начал тикет, а не человек
     await give(st, "cto", "site-8");
     await until(() => proc.inputs.length === 3, "второй тикет");
     await take(proc);
-    const blocks = reminded(await proc.hook("Stop", { stop_hook_active: false }));
+    const blocks = reminded(await proc.point("Stop", { stop_hook_active: false }));
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.reason).toContain("site-7");
   });
@@ -363,7 +364,7 @@ describe("дать работу сессии", () => {
     await take(proc);
     await give(st, "coder", "site-13");
     await until(() => proc.inputs.length === 2, "тикет 13 во вводе");
-    const blocks = reminded(await proc.hook("Stop", { stop_hook_active: false }));
+    const blocks = reminded(await proc.point("Stop", { stop_hook_active: false }));
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.reason).toMatch(/^Тикет не сдан: site-12\./);
   });
@@ -377,21 +378,21 @@ describe("дать работу сессии", () => {
     await until(() => proc.inputs.length === 1, "тикет во вводе");
     await take(proc);
     const asked = () => st!.services.of("ticket.list").length;
-    await proc.hook("Stop", { stop_hook_active: false, background_tasks: [{ id: "b1" }] });
-    await proc.hook("Stop", { stop_hook_active: false, session_crons: [{ id: "c1" }] });
+    await proc.point("Stop", { stop_hook_active: false, background_tasks: [{ id: "b1" }] });
+    await proc.point("Stop", { stop_hook_active: false, session_crons: [{ id: "c1" }] });
     expect(asked()).toBe(0);
     await st.turn("cto@laptop");
     await st.request("message", { to: "cto@laptop", text: "что с шапкой?" }, PULT);
     await until(() => proc.inputs.length === 2, "сообщение человека");
     await take(proc);
-    await proc.hook("Stop", { stop_hook_active: false });
+    await proc.point("Stop", { stop_hook_active: false });
     expect(asked()).toBe(0);
     await st.turn("cto@laptop");
     // ход начал тикет, фона и побудки нет — вопрос службам
     await give(st, "cto", "site-8");
     await until(() => proc.inputs.length === 3, "второй тикет");
     await take(proc);
-    await proc.hook("Stop", { stop_hook_active: false });
+    await proc.point("Stop", { stop_hook_active: false });
     expect(asked()).toBe(1);
   });
 

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import { join, resolve, sep } from "node:path";
 import { CALL_MS, githubToken, prefsGet, READ_MS, Refusal, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone } from "@sb/protocol";
 import { limited } from "../../core/clock.ts";
-import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
+import type { HostApi, Module, ModulePoints, QueryPart, SessionApi } from "../../core/contract.ts";
 import { assemble, BadPieces, indexMeasure, namesIn, nearMemory, readPiece, valuesOf, type Assembly } from "./pieces.ts";
 import { gitWithin, syncRepo, type Git, type RepoState } from "./sync.ts";
 import { FILE_MAX, insideFile, viewOf } from "./view.ts";
@@ -141,7 +141,22 @@ export function make(o: { git?: Git } = {}): Module {
   }
 
   function part(a: Assembly, s: SessionApi): QueryPart {
-    const fileOf = (input: unknown) => (input as { tool_input?: { file_path?: unknown } }).tool_input?.file_path;
+    const dirs = a.pieces.filter((p) => p.instructions).map((p) => p.dir);
+    const append = nearMemory(a.near);
+    return {
+      plugins: a.pieces.map((p) => ({ type: "local", path: p.dir })),
+      ...(dirs.length ? { additionalDirectories: dirs, env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } } : {}),
+      // опции запуска от модели не зависят: папка памяти — память последнего кусочка с памятью; нет такого — встроенная память выключена
+      settings: a.home ? { autoMemoryDirectory: join(a.home.dir, "memory") } : NO_MEMORY.settings,
+      ...(append ? { append } : {}),
+      defaults: { env: valuesOf(a.env) as Record<string, string>, settings: valuesOf(a.settings) },
+      points: points(a, s),
+    };
+  }
+
+  /** Точки хода сессии с набором: замок записи памяти — перед правкой файла; след и сведение — после правки и чтения. О действии модуль
+   *  судит по его роду и пути файла, имён инструментов харнеса не знает. */
+  function points(a: Assembly, s: SessionApi): ModulePoints {
     /** Запись памяти по пути файла. Память кусочка — всё в папке memory любого кусочка набора сессии: домашняя и соседние; память кусочка вне набора сюда не входит. */
     const recordOf = (file: unknown): { piece: string; record: string } | null => {
       if (typeof file !== "string") return null;
@@ -154,39 +169,25 @@ export function make(o: { git?: Git } = {}): Module {
     };
     /** След: строка журнала машины на чтение записи, запись и отказ. Уровень «инфо»: в ленту сессии она не идёт — отказ там уже виден ответом инструмента. */
     const trace = (hit: { piece: string; record: string }, op: "read" | "write" | "refused") => host.log.info("memory", { callsign: s.callsign, model: s.spec.model, ...hit, op });
-    // замок: запись в память кусочка — только модели из списка пишущих. Модель читается из документа на каждом вызове: смена модели действует со следующей записи
-    const lock = async (input: unknown) => {
-      const hit = recordOf(fileOf(input));
-      if (!hit || writes(s.spec.model)) return {};
-      trace(hit, "refused");
-      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Память только для чтения: модель ${s.spec.model ?? "без имени"} не из пишущих память. Важное для памяти скажи в ответе тому, кто дал задачу.` } };
-    };
-    // сессия записала файл в клон кусочка — сведение сразу
-    const written = async (input: unknown) => {
-      const file = fileOf(input);
-      if (typeof file === "string") {
-        const path = resolve(file);
-        for (const repo of new Set(a.pieces.map((p) => splitPiece(p.id)!.repo))) if (path.startsWith(cloneOf(repo) + sep)) void kick(repo);
-        const hit = recordOf(file);
-        if (hit) trace(hit, "write");
-      }
-      return {};
-    };
-    const read = async (input: unknown) => {
-      const hit = recordOf(fileOf(input));
-      if (hit) trace(hit, "read");
-      return {};
-    };
-    const dirs = a.pieces.filter((p) => p.instructions).map((p) => p.dir);
-    const append = nearMemory(a.near);
     return {
-      plugins: a.pieces.map((p) => ({ type: "local", path: p.dir })),
-      ...(dirs.length ? { additionalDirectories: dirs, env: { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } } : {}),
-      // опции запуска от модели не зависят: папка памяти — память последнего кусочка с памятью; нет такого — встроенная память выключена
-      settings: a.home ? { autoMemoryDirectory: join(a.home.dir, "memory") } : NO_MEMORY.settings,
-      ...(append ? { append } : {}),
-      defaults: { env: valuesOf(a.env) as Record<string, string>, settings: valuesOf(a.settings) },
-      hooks: { PreToolUse: [{ matcher: "Write|Edit|MultiEdit", hooks: [lock] }], PostToolUse: [{ matcher: "Write|Edit|MultiEdit", hooks: [written] }, { matcher: "Read", hooks: [read] }] },
+      // замок: запись в память кусочка — только модели из списка пишущих. Модель читается из документа на каждом вызове: смена модели действует со следующей записи
+      before(call) {
+        const hit = call.kind === "edit" ? recordOf(call.input.path) : null;
+        if (!hit || writes(s.spec.model)) return;
+        trace(hit, "refused");
+        return `Память только для чтения: модель ${s.spec.model ?? "без имени"} не из пишущих память. Важное для памяти скажи в ответе тому, кто дал задачу.`;
+      },
+      after(call) {
+        const file = call?.input.path;
+        if (!call || typeof file !== "string" || (call.kind !== "edit" && call.kind !== "read")) return;
+        if (call.kind === "edit") {
+          // сессия записала файл в клон кусочка — сведение сразу
+          const path = resolve(file);
+          for (const repo of new Set(a.pieces.map((p) => splitPiece(p.id)!.repo))) if (path.startsWith(cloneOf(repo) + sep)) void kick(repo);
+        }
+        const hit = recordOf(file);
+        if (hit) trace(hit, call.kind === "edit" ? "write" : "read");
+      },
     };
   }
 
