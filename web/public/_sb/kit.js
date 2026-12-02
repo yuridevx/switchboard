@@ -11,8 +11,8 @@
 // узнаёт, какую часть показать ({sb: "sel"}) и что закреплённое изменилось ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь:
 // нажатие просит пульт открыть это место или документ ({sb: "to"}). Комментарии в рамке пульта пишутся так же — у самого
 // элемента; пульт сразу отправляет их сессии, которую выбрал человек. Своей панели у страницы в рамке нет: комментарий
-// включает клавиша C или долгое нажатие пальцем на элемент, «прочитано» ставит клавиша A — на самой странице или в пульте, который их передаёт ({sb: "c"},
-// {sb: "a"}); о каждой перемене в комментариях страница говорит пульту ({sb: "notes"}). Ссылку на другую страницу того же
+// включает клавиша C или долгое нажатие пальцем на элемент — на самой странице или в пульте, который её передаёт ({sb: "c"});
+// меток «просмотрено» у страницы документа нет — они только у сайтов; о каждой перемене в комментариях страница говорит пульту ({sb: "notes"}). Ссылку на другую страницу того же
 // сайта в рамке тоже открывает пульт ({sb: "to", href}).
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель перечитывает части.
 // У сайта бывает много страниц: комментарии и метки «просмотрено» помнят свою страницу — путь файла на сайте.
@@ -250,8 +250,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   const draw = () => {
     // панель встаёт на страницу, когда ей есть что держать: комментарии, метки или части документа
     if (!kit.isConnected && (SB.comments || SB.marks || parts.size)) document.body.append(kit);
-    // в карточке разбора метки «прочитал» нет — нет и её цвета: иначе секция стояла бы жёлтой, и снять это было бы нечем
-    if (SB.marks) for (const b of marked) b.classList.toggle("sb-new", !ONLY && !viewed(b));
+    if (SB.marks) for (const b of marked) b.classList.toggle("sb-new", !viewed(b));
     // часть сняли — элемент снова обычный
     for (const e of document.querySelectorAll("[data-part-state]")) if (!inKit(e) && !parts.has(e.dataset.part)) delete e.dataset.partState;
     const nums = stNums();
@@ -414,8 +413,7 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (e.ctrlKey || e.metaKey || e.altKey || (t instanceof Element && t.matches("input, textarea, select, [contenteditable]"))) return;
     if (e.key === "Escape") { sel = null; setMode(null); return closePop(); }
     // клавиша узнаётся по месту на клавиатуре (code), а не по букве: раскладка любая
-    // в карточке разбора буквы — слова разбора: метки «прочитал» там нет
-    if (e.code === "KeyA" && SB.marks && over && !CARD) void mark(over);
+    if (e.code === "KeyA" && SB.marks && over) void mark(over);
     else if (e.code === "KeyC" && SB.comments) {
       e.preventDefault();
       // выделен текст — комментарий сразу к его элементу; иначе режим: следующее нажатие выбирает элемент
@@ -439,8 +437,6 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const m = e.data;
     if (!framed || e.source !== parent || !m || typeof m.sb !== "string") return;
     if (m.sb === "sel") { if (m.id && !stEl(m.id)) wanted = m.id; else select(m.id ?? null, true); }
-    // клавиша A нажата в пульте: блок под курсором прочитан
-    else if (m.sb === "a") { if (SB.marks && over && !CARD) void mark(over); }
     else if (m.sb === "fresh") void load();
     // клавиша C нажата в пульте: режим комментария на странице; Esc — выйти из него
     else if (m.sb === "c") { closePop(); setMode(m.on === false || mode === "c" ? null : "c"); }

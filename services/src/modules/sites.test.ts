@@ -251,6 +251,24 @@ describe("сайты: база и панель", () => {
     expect(last.to).toBe(CODER);
   });
 
+  // чьё: слово пользователя 2 дек. — жёлтая метка «прочитал» и клавиша A в документах сняты; у сайтов они остаются
+  it("страница документа меток «просмотрено» не несёт: новый адрес документов — marks: false; адрес, заведённый с метками, теряет их со следующей версией страницы", async () => {
+    const s = await fleet();
+    const kit = { fetch: async () => new Response("/* панель */") } as unknown as Fetcher;
+    const withKit = stand(s.fleet, { env: { ASSETS: kit } });
+    const about = async (name: string) => {
+      const url = ((await s.ask("site.get", { name })).result as { url: string }).url;
+      return JSON.parse((await (await withKit.http(new URL("/_sb/kit.js", url).href)).text()).split("\n")[0]!.replace(/^window\.sbSite=|;$/g, "")) as { marks: boolean; comments: boolean };
+    };
+    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
+    expect(await about("docs-site")).toMatchObject({ marks: false, comments: true });
+    // сайт сессии метки держит; страница документа, положенная на тот же адрес, их снимает
+    await put(s);
+    expect(await about("inbox")).toMatchObject({ marks: true });
+    await placePage(s.env, s.fleet, { name: "inbox", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
+    expect(await about("inbox")).toMatchObject({ marks: false });
+  });
+
   // чьё: код — сайт по имени нужен пульту: адрес страниц документов и сессия, которая их ведёт
   it("site.get: адрес, кто выложил, коммит и кому идут комментарии; сайта нет — no_site", async () => {
     const s = await fleet();

@@ -8,7 +8,7 @@
 // Мок играет за рабочую сессию и за проверку: по словам человека сессия рисует срез (пока в нём ничего не закреплено, он
 // одноразовый), по комментариям к странице перерисовывает её — это новая версия — и вписывает предложения, по «закрепи: …»
 // рисует предложение на странице открытого документа или правил места; всё это она делает через doc.put. Сообщения сессии шлёт
-// только пульт: комментарии человека к секциям. Комментарии и метки «прочитано» лежат в базе сайта; страницу
+// только пульт: комментарии человека к секциям. Комментарии лежат в базе сайта; страницу
 // к ним мок знает сам — у базы настоящего сайта её в ключе ещё нет. Страницы сайта говорят с моком сообщениями окна.
 import { DOCS_SITE, type DocsFixed, type DocsLine, type DocsSkill, LINE_MAX, HELD_WORD, PART_WORD, Refusal, fixed, under, type Entity, type KindDef, type LogEntry, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
@@ -26,9 +26,9 @@ type Talk = { words?: string; session?: string };
 /** Проект в модуле docs и сайт его фабрики: rows — документы; places — места из устава; parts — закреплённые и предложенные
  *  части; said — свободная часть документов, написанная агентами; refs — что показывают страницы; log — журнал; vers — версии:
  *  страница и текст каждой; thens — что скажет проверка о части
- *  (мок играет и за неё); kinds — виды из устава; notes и marks — база сайта: комментарии и «прочитано» (страница → блок →
- *  правки); revs — сколько раз сессия дорисовывала страницу; by — сессия, что ведёт сайт. */
-type Site = { rows: Entity[]; places: PlaceDef[]; tags: TagDef[]; parts: Seed[]; said: Record<string, string[]>; refs: Ref[]; log: LogEntry[]; vers: Record<string, Array<{ rev: number; page: string; md: string }>>; thens: Record<string, Seed["then"]>; kinds: KindDef[]; notes: Note[]; marks: Record<string, Record<string, string>>; revs: Record<string, number>; by: string; redraw: typeof BOT_REDRAW; commit: string; /** секции, которые нарисованы, а не стоят текстом */ pics: Set<string> };
+ *  (мок играет и за неё); kinds — виды из устава; notes — база сайта: комментарии (страница → блок →
+ *  правки); by — сессия, что ведёт сайт. */
+type Site = { rows: Entity[]; places: PlaceDef[]; tags: TagDef[]; parts: Seed[]; said: Record<string, string[]>; refs: Ref[]; log: LogEntry[]; vers: Record<string, Array<{ rev: number; page: string; md: string }>>; thens: Record<string, Seed["then"]>; kinds: KindDef[]; notes: Note[]; by: string; redraw: typeof BOT_REDRAW; commit: string; /** секции, которые нарисованы, а не стоят текстом */ pics: Set<string> };
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -38,7 +38,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   // документы Switchboard, которых мало, несут общий тег проекта
   const bot = botRows(c.T), sb = sbRows(c.T).map((r) => (r.kind === "test" ? r : { ...r, tags: [...(r.tags ?? []), "проект"] }));
   // сайт фабрики зовётся как её проект
-  const fresh = () => ({ log: [], vers: {}, thens: {}, marks: {}, revs: {}, notes: [], pics: new Set<string>() });
+  const fresh = () => ({ log: [], vers: {}, thens: {}, notes: [], pics: new Set<string>() });
   const sites: Record<string, Site> = {
     bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, parts: botParts(c.T, bot), said: botFree(bot), refs: botRefs(bot), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20", pics: new Set(BOT_DRAWN) },
     sb: { ...fresh(), rows: sb, places: SB_PLACES, tags: SB_TAG_DEFS, parts: sbParts(c.T, sb), said: { ...SB_FREE }, refs: [...SB_REFS], kinds: SB_KINDS, by: "show@laptop", redraw: {}, commit: "32a02bc" },
@@ -263,13 +263,11 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     if (fix) return [() => {
       const id = `said-${uid("s")}`, offer = { id, text: cap(fix.replace(/[.!]+$/, "")) };
       const doc = row ?? s.rows.find((r) => r.id === rulesId(place));
-      // страница документа дорисована: блок с новой частью жёлтый, пока человек его не прочитал
       const target = doc ? asPut(doc, "на странице — новое предложение") : asPut(rulesRow(name, place, where, now()), "документ");
       // проверки у сказанного словами ещё нет: её напишет фабрика
       s.thens[id] = { note: "проверку напишет фабрика" };
       put(s, { ...target, offers: [...offersOf(s, target.doc), offer] }, callsign, talk);
-      s.revs[target.doc] = (s.revs[target.doc] ?? 0) + 1;
-      return [reply([text(`Нарисовал в документе «${target.title}» жёлтым: **${offer.text}**.\n\nПроверки у этого пока нет: после вашего «да» оно будет держаться на слове, а фабрика получит тикет её написать.`)], now()), done(now(), 4_000, 0.02, 1, 33_000)];
+      return [reply([text(`Нарисовал в документе «${target.title}»: **${offer.text}**.\n\nПроверки у этого пока нет: после вашего «да» оно будет держаться на слове, а фабрика получит тикет её написать.`)], now()), done(now(), 4_000, 0.02, 1, 33_000)];
     }];
     // слова к документу, который мок умеет перерисовать: новая версия страницы и предложения на ней
     const again = row ? s.redraw[row.id] : undefined;
@@ -286,7 +284,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
           put(s, { ...asPut(row, "между инбоксом и грумингом встал шаг «Дедуп»"), page: again.page, offers: [...offersOf(s, row.id), ...add.map((p) => ({ id: p.id, text: p.text, ...(p.held ? { held: p.held } : {}) }))] }, callsign, talk);
           return [got(a, "pages/flow-bug.html  10,2 КБ\nшагов 6 · предложений 2", now())];
         },
-        () => [reply([text("Перерисовал: между инбоксом и грумингом встал шаг «Дедуп» — блок с правкой жёлтый.\n\nЧтобы так и осталось, предлагаю закрепить две части — они жёлтые на странице:\n\n1. **Повтор открытого бага дописывается в него заметкой, а не новым тикетом**\n2. **К кодерам баг идёт только после дедупа**\n\nРоли «Дедуп» в уставе ещё нет: после вашего «да» её заведёт СТО.")], now()), done(now(), 9_000, 0.06, 2, 36_000)],
+        () => [reply([text("Перерисовал: между инбоксом и грумингом встал шаг «Дедуп».\n\nЧтобы так и осталось, предлагаю закрепить две части — они ждут слова на странице:\n\n1. **Повтор открытого бага дописывается в него заметкой, а не новым тикетом**\n2. **К кодерам баг идёт только после дедупа**\n\nРоли «Дедуп» в уставе ещё нет: после вашего «да» её заведёт СТО.")], now()), done(now(), 9_000, 0.06, 2, 36_000)],
       ];
     }
     // комментарии к секциям документа — строки «имя секции»: слова. Сессия правит секции и кладёт новую версию: «не закрепляй»
@@ -301,7 +299,6 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
           s.parts = s.parts.filter((p) => !freed.some((x) => x.p === p));
           s.notes = s.notes.filter((n) => n.page !== row.id);
           put(s, { ...asPut(row, freed.length === asked.length ? "секции стали рабочими" : "секции поправлены по комментариям"), offers: offersOf(s, row.id) }, callsign, talk);
-          s.revs[row.id] = (s.revs[row.id] ?? 0) + 1;
           const left = asked.length - freed.length;
           return [reply([text([freed.length ? `Рабочими стали: ${freed.length}.` : "", left ? `Поправил и положил новую версию — ${left === 1 ? "секция снова ждёт" : "секции снова ждут"} вашего слова.` : ""].filter(Boolean).join(" "))], now()), done(now(), 6_000, 0.03, 2, 34_000)];
         },
@@ -367,12 +364,9 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
     return { ...(ticket ? { ticket } : {}) };
   };
 
-  /** База сайта: комментарии страницы и метки «прочитано» её блоков — те запросы, что шлёт панель сайта. */
+  /** База сайта: комментарии страницы — те запросы, что шлёт панель сайта. */
   let noteSeq = 0;
   const siteDb = (s: Site, page: string, sql: string, a: unknown[]): unknown[] => {
-    if (/^SELECT block, seen/.test(sql)) return Object.entries(s.marks[page] ?? {}).map(([block, seen]) => ({ block, seen }));
-    if (/^DELETE FROM sb_marks/.test(sql)) return delete s.marks[page]?.[String(a[0])], [];
-    if (/^INSERT INTO sb_marks/.test(sql)) return ((s.marks[page] ??= {})[String(a[0])] = String(a[1])), [];
     if (/^INSERT INTO sb_comments/.test(sql)) return s.notes.push({ id: ++noteSeq, page, block: String(a[0]), el: String(a[1]), label: String(a[2]), quote: (a[3] as string | null) ?? null, text: String(a[4]), at: Number(a[5]), ticket: null, reply: null }), [];
     if (/^DELETE FROM sb_comments/.test(sql)) return (s.notes = s.notes.filter((n) => !(n.id === a[0] && !n.ticket))), [];
     return s.notes.filter((n) => n.page === page).map(({ page: _page, ...n }) => n);
@@ -387,7 +381,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       if (m?.sbAsk == null || !m.site || !sites[m.site]) return;
       const s = sites[m.site]!, page = String(m.page);
       const answer = m.db ? { rows: siteDb(s, page, m.db.sql, m.db.params) }
-        : m.own ? { rows: s.parts.filter((x) => x.doc === page && !x.whole).map((x) => ({ ...plain(x), ...(s.pics.has(x.id) ? { pic: BOT_PICS[x.id] } : {}) })), rev: s.revs[page] ?? 0 }
+        : m.own ? { rows: s.parts.filter((x) => x.doc === page && !x.whole).map((x) => ({ ...plain(x), ...(s.pics.has(x.id) ? { pic: BOT_PICS[x.id] } : {}) })) }
         : { rows: s.parts.filter((x) => m.ids?.includes(x.id)).map((x) => bubble(s, plain(x))), own: page };
       (e.source as Window | null)?.postMessage({ sbReply: m.sbAsk, ...answer }, "*");
     });
