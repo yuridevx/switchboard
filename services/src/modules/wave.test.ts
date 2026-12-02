@@ -2,8 +2,7 @@
 // вызовы модели, хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ArchPoint, type ArchSession, type HostMetrics, type KeyRow, type LedgerEvent, type ModelCall, type ObsRow, type SdkEvent, type SessionRow, sha256hex } from "@sb/protocol";
-import type { Env, Outside, PointNote } from "../env.ts";
-import { consume } from "./analytics/analytics.ts";
+import type { Env, Outside } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
 import { lead } from "./keys/contract.ts";
@@ -792,9 +791,9 @@ describe("расход: стоимость", () => {
     const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
     s.state.net = () =>
       Response.json({ data: [
-        { key: "2026-11-09", model: "claude-fable-5-2", calls: 2, input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0 },
-        { key: "2026-11-09", model: "orca/flash", calls: 1, input: 500_000, output: 0, cacheRead: 0, cacheWrite: 0 },
-        { key: "2026-11-10", model: "orca/flash", calls: 3, input: 100, output: 0, cacheRead: 0, cacheWrite: 0 },
+        { k: "2026-11-09", m: "claude-fable-5-2", calls: 2, input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0 },
+        { k: "2026-11-09", m: "orca/flash", calls: 1, input: 500_000, output: 0, cacheRead: 0, cacheWrite: 0 },
+        { k: "2026-11-10", m: "orca/flash", calls: 3, input: 100, output: 0, cacheRead: 0, cacheWrite: 0 },
       ] });
     await s.ask("prefs.set", { scope: "fleet", name: "prices", value: { "claude-fable": { input: 5, output: 25 } } });
     const r = (await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-11" })).result as { rows: { key: string; calls: number; input: number; cost?: number }[] };
@@ -846,14 +845,6 @@ describe("наблюдение: оповещение о сбоях", () => {
     await s.ask("ledger.add", { what: "keeper.failed", machine: "server", text: "x" }, "klaptop");
     expect(pushes(s)).toHaveLength(1);
     await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: null });
-    // аналитика: ClickHouse не отвечает и после повторов
-    await save(s, { sid: "s1", point: "p1", lines: [{ type: "assistant", uuid: "a1", message: { id: "m1", model: "x", usage: { input_tokens: 1, output_tokens: 1 } } }] });
-    s.state.net = (url) => (url.startsWith("https://ch.example") ? new Response("down", { status: 503 }) : new Response(null, { status: 201 }));
-    const acked: string[] = [];
-    const body: PointNote = { fleet: s.fleet, machine: "laptop", sid: "s1", point: "p1" };
-    await consume({ queue: "q", messages: [{ id: "1", timestamp: new Date(), body, attempts: 3, ack: () => acked.push("ack"), retry: () => acked.push("retry") }], ackAll() {}, retryAll() {} } as unknown as MessageBatch<PointNote>, s.env, s.deps);
-    expect(acked).toEqual(["ack"]);
-    expect(pushes(s)).toEqual(["kanya11", "kyura11"]);
   });
 
 });

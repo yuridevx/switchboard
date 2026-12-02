@@ -1,6 +1,6 @@
 // Живая проверка истории разговоров: node tools/fleet/live-history.mjs [флот] [устройство] [машина]
 // Ход сессии с вызовом инструмента доходит до истории в ClickHouse записями: слово хода находится поиском по истории (talk.find),
-// а записей у разговора столько, сколько реплик было в ходе. Идёт путём машины: файл разговора журнала → отправка журнала → таблица истории.
+// записей у разговора столько, сколько реплик было в ходе, а расход сессии считается из тех же записей. Идёт путём машины: файл разговора журнала → отправка журнала → таблица истории.
 import { check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
@@ -26,6 +26,17 @@ await check(async (t) => {
     if (!hit.hit?.text.includes(word)) throw new Error(`строка вокруг слова без самого слова: ${hit.hit?.text}`);
     if (hit.records !== 5) throw new Error(`записей ${hit.records}, реплик в ходе 5`);
     return `разговор ${hit.talk} · записей ${hit.records} из 5 · слово — в записи ${hit.hit.seq}`;
+  });
+
+  await t.step("расход сессии считается из записей ответа модели: вызовов столько, сколько ответов в ходе", async () => {
+    // ответов модели в ходе два: с вызовом команды и текстом; отдельной таблицы вызовов нет — расход читает те же записи
+    const day = (shift) => new Date(Date.now() + shift * 86_400_000).toISOString().slice(0, 10);
+    const { rows } = await t.must("analytics.query", { by: "session", since: day(-1), until: day(2) });
+    const mine = rows.find((r) => r.key === s.callsign);
+    if (!mine) throw new Error(`строки расхода сессии ${s.callsign} нет: ${rows.map((r) => r.key).join(", ") || "расход пуст"}`);
+    if (mine.calls !== 2) throw new Error(`вызовов модели в расходе ${mine.calls}, ответов в ходе 2`);
+    if (!(mine.output > 0)) throw new Error(`токенов ответа в расходе ${mine.output}`);
+    return `вызовов ${mine.calls} · вход ${mine.input} · выход ${mine.output}`;
   });
 
   await t.step("каталог без слов называет разговор сессии первым её разговором", async () => {

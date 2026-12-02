@@ -16,8 +16,8 @@
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "sb2-files" }],
   "queues": {
     // sb2-clock — «срок правила»: объект часов кладёт пришедшее правило, работу делает получатель; сообщение не повторяется
-    "producers": [{ "binding": "ANALYTICS", "queue": "sb2-analytics" }, { "binding": "CLOCK", "queue": "sb2-clock" }],
-    "consumers": [{ "queue": "sb2-analytics", "max_batch_size": 10, "max_retries": 3 }, { "queue": "sb2-clock", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 }]
+    "producers": [{ "binding": "CLOCK", "queue": "sb2-clock" }],
+    "consumers": [{ "queue": "sb2-clock", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 }]
   },
   "vars": { "FILES_BUCKET": "sb2-files", "VAPID_SUB": "mailto:fleet@example.com", "SITES_HOST": "-t.pfarm.app" },
   // Прод — отдельный Worker sb2-services-prod со своей платформой, бакетом и очередью: wrangler --env prod.
@@ -35,8 +35,8 @@
       "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Records"] }],
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "sb2-files-prod" }],
       "queues": {
-        "producers": [{ "binding": "ANALYTICS", "queue": "sb2-analytics-prod" }, { "binding": "CLOCK", "queue": "sb2-clock-prod" }],
-        "consumers": [{ "queue": "sb2-analytics-prod", "max_batch_size": 10, "max_retries": 3 }, { "queue": "sb2-clock-prod", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 }]
+        "producers": [{ "binding": "CLOCK", "queue": "sb2-clock-prod" }],
+        "consumers": [{ "queue": "sb2-clock-prod", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 }]
       },
       "vars": { "FILES_BUCKET": "sb2-files-prod", "VAPID_SUB": "mailto:fleet@example.com", "SITES_HOST": "-s.pfarm.app" }
     }

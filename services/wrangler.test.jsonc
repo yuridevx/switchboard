@@ -7,6 +7,6 @@
   "durable_objects": { "bindings": [{ "name": "RECORDS", "class_name": "Records" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Records"] }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "sb2-files" }],
-  "queues": { "producers": [{ "binding": "ANALYTICS", "queue": "sb2-analytics" }, { "binding": "CLOCK", "queue": "sb2-clock" }] },
+  "queues": { "producers": [{ "binding": "CLOCK", "queue": "sb2-clock" }] },
   "vars": { "FILES_BUCKET": "sb2-files", "VAPID_SUB": "mailto:fleet@example.com", "DIGEST": "d1", "SITES_HOST": "-t.sites.test", "R2_ACCOUNT_ID": "acc", "R2_ACCESS_KEY_ID": "id", "R2_SECRET_ACCESS_KEY": "secret" }
 }

@@ -30,7 +30,7 @@ const secrets = {
   VAPID_PRIVATE: fleet.SB2_VAPID_PRIVATE,
 };
 for (const k of ["CH_URL", "CH_USER", "CH_PASSWORD"]) if (fleet["SB2_" + k]) secrets[k] = fleet["SB2_" + k];
-// ClickHouse старой системы (слово пользователя 10 нояб. 2026: «бери старый»): тестовый пользователь, своя таблица sb2_calls
+// ClickHouse старой системы (слово пользователя 10 нояб. 2026: «бери старый»): тестовый пользователь, свои таблицы sb2_
 const oldCh = path.join(dir, "clickhouse.env");
 if (!secrets.CH_URL && fs.existsSync(oldCh)) {
   const ch = read("clickhouse.env");

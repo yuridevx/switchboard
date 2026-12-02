@@ -8,7 +8,6 @@ import type { Records, Spent } from "./records.ts";
 export type Platform = PlatformApi;
 
 /** Записка очереди аналитики: «точка сохранена». */
-export type PointNote = { fleet: string; machine: string; sid: string; point: string };
 
 /** Записка очереди сроков: «срок правила пришёл» — чей флот, какое правило, ввод хозяину вида, момент срабатывания и опоздание срока. */
 export type Tick = { fleet: string; id: string; kind: string; input?: unknown; now: number; late: number };
@@ -17,7 +16,6 @@ export interface Env {
   PLATFORM: Platform;
   RECORDS: DurableObjectNamespace<Records>;
   FILES: R2Bucket;
-  ANALYTICS: Queue<PointNote>;
   /** очередь «срок правила»: объект часов кладёт пришедшее правило, работу делает получатель в Worker'е */
   CLOCK: Queue<Tick>;
   /** счёт строк базы за этот запрос или срок: ставит тот, кто начал работу, складывают записи модулей; вне запроса и срока его нет */

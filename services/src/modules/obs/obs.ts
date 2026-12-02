@@ -34,7 +34,7 @@ type Stored = { trace: string; at: number; type: string; src: string; dst: strin
 /** Имя строки, которой среди отказов видна ошибка, пойманная на месте. */
 const REPORT = "report";
 /** События журнала флота, которые считаются сбоем части. */
-export const PART_FAILS = ["host.failed", "keeper.failed", "analytics.failed"];
+export const PART_FAILS = ["host.failed", "keeper.failed"];
 
 /* ===== Оповещения =====
    Настройка флота `obs.alerts`: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */

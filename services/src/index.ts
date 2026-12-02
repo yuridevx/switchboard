@@ -1,9 +1,9 @@
 // Worker служб v2: без состояния. Вход /call, сервер MCP и вход OAuth для внешних клиентов, проход сокетов в платформу,
 // вебхук Telegram флота (/telegram/<флот>), адреса с секретом для событий снаружи (/h/<флот>/<секрет>), события приложения GitHub флота (/github/<флот>), сайты флота (свои поддомены: запрос на адрес сайта разбирает модуль сайтов),
 // файлы страницы; получатели очередей — аналитики и сроков часов.
-import type { Deps, Env, Module, PointNote, Tick } from "./env.ts";
+import type { Deps, Env, Module, Tick } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, consume, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, probe, reach, site, sites, strategy, telegram } from "./modules/index.ts";
+import { analytics, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, probe, reach, site, sites, strategy, telegram } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
@@ -75,5 +75,5 @@ async function asset(req: Request, assets: Fetcher): Promise<Response> {
 export default {
   fetch: (req, env, exec) => serve(req, env, exec),
   // очередей две, имя — из настройки Worker'а: «срок правила» у часов, остальное — «точка сохранена» у аналитики
-  queue: (batch, env) => (batch.queue.startsWith("sb2-clock") ? ticks(batch as MessageBatch<Tick>, env) : consume(batch as MessageBatch<PointNote>, env)),
+  queue: (batch, env) => ticks(batch as MessageBatch<Tick>, env),
 } satisfies ExportedHandler<Env>;

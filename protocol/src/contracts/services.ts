@@ -351,18 +351,16 @@ export type Prices = Record<string, { input?: number; output?: number; cacheRead
 
 export const analyticsQuery = request("analytics.query", {
   owner: "analytics", target: "service",
-  tool: "Расход флота: вызовы модели и токены. by — разрез (day, model, machine, session, person, project, account — аккаунт Claude, на котором прошёл вызов), since и until — даты.", example: {"by":"day","since":"2026-11-01","until":"2026-11-15"}, reads: true,
+  tool: "Расход флота: вызовы модели и токены — из записей ответа модели в истории разговоров. by — разрез (day, model, machine, session, person, project, account — аккаунт, на котором прошёл вызов), since и until — даты.", example: {"by":"day","since":"2026-11-01","until":"2026-11-15"}, reads: true,
   input: z.object({ by: z.enum(["day", "model", "machine", "session", "person", "project", "account"]), since: z.string(), until: z.string(), machine: z.string().optional() }),
   output: z.object({ rows: z.array(z.object({ key: z.string(), calls: z.number(), input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), cost: z.number().optional() })) }),
 });
-/** Состояние аналитики. on — ClickHouse подключён; ok и ms — ответил ли и за сколько; по машинам: rows — строк, last — время последнего вызова в нём,
- *  pending — сколько точек архива новее этого времени (ещё не долиты или в очереди). */
+/** Состояние истории. on — ClickHouse подключён; ok и ms — ответил ли и за сколько; по машинам: rows — записей разговоров, last — время последней. */
 export const analyticsState = request("analytics.state", {
-  owner: "analytics", target: "service", tool: "Состояние ClickHouse и синхронизации в него: отвечает ли, сколько строк и докуда долито по каждой машине, сколько точек архива ждут.", example: {}, reads: true,
+  owner: "analytics", target: "service", tool: "Состояние ClickHouse: отвечает ли, сколько записей разговоров принято от каждой машины и когда последняя.", example: {}, reads: true,
   input: Empty,
-  output: z.object({ on: z.boolean(), ok: z.boolean(), ms: z.number().optional(), error: z.string().optional(), machines: z.array(z.object({ machine: z.string(), rows: z.number(), last: z.number().optional(), pending: z.number() })) }),
+  output: z.object({ on: z.boolean(), ok: z.boolean(), ms: z.number().optional(), error: z.string().optional(), machines: z.array(z.object({ machine: z.string(), rows: z.number(), last: z.number().optional() })) }),
 });
-export const analyticsFill = request("analytics.fill", { owner: "analytics", target: "service", admin: true, input: z.object({ since: z.number() }), output: z.object({ queued: z.number() }) });
 
 /* ===== История флота (analytics) — журналы машин в ClickHouse ===== */
 
