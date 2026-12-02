@@ -25,7 +25,8 @@ export type Usage = z.infer<typeof Usage>;
  *  under — номер вызова субагента, под которым запись идёт. */
 const Base = { talk: z.string(), seq: z.number().int().positive(), at: z.number(), session: z.string(), under: z.string().optional() };
 
-/** Входящее: человек, сессия или система. id — номер сообщения: тот же, что у него в памяти харнеса. */
+/** Входящее: человек, сессия или система. id — номер сообщения: тот же, что у него в памяти харнеса. Записью входящее становится,
+ *  когда ход его взял: до того оно в очереди ввода. */
 export const InRecord = z.object({ ...Base, kind: z.literal("in"), id: z.string().optional(), from: z.string().optional(), text: z.string(), files: z.array(z.string()).optional() });
 /** Ответ модели — один вызов модели: части по порядку, модель и аккаунт вызова, его токены. */
 export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.string(), model: z.string().optional(), account: z.string().optional(), project: z.string().optional(), parts: z.array(OutPart), usage: Usage.optional() });
@@ -35,8 +36,8 @@ export const ToolRecord = z.object({ ...Base, kind: z.literal("tool"), id: z.str
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
 /** Событие разговора — не реплика. what: compact — сжатие (text — сводка); open — разговор открыт (харнесом harness, до записи upto, способом way; was — прежний харнес;
- *  from — исходный разговор копии; by — кто открыл); model — смена модели; ask — вопрос человеку (id — номер, text — вопрос); answer — ответ (id — номер вопроса, by — кто). */
-export const MARKS = ["compact", "open", "model", "ask", "answer"] as const;
+ *  from — исходный разговор копии; by — кто открыл); clear — очистка: харнес начал свой разговор заново, разговор флота тот же; model — смена модели; ask — вопрос человеку (id — номер, text — вопрос); answer — ответ (id — номер вопроса, by — кто). */
+export const MARKS = ["compact", "open", "clear", "model", "ask", "answer"] as const;
 export const MarkRecord = z.object({
   ...Base, kind: z.literal("mark"), what: z.enum(MARKS), text: z.string().optional(), id: z.string().optional(), by: z.string().optional(),
   harness: z.string().optional(), was: z.string().optional(), way: z.enum(["own", "memory", "history"]).optional(), upto: z.number().optional(), from: z.string().optional(), model: z.string().optional(),

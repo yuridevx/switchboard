@@ -48,6 +48,8 @@ export class Session {
   private sent = "";
   /** номера сообщений, положенных во ввод: их запись сделана при вводе, эхо процесса записью не становится */
   private said = new Set<string>();
+  /** входящие, которые ход ещё не взял, по номеру сообщения: записью входящее становится, когда ход его взял */
+  private waiting = new Map<string, EngineRecord>();
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
   private lastCall: { account?: string; status: number; why?: string } | undefined;
   /** переводчик сообщений процесса в записи разговора: свой у каждого запуска */
@@ -161,8 +163,10 @@ export class Session {
     const text = typeof words === "string" ? words : typeof content === "string" ? content : "";
     // метка стенда и пустой ввод — не реплики
     if (text) {
-      if (typeof o.uuid === "string") this.said.add(o.uuid);
-      this.record({ kind: "in", ...(typeof o.uuid === "string" ? { id: o.uuid } : {}), ...(typeof from === "string" ? { from } : {}), text });
+      const rec: EngineRecord = { kind: "in", ...(typeof o.uuid === "string" ? { id: o.uuid } : {}), ...(typeof from === "string" ? { from } : {}), text };
+      // сообщение с номером ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить; без номера взятие не узнать — запись сразу
+      if (typeof o.uuid === "string") (this.said.add(o.uuid), this.waiting.set(o.uuid, rec));
+      else this.record(rec);
     }
     const run = this.run;
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
@@ -307,8 +311,8 @@ export class Session {
       if (m.session_id && m.session_id !== this.rec.sessionId) {
         this.rec.sessionId = m.session_id;
         this.rec.upto = undefined;
-        // очистка: разговор флота новый — счёт записей с начала
-        if (run.ready) this.rec.talk = this.rec.seq = undefined;
+        // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
+        if (run.ready) this.record({ kind: "mark", what: "clear" });
         this.k.save();
         // у работающего процесса разговор стал другим (/clear): ленте об этом говорит ядро — SDK своим событием говорит не всегда
         if (run.ready) this.tell({ type: "conversation_reset", uuid: randomUUID(), new_conversation_id: m.session_id });
@@ -332,6 +336,12 @@ export class Session {
       // итог с текстом — тоже ответ модели; у хода сжатия и команд итог пустой
       if (typeof m.result === "string" && m.result) this.answered = true;
       this.turnEnded();
+    }
+    // ход взял сообщения: процесс называет их номера на ответах модели и на итоге хода — входящее встаёт записью перед ними
+    const taken = Array.isArray(m.user_message_uuids) ? (m.user_message_uuids as string[]) : m.type === "user" && typeof m.uuid === "string" ? [m.uuid as string] : [];
+    for (const id of taken) {
+      const rec = this.waiting.get(id);
+      if (rec) (this.waiting.delete(id), this.record(rec));
     }
     for (const r of this.engine.records(m)) this.record(r);
     this.k.each(this, "on.event", (mod, view) => mod.on?.event?.(view, m));
@@ -443,6 +453,7 @@ export class Session {
     this.k.save();
     // ждавшие сообщения были к разговору, которого больше нет
     this.inbox.length = 0;
+    this.waiting.clear();
     if (run) await this.shut(run, false);
     await this.launch("resume");
   }
