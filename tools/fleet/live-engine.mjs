@@ -146,7 +146,8 @@ await check(async (t) => {
     const all = await q.records();
     const a = all.find((r) => r.kind === "in" && r.id === hold.uuid), b = all.find((r) => r.kind === "in" && r.id === second);
     if (!a || !b || !(a.seq < b.seq)) throw new Error(`входящие: первое на месте ${a?.seq}, второе на месте ${b?.seq}`);
-    if (!first.text.includes("первое-" + tag)) throw new Error(`первый ход не ответил: ${short(first.text)}`);
+    // какой из двух сценариев модель ответит словами, зависит от того, когда харнес отдал ей второе сообщение: закрепляется конец хода, а не текст
+    if (first.end.stop !== "done") throw new Error(`конец хода за первым сообщением: ${short(first.end)}`);
     if (next.end.stop !== "done") throw new Error(`конец хода за вторым сообщением: ${short(next.end)}`);
     return `места входящих ${a.seq} и ${b.seq}, конец хода за вторым — ${next.end.seq}`;
   });
