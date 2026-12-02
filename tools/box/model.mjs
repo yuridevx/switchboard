@@ -3,6 +3,7 @@
 // Состояния нет: сценарий — в последнем сообщении человека с ним, сделанные шаги — ответы модели после него в том же разговоре.
 // Языков три: Anthropic (/v1/messages), OpenAI Responses (/v1/responses) и Meta — тот же Responses и канал версии Muse. Сценарий хода один:
 // запрос чужого языка приводится к виду Anthropic, ответ — обратно, как его ждёт перевод Host.
+// Четвёртый язык — Antigravity: API Cloud Code, которым ходит agy (/v1internal:‹запрос›) — вызов модели потоком, каталог, квота и обмен входа (/token).
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
@@ -149,6 +150,98 @@ function replyResponses(res, body) {
   return b;
 }
 
+/* ===== Antigravity ===== */
+
+/** Модель каталога Antigravity. Поле model — имя из перечисления самого agy: с выдуманным он каталог показывает, а ход не начинает
+ *  («plan model not specified» — опыт 2 дек., agy 1.5.21). */
+const agyModel = (displayName, model, google = true) => ({
+  displayName, model, supportsImages: true, supportsThinking: true, recommended: true, maxTokens: 1_048_576, maxOutputTokens: 65_535, thinkingLevel: 3,
+  apiProvider: google ? "API_PROVIDER_GOOGLE_GEMINI" : "API_PROVIDER_ANTHROPIC_VERTEX", modelProvider: google ? "MODEL_PROVIDER_GOOGLE" : "MODEL_PROVIDER_ANTHROPIC",
+});
+/** Каталог Antigravity: две модели Gemini и одна модель канала «Claude и GPT». */
+export const AGY_MODELS = {
+  "gemini-4-neon-high": agyModel("Gemini 4 Neon (High)", "MODEL_PLACEHOLDER_M532"),
+  "gemini-4-neon-low": agyModel("Gemini 4 Neon (Low)", "MODEL_PLACEHOLDER_M534"),
+  "claude-sonnet-5-5-high": agyModel("Claude Sonnet 5.5 (High)", "MODEL_PLACEHOLDER_M405", false),
+};
+/** Служебные запросы agy на старте: наименьшие ответы, с которыми он проходит ход (опыт 2 дек.). */
+const AGY_SERVICE = {
+  loadCodeAssist: { currentTier: { id: "free-tier", name: "Antigravity" }, allowedTiers: [{ id: "free-tier", name: "Antigravity", isDefault: true }], cloudaicompanionProject: "aicode-consumers", gcpManaged: false, paidTier: { id: "g1-ultra-tier", name: "Google AI Ultra" } },
+  fetchAvailableModels: {
+    models: AGY_MODELS, defaultAgentModelId: "gemini-4-neon-high", agentModelSorts: [{ displayName: "Recommended", groups: [{ modelIds: Object.keys(AGY_MODELS) }] }],
+    commandModelIds: ["gemini-4-neon-low"], mqueryModelIds: ["gemini-4-neon-low"], webSearchModelIds: ["gemini-4-neon-low"], commitMessageModelIds: ["gemini-4-neon-low"],
+  },
+  fetchUserInfo: { userSettings: {}, regionCode: "US" },
+  fetchAdminControls: {},
+  listExperiments: { experimentIds: [], flags: [] },
+};
+/** Аккаунты, которым двойник уже отказал по лимиту: их квота называет пять часов канала закрытыми — как у Google после настоящего 429.
+ *  Единственное состояние двойника: без него машина, спросив квоту после отказа, вернула бы вызов на тот же аккаунт. */
+const exhausted = new Map();
+/** Квота аккаунта: недели и пять часов двух каналов. */
+function agyQuota(token) {
+  const bucket = (bucketId, window, hours, left) => ({ bucketId, window, resetTime: new Date(Date.now() + hours * HOUR).toISOString(), remainingFraction: exhausted.get(token) === bucketId ? 0 : left });
+  return { groups: [
+    { displayName: "Gemini Models", buckets: [bucket("gemini-weekly", "weekly", 100, 0.8), bucket("gemini-5h", "5h", 3, 0.9)] },
+    { displayName: "Claude and GPT models", buckets: [bucket("3p-weekly", "weekly", 100, 0.8), bucket("3p-5h", "5h", 3, 0.9)] },
+  ] };
+}
+/** Отказ Antigravity аккаунту — заказ в самом токене, как у Claude: …not-a-token — 401; …full-after-N — 429, когда в разговоре уже N ответов модели. */
+function agyRefusal(token, body) {
+  if (token.includes("not-a-token")) return { code: 401, status: "UNAUTHENTICATED", message: "Request had invalid authentication credentials." };
+  const after = /full-after-(\d+)/.exec(token);
+  if (after && (body?.request?.contents ?? []).filter((c) => c.role === "model" && (c.parts ?? []).some((p) => p.functionCall || (typeof p.text === "string" && p.text))).length >= Number(after[1])) {
+    exhausted.set(token, /^gemini/.test(body.model ?? "") ? "gemini-5h" : "3p-5h");
+    return { code: 429, status: "RESOURCE_EXHAUSTED", message: "Resource has been exhausted (e.g. check quota)." };
+  }
+  return null;
+}
+/** Запрос Antigravity → вид Anthropic: части по порядку; вызов инструмента и его итог несёт один номер. */
+function fromGemini(body) {
+  const r = body.request ?? {};
+  const said = (v) => (typeof v === "string" ? v : typeof v?.output === "string" ? v.output : JSON.stringify(v ?? ""));
+  const messages = (r.contents ?? []).flatMap((c) => (c.parts ?? []).flatMap((p) =>
+    p.functionCall ? [{ role: "assistant", content: [{ type: "tool_use", id: p.functionCall.id, name: p.functionCall.name, input: p.functionCall.args ?? {} }] }]
+    : p.functionResponse ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: p.functionResponse.id, content: said(p.functionResponse.response) }] }]
+    : typeof p.text === "string" && p.text && !p.thought ? [{ role: c.role === "model" ? "assistant" : "user", content: [{ type: "text", text: p.text }] }]
+    : []));
+  return { model: body.model, system: (r.systemInstruction?.parts ?? []).map((p) => p.text ?? "").join("\n"), messages, tools: (r.tools ?? []).flatMap((t) => t.functionDeclarations ?? []).map((t) => ({ name: t.name })) };
+}
+/** Ответ потоком Antigravity: кусок с частью ответа и кусок конца. Служебный вызов agy (заголовок разговора) — не ход: сценарий не для него. */
+function replyGemini(res, body) {
+  const b = body.requestType === "agent" ? answer(fromGemini(body)).content[0] : { type: "text", text: "ок" };
+  const size = Math.ceil(JSON.stringify(body.request?.contents ?? []).length / 4);
+  const chunk = (part, done) => `data: ${JSON.stringify({ response: { candidates: [{ content: { role: "model", parts: [part] }, ...(done ? { finishReason: "STOP" } : {}) }], usageMetadata: { promptTokenCount: size, candidatesTokenCount: 5, totalTokenCount: size + 5, cachedContentTokenCount: Math.floor(size / 2) }, modelVersion: body.model, responseId: "box" }, traceId: "box", metadata: {} })}\r\n\r\n`;
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  if (b.type === "text") res.write(chunk({ text: b.text }, true));
+  else res.write(chunk({ functionCall: { name: b.name, args: b.input, id: b.id } }) + chunk({ text: "" }, true));
+  res.end();
+  return b;
+}
+/** Запросы языка Antigravity; не его запрос — false. */
+function antigravity(req, res, url, raw, log) {
+  const json = (status, v) => void res.writeHead(status, { "content-type": "application/json; charset=UTF-8" }).end(JSON.stringify(v));
+  // обмен входа: вход тот же, срок — час; заказ отказа в refresh-токене переходит в токен доступа
+  if (req.method === "POST" && url.pathname === "/token") {
+    const refresh = new URLSearchParams(raw).get("refresh_token") ?? "";
+    if (!refresh || refresh.includes("dead-login")) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." }), true;
+    return json(200, { access_token: refresh, expires_in: 3600, token_type: "Bearer" }), true;
+  }
+  const name = /^\/v1internal:(\w+)$/.exec(url.pathname)?.[1];
+  if (req.method !== "POST" || !name) return false;
+  const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
+  const body = raw ? JSON.parse(raw) : {};
+  const no = agyRefusal(token, name === "streamGenerateContent" ? body : null);
+  if (no) return log(`аккаунт Antigravity …${token.slice(-16)} → отказ ${no.code} ${no.status}`), json(no.code, { error: no }), true;
+  if (name === "retrieveUserQuotaSummary") return json(200, agyQuota(token)), true;
+  if (name === "streamGenerateContent") {
+    const b = replyGemini(res, body);
+    return log(`${body.model} · язык Antigravity · ${body.requestType} · частей ${body.request?.contents?.length} → ${b.type === "text" ? b.text.slice(0, 60) : `${b.name} ${JSON.stringify(b.input).slice(0, 80)}`}`), true;
+  }
+  // прочие служебные запросы agy (разбор хода, события) ответа не ждут
+  return json(200, AGY_SERVICE[name] ?? {}), true;
+}
+
 /** Сервер модели на http://127.0.0.1:<порт>. log — строка на запрос: что спросили и что ответила. */
 export function serve(port, log = () => {}) {
   const server = http.createServer((req, res) => {
@@ -158,6 +251,7 @@ export function serve(port, log = () => {}) {
     req.on("data", (d) => (raw += d));
     req.on("end", () => {
       const url = new URL(req.url, "http://box");
+      if (antigravity(req, res, url, raw, log)) return;
       const account = accountOf(req);
       const body = req.method === "POST" && raw ? JSON.parse(raw) : null;
       const no = account ? refusal(account, body) : null;
