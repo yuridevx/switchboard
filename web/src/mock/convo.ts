@@ -99,8 +99,8 @@ export function liveSteps(now: () => number, about: string): Array<() => Ev[]> {
 /** Входящее от флота, как его записывает машина: отправитель и тег с видом — что это и чем вызвано. */
 export const peer = (from: string, body: string, at: number, kind: Kind = "message", attrs: Omit<Tag, "kind"> = {}): Bare<"in"> => ({ kind: "in", id: uid(), from, text: body, at, tag: { kind, ...attrs } });
 
-/** Записи на своих местах по порядку — как их ставит ядро Host: after — место последней записи разговора. */
-export function seated(items: readonly Ev[], session: string, after = 0): FeedEvent[] {
+/** Записи на своих местах по порядку — как их ставит ядро Host: after — место последней записи разговора; talk — разговор флота, который сессия ведёт. */
+export function seated(items: readonly Ev[], session: string, after = 0, talk = `talk-${session}`): FeedEvent[] {
   let seq = after;
-  return items.map((e) => (isRec(e) ? ({ ...e, talk: `talk-${session}`, session, seq: ++seq } as TalkRecord) : e));
+  return items.map((e) => (isRec(e) ? ({ ...e, talk, session, seq: ++seq } as TalkRecord) : e));
 }

@@ -438,7 +438,7 @@ describe("новая сессия", () => {
     page(<NewForm />, AT);
     const spy = vi.spyOn(apiModule.api, "call");
     const name = screen.getByLabelText("Имя");
-    await waitFor(() => expect((screen.getByRole("button", { name: /Открыть сессию|Продолжить|Открыть и отправить/ }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole("button", { name: /Открыть сессию|Открыть и отправить/ }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.change(name, { target: { value: "menu-fix" } });
     fireEvent.keyDown(name, { key: "Enter" });
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/work/menu-fix@laptop"));
@@ -462,26 +462,6 @@ describe("новая сессия", () => {
     fireEvent.click(screen.getByRole("button", { name: "Открыть сессию" }));
     await waitFor(() => expect(opened(spy)).toHaveLength(1));
     expect(opened(spy)[0].spec.pieces).toEqual(neighbour.filter((id) => id !== gone));
-  });
-
-  it("5 · разговор, который держит живая сессия, продолжается только копией: «Копией» включена и не снимается", async () => {
-    // источник: дизайн «Откат и ведомый», находка критика принята
-    page(<NewForm />, AT);
-    const spy = vi.spyOn(apiModule.api, "call");
-    const list = await screen.findByRole("listbox", { name: "Разговоры папки" });
-    const held = within(list).getAllByRole("option").find((o) => /занят/.test(o.textContent ?? ""))!;
-    // модель новой сессии встаёт, когда ответил каталог: до этого открыть нельзя
-    await waitFor(() => expect((screen.getByRole("button", { name: /Открыть сессию|Продолжить/ }) as HTMLButtonElement).disabled).toBe(false));
-    expect(held.textContent).toContain("копией");
-    fireEvent.click(held);
-    const copy = screen.getByLabelText("Копией") as HTMLInputElement;
-    expect(copy.checked).toBe(true);
-    expect(copy.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "site-copy" } });
-    fireEvent.click(screen.getByRole("button", { name: "Продолжить разговор" }));
-    await waitFor(() => expect(opened(spy)).toHaveLength(1));
-    expect(opened(spy)[0]).toMatchObject({ fork: true });
-    expect(opened(spy)[0].resume).toBeTruthy();
   });
 
   it("6 · у флота нет ни аккаунта Claude, ни провайдера — открыть нельзя, причина словом", async () => {

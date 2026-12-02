@@ -94,7 +94,7 @@ describe("точки: ветки, повтор, сверка", () => {
     expect(after.archiveRetryAt).toBeUndefined();
   });
 
-  it("подъём называет архиву, кто его начал и какую точку видел; первая точка копии продолжает точку, с которой поднята", async () => {
+  it("открытие из архива называет архиву сессию и того, кто его начал; первая точка копии продолжает точку, с которой поднята", async () => {
     const text = JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n";
     const hash = (await import("node:crypto")).createHash("sha256").update(text).digest("hex");
     const url = await store(() => gzipSync(Buffer.from(text)));
@@ -104,9 +104,9 @@ describe("точки: ветки, повтор, сверка", () => {
       gets.push(f);
       return { session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${url}/b/${hash}` }] }] };
     };
-    const raised = await st.request("points.raise", { to: "@laptop", sid: "sid-old", name: "docs-copy", expect: "p1" }, PULT);
+    const raised = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server" } }, PULT);
     expect(raised).toMatchObject({ ok: true, result: { callsign: "docs-copy@laptop" } });
-    expect(gets[0]).toMatchObject({ sid: "sid-old", expect: "p1", by: PULT });
+    expect(gets[0]).toMatchObject({ session: "docs@server", by: PULT });
     expect(gets[0].move).toBeUndefined();
 
     const copy = st.kernel.sessions.get("docs-copy@laptop")!;

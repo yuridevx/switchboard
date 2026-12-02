@@ -22,6 +22,9 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS bases (sid TEXT, point TEXT, base TEXT NOT NULL, PRIMARY KEY (sid, point))",
   // когда запись разговора попала в архив: по этому времени находится точка, с которой она есть
   "CREATE TABLE IF NOT EXISTS msgat (uuid TEXT PRIMARY KEY, at INTEGER NOT NULL)",
+  // место точки в разговоре флота: разговор и его последняя запись на момент точки
+  "CREATE TABLE IF NOT EXISTS places (sid TEXT, point TEXT, talk TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (sid, point))",
+  "CREATE INDEX IF NOT EXISTS places_talk ON places (talk)",
   // последняя уборка линии точек: когда и сколько убрано
   "CREATE TABLE IF NOT EXISTS sweeps (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER, points INTEGER, blocks INTEGER)",
 ];
@@ -101,6 +104,7 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
       ["DELETE FROM msgat WHERE uuid IN (SELECT uuid FROM msg WHERE sid = ?)", sid],
       ["DELETE FROM msg WHERE sid = ?", sid],
       ["DELETE FROM points WHERE sid = ?", sid],
+      ["DELETE FROM places WHERE sid = ?", sid],
       ["DELETE FROM sessions WHERE sid = ?", sid],
     ]);
     for (const r of got[0]!) orphans.add(r.hash as string);
@@ -111,6 +115,7 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
         ["SELECT hash FROM refs WHERE sid = ?1 AND point = ?2 AND NOT EXISTS (SELECT 1 FROM refs o WHERE o.hash = refs.hash AND NOT (o.sid = ?1 AND o.point = ?2))", sid, name],
         ["DELETE FROM refs WHERE sid = ? AND point = ?", sid, name],
         ["DELETE FROM points WHERE sid = ? AND point = ?", sid, name],
+        ["DELETE FROM places WHERE sid = ? AND point = ?", sid, name],
         ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", sid],
       ]);
       for (const r of got[0]!) orphans.add(r.hash as string);
@@ -134,6 +139,26 @@ async function find(ctx: Ctx, sid: string): Promise<{ machine: string; row: Sess
   const hit = got.find((g) => g.row);
   if (!hit) throw new Refusal("not_found", `сессии ${sid} в архиве нет`);
   return { machine: hit.machine, row: hit.row! };
+}
+
+/** Сессия архива по тому, как её назвали: номером, разговором флота или позывным — тогда последняя с ним. Ищется среди машин, до которых человек достаёт. */
+async function findBy(ctx: Ctx, i: { sid?: string; talk?: string; session?: string }): Promise<{ machine: string; row: SessionRow }> {
+  if (i.sid) return find(ctx, i.sid);
+  if (!i.talk && !i.session) throw new Refusal("bad_input", "сессию архива называют sid, talk или session");
+  const got = await Promise.all(ctx.who.machines.map(async (m) => ({
+    machine: m,
+    row: i.talk
+      ? await db(ctx.env, ctx.fleet, m).first<SessionRow>("SELECT s.* FROM sessions s JOIN places p ON p.sid = s.sid WHERE p.talk = ? ORDER BY s.last DESC LIMIT 1", i.talk)
+      : await db(ctx.env, ctx.fleet, m).first<SessionRow>("SELECT * FROM sessions WHERE callsign = ? ORDER BY last DESC LIMIT 1", i.session!),
+  })));
+  const hit = got.filter((g) => g.row).sort((a, b) => b.row!.last - a.row!.last)[0];
+  if (!hit) throw new Refusal("not_found", i.talk ? `точек разговора ${i.talk} в архиве нет` : `сессии ${i.session} в архиве нет`);
+  return { machine: hit.machine, row: hit.row! };
+}
+
+/** Место точек сессии в разговоре флота: точка → разговор и место его записи. */
+async function placesOf(env: Env, fleet: string, machine: string, sid: string): Promise<Map<string, { talk: string; seq: number }>> {
+  return new Map((await db(env, fleet, machine).all<{ point: string; talk: string; seq: number }>("SELECT point, talk, seq FROM places WHERE sid = ?", sid)).map((p) => [p.point, { talk: p.talk, seq: p.seq }]));
 }
 
 /** Точка сессии: названная или последняя. */
@@ -280,6 +305,7 @@ export const archive: Module = {
   handlers: {
     async "points.put"(i: {
       sid: string; callsign: string; point: string; base?: string; spec?: unknown; label?: string; title?: string; model?: string; cwd?: string; project?: string; git?: string; turns?: number; tokens?: number;
+      talk?: string; seq?: number;
       files: FileIn[]; text?: { uuid: string; role: string; text: string }[]; commit?: boolean;
     }, ctx) {
       const machine = machineOf(ctx.who.addr)!;
@@ -304,6 +330,7 @@ export const archive: Module = {
         ["INSERT OR REPLACE INTO points (sid, point, at, label, turns, bytes, git, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", i.sid, i.point, now, i.label ?? null, i.turns ?? null, bytes, i.git ?? null, JSON.stringify(i.files)],
         ...(i.spec ? [["INSERT OR REPLACE INTO specs (sid, spec) VALUES (?, ?)", i.sid, JSON.stringify(i.spec)] as Op] : []),
         ...(i.base ? [["INSERT OR REPLACE INTO bases (sid, point, base) VALUES (?, ?, ?)", i.sid, i.point, i.base] as Op] : []),
+        ...(i.talk ? [["INSERT OR REPLACE INTO places (sid, point, talk, seq) VALUES (?, ?, ?, ?)", i.sid, i.point, i.talk, i.seq ?? 0] as Op] : []),
         ["DELETE FROM refs WHERE sid = ? AND point = ?", i.sid, i.point],
         ["UPDATE sessions SET points = (SELECT count(*) FROM points WHERE sid = ?1) WHERE sid = ?1", i.sid],
       ];
@@ -342,7 +369,13 @@ export const archive: Module = {
         const pts = await db(ctx.env, ctx.fleet, machine).all<PointRow>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC", i.sid);
         const until = expiries(pts);
         const bases = new Map((await db(ctx.env, ctx.fleet, machine).all<{ point: string; base: string }>("SELECT point, base FROM bases WHERE sid = ?", i.sid)).map((b) => [b.point, b.base]));
-        return { sessions: await withDoc(ctx, [seen(row, machine)]), points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}) })), more: false };
+        const places = await placesOf(ctx.env, ctx.fleet, machine, i.sid);
+        // разговор сессии — тот, что она вела на последней точке
+        const talk = places.get(pts[0]?.point ?? "")?.talk;
+        return {
+          sessions: (await withDoc(ctx, [seen(row, machine)])).map((x) => ({ ...x, ...(talk ? { talk } : {}) })),
+          points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })), more: false,
+        };
       }
       const words = i.q ? match(i.q) : "";
       const order = i.order === "tokens" ? "coalesce(tokens, 0) DESC, last DESC" : "last DESC";
@@ -395,12 +428,9 @@ export const archive: Module = {
       return { sessions: sum("sessions"), points: sum("points"), blocks: sum("blocks"), bytes: sum("bytes"), ...(last ? { sweep: last } : {}), machines: machines.filter((m) => m.sessions || m.points) };
     },
 
-    async "points.get"(i: { sid: string; point?: string; expect?: string; move?: boolean; by?: string }, ctx) {
-      const { machine, row } = await find(ctx, i.sid);
-      if (i.expect !== undefined) {
-        const head = await pointOf(ctx.env, ctx.fleet, machine, i.sid);
-        if (head.point !== i.expect) throw new Refusal("changed", `в архиве уже точка ${head.point}, а не ${i.expect}`);
-      }
+    async "points.get"(i: { sid?: string; talk?: string; session?: string; point?: string; move?: boolean; by?: string }, ctx) {
+      const { machine, row } = await findBy(ctx, i);
+      const sid = row.sid;
       if (i.move) {
         // перенос забирает сессию у её машины: это решает владелец той машины или админ. Машина называет человека, который начал перенос
         const person = personOf(i.by ?? "") ?? ctx.who.person;
@@ -408,16 +438,17 @@ export const archive: Module = {
         const owner = machines.find((m) => m.name === machine)?.owner;
         if (person !== owner && !admins.includes(person)) throw new Refusal("not_owner", `хозяин сессии — ${owner ?? "владелец машины " + machine}`);
       }
-      const p = await pointOf(ctx.env, ctx.fleet, machine, i.sid, i.point);
+      const p = await pointOf(ctx.env, ctx.fleet, machine, sid, i.point);
       const files = [];
       for (const f of JSON.parse(p.files) as FileIn[]) {
         const blocks = [];
         for (const hash of f.blocks) blocks.push({ hash, url: await link(ctx.env, "GET", blockKey(ctx.fleet, machine, hash)) });
         files.push({ path: f.path, size: f.size, blocks });
       }
-      const spec = await db(ctx.env, ctx.fleet, machine).first<{ spec: string }>("SELECT spec FROM specs WHERE sid = ?", i.sid);
-      const base = await db(ctx.env, ctx.fleet, machine).first<{ base: string }>("SELECT base FROM bases WHERE sid = ? AND point = ?", i.sid, p.point);
-      return { session: { ...session(row, machine), ...(spec ? { spec: JSON.parse(spec.spec) } : {}) }, point: { ...point(p), ...(base ? { base: base.base } : {}) }, files };
+      const spec = await db(ctx.env, ctx.fleet, machine).first<{ spec: string }>("SELECT spec FROM specs WHERE sid = ?", sid);
+      const base = await db(ctx.env, ctx.fleet, machine).first<{ base: string }>("SELECT base FROM bases WHERE sid = ? AND point = ?", sid, p.point);
+      const place = (await placesOf(ctx.env, ctx.fleet, machine, sid)).get(p.point);
+      return { session: { ...session(row, machine), ...(spec ? { spec: JSON.parse(spec.spec) } : {}), ...(place ? { talk: place.talk } : {}) }, point: { ...point(p), ...(base ? { base: base.base } : {}), ...place }, files };
     },
 
     async "points.history"(i: { sid: string; point?: string; before?: string; limit?: number }, ctx) {

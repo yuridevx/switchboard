@@ -52,6 +52,13 @@ export class TalkLog {
     return found[0]?.seq === seq + 1 ? found : null;
   }
 
+  /** Запись разговора на месте seq; в файлах машины её нет — undefined. */
+  at(talk: string, seq: number): TalkRecord | undefined {
+    let hit: TalkRecord | undefined;
+    this.back(talk, (r) => (r.seq === seq ? ((hit = r), true) : r.seq < seq));
+    return hit;
+  }
+
   /** Место входящего с этим номером сообщения. */
   find(talk: string, id: string): number | undefined {
     let at: number | undefined;

@@ -176,27 +176,35 @@ describe("план v2: точки", () => {
     await until(() => s.state === "stopped", "stopped");
   });
 
-  it("points.raise: сессия этого разговора идёт на машине — отказ running, процесс не тронут", async () => {
+  // чьё: код — «остановите её перед откатом» (points.ts, bringUp)
+  it("открытие из точки: сессия этого разговора идёт на машине — отказ running, процесс не тронут", async () => {
     st = await stand({ modules: [points()] });
     const { s } = await st.open("site");
     st.services.handlers["points.get"] = () => ({ session: { sid: s.rec.sessionId, machine: "laptop", callsign: CS, cwd: st!.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [] });
-    expect(await st.request("points.raise", { to: "@laptop", sid: s.rec.sessionId })).toMatchObject({ ok: false, error: "running" });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } })).toMatchObject({ ok: false, error: "running" });
     expect(s.state).toBe("idle");
     expect(st.holders.spawns).toHaveLength(1);
   });
 
-  // устав: «соединение оборвалось» — ожидаемая ветка; чьё: код — «машина могла умереть»
-  it("перенос: прежняя машина не на связи — сессия поднята с последней точки архива, session.start прежней не звали", async () => {
+  // устав: «соединение оборвалось» — ожидаемая ветка; чьё: код — «машина могла умереть»;
+  // дизайн «Gemini во флоте: один разговор, любые харнесы», сценарий «прежняя машина не на связи» — у разговора одна пишущая машина (решение слепого архитектора)
+  it("перенос: прежняя машина не на связи — здесь копия последней точки архива со своим разговором и отметкой «из разговора T до N»; session.start прежней не звали", async () => {
     st = await stand({ modules: [points()] });
     const asked: string[] = [];
     st.link.answers["points.save"] = (f) => (asked.push("save"), { type: "reply", id: f.id!, ok: false, error: "offline", why: "машина server не на связи" });
     st.link.answers["session.start"] = (f) => (asked.push("start"), { type: "reply", id: f.id!, ok: true, result: {} });
     st.link.answers["session.remove"] = (f) => (asked.push("remove"), { type: "reply", id: f.id!, ok: true, result: {} });
-    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1 }, files: [] });
-    const r = await st.request("points.raise", { to: "@laptop", sid: "sid-x", move: true });
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [] });
+    const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } });
     expect(r).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
     expect(asked).not.toContain("start");
     expect(st.journal().some((l) => l.msg === "raise_release" && l.word === "offline")).toBe(true);
+    // копия: свой разговор флота, первой записью — отметка «из разговора T до N»; в прежний разговор эта машина не пишет
+    const s = st.kernel.sessions.get("docs@laptop")!;
+    expect(s.rec.talk).toBeDefined();
+    expect(s.rec.talk).not.toBe("t-old");
+    expect(st.talk().filter((x) => x.talk === "t-old")).toEqual([]);
+    expect(st.talk().filter((x) => x.talk === s.rec.talk)[0]).toMatchObject({ seq: 1, kind: "mark", what: "open", way: "memory", from: "t-old", upto: 6, harness: "claude" });
   });
 });
 

@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter } from "./meter.ts";
 
@@ -30,7 +30,7 @@ export type InputOpts = {
   from?: string; words?: string; tag?: Tag; files?: FileNote[]; voice?: Voice;
 };
 /** Отметка в разговоре, которую ведёт модуль: место, время и разговор ставит ядро. */
-export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked">;
+export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked" | "upto" | "way" | "from">;
 
 /** Сессия глазами модуля. */
 export interface SessionApi {
@@ -38,7 +38,7 @@ export interface SessionApi {
   readonly spec: Spec;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */
-  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** место последней записи разговора флота */ seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс: attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
+  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс: attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
   /** текст или блоки — в очередь ввода */
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
@@ -112,6 +112,9 @@ export interface Module {
      *  не догоняются: то, что модуль держит из настроек флота, он перечитывает здесь */
     linked?(): void;
   };
+  /** прошлое разговора, которого нет в памяти харнеса на этой машине: модуль берёт его из своего хранилища, кладёт на место и открывает сессию
+   *  (host.open с memory); dry — только проверка папки. Хозяин один */
+  source?(ask: OpenAsk, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }>;
   /** что модуль отдаёт другим модулям этого Host */
   api?: unknown;
   start?(host: HostApi): void | Promise<void>;
@@ -119,10 +122,20 @@ export interface Module {
 }
 
 export type OpenOpts = {
-  by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; resume?: string; fork?: boolean; mkdir?: boolean; /** к имени — первый свободный номер */ number?: boolean;
+  by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** к имени — первый свободный номер */ number?: boolean;
+  /** прошлое разговора — память харнеса с номером id на этой машине. copy — открыть её копией: у копии свой разговор харнеса, исходный не трогается;
+   *  upto — номер сообщения харнеса, которым память кончается */
+  memory?: { id: string; copy?: boolean; upto?: string };
+  /** разговор флота, который сессия продолжает с места seq: перенос с другой машины */
+  talk?: { id: string; seq: number };
+  /** отметка открытия в разговоре: способ (own — своя память харнеса на этой машине, memory — память из снимка), исходный разговор копии
+   *  и место, до которого он взят */
+  opened?: { way: "own" | "memory"; from?: string; upto?: number };
   /** документ сессии, которая открывает эту: по нему хозяева ставят неназванные ключи. Читается один раз и только когда такой ключ есть */
   parent?: () => Promise<Spec | undefined>;
 };
+/** Просьба открыть сессию с прошлым разговора: откуда его взять и чем документ новой сессии отличается от документа источника. */
+export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> };
 
 /** Host глазами модуля. */
 export interface HostApi {

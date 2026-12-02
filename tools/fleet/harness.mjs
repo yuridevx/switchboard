@@ -305,12 +305,12 @@ export function kit(o) {
   };
 
   /** Своя сессия: имя с меткой проверки, папка — своя; уборка — обвязки. spec — поля документа сессии и:
-   *  machine; prompt — первая задача; pair — открыть пару: ведомый — в поле wing; resume и fork — продолжить разговор с диска машины. */
+   *  machine; prompt — первая задача; pair — открыть пару: ведомый — в поле wing; source — открыть с прошлым другого разговора (копия, перенос, точка архива). */
   async function session(spec = {}) {
-    const { machine = o.machine, name = slug, cwd: given, prompt, pair, resume, fork, ...extra } = spec;
+    const { machine = o.machine, name = slug, cwd: given, prompt, pair, source, ...extra } = spec;
     const full = `${name}-${tag}`;
     const cwd = given ?? `${await tmp(machine)}/${full}`;
-    const more = { ...(prompt ? { prompt } : {}), ...(pair ? { pair } : {}), ...(resume ? { resume } : {}), ...(fork ? { fork } : {}) };
+    const more = { ...(prompt ? { prompt } : {}), ...(pair ? { pair } : {}), ...(source ? { source } : {}) };
     const seated = extra.key && extra.model ? {} : await doc();
     const r = await must("session.open", { to: "@" + machine, spec: { name: full, cwd, ...seated, ...extra }, mkdir: true, ...more });
     const s = own(r.callsign, cwd);

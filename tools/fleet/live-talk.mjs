@@ -299,19 +299,4 @@ await check(async (t) => {
     if (await page.locator("nav.rail").getByText("Вам", { exact: true }).count()) throw new Error("пункт «Вам» остался");
   });
 
-  await stepScreen("«Новая сессия»: разговоры папки списком; занятый — только копией; продолжение открывает сессию", async () => {
-    await page.goto(`${t.base}/#/new?machine=${s.machine}&cwd=${encodeURIComponent(s.cwd)}`);
-    const list = page.getByRole("listbox", { name: "Разговоры папки" });
-    await list.getByRole("option").first().waitFor();
-    const n = await list.getByRole("option").count();
-    await list.getByRole("option").filter({ hasText: /занят/ }).first().click();
-    await t.wait("занятый разговор стал копией", () => page.getByLabel("Копией").isChecked());
-    await shot("conversations");
-    // копию открывает страница — сессия всё равно своя: уборка — обвязки
-    t.own(`talkcopy-${t.tag}@${s.machine}`, s.cwd);
-    await page.getByRole("textbox", { name: "Имя" }).fill("talkcopy-" + t.tag);
-    await page.getByRole("button", { name: "Продолжить разговор" }).click();
-    await page.waitForFunction((tag) => location.hash.includes("talkcopy-" + tag), t.tag);
-    return `разговоров в папке ${n}`;
-  });
 });

@@ -119,22 +119,39 @@ export type SessionRow = z.infer<typeof SessionRow>;
 
 const toSession = z.object({ to: Callsign });
 
+/** Откуда взять прошлое разговора при открытии (поле source запроса; from в кадре — адрес отправителя): session — сессия (живая, остановленная или из архива), talk — сам разговор флота.
+ *  Без move — копия: новая сессия со своим разговором, который начинается отметкой «из разговора T до записи N». move — перенос: прежняя машина
+ *  снимает точку и отпускает сессию, разговор продолжается здесь с того же места. upto — место записи, до которого берётся разговор (следующая за ним
+ *  запись — входящее). point — точка архива (по умолчанию последняя); files — что сделать с папкой: point — вернуть её к точке, keep — не трогать.
+ *  Прошлое встаёт родной памятью харнеса: своей на этой машине или из точки. Памяти нет — отказ no_memory. */
+export const OpenSource = z.object({
+  session: Callsign.optional(), talk: z.string().optional(), upto: z.number().int().min(0).optional(), move: z.boolean().optional(),
+  point: z.string().optional(), files: z.enum(["keep", "point"]).optional(),
+});
+export type OpenSource = z.infer<typeof OpenSource>;
+/** Что будет с папкой при открытии из точки: nogit — точка без git, файлы папки не трогаются; empty — папки нет, будет клон; same — тот же репозиторий без правок, встанет ветка точки;
+ *  dirty — в папке несохранённые правки (files), её файлы остаются; shared — в ней работают другие сессии (sessions), файлы остаются; other — другой репозиторий, отказ. */
+export const OpenCheck = z.object({ folder: z.enum(["nogit", "empty", "same", "dirty", "shared", "other"]), dir: z.string(), files: z.number(), branch: z.string().nullable(), sessions: z.array(z.string()) });
+export type OpenCheck = z.infer<typeof OpenCheck>;
+
 export const sessionOpen = request("session.open", {
   owner: "host", target: "machine",
-  tool: "Открыть новую сессию Claude Code на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: открытая тобой сессия — твоя дочь, итоги её ходов по твоей задаче придут сами. to — машина вида @laptop. spec — документ сессии: name, cwd, key и model обязательны (key — провайдер: claude или имя ключа флота; model — точное имя из keys_models; свои key и model видны в fleet_list, в строке с твоим позывным). Проект не называй — дочь встанет в твой; другой проект — его номер из people_list. prompt — первая задача. mkdir — создать папку, если её нет; number — к имени первый свободный номер; pair — открыть вместе с ведомым <имя>-wing; resume — продолжить разговор с диска машины по его id, fork — его копией. Ответ: callsign новой сессии. Отказы: key_required, model_required, no_model — нет провайдера или такой модели; no_project — проекта нет, в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
+  tool: "Открыть новую сессию Claude Code на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: открытая тобой сессия — твоя дочь, итоги её ходов по твоей задаче придут сами. to — машина вида @laptop. spec — документ сессии: name, cwd, key и model обязательны (key — провайдер: claude или имя ключа флота; model — точное имя из keys_models; свои key и model видны в fleet_list, в строке с твоим позывным). Проект не называй — дочь встанет в твой; другой проект — его номер из people_list. prompt — первая задача. mkdir — создать папку, если её нет; number — к имени первый свободный номер; pair — открыть вместе с ведомым <имя>-wing. source — открыть не с чистого листа, а с прошлым другого разговора: session — позывной сессии (или talk — номер разговора из talk_find); без move — копия со своим разговором, move — перенос на эту машину (прежняя сессию отпускает); upto — место записи, до которого взять разговор; point — точка архива, files: point — вернуть и файлы папки к ней; тогда в spec называют только то, что меняется. dry — только проверить папку. Ответ: callsign новой сессии. Отказы: key_required, model_required, no_model — нет провайдера или такой модели; no_project — проекта нет, в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
   input: z.object({
-    to: MachineAddr, spec: Spec, prompt: z.string().optional(),
+    /** spec — документ новой сессии; с source — только то, чем она отличается от документа источника */
+    to: MachineAddr, spec: Spec.partial(), prompt: z.string().optional(),
+    source: OpenSource.optional(),
+    /** только проверка: что будет с папкой; сессия не открывается */
+    dry: z.boolean().optional(),
     /** создать папку, если её нет */
     mkdir: z.boolean().optional(),
     /** к имени — первый свободный номер на машине: site-1, site-2 */
     number: z.boolean().optional(),
-    /** продолжить разговор с этим id с диска машины; fork — копией, прежний разговор не трогается */
-    resume: z.string().optional(),
-    fork: z.boolean().optional(),
     /** открыть пару: ведомый <имя>-wing в той же папке */
     pair: z.boolean().optional(),
   }),
-  output: z.object({ callsign: Callsign, wing: Callsign.optional() }),
+  /** callsign — открытая сессия; check — ответ проверки (dry) */
+  output: z.object({ callsign: Callsign.optional(), wing: Callsign.optional(), check: OpenCheck.optional() }),
 });
 
 export const sessionUpdate = request("session.update", {

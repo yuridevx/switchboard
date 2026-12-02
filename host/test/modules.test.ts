@@ -173,7 +173,7 @@ describe("points", () => {
     });
     st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "pmwhtprlq", name: "p1-phoenix", members: [] }] });
     // чьё: факт переноса 15 нояб. — в документе точки прежней системы нет провайдера и точной модели: их называют при подъёме
-    const raised = await st.request("points.raise", { to: "@laptop", sid: "sid-old", name: "docs-copy", model: "glm-5.3" });
+    const raised = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy", model: "glm-5.3" }, source: { session: "docs@server" } });
     expect(raised).toMatchObject({ ok: true, result: { callsign: "docs-copy@laptop" } });
     expect(st.kernel.sessions.get("docs-copy@laptop")!.rec.spec).toMatchObject({ model: "glm-5.3" });
     // проекта точки во флоте нет: сессия поднята без проекта, потеря названа в журнале
@@ -192,7 +192,7 @@ describe("points", () => {
       point: { point: "p1", at: 1 },
       files: [{ path: "sid-x.jsonl", size: 5, blocks: [{ hash: "0".repeat(64), url: `${wrong.url}/b` }] }],
     });
-    expect(await st.request("points.raise", { to: "@laptop", sid: "sid-x" })).toMatchObject({ ok: false, error: "bad_point" });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "bad_point" });
     expect(st.kernel.sessions.size).toBe(0);
   });
 });

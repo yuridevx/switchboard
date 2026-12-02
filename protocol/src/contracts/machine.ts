@@ -134,26 +134,10 @@ export const pointsSave = request("points.save", {
   tool: "Сохранить точку сессии в архив сейчас. label — подпись точки; stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"},
   /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается; ведущий пары с ведомым — отказ has_wing */
   input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
-  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя */
-  output: z.object({ point: z.string(), same: z.boolean().optional() }),
+  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя. talk и seq — разговор флота сессии и место его последней записи:
+   *  с них продолжает машина, на которую сессию переносят */
+  output: z.object({ point: z.string(), same: z.boolean().optional(), talk: z.string().optional(), seq: z.number().optional() }),
 });
-/** Что будет с папкой при подъёме: nogit — точка без git, файлы папки не трогаются; empty — папки нет, будет клон; same — тот же репозиторий без правок, встанет ветка точки;
- *  dirty — в папке несохранённые правки (files), её файлы остаются; shared — в ней работают другие сессии (sessions), файлы остаются; other — другой репозиторий, отказ. */
-export const RaiseCheck = z.object({ folder: z.enum(["nogit", "empty", "same", "dirty", "shared", "other"]), dir: z.string(), files: z.number(), branch: z.string().nullable(), sessions: z.array(z.string()) });
-export const pointsRaise = request("points.raise", {
-  owner: "host-points", target: "machine",
-  tool: "Поднять сессию из архива на машине: sid — сессия архива, point — точка (по умолчанию последняя), name — имя новой сессии, cwd — папка; key и model — провайдер и точная модель новой сессии, если у точки их нет; move — перенос (прежняя машина отпускает сессию), иначе копия; files: point — вернуть файлы папки к точке, keep — оставить как есть; dryRun — только проверить папку. Ответ: callsign поднятой сессии. Отказы: key_required, model_required — у точки нет провайдера или модели: назови их.", example: {"to":"@laptop","sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b","name":"site-2"},
-  input: z.object({
-    to: MachineAddr, sid: z.string(), point: z.string().optional(), name: z.string().optional(), cwd: z.string().optional(), move: z.boolean().optional(),
-    files: z.enum(["keep", "point"]).optional(), dryRun: z.boolean().optional(),
-    /** последняя точка, которую видел человек: в архиве уже другая — отказ changed */
-    expect: z.string().optional(),
-    /** провайдер и точная модель новой сессии: без них берутся из документа точки; у точки их нет — отказ key_required или model_required */
-    key: z.string().optional(), model: z.string().optional(),
-  }),
-  output: z.object({ callsign: Callsign.optional(), check: RaiseCheck.optional() }),
-});
-
 /* ===== Скрипты (host-shell) ===== */
 
 /** Снимок запуска. state: killed — снят запросом или остановкой Host, timeout — вышел предел timeout, stopped — снят пределом жизни запуска.
@@ -192,12 +176,6 @@ export const machineDirs = request("machine.dirs", {
   owner: "host-machine", target: "machine",
   input: z.object({ to: MachineAddr, path: z.string().optional() }),
   output: z.object({ path: z.string(), dirs: z.array(z.string()), recent: z.array(z.string()).optional(), git: z.boolean().optional() }),
-});
-/** Разговоры папки на диске машины: их можно продолжить новой сессией. live — сессия, которая ведёт разговор сейчас. */
-export const machineConversations = request("machine.conversations", {
-  owner: "host", target: "machine", tool: "Разговоры Claude в папке на диске машины: номер, первая реплика, когда шёл последний раз.", example: {"to":"@laptop","cwd":"~/projects/site"}, reads: true,
-  input: z.object({ to: MachineAddr, cwd: z.string() }),
-  output: z.object({ conversations: z.array(z.object({ id: z.string(), title: z.string(), at: z.number(), size: z.number(), live: z.string().optional() })) }),
 });
 export const JournalLine = z.object({ t: z.number(), part: z.string(), level: z.enum(["info", "warn", "error"]), msg: z.string() }).loose();
 export const machineJournal = request("machine.journal", {

@@ -67,7 +67,7 @@ describe("вход служб", () => {
 
   it("ввод не по схеме — bad_input с причиной, обработчик не вызван", async () => {
     const s = stand();
-    const r = await s.ask("session.open", { to: "@laptop", spec: { name: "site" } });
+    const r = await s.ask("session.open", { to: "@laptop", spec: { name: "site", cwd: 5 } });
     expect(r).toMatchObject({ ok: false, error: "bad_input" });
     expect(r.why).toContain("spec.cwd");
     expect(s.seen.delivered).toHaveLength(0);

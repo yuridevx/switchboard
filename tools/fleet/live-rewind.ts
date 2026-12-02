@@ -110,13 +110,6 @@ await check(async (t: any) => {
     return "idle";
   });
 
-  await stepRewind("разговоры папки: разговор сессии в списке и помечен её позывным", async () => {
-    const r = await t.must("machine.conversations", { to: "@" + s.machine, cwd: s.cwd });
-    const mine = r.conversations.find((c: { live?: string }) => c.live === s.callsign);
-    if (!mine) throw new Error("разговора сессии нет в списке: " + JSON.stringify(r.conversations.map((c: { title: string; live?: string }) => [c.title.slice(0, 20), c.live])));
-    return `разговоров ${r.conversations.length}, первая реплика «${mine.title.slice(0, 40)}»`;
-  });
-
   await stepRewind("очистка: история пуста, сессия та же", async () => {
     await t.must("session.rewind", { to: s.callsign });
     await cleared(s);

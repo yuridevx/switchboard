@@ -1,11 +1,12 @@
 // «Пожар»: машина без связи — её сессии поднимаются на другой машине из последних точек архива.
-import { pointsList, pointsRaise, type ArchSession } from "@sb/protocol";
+import { pointsList, sessionOpen, type ArchSession, type InputOf } from "@sb/protocol";
 import { Button, Checkbox, Group, Select, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
 import { Failed, useCall, useMachineName } from "../../common.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
+import { sourceOf } from "./Raise.tsx";
 
 export type FireRow = { s: ArchSession; state: "wait" | "run" | "done" | "failed"; word?: string };
 
@@ -13,6 +14,9 @@ export type FireRow = { s: ArchSession; state: "wait" | "run" | "done" | "failed
 export function fireList(archive: ArchSession[], stood: string[]): ArchSession[] {
   return archive.filter((a) => stood.includes(a.callsign)).sort((a, b) => b.last - a.last);
 }
+
+/** Ввод session.open для сессии ушедшей машины: перенос на машину target с последней точки архива — прежняя машина не на связи и свежей не снимет. */
+export const fireInput = (s: ArchSession, target: string): InputOf<typeof sessionOpen> => ({ to: "@" + target, spec: {}, source: { ...sourceOf(s), move: true } });
 
 /** Поднять по одной: сбой одной сессии не останавливает остальные. */
 export async function fireRun(list: ArchSession[], raise: (s: ArchSession) => Promise<string>, on: (rows: FireRow[]) => void): Promise<FireRow[]> {
@@ -70,7 +74,7 @@ export function Fire({ machine, onClose }: { machine: string; onClose: () => voi
       {!list.length && arch.data && <Text size="sm" className="muted">В архиве нет точек сессий этой машины</Text>}
       {lost.length > 0 && <Text size="sm" c="orange">Без точек в архиве, поднять нечего: <span className="mono">{lost.join(", ")}</span></Text>}
       <Group>
-        <Button color="red" disabled={!target || !picked.length} onClick={() => target && void fireRun(picked, async (s) => (await api.call(pointsRaise, { to: "@" + target, sid: s.sid, move: true })).callsign ?? "", setRows)}>Поднять {nSessions(picked.length)}</Button>
+        <Button color="red" disabled={!target || !picked.length} onClick={() => target && void fireRun(picked, async (s) => (await api.call(sessionOpen, fireInput(s, target))).callsign ?? "", setRows)}>Поднять {nSessions(picked.length)}</Button>
         <Button variant="default" onClick={onClose}>Отмена</Button>
       </Group>
     </Stack>

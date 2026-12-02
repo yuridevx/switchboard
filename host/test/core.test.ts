@@ -137,7 +137,8 @@ describe("ядро Host", () => {
   it("запрос неизвестного имени — unknown_request; негодный ввод — bad_input; чужая сессия — not_found", async () => {
     st = await stand();
     expect(await st.request("nope.nope", {})).toMatchObject({ ok: false, error: "unknown_request" });
-    expect(await st.request("session.open", { to: "@laptop", spec: { name: "x" } })).toMatchObject({ ok: false, error: "bad_input" });
+    // с from в документе называют только отличия, поэтому ввод не по договору — поле не того вида
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "x", cwd: 5 } })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await st.request("session.stop", { to: "ghost@laptop" })).toMatchObject({ ok: false, error: "not_found" });
   });
 
