@@ -576,7 +576,7 @@ async function told(env: Env, w: Outside, fleet: string, project: string, def: F
   const term = def.posts[check.dest ?? ""]?.for;
   if (!term) return;
   try {
-    const { id } = await raise(env, w, fleet, { project, to: check.by, for: term, title: `Замечания проверки «${check.rule}»: ${check.key ?? ""}`, text: `${text}\n\nПоправь и положи снова — проверка пойдёт заново. Не согласна — сдай этот тикет с пояснением.`, by: FACTORY, trace });
+    const { id } = await raise(env, w, fleet, { project, to: check.by, for: term, key: check.key ?? undefined, title: `Замечания проверки «${check.rule}»: ${check.key ?? ""}`, text: `${text}\n\nПоправь и положи снова — проверка пойдёт заново. Не согласна — сдай этот тикет с пояснением.`, by: FACTORY, trace });
     w.log.info("замечания проверки ушли автору тикетом", { module: NAME, fleet, project, check: idOf(project, check.n), ticket: id, to: check.by });
   } catch (e) {
     // автора уже нет во флоте: замечания остаются в тикете проверки
@@ -740,7 +740,10 @@ export async function worked(env: Env, w: Outside, fleet: string, e: { project: 
   if (!rules.length) return [];
   const d = db(env, fleet, e.project);
   const now = Date.now();
-  const up = kindOf(e.author) === "session" ? await d.first<{ n: number }>("SELECT n FROM tickets WHERE state = 'work' AND session = ? LIMIT 1", e.author) : null;
+  const held = kindOf(e.author) === "session" ? await d.first<Pick<Stored, "n" | "by" | "rule" | "key">>("SELECT n, by, rule, key FROM tickets WHERE state = 'work' AND session = ? LIMIT 1", e.author) : null;
+  // тикет с замечаниями проверки (его завела фабрика автору без тикета) держит проверки только своего предмета: другой документ,
+  // положенный той же сессией, — не его работа, иначе чужие замечания вернут и поставят его
+  const up = held && (e.when === "done" || !(held.by === FACTORY && !held.rule && held.key !== e.key)) ? held : null;
   const text = `${e.text}\nАвтор: ${e.author}.\nПрочитай названное сама и отдай замечания вердиктом: ticket_set {ticket, verdict: "done", problems: [{at — где, text — что не так, что сделать и зачем}]}; замечаний нет — verdict "done" без problems. Сама ничего не правь.`;
   const ids: string[] = [];
   for (const rule of rules) {
