@@ -22,7 +22,7 @@ import { fleetPrompt } from "./prompt.ts";
 import { Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule } from "./sessions.ts";
-import { Disk, newSid } from "./store.ts";
+import { Disk, newSid, StoreError } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
@@ -129,9 +129,15 @@ export class Kernel {
     this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders);
-    this.disk = new Disk(join(o.home, "store"));
-    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"));
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
+    try {
+      this.disk = new Disk(join(o.home, "store"));
+    } catch (e) {
+      // причина — в журнал машины: при лежащем Host агент читает её оттуда
+      if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
+      throw e instanceof StoreError ? new StartError([e.message]) : e;
+    }
+    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"));
     this.mods = [coreModule(this), ...o.modules];
     this.api = createApi(o.transport ?? httpTransport({ base: o.base, key: o.key }));
   }

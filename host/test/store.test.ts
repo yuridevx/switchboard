@@ -1,8 +1,9 @@
 // Хранилище Host: встроенная база, строка на «хозяин × сессия», один писатель.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { Disk, StoreError, type CoreRecord } from "../src/core/store.ts";
 import { FakeHolders, stand, type Stand } from "../stand/index.ts";
@@ -63,6 +64,16 @@ describe("хранилище Host", () => {
     expect(() => new Disk(d)).toThrow(/не перенесено/);
   });
 
+  // чьё: решение совета потока 5 — причину отказа агент читает из журнала машины
+  it("3а · Host на папке с прежними файлами не стартует, причина — строкой журнала машины", async () => {
+    const home = dir();
+    mkdirSync(join(home, "store"));
+    writeFileSync(join(home, "store", "core.json"), JSON.stringify({ sessions: [] }));
+    await expect(stand({ home })).rejects.toThrow(/не перенесено/);
+    const lines = readdirSync(join(home, "journal")).flatMap((f) => readFileSync(join(home, "journal", f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+    expect(lines.find((l) => l.msg === "store")).toMatchObject({ level: "error", word: "check_failed", why: expect.stringContaining("move.mjs") });
+  });
+
   // чьё: решение совета потока 5 — постоянное правило вместо частного случая с файлами
   it("4 · база пуста, а у держателей живой процесс сессии — Host не стартует и процесс не снимает", async () => {
     const first = await stand();
@@ -73,5 +84,38 @@ describe("хранилище Host", () => {
     st = await stand({ holders });
     expect(st.error?.message).toMatch(/в базе нет ни одной сессии/);
     expect(proc.alive).toBe(true);
+  });
+  // чьё: решение совета потока 5 — перенос разовым скриптом агента, сверка содержимого, схема одна
+  it("5 · скрипт переноса: файлы → база, которую открывает Host; сессии получают номера, разделы и ожидающие сообщения на месте", () => {
+    const data = dir();
+    const store = join(data, "store");
+    mkdirSync(store);
+    const waiting = { "m-1": { at: 5, rec: { kind: "in", id: "m-1", text: "привет" } } };
+    writeFileSync(join(store, "core.json"), JSON.stringify({ sessions: [{ callsign: "a@m", spec: { name: "a", cwd: "~" }, cwd: "/", sessionId: "c-a", sdk: "1", stopped: false, by: "t", since: 1, waiting }, { callsign: "b@m", spec: { name: "b", cwd: "~" }, cwd: "/", sessionId: "c-b", sdk: "1", stopped: true, by: "t", since: 2 }] }));
+    writeFileSync(join(store, "host-chat.json"), JSON.stringify({ machine: { port: 7 }, sessions: { "a@m": { unread: 2 }, "gone@m": { unread: 9 } } }));
+    const run = spawnSync(process.execPath, [join(import.meta.dirname, "../../tools/host-db/move.mjs"), data], { encoding: "utf8" });
+    expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, sessions: 2, sections: 2, inputs: 1, unconfirmed: ["a@m m-1"], skipped: ["host-chat/gone@m"] });
+    expect(readdirSync(store).sort()).toEqual(["host.db", "moved"]);
+    const d = new Disk(store);
+    const recs = d.records();
+    expect(recs.map((r) => r.callsign)).toEqual(["a@m", "b@m"]);
+    expect(recs.every((r) => /^s-[0-9a-f-]{36}$/.test(r.sid))).toBe(true);
+    expect("waiting" in recs[0]!).toBe(false);
+    expect(d.inputs(recs[0]!.sid)).toEqual([["m-1", waiting["m-1"]]]);
+    expect(d.section("host-chat", recs[0]!.sid).get()).toEqual({ unread: 2 });
+    expect(d.section("host-chat").get()).toEqual({ port: 7 });
+    d.close();
+    // схема перенесённой базы — та же, что заводит сам Host
+    const schema = (path: string) => {
+      const db = new DatabaseSync(path);
+      const rows = (db.prepare("select name, sql from sqlite_master order by name").all() as Array<{ name: string; sql: string | null }>).map((r) => [r.name, (r.sql ?? "").toLowerCase().replace(/if not exists /g, "").replace(/\s+/g, " ")]);
+      db.close();
+      return rows;
+    };
+    const fresh = dir();
+    new Disk(fresh).close();
+    expect(schema(join(store, "host.db"))).toEqual(schema(join(fresh, "host.db")));
+    // повтор поверх базы — отказ; прежние файлы без переноса — Host не стартует (эталон 3)
+    expect(existsSync(join(store, "moved", "core.json"))).toBe(true);
   });
 });

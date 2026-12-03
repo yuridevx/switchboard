@@ -1,6 +1,7 @@
 // Хранилище Host: один файл встроенной базы store/host.db. Строка на «хозяин × сессия»: правка одной сессии пишет одну строку.
 // Пишет в базу только этот Host: замок берётся записью на старте и держится до выхода — второй Host на той же папке данных не стартует.
-// Папка базы — только её: чтение файла базы тем же процессом сняло бы замок на Linux, поэтому состояние живого Host читают копией файла.
+// Папка базы — только её: чтение файла базы самим процессом Host (запросом файла у модуля) сняло бы замок на Linux. Состояние живого Host
+// читают копией базы вместе с её журналом записи (host.db и host.db-wal), снятой отдельным процессом — командой на машине.
 // Синхронизация обычная (synchronous = normal): падение Host база переживает целиком; при отключении питания могут пропасть последние записи —
 // процессы сессий тогда тоже мертвы. Синхронизация каждой записи стоит 5 мс и держала бы весь Host.
 import { randomUUID } from "node:crypto";
@@ -64,12 +65,14 @@ export class Disk {
     mkdirSync(dir, { recursive: true });
     // прежние файлы хранилища на месте: Host с пустой базой принял бы живые процессы сессий за чужие и снял их
     const old = readdirSync(dir).filter((f) => f.endsWith(".json"));
-    if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает агент командой --move при остановленном Host`);
+    if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает агент разовым скриптом tools/host-db/move.mjs при остановленном Host`);
     this.db = new DatabaseSync(join(dir, "host.db"));
     try {
       this.db.exec("pragma busy_timeout = 0; pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = normal");
       // замок — сейчас, записью: до связи с флотом и до держателей
       this.db.exec("begin immediate; create table if not exists lock (at integer); commit");
+      // замок наш; дальше короткое ожидание — на случай антивируса Windows, который на миг берёт файл
+      this.db.exec("pragma busy_timeout = 2000");
       const { user_version: version } = this.db.prepare("pragma user_version").get() as { user_version: number };
       if (version !== 0 && version !== SCHEMA) throw new StoreError(`база ${join(dir, "host.db")}: схема ${version}, этому Host нужна ${SCHEMA}`);
       this.db.exec(`
