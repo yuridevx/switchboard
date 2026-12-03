@@ -261,8 +261,11 @@ export function agyEngine(a: AgyOpts): Engine {
           emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting" });
           const answer = await o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId, signal: stop.signal }).finally(() => asking.delete(stop));
           emit({ state: "busy" });
-          const pick = options.find((x) => x.kind === (answer.behavior === "allow" ? "allow_once" : "reject_once")) ?? options[0];
-          return pick ? { outcome: { outcome: "selected", optionId: pick.optionId } } : { outcome: { outcome: "cancelled" } };
+          // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
+          const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
+          if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
+          return { outcome: { outcome: "cancelled" } };
         },
         orphan: (result) => { if (busy && typeof result.stopReason === "string") finish(result.stopReason, result.usage); },
       });

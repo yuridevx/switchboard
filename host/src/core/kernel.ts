@@ -464,7 +464,7 @@ export class Kernel {
     const onState = (st: LinkState) => this.onLink(st);
     this.link = this.o.connect
       ? this.o.connect({ onFrame, onState })
-      : socketLink({ url: `${base.replace(/^http/, "ws")}/m/${fleet}/${this.machine}`, hello: { type: "hello", proto: PROTO, key, role: "host" }, onFrame, onState, stopOn: ["bad_key", "revoked", "forbidden", "proto", "replaced"] });
+      : socketLink({ url: `${base.replace(/^http/, "ws")}/m/${fleet}/${this.machine}`, hello: { type: "hello", proto: PROTO, key, role: "host" }, onFrame, onState });
   }
 
   private onLink(state: LinkState): void {
@@ -484,8 +484,7 @@ export class Kernel {
   /** Кадр в соединение; нет соединения — не уходит: строки сессий уйдут снимком при открытии. */
   send(f: Frame): boolean {
     if (!this.link || !this.accepted) return false;
-    this.link.send(f);
-    return true;
+    return this.link.send(f);
   }
 
   private onFrame(f: Frame): void {
@@ -498,7 +497,10 @@ export class Kernel {
       return;
     }
     if (f.id) {
-      const work = this.serve(f).then((r) => void this.link?.send({ ...r, to: f.from }));
+      const work = this.serve(f).then((r) => {
+        // соединение оборвалось, пока запрос исполнялся: ответ не уходит — спросивший получит отказ своим пределом
+        if (!this.link?.send({ ...r, to: f.from })) this.log.warn("reply_lost", { why: `ответ на ${f.type} не ушёл: соединения с флотом нет`, trace: f.trace });
+      });
       this.inflight.add(work);
       void work.finally(() => this.inflight.delete(work));
       return;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { PING_MS, socketLink } from "./client.ts";
+import { httpTransport, PING_MS, socketLink } from "./client.ts";
+import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
 import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -37,7 +38,7 @@ describe("protocol", () => {
     const seen: unknown[] = [];
     const t: Transport = {
       call: async (f) => (seen.push(f), f.to === "@gone" ? fail(f.id!, "offline", "машина не на связи") : ok(f.id!, { callsign: "site@laptop" })),
-      open: () => ({ send() {}, close() {} }),
+      open: () => ({ send: () => true, close() {} }),
     };
     const api = createApi(t);
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/p" } })).resolves.toEqual({ callsign: "site@laptop" });
@@ -163,6 +164,28 @@ describe("инструменты: одна таблица для страниц�
       vi.useRealTimers();
     }
   });
+  // чьё: факт — красный полного списка 3 дек.: строка консоли страницы «WebSocket is already in CLOSING or CLOSED state» от такта живости
+  it("такт живости в закрывающееся соединение ping не шлёт: дальше работает событие close — «нет связи» и новое соединение", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      made[0]!.on.open!({});
+      // закрытие началось, события close ещё нет
+      made[0]!.readyState = 2;
+      vi.advanceTimersByTime(PING_MS);
+      expect(made[0]!.sent.filter((t) => t === "ping")).toEqual([]);
+      expect(states).toEqual(["connecting", "open"]);
+      made[0]!.on.close!({});
+      expect(states).toEqual(["connecting", "open", "closed"]);
+      vi.advanceTimersByTime(pauses[0]! + 1);
+      expect(made.length).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   // устав: закрытый список ожидаемых веток — «соединение оборвалось → клиенты переподключаются»
   it("соединение оборвалось: «нет связи», после паузы — новое соединение и hello тем же пропуском; слово revoked переподключение останавливает", () => {
     vi.useFakeTimers();
@@ -262,5 +285,121 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
+  });
+});
+
+describe("соединение: пауза, кадр без связи, слова закрытия", () => {
+  type Sock = { on: Record<string, (e: any) => void>; sent: string[] };
+  const sockets = () => {
+    const made: Sock[] = [];
+    class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+    return { made, WS: WS as never };
+  };
+
+  it("вход закрывает каждое соединение сразу за открытием: паузы растут 0,5 → 1 → 2 с; кадр сервера возвращает отсчёт к началу", () => {
+    vi.useFakeTimers();
+    const half = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      for (let i = 0; i < 3; i++) {
+        made[i]!.on.open!({});
+        made[i]!.on.close!({ reason: "bad_frame" });
+        vi.advanceTimersByTime(pauses[i]!);
+      }
+      expect(pauses).toEqual([500, 1000, 2000]);
+      made[3]!.on.open!({});
+      made[3]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
+      made[3]!.on.close!({});
+      expect(pauses[3]).toBe(500);
+    } finally {
+      half.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("кадр без связи не уходит: send отвечает false, после переподключения серверу он не приходит", () => {
+    vi.useFakeTimers();
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      made[0]!.on.open!({});
+      expect(link.send({ type: "a" })).toBe(true);
+      made[0]!.on.close!({});
+      expect(link.send({ type: "lost" })).toBe(false);
+      vi.advanceTimersByTime(pauses[0]!);
+      made[1]!.on.open!({});
+      expect(made[1]!.sent.map((t) => JSON.parse(t).type)).toEqual(["hello"]);
+      expect(link.send({ type: "b" })).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("слова закрытия — одна таблица: «не переподключаться» выводится из неё, клиент останавливается ровно на этих словах", () => {
+    expect(STOP_WORDS).toEqual(["bad_key", "revoked", "forbidden", "proto", "replaced"]);
+    vi.useFakeTimers();
+    try {
+      for (const word of Object.keys(CLOSE_WORDS) as Array<keyof typeof CLOSE_WORDS>) {
+        const { made, WS } = sockets(), states: string[] = [];
+        const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (s) => states.push(s), WebSocket: WS });
+        made[0]!.on.open!({});
+        made[0]!.on.close!({ reason: word });
+        expect(states.includes("stopped"), word).toBe(CLOSE_WORDS[word].stop);
+        link.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("провод: отказы словом", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  const call = (net: unknown) => httpTransport({ base: "http://x", key: "f:1:s", fetch: net as never }).call(frame);
+
+  it("вход ответил не кадром — отказ bad_frame с кодом HTTP", async () => {
+    expect(await call(async () => ({ status: 502, text: async () => "<html>Bad Gateway</html>" }))).toMatchObject({ type: "reply", id: "r1", ok: false, error: "bad_frame", why: expect.stringContaining("502"), trace: "t1" });
+    expect(await call(async () => ({ status: 200, text: async () => JSON.stringify({ type: "roster" }) }))).toMatchObject({ ok: false, error: "bad_frame" });
+  });
+
+  it("сеть упала — отказ offline с причиной", async () => {
+    expect(await call(async () => { throw new TypeError("fetch failed"); })).toMatchObject({ type: "reply", id: "r1", ok: false, error: "offline", why: "fetch failed", trace: "t1" });
+  });
+});
+
+// устав: «у всех операций должен быть лимит» — предел на весь вызов POST /call вместе с чтением тела, по пределу запрос снят
+describe("провод: предел на весь вызов с отменой запроса", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  /** Ход вызова под часами теста: ответ, если вызов кончился к пределу. */
+  async function atLimit(net: typeof fetch) {
+    let got: unknown;
+    void httpTransport({ base: "http://x", key: "f:1:s", fetch: net }).call(frame).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(CALL_MS);
+    return got;
+  }
+
+  it("заголовки не пришли к пределу: запрос отменён, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), new Promise(() => {}))) as never);
+      expect(got).toMatchObject({ type: "reply", id: "r1", ok: false, error: "timeout", trace: "t1" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("заголовки пришли, тело не кончилось: к пределу чтение отменено, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit((async (_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), { status: 200, text: () => new Promise(() => {}) })) as never);
+      expect(got).toMatchObject({ ok: false, error: "timeout" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

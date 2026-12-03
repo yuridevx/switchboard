@@ -52,9 +52,10 @@ export class FakeLink {
       send: (f) => {
         this.sent.push(f);
         signal();
-        if (isReply(f)) return void this.waits.get(f.id)?.(f);
+        if (isReply(f)) return this.waits.get(f.id)?.(f), true;
         const answer = f.id ? this.answers[f.type]?.(f) : undefined;
         if (answer) queueMicrotask(() => this.onFrame(answer));
+        return true;
       },
       close: () => void (this.state = "closed"),
     };
@@ -132,7 +133,7 @@ export class FakeServices implements Transport {
       signal();
     }
   };
-  open = (): Link => ({ send() {}, close() {} });
+  open = (): Link => ({ send: () => true, close() {} });
   of(type: string): Frame[] {
     return this.calls.filter((f) => f.type === type);
   }
@@ -217,6 +218,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   /** сколько сообщений ввода процесса уже взяли его ходы */
   let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
+  holders.now = () => clock.now();
   const exits: number[] = [];
   const said: Stand["said"] = [];
   let linked = false;
