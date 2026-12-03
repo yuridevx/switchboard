@@ -49,7 +49,9 @@ export async function digest(root) {
   const sdk = JSON.parse(fs.readFileSync(path.join(root, "host/package.json"), "utf8")).dependencies["@anthropic-ai/claude-agent-sdk"];
   h.update("sdk " + sdk);
   const keeper = path.join(root, "keeper");
-  for (const name of fs.readdirSync(keeper).filter((n) => (n.endsWith(".go") && !n.endsWith("_test.go")) || n === "go.mod" || n === "go.sum").sort()) {
+  // исходники Keeper со всеми его пакетами: имя — путь от папки keeper с прямой чертой, одно на обеих системах
+  const names = fs.readdirSync(keeper, { recursive: true }).map((n) => String(n).replaceAll("\\", "/"));
+  for (const name of names.filter((n) => (n.endsWith(".go") && !n.endsWith("_test.go")) || n === "go.mod" || n === "go.sum").sort()) {
     h.update(name);
     h.update(lines(fs.readFileSync(path.join(keeper, name), "utf8")));
   }

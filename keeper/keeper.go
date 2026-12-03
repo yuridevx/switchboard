@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"switchboard/keeper/journal"
 )
 
 // Options — пределы; ноль — как в работе.
@@ -74,7 +76,7 @@ type Keeper struct {
 	home, key, fleet, machine string
 	o                         Options
 	c                         conf
-	j                         *journal
+	j                         *journal.Journal
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	done                      chan struct{}
@@ -97,10 +99,10 @@ func newKeeper(home string, o Options) (*Keeper, error) {
 	o.defaults()
 	key, fleet := machineKey(home)
 	c, err := readConf(home)
-	j := newJournal(home, fleet, c.Machine)
+	j := journal.New(home, fleet, c.Machine)
 	if err != nil {
 		why := "keeper.json не прочитан: " + err.Error()
-		j.add("keeper", "error", "keeper_start", "why", why)
+		j.Add("keeper", "error", "keeper_start", "why", why)
 		return nil, fmt.Errorf("%s", why)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -110,9 +112,9 @@ func newKeeper(home string, o Options) (*Keeper, error) {
 	return k, nil
 }
 
-func (k *Keeper) note(msg string, kv ...any)  { k.j.add("keeper", "info", msg, kv...) }
-func (k *Keeper) warn(msg string, kv ...any)  { k.j.add("keeper", "warn", msg, kv...) }
-func (k *Keeper) fault(msg string, kv ...any) { k.j.add("keeper", "error", msg, kv...) }
+func (k *Keeper) note(msg string, kv ...any)  { k.j.Add("keeper", "info", msg, kv...) }
+func (k *Keeper) warn(msg string, kv ...any)  { k.j.Add("keeper", "warn", msg, kv...) }
+func (k *Keeper) fault(msg string, kv ...any) { k.j.Add("keeper", "error", msg, kv...) }
 
 // Run — старт: прежние файлы keeper убраны, держатель Host подключён, сохранённый план исполняется, связь с флотом.
 func (k *Keeper) Run() {
