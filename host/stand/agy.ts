@@ -31,6 +31,9 @@ export class FakeAgy extends FakeHeld {
   noCancel = false;
   /** номер идущего session/prompt: ответ на него — конец хода */
   private turn: number | string | undefined;
+  /** на session/set_model процесс молчит: ответы — по releaseModel() */
+  holdModel = false;
+  private heldModel: Array<number | string> = [];
   private answers = new Map<string, (r: { result?: any; error?: Msg["error"] }) => void>();
   private seq = 0;
 
@@ -79,7 +82,7 @@ export class FakeAgy extends FakeHeld {
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
       this.sid = String(p.sessionId);
       this.reply(m.id, {});
-    } else if (m.method === "session/set_model") this.reply(m.id, {});
+    } else if (m.method === "session/set_model") this.holdModel ? void this.heldModel.push(m.id) : this.reply(m.id, {});
     else if (m.method === "session/prompt") {
       this.prompts.push(p);
       this.turn = m.id;
@@ -127,6 +130,11 @@ export class FakeAgy extends FakeHeld {
     const id = this.turn;
     this.turn = undefined;
     this.reply(id, { stopReason, ...(usage ? { usage } : {}) });
+  }
+
+  /** Ответить на все session/set_model, на которые процесс молчал. */
+  releaseModel(): void {
+    for (const id of this.heldModel.splice(0)) this.reply(id, {});
   }
 
   /** Вопрос о разрешении: ответ клиента — выбор варианта или отмена. */
