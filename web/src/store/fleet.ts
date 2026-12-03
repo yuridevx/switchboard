@@ -7,10 +7,15 @@ export type { Picture, You };
 
 type Store = Picture & { link: LinkState; apply(f: Frame): void; setLink(s: LinkState): void };
 
-export const useFleet = create<Store>((set) => ({
+export const useFleet = create<Store>((set, get) => ({
   ...emptyPicture,
   link: "connecting",
-  apply: (f) => set((s) => applyFrame(s, f)),
+  apply: (f) => {
+    const r = applyFrame(get(), f);
+    // негодный кадр картины: картина прежняя, отказ — в консоль страницы
+    if (r.error) console.error(r.error, r.why);
+    else set(r.picture);
+  },
   setLink: (link) => set({ link }),
 }));
 
