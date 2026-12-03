@@ -3,6 +3,7 @@ import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../de
 import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
+import { ProxyRule } from "./rewrite.ts";
 import { Plan } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
@@ -368,8 +369,26 @@ export const githubApp = request("github.app", { owner: "github", target: "servi
 export const githubSetup = request("github.setup", { owner: "github", target: "service", admin: true, input: z.object({ code: z.string().optional(), redirect: z.string().optional(), org: z.string().optional(), replace: z.boolean().optional() }), output: z.object({ url: z.string().optional(), installed: z.boolean(), form: z.object({ action: z.string(), manifest: z.unknown() }).optional() }) });
 export const githubToken = request("github.token", { owner: "github", target: "service", machineOnly: true, input: z.object({ repo: z.string() }), output: z.object({ token: z.string(), expires: z.number() }) });
 
-/** Цены моделей в настройке флота prices: доллары за миллион токенов по видам; модель без цены в стоимость не идёт. */
-export type Prices = Record<string, { input?: number; output?: number; cacheRead?: number; cacheWrite?: number }>;
+/** Репозиторий GitHub: владелец/имя. */
+export const Repo = z.string().regex(/^[A-Za-z0-9-]+\/(?!\.\.?$)[\w.-]+$/, "репозиторий вида владелец/имя");
+/** Репозитории профилей флота: их профили встают плагинами в сессии. Не задан — пустой список. Пишет админ со своего устройства. */
+export const reposGet = request("repos.get", { owner: "github", target: "service", reads: true, input: Empty, output: z.object({ repos: z.array(Repo) }) });
+export const reposSet = request("repos.set", { owner: "github", target: "service", admin: true, deviceOnly: true, input: z.object({ repos: z.array(Repo) }), output: Done });
+
+/* ===== Правила переписывания запросов к модели (rewrite) ===== */
+
+/** Правила флота списком, в порядке применения; запись заменяет список целиком. Пишет админ со своего устройства. */
+export const rewriteGet = request("rewrite.get", { owner: "rewrite", target: "service", reads: true, input: Empty, output: z.object({ rules: z.array(ProxyRule) }) });
+export const rewriteSet = request("rewrite.set", { owner: "rewrite", target: "service", admin: true, deviceOnly: true, input: z.object({ rules: z.array(ProxyRule) }), output: Done });
+
+/* ===== Цены моделей (analytics) ===== */
+
+/** Цены моделей флота: доллары за миллион токенов по видам; модель без цены в стоимость не идёт. */
+export const Prices = z.record(z.string(), z.object({ input: z.number().min(0).optional(), output: z.number().min(0).optional(), cacheRead: z.number().min(0).optional(), cacheWrite: z.number().min(0).optional() }));
+export type Prices = z.infer<typeof Prices>;
+export const pricesGet = request("prices.get", { owner: "analytics", target: "service", reads: true, input: Empty, output: z.object({ prices: Prices }) });
+/** Запись заменяет цены целиком. Пишет админ со своего устройства. */
+export const pricesSet = request("prices.set", { owner: "analytics", target: "service", admin: true, deviceOnly: true, input: z.object({ prices: Prices }), output: Done });
 
 /* ===== Аналитика (analytics) — ClickHouse в стороне ===== */
 
@@ -411,6 +430,15 @@ export const logQuery = request("log.query", {
 });
 
 /* ===== Наблюдение (obs) ===== */
+
+/** Оповещения флота о сбоях: off — не звать; min — с какого числа отказов за окно звать; to — кого звать (не названы — админы);
+ *  offline — машина без связи дольше стольких минут — звать, 0 — не звать; failed: false — о сессии со сбоем не звать. */
+export const AlertPrefs = z.object({ off: z.boolean().optional(), min: z.number().int().min(1).optional(), to: z.array(Person).optional(), offline: z.number().min(0).optional(), failed: z.boolean().optional() });
+export type AlertPrefs = z.infer<typeof AlertPrefs>;
+/** set — что задано во флоте; defaults — значения службы для незаданного: их знает только она. */
+export const alertsGet = request("alerts.get", { owner: "obs", target: "service", reads: true, input: Empty, output: z.object({ set: AlertPrefs, defaults: z.object({ min: z.number(), offline: z.number() }) }) });
+/** Запись заменяет оповещения целиком. Пишет админ со своего устройства. */
+export const alertsSet = request("alerts.set", { owner: "obs", target: "service", admin: true, deviceOnly: true, input: AlertPrefs, output: Done });
 
 /** Строка наблюдения — отказ запросу или ошибка, пойманная на месте (type report). Об удачном запросе строки нет: его хранит журнал Worker'ов. */
 export const ObsRow = z.object({

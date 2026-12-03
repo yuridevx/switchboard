@@ -24,6 +24,23 @@ describe("protocol", () => {
   it("у имени один хозяин: второе объявление падает", () => {
     expect(() => request("session.open", { owner: "x", target: "machine", input: z.object({}), output: z.object({}) })).toThrow(/session.open уже у host/);
   });
+  it("служебные записи флота — у хозяев: чтение без записи, запись — админу с устройства, инструмента сессиям нет", () => {
+    const owners = { repos: "github", rewrite: "rewrite", alerts: "obs", prices: "analytics" };
+    for (const [name, owner] of Object.entries(owners)) {
+      expect(contract.request(name + ".get")).toMatchObject({ owner, target: "service", reads: true });
+      expect(contract.request(name + ".set")).toMatchObject({ owner, target: "service", admin: true, deviceOnly: true });
+      for (const d of [contract.request(name + ".get")!, contract.request(name + ".set")!]) expect(d.tool).toBeUndefined();
+    }
+    const set = (name: string, input: unknown) => contract.request(name)!.input.safeParse(input).success;
+    expect(set("repos.set", { repos: ["yuridevx/switchboard"] })).toBe(true);
+    for (const bad of ["switchboard", "a/b/c", "a/..", "a b/c"]) expect(set("repos.set", { repos: [bad] })).toBe(false);
+    expect(set("alerts.set", { min: 1, to: ["~a@b.c"], offline: 0, failed: false })).toBe(true);
+    for (const bad of [{ min: 0 }, { offline: -1 }, { to: ["site@laptop"] }]) expect(set("alerts.set", bad)).toBe(false);
+    expect(set("prices.set", { prices: { "claude-opus-5-5": { input: 5, cacheRead: 0.5 } } })).toBe(true);
+    expect(set("prices.set", { prices: { m: { input: "5" } } })).toBe(false);
+    expect(set("rewrite.set", { rules: [{ name: "r", scopes: ["system"], kind: "literal", unit: "match", action: "delete", pattern: "x" }] })).toBe(true);
+    expect(set("rewrite.set", { rules: [{ name: "r", scopes: [], kind: "literal", unit: "match", action: "delete", pattern: "x" }] })).toBe(false);
+  });
   it("инструменты — запросы с описанием для модели", () => {
     const tools = contract.tools().map((d) => d.name);
     expect(tools).toContain("session.open");

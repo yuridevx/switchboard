@@ -34,6 +34,7 @@ type Handlers = ReturnType<typeof handlersOf>;
 function allowed(def: RequestDef, who: Who, to: unknown): void {
   if (def.admin && !who.admin) throw new Refusal("forbidden", `${def.name} — только админу флота`);
   if (def.machineOnly && kindOf(who.addr) !== "machine") throw new Refusal("forbidden", `${def.name} — только машине`);
+  if (def.deviceOnly && kindOf(who.addr) !== "device") throw new Refusal("forbidden", `${def.name} — только с устройства человека`);
   if (def.target === "session" || def.target === "machine" || def.target === "keeper") {
     const machine = typeof to === "string" ? machineOf(to) : null;
     if (!machine) throw new Refusal("bad_input", "нет адресата to");

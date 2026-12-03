@@ -1,6 +1,7 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
 import { KeeperState } from "../wire.ts";
+import { ProxyRule, RuleScope } from "./rewrite.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -44,24 +45,6 @@ export const keyCheck = request("key.check", {
 
 /* ===== Правила прокси модели (host-proxy) ===== */
 
-/** Где лежит текст запроса к модели: system — промпт, user, assistant, tool_result — ответ инструмента. */
-export const RuleScope = z.enum(["system", "user", "assistant", "tool_result"]);
-/** Правило замены текста запроса к модели — единственная форма: так оно хранится в ключе proxy.rules настроек флота и так его читает прокси.
- *  on — выключено, только если false; models — шаблоны имени модели (* — любые знаки), пусто — все; kind regex — регулярка RE2;
- *  unit — что править: совпадение, строку, абзац или весь блок; replacement — для replace ($1 и ${имя} — группы регулярки). */
-export const ProxyRule = z.object({
-  name: z.string().min(1),
-  on: z.boolean().optional(),
-  scopes: z.array(RuleScope).min(1),
-  models: z.array(z.string()).optional(),
-  kind: z.enum(["literal", "regex"]),
-  icase: z.boolean().optional(),
-  unit: z.enum(["match", "line", "paragraph", "block"]),
-  action: z.enum(["replace", "delete"]),
-  pattern: z.string().min(1),
-  replacement: z.string().optional(),
-});
-export type ProxyRule = z.infer<typeof ProxyRule>;
 /** Ключ настроек флота со списком правил. */
 export const PROXY_RULES = "proxy.rules";
 /** Проверка правил на тексте тем же движком, что у прокси: страница движок не повторяет. Без rules — правила флота как есть.
