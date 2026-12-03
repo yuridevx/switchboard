@@ -66,7 +66,7 @@ const council = co.rounds ? `<section data-block id="council"><h2><span>Сове
 <svg viewBox="0 0 760 ${members.length * 34 + 4}" role="img" aria-label="Оценки совета по кругам">${members.map(([n, k], r) => {
   const y = r * 34 + 4, sc = co.scores[k];
   const cells = Array.from({ length: rounds }, (_, i) => { const v = sc[i], x = 170 + i * 150; return `<g class="tile ${v == null ? "" : v >= 8 ? "ok" : v >= 7 ? "mid" : "bad"}" data-tip="${esc(n + ", круг " + (i + 1) + ": " + (v == null ? "нет оценки — " + (co.absent?.[k] ?? "не ответил") : v + " из 10"))}"><rect x="${x}" y="${y}" width="140" height="26" rx="6"/><text x="${x + 70}" y="${y + 18}" text-anchor="middle">${v == null ? "нет оценки" : "круг " + (i + 1) + " · " + v}</text></g>`; }).join("");
-  return `<text x="4" y="${y + 18}" class="tn">${n}</text>${cells}`;
+  return `<g data-tip="${esc(n + ": оценки по кругам — " + (sc.join(", ") || "нет") + (co.absent?.[k] ? ". " + co.absent[k] : ""))}"><text x="4" y="${y + 18}" class="tn">${n}</text></g>${cells}`;
 }).join("")}</svg>${co.dissent ? `<details><summary>Несогласие</summary><p class="job">${esc(co.dissent)}</p></details>` : ""}</section>` : "";
 const top = (c.top ?? []).map((t, i) => `<div class="top" data-tip="${esc(t.text + " " + t.tip)}"><em>${i + 1}</em><div><b>${esc(t.title)}</b></div></div>`).join("");
 
