@@ -14,8 +14,9 @@ export { channelOf };
 /** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. */
 export type Window = { used: number; resets: number; at: number };
 /** Запись аккаунта; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — хвост значения ключа: сменился — токен новый. channels — режимы каналов из списка ключей.
- *  strategy — аккаунт стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут раньше аккаунта вне плана. */
-export type Account = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; limits: Record<string, Window> };
+ *  strategy — аккаунт стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут раньше аккаунта вне плана.
+ *  paid — до какого часа оплачена подписка аккаунта в плане: к нему тратится лимит последней недели, после него аккаунт закрыт, пока план не назовёт новый. */
+export type Account = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; limits: Record<string, Window> };
 /** К каким аккаунтам подключён проект: под стратегией целиком либо названные. */
 export type Route = { strategy?: boolean; accounts: string[] };
 
@@ -84,11 +85,11 @@ export const useOf = (a: Pick<Account, "channels">, channel: Channel): ChannelUs
 /** Аккаунт выключен человеком: все его каналы выключены — флот им не пользуется вовсе, токен машина не берёт. */
 export const isOff = (a: Pick<Account, "channels" | "kind"> | undefined): boolean => !!a && channelsOf(a).every((ch) => useOf(a, ch).mode === "off");
 
-/** Открыт каналу: канал есть у аккаунта этого вида, токен принят, канал не выключен, его пять часов и неделя не выбраны, остаток есть.
+/** Открыт каналу: канал есть у аккаунта этого вида, токен принят, канал не выключен, подписка оплачена, его пять часов и неделя не выбраны, остаток есть.
  *  Каналу со своим потолком нужно ещё и открытое окно потолка. */
 export function open(a: Account | undefined, channel: Channel, now: number): boolean {
   const w = WINDOWS[channel];
-  if (!a?.ok || !channelsOf(a).includes(channel) || useOf(a, channel).mode === "off" || used(a, w.five, now) >= 1 || used(a, w.week, now) >= 1) return false;
+  if (!a?.ok || !channelsOf(a).includes(channel) || useOf(a, channel).mode === "off" || (a.paid !== undefined && a.paid <= now) || used(a, w.five, now) >= 1 || used(a, w.week, now) >= 1) return false;
   return remainder(a, channel, now) > EPS;
 }
 
@@ -101,10 +102,10 @@ export function usableAt(a: Account, channel: Channel, now: number): number {
 }
 
 /** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
- *  неделя не начата или машина ещё не видела ответа аккаунта — 168 часов от сейчас. */
+ *  неделя не начата или машина ещё не видела ответа аккаунта — 168 часов от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
 export function due(a: Account, channel: Channel, now: number): number {
-  const w = live(a, WINDOWS[channel].week, now);
-  return w && w.resets ? w.resets : now + WEEK_MS;
+  const w = live(a, WINDOWS[channel].week, now), reset = w && w.resets ? w.resets : now + WEEK_MS;
+  return a.paid !== undefined && a.paid > now ? Math.min(reset, a.paid) : reset;
 }
 
 /** Давление канала: остаток на оставшиеся до срока часы, в неделях: 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7.

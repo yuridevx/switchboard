@@ -54,7 +54,7 @@ type Channel = "fable" | "other";
 type Mode = "off" | "auto" | "first";
 /** Запись аккаунта: неделя и окно Fable с часом сброса через hours часов; mode — режим обоих каналов, fableMode и otherMode — одного;
  *  pull — «все сюда» канала: час нажатия, мс; strategy — аккаунт в плане подписок: отметку называет только список ключей. */
-type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>>; strategy?: boolean };
+type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>>; strategy?: boolean; paid?: number };
 const channels = (p: Preset): NonNullable<Account["channels"]> => ({
   fable: { mode: p.fableMode ?? p.mode ?? "auto", ...(p.pull?.fable ? { pull: p.pull.fable } : {}) },
   other: { mode: p.otherMode ?? p.mode ?? "auto", ...(p.pull?.other ? { pull: p.pull.other } : {}) },
@@ -137,7 +137,7 @@ async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) 
   };
   st.services.handlers["keys.list"] = () => ({
     keys: [
-      ...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(all[n]?.strategy ? { strategy: all[n]!.strategy } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
+      ...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(all[n]?.strategy ? { strategy: all[n]!.strategy } : {}), ...(all[n]?.paid ? { paid: all[n]!.paid } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
       ...Object.keys(agy).map((n) => ({ name: n, protocol: "gemini", at: 1, tail: "tail", ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
       { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" },
     ],
@@ -1064,6 +1064,28 @@ describe("стратегия подписок на машине", () => {
     expect(due(A)).toBe(T0 + 100 * HOUR);
     expect(due(B)).toBe(T0 + 100 * HOUR);
     expect(due(C)).toBe(T0 + 100 * HOUR);
+  });
+
+  // слово пользователя 3 дек. — «кенсел + 6 недель за 31 день»: последнюю неделю надо потратить до конца оплаты, а не до сброса
+  it("аккаунт в плане, до конца оплаты 20 ч, до сброса 100 ч — срок траты 20 ч: его берут раньше аккаунта с тем же остатком на 50 ч; конец оплаты позже сброса срока не меняет", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 100, strategy: true, paid: T0 + 20 * HOUR }, [B]: { week: 0.1, hours: 50 }, [C]: { week: 0.1, hours: 100, strategy: true, paid: T0 + 300 * HOUR } });
+    const rows = await listed();
+    const due = (n: string) => rows.find((a) => a.name === n)!.limits.find((l) => l.name === "seven_day")!.due;
+    expect(due(A)).toBe(T0 + 20 * HOUR);
+    expect(due(C)).toBe(T0 + 100 * HOUR);
+    const { s } = await st!.open("free", claude(OPUS));
+    expect(await routed(s.rec.sessionId)).toBe(A);
+    expect(journal("route").at(-1).candidates.find((c: any) => c.account === A).hours).toBe(20);
+  });
+
+  // решение дизайна plan-cancel: подписки нет — токеном аккаунта к Claude не ходят, пока план не назовёт новый платёж
+  it("оплата аккаунта в плане кончилась — он не кандидат: сессия берёт другой аккаунт, проект плана его не видит", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 20, strategy: true, paid: T0 - HOUR }, [B]: { week: 0.4, hours: 72 }, [C]: { week: 0.4, hours: 72, strategy: true, paid: T0 + 30 * HOUR } }, () => ({}), { routes: [{ project: "site", accounts: [], strategy: true }] });
+    const { s: free } = await st!.open("free", claude(OPUS));
+    expect(await routed(free.rec.sessionId)).not.toBe(A);
+    expect(journal("route").at(-1).candidates.map((c: any) => c.account)).not.toContain(A);
+    const { s } = await st!.open("site", { ...claude(OPUS), project: "site" });
+    expect(await routed(s.rec.sessionId)).toBe(C);
   });
 
   // слово пользователя 1 дек. — «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
