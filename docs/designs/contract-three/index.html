@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Договор: три формы, которые знает не тот</title>
+<style>
+:root{--bg:#fbfaf7;--ink:#1d1c1a;--mute:#6b6862;--line:#d9d5cc;--card:#fff;--soft:#f1eee7;--bad:#b3402e;--mid:#a8741a;--good:#2e8b6a}
+@media (prefers-color-scheme:dark){:root{--bg:#171614;--ink:#ece9e2;--mute:#a09c93;--line:#3a3833;--card:#1f1e1b;--soft:#272520;--bad:#e07a66;--mid:#d9a64a;--good:#5fc09c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 60px}h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:0 0 10px}
+.lead{color:var(--mute);margin:0 0 14px}section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+svg{width:100%;height:auto;display:block}svg text{font-family:inherit;fill:var(--ink)}
+.n{fill:var(--card);stroke:var(--line);stroke-width:1.2}.g{fill:var(--card);stroke:var(--good);stroke-width:1.6}.z{fill:var(--soft);stroke:var(--line);stroke-dasharray:4 4}
+.a{stroke:var(--mute);stroke-width:1.4;fill:none;marker-end:url(#ar)}.ag{stroke:var(--good);stroke-width:1.6;fill:none;marker-end:url(#arg)}.ab{stroke:var(--bad);stroke-width:1.6;fill:none;stroke-dasharray:5 4}
+[data-tip]{cursor:pointer}[data-tip]:hover .n,[data-tip]:hover .g{stroke:var(--ink)}
+.t{font-size:13px;font-weight:600}.s{font-size:11px;fill:var(--mute)}.k{font-size:11px;fill:var(--good);font-weight:600}.b{font-size:11px;fill:var(--bad);font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tile{background:var(--soft);border-radius:10px;padding:10px}.tile b{display:block;font-size:21px;line-height:1.1}.tile span{font-size:12px;color:var(--mute)}
+.say{margin:10px 0 0;font-size:14px}
+</style></head><body><main>
+<svg width="0" height="0" style="position:absolute"><defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a867e"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2e8b6a"/></marker>
+</defs></svg>
+
+<h1>Договор: три формы, которые знает не тот</h1>
+<p class="lead">Три места, где одна часть угадывает устройство другой по тексту. Знание переезжает к тому, кто его создаёт; остальные читают поле договора.</p>
+
+<section data-block id="numbers"><h2>Число до и после</h2>
+<div class="tiles">
+<div class="tile" data-tip="Сегодня вид строки журнала — «остановка» — угадывается по списку из 13 чужих имён событий. Событие переименовали или добавили новое — вид молча меняется. После: имён в списке ноль, вид называет пишущий."><b>13 → 0</b><span>чужих имён событий в списке «это остановка»</span></div>
+<div class="tile" data-tip="Сегодня ответ на действие над сессией не описан: страница разбирает его без типов и держит по два варианта формы для четырёх ответов. После: у каждого действия своя описанная форма ответа, вариант один."><b>0 → 11</b><span>действий над сессией с описанной формой ответа</span></div>
+<div class="tile" data-tip="Сегодня страница четырьмя шаблонами текста узнаёт в результате инструмента слова Claude Code: отказ человека, его ответ, уход в фон, номера строк файла. У другого движка слова другие. После: шаблонов на странице ноль."><b>4 → 0</b><span>шаблонов текста Claude Code на странице</span></div>
+</div></section>
+
+<section data-block id="rule"><h2>Одно правило на все три</h2>
+<svg viewBox="0 0 728 96" role="img" aria-label="Кто создаёт — тот называет; читатель берёт поле">
+<g data-tip="Только создатель знает смысл: Keeper знает, что его строка — об остановке; движок знает, что этот результат — отказ человека. Он и ставит поле."><rect class="g" x="14" y="14" width="210" height="68" rx="10"/><text class="t" x="119.0" y="38" text-anchor="middle">кто создаёт</text><text class="s" x="119.0" y="56" text-anchor="middle">пишущий строку, движок сессии</text><text class="k" x="119.0" y="72" text-anchor="middle">называет смысл полем</text></g>
+<g data-tip="Поле описано один раз в общем договоре. Для Keeper и держателя процессов значения порождаются в их язык генератором — руками не набираются."><rect class="n" x="259" y="14" width="210" height="68" rx="10"/><text class="t" x="364.0" y="38" text-anchor="middle">договор</text><text class="s" x="364.0" y="56" text-anchor="middle">одно описание поля</text><text class="k" x="364.0" y="72" text-anchor="middle">форма одна</text></g>
+<g data-tip="Читатель не знает ни имён чужих событий, ни слов Claude Code. Он берёт поле. Новый движок или новое событие не требуют правки читателя."><rect class="n" x="504" y="14" width="210" height="68" rx="10"/><text class="t" x="609.0" y="38" text-anchor="middle">кто читает</text><text class="s" x="609.0" y="56" text-anchor="middle">страница, журнал, другая сессия</text><text class="k" x="609.0" y="72" text-anchor="middle">берёт поле, текст не разбирает</text></g>
+<g data-tip="Создатель пишет поле вместе с данными — отдельного обмена нет."><path class="ag" d="M224 48H257"/><path d="M224 48H257" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Читатель получает то же сообщение, что и раньше, с одним новым полем."><path class="ag" d="M469 48H502"/><path d="M469 48H502" stroke="transparent" stroke-width="14" fill="none"/></g>
+</svg></section>
+
+<section data-block id="journal"><h2>1 · Вид строки журнала называет пишущий</h2>
+<svg viewBox="0 0 728 190" role="img" aria-label="Пишущий ставит вид строки; журнал машины отбирает по полю">
+<g data-tip="Строка об остановке или сбое несёт поле вида со значением «остановка». Пример: {&quot;t&quot;: 1796300000000, &quot;level&quot;: &quot;warn&quot;, &quot;part&quot;: &quot;keeper&quot;, &quot;msg&quot;: &quot;host_failed&quot;, &quot;kind&quot;: &quot;stop&quot;}. Ставит тот, кто пишет строку: ядро Host — о сбое и выходе сессии, о своей остановке."><rect class="g" x="14" y="14" width="160" height="68" rx="10"/><text class="t" x="94.0" y="38" text-anchor="middle">ядро Host</text><text class="s" x="94.0" y="56" text-anchor="middle">сбой и выход сессии</text><text class="k" x="94.0" y="72" text-anchor="middle">вид: остановка</text></g>
+<g data-tip="Строка об остановке или сбое несёт поле вида со значением «остановка». Пример: {&quot;t&quot;: 1796300000000, &quot;level&quot;: &quot;warn&quot;, &quot;part&quot;: &quot;keeper&quot;, &quot;msg&quot;: &quot;host_failed&quot;, &quot;kind&quot;: &quot;stop&quot;}. Ставит тот, кто пишет строку: Keeper и держатель процессов. Значение поля для них порождается генератором из общего описания."><rect class="g" x="14" y="100" width="160" height="68" rx="10"/><text class="t" x="94.0" y="124" text-anchor="middle">Keeper и держатель</text><text class="s" x="94.0" y="142" text-anchor="middle">Host упал, связь встала</text><text class="k" x="94.0" y="158" text-anchor="middle">вид: остановка</text></g>
+<g data-tip="Движок ведёт таблицу бед своего харнеса. Строки об ошибочном итоге хода и о лимите он помечает видом «остановка» сам — журнал не знает их имён."><rect class="g" x="284" y="14" width="160" height="68" rx="10"/><text class="t" x="364.0" y="38" text-anchor="middle">движок сессии</text><text class="s" x="364.0" y="56" text-anchor="middle">ошибка хода, лимит</text><text class="k" x="364.0" y="72" text-anchor="middle">вид: остановка</text></g>
+<g data-tip="Поле не поставлено — вид выводится из формы самой строки, одним правилом в общем договоре: строка об отказанном запросе — «отказ»; уровень «ошибка» — «остановка»; остальное — «заметка». Это поля той же строки, а не чужие имена."><rect class="n" x="284" y="100" width="160" height="68" rx="10"/><text class="t" x="364.0" y="124" text-anchor="middle">любая строка без вида</text><text class="s" x="364.0" y="142" text-anchor="middle">обычная запись</text><text class="s" x="364.0" y="158" text-anchor="middle">вид — по форме строки</text></g>
+<g data-tip="Журнал машины отбирает строки по виду: поле, а без него — правило формы. Списка имён событий у него больше нет. Строки, записанные до правки без поля, идут по правилу формы: остановки уровня «заметка» из старых файлов в отбор «остановки» не попадут."><rect class="n" x="554" y="56" width="160" height="68" rx="10"/><text class="t" x="634.0" y="80" text-anchor="middle">журнал машины</text><text class="s" x="634.0" y="98" text-anchor="middle">отбор по виду</text><text class="k" x="634.0" y="114" text-anchor="middle">читает поле</text></g>
+<g data-tip="Поле едет в самой строке журнала."><path class="ag" d="M174 48H240V80H552"/><path d="M174 48H240V80H552" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Поле едет в самой строке журнала."><path class="ag" d="M174 134H240V100H552"/><path d="M174 134H240V100H552" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Поле едет в самой строке журнала."><path class="ag" d="M444 48H500V84H552"/><path d="M444 48H500V84H552" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Правило формы считается в одном месте — в общем договоре."><path class="a" d="M444 134H500V96H552"/><path d="M444 134H500V96H552" stroke="transparent" stroke-width="14" fill="none"/></g>
+</svg>
+<p class="say">Эталон: новая строка остановки с новым именем попадает в отбор «остановки» без правки журнала.</p></section>
+
+<section data-block id="call"><h2>2 · У действия над сессией — своя форма ответа</h2>
+<svg viewBox="0 0 728 190" role="img" aria-label="Движок приводит ответ харнеса к форме договора; страница читает поля">
+<g data-tip="Харнес отвечает как умеет: список серверов то массивом, то объектом со списком внутри; поля называются по-своему и меняются от версии к версии."><rect class="n" x="14" y="60" width="150" height="68" rx="10"/><text class="t" x="89.0" y="84" text-anchor="middle">харнес</text><text class="s" x="89.0" y="102" text-anchor="middle">ответ в своей форме</text><text class="b" x="89.0" y="118" text-anchor="middle">меняется с версией</text></g>
+<g data-tip="Единственное место, которое знает форму ответа харнеса. Приводит ответ к описанной форме и отдаёт только описанные поля — лишнее наружу не идёт. Ответ не сошёлся с формой — отказ словом и строка в журнале, а не полуразобранный ответ. Действия, которого у харнеса нет, — отказ словом."><rect class="g" x="204" y="60" width="170" height="68" rx="10"/><text class="t" x="289.0" y="84" text-anchor="middle">движок сессии в Host</text><text class="s" x="289.0" y="102" text-anchor="middle">приводит к форме</text><text class="k" x="289.0" y="118" text-anchor="middle">знает харнес один</text></g>
+<g data-tip="Запрос остаётся один; к нему — таблица «действие → форма ответа». Одиннадцать действий с данными: занятость контекста, серверы инструментов, правила разрешений, перехватчики, агенты, команды, состояние, задачи, вывод задачи, вопрос сбоку, ссылка входа. В форме — только поля, которые кто-то читает. Пример занятости контекста: {&quot;used&quot;: 412000, &quot;max&quot;: 1000000, &quot;parts&quot;: [{&quot;name&quot;: &quot;messages&quot;, &quot;tokens&quot;: 380000}]}."><rect class="g" x="414" y="14" width="150" height="68" rx="10"/><text class="t" x="489.0" y="38" text-anchor="middle">договор</text><text class="s" x="489.0" y="56" text-anchor="middle">ответ по действию</text><text class="k" x="489.0" y="72" text-anchor="middle">11 форм, запрос один</text></g>
+<g data-tip="Отклонено: отдельный запрос на каждое действие дал бы восемь и больше новых имён договора и столько же обработчиков ради того же разговора."><rect class="z" x="414" y="108" width="150" height="68" rx="10"/><text class="t" x="489.0" y="132" text-anchor="middle">восемь запросов</text><text class="s" x="489.0" y="150" text-anchor="middle">по одному на действие</text><text class="b" x="489.0" y="166" text-anchor="middle">отклонено</text></g>
+<g data-tip="Страница берёт поля формы договора: без разбора «массив или объект», без нетипизированных значений. Другая сессия, зовущая действие инструментом, получает тот же ответ текстом."><rect class="n" x="604" y="60" width="110" height="68" rx="10"/><text class="t" x="659.0" y="84" text-anchor="middle">страница</text><text class="s" x="659.0" y="102" text-anchor="middle">читает поля</text><text class="k" x="659.0" y="118" text-anchor="middle">вариант один</text></g>
+<g data-tip="Сырой ответ харнеса дальше движка не уходит."><path class="a" d="M164 94H202"/><path d="M164 94H202" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Движок сверяет ответ с формой договора до отправки."><path class="ag" d="M374 86H394V52H412"/><path d="M374 86H394V52H412" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Страница знает тип ответа по имени действия."><path class="ag" d="M564 48H584V86H602"/><path d="M564 48H584V86H602" stroke="transparent" stroke-width="14" fill="none"/></g>
+</svg>
+<p class="say">Эталон: ответ настоящего харнеса о занятости контекста проходит форму договора; на странице нет нетипизированных значений.</p></section>
+
+<section data-block id="result"><h2>3 · Результат инструмента: смысл полем, текст чистый</h2>
+<svg viewBox="0 0 728 200" role="img" aria-label="Движок ставит поля отказа и фона и чистит текст; страница показывает одно состояние для любого харнеса">
+<g data-tip="Claude Code пишет отказ человека, его ответ на вопрос и уход команды в фон английскими фразами в текст результата, а прочитанный файл размечает номерами строк."><rect class="n" x="14" y="14" width="170" height="68" rx="10"/><text class="t" x="99.0" y="38" text-anchor="middle">Claude Code</text><text class="s" x="99.0" y="56" text-anchor="middle">«The user doesn&#39;t want…»</text><text class="b" x="99.0" y="72" text-anchor="middle">смысл — в тексте</text></g>
+<g data-tip="У второго харнеса те же события выглядят иначе: статусы вместо фраз. Страница сегодня его отказ человека не узнаёт и показывает ошибкой."><rect class="n" x="14" y="112" width="170" height="68" rx="10"/><text class="t" x="99.0" y="136" text-anchor="middle">второй харнес</text><text class="s" x="99.0" y="154" text-anchor="middle">статус «не выполнено»</text><text class="b" x="99.0" y="170" text-anchor="middle">смысл — иначе</text></g>
+<g data-tip="Каждый движок переводит свой харнес в одну запись. Отказ человека — поле «отклонено» и причина отдельным полем; команда ушла в фон — поле «в фоне»; ответ человека на вопрос — текст записи без служебного начала; прочитанный файл — текст без номеров строк. Пример: {&quot;kind&quot;: &quot;tool&quot;, &quot;id&quot;: &quot;t1&quot;, &quot;text&quot;: &quot;&quot;, &quot;error&quot;: true, &quot;denied&quot;: true, &quot;why&quot;: &quot;не трогай этот файл&quot;}."><rect class="g" x="274" y="62" width="180" height="72" rx="10"/><text class="t" x="364.0" y="86" text-anchor="middle">движок своего харнеса</text><text class="s" x="364.0" y="104" text-anchor="middle">пишет запись результата</text><text class="k" x="364.0" y="120" text-anchor="middle">отклонено · в фоне</text></g>
+<g data-tip="Лента показывает состояние по полям записи. Отказ человека из любого харнеса — одно состояние. Шаблонов текста на странице нет. Записи, сделанные до правки, полей не несут: старый отказ в истории будет показан ошибкой с исходным текстом."><rect class="n" x="544" y="62" width="170" height="72" rx="10"/><text class="t" x="629.0" y="86" text-anchor="middle">лента сессии</text><text class="s" x="629.0" y="104" text-anchor="middle">состояние «отклонено»</text><text class="k" x="629.0" y="120" text-anchor="middle">текст не разбирает</text></g>
+<g data-tip="Слова Claude Code знает только его движок."><path class="ag" d="M184 48H230V90H272"/><path d="M184 48H230V90H272" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Статусы второго харнеса знает только его движок."><path class="ag" d="M184 146H230V106H272"/><path d="M184 146H230V106H272" stroke="transparent" stroke-width="14" fill="none"/></g>
+<g data-tip="Запись результата одна для любого харнеса; новых записей и обменов нет — два необязательных поля и чистый текст."><path class="ag" d="M454 98H542"/><path d="M454 98H542" stroke="transparent" stroke-width="14" fill="none"/></g>
+</svg>
+<p class="say">Эталон «одна лента у двух харнесов»: отказ инструмента от обоих даёт одно состояние «отклонено».</p></section>
+
+<section data-block id="order"><h2>Порядок</h2>
+<svg viewBox="0 0 728 96" role="img" aria-label="Три независимые работы, каждая — своим изменением">
+<g data-tip="Сначала поле и правило формы в договоре и ядро Host; затем Keeper и держатель на порождённом значении. Независима от двух других."><rect class="n" x="14" y="14" width="220" height="68" rx="10"/><text class="t" x="124.0" y="38" text-anchor="middle">1 · вид строки</text><text class="s" x="124.0" y="56" text-anchor="middle">договор → Host → Keeper</text><text class="k" x="124.0" y="72" text-anchor="middle">два изменения</text></g>
+<g data-tip="Сначала таблица форм и приведение в движке; затем страница снимает разбор вариантов. Независима от двух других."><rect class="n" x="254" y="14" width="220" height="68" rx="10"/><text class="t" x="364.0" y="38" text-anchor="middle">2 · формы ответов</text><text class="s" x="364.0" y="56" text-anchor="middle">договор и движок → страница</text><text class="k" x="364.0" y="72" text-anchor="middle">два изменения</text></g>
+<g data-tip="Переводчик Claude Code сейчас переезжает из общего договора в Host отдельной работой; эта правка идёт после неё одним изменением: поля записи, оба движка, лента."><rect class="n" x="494" y="14" width="220" height="68" rx="10"/><text class="t" x="604.0" y="38" text-anchor="middle">3 · запись результата</text><text class="s" x="604.0" y="56" text-anchor="middle">после переезда переводчика</text><text class="k" x="604.0" y="72" text-anchor="middle">одно изменение</text></g>
+</svg>
+<p class="say">Каждое изменение: тесты частей, коробка, дев-флот руками. Прод — общим решением совета о выкладке.</p></section>
+
+<section data-block id="council"><h2>Совет</h2>
+<svg viewBox="0 0 728 84" role="img" aria-label="Оценки совета">
+<g data-tip="Оценка появится после круга совета."><rect class="n" x="14" y="10" width="226" height="62" rx="10"/><text class="t" x="127" y="36" text-anchor="middle">GPT Astra</text><text class="s" x="127" y="56" text-anchor="middle" id="astra">ждёт круга</text></g>
+<g data-tip="Оценка появится после круга совета."><rect class="n" x="251" y="10" width="226" height="62" rx="10"/><text class="t" x="364" y="36" text-anchor="middle">Fable</text><text class="s" x="364" y="56" text-anchor="middle" id="fable">ждёт круга</text></g>
+<g data-tip="Оценка появится после круга совета."><rect class="n" x="488" y="10" width="226" height="62" rx="10"/><text class="t" x="601" y="36" text-anchor="middle">Gemini Neon</text><text class="s" x="601" y="56" text-anchor="middle" id="neon">ждёт круга</text></g>
+</svg></section>
+</main></body></html>
