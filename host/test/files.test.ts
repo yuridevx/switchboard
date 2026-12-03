@@ -64,7 +64,7 @@ async function storage(s: Stand) {
   s.services.handlers["files.put"] = (f) => ({ upload: Object.fromEntries((f.files as Array<{ hash: string }>).filter((x) => !blobs.has(x.hash)).map((x) => [x.hash, `${store.url}/b/${x.hash}`])) });
   s.services.handlers["files.get"] = (f) => ({ url: `${store.url}/b/${String(f.hash)}` });
   // служба сайтов: адрес у имени постоянный
-  s.services.handlers["sites.put"] = (f) => ({ url: `https://${String(f.address ?? f.name + "-secret")}-t.fleet.test/` });
+  s.services.handlers["sites.put"] = (f) => ({ url: `https://${String(f.address ?? f.name + "-secret")}-t.fleet.test/`, notes: [] });
   return store;
 }
 
@@ -221,7 +221,7 @@ describe("файлы: сессия поднимает сайт", () => {
       { path: "js/app.js", hash: sha("console.log(1)"), size: 14 },
       { path: "site.css", hash: sha("h1 { color: teal }"), size: 18 },
     ]);
-    expect(r).toEqual({ url: "https://report-secret-t.fleet.test/", files: 3, size: whole });
+    expect(r).toEqual({ url: "https://report-secret-t.fleet.test/", notes: [], files: 3, size: whole });
     expect(store.puts.sort()).toEqual(list.files.map((f: { hash: string }) => f.hash).sort());
     expect(journal("site_publish")).toMatchObject([{ callsign: CS, site: "report", url: r.url, files: 3, size: whole, sent: 3 }]);
   });

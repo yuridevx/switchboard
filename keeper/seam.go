@@ -31,7 +31,7 @@ func bootKeeper(home string, t tuning) (keeperHandle, error) {
 	if err != nil {
 		return nil, err
 	}
-	k.j.tap = t.tap
+	k.j.Tap = t.tap
 	k.Run()
 	return k, nil
 }

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Reply, type Transport } from "@sb/protocol";
+import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Reply, type Transport } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
@@ -16,6 +16,9 @@ import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 export { probe, type Says } from "./probe.ts";
 
+/** Секрет, с которым прокси стенда пускает вызов с таким номером разговора: сессии — секрет её позывного, разовому запуску — секрет его номера. */
+export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([...st.kernel.sessions.values()].find((s) => s.rec.sessionId === sid)?.callsign ?? sid);
+
 export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 
@@ -25,7 +28,9 @@ export const callEnd = (usage: Record<string, unknown> = {}, parent: string | nu
 // ожидание без своего предела кончается пределом теста: после теста ошибка называет, чего ждали
 afterEach(() => {
   const what = unmet();
+  const off = offSchema.splice(0);
   if (what.length) throw new Error(`стенд: не дождался — ${what.join("; ")}`);
+  if (off.length) throw new Error(`стенд: ответ обработчика теста не по схеме результата — ${[...new Set(off)].join(" | ")}`);
 });
 
 /** Поддельное соединение с объектом машины. */
@@ -88,7 +93,18 @@ export class FakeLink {
   }
 }
 
-/** Поддельные службы: POST /call. */
+/** Ответы обработчиков тестов мимо схемы результата: стенд копит их и роняет тест после него — даже когда код пережил бы такой ответ. */
+const offSchema: string[] = [];
+
+/** Обычный ответ служб пустого флота на запросы, которые модули шлют сами по себе, — в одном месте; тест переопределяет своё в handlers. */
+const EMPTY_FLEET: Record<string, (f: Frame) => unknown> = {
+  "reach.send": () => ({ online: false, devices: [] }),
+  "prefs.get": () => ({ values: {} }),
+};
+
+/** Поддельные службы: POST /call. Отвечают, как настоящие: имя не из договора — отказ unknown_request, ввод не по схеме — bad_input,
+ *  обработчика нет — unknown_request. Без обработчика отвечает только запрос, у которого результат по договору пуст (Done, Empty).
+ *  Результат обработчика теста сверяется схемой результата. */
 export class FakeServices implements Transport {
   calls: Frame[] = [];
   /** имя запроса → результат или отказ */
@@ -97,8 +113,17 @@ export class FakeServices implements Transport {
     this.calls.push(f);
     signal();
     try {
-      const h = this.handlers[f.type];
-      return ok(f.id!, h ? await h(f) : {});
+      const def = contract.request(f.type);
+      if (!def || (def.target !== "service" && def.target !== "fleet")) return fail(f.id!, "unknown_request", `${f.type} здесь не обслуживается`);
+      const { type: _t, id: _i, trace: _r, ...fields } = f;
+      const input = def.input.safeParse(fields);
+      if (!input.success) return fail(f.id!, "bad_input", input.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
+      const h = this.handlers[f.type] ?? EMPTY_FLEET[f.type];
+      if (!h) return def.output === Done || def.output === Empty ? ok(f.id!, {}) : fail(f.id!, "unknown_request", `${def.name}: обработчика нет`);
+      const result = await h(f);
+      const out = def.output.safeParse(result);
+      if (!out.success) offSchema.push(`${def.name}: ${out.error.issues.map((i) => `${i.path.join(".") || "результат"}: ${i.message}`).join("; ")}`);
+      return ok(f.id!, result);
     } catch (e) {
       const r = e as { word?: string; why?: string; message: string };
       return fail(f.id!, r.word ?? "module_failed", r.why ?? r.message);

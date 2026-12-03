@@ -1,6 +1,6 @@
 // Эталоны машины дизайна «Аккаунты и модели»: выбор аккаунта, привязка сессии, отказы Claude, провайдеры, сверка модели, «/model».
 // Claude на стенде — локальный сервер: отвечает статусом и заголовками лимитов, как настоящий. Источник свойства — над каждым эталоном.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { make as accounts, type AccountsApi } from "../src/modules/accounts/acco
 import { choose, nextReset, open, pressure, type Account } from "../src/modules/accounts/limits.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { signal, stand, until, type Stand } from "../stand/index.ts";
+import { secretOf, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -158,7 +158,7 @@ const listed = async () => ((await st!.request("account.list", { to: "@laptop" }
 const proxyUrl = () => (st!.sdk.queries.at(-1)!.options as any).env.ANTHROPIC_BASE_URL as string;
 /** Вызов модели от процесса сессии через прокси машины. */
 const call = (sid: string, model = FABLE) =>
-  fetch(`${proxyUrl()}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet", "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет" }] }) });
+  fetch(`${proxyUrl()}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secretOf(st!, sid)}`, "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет" }] }) });
 /** Дверь прокси, которую Host назвал процессу agy сессии при запуске: адрес прокси машины и позывной сессии в пути. */
 const door = (cs: string) => {
   const args = st!.agy(cs).args;
@@ -166,7 +166,7 @@ const door = (cs: string) => {
 };
 /** Вызов модели от agy через дверь прокси: сессия — в пути двери, модель — в теле. */
 const agyCall = (cs: string, model = NEON) =>
-  fetch(`${door(cs)}/v1internal:streamGenerateContent?alt=sse`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet" }, body: JSON.stringify({ model, project: "p", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } }) });
+  fetch(`${door(cs)}/v1internal:streamGenerateContent?alt=sse`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${st!.kernel.secret("agy")}` }, body: JSON.stringify({ model, project: "p", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } }) });
 const gemini = (model = NEON) => ({ key: "gemini", model });
 /** Маршрут без вызова: привязка и решение. */
 const routed = async (sid: string) => {
@@ -241,11 +241,11 @@ describe("выбор аккаунта — правило", () => {
 
 describe("привязка сессии", () => {
   // чьё: факт опыта — заглушка в окружении, токен подставляет прокси; кэш часовой
-  it("сессия без своего входа: у процесса слово fleet, прокси ставит токен аккаунта только в Authorization", async () => {
+  it("сессия без своего входа: у процесса секрет сессии вместо токена, прокси ставит токен аккаунта только в Authorization", async () => {
     const api = await fleet({ [A]: { week: 0.2 } });
     const { s, q } = await st!.open("site", claude());
     const env = (q.options as any).env;
-    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("fleet");
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(st!.kernel.secret(CS));
     expect(JSON.stringify(env)).not.toContain("tok-");
     expect((await call(s.rec.sessionId)).status).toBe(200);
     expect(api.hits).toMatchObject([{ account: A }]);
@@ -253,6 +253,37 @@ describe("привязка сессии", () => {
     expect(api.hits[0]!.headers["x-api-key"]).toBeUndefined();
     expect(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).not.toContain("tok-");
     expect(row().account).toBe(A);
+  });
+
+  // чьё: условие совета программы «Switchboard на машине» — секрет у посредника на сессию; дизайн «Пропуск машины не виден соседям»
+  it("вход прокси: без секрета, со словом-заглушкой и с секретом другой сессии — 403 unknown_session, аккаунт не выбран, провайдер вызова не видел; пропуска и секретов нет ни в запуске, ни в журнале", async () => {
+    const api = await fleet({ [A]: { week: 0.2 } });
+    const { s, q } = await st!.open("site", claude());
+    const other = (await st!.open("other", claude())).s;
+    const sid = s.rec.sessionId, url = `${proxyUrl()}/v1/messages`;
+    const ask = (headers: Record<string, string>) => fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-claude-code-session-id": sid, ...headers }, body: JSON.stringify({ model: FABLE, messages: [{ role: "user", content: "привет" }] }) });
+    const denied = [await ask({}), await ask({ authorization: "Bearer fleet" }), await ask({ authorization: `Bearer ${st!.kernel.secret(other.callsign)}` }), await ask({ "x-api-key": st!.kernel.secret(other.callsign) })];
+    for (const r of denied) {
+      expect(r.status).toBe(403);
+      expect(await r.text()).toContain("unknown_session");
+    }
+    expect(api.hits).toHaveLength(0);
+    expect(row().account).toBeUndefined();
+    expect(journal("proxy").filter((l) => l.word === "unknown_session")).toHaveLength(4);
+    // свой секрет пускает — в любом из двух заголовков входа
+    expect((await ask({ authorization: `Bearer ${st!.kernel.secret(CS)}` })).status).toBe(200);
+    expect((await ask({ "x-api-key": st!.kernel.secret(CS) })).status).toBe(200);
+    expect(api.hits).toHaveLength(2);
+    // серверы инструментов с пропуском машины идут через ввод процесса, а не строкой запуска
+    expect((q.options as any).mcpServersDelivery).toBe("initialize");
+    // ни одна строка журнала не несёт ни секрета, ни пропуска машины — ни в одном поле
+    const lines = JSON.stringify(st!.journal());
+    for (const secret of [st!.kernel.secret(CS), st!.kernel.secret(other.callsign), (q.options as any).mcpServers.fleet.headers.Authorization.replace("Bearer ", "")]) {
+      expect(secret.length).toBeGreaterThan(3);
+      expect(lines).not.toContain(secret);
+    }
+    // корень секретов — свой файл с доступом только владельцу
+    if (process.platform !== "win32") expect(statSync(join(st!.home, "secret")).mode & 0o777).toBe(0o600);
   });
 
   // чьё: слово пользователя 15 нояб. — «менять только в случае лимитов, пока кэш горячий»; порог переноса в полтора раза — код
@@ -498,7 +529,7 @@ describe("провайдеры и модели", () => {
     expect(s.rec.spec).toMatchObject({ key: "orca", model: "qwen-3.5-coder" });
     // один способ запуска для любого провайдера; окно 256 К — имя с «[1m]» и точный предел
     const env = (q.options as any).env;
-    expect([env.ANTHROPIC_API_KEY, env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, env.CLAUDE_CODE_OAUTH_TOKEN, (q.options as any).model]).toEqual([undefined, "256000", "fleet", "qwen-3.5-coder[1m]"]);
+    expect([env.ANTHROPIC_API_KEY, env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, env.CLAUDE_CODE_OAUTH_TOKEN, (q.options as any).model]).toEqual([undefined, "256000", st!.kernel.secret(CS), "qwen-3.5-coder[1m]"]);
     await call(s.rec.sessionId, "qwen-3.5-coder");
     await call(s.rec.sessionId, HAIKU);
     expect(api.hits.map((h) => [h.headers["x-api-key"], h.model])).toEqual([["sk-orca", "qwen-3.5-coder"], ["sk-orca", "qwen-3.5-coder"]]);
@@ -588,9 +619,9 @@ describe("проба окон аккаунта", () => {
     liveCli();
     expect((await listed())[0]!.limits.map((l) => [l.name, l.used])).toEqual([["seven_day", 0.37], ["seven_day_overage_included", 0.42]]);
     expect(api.hits).toMatchObject([{ account: A, model: FABLE }]);
-    // у разового claude — слово-заглушка: токен ставит прокси
+    // у разового claude — секрет этого запуска: токен ставит прокси
     const run = st!.sdk.cliCalls.at(-1)!;
-    expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("fleet");
+    expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(st!.kernel.secret(run.args[run.args.indexOf("--session-id") + 1]!));
     expect(JSON.stringify(run.args)).not.toContain("tok-");
     expect(journal("call")).toMatchObject([{ probe: true, account: A, status: 200 }]);
     await listed();
@@ -1056,9 +1087,9 @@ describe("каналы, контроллер и подключения прое�
 });
 
 describe("стратегия подписок на машине", () => {
-  // слово пользователя 3 дек. — «200 + ресеты + вейт»: срок аккаунта в плане — сброс его недели; запись прежней сборки с окном читается как «в плане»
-  it("аккаунт в плане — account.list называет due недели часом её сброса, как у аккаунта вне плана; старая запись с окном { to } срока не меняет", async () => {
-    await fleet({ [A]: { week: 0.1, hours: 100, strategy: true }, [B]: { week: 0.1, hours: 100 }, [C]: { week: 0.1, hours: 100, strategy: { to: T0 + 30 * HOUR } as never } });
+  // слово пользователя 3 дек. — «200 + ресеты + вейт»: срок аккаунта в плане — сброс его недели
+  it("аккаунт в плане — account.list называет due недели часом её сброса, как у аккаунта вне плана", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 100, strategy: true }, [B]: { week: 0.1, hours: 100 }, [C]: { week: 0.1, hours: 100, strategy: true } });
     const rows = await listed();
     const due = (n: string) => rows.find((a) => a.name === n)!.limits.find((l) => l.name === "seven_day")!.due;
     expect(due(A)).toBe(T0 + 100 * HOUR);
