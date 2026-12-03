@@ -38,7 +38,7 @@ function fleet({ mode = "instant" } = {}) {
     "session.open"(f) {
       const cs = `${f.spec.name}@${f.to.slice(1)}`;
       history[cs] = [];
-      push(cs, { callsign: cs, state: "idle", spec: f.spec });
+      push(cs, { callsign: cs, state: "idle", spec: f.spec, by: "~t@box.test", since: 0 });
       return { callsign: cs };
     },
     message(f) {
@@ -68,7 +68,7 @@ function fleet({ mode = "instant" } = {}) {
     },
     open(_role, opts) {
       onFrame = opts.onFrame;
-      queueMicrotask(() => onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "t@box.test", admin: true }, machines: [{ name: "m1", online: true }], sessions: Object.values(sessions) }));
+      queueMicrotask(() => onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "~t@box.test", admin: true }, machines: [{ name: "m1", owner: "~t@box.test", online: true, since: 0 }], sessions: Object.values(sessions) }));
       return { send() {}, close: () => (closed = true) };
     },
   };

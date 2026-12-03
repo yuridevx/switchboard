@@ -1,27 +1,37 @@
 // Картина флота из кадров соединения page: один разбор кадров roster и roster.delta — для страницы и для обвязки живых проверок.
 import type { Frame } from "./frame.ts";
-import type { MachineRow } from "./contracts/fleet.ts";
+import { roster, rosterDelta, type MachineRow } from "./contracts/fleet.ts";
 import type { SessionRow } from "./contracts/session.ts";
 
 export type You = { addr: string; person: string; admin: boolean };
 export type Picture = { rev: number; you: You | null; machines: Record<string, MachineRow>; sessions: Record<string, SessionRow> };
+/** Итог шага: картина и, если кадр картины не прошёл свою схему, отказ словом — картина тогда прежняя. */
+export type Applied = { picture: Picture; error?: "bad_frame"; why?: string };
 
 export const emptyPicture: Picture = { rev: 0, you: null, machines: {}, sessions: {} };
 
-/** Чистый шаг: картина + кадр → картина. */
-export function applyFrame(p: Picture, f: Frame): Picture {
+const refuse = (picture: Picture, f: Frame, issue: { path: PropertyKey[]; message: string } | undefined): Applied =>
+  ({ picture, error: "bad_frame", why: `${f.type}: ${issue?.path.join(".") ?? ""} — ${issue?.message ?? ""}` });
+
+/** Чистый шаг: картина + кадр → картина. Кадр картины разбирается по схеме договора: негодный картину не меняет.
+ *  Поля, которого в кадре нет, шаг не домысливает: roster без machines или sessions — негодный кадр, а не пустой список. */
+export function applyFrame(p: Picture, f: Frame): Applied {
   if (f.type === "roster") {
-    const machines = Object.fromEntries((f.machines as MachineRow[]).map((m) => [m.name, m]));
-    const sessions = Object.fromEntries((f.sessions as SessionRow[]).map((s) => [s.callsign, s]));
-    return { rev: f.rev as number, you: f.you as You, machines, sessions };
+    const r = roster.payload.safeParse(f);
+    if (!r.success) return refuse(p, f, r.error.issues[0]);
+    const machines = Object.fromEntries(r.data.machines.map((m) => [m.name, m]));
+    const sessions = Object.fromEntries(r.data.sessions.map((s) => [s.callsign, s]));
+    return { picture: { rev: r.data.rev, you: r.data.you, machines, sessions } };
   }
-  if (f.type !== "roster.delta") return p;
+  if (f.type !== "roster.delta") return { picture: p };
+  const r = rosterDelta.payload.safeParse(f);
+  if (!r.success) return refuse(p, f, r.error.issues[0]);
   const machines = { ...p.machines }, sessions = { ...p.sessions };
-  for (const m of (f.machines as MachineRow[] | undefined) ?? []) machines[m.name] = m;
-  for (const name of (f.gone as string[] | undefined) ?? []) delete machines[name];
-  for (const { callsign, row } of (f.sessions as Array<{ callsign: string; row: Partial<SessionRow> | null }> | undefined) ?? []) {
+  for (const m of r.data.machines ?? []) machines[m.name] = m;
+  for (const name of r.data.gone ?? []) delete machines[name];
+  for (const { callsign, row } of r.data.sessions ?? []) {
     if (row === null) delete sessions[callsign];
-    else sessions[callsign] = row as SessionRow; // строка идёт целиком и заменяет прежнюю
+    else sessions[callsign] = row; // строка идёт целиком и заменяет прежнюю
   }
-  return { ...p, rev: f.rev as number, machines, sessions };
+  return { picture: { ...p, rev: r.data.rev, machines, sessions } };
 }

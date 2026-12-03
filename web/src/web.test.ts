@@ -93,12 +93,12 @@ describe("картина флота", () => {
     m.transport.open("page", { onFrame: (f) => (got ??= f) });
     // первый кадр мока — по часам теста
     await vi.runAllTimersAsync();
-    return applyFrame(emptyPicture, got!);
+    return applyFrame(emptyPicture, got!).picture;
   };
   it("снимок заменяет картину; изменение правит строку; null убирает сессию", async () => {
     const p = await snap();
     expect(Object.keys(p.machines)).toEqual(["laptop", "server", "anya-pc", "hub", "base2"]);
-    const next = applyFrame(p, { type: "roster.delta", rev: p.rev + 1, sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"]!, state: "idle" } }, { callsign: "docs@laptop", row: null }] });
+    const next = applyFrame(p, { type: "roster.delta", rev: p.rev + 1, sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"]!, state: "idle" } }, { callsign: "docs@laptop", row: null }] }).picture;
     expect(next.sessions["site@laptop"]).toMatchObject({ state: "idle", title: "Шапка сайта на узких экранах" });
     expect(next.sessions["docs@laptop"]).toBeUndefined();
     expect(next.rev).toBe(p.rev + 1);
