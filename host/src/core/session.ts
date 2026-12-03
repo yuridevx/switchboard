@@ -98,6 +98,12 @@ export class Session {
         remove: () => quiet(self.remove()),
         store: <T>() => self.k.disk.section<T>(m.name, self.callsign),
         sync: () => self.sync(),
+        retitle: (title) => {
+          if (title === self.rec.title) return;
+          self.rec.title = title;
+          self.k.save();
+          self.sync();
+        },
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         queue: () => Object.entries(self.rec.waiting ?? {}).map(([id, w]) => self.queued(id, w)),
         forget: (id) => self.drop([id]),
