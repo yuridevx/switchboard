@@ -291,20 +291,30 @@ describe("вызов модели: ответ без потока и поток"
     expect(events.at(-2)).toMatchObject({ delta: { stop_reason: "stop_sequence", stop_sequence: "END" } });
   });
 
-  it("поток без завершающего события: сообщение кончается end_turn, отказа нет", async () => {
+  it("поток без завершающего события, ответ потоком: начатый текст закрыт, затем событие error, message_stop нет", async () => {
     const w = await wire(stream([created, msgAdded(), textDelta("полови")]));
-    const r = await w.call();
-    expect(r.status).toBe(200);
-    expect(await r.json()).toMatchObject({ content: [{ type: "text", text: "полови" }], stop_reason: "end_turn", usage: { input_tokens: 0, output_tokens: 0 } });
-    expect(w.said).toEqual([undefined]);
-  });
-
-  it("сбой посреди потока, ответ потоком: после начатого сообщения идёт событие error словами провайдера", async () => {
-    const w = await wire(stream([created, msgAdded(), textDelta("нача"), { type: "error", code: "server_error", message: "boom" }]));
     const r = await w.call({ stream: true });
     expect(r.status).toBe(200);
     const events = parse(await r.text());
-    expect(types(events)).toEqual(["message_start", "content_block_start", "content_block_delta", "error"]);
+    expect(types(events)).toEqual(["message_start", "content_block_start", "content_block_delta", "content_block_stop", "error"]);
+    expect(events.at(-1)).toEqual({ type: "error", error: { type: "api_error", message: "upstream stream ended without a final event" } });
+    expect(w.said).toEqual(["upstream stream ended without a final event"]);
+  });
+
+  it("поток без завершающего события, ответ без потока: 500 конвертом ошибки, а не сообщение с end_turn", async () => {
+    const w = await wire(stream([created, msgAdded(), textDelta("полови")]));
+    const r = await w.call();
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({ type: "error", error: { type: "api_error", message: "upstream stream ended without a final event" } });
+    expect(w.said).toEqual(["upstream stream ended without a final event"]);
+  });
+
+  it("сбой посреди потока, ответ потоком: начатые блоки закрыты, затем событие error словами провайдера", async () => {
+    const w = await wire(stream([created, msgAdded(), textDelta("нача"), callAdded("call_1", "Read", 1), argsDelta("{", 1), { type: "error", code: "server_error", message: "boom" }]));
+    const r = await w.call({ stream: true });
+    expect(r.status).toBe(200);
+    const events = parse(await r.text());
+    expect(types(events)).toEqual(["message_start", "content_block_start", "content_block_delta", "content_block_stop", "content_block_start", "content_block_delta", "content_block_stop", "error"]);
     expect(events.at(-1)).toEqual({ type: "error", error: { type: "api_error", message: "boom" } });
     expect(w.said).toEqual(["boom"]);
   });
