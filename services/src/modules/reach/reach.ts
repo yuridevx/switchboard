@@ -304,9 +304,9 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
 /* ===== Отправка ===== */
 
 /** Позвать человека на все его устройства. На связи и не force — не слать. Отозванный пропуск — устройство убирается. */
-export async function sendTo(c: Sender, i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; force?: boolean; ask?: string; options?: string[] }): Promise<{ sent: number; online: boolean; devices: string[] }> {
+export async function sendTo(c: Sender, i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; force?: boolean; ask?: string; options?: string[] }): Promise<{ online: boolean; devices: string[] }> {
   const online = await c.platform.online(c.fleet, i.to);
-  if (online && !i.force) return { sent: 0, online, devices: [] };
+  if (online && !i.force) return { online, devices: [] };
   const d = db(c.env, c.fleet);
   let devices = await d.all<Device>("SELECT * FROM devices WHERE person = ?", i.to);
   const kids = devices.flatMap((x) => (x.kid ? [x.kid] : []));
@@ -328,8 +328,7 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
       return tg ? tell(c, tg.token, x, n) : false;
     }),
   );
-  const took = devices.filter((_, n) => sent[n]).map((x) => x.id);
-  return { sent: took.length, online, devices: took };
+  return { online, devices: devices.filter((_, n) => sent[n]).map((x) => x.id) };
 }
 
 /* ===== Запросы ===== */

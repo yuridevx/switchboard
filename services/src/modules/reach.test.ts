@@ -24,7 +24,7 @@ describe("связь с людьми: веб-пуш", () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
     expect(await devices(s)).toMatchObject([{ kind: "webpush", person: "~anya@example.com", kid: "kanya1" }]);
-    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ sent: 1, online: false });
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
     expect(s.seen.net).toHaveLength(1);
     const { url, init } = s.seen.net[0]!;
     expect(url).toBe("https://push.example/sub/1");
@@ -39,30 +39,30 @@ describe("связь с людьми: веб-пуш", () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
     s.state.online.add("~anya@example.com");
-    expect(await s.ask("reach.send", NOTE, "klaptop")).toMatchObject({ ok: true, result: { sent: 0, online: true } });
+    expect(await s.ask("reach.send", NOTE, "klaptop")).toMatchObject({ ok: true, result: { online: true, devices: [] } });
     expect(s.seen.net).toHaveLength(0);
-    expect((await s.ask("reach.send", { ...NOTE, force: true }, "klaptop")).result).toMatchObject({ sent: 1, online: true });
+    expect((await s.ask("reach.send", { ...NOTE, force: true }, "klaptop")).result).toMatchObject({ online: true, devices: [expect.any(String)] });
   });
 
   it("служба пушей ответила «подписки нет»: только что записанное устройство остаётся, старше минуты — убрано; чужому человеку пуш не идёт", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
-    expect((await s.ask("reach.send", { ...NOTE, to: "~oleg@example.com" }, "klaptop")).result).toMatchObject({ sent: 0, online: false });
+    expect((await s.ask("reach.send", { ...NOTE, to: "~oleg@example.com" }, "klaptop")).result).toEqual({ online: false, devices: [] });
     expect(s.seen.net).toHaveLength(0);
     s.state.net = () => new Response("push subscription has unsubscribed or expired.", { status: 410 });
     // чьё: бэклог 3 дек. («новое устройство уведомлений убрано по 410»): служба пушей узнаёт новую подписку не сразу —
     // отказ только что записанной подписке её не снимает; принятый пуш называет устройство в ответе
-    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ sent: 0, online: false, devices: [] });
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [] });
     expect(await devices(s)).toHaveLength(1);
     s.state.net = () => new Response(null, { status: 201 });
-    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ sent: 1, online: false, devices: [(await devices(s))[0]!.id] });
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [(await devices(s))[0]!.id] });
     // подписка старше минуты: «подписки нет» — снятие
     s.state.net = () => new Response("push subscription has unsubscribed or expired.", { status: 410 });
     const real = Date.now();
     const clock = vi.spyOn(Date, "now").mockImplementation(() => real + 61_000);
     const logged: string[] = [];
     const spy = vi.spyOn(console, "warn").mockImplementation((...x: unknown[]) => void logged.push(x.join(" ")));
-    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ sent: 0, online: false });
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [] });
     spy.mockRestore();
     clock.mockRestore();
     expect(await devices(s)).toHaveLength(0);
@@ -74,7 +74,7 @@ describe("связь с людьми: веб-пуш", () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
     s.state.dead.add("kanya1");
-    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ sent: 0, online: false });
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [] });
     expect(s.seen.net).toHaveLength(0);
     s.state.dead.clear();
     expect(await devices(s)).toHaveLength(0);
@@ -167,7 +167,7 @@ describe("связь с людьми: Telegram", () => {
     const s = await withBot();
     await link(s, { id: 500 }, 9);
     s.seen.net.length = 0;
-    expect((await s.ask("reach.send", { to: "~anya@example.com", title: "Нужен доступ", text: "какой адрес стенда?" }, "klaptop", "site@laptop")).result).toMatchObject({ sent: 1, online: false });
+    expect((await s.ask("reach.send", { to: "~anya@example.com", title: "Нужен доступ", text: "какой адрес стенда?" }, "klaptop", "site@laptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
     expect(calls(s)[0]).toEqual(["createForumTopic", { chat_id: 500, name: "site@laptop" }]);
   });
 
@@ -181,7 +181,7 @@ describe("связь с людьми: Telegram", () => {
     expect(await devices(s)).toHaveLength(1);
 
     s.seen.net.length = 0;
-    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ sent: 1, online: false });
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
     expect(calls(s)).toEqual([
       ["createForumTopic", { chat_id: 500, name: "site@laptop" }],
       ["sendMessage", { chat_id: 500, text: "site@laptop спрашивает\n\nКакую ветку выкладывать?", message_thread_id: 77 }],
@@ -329,7 +329,7 @@ describe("связь с людьми: Telegram", () => {
     await link(s, { id: 500 }, 9);
     const before = s.state.net;
     s.state.net = (url, init) => (url.endsWith("/sendMessage") ? Response.json({ ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }) : before(url, init));
-    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ sent: 0, online: false });
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [] });
     expect(await devices(s)).toHaveLength(0);
   });
 

@@ -129,10 +129,10 @@ export type DeviceRow = z.infer<typeof DeviceRow>;
 /** Позвать человека: служба сама смотрит, на связи ли он; на связи — не шлёт. */
 export const reachSend = request("reach.send", {
   owner: "reach", target: "service",
-  tool: "Написать человеку флота. Бери, когда нужен человек: вопрос, новость, просьба; обычный ответ он видит в ленте сессии и так. to — человек вида ~a@b.c, title — заголовок, text — сообщение. Уйдёт на его телефон и в Telegram, если страница у него не открыта; force — слать в любом случае. Ответ человека из Telegram придёт в твою сессию. Ответ: sent — на сколько устройств ушло, online — открыта ли у него страница.", example: {"to":"~a@b.c","title":"Нужен доступ","text":"Не могу зайти на стенд: какой адрес?"},
+  tool: "Написать человеку флота. Бери, когда нужен человек: вопрос, новость, просьба; обычный ответ он видит в ленте сессии и так. to — человек вида ~a@b.c, title — заголовок, text — сообщение. Уйдёт на его телефон и в Telegram, если страница у него не открыта; force — слать в любом случае. Ответ человека из Telegram придёт в твою сессию. Ответ: devices — устройства, принявшие сообщение (пусто — не ушло никуда), online — открыта ли у него страница.", example: {"to":"~a@b.c","title":"Нужен доступ","text":"Не могу зайти на стенд: какой адрес?"},
   input: z.object({ to: Person, title: z.string(), text: z.string(), callsign: Callsign.optional(), kind: z.enum(["ask", "done", "failed", "message", "alert"]).optional(), force: z.boolean().optional(), /** номер вопроса и подписи вариантов: ответ кнопками */ ask: z.string().optional(), options: z.array(z.string()).optional() }),
-  /** devices — устройства, чья служба приняла пуш: sent — их число */
-  output: z.object({ sent: z.number(), online: z.boolean(), devices: z.array(z.string()) }),
+  /** devices — устройства, принявшие сообщение: у подписки браузера — её служба пушей приняла пуш */
+  output: z.object({ online: z.boolean(), devices: z.array(z.string()) }),
 });
 export const reachKey = request("reach.key", { owner: "reach", target: "service", input: Empty, output: z.object({ key: z.string() }) });
 export const reachSubscribe = request("reach.subscribe", {
