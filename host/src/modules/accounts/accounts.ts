@@ -108,6 +108,10 @@ export function make(): Module {
   /** «полон»: при скольких вызовах в полёте Claude отказал аккаунту */
   const full = new Map<string, number>();
   let loading: Promise<void> | null = null;
+  /** номер чтения аккаунтов: кадр «ключи изменились» и восстановление связи его меняют — чтение, начатое раньше, в память и запись ничего не кладёт */
+  let epoch = 0;
+  /** хвост значения, под которым токен аккаунта прочитан (или в нём отказано): хвост в списке ключей другой — токен устарел */
+  const tails = new Map<string, string | undefined>();
   /** когда аккаунт последний раз назвал свои окна — этой машине или, по словам службы ключей, любой машине флота */
   const seen = new Map<string, number>();
   /** когда эта машина последний раз сообщала окна аккаунта флоту */
@@ -173,32 +177,50 @@ export function make(): Module {
   /** Аккаунты флота обоих видов: имена, режимы каналов и окна — из списка ключей, токены — в память. Токен выключенного аккаунта не берётся.
    *  Один запрос на всех, кто ждёт. */
   function load(): Promise<void> {
-    loading ??= (async () => {
+    if (loading) return loading;
+    const mine = epoch;
+    const stale = () => mine !== epoch;
+    // устаревшее чтение своего не оставило: кто его ждал, ждёт чтение, начатое после смены ключей
+    const next = () => (stale() ? loading ?? undefined : undefined);
+    const read = (async () => {
       try {
         const { keys, order, routes } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
+        if (stale()) return;
         const rows = keys.filter((k) => isAccount(k.protocol));
         const kindOfRow = (k: (typeof rows)[number]) => k.protocol as AccountKind;
         // все каналы выключены — аккаунт выключен: его токен машина не берёт
         const on = rows.filter((k) => !isOff({ channels: k.channels, kind: kindOfRow(k) }));
-        // токен со сроком (аккаунт Antigravity) берётся заново, когда срок вышел; умерший вход до кадра «ключи изменились» не спрашивается
-        await Promise.all(on.filter((k) => !dead.has(k.name) && (!tokens.has(k.name) || expired(k.name))).map(async (k) => {
+        // токен берётся заново, когда хвост значения в списке ключей сменился или срок (аккаунт Antigravity) вышел;
+        // умерший вход до смены хвоста или кадра «ключи изменились» не спрашивается
+        const renewed = (k: (typeof rows)[number]) => tails.has(k.name) && tails.get(k.name) !== k.tail;
+        await Promise.all(on.filter((k) => renewed(k) || (!dead.has(k.name) && (!tokens.has(k.name) || expired(k.name)))).map(async (k) => {
           try {
             const v = await limit(host.call(keysValue, { name: k.name }), READ_MS, `токен ${k.name}: службы не ответили`);
+            if (stale()) return;
             tokens.set(k.name, v.value);
+            tails.set(k.name, k.tail);
+            dead.delete(k.name);
             if (v.base) bases.set(k.name, v.base);
+            else bases.delete(k.name);
             if (v.until) untils.set(k.name, v.until);
+            else untils.delete(k.name);
           } catch (e) {
+            if (stale()) return;
             // отказ в токене одного аккаунта чтение остальных не срывает
             const r = e as Refusal;
+            // токен прежнего хвоста уже не годен: в памяти не остаётся
+            if (renewed(k)) (tokens.delete(k.name), bases.delete(k.name), untils.delete(k.name), tails.delete(k.name), dead.delete(k.name));
             if (r.word !== "bad_token") return void host.log.warn("accounts", { account: k.name, why: `токен ${k.name} не прочитан: ${say(e)}` });
             // вход аккаунта умер: аккаунт выбыл из выбора с причиной, как ключ провайдера
             const why = `${r.why ?? `${k.name}: вход не принят`} — войдите в аккаунт заново и запишите ключ во «Флоте»`;
             dead.set(k.name, new Refusal("bad_token", why));
+            tails.set(k.name, k.tail);
             (tokens.delete(k.name), bases.delete(k.name), untils.delete(k.name));
             host.log.error("account.token", { account: k.name, word: "bad_token", why });
           }
         }));
-        for (const n of [...tokens.keys()]) if (!on.some((k) => k.name === n)) (tokens.delete(n), bases.delete(n), untils.delete(n));
+        if (stale()) return;
+        for (const n of [...tails.keys()]) if (!on.some((k) => k.name === n)) (tokens.delete(n), bases.delete(n), untils.delete(n), tails.delete(n), dead.delete(n));
         write((all) => {
           for (const k of rows) {
             const was = all[k.name];
@@ -216,10 +238,14 @@ export function make(): Module {
         });
         void shelf().update((b = { accounts: {} }) => ({ accounts: b.accounts, ...(order ? { order } : {}), ...(routes?.length ? { routes: Object.fromEntries(routes.map((r) => [r.project, { accounts: r.accounts, ...(r.strategy ? { strategy: true } : {}) }])) } : {}) }));
       } finally {
-        loading = null;
+        if (!stale()) loading = null;
       }
     })();
-    return loading;
+    const me: Promise<void> = read.then(next, (e) => {
+      if (stale()) return next();
+      throw e;
+    });
+    return (loading = me);
   }
 
   /** Побудка одна на машину: на ближайший сброс закрытого окна. По ней сессии, чей ход оборвался без годного аккаунта, продолжают сами. */
@@ -614,6 +640,19 @@ export function make(): Module {
     write((all) => { if (all[name]) fn(all[name]!); });
   }
 
+  /** Ключи флота сменили: значения забыты, аккаунты перечитаны; чтение, начатое раньше, своего не запишет. Ждавшие сессии продолжают на новом аккаунте. */
+  function reread(): void {
+    epoch++;
+    loading = null;
+    values.clear();
+    untils.clear();
+    dead.clear();
+    tokens.clear();
+    bases.clear();
+    tails.clear();
+    void load().then(() => (enforce(), revive(), plan()), (e) => host.log.warn("accounts", { why: `аккаунты Claude не перечитаны: ${say(e)}` }));
+  }
+
   const api: AccountsApi = {
     squeeze(s) {
       const c = cacheOfSession(s);
@@ -855,15 +894,10 @@ export function make(): Module {
         swapped.delete(callsign);
       },
       changed(what) {
-        if (what !== "keys") return;
-        // ключи флота сменили: значения забыты, аккаунты перечитаны; ждавшие сессии продолжают на новом аккаунте
-        values.clear();
-        untils.clear();
-        dead.clear();
-        tokens.clear();
-        bases.clear();
-        void load().then(() => (enforce(), revive(), plan()), (e) => host.log.warn("accounts", { why: `аккаунты Claude не перечитаны: ${say(e)}` }));
+        if (what === "keys") reread();
       },
+      // связь с флотом восстановилась: кадр «ключи изменились» мог пройти мимо — значения ключей и аккаунты читаются заново
+      linked: reread,
     },
     requests: {
       async "account.list"(i: { fresh?: boolean }) {
