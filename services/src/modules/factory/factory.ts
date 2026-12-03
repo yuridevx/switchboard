@@ -405,9 +405,14 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
     if (st?.woke) await run(env, w, fleet, project, trace);
     return;
   }
-  if (post?.context === "thread" || post?.context === "fresh") await d.run("INSERT INTO talks (session, n, key) VALUES (?1, ?2, ?3) ON CONFLICT (session) DO UPDATE SET n = ?2, key = ?3", session, s.n, s.key);
+  // прошлый тикет сессии поста знает и пост, чей разговор продолжается: строка выдачи называет прежний предмет при любом правиле
+  if (post) await d.run("INSERT INTO talks (session, n, key) VALUES (?1, ?2, ?3) ON CONFLICT (session) DO UPDATE SET n = ?2, key = ?3", session, s.n, s.key);
   await set(env, fleet, { id: timer(project, s.n), kind: TERM, at: s.until!, input: { project, n: s.n } });
-  await trail(env, w, fleet, project, now_, "given", FACTORY, "", { ...(clear ? { clear: true } : {}), ...(s.key ? { key: s.key } : {}) });
+  await trail(env, w, fleet, project, now_, "given", FACTORY, "", {
+    ...(clear ? { clear: true } : {}), ...(s.key ? { key: s.key } : {}),
+    // замер правил разговора по живым тикетам: правило поста, прежний предмет сессии, тот же ли это тикет
+    ...(post ? { context: post.context ?? "keep", ...(talk?.key ? { was: talk.key } : {}), ...(talk?.n === s.n ? { again: true } : {}) } : {}),
+  });
 }
 
 /** Раздать готовое. Место берётся одной записью — два одновременных события не запустят тикет дважды. У сессии один тикет в работе.
