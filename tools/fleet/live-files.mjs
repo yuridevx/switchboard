@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { answerOf, callsOf, check } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { said as has, say, tool, turn as script } from "./turn.mjs";
 
 const BIG_MB = Number(process.env.SB2_BIG_MB ?? 100);
 const sha = (file) => new Promise((done, fail) => {
@@ -91,7 +91,7 @@ await check(async (t) => {
     fs.writeFileSync(file, word + "\n");
     const up = await uploadFromPage(file, script(tool("Read", { file_path: `${s.cwd}/uploads/secret.txt` }), say("в файле: {итог 1}")));
     const reply = await s.ended(up.uuid);
-    if (!reply.text.includes(word)) throw new Error(`в ответе нет содержимого файла: ${reply.text.slice(0, 120)}`);
+    if (!has(reply.text, word)) throw new Error(`в ответе нет содержимого файла: ${reply.text.slice(0, 120)}`);
     return word;
   });
 
