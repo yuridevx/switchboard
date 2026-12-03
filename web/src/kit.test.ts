@@ -218,6 +218,36 @@ describe("панель сайта: карточка разбора", () => {
     expect(whole.$<any>(".sb-pop")?.dataset.part).toBe("queue-rule");
   });
 
+  // чьё: дизайн «Карточка на слово человека», слово пользователя 3 дек.
+  it("эталон 8а · несколько секций: адрес с part=а&part=б → видны обе в порядке страницы, остальное спрятано; названа одна из двух, которой нет, — видна вторая", async () => {
+    const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=order-rule&part=queue-rule", frame: "sb-card", parts: PARTS });
+    const off = (x: typeof s) => ["queue", "order", "wrap", "main", "hd", "ft"].map((id) => x.$<any>("#" + id).classList.contains("sb-off"));
+    expect(off(s)).toEqual([false, false, false, false, true, true]);
+    expect(s.doc.documentElement.classList.contains("sb-at")).toBe(true);
+    const one = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=gone-rule&part=order-rule", frame: "sb-card", parts: PARTS });
+    expect(off(one)).toEqual([true, false, false, false, true, true]);
+  });
+
+  // чьё: дизайн «Карточка на слово человека», секция «Служебное — отдельно, слово — о секции»
+  it("эталон 8б · слово о секции: комментарий у строки внутри секции-части назван «заголовок секции · строка», у самой секции — её заголовком; пульту — имя секции", async () => {
+    const TITLED = PARTS.map((p) => ({ ...p, title: p.id === "order-rule" ? "Порядок" : "Очередь поста" }));
+    const s = await site({ comments: true, marks: false }, DOC, {}, { at: "?part=order-rule&part=queue-rule", frame: "sb-card", parts: TITLED });
+    // слово из пульта о секции целиком
+    s.host({ sb: "note", id: "order-rule", text: "не закрепляй" });
+    await vi.waitFor(() => expect(s.base.comments).toHaveLength(1));
+    expect(s.base.comments[0]).toMatchObject({ block: "order", label: "Порядок", text: "не закрепляй" });
+    await vi.waitFor(() => expect(s.told("notes").some((m: any) => m.new && m.part === "order-rule")).toBe(true));
+    // слово у строки внутри другой секции: режим комментария, нажатие на строку, текст
+    s.host({ sb: "c" });
+    s.click(s.$("#urgent"));
+    const box = s.$<any>(".sb-pop textarea");
+    box.value = "1 из вариантов";
+    s.key("Enter", "Enter", box);
+    await vi.waitFor(() => expect(s.base.comments).toHaveLength(2));
+    expect(s.base.comments[1]).toMatchObject({ block: "queue", label: "Очередь поста · срочный встаёт впереди", text: "1 из вариантов" });
+    await vi.waitFor(() => expect(s.told("notes").some((m: any) => m.new && m.part === "queue-rule")).toBe(true));
+  });
+
   // чьё: дизайн „Разбор карточками“, принят 1 дек.
   it("эталон 9 · высота: страница одной секции в рамке пульта → родителю {sb: size, h}; без part — нет", async () => {
     const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=queue-rule", frame: "sb-card", parts: PARTS });
