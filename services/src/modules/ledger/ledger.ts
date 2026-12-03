@@ -1,6 +1,6 @@
 // Журнал флота: выкладки, входы, сбои частей.
-import { type LedgerEvent, newId, type Who } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
+import { ledgerAdd, ledgerRead, type LedgerEvent, newId, type Who } from "@sb/protocol";
+import { type Env, type Module, on } from "../../env.ts";
 import { records } from "../../records.ts";
 import { PART_FAILS, partFailed } from "../obs/contract.ts";
 
@@ -40,14 +40,14 @@ const visible = (who: Who) => (s: Stored) => who.admin || !s.machine || who.mach
 
 export const ledger: Module = {
   name: NAME,
-  handlers: {
-    async "ledger.add"(i: { what: string; machine?: string; callsign?: string; text?: string; data?: unknown }, ctx: Ctx) {
+  handlers: [
+    on(ledgerAdd, async (i, ctx) => {
       await record(ctx.env, ctx.fleet, { ...i, who: ctx.who.addr, trace: ctx.trace });
       // сбой части — ещё и в наблюдение: сводка здоровья и оповещение админам
       if (PART_FAILS.includes(i.what)) ctx.after(partFailed(ctx.env, ctx.fleet, ctx, { what: i.what, who: ctx.who.addr, machine: i.machine, text: i.text }));
       return {};
-    },
-    async "ledger.read"(i: { before?: number; after?: number; limit?: number; what?: string; machine?: string }, ctx: Ctx) {
+    }),
+    on(ledgerRead, async (i, ctx) => {
       const limit = Math.min(i.limit ?? 100, 500);
       // after — чтение вперёд: события новее этого времени, от старых к новым
       const forward = i.after !== undefined;
@@ -57,6 +57,6 @@ export const ledger: Module = {
       if (i.machine) (where.push("machine = ?"), params.push(i.machine));
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY ${forward ? "at ASC, id ASC" : "at DESC, id DESC"} LIMIT ?`, ...params, limit + 1);
       return { events: got.slice(0, limit).filter(visible(ctx.who)).map(event), more: got.length > limit };
-    },
-  },
+    }),
+  ],
 };

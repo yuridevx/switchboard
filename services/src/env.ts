@@ -1,7 +1,7 @@
 import { logger } from "@sb/protocol";
 // Окружение Worker'а служб и то, что получает обработчик модуля.
 import type { PlatformApi } from "@sb/platform";
-import type { Logger, Who } from "@sb/protocol";
+import type { Logger, RequestDef, Who } from "@sb/protocol";
 import type { Records, Spent } from "./records.ts";
 
 /** Вход платформы по её договору. */
@@ -70,12 +70,24 @@ export interface Outside {
   log: Logger;
 }
 
+/** Обработчик, привязанный к запросу договора: имя — из определения запроса. */
+export interface Bound {
+  name: string;
+  run(input: unknown, ctx: Ctx): Promise<unknown>;
+}
+
+/** Привязать обработчик к запросу договора: ввод — то, что отдала схема ввода, ответ — по схеме ответа. Формы рядом руками не пишутся. */
+export function on<I, O>(def: RequestDef<I, O>, fn: (input: I, ctx: Ctx) => Promise<NoInfer<O>>): Bound {
+  return { name: def.name, run: fn as Bound["run"] };
+}
+
+// обработчик под строкой имени — у модулей, ещё не переведённых на on(): уходит вместе с последним из них
 export type Handler = (input: any, ctx: Ctx) => Promise<unknown>;
 
 /** Модуль служб: имя, схема своих записей и обработчики своих имён договора. */
 export interface Module {
   name: string;
-  handlers: Record<string, Handler>;
+  handlers: Bound[] | Record<string, Handler>;
 }
 
 /** Что можно подменить на входе: платформа и сеть. */
