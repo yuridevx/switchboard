@@ -706,7 +706,7 @@ func (o *ownerConn) read(until string) (out string, exit *heldExit) {
 // и канал его выхода.
 func holdApp(t *testing.T, home, id, owner string, env ...string) (heldFile, <-chan struct{}) {
 	t.Helper()
-	cmd := exec.Command(self(), "hold", "--id", id, "--owner", owner, "--", self(), "app")
+	cmd := exec.Command(self(), "hold", "--id", id, "--owner", owner, "--", self(), "app", "--pass", testKey)
 	cmd.Env = append(append(os.Environ(), "SB_HOME="+home, "SB_FLEET=home", "SB_MACHINE=win"), env...)
 	out, err := cmd.StdoutPipe()
 	if err == nil {

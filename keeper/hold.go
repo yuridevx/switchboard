@@ -186,7 +186,8 @@ func (h *holder) serve() error {
 		return err
 	}
 	defer os.Remove(file)
-	h.line("note", "hold", "pid", cmd.Process.Pid, "cmd", strings.Join(h.spec.cmd, " "))
+	// в журнал — имя программы, а не строка запуска: в её аргументах бывает пропуск
+	h.line("note", "hold", "pid", cmd.Process.Pid, "program", filepath.Base(h.spec.cmd[0]))
 	os.Stdout.Write(append(b, '\n'))
 	os.Stdout.Close()
 

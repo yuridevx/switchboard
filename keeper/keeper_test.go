@@ -588,6 +588,10 @@ func TestHolderProtocol(t *testing.T) {
 	}
 	o.c.Close()
 	waitChan(t, "держатель вышел", exited)
+	// строка запуска в журнал не идёт — в ней пропуск; идёт имя программы
+	if j := journalText(home); strings.Contains(j, testKey) || !strings.Contains(j, `"program":"`+filepath.Base(self())+`"`) {
+		t.Fatalf("журнал держателя: %s", j)
+	}
 }
 
 // Новый хозяин вытесняет прежнего; «убей» — выход с сигналом.
