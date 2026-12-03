@@ -177,7 +177,10 @@ func fakeKid(depth int, own bool) {
 	if depth > 1 {
 		spawnKid(depth-1, own)
 	}
-	select {}
+	// ждёт вечно своей трубы: пустой select среда Go без других горутин (адреса стенда нет) считает тупиком и завершает процесс
+	r, w, _ := os.Pipe()
+	defer w.Close()
+	r.Read(make([]byte, 1))
 }
 
 // fakeHost — Host сборки: поведение — в тексте его main.ts. ok — говорит «готов» строкой договора и живёт до закрытия ввода; crash —
