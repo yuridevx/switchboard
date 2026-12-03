@@ -19,7 +19,7 @@ import { appendSteps, readSteps, stamp } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
-const [fleet = "test", device = "cli", machine = "devbox", second = "wsl"] = process.argv.slice(2);
+const [fleet = "test", device = "cli", machine = "dev-win", second = "dev-lin"] = process.argv.slice(2);
 // одна проверка списка — по названию: SB2_ONLY="смена модели"
 const only = process.env.SB2_ONLY ?? "";
 const prod = process.env.SB2_ENV === "prod";
