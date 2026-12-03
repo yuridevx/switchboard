@@ -39,6 +39,16 @@ describe("вход служб", () => {
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: true, result: { value: "sk-secret-1234" } });
   });
 
+  it("запрос только с устройства: пропуск машины и сессия админа от её имени — forbidden; устройство не админа — forbidden; устройство админа проходит права", async () => {
+    const s = stand();
+    const repos = { repos: ["yuridevx/switchboard"] };
+    expect(await s.ask("repos.set", repos, "klaptop")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "klaptop", "site@laptop")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    // обработчика у хозяина ещё нет: отказ словом входа после прав — запрос права прошёл
+    expect(await s.ask("repos.set", repos, "kyura1")).toMatchObject({ ok: false, error: "unknown_request" });
+  });
+
   it("запрос сессии на чужой машине — forbidden, кадр не доставлен", async () => {
     const s = stand();
     expect(await s.ask("message", { to: "site@oleg-mac", text: "привет" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });

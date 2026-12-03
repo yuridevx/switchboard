@@ -14,6 +14,8 @@ export interface RequestDef<I = unknown, O = unknown> {
   admin?: boolean;
   /** только машина (Host или Keeper своим пропуском) */
   machineOnly?: boolean;
+  /** только устройство человека: пропуск машины и сессия от её имени не проходят */
+  deviceOnly?: boolean;
   /** только владелец машины адресата или админ флота */
   ownerOnly?: boolean;
   /** без пропуска (приём приглашения) */
@@ -48,7 +50,7 @@ function add<D extends AnyDef>(d: D): D {
 
 export function request<I, O>(
   name: string,
-  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; input: z.ZodType<I>; output: z.ZodType<O> },
+  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; input: z.ZodType<I>; output: z.ZodType<O> },
 ): RequestDef<I, O> {
   return add({ kind: "request", name, ...d });
 }
