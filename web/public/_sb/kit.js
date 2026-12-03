@@ -15,6 +15,8 @@
 // включает клавиша C или долгое нажатие пальцем на элемент — на самой странице или в пульте, который её передаёт ({sb: "c"});
 // меток «просмотрено» у страницы документа нет — они только у сайтов; о каждой перемене в комментариях страница говорит пульту ({sb: "notes"}). Ссылку на другую страницу того же
 // сайта в рамке тоже открывает пульт ({sb: "to", href}).
+// Пояснение узла или стрелки — атрибут data-tip: нажатие открывает его пузырём над узлом; так на документе, в карточке одной
+// секции и на сайте, и своего скрипта пояснений страница не несёт.
 // Страница, которая сама перерисовала свои элементы, зовёт sb.fresh() — панель перечитывает части.
 // У сайта бывает много страниц: комментарии и метки «просмотрено» помнят свою страницу — путь файла на сайте.
 // Миниатюра — та же страница с ?thumb=1 в адресе: выноски есть, кнопок нет; у страницы в миниатюре на <html> стоит класс sb-thumb,
@@ -67,6 +69,11 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-pop { max-height: calc(100vh - 16px); overflow-y: auto; }
 .sb-pop > * { flex: none; }
 .sb-pop p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sb-pop.sb-tip { width: max-content; max-width: min(340px, calc(100vw - 16px)); max-height: none; overflow: visible; background: var(--sb-fg); color: var(--sb-bg); border: 0; padding: 8px 12px; font-size: 13.5px; }
+.sb-tip::after { content: ""; position: absolute; left: var(--sb-ax, 50%); margin-left: -6px; border: 6px solid transparent; }
+.sb-tip.sb-up::after { top: 100%; border-top-color: var(--sb-fg); }
+.sb-tip.sb-down::after { bottom: 100%; border-bottom-color: var(--sb-fg); }
+[data-tip] { cursor: pointer; }
 .sb-pop .sb-dim { color: var(--sb-muted); font-size: 12.5px; }
 .sb-pop textarea { width: 100%; box-sizing: border-box; min-height: 64px; font: inherit; color: var(--sb-fg); background: var(--sb-bg); border: 1.5px solid var(--sb-go); border-radius: 9px; padding: 8px 10px; resize: vertical; }
 .sb-pop button { align-self: flex-start; color: var(--sb-fg); background: var(--sb-soft); border: none; border-radius: 8px; padding: 5px 10px; }
@@ -160,22 +167,47 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
 
   const light = (e) => { hot?.classList.remove("sb-hot"); hot = e; hot?.classList.add("sb-hot"); };
   const setMode = (m) => { mode = m; document.body.classList.toggle("sb-c", m === "c"); if (!m) light(null); draw(); };
-  const closePop = () => { pop.remove(); delete pop.dataset.part; light(null); if (ONLY) height(); };
+  const closePop = () => { pop.remove(); delete pop.dataset.part; tipOf = null; light(null); if (ONLY) height(); };
   /** Место элемента на странице: метка — у его правого верхнего угла. */
   const spot = (e) => { const r = e.getBoundingClientRect(); return { x: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY }; };
   /** Пузырь встаёт у элемента и целиком остаётся в окне: под элементом; не помещается — над ним; не помещается и там — у нижнего
    *  края окна. По ширине — под правым краем элемента, но не за краями окна. Элемент, ушедший за край окна или своей области
    *  прокрутки, сначала подтягивается на вид; у элемента больше окна пузырь стоит у его видимой части. */
-  const place = (e, at = e) => {
-    kit.append(pop); light(e);
+  const place = (e, at = e, tip = false) => {
+    pop.classList.toggle("sb-tip", tip);
+    kit.append(pop); light(tip ? null : e);
     e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
     const r = at.getBoundingClientRect(), vw = document.documentElement.clientWidth || innerWidth, vh = innerHeight, w = pop.offsetWidth, h = pop.offsetHeight;
-    const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh), right = Math.min(Math.max(r.right, 0), vw);
-    const y = bottom + 8 + h <= vh - 8 ? bottom + 8 : top - 8 - h >= 8 ? top - 8 - h : Math.max(8, vh - h - 8);
-    pop.style.left = Math.max(8, Math.min(right - w / 2, vw - w - 8)) + scrollX + "px";
-    // в карточке одной секции места над и под элементом нет: пузырь встаёт под секцией, и карточка вырастает на него
-    pop.style.top = (ONLY ? Math.ceil(document.body.getBoundingClientRect().bottom) : y) + scrollY + "px";
+    const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh), left = Math.min(Math.max(r.left, 0), vw), right = Math.min(Math.max(r.right, 0), vw);
+    const under = bottom + 8 + h <= vh - 8, above = top - 8 - h >= 8;
+    // пояснение узла — над ним: глаза остаются на узле; нет места сверху — под ним. Остальное — под элементом, потом над ним
+    const up = tip ? above || !under : !under && above;
+    const y = up && above ? top - 8 - h : !up && under ? bottom + 8 : Math.max(8, vh - h - 8);
+    // пояснение стоит по середине узла, хвостик показывает на него; остальное — под правым краем элемента
+    const mid = tip ? (left + right) / 2 : right, x = Math.max(8, Math.min(mid - w / 2, vw - w - 8));
+    pop.style.left = x + scrollX + "px";
+    pop.classList.toggle("sb-up", tip && up); pop.classList.toggle("sb-down", tip && !up);
+    if (tip) pop.style.setProperty("--sb-ax", Math.max(12, Math.min(mid - x, w - 12)) + "px");
+    // в карточке одной секции комментарий встаёт под секцией, и карточка вырастает на него; пояснение — у своего узла
+    pop.style.top = (ONLY && !tip ? Math.ceil(document.body.getBoundingClientRect().bottom) : y) + scrollY + "px";
     if (ONLY) height();
+  };
+  /** Пояснение узла или стрелки (data-tip) — тем же пузырём, над узлом. Повторное нажатие на тот же узел закрывает. */
+  let tipOf = null;
+  const openTip = (e) => {
+    if (tipOf === e) return closePop();
+    closePop(); sel = null;
+    pop.replaceChildren(el("p", "", e.dataset.tip));
+    tipOf = e;
+    place(e, e, true);
+  };
+  /** Узел с пояснением под нажатием. Не узел: элемент, который сам часть документа, — у него пузырь части с теми же словами;
+   *  ссылка вглубь внутри узла — нажатие ведёт по ней. */
+  const tipAt = (t) => {
+    const e = t.closest("[data-tip]");
+    if (!e || !e.dataset.tip || (e.dataset.part && parts.has(e.dataset.part))) return null;
+    const to = t.closest("[data-to], a[href]");
+    return to && to !== e && e.contains(to) ? null : e;
   };
   const fail = (e) => { error = e.message; draw(); };
   /** Комментарий к элементу — строка базы сайта; пульт узнаёт о ней и отправляет сессии. */
@@ -247,8 +279,8 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   };
 
   const draw = () => {
-    // панель встаёт на страницу, когда ей есть что держать: комментарии, метки или части документа
-    if (!kit.isConnected && (SB.comments || SB.marks || parts.size)) document.body.append(kit);
+    // панель встаёт на страницу, когда ей есть что держать: комментарии, метки, части документа или пояснения узлов
+    if (!kit.isConnected && (SB.comments || SB.marks || parts.size || document.querySelector("[data-tip]"))) document.body.append(kit);
     if (SB.marks) for (const b of marked) b.classList.toggle("sb-new", !viewed(b));
     // часть сняли — элемент снова обычный
     for (const e of document.querySelectorAll("[data-part-state]")) if (!inKit(e) && !parts.has(e.dataset.part)) delete e.dataset.partState;
@@ -344,6 +376,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     const t = e.target;
     if (!(t instanceof Element) || inKit(t)) return;
     if (!mode) {
+      // пояснение узла — панели: своему скрипту страницы нажатие не достаётся, двух плашек не будет
+      const tip = tipAt(t);
+      if (tip) { e.stopPropagation(); return openTip(tip); }
       const st = t.closest("[data-part]");
       if (!ONLY && st && parts.has(st.dataset.part)) { e.preventDefault(); e.stopPropagation(); return select(st.dataset.part, false); }
       // ссылка вглубь: место или страница, которые стоят за элементом
