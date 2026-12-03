@@ -107,6 +107,16 @@
   {
    "n": 10,
    "bucket": "безопасность, потеря данных, гонки",
+   "module": "host/core/engine/agy",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-agy-9",
+    "hostcore-engine-agy-10"
+   ]
+  },
+  {
+   "n": 11,
+   "bucket": "безопасность, потеря данных, гонки",
    "module": "services/docs",
    "group": "svca",
    "tasks": [
@@ -115,7 +125,7 @@
    ]
   },
   {
-   "n": 11,
+   "n": 12,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "services/clock",
    "group": "svca",
@@ -125,7 +135,7 @@
    ]
   },
   {
-   "n": 12,
+   "n": 13,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "services/archive",
    "group": "svcb",
@@ -135,7 +145,7 @@
    ]
   },
   {
-   "n": 13,
+   "n": 14,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "web/settings",
    "group": "web",
@@ -145,7 +155,16 @@
    ]
   },
   {
-   "n": 14,
+   "n": 15,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "host/core/history",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-history-4"
+   ]
+  },
+  {
+   "n": 16,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "host/docs",
    "group": "hostb",
@@ -154,7 +173,7 @@
    ]
   },
   {
-   "n": 15,
+   "n": 17,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "services/analytics",
    "group": "svcb",
@@ -163,7 +182,17 @@
    ]
   },
   {
-   "n": 16,
+   "n": 18,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "host/files",
+   "group": "hosta",
+   "tasks": [
+    "hosta-files-1",
+    "hosta-files-6"
+   ]
+  },
+  {
+   "n": 19,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "web/Observe",
    "group": "web",
@@ -173,7 +202,7 @@
    ]
   },
   {
-   "n": 17,
+   "n": 20,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "web/mock",
    "group": "web",
@@ -183,16 +212,16 @@
    ]
   },
   {
-   "n": 18,
+   "n": 21,
    "bucket": "безопасность, потеря данных, гонки",
-   "module": "host/files",
-   "group": "hosta",
+   "module": "host/core/kernel",
+   "group": "hostcore",
    "tasks": [
-    "hosta-files-1"
+    "hostcore-kernel-13"
    ]
   },
   {
-   "n": 19,
+   "n": 22,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "services/sites",
    "group": "svcb",
@@ -201,7 +230,7 @@
    ]
   },
   {
-   "n": 20,
+   "n": 23,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "web/Archive",
    "group": "web",
@@ -210,7 +239,7 @@
    ]
   },
   {
-   "n": 21,
+   "n": 24,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "web/Factory",
    "group": "web",
@@ -219,7 +248,7 @@
    ]
   },
   {
-   "n": 22,
+   "n": 25,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "web/shell",
    "group": "web",
@@ -228,7 +257,7 @@
    ]
   },
   {
-   "n": 23,
+   "n": 26,
    "bucket": "безопасность, потеря данных, гонки",
    "module": "web/speech",
    "group": "web",
@@ -237,7 +266,7 @@
    ]
   },
   {
-   "n": 24,
+   "n": 27,
    "bucket": "границы модулей",
    "module": "web/settings",
    "group": "web",
@@ -250,7 +279,7 @@
    ]
   },
   {
-   "n": 25,
+   "n": 28,
    "bucket": "границы модулей",
    "module": "web/Archive",
    "group": "web",
@@ -263,7 +292,7 @@
    ]
   },
   {
-   "n": 26,
+   "n": 29,
    "bucket": "границы модулей",
    "module": "web/mock",
    "group": "web",
@@ -276,7 +305,7 @@
    ]
   },
   {
-   "n": 27,
+   "n": 30,
    "bucket": "границы модулей",
    "module": "web/Docs",
    "group": "web",
@@ -288,7 +317,7 @@
    ]
   },
   {
-   "n": 28,
+   "n": 31,
    "bucket": "границы модулей",
    "module": "web/session",
    "group": "web",
@@ -300,7 +329,7 @@
    ]
   },
   {
-   "n": 29,
+   "n": 32,
    "bucket": "границы модулей",
    "module": "web/lib",
    "group": "web",
@@ -312,7 +341,7 @@
    ]
   },
   {
-   "n": 30,
+   "n": 33,
    "bucket": "границы модулей",
    "module": "host/machine",
    "group": "hosta",
@@ -323,7 +352,7 @@
    ]
   },
   {
-   "n": 31,
+   "n": 34,
    "bucket": "границы модулей",
    "module": "host/chat",
    "group": "hostb",
@@ -334,7 +363,7 @@
    ]
   },
   {
-   "n": 32,
+   "n": 35,
    "bucket": "границы модулей",
    "module": "host/modules-index",
    "group": "hostb",
@@ -345,7 +374,7 @@
    ]
   },
   {
-   "n": 33,
+   "n": 36,
    "bucket": "границы модулей",
    "module": "web/shell",
    "group": "web",
@@ -356,7 +385,7 @@
    ]
   },
   {
-   "n": 34,
+   "n": 37,
    "bucket": "границы модулей",
    "module": "host/core/contract",
    "group": "hostcore",
@@ -366,7 +395,7 @@
    ]
   },
   {
-   "n": 35,
+   "n": 38,
    "bucket": "границы модулей",
    "module": "services/archive",
    "group": "svcb",
@@ -376,7 +405,7 @@
    ]
   },
   {
-   "n": 36,
+   "n": 39,
    "bucket": "границы модулей",
    "module": "platform/fleet",
    "group": "plat",
@@ -386,7 +415,7 @@
    ]
   },
   {
-   "n": 37,
+   "n": 40,
    "bucket": "границы модулей",
    "module": "platform/machine",
    "group": "plat",
@@ -396,7 +425,7 @@
    ]
   },
   {
-   "n": 38,
+   "n": 41,
    "bucket": "границы модулей",
    "module": "web/fleet",
    "group": "web",
@@ -406,7 +435,7 @@
    ]
   },
   {
-   "n": 39,
+   "n": 42,
    "bucket": "границы модулей",
    "module": "web/Factory",
    "group": "web",
@@ -416,7 +445,7 @@
    ]
   },
   {
-   "n": 40,
+   "n": 43,
    "bucket": "границы модулей",
    "module": "web/chat",
    "group": "web",
@@ -426,7 +455,7 @@
    ]
   },
   {
-   "n": 41,
+   "n": 44,
    "bucket": "границы модулей",
    "module": "web/main",
    "group": "web",
@@ -436,7 +465,7 @@
    ]
   },
   {
-   "n": 42,
+   "n": 45,
    "bucket": "границы модулей",
    "module": "web/_sb",
    "group": "web",
@@ -446,7 +475,7 @@
    ]
   },
   {
-   "n": 43,
+   "n": 46,
    "bucket": "границы модулей",
    "module": "host/core/kernel",
    "group": "hostcore",
@@ -455,7 +484,7 @@
    ]
   },
   {
-   "n": 44,
+   "n": 47,
    "bucket": "границы модулей",
    "module": "host/core/history",
    "group": "hostcore",
@@ -464,7 +493,7 @@
    ]
   },
   {
-   "n": 45,
+   "n": 48,
    "bucket": "границы модулей",
    "module": "host/core/paths",
    "group": "hostcore",
@@ -473,7 +502,7 @@
    ]
   },
   {
-   "n": 46,
+   "n": 49,
    "bucket": "границы модулей",
    "module": "host/core/engine/engine",
    "group": "hostcore",
@@ -482,7 +511,7 @@
    ]
   },
   {
-   "n": 47,
+   "n": 50,
    "bucket": "границы модулей",
    "module": "host/core/engine/memory",
    "group": "hostcore",
@@ -491,7 +520,7 @@
    ]
   },
   {
-   "n": 48,
+   "n": 51,
    "bucket": "границы модулей",
    "module": "host/proxy",
    "group": "hosta",
@@ -500,7 +529,7 @@
    ]
   },
   {
-   "n": 49,
+   "n": 52,
    "bucket": "границы модулей",
    "module": "host/work",
    "group": "hostb",
@@ -509,7 +538,7 @@
    ]
   },
   {
-   "n": 50,
+   "n": 53,
    "bucket": "границы модулей",
    "module": "host/profiles",
    "group": "hostb",
@@ -518,7 +547,7 @@
    ]
   },
   {
-   "n": 51,
+   "n": 54,
    "bucket": "границы модулей",
    "module": "services/factory",
    "group": "svca",
@@ -527,7 +556,7 @@
    ]
   },
   {
-   "n": 52,
+   "n": 55,
    "bucket": "границы модулей",
    "module": "services/analytics",
    "group": "svcb",
@@ -536,7 +565,7 @@
    ]
   },
   {
-   "n": 53,
+   "n": 56,
    "bucket": "границы модулей",
    "module": "services/hooks",
    "group": "svcb",
@@ -545,7 +574,7 @@
    ]
   },
   {
-   "n": 54,
+   "n": 57,
    "bucket": "границы модулей",
    "module": "services/prefs",
    "group": "svcb",
@@ -554,7 +583,7 @@
    ]
   },
   {
-   "n": 55,
+   "n": 58,
    "bucket": "границы модулей",
    "module": "services/index",
    "group": "svcb",
@@ -563,7 +592,7 @@
    ]
   },
   {
-   "n": 56,
+   "n": 59,
    "bucket": "границы модулей",
    "module": "services/core/entrance",
    "group": "svcb",
@@ -572,7 +601,7 @@
    ]
   },
   {
-   "n": 57,
+   "n": 60,
    "bucket": "границы модулей",
    "module": "services/core/env",
    "group": "svcb",
@@ -581,7 +610,7 @@
    ]
   },
   {
-   "n": 58,
+   "n": 61,
    "bucket": "границы модулей",
    "module": "protocol/define",
    "group": "plat",
@@ -590,7 +619,7 @@
    ]
   },
   {
-   "n": 59,
+   "n": 62,
    "bucket": "границы модулей",
    "module": "protocol/picture",
    "group": "plat",
@@ -599,7 +628,7 @@
    ]
   },
   {
-   "n": 60,
+   "n": 63,
    "bucket": "границы модулей",
    "module": "web/Fleet",
    "group": "web",
@@ -608,7 +637,7 @@
    ]
   },
   {
-   "n": 61,
+   "n": 64,
    "bucket": "границы модулей",
    "module": "web/Settings",
    "group": "web",
@@ -617,7 +646,7 @@
    ]
   },
   {
-   "n": 62,
+   "n": 65,
    "bucket": "границы модулей",
    "module": "web/Machine",
    "group": "web",
@@ -626,7 +655,7 @@
    ]
   },
   {
-   "n": 63,
+   "n": 66,
    "bucket": "границы модулей",
    "module": "web/Spend",
    "group": "web",
@@ -635,7 +664,7 @@
    ]
   },
   {
-   "n": 64,
+   "n": 67,
    "bucket": "границы модулей",
    "module": "web/api.ts",
    "group": "web",
@@ -644,7 +673,7 @@
    ]
   },
   {
-   "n": 65,
+   "n": 68,
    "bucket": "границы модулей",
    "module": "web/store",
    "group": "web",
@@ -653,7 +682,7 @@
    ]
   },
   {
-   "n": 66,
+   "n": 69,
    "bucket": "границы модулей",
    "module": "web/speech",
    "group": "web",
@@ -662,7 +691,7 @@
    ]
   },
   {
-   "n": 67,
+   "n": 70,
    "bucket": "остальное",
    "module": "services/factory",
    "group": "svca",
@@ -678,7 +707,7 @@
    ]
   },
   {
-   "n": 68,
+   "n": 71,
    "bucket": "остальное",
    "module": "web/fleet",
    "group": "web",
@@ -694,7 +723,7 @@
    ]
   },
   {
-   "n": 69,
+   "n": 72,
    "bucket": "остальное",
    "module": "services/docs",
    "group": "svca",
@@ -708,7 +737,7 @@
    ]
   },
   {
-   "n": 70,
+   "n": 73,
    "bucket": "остальное",
    "module": "web/session",
    "group": "web",
@@ -722,7 +751,7 @@
    ]
   },
   {
-   "n": 71,
+   "n": 74,
    "bucket": "остальное",
    "module": "web/main",
    "group": "web",
@@ -736,7 +765,7 @@
    ]
   },
   {
-   "n": 72,
+   "n": 75,
    "bucket": "остальное",
    "module": "host/profiles",
    "group": "hostb",
@@ -749,7 +778,7 @@
    ]
   },
   {
-   "n": 73,
+   "n": 76,
    "bucket": "остальное",
    "module": "services/obs",
    "group": "svcb",
@@ -762,7 +791,7 @@
    ]
   },
   {
-   "n": 74,
+   "n": 77,
    "bucket": "остальное",
    "module": "web/settings",
    "group": "web",
@@ -775,7 +804,7 @@
    ]
   },
   {
-   "n": 75,
+   "n": 78,
    "bucket": "остальное",
    "module": "web/mock",
    "group": "web",
@@ -788,7 +817,19 @@
    ]
   },
   {
-   "n": 76,
+   "n": 79,
+   "bucket": "остальное",
+   "module": "host/files",
+   "group": "hosta",
+   "tasks": [
+    "hosta-files-2",
+    "hosta-files-3",
+    "hosta-files-5",
+    "hosta-files-7"
+   ]
+  },
+  {
+   "n": 80,
    "bucket": "остальное",
    "module": "services/reach",
    "group": "svcb",
@@ -800,7 +841,7 @@
    ]
   },
   {
-   "n": 77,
+   "n": 81,
    "bucket": "остальное",
    "module": "services/github",
    "group": "svcb",
@@ -812,7 +853,7 @@
    ]
   },
   {
-   "n": 78,
+   "n": 82,
    "bucket": "остальное",
    "module": "web/Observe",
    "group": "web",
@@ -824,7 +865,7 @@
    ]
   },
   {
-   "n": 79,
+   "n": 83,
    "bucket": "остальное",
    "module": "web/Docs",
    "group": "web",
@@ -836,7 +877,7 @@
    ]
   },
   {
-   "n": 80,
+   "n": 84,
    "bucket": "остальное",
    "module": "web/Work",
    "group": "web",
@@ -848,7 +889,7 @@
    ]
   },
   {
-   "n": 81,
+   "n": 85,
    "bucket": "остальное",
    "module": "web/chat",
    "group": "web",
@@ -860,7 +901,7 @@
    ]
   },
   {
-   "n": 82,
+   "n": 86,
    "bucket": "остальное",
    "module": "web/api.ts",
    "group": "web",
@@ -872,7 +913,7 @@
    ]
   },
   {
-   "n": 83,
+   "n": 87,
    "bucket": "остальное",
    "module": "web/lib",
    "group": "web",
@@ -884,7 +925,7 @@
    ]
   },
   {
-   "n": 84,
+   "n": 88,
    "bucket": "остальное",
    "module": "web/shell",
    "group": "web",
@@ -896,7 +937,7 @@
    ]
   },
   {
-   "n": 85,
+   "n": 89,
    "bucket": "остальное",
    "module": "host/core/engine/agy",
    "group": "hostcore",
@@ -907,18 +948,7 @@
    ]
   },
   {
-   "n": 86,
-   "bucket": "остальное",
-   "module": "host/files",
-   "group": "hosta",
-   "tasks": [
-    "hosta-files-2",
-    "hosta-files-3",
-    "hosta-files-5"
-   ]
-  },
-  {
-   "n": 87,
+   "n": 90,
    "bucket": "остальное",
    "module": "host/points",
    "group": "hostb",
@@ -929,7 +959,7 @@
    ]
   },
   {
-   "n": 88,
+   "n": 91,
    "bucket": "остальное",
    "module": "services/mcp",
    "group": "svcb",
@@ -940,7 +970,7 @@
    ]
   },
   {
-   "n": 89,
+   "n": 92,
    "bucket": "остальное",
    "module": "platform/fleet",
    "group": "plat",
@@ -951,7 +981,7 @@
    ]
   },
   {
-   "n": 90,
+   "n": 93,
    "bucket": "остальное",
    "module": "web/Machine",
    "group": "web",
@@ -962,7 +992,7 @@
    ]
   },
   {
-   "n": 91,
+   "n": 94,
    "bucket": "остальное",
    "module": "web/Spend",
    "group": "web",
@@ -973,7 +1003,7 @@
    ]
   },
   {
-   "n": 92,
+   "n": 95,
    "bucket": "остальное",
    "module": "host/core/kernel",
    "group": "hostcore",
@@ -983,7 +1013,7 @@
    ]
   },
   {
-   "n": 93,
+   "n": 96,
    "bucket": "остальное",
    "module": "host/core/history",
    "group": "hostcore",
@@ -993,7 +1023,7 @@
    ]
   },
   {
-   "n": 94,
+   "n": 97,
    "bucket": "остальное",
    "module": "host/docs",
    "group": "hostb",
@@ -1003,7 +1033,7 @@
    ]
   },
   {
-   "n": 95,
+   "n": 98,
    "bucket": "остальное",
    "module": "services/clock",
    "group": "svca",
@@ -1013,7 +1043,7 @@
    ]
   },
   {
-   "n": 96,
+   "n": 99,
    "bucket": "остальное",
    "module": "services/page",
    "group": "svcb",
@@ -1023,7 +1053,7 @@
    ]
   },
   {
-   "n": 97,
+   "n": 100,
    "bucket": "остальное",
    "module": "services/ledger",
    "group": "svcb",
@@ -1033,7 +1063,7 @@
    ]
   },
   {
-   "n": 98,
+   "n": 101,
    "bucket": "остальное",
    "module": "services/core/entrance",
    "group": "svcb",
@@ -1043,7 +1073,7 @@
    ]
   },
   {
-   "n": 99,
+   "n": 102,
    "bucket": "остальное",
    "module": "services/core/records",
    "group": "svcb",
@@ -1053,7 +1083,7 @@
    ]
   },
   {
-   "n": 100,
+   "n": 103,
    "bucket": "остальное",
    "module": "services/core/r2",
    "group": "svcb",
@@ -1063,7 +1093,7 @@
    ]
   },
   {
-   "n": 101,
+   "n": 104,
    "bucket": "остальное",
    "module": "services/core/oauth",
    "group": "svcb",
@@ -1073,7 +1103,7 @@
    ]
   },
   {
-   "n": 102,
+   "n": 105,
    "bucket": "остальное",
    "module": "platform/env",
    "group": "plat",
@@ -1083,7 +1113,7 @@
    ]
   },
   {
-   "n": 103,
+   "n": 106,
    "bucket": "остальное",
    "module": "web/Archive",
    "group": "web",
@@ -1093,7 +1123,7 @@
    ]
   },
   {
-   "n": 104,
+   "n": 107,
    "bucket": "остальное",
    "module": "web/Factory",
    "group": "web",
@@ -1103,7 +1133,7 @@
    ]
   },
   {
-   "n": 105,
+   "n": 108,
    "bucket": "остальное",
    "module": "web/_sb",
    "group": "web",
@@ -1113,7 +1143,7 @@
    ]
   },
   {
-   "n": 106,
+   "n": 109,
    "bucket": "остальное",
    "module": "keeper/keeper",
    "group": "keeper",
@@ -1122,7 +1152,7 @@
    ]
   },
   {
-   "n": 107,
+   "n": 110,
    "bucket": "остальное",
    "module": "keeper/hold",
    "group": "keeper",
@@ -1131,7 +1161,7 @@
    ]
   },
   {
-   "n": 108,
+   "n": 111,
    "bucket": "остальное",
    "module": "keeper/link",
    "group": "keeper",
@@ -1140,7 +1170,7 @@
    ]
   },
   {
-   "n": 109,
+   "n": 112,
    "bucket": "остальное",
    "module": "keeper/fetch",
    "group": "keeper",
@@ -1149,7 +1179,7 @@
    ]
   },
   {
-   "n": 110,
+   "n": 113,
    "bucket": "остальное",
    "module": "keeper/tree",
    "group": "keeper",
@@ -1158,7 +1188,7 @@
    ]
   },
   {
-   "n": 111,
+   "n": 114,
    "bucket": "остальное",
    "module": "keeper/main",
    "group": "keeper",
@@ -1167,7 +1197,7 @@
    ]
   },
   {
-   "n": 112,
+   "n": 115,
    "bucket": "остальное",
    "module": "keeper/seam",
    "group": "keeper",
@@ -1176,7 +1206,7 @@
    ]
   },
   {
-   "n": 113,
+   "n": 116,
    "bucket": "остальное",
    "module": "host/core/engine/engine",
    "group": "hostcore",
@@ -1185,7 +1215,7 @@
    ]
   },
   {
-   "n": 114,
+   "n": 117,
    "bucket": "остальное",
    "module": "host/core/engine/claude",
    "group": "hostcore",
@@ -1194,7 +1224,7 @@
    ]
   },
   {
-   "n": 115,
+   "n": 118,
    "bucket": "остальное",
    "module": "host/core/engine/memory",
    "group": "hostcore",
@@ -1203,7 +1233,7 @@
    ]
   },
   {
-   "n": 116,
+   "n": 119,
    "bucket": "остальное",
    "module": "host/machine",
    "group": "hosta",
@@ -1212,7 +1242,7 @@
    ]
   },
   {
-   "n": 117,
+   "n": 120,
    "bucket": "остальное",
    "module": "host/chat",
    "group": "hostb",
@@ -1221,7 +1251,7 @@
    ]
   },
   {
-   "n": 118,
+   "n": 121,
    "bucket": "остальное",
    "module": "host/chat-ask",
    "group": "hostb",
@@ -1230,7 +1260,7 @@
    ]
   },
   {
-   "n": 119,
+   "n": 122,
    "bucket": "остальное",
    "module": "services/strategy",
    "group": "svca",
@@ -1239,7 +1269,7 @@
    ]
   },
   {
-   "n": 120,
+   "n": 123,
    "bucket": "остальное",
    "module": "services/analytics",
    "group": "svcb",
@@ -1248,7 +1278,7 @@
    ]
   },
   {
-   "n": 121,
+   "n": 124,
    "bucket": "остальное",
    "module": "services/archive",
    "group": "svcb",
@@ -1257,7 +1287,7 @@
    ]
   },
   {
-   "n": 122,
+   "n": 125,
    "bucket": "остальное",
    "module": "services/hooks",
    "group": "svcb",
@@ -1266,7 +1296,7 @@
    ]
   },
   {
-   "n": 123,
+   "n": 126,
    "bucket": "остальное",
    "module": "services/core/index",
    "group": "svcb",
@@ -1275,7 +1305,7 @@
    ]
   },
   {
-   "n": 124,
+   "n": 127,
    "bucket": "остальное",
    "module": "platform/machine",
    "group": "plat",
@@ -1284,7 +1314,7 @@
    ]
   },
   {
-   "n": 125,
+   "n": 128,
    "bucket": "остальное",
    "module": "platform/index",
    "group": "plat",
@@ -1293,7 +1323,7 @@
    ]
   },
   {
-   "n": 126,
+   "n": 129,
    "bucket": "остальное",
    "module": "platform/contract",
    "group": "plat",
@@ -1302,7 +1332,7 @@
    ]
   },
   {
-   "n": 127,
+   "n": 130,
    "bucket": "остальное",
    "module": "web/Fleet",
    "group": "web",
@@ -1311,7 +1341,7 @@
    ]
   },
   {
-   "n": 128,
+   "n": 131,
    "bucket": "остальное",
    "module": "web/store",
    "group": "web",
@@ -1320,7 +1350,7 @@
    ]
   },
   {
-   "n": 129,
+   "n": 132,
    "bucket": "остальное",
    "module": "web/speech",
    "group": "web",
@@ -1411,6 +1441,7 @@
   ],
   "поток 4": [
    "hostcore-kernel-4",
+   "hostcore-kernel-14",
    "hosta-accounts-11",
    "hosta-accounts-1",
    "hosta-accounts-2",
@@ -1422,6 +1453,8 @@
    "hosta-accounts-10",
    "hosta-accounts-6",
    "hosta-accounts-7",
+   "hosta-accounts-14",
+   "hosta-accounts-15",
    "hosta-proxy-1",
    "hosta-proxy-2",
    "hosta-proxy-3",
@@ -1430,10 +1463,14 @@
    "hosta-proxy-8",
    "hosta-proxy-9",
    "hosta-proxy-10",
+   "hosta-proxy-11",
+   "hosta-proxy-12",
+   "hosta-proxy-13",
    "hosta-proxy-muse-6",
    "hosta-proxy-muse-2",
    "hosta-proxy-muse-3",
    "hosta-proxy-muse-4",
+   "hosta-proxy-muse-7",
    "svca-keys-1",
    "svca-keys-2",
    "svca-keys-3",
@@ -1447,12 +1484,16 @@
    "hostcore-kernel-7",
    "hostcore-kernel-8",
    "hostcore-kernel-9",
+   "hostcore-kernel-12",
    "hostcore-session-1",
    "hostcore-session-2",
    "hostcore-session-3",
    "hostcore-session-4",
    "hostcore-session-6",
    "hostcore-session-7",
+   "hostcore-session-8",
+   "hostcore-session-9",
+   "hostcore-session-10",
    "hostcore-sessions-1",
    "hostcore-sessions-2",
    "hostcore-sessions-3",
@@ -1463,10 +1504,12 @@
    "hostcore-sessions-8",
    "hostcore-sessions-9",
    "hostcore-sessions-10",
+   "hostcore-sessions-11",
    "hostcore-store-1",
    "hostcore-store-2",
    "hostcore-talk-1",
    "hostcore-talk-3",
+   "hostcore-talk-4",
    "hostcore-engine-claude-3",
    "hostb-chat-7",
    "hostb-chat-6"
