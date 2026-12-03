@@ -229,6 +229,8 @@ describe("картина для модели: фильтры", () => {
     expect(await list({ state: "busy" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site", state: "idle" })).toEqual([]);
+    // состояние — перечень: опечатка — отказ словом, а не пустой список
+    expect(await ask(t.fleet, t.yuri, { type: "fleet.list", state: "bussy" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 });
 

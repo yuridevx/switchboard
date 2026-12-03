@@ -21,7 +21,7 @@ import { Note } from "./note.ts";
 export const Made = z.object({ from: z.string(), by: z.string(), commit: z.string().optional() });
 export type Made = z.infer<typeof Made>;
 
-export { Note } from "./note.ts";
+export { Note, Sign, SIGNS } from "./note.ts";
 
 /** Документ. id постоянный — имя файла страницы без расширения; place — место в дереве проекта (путь из устава, "" — корень).
  *  about — одна строка, что это за документ: из имён и описаний складывается оглавление для агента. page — адрес страницы
@@ -46,8 +46,8 @@ export type Held = z.infer<typeof Held>;
 /** Состояние части документа. ask — предложена, ждёт слова человека. Остальные — закреплена: ok — держится; bad — нарушена;
  *  work — жизнь к ней ещё сводят; none — на слове, проверки нет.
  *  После слова: часть без проверки — none, с проверкой — work до первого её исхода (doc.check). */
-export const PartState = z.enum(["ask", "ok", "bad", "work", "none"]);
-export type PartState = z.infer<typeof PartState>;
+export const PartState = EntityState;
+export type PartState = EntityState;
 /** Часть закреплена: её меняет только слово человека. */
 export const fixed = (p: { state: PartState }) => p.state !== "ask";
 /** Слова состояния части и того, чем она держится, — одни для службы, пульта и страницы. */

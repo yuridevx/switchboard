@@ -1,5 +1,6 @@
 // Договор — это код: запрос описан один раз, со схемой ввода и ответа. Им пользуются страница, Host, службы, сервер MCP и скрипты.
 import { z } from "zod";
+import { type AddrKind, kindOf, NAME } from "./frame.ts";
 
 /** Куда идёт запрос: сессии, машине (Host), keeper машины, службе, объекту флота или посреднику машины — proxy: такой запрос шлёт только Host
  *  по местному каналу, через вход служб он не ходит. */
@@ -64,7 +65,6 @@ export function frame<P>(name: string, d: { owner: string; payload: z.ZodType<P>
 
 /** Все имена договора. */
 export const contract = {
-  get: (name: string): AnyDef | undefined => all.get(name),
   request: (name: string): RequestDef | undefined => {
     const d = all.get(name);
     return d && d.kind === "request" ? d : undefined;
@@ -86,13 +86,14 @@ export const TOOLS_BUDGET = "x-sb-tools-budget";
 export type InputOf<D> = D extends RequestDef<infer I, any> ? I : never;
 export type OutputOf<D> = D extends RequestDef<any, infer O> ? O : never;
 
-/* Общие схемы адресов */
-export const Callsign = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}@[a-z0-9][a-z0-9_-]{0,62}$/i, "позывной вида site@laptop");
-export const MachineAddr = z.string().regex(/^@[a-z0-9][a-z0-9_-]{0,62}$/i, "машина вида @laptop");
-export const KeeperAddr = z.string().regex(/^\.keeper@[a-z0-9][a-z0-9_-]{0,62}$/i, "keeper вида .keeper@laptop");
-export const Person = z.string().regex(/^~[^\s@~]+@[^\s@~]+\.[^\s@~]+$/, "человек вида ~a@b.c");
-export const Device = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}~[^\s@~]+@[^\s@~]+\.[^\s@~]+$/i, "устройство вида pult~a@b.c");
-export const Name = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/i);
+/* Общие схемы адресов: грамматика адреса одна — правило kindOf; схема только спрашивает его вид */
+const addr = (kind: AddrKind, why: string) => z.string().refine((a) => kindOf(a) === kind, why);
+export const Callsign = addr("session", "позывной вида site@laptop");
+export const MachineAddr = addr("machine", "машина вида @laptop");
+export const KeeperAddr = addr("keeper", "keeper вида .keeper@laptop");
+export const Person = addr("person", "человек вида ~a@b.c");
+export const Device = addr("device", "устройство вида pult~a@b.c");
+export const Name = z.string().regex(NAME);
 /** Имя сайта во флоте и адрес сайта, названный вручную: часть имени узла — строчные буквы, цифры и дефис. */
 export const SiteName = z.string().regex(/^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$/, "имя сайта: строчные латинские буквы, цифры и дефис, до 40 знаков");
 export const Empty = z.object({});

@@ -1,6 +1,6 @@
 // Объект флота: кто пришёл, люди, проекты, пропуска и картина флота.
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
-import { SessionRow } from "./session.ts";
+import { SessionRow, SessionState } from "./session.ts";
 import { Hello, HelloOk } from "../wire.ts";
 
 export const PassRow = z.object({
@@ -120,7 +120,7 @@ export type SessionBrief = z.infer<typeof SessionBrief>;
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
   tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занята), ask (ждущий вопрос и его номер). full: true — полные строки с документом. machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed.", example: {"state":"busy"}, reads: true,
-  input: z.object({ machine: Name.optional(), project: z.string().optional(), state: z.string().optional(), /** полные строки сессий: документ, вопрос целиком, начало последнего ответа */ full: z.boolean().optional() }),
+  input: z.object({ machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(), /** полные строки сессий: документ, вопрос целиком, начало последнего ответа */ full: z.boolean().optional() }),
   output: z.object({ machines: z.array(MachineRow), sessions: z.array(z.union([SessionRow, SessionBrief])), people: z.array(z.object({ person: Person, name: z.string().optional(), devices: z.array(z.string()) })) }),
 });
 

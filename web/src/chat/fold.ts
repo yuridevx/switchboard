@@ -92,7 +92,7 @@ const strip = (model: string) => model.replace(/\[.*$/, "");
 const viaOf = (from: string): "service" | "session" => (/^[.@]/.test(from) ? "service" : "session");
 const isHuman = (from?: string) => { const k = kindOf(from); return k === "person" || k === "device"; };
 /** У тикета в шапке — номер, шаг и правило входа, которым он заведён; у вопроса — его номер. */
-const refOf = (tag?: Rec<"in">["tag"]) => tag?.ask ?? (tag?.ticket ? [tag.ticket, tag.step, tag.on].filter(Boolean).join(" · ") : undefined);
+const refOf = (tag?: Rec<"in">["tag"]) => tag?.ask ?? (tag?.ticket ? [tag.ticket, tag.on].filter(Boolean).join(" · ") : undefined);
 
 /** Сообщение ленты: от человека — пузырь, от сессии или службы — входящее. */
 function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice }, state?: "queued" | "cancelled") {
