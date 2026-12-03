@@ -39,7 +39,9 @@
   // Одна секция: страница с part=имя в адресе показывает только эту часть — карточкой разбора в пульте. Всё, что не на пути
   // к её элементу, спрятано; выносок и пузыря нет — слово человек говорит кнопками пульта; высоту карточки страница говорит
   // пульту ({sb: "size"}).
-  const ONLY = new URLSearchParams(location.search).get("part");
+  // Имён может быть несколько (part=а&part=б): карточка документа показывает его секции, что ждут слова, в порядке страницы.
+  const ONLYS = new URLSearchParams(location.search).getAll("part");
+  const ONLY = ONLYS.length > 0;
   if (ONLY) document.documentElement.classList.add("sb-only");
 
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
@@ -212,9 +214,12 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
   const fail = (e) => { error = e.message; draw(); };
   /** Комментарий к элементу — строка базы сайта; пульт узнаёт о ней и отправляет сессии. */
   const note = async (b, e, quote, t) => {
-    await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), nameOf(e), quote || null, t, Date.now(), PAGE).catch(fail);
+    // комментарий называет секцию-часть её заголовком — тем, что отдала служба: сессия узнаёт, о какой секции сказано, и когда
+    // человек говорил у строки внутри неё
+    const sec = e.closest?.("[data-part]"), title = sec && !inKit(sec) ? parts.get(sec.dataset.part)?.title : null, own = nameOf(e);
+    await db("INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", idOf(b), pathOf(b, e), title && e !== sec && own !== title ? `${title} · ${own}`.slice(0, 120) : title ?? own, quote || null, t, Date.now(), PAGE).catch(fail);
     await load();
-    tell({ sb: "notes", new: true });
+    tell({ sb: "notes", new: true, ...(title ? { part: sec.dataset.part } : {}) });
   };
   const ask = (b, e, quote) => {
     const text = el("textarea"); text.setAttribute("aria-label", "Комментарий");
@@ -334,17 +339,18 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     if (ONLY) focus();
     draw();
   };
-  /** Одна секция на странице: её элемент остаётся, остальное прячется, обёртки на пути к ней теряют рамки и поля. Часть
+  /** Названные секции на странице: их элементы остаются, остальное прячется, обёртки на пути к ним теряют рамки и поля. Часть
    *  на элементе рисунка показывается своим блоком: линия без рисунка ничего не говорит. */
   const height = () => { const h = Math.ceil(document.body.getBoundingClientRect().height); tell({ sb: "size", h: pop.isConnected ? Math.max(h, pop.offsetTop + pop.offsetHeight + 8) : h }); };
   const focus = () => {
-    const e = stEl(ONLY);
-    // секции с таким именем на странице нет — страница показывается целиком: пустая карточка ничего бы не сказала
-    if (!e) { document.documentElement.classList.remove("sb-only"); return height(); }
-    const keep = (e.namespaceURI ?? "").endsWith("/svg") ? e.closest("[data-block]") ?? e : e;
-    for (let x = keep; x.parentElement && x !== document.body; x = x.parentElement) {
-      x.classList.toggle("sb-path", x !== keep);
-      for (const s of x.parentElement.children) s.classList.toggle("sb-off", s !== x && s !== kit && !/^(SCRIPT|STYLE|LINK)$/.test(s.tagName));
+    const keeps = ONLYS.map(stEl).filter(Boolean).map((e) => ((e.namespaceURI ?? "").endsWith("/svg") ? e.closest("[data-block]") ?? e : e));
+    // ни одной названной секции на странице нет — страница показывается целиком: пустая карточка ничего бы не сказала
+    if (!keeps.length) { document.documentElement.classList.remove("sb-only"); return height(); }
+    const on = new Set(keeps);
+    for (const k of keeps) for (let x = k.parentElement; x && x !== document.body && x !== document.documentElement; x = x.parentElement) on.add(x);
+    for (const x of on) {
+      x.classList.toggle("sb-path", !keeps.includes(x));
+      for (const s of x.parentElement.children) s.classList.toggle("sb-off", !on.has(s) && s !== kit && !/^(SCRIPT|STYLE|LINK)$/.test(s.tagName));
     }
     document.documentElement.classList.add("sb-at");
     height();

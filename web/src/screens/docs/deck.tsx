@@ -1,69 +1,65 @@
-// «Документы» — разбор: всё, что ждёт слова человека, карточками по одной секции, в случайном порядке. Главное место разбора —
-// телефон, и там он устроен как колода знакомств: карточку ведут пальцем — вправо «Да», влево «Не закреплять», — под ней ряд
-// круглых кнопок. На большом экране — та же карточка и тот же ряд, а слова говорятся клавишами под левой рукой: A — назад,
-// S — не закреплять, D — перерисовать, F — да, G — дальше. На карточке — сама секция страницы документа (страница с part=имя в адресе показывает только её). «Да»
-// закрепляет; «Перерисовать» и «Не закреплять» — готовые комментарии к секции. Свои слова человек говорит у самого элемента
-// секции: долгим нажатием пальцем или клавишей C — так же, как на странице документа. Комментарий идёт тем же путём: строка
-// базы сайта, сообщение рабочей сессии. Секция, о которой человек сказал, уходит из разбора до новой версии её документа —
-// она у агента; вернулась с новой версией — снова ждёт слова.
-// Полоса сверху — весь разбор плиткой в его порядке: что ждёт, что у агента, что закреплено; плитка открывает свою карточку.
+// «Документы» — разбор: всё, что ждёт слова человека, карточками — по одной на документ: его ждущие секции стоят на карточке
+// сверху вниз, в порядке страницы; над ними — о чём документ и слова человека, с которых предложения начались. Документ, у которого
+// ждёт больше CARD_MAX секций, идёт несколькими карточками. Колода идёт по порядку: от корня проекта вглубь, в месте — от старшего
+// предложения. Главное место разбора — телефон, и там он устроен как колода знакомств: карточку ведут пальцем — вправо «Да», влево
+// «Не закреплять», — под ней ряд круглых кнопок. На большом экране — та же карточка и тот же ряд, а слова говорятся клавишами под
+// левой рукой: A — назад, S — не закреплять, D — перерисовать, F — да, G — дальше. Слово под карточкой — о всех её ждущих секциях:
+// «Да» закрепляет их, «Перерисовать» и «Не закреплять» — готовые комментарии к каждой. Слово об одной секции человек говорит
+// у неё самой: «Сказать своё» (клавиша C) включает на странице карточки выбор места, как на странице документа, — комментарий
+// называет секцию. Комментарий идёт тем же путём: строка базы сайта, сообщение рабочей сессии. Секция, о которой человек сказал,
+// уходит из разбора до новой версии её документа — она у агента; вернулась с новой версией — снова ждёт слова.
+// Полоса сверху — колода плиткой в её порядке: что ждёт, что у агента; плитка открывает свою карточку.
 import { PART_WORD, fixed, type Entity, type Part } from "@sb/protocol";
-import { IconArrowBackUp, IconBrush, IconCheck, IconLockOpen, IconPlayerSkipForward, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconBrush, IconCheck, IconLockOpen, IconMessage, IconPlayerSkipForward, IconX } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocal } from "../../lib/local.ts";
 import { listOf } from "./pages.tsx";
-import { follow, useDocs, type FromPage, type ListSpec } from "./shared.tsx";
+import { follow, sayOf, useDocs, type FromPage, type ListSpec } from "./shared.tsx";
 
 /** Готовые слова о секции: комментарий, который человек иначе писал бы руками. */
 const REDRAW = "перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи";
 const FREE = "не закрепляй: оставь секцию рабочей";
 /** Насколько карточку надо увести вбок, чтобы это было словом, точек: ближе — она возвращается на место. */
 const PULL = 90;
+/** Сколько секций одного документа встаёт на одну карточку: больше человек с одного взгляда не закрепляет (дизайн «Карточка на слово человека»). */
+const CARD_MAX = 6;
 
-const shuffle = <T,>(list: T[]): T[] => {
-  const a = [...list];
-  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j]!, a[i]!]; }
-  return a;
-};
+/** Карточка разбора: документ и его секции из отбора, в порядке реестра. id — имя документа, у второй и следующих — с номером. */
+export type Card = { id: string; doc: string; parts: Part[] };
+const depth = (place: string) => (place ? place.split("/").length : 0);
+/** Колода из отбора: документ — карточка (по CARD_MAX секций); порядок — от корня проекта вглубь, в месте — от старшего предложения. */
+export function cardsOf(list: Part[]): Card[] {
+  const by = new Map<string, Part[]>();
+  for (const s of list) by.set(s.doc, [...(by.get(s.doc) ?? []), s]);
+  const since = (ps: Part[]) => Math.min(...ps.map((s) => s.src?.at ?? Infinity));
+  return [...by].sort(([, a], [, b]) => depth(a[0]!.place) - depth(b[0]!.place) || a[0]!.place.localeCompare(b[0]!.place) || since(a) - since(b))
+    .flatMap(([doc, ps]) => Array.from({ length: Math.ceil(ps.length / CARD_MAX) }, (_, n) => ({ id: n ? `${doc}:${n + 1}` : doc, doc, parts: ps.slice(n * CARD_MAX, (n + 1) * CARD_MAX) })));
+}
 
-/** bind — карточка отдаёт экрану вход своей страницы: клавиши C и A пульта идут ей; onNotes — комментарии изменились. */
 export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
-  const list = listOf(t, spec, row);
-  const byId = useMemo(() => new Map(t.said.map((s) => [s.id, s])), [t.said]);
-  const docOf = (s: Part) => t.rows.find((r) => r.id === s.doc);
+  const cards = useMemo(() => cardsOf(listOf(t, spec, row)), [t.said, t.rows, spec, row.place]); // eslint-disable-line react-hooks/exhaustive-deps
+  const docOf = (id: string) => t.rows.find((r) => r.id === id);
   // у агента: человек сказал о секции, и новой версии её документа с тех пор не было — хранится версия, при которой сказано
   const [sent, setSent] = useLocal<Record<string, number>>(`docs.sent.${t.project}`, {});
-  const away = (s: Part) => sent[s.id] === (docOf(s)?.rev ?? 1);
-  const waits = (id: string | undefined, but?: string) => { const s = id ? byId.get(id) : undefined; return !!s && id !== but && s.state === "ask" && !away(s); };
-  // порядок разбора — случайный, один на проход; новое встаёт в конец
-  const [order, setOrder] = useState<string[]>([]);
-  const [at, setAt] = useState(0);
-  const ids = list.map((s) => s.id).join();
-  useEffect(() => {
-    const add = list.filter((s) => !order.includes(s.id)).map((s) => s.id);
-    if (!add.length) return;
-    const next = [...order, ...shuffle(add)];
-    setOrder(next);
-    if (!order.length) setAt(Math.max(0, next.findIndex((id) => waits(id))));
-  }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
-  const cur = byId.get(order[at] ?? ""), doc = cur && docOf(cur);
-  // карточка вернулась от агента, а разбор стоял в конце — она встаёт на вид
-  const first = order.findIndex((id) => waits(id));
-  useEffect(() => { if (!cur && first >= 0) setAt(first); }, [cur, first]);
+  const away = (s: Part) => sent[s.id] === (docOf(s.doc)?.rev ?? 1);
+  /** Секции карточки, что ждут слова; but — о которых только что сказано. */
+  const waits = (c: Card | undefined, but: string[] = []) => (c?.parts ?? []).filter((s) => s.state === "ask" && !away(s) && !but.includes(s.id));
+  // на виду — карточка по имени: колода считается из реестра, место в ней не хранится
+  const [on, setOn] = useState("");
+  const found = cards.findIndex((c) => c.id === on), first = cards.findIndex((c) => waits(c).length > 0);
+  const at = found >= 0 ? found : first >= 0 ? first : 0;
+  const cur = cards[at], doc = cur && docOf(cur.doc), whole = !!cur?.parts[0]?.whole;
   // плитка карточки, что на виду, — в полосе на виду: на телефоне полоса идёт одной строкой и листается
   const strip = useRef<HTMLElement>(null);
-  useEffect(() => { strip.current?.querySelector(".cur")?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [at, order]);
+  useEffect(() => { strip.current?.querySelector(".cur")?.scrollIntoView?.({ block: "nearest", inline: "center" }); }, [at, cards.length]);
 
-  /** Дальше — к следующей секции, что ждёт слова; круг пройден — оставшиеся заново, в новом порядке. done — секция, о которой только что сказано. */
-  const step = (done?: string) => {
-    const j = order.findIndex((id, n) => n > at && waits(id, done));
-    if (j >= 0) return setAt(j);
-    const again = shuffle(order.filter((id) => byId.has(id))), k = again.findIndex((id) => waits(id, done));
-    setOrder(again);
-    setAt(k >= 0 ? k : again.length);
+  /** Дальше — к следующей карточке, где что-то ждёт слова; дальше таких нет — к первой такой. done — секции, о которых только что сказано. */
+  const step = (done: string[] = []) => {
+    const next = [...cards.slice(at + 1), ...cards.slice(0, at)].find((c) => waits(c, done).length > 0);
+    if (next) setOn(next.id);
   };
 
   const frame = useRef<HTMLIFrameElement>(null);
@@ -73,22 +69,28 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
     const base = doc?.page ? t.urlOf(doc.page) : undefined;
     if (!base || !cur) return undefined;
     const u = new URL(base);
-    if (!cur.whole) u.searchParams.set("part", cur.id);
+    // страница показывает названные секции, в своём порядке; документ целиком — без имён
+    if (!whole) for (const s of cur.parts) u.searchParams.append("part", s.id);
     return u.href;
-  }, [doc?.page, cur?.id, cur?.whole, t.urlOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [doc?.page, cur?.id, cur?.parts.map((s) => s.id).join(), whole, t.urlOf]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setH(0); if (!url) return; bind(tell); return () => bind(null); }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const part = cur && (cur.whole ? { doc: cur.doc } : { part: cur.id });
-  const yes = () => { if (!cur || cur.state !== "ask") return; t.say([{ ...part!, word: "yes" }]); step(cur.id); };
-  /** Готовое слово — комментарий к секции: страница карточки пишет его в базу сайта и говорит о нём, как о любом другом. */
-  const note = (words: string) => { if (cur) tell({ sb: "note", id: cur.whole ? null : cur.id, text: words }); };
-  /** На карточке появился комментарий — готовое слово или свои слова у элемента: секция у агента, разбор идёт дальше. */
-  const said = () => {
+  /** «Да» — всем ждущим секциям карточки одним словом. */
+  const yes = () => { const w = waits(cur); if (!w.length) return; t.say(w.map((s) => sayOf(s, "yes"))); step(w.map((s) => s.id)); };
+  /** Готовое слово — комментарий к каждой ждущей секции карточки: страница пишет его в базу сайта и говорит о нём, как о любом другом. */
+  const note = (words: string) => { for (const s of waits(cur)) tell({ sb: "note", id: s.whole ? null : s.id, text: words }); };
+  /** На карточке появился комментарий — готовое слово или свои слова у элемента: секция у агента; на карточке больше ничто
+   *  не ждёт — разбор идёт дальше. part — секция, которую назвала страница; не назвала — сказано о карточке. */
+  const said = (part?: string) => {
     onNotes();
     if (!cur) return;
-    setSent({ ...sent, [cur.id]: docOf(cur)?.rev ?? 1 });
-    step(cur.id);
+    const done = waits(cur).filter((s) => !part || s.id === part);
+    if (!done.length) return;
+    setSent({ ...sent, ...Object.fromEntries(done.map((s) => [s.id, docOf(s.doc)?.rev ?? 1])) });
+    if (!waits(cur, done.map((s) => s.id)).length) step(done.map((s) => s.id));
   };
+  /** «Сказать своё»: страница карточки включает выбор места — как клавиша C; следующее касание называет секцию. */
+  const own = () => tell({ sb: "c" });
 
   /* Карточку ведут пальцем вбок: вправо — «Да», влево — «Не закреплять». Палец стоит либо на самой карточке, либо на её
      странице в рамке — тогда страница говорит, насколько её увели. Вверх и вниз — обычная прокрутка секции. */
@@ -101,7 +103,7 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
   };
   /** Палец отпущен: карточка, уведённая дальше порога, улетает, и слово сказано; ближе — возвращается на место. */
   const drop = (dx: number) => {
-    const el = card.current, word = cur && cur.state === "ask" && !away(cur) ? (dx > PULL ? "yes" : dx < -PULL ? "free" : null) : null;
+    const el = card.current, word = waits(cur).length ? (dx > PULL ? "yes" : dx < -PULL ? "free" : null) : null;
     if (!el) return;
     const quiet = matchMedia("(prefers-reduced-motion: reduce)").matches, was = el.style.transform || "none";
     if (!word) {
@@ -119,8 +121,8 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
     if (code === "KeyF") yes();
     else if (code === "KeyD") note(REDRAW);
     else if (code === "KeyS") note(FREE);
-    else if (code === "KeyG") step();
-    else if (code === "KeyA") setAt(Math.max(0, at - 1));
+    else if (code === "KeyA") { if (at > 0) setOn(cards[at - 1]!.id); }
+    else if (code === "KeyG") { if (at < cards.length - 1) setOn(cards[at + 1]!.id); }
     else return false;
     return true;
   };
@@ -154,10 +156,10 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
   }, [shown]);
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
-      const m = e.data as (FromPage & { h?: number; code?: string; new?: boolean; dx?: number }) | null;
+      const m = e.data as (FromPage & { h?: number; code?: string; new?: boolean; dx?: number; part?: string }) | null;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
       if (m.sb === "size" && m.h) setH(m.h);
-      else if (m.sb === "notes") (m.new ? live.current.said() : onNotes());
+      else if (m.sb === "notes") (m.new ? live.current.said(m.part) : onNotes());
       else if (m.sb === "key" && m.code) live.current.key(m.code);
       else if (m.sb === "drag") live.current.lean(m.dx ?? 0);
       else if (m.sb === "drop") live.current.drop(m.dx ?? 0);
@@ -175,30 +177,40 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
     return () => { removeEventListener("message", onMsg); removeEventListener("keydown", onKey, true); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!list.length && !order.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
+  if (!cards.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
   // нажатая кнопка не держит фокус: следующая клавиша — снова слово о карточке
   const press = (run: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.blur(); run(); };
-  const tileOf = (s: Part) => (s.state === "ask" ? (away(s) ? "work" : "ask") : s.state);
-  const signs = cur && doc ? (doc.notes ?? []).filter((n) => n.part === cur.id) : [];
+  const tileOf = (c: Card) => (waits(c).length ? "ask" : c.parts.some((s) => s.state === "ask") ? "work" : c.parts[0]!.state);
+  const signs = cur && doc ? (doc.notes ?? []).filter((n) => cur.parts.some((s) => s.id === n.part)) : [];
+  // слова человека, с которых начались предложения карточки: одна фраза — одна строка
+  const words = cur ? [...new Set(cur.parts.flatMap((s) => (s.src?.words ? [s.src.words] : [])))] : [];
+  const ready = waits(cur).length;
   // за карточкой видна следующая — пока есть что разбирать дальше
-  const more = order.some((id) => waits(id, cur?.id));
+  const more = cards.some((c) => c !== cur && waits(c).length > 0);
+  const titleOf = (c: Card) => { const d = docOf(c.doc); return d ? `${d.title}${c.parts.length > 1 ? ` · секций: ${c.parts.length}` : ""}` : c.doc; };
   return (
     <div className="tdeck" data-list data-deck={cur?.id ?? ""}>
       <nav ref={strip} className="dkstrip etiles" aria-label="Разбор">
-        {order.flatMap((id, n) => { const s = byId.get(id); return s ? [<button key={id} type="button" className={`etile ${tileOf(s)}${n === at ? " cur" : ""}`} data-tile={id} title={s.title} aria-label={s.title} aria-current={n === at} onClick={press(() => setAt(n))} />] : []; })}
+        {cards.map((c, n) => <button key={c.id} type="button" className={`etile ${tileOf(c)}${n === at ? " cur" : ""}`} data-tile={c.id} title={titleOf(c)} aria-label={titleOf(c)} aria-current={n === at} onClick={press(() => setOn(c.id))} />)}
       </nav>
       {cur && doc ? (
         <div ref={stage} className="scroll dkbody">
           {more && <div className="dknext" aria-hidden="true" />}
-          <article key={cur.id} ref={card} className={`dkcard${cur.whole ? " whole" : ""}`} data-part={cur.id} data-state={tileOf(cur)}>
+          <article key={cur.id} ref={card} className={`dkcard${whole ? " whole" : ""}`} data-card={cur.id} data-parts={cur.parts.map((s) => s.id).join(" ")} data-state={tileOf(cur)}>
             <header className="dkhead">
-              <button type="button" className="gwhere" data-open-doc={doc.id} title="Открыть документ целиком" onClick={() => t.toPage(doc.id, undefined, cur.id)}>{t.pathOf(doc.place)} / {doc.title}</button>
+              <button type="button" className="gwhere" data-open-doc={doc.id} title="Открыть документ целиком" onClick={() => t.toPage(doc.id, undefined, cur.parts[0]!.id)}>{t.pathOf(doc.place)} / {doc.title}</button>
               <span className="grow" />
-              {signs.map((n) => <span key={n.sign} className="schip bad" title={n.text}>{n.sign}</span>)}
-              {cur.state !== "ask" ? <span className={`schip ${cur.state}`}>{PART_WORD[cur.state]}</span> : away(cur) && <span className="schip work">у агента</span>}
+              {signs.map((n, i) => <span key={`${n.sign}${i}`} className="schip bad" title={n.text}>{n.sign}</span>)}
+              {ready ? null : cur.parts.some((s) => s.state === "ask") ? <span className="schip work">у агента</span> : <span className={`schip ${cur.parts[0]!.state}`}>{PART_WORD[cur.parts[0]!.state]}</span>}
             </header>
+            {(doc.about || words.length > 0) && (
+              <div className="dkabout" data-about>
+                {doc.about && <p>{doc.about}</p>}
+                {words.map((w) => <p key={w} className="dkwords" data-words>«{w}»</p>)}
+              </div>
+            )}
             <div className="dkpage">
-              {url && <iframe ref={frame} key={`${url}#${doc.rev ?? 1}`} name="sb-card" className="dkframe" title={cur.title} src={url} style={cur.whole ? undefined : { height: h || 120 }} />}
+              {url && <iframe ref={frame} key={`${url}#${doc.rev ?? 1}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
             </div>
             {/* печать слова проступает, пока карточку ведут: по ней видно, что скажет жест */}
             <span className="dkstamp yes" aria-hidden="true">Да</span>
@@ -206,15 +218,16 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
           </article>
         </div>
       ) : <div className="hole dkbody" data-deck-done>Здесь ничто не ждёт слова.</div>}
-      {/* слова о карточке: назад, не закреплять, перерисовать, да, дальше; на большом экране у кнопки — её клавиша */}
+      {/* слова о карточке: назад, не закреплять, перерисовать, сказать своё, да, дальше; на большом экране у кнопки — её клавиша */}
       <footer className="dkbar">
-        <button type="button" data-go="prev" aria-label="Назад" title="Предыдущая карточка — A" disabled={at <= 0} onClick={press(() => setAt(Math.max(0, at - 1)))}><IconArrowBackUp size={22} stroke={2} /><kbd className="wide-only">A</kbd></button>
-        <button type="button" data-say="free" aria-label="Не закреплять" title="Не закреплять: оставить секцию рабочей — S" disabled={!cur} onClick={press(() => note(FREE))}><IconX size={32} stroke={2.6} /><kbd className="wide-only">S</kbd></button>
-        <button type="button" data-say="redraw" aria-label="Перерисовать" title="Перерисовать визуально — D" disabled={!cur} onClick={press(() => note(REDRAW))}><IconBrush size={24} stroke={2} /><kbd className="wide-only">D</kbd></button>
-        {cur && fixed(cur)
-          ? <button type="button" data-word="drop" aria-label="Снять" title="Снять закреплённое" onClick={press(() => t.say([{ ...part!, word: "drop" }]))}><IconLockOpen size={26} stroke={2} /></button>
-          : <button type="button" data-word="yes" aria-label="Да" title="Да: закрепить — F" disabled={!cur} onClick={press(yes)}><IconCheck size={32} stroke={2.6} /><kbd className="wide-only">F</kbd></button>}
-        <button type="button" data-go="next" aria-label="Дальше" title="Дальше без слова — G" disabled={!cur} onClick={press(() => step())}><IconPlayerSkipForward size={20} stroke={2} /><kbd className="wide-only">G</kbd></button>
+        <button type="button" data-go="prev" aria-label="Назад" title="Предыдущая карточка — A" disabled={at <= 0} onClick={press(() => setOn(cards[at - 1]!.id))}><IconArrowBackUp size={22} stroke={2} /><kbd className="wide-only">A</kbd></button>
+        <button type="button" data-say="free" aria-label="Не закреплять" title="Не закреплять: оставить секции рабочими — S" disabled={!ready} onClick={press(() => note(FREE))}><IconX size={32} stroke={2.6} /><kbd className="wide-only">S</kbd></button>
+        <button type="button" data-say="redraw" aria-label="Перерисовать" title="Перерисовать визуально — D" disabled={!ready} onClick={press(() => note(REDRAW))}><IconBrush size={24} stroke={2} /><kbd className="wide-only">D</kbd></button>
+        <button type="button" data-say="own" aria-label="Сказать своё" title="Сказать своё: затем коснитесь секции — C" disabled={!cur} onClick={press(own)}><IconMessage size={24} stroke={2} /><kbd className="wide-only">C</kbd></button>
+        {cur && !ready && cur.parts.every(fixed)
+          ? <button type="button" data-word="drop" aria-label="Снять" title="Снять закреплённое" onClick={press(() => t.say(cur.parts.map((s) => sayOf(s, "drop"))))}><IconLockOpen size={26} stroke={2} /></button>
+          : <button type="button" data-word="yes" aria-label="Да" title={ready > 1 ? `Да: закрепить секции (${ready}) — F` : "Да: закрепить — F"} disabled={!ready} onClick={press(yes)}>{ready > 1 ? <b className="dkcount">{ready}</b> : null}<IconCheck size={32} stroke={2.6} /><kbd className="wide-only">F</kbd></button>}
+        <button type="button" data-go="next" aria-label="Дальше" title="Дальше без слова — G" disabled={at >= cards.length - 1} onClick={press(() => setOn(cards[at + 1]!.id))}><IconPlayerSkipForward size={20} stroke={2} /><kbd className="wide-only">G</kbd></button>
       </footer>
     </div>
   );
