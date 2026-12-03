@@ -364,3 +364,47 @@ describe("панель сайта: карточка разбора", () => {
     expect(whole.all(".sb-st").map((b: any) => b.dataset.partState)).toContain("ask");
   });
 });
+
+describe("панель сайта: пояснение узла", () => {
+  const TIPS = `<section id="queue" data-block data-part="queue-rule"><h2>Очередь</h2><p id="plain">текст секции</p>
+<svg viewBox="0 0 360 100"><g id="node" data-tip="Проба даётся один раз на устройство."><text id="cap">30 дней работает всё</text></g>
+<g id="self" data-part="order-rule" data-tip="Шаг 3"><text>шаг</text></g></svg></section>`;
+
+  // чьё: слово пользователя 3 дек. — «Да» секции «Пояснение — над узлом, одно на все страницы» (дизайн page-pair)
+  it("эталон 17 · нажатие на узел с пояснением открывает его слова пузырём-пояснением; своему скрипту страницы нажатие не достаётся; повторное нажатие, нажатие мимо и Esc закрывают", async () => {
+    const s = await site({ comments: true, marks: false }, TIPS, {}, { frame: "sb-doc", parts: PARTS });
+    let own = 0;
+    s.doc.addEventListener("click", () => void own++);
+    s.click(s.$("#cap"));
+    expect([s.$<any>(".sb-pop.sb-tip")?.textContent, own]).toEqual(["Проба даётся один раз на устройство.", 0]);
+    expect(s.$<any>(".sb-pop").classList.contains("sb-up") || s.$<any>(".sb-pop").classList.contains("sb-down")).toBe(true);
+    s.click(s.$("#cap"));
+    expect(s.$(".sb-pop")).toBeNull();
+    s.click(s.$("#node"));
+    s.key("Escape", "Escape");
+    expect(s.$(".sb-pop")).toBeNull();
+    s.click(s.$("#node"));
+    // нажатие на остальное место секции — выбор части, как прежде: пузырь уже не пояснение
+    s.click(s.$("#plain"));
+    expect([s.$<any>(".sb-pop")?.dataset.part, s.$<any>(".sb-pop")?.classList.contains("sb-tip")]).toEqual(["queue-rule", false]);
+    // узел, который сам часть документа: один пузырь — части, а не два
+    s.click(s.$("#self"));
+    expect([s.all(".sb-pop").length, s.$<any>(".sb-pop")?.dataset.part]).toEqual([1, "order-rule"]);
+  });
+
+  it("эталон 18 · карточка одной секции: пояснение узла открывается и там, и карточка говорит пульту новую высоту", async () => {
+    const s = await site({ comments: true, marks: false }, TIPS, {}, { at: "?part=queue-rule", frame: "sb-card", parts: PARTS });
+    const before = s.told("size").length;
+    s.click(s.$("#cap"));
+    expect(s.$<any>(".sb-pop.sb-tip")?.textContent).toBe("Проба даётся один раз на устройство.");
+    expect(s.told("size").length).toBeGreaterThan(before);
+  });
+
+  it("эталон 19 · сайт с выключенными комментариями и метками, без частей: панель встаёт ради пояснений, нажатие на узел открывает пояснение; базу сайта панель не трогает", async () => {
+    const s = await site({ comments: false, marks: false }, `<svg viewBox="0 0 100 50"><g id="node" data-tip="Подача: что из памяти попадает в окно."><path id="arrow" d="M0,0 L10,10"/></g></svg>`);
+    expect(s.$("#sb-kit")).not.toBeNull();
+    s.click(s.$("#arrow"));
+    expect(s.$<any>(".sb-pop.sb-tip")?.textContent).toBe("Подача: что из памяти попадает в окно.");
+    expect(s.base.calls).toEqual([]);
+  });
+});
