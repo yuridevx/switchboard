@@ -169,16 +169,14 @@ describe("движок agy", () => {
   });
 
   // чьё: факт 2 дек. — с refresh-токеном agy обновляет вход мимо прокси и ломается; устав — вход человека не трогаем. Дизайн «Gemini во флоте», эталон 16
-  it("эталон 16 «Запись-заглушка»: на Linux и WSL — запись входа без refresh-токена, вход consumer; на Windows файла нет; лежащий файл не переписывается", async () => {
+  // чьё: факт 3 дек. — на Windows-машине дев-флота без файла session/new отвечает «Authentication required», с файлом открывает разговор: файл кладётся на любой ОС
+  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; лежащий файл не переписывается", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const login = join(st!.home, "agy", "antigravity-cli", "antigravity-oauth-token");
-    if (process.platform === "win32") expect(existsSync(login)).toBe(false);
-    else {
-      const text = readFileSync(login, "utf8");
-      expect(JSON.parse(text)).toMatchObject({ auth_method: "consumer" });
-      expect(text).not.toContain("refresh_token");
-    }
+    const text = readFileSync(login, "utf8");
+    expect(JSON.parse(text)).toMatchObject({ auth_method: "consumer" });
+    expect(text).not.toContain("refresh_token");
     writeFileSync(login, JSON.stringify({ own: true }));
     await st!.open("other", GEMINI);
     expect(st!.agy("other@laptop").requests.map((x) => x.method)).toContain("session/new");
