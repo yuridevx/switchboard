@@ -5,7 +5,8 @@
 // (её меняет только слово человека) или предложенной — правкой агента, которая ждёт слова. Если такие элементы на странице
 // есть, панель спрашивает о них по адресу сайта /_sb/parts — отвечает служба документов, и в ответе всё, что нужно пузырю:
 // имя и текст части, её состояние, что видит проверка, имя документа части и документ самой страницы. Панель ставит на элемент выноску
-// с номером и цветом состояния: фон секции панель не трогает — на нём стоит рисунок. Нажатие на элемент или
+// с номером: у ждущей слова — основным цветом текста, у закреплённой — зелёным, у нарушенной — красным; полосы и заливки
+// у секции нет — на её фоне стоит рисунок. Нажатие на элемент или
 // выноску открывает у него пузырь. В рамке пульта (её имя — sb-doc) там же слово человека: «Да» — закрепить, у закреплённой —
 // «Снять». Слово применяет пульт сразу ({sb: "word"}). Панель говорит пульту, что выноски расставлены ({sb: "ready"}), а от него
 // узнаёт, какую часть показать ({sb: "sel"}) и что закреплённое изменилось ({sb: "fresh"}). Элемент с data-to="at/место" или "page/имя" ведёт вглубь:
@@ -42,8 +43,8 @@
   const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; };
   const style = el("style");
   style.textContent = `
-:root { --sb-bg: #fff; --sb-fg: #1c211f; --sb-line: #d9d8d0; --sb-soft: #eceae3; --sb-muted: #66706b; --sb-new: #fff3b0; --sb-pin: #f2b705; --sb-go: #1f7a63; --sb-bad: #cf3a34; --sb-work: #2f6fde; }
-@media (prefers-color-scheme: dark) { :root { --sb-bg: #1d2320; --sb-fg: #e8ece9; --sb-line: #343c38; --sb-soft: #252c28; --sb-muted: #98a39d; --sb-new: #4a4318; --sb-go: #5fc3a6; --sb-bad: #ef8a80; --sb-work: #7aa7ff; } }
+:root { --sb-bg: #fff; --sb-fg: #1c211f; --sb-line: #d9d8d0; --sb-soft: #eceae3; --sb-muted: #66706b; --sb-go: #1f7a63; --sb-bad: #cf3a34; --sb-work: #2f6fde; }
+@media (prefers-color-scheme: dark) { :root { --sb-bg: #1d2320; --sb-fg: #e8ece9; --sb-line: #343c38; --sb-soft: #252c28; --sb-muted: #98a39d; --sb-go: #5fc3a6; --sb-bad: #ef8a80; --sb-work: #7aa7ff; } }
 .sb-framed ::-webkit-scrollbar { width: 11px; height: 11px; }
 .sb-framed ::-webkit-scrollbar-track, .sb-framed ::-webkit-scrollbar-corner { background: transparent; }
 .sb-framed ::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--sb-muted) 30%, transparent); border: 3px solid transparent; border-radius: 999px; background-clip: content-box; min-height: 36px; }
@@ -54,13 +55,13 @@
 @media (pointer: coarse) { .sb-hosted body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } .sb-hosted #sb-kit textarea { -webkit-user-select: text; user-select: text; } }
 .sb-card, .sb-card body { touch-action: pan-y; overscroll-behavior-x: none; }
 .sb-only .sb-path { border: 0 !important; background: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
-[data-block].sb-new { background-color: var(--sb-new) !important; }
+[data-block].sb-new { background-image: radial-gradient(circle at calc(100% - 9px) 9px, var(--sb-fg) 3.5px, transparent 4.5px); background-repeat: no-repeat; }
 [data-block] [data-chg], [data-block][data-chg]:not(.sb-new) { background-color: transparent !important; }
 body.sb-c, body.sb-c * { cursor: crosshair !important; }
-.sb-hot { outline: 2px solid var(--sb-pin) !important; outline-offset: 2px; }
+.sb-hot { outline: 2px solid var(--sb-fg) !important; outline-offset: 2px; }
 #sb-kit { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 2147483000; font: 14px/1.4 system-ui, sans-serif; color: var(--sb-fg); }
 #sb-kit button { font: inherit; cursor: pointer; }
-.sb-pin { position: absolute; width: 28px; height: 28px; transform: translate(-8px, calc(-100% + 8px)); border-radius: 50% 50% 50% 3px; border: 2px solid var(--sb-bg); background: var(--sb-pin); color: #1c211f; font-weight: 600; font-size: 13px; padding: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
+.sb-pin { position: absolute; width: 28px; height: 28px; transform: translate(-8px, calc(-100% + 8px)); border-radius: 50% 50% 50% 3px; border: 2px solid var(--sb-bg); background: var(--sb-fg); color: var(--sb-bg); font-weight: 600; font-size: 13px; padding: 0; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
 .sb-pin.sb-sent { background: var(--sb-muted); color: var(--sb-bg); }
 .sb-pop { position: absolute; width: min(300px, calc(100vw - 16px)); box-sizing: border-box; background: var(--sb-bg); border: 1px solid var(--sb-line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
 .sb-pop { max-height: calc(100vh - 16px); overflow-y: auto; }
@@ -84,16 +85,14 @@ body.sb-c, body.sb-c * { cursor: crosshair !important; }
 .sb-bar .sb-dim { color: var(--sb-muted); font: 12px ui-monospace, monospace; padding: 0 4px; }
 .sb-bar .sb-err { color: #cf3a34; font-size: 12.5px; max-width: 260px; }
 [data-part] { cursor: pointer; }
-[data-part-state="ask"] { --sb-st: var(--sb-pin); }
+[data-part-state="ask"] { --sb-st: var(--sb-fg); }
 [data-part-state="ok"] { --sb-st: var(--sb-go); }
 [data-part-state="bad"] { --sb-st: var(--sb-bad); }
 [data-part-state="work"] { --sb-st: var(--sb-work); }
 [data-part-state="none"] { --sb-st: var(--sb-muted); }
-[data-part][data-part-state]:not(svg *) { box-shadow: inset 4px 0 0 var(--sb-st); }
-.sb-only [data-part][data-part-state]:not(svg *) { box-shadow: none; }
 svg [data-part].sb-hot { outline: none !important; }
 .sb-st { position: absolute; min-width: 24px; height: 24px; box-sizing: border-box; transform: translate(-50%, -50%); border-radius: 12px; border: 2px solid var(--sb-bg); background: var(--sb-st); color: var(--sb-bg); padding: 0 5px; font-weight: 700; font-size: 12.5px; line-height: 1; box-shadow: 0 1px 4px rgb(0 0 0 / .3); }
-.sb-st[data-part-state="ask"] { color: #1c211f; }
+.sb-st[data-part-state="ask"] { background: var(--sb-bg); color: var(--sb-fg); border-color: var(--sb-fg); }
 .sb-st.sb-sel { box-shadow: 0 0 0 2px var(--sb-fg), 0 1px 4px rgb(0 0 0 / .3); }
 [data-to] { cursor: pointer; }
 [data-to]:hover:not(svg *) { outline: 2px solid var(--sb-fg); outline-offset: 2px; }
