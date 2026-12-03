@@ -45,8 +45,7 @@ describe("вход служб", () => {
     expect(await s.ask("repos.set", repos, "klaptop")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("repos.set", repos, "klaptop", "site@laptop")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("repos.set", repos, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
-    // обработчика у хозяина ещё нет: отказ словом входа после прав — запрос права прошёл
-    expect(await s.ask("repos.set", repos, "kyura1")).toMatchObject({ ok: false, error: "unknown_request" });
+    expect(await s.ask("repos.set", repos, "kyura1")).toMatchObject({ ok: true });
   });
 
   it("запрос сессии на чужой машине — forbidden, кадр не доставлен", async () => {

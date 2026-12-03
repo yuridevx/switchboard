@@ -11,6 +11,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS app (one INTEGER PRIMARY KEY CHECK (one = 1), id INTEGER, slug TEXT, owner TEXT, pem TEXT, at INTEGER, by TEXT)",
   // секрет подписи событий приложения: его называет GitHub при создании приложения
   "CREATE TABLE IF NOT EXISTS hook (one INTEGER PRIMARY KEY CHECK (one = 1), secret TEXT NOT NULL)",
+  // репозитории профилей флота: список одной записью
+  "CREATE TABLE IF NOT EXISTS repos (one INTEGER PRIMARY KEY CHECK (one = 1), list TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
@@ -125,9 +127,26 @@ export async function file(ctx: Net, repo: string, path: string): Promise<{ text
   return { text: Buffer.from(content, encoding === "base64" ? "base64" : "utf8").toString("utf8"), commit: head.sha };
 }
 
+/** Репозитории профилей флота — соседнему модулю служб. Не заданы — пустой список. */
+export async function fleetRepos(env: Env, fleet: string): Promise<string[]> {
+  const r = await db(env, fleet).first<{ list: string }>("SELECT list FROM repos WHERE one = 1");
+  return r ? (JSON.parse(r.list) as string[]) : [];
+}
+
 export const github: Module = {
   name: NAME,
   handlers: {
+    async "repos.get"(_i, ctx) {
+      return { repos: await fleetRepos(ctx.env, ctx.fleet) };
+    },
+
+    /** Запись заменяет список целиком; машины узнают кадром «изменилось». */
+    async "repos.set"(i: { repos: string[] }, ctx) {
+      await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
+      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: "repos", trace: ctx.trace }, "host");
+      return {};
+    },
+
     async "github.app"(_i, ctx) {
       const app = await readApp(ctx);
       if (!app) return { installed: false };
