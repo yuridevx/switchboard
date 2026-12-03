@@ -840,7 +840,7 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .dknext { display: block; position: absolute; inset: 22px 24px 0; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
   .dkcard { height: 100%; max-width: none; border-radius: 18px; box-shadow: 0 6px 22px rgb(0 0 0 / .14); will-change: transform; }
   .dkpage { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); }
-  .dkbar { gap: 14px; padding: 10px 12px 12px; }
+  .dkbar { gap: 10px; padding: 10px 12px 12px; }
 }
 
 /* шапка страницы с вкладками: имя и разделы, в которые входят с неё, — «Настройки» ведут в «Архив», «Расход» и «Наблюдение» */
