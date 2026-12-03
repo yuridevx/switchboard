@@ -1,6 +1,6 @@
 // Общий клиент флота: один типизированный вызов для страницы, Host, служб и скриптов; соединение с переподключением.
 import type { InputOf, OutputOf, RequestDef } from "./define.ts";
-import { CALL_MS, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, within } from "./frame.ts";
+import { CALL_MS, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS, within } from "./frame.ts";
 
 /** Провод: как кадр-запрос доходит до входа и как открыть соединение. Настоящий — httpTransport; у страницы в прототипе — мок. */
 export interface Transport {
@@ -64,7 +64,7 @@ export function socketLink(o: {
   stopOn?: string[];
 }): Link {
   const WS = o.WebSocket ?? ((globalThis as any).WebSocket as new (url: string) => SocketLike);
-  const stopOn = o.stopOn ?? ["bad_key", "revoked", "forbidden", "proto", "replaced"];
+  const stopOn: readonly string[] = o.stopOn ?? STOP_WORDS;
   let ws: SocketLike | null = null, closed = false, tries = 0, timer: ReturnType<typeof setTimeout> | null = null;
   let ping: ReturnType<typeof setInterval> | null = null, heard = true;
   const queue: string[] = [];
