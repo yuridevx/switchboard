@@ -1,4 +1,5 @@
 // Живая проверка плана подписок: node tools/fleet/live-strategy.ts <флот> <устройство> <машина>
+// Счёт подписки приходит текстом через инструмент MCP, как из чата: поля распознаны и записаны, срок оплаты аккаунта — из счёта.
 // Свойство потока между частями: аккаунт, поставленный в план, получает отметку в списке ключей — её читают машины; план читается инструментом MCP,
 // как его читает сессия из чата; режимы каналов аккаунта ставит человек — план их не трогает; вне плана аккаунт остаётся в ответе плана.
 // Цикл аккаунта в плане — «платёж и сразу кенсел»: записанный платёж даёт «оплачено до» в списке ключей и в ответе плана; машина тратит лимит
@@ -56,6 +57,22 @@ await check(async (t) => {
     }, () => seen);
     if ((await keyOf(account)).strategy !== true) throw new Error("отметка плана пропала");
     return `было «${before}», стало «first»`;
+  });
+
+  await t.step("счёт из чата: инструмент MCP распознаёт текст счёта целиком; «оплачено до» — конец дня, которым кончается период, в списке ключей и в плане; счёт виден в плане", async () => {
+    const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const start = new Date(Date.now() - 10 * DAY), end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, Math.min(start.getUTCDate(), 28)));
+    const long = (d: Date) => `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`, brief = (d: Date) => `${MONTHS[d.getUTCMonth()]!.slice(0, 3)} ${d.getUTCDate()}`;
+    const invoice = `LIVE${t.tag.toUpperCase()}-0001`;
+    const text = [`Invoice number ${invoice}`, `Date of issue ${long(start)}`, "Anthropic, PBC", "support@anthropic.com", "Bill to", account, "Max plan - 20x", `${brief(start)} - ${brief(end)}, ${end.getUTCFullYear()}`, "Amount due $200.00 USD"].join("\n");
+    const r = await tool("strategy_bill", { text });
+    const day = (d: Date) => d.toISOString().slice(0, 10), want = Date.parse(`${day(end)}T00:00:00Z`) + DAY;
+    const got = JSON.stringify(r.bill), must = JSON.stringify({ account, invoice, tier: "10x", start: day(start), end: day(end), amount: 200, currency: "USD", issued: day(start) });
+    if (got !== must) throw new Error(`поля счёта: ${got}, ждали ${must}`);
+    const k = await keyOf(account), p = await planOf(account);
+    if (r.paid !== want || k.paid !== want || p.paid !== want) throw new Error("срок по счёту: " + JSON.stringify({ reply: r.paid, key: k.paid, plan: p.paid, want }));
+    if (p.bill?.invoice !== invoice) throw new Error("счёта в плане нет: " + JSON.stringify(p.bill));
+    return `счёт ${invoice}: ${day(start)} — ${day(end)}; оплачено до ${new Date(want).toISOString().slice(0, 16)}`;
   });
 
   await t.step("платёж записан: «оплачено до» — в списке ключей и в ответе плана; час платежа — после конца оплаты, в днях между ними окон нет", async () => {

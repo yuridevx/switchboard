@@ -2,14 +2,15 @@
 // Тесты страницы «Флот → План»: календарь недель лимита аккаунтов Claude на моке флота — строка на каждый аккаунт с принятым токеном, ленты окон,
 // пояснение по нажатию, выключатель «в плане», номер очереди траты, выжженная неделя ждёт сброса; у аккаунта в плане с записанным платежом —
 // «оплачено до», кенсел, дни без подписки и платёж. Счетов, апгрейда и отката на странице нет.
-import { strategyGet, strategySet, type PlanAccount } from "@sb/protocol";
+import { strategyBill, strategyGet, strategySet, type PlanAccount } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { pdfText } from "../lib/pdf.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Accounts } from "./fleet/Accounts.tsx";
@@ -18,6 +19,10 @@ vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
+
+// pdf.js в DOM теста не гоняется: текст, вынутый из файла, задаёт тест
+vi.mock("../lib/pdf.ts", () => ({ pdfText: vi.fn() }));
+const BILL = ["Invoice number ABCD1234-0001", "Date of issue December 1, 2026", "lab@example.com", "Claude Ultra", "Dec 1 - Jan 1, 2027", "Amount due $200.00 USD"].join("\n");
 
 let mock: Mock;
 function page(part: "plan" | "accounts" = "plan") {
@@ -104,12 +109,11 @@ describe("план подписок", () => {
     expect(look(cal("yuri")!).length).toBeGreaterThan(1);
   });
 
-  it("3 · шагов в биллинге на странице нет: ни флажков апгрейда и отката, ни блоков 5x, ни пометок и загрузки счёта", async () => {
+  it("3 · апгрейда и отката на странице нет: ни флажков, ни блоков 5x, ни пометок «нужен счёт»", async () => {
     // источник: слово пользователя 3 дек. — апгрейд с $100 счётчик не обнуляет; план — «200 + ресеты + вейт»
     page();
     await drawn();
     expect(document.querySelector('.cal-point, [data-point], [data-needbill], .gl-win.low, .gl-win[data-span="5x"]')).toBeNull();
-    expect(document.querySelector('[data-card="plan"] input[type="file"], [aria-label="Загрузить счёт"]')).toBeNull();
     expect(info().textContent).not.toMatch(/апгрейд|откат|5x/);
   });
 
@@ -304,5 +308,37 @@ describe("план подписок", () => {
     fireEvent.click(cal("lab")!.querySelector("[data-paid]")!);
     await waitFor(() => expect(info().querySelector<HTMLInputElement>('input[type="datetime-local"]')!.disabled).toBe(true));
     expect(info().querySelector('[data-act="paid-set"]')).toBeNull();
+  });
+
+  it("14 · загрузка счёта: strategy.bill получает текст из файла, уведомление называет номер и аккаунт; у аккаунта в плане вместо «нужен срок» — «до» и число; в пояснении срока — счёт: номер, план, сумма, период", async () => {
+    // источник: слово пользователя 3 дек. — «верни парсинг инвойсов», «инвойсы должны быть полностью распознаны и заполнены»
+    vi.mocked(pdfText).mockResolvedValue(BILL);
+    page();
+    await drawn();
+    expect(cal("lab")!.querySelector("[data-paid]")!.textContent).toBe("нужен срок");
+    const spy = vi.spyOn(apiModule.api, "call");
+    const input = document.querySelector<HTMLInputElement>('[data-card="plan"] .cp-head input[type="file"]')!;
+    const file = new File(["%PDF-1.4"], "invoice.pdf", { type: "application/pdf" });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(called(spy, strategyBill)).toEqual([{ text: BILL }]));
+    expect(vi.mocked(pdfText).mock.calls).toEqual([[file]]);
+    expect(await screen.findByText(/^Счёт ABCD1234-0001: lab · /)).toBeTruthy();
+    await waitFor(() => expect(cal("lab")!.querySelector("[data-paid]")!.textContent).toMatch(/^до \d/));
+    fireEvent.click(cal("lab")!.querySelector("[data-paid]")!);
+    const line = await waitFor(() => { const el = info().querySelector<HTMLElement>("[data-bill]"); expect(el).toBeTruthy(); return el!; });
+    expect(line.dataset.bill).toBe("ABCD1234-0001");
+    expect(line.textContent).toMatch(/^счёт ABCD1234-0001 · Max 20x · \$200 · \d+ \S+ — \d+ \S+$/);
+    // у аккаунта без счёта строки счёта в пояснении нет
+    fireEvent.click(cal("work")!.querySelector(".gl-win")!);
+    expect(info().querySelector("[data-bill]")).toBeNull();
+  });
+
+  it("15 · не админу счёт не загрузить: кнопки загрузки нет", async () => {
+    // источник: договор — strategy.bill только админу флота
+    page();
+    await drawn();
+    expect(document.querySelector('[data-card="plan"] [aria-label="Загрузить счёт"]')).toBeTruthy();
+    act(() => useFleet.setState((s) => ({ you: { ...s.you!, admin: false } })));
+    await waitFor(() => expect(document.querySelector('[data-card="plan"] [aria-label="Загрузить счёт"], [data-card="plan"] input[type="file"]')).toBeNull());
   });
 });

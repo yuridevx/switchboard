@@ -2,7 +2,7 @@
 // инструмент флота) с рычагами каналов и подключением проектов;
 // «План» — календарь плана подписок: какие аккаунты в плане и недели их лимита;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с аккаунтами.
-import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysOrder, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, strategyGet, strategySet, type KeyRow, type LogRow } from "@sb/protocol";
+import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysOrder, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -13,6 +13,7 @@ import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { columns, type Column } from "../../lib/accounts.ts";
 import { ClaudePools, useIcon, type Patch } from "./ClaudePools.tsx";
+import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage } from "./PlanPage.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -179,6 +180,13 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от машины: ручной либо по лестнице выбора
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["keys.list"] }), qc.invalidateQueries({ queryKey: ["account.list"] }), qc.invalidateQueries({ queryKey: ["keys.models"] }), qc.invalidateQueries({ queryKey: ["strategy.get"] })]);
+  /** Счёт: из PDF в браузере вынимается текст, служба плана распознаёт поля и называет срок оплаты; сам файл никуда не уходит. */
+  const bill = async (file: File) => {
+    const text = await pdfText(file).catch((e: unknown) => void notifications.show({ title: "PDF не прочитан", message: e instanceof Error ? e.message : String(e), color: "red", autoClose: 7000 }));
+    if (text === undefined) return;
+    const r = await act(strategyBill, { text });
+    if (r) (notifications.show({ message: `Счёт ${r.bill.invoice}: ${r.bill.account.split("@")[0]} · ${r.bill.start} — ${r.bill.end}`, color: "teal" }), await refresh(), void qc.invalidateQueries({ queryKey: ["log.query"] }));
+  };
   const [form, setForm] = useState<{ email?: string } | null>(null);
   const [asking, setAsking] = useState(false);
   /** Запись свойств аккаунта: экран и лента перечитываются. */
@@ -226,6 +234,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       </>}
       {part === "plan" && <PlanPage cols={cols.filter((c) => c.kind === CLAUDE)} plans={strategy.data?.accounts ?? []} admin={admin}
         onPlan={async (c, on) => (await act(strategySet, { account: c.name, on })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))}
+        onBill={(file) => void bill(file)}
         onPaid={async (c, since) => (await act(strategySet, { account: c.name, on: true, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}
     </Stack>

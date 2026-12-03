@@ -7,7 +7,8 @@
 // Выключатель у имени — «в плане»: аккаунт вне плана остаётся строкой на своём месте со всеми окнами, приглушённо.
 // Окна считает служба плана из часа сброса, который называет Claude; темп — машина: страница их только рисует.
 import { type PlanAccount } from "@sb/protocol";
-import { Button, Switch, TextInput } from "@mantine/core";
+import { ActionIcon, Button, FileButton, Switch, TextInput, Tooltip } from "@mantine/core";
+import { IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
 import { meterOf, type Column } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
@@ -25,7 +26,9 @@ const dayWord = (ms: number) => new Date(ms).toLocaleDateString("ru", { day: "nu
 const TELL_CANCEL = "До этого часа подписка оплачена. Кенсел нажат сразу после платежа, поэтому здесь она кончается: последнюю неделю лимита надо выжечь к этому часу.";
 const TELL_DARK = "Подписки нет: аккаунт не берёт ни одна сессия. Эти дни не оплачиваются.";
 const TELL_PAY = "Оплатить $200 и сразу нажать кенсел. Час стоит за 36 часов до сброса недели: первая неделя нового месяца успевает сгореть целиком, и за месяц выходит шесть недель лимита.";
-const TELL_PAID = "Час последнего платежа — из счетов в биллинге Claude. До какого числа оплачено, флот считает сам: то же число следующего месяца.";
+const TELL_PAID = "Срок называет счёт из биллинга Claude — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
+const money = (amount: number, currency: string) => (currency === "USD" ? `$${amount}` : `${amount} ${currency}`);
+const TIER = { "5x": "Max 5x", "10x": "Max 20x" };
 
 type Kind = "week" | "cancel" | "dark" | "pay" | "paid";
 type Sel = { account: string; kind: Kind; from: number; to: number };
@@ -146,7 +149,9 @@ function Calendar({ rows, admin, onPlan, onPaid }: { rows: Row[]; admin: boolean
               </>
             ) : sel?.kind === "paid" ? (
               <>
-                <b>{short(sel.account)}{sel.to ? ` · оплачено до ${dayWord(sel.to)}` : ""} · платёж был</b>
+                <b>{short(sel.account)}{sel.to ? ` · оплачено до ${dayWord(sel.to)}` : ""}</b>
+                {selCol?.p?.bill && <span className="cal-info-when" data-bill={selCol.p.bill.invoice}>счёт {selCol.p.bill.invoice} · {TIER[selCol.p.bill.tier]} · {money(selCol.p.bill.amount, selCol.p.bill.currency)} · {dayWord(Date.parse(selCol.p.bill.start))} — {dayWord(Date.parse(selCol.p.bill.end))}</span>}
+                <b>платёж был</b>
                 <TextInput size="xs" type="datetime-local" aria-label="Платёж был" disabled={!admin} value={until} onChange={(e) => setUntil(e.currentTarget.value)} />
                 {admin && selCol && <Button size="compact-xs" data-act="paid-set" disabled={!until || Number.isNaN(Date.parse(until))} onClick={() => (onPaid(selCol.c, Date.parse(until)), setSel(null))}>Записать</Button>}
                 <span>{TELL_PAID}</span>
@@ -161,13 +166,16 @@ function Calendar({ rows, admin, onPlan, onPaid }: { rows: Row[]; admin: boolean
   );
 }
 
-export function PlanPage({ cols, plans, admin, onPlan, onPaid }: { cols: Column[]; plans: PlanAccount[]; admin: boolean; onPlan: (c: Column, on: boolean) => void; onPaid: (c: Column, paid: number) => void }) {
+export function PlanPage({ cols, plans, admin, onPlan, onPaid, onBill }: { cols: Column[]; plans: PlanAccount[]; admin: boolean; onPlan: (c: Column, on: boolean) => void; onPaid: (c: Column, since: number) => void; onBill: (file: File) => void }) {
   // очередь траты плана — порядок машины среди аккаунтов плана: столбцы уже стоят в нём
   const queue = cols.filter((c) => c.ok && c.led).map((c) => c.name);
   const rows = cols.filter((c) => c.ok).map((c) => ({ c, p: plans.find((p) => p.account === c.name), ...(c.led ? { rank: queue.indexOf(c.name) + 1 } : {}) }));
   return (
     <div className="card planpage" data-card="plan">
-      <div className="cp-head"><b>План подписок Claude</b></div>
+      <div className="cp-head">
+        <b>План подписок Claude</b>
+        {admin && <FileButton accept="application/pdf" onChange={(file) => file && onBill(file)}>{(props) => <Tooltip label="Загрузить счёт"><ActionIcon variant="default" size="sm" aria-label="Загрузить счёт" {...props}><IconFileInvoice size={15} /></ActionIcon></Tooltip>}</FileButton>}
+      </div>
       {rows.length > 0 && <Calendar rows={rows} admin={admin} onPlan={onPlan} onPaid={onPaid} />}
     </div>
   );

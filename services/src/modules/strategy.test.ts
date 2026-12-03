@@ -2,10 +2,11 @@
 // Источник: слово пользователя 3 дек. 2026 — апгрейд с $100 на $200 счётчик недели не обнуляет; план — «200 + ресеты + вейт»: фазы $100,
 // счетов и шагов в биллинге у плана нет.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { KeyRow, PlanAccount } from "@sb/protocol";
+import type { Bill, KeyRow, PlanAccount } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
 import { list } from "./clock/clock.ts";
-import { addMonth, BURN, WEEK, weeks } from "./strategy/strategy.ts";
+import { parse } from "./strategy/bill.ts";
+import { addMonth, billPaid, BURN, WEEK, weeks } from "./strategy/strategy.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -182,5 +183,166 @@ describe("план подписок: платёж и кенсел", () => {
     // since вне плана платёж не пишет
     await ok(s.ask("strategy.set", { account: B, on: false, since: PAY }));
     expect((await key(s, B)).paid).toBeUndefined();
+  });
+});
+
+// Счёт. Источник: слово пользователя 3 дек. 2026 — «верни парсинг инвойсов», «инвойсы должны быть полностью распознаны и заполнены».
+/** Нулевой знак — так разборщик PDF отдаёт дефис и тире. */
+const Z = "\u0000";
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const longDay = (t: number) => { const d = new Date(t); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`; };
+const shortDay = (t: number) => { const d = new Date(t); return `${MONTHS[d.getUTCMonth()]!.slice(0, 3)} ${d.getUTCDate()}`; };
+
+/** Счёт Stripe строками, как их отдаёт pdf.js. Образцы выдуманные: почты — только @example.com. */
+function stripe(o: { no: string; email: string; plan: string; since: number; until: number; price?: string; tail?: string[]; due?: string }): string {
+  const price = o.price ?? "$200.00", due = o.due ?? `${price} USD`, issued = longDay(o.since);
+  return [
+    `${o.no.replace("-", Z)} · ${due} due ${issued} Page 1 of 1`,
+    "Invoice",
+    `Invoice number ${o.no.replace("-", Z)}`,
+    `Date of issue ${issued}`,
+    `Date due ${issued}`,
+    "Anthropic, PBC",
+    "548 Market Street",
+    "support@anthropic.com",
+    "Bill to",
+    "Night Owl",
+    o.email,
+    `${due} due ${issued}`,
+    "Description Qty Unit price Amount",
+    o.plan,
+    `${shortDay(o.since)}${Z}${shortDay(o.until)}, ${new Date(o.until).getUTCFullYear()}`,
+    `1 ${price} ${price}`,
+    `Subtotal ${price}`,
+    ...(o.tail ?? [`Total ${price}`, `Amount due ${due}`]),
+  ].join("\n");
+}
+const NOV10 = Date.UTC(2026, 10, 10), DEC10 = Date.UTC(2026, 11, 10);
+const BASE = stripe({ no: "ABCD1234-0023", email: "night@example.com", plan: "Claude Ultra", since: NOV10, until: DEC10 });
+
+/* ===== Счёт ===== */
+
+describe("план подписок: счёт из текста PDF", () => {
+  const night = { account: "night@example.com", invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", issued: "2026-11-10" };
+  const samples: Array<[string, string, Record<string, unknown>]> = [
+    ["а · Claude Ultra в долларах", BASE, night],
+    ["б · план строкой Max plan - 20x", BASE.replace("Claude Ultra", "Max plan - 20x"), night],
+    ["в · Claude Max за $100", stripe({ no: "ABCD1234-0024", email: "night@example.com", plan: "Claude Max", since: NOV10, until: DEC10, price: "$100.00" }), { ...night, invoice: "ABCD1234-0024", tier: "5x", amount: 100 }],
+    ["г · кроны с налогом", stripe({
+      no: "EFGH5678-0002", email: "fox@example.com", plan: "Claude Ultra", since: Date.UTC(2026, 9, 3), until: Date.UTC(2026, 10, 3), price: "1,879.20kr", due: "1,991.95kr",
+      tail: ["Total excluding tax 1,879.20kr", `Tax - Maryland ${Z}6% on 1,879.20kr) 112.75kr`, "Total 1,991.95kr", "Amount due 1,991.95kr"],
+    }), { account: "fox@example.com", invoice: "EFGH5678-0002", tier: "10x", start: "2026-10-03", end: "2026-11-03", amount: 1991.95, currency: "SEK", issued: "2026-10-03" }],
+    ["д · НДС сверху", stripe({
+      no: "ABCD1234-0025", email: "night@example.com", plan: "Claude Ultra", since: NOV10, until: DEC10, due: "$214.00 USD",
+      tail: ["Total excluding tax $200.00", `VAT - Thailand ${Z}7% on $200.00${Z} $14.00`, "Total $214.00", "Amount due $214.00 USD"],
+    }), { ...night, invoice: "ABCD1234-0025", amount: 214 }],
+    ["е · период через Новый год", stripe({ no: "ABCD1234-0026", email: "night@example.com", plan: "Claude Ultra", since: Date.UTC(2026, 11, 30), until: Date.UTC(2027, 0, 30) }),
+      { ...night, invoice: "ABCD1234-0026", start: "2026-12-30", end: "2027-01-30", issued: "2026-12-30" }],
+    ["ж · период в конце месяца", stripe({ no: "ABCD1234-0027", email: "night@example.com", plan: "Claude Ultra", since: Date.UTC(2026, 9, 31), until: Date.UTC(2026, 10, 30) }),
+      { ...night, invoice: "ABCD1234-0027", start: "2026-10-31", end: "2026-11-30", issued: "2026-10-31" }],
+    ["з · обычный дефис и неразрывный пробел", BASE.replace(/\u0000/g, "-").replace(/ /g, " "), night],
+  ];
+
+  // эталон 1 — опыт: разборщик сверен на восьми настоящих счетах, 64 поля из 64; слово пользователя — «одноразовое распознавание и метаданные»
+  for (const [name, text, want] of samples)
+    it(`1 · счёт ${name}: все поля счёта и день счёта`, () => {
+      expect(parse(text)).toEqual(want);
+    });
+
+  // эталон 2 — чьё: код — отказ называет все ненайденные поля разом
+  it("2 · не счёт — отказ bad_bill со всеми ненайденными полями; без одной строки — в причине только она", () => {
+    let e: any;
+    try { parse("Hello world"); } catch (x) { e = x; }
+    expect(e).toMatchObject({ word: "bad_bill" });
+    for (const field of ["Invoice number", "Date of issue", "почта аккаунта", "Amount due", "период", "план"]) expect(e.why).toContain(field);
+    const noPeriod = BASE.split("\n").filter((l) => !l.startsWith("Nov 10")).join("\n");
+    try { parse(noPeriod); } catch (x) { e = x; }
+    expect(e).toMatchObject({ word: "bad_bill" });
+    expect(e.why).toContain("период");
+    for (const field of ["Invoice number", "Date of issue", "почта аккаунта", "Amount due", "план"]) expect(e.why).not.toContain(field);
+  });
+
+  // эталон 3 — чьё: код — почта продавца аккаунтом не считается
+  it("3 · почта продавца @anthropic.com аккаунтом не считается: без почты покупателя — отказ «почта аккаунта»", () => {
+    expect(parse(BASE).account).toBe("night@example.com");
+    expect(() => parse(BASE.replace("night@example.com", ""))).toThrowError(/почта аккаунта/);
+  });
+});
+
+
+describe("план подписок: счёт называет срок оплаты", () => {
+  /** Счёт аккаунта A: период 10 нояб. — 10 дек. 2026. */
+  const text = (o: { no?: string; email?: string; since?: number; until?: number } = {}) => stripe({ no: o.no ?? "ABCD1234-0023", email: o.email ?? A, plan: "Claude Ultra", since: o.since ?? NOV10, until: o.until ?? DEC10 });
+  const billed = async () => {
+    const s = await fleet([A, B]);
+    now(NOV10 + 5 * DAY);
+    return s;
+  };
+
+  // слово пользователя: счёт распознан полностью и заполнен
+  it("13 · счёт аккаунта в плане: ответ — все поля счёта и «оплачено до» — конец дня, которым кончается период; тот же срок в keys.list и в плане; последний счёт виден в strategy.get", async () => {
+    const s = await billed();
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    const r = await s.ask("strategy.bill", { text: text() });
+    const want: Bill = { account: A, invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", issued: "2026-11-10" };
+    expect(r).toMatchObject({ ok: true, result: { bill: want, paid: DEC10 + DAY } });
+    expect((await key(s)).paid).toBe(DEC10 + DAY);
+    expect(await plan(s)).toMatchObject({ on: true, paid: DEC10 + DAY, bill: want });
+    expect((await plan(s, B)).bill).toBeUndefined();
+  });
+
+  // решение при реализации: в счёте назван день, часа нет — срок, записанный часом платежа в тот же день, точнее
+  it("14 · срок, записанный часом платежа в день конца периода, счёт не сдвигает; срок другого дня — сдвигает", async () => {
+    expect(billPaid({ end: "2026-12-10" })).toBe(DEC10 + DAY);
+    expect(billPaid({ end: "2026-12-10" }, DEC10 + 7 * HOUR)).toBe(DEC10 + 7 * HOUR);
+    expect(billPaid({ end: "2026-12-10" }, DEC10 - HOUR)).toBe(DEC10 + DAY);
+    const s = await billed();
+    await ok(s.ask("strategy.set", { account: A, on: true, since: NOV10 + 7 * HOUR }));
+    expect((await key(s)).paid).toBe(DEC10 + 7 * HOUR);
+    expect(await s.ask("strategy.bill", { text: text() })).toMatchObject({ ok: true, result: { paid: DEC10 + 7 * HOUR } });
+    expect((await key(s)).paid).toBe(DEC10 + 7 * HOUR);
+  });
+
+  // чьё: код — срок называет последний счёт: с самым поздним началом периода
+  it("15 · счёт старее загруженного срок не меняет и последним не становится; счёт с тем же номером заменяет запись", async () => {
+    const s = await billed();
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    await ok(s.ask("strategy.bill", { text: text() }));
+    const old = await s.ask("strategy.bill", { text: text({ no: "ABCD1234-0022", since: Date.UTC(2026, 9, 10), until: NOV10 }) });
+    expect(old).toMatchObject({ ok: true, result: { bill: { invoice: "ABCD1234-0022" } } });
+    expect((old.result as { paid?: number }).paid).toBeUndefined();
+    expect((await key(s)).paid).toBe(DEC10 + DAY);
+    expect((await plan(s)).bill!.invoice).toBe("ABCD1234-0023");
+    // тот же номер с новым периодом — запись заменена
+    await ok(s.ask("strategy.bill", { text: text({ until: DEC10 + DAY }) }));
+    expect((await plan(s)).bill!.end).toBe("2026-12-11");
+    expect((await key(s)).paid).toBe(DEC10 + 2 * DAY);
+  });
+
+  // чьё: код — счёт в план не ставит; срок из счёта приходит, когда аккаунт встаёт в план
+  it("16 · счёт аккаунта вне плана: поля записаны и видны, срока в записи аккаунта нет; встал в план — срок из счёта, пока период идёт; период кончился — срока нет", async () => {
+    const s = await billed();
+    const r = await s.ask("strategy.bill", { text: text() });
+    expect(r.ok).toBe(true);
+    expect((r.result as { paid?: number }).paid).toBeUndefined();
+    expect(await plan(s)).toMatchObject({ on: false, bill: { invoice: "ABCD1234-0023" } });
+    expect((await key(s)).paid).toBeUndefined();
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    expect((await key(s)).paid).toBe(DEC10 + DAY);
+    // B: период счёта кончился до того, как аккаунт встал в план
+    await ok(s.ask("strategy.bill", { text: text({ no: "EFGH5678-0001", email: B }) }));
+    now(DEC10 + 3 * DAY);
+    await ok(s.ask("strategy.set", { account: B, on: true }));
+    expect((await key(s, B)).paid).toBeUndefined();
+    expect((await plan(s, B)).bill!.invoice).toBe("EFGH5678-0001");
+  });
+
+  // договор — strategy.bill только админу флота; отказ словом
+  it("17 · не счёт — bad_bill; счёт на почту, которой у флота нет, — not_found; не админу запрос закрыт; почта в счёте другим регистром — тот же аккаунт", async () => {
+    const s = await billed();
+    expect(await s.ask("strategy.bill", { text: "Hello world" })).toMatchObject({ ok: false, error: "bad_bill" });
+    expect(await s.ask("strategy.bill", { text: text({ email: "nobody@example.com" }) })).toMatchObject({ ok: false, error: "not_found" });
+    expect(await s.ask("strategy.bill", { text: text() }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("strategy.bill", { text: text({ email: "Owl@Example.com" }) })).toMatchObject({ ok: true, result: { bill: { account: A } } });
   });
 });
