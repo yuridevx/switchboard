@@ -127,11 +127,11 @@ export class Session {
 
   /** Строка сессии в картине: поля ядра и вклады модулей. */
   row(): SessionRow {
-    const { callsign, spec, by, since, last, error, title } = this.rec;
+    const { serial, callsign, spec, by, since, last, error, title } = this.rec;
     // ведущий пары — тот, у кого эта сессия записана ведомым
     const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
     return {
-      callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
+      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
       ...this.k.rowsOf(this),
     };
   }

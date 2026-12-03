@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, ok, PROTO, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, newSerial, ok, PROTO, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { limited, realClock, within, type Clock } from "./clock.ts";
@@ -22,7 +22,7 @@ import { fleetPrompt } from "./prompt.ts";
 import { Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule } from "./sessions.ts";
-import { Disk, newSerial, StoreError } from "./store.ts";
+import { Disk, StoreError } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */

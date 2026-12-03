@@ -4,7 +4,6 @@
 // читают копией базы вместе с её журналом записи (host.db и host.db-wal), снятой отдельным процессом — командой на машине.
 // Синхронизация обычная (synchronous = normal): падение Host база переживает целиком; при отключении питания могут пропасть последние записи —
 // процессы сессий тогда тоже мертвы. Синхронизация каждой записи стоит 5 мс и держала бы весь Host.
-import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
@@ -45,9 +44,6 @@ export type CoreRecord = {
 /** Принятый ввод, который ход ещё не взял: когда принят и запись разговора, которой он станет. Строка базы на сообщение:
  *  процесс переживает подмену Host, и взять сообщение может уже при новом. */
 export type Waiting = { at: number; rec: EngineRecord };
-
-/** Постоянный номер новой сессии. */
-export const newSerial = (): string => `s-${randomUUID()}`;
 
 /** Версия схемы базы: другая — Host не стартует, базу переносит агент. */
 const SCHEMA = 1;
