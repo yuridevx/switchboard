@@ -166,7 +166,7 @@ export const reachSubscribe = request("reach.subscribe", {
 });
 export const reachDevices = request("reach.devices", { owner: "reach", target: "service", input: Empty, output: z.object({ devices: z.array(DeviceRow) }) });
 /** device — номер устройства из reach.devices. Поле id здесь не работает: это имя занято конвертом кадра. */
-export const reachRemove = request("reach.remove", { owner: "reach", target: "service", input: z.object({ id: z.string().optional(), device: z.string() }), output: Done });
+export const reachRemove = request("reach.remove", { owner: "reach", target: "service", input: z.object({ device: z.string() }), output: Done });
 /** Код привязки чата Telegram: человек шлёт его боту, чат становится его устройством. */
 export const reachTelegram = request("reach.telegram", { owner: "reach", target: "service", input: Empty, output: z.object({ code: z.string(), bot: z.string() }) });
 /** Бот Telegram флота: токен хранится в записях флота, вебхук ставится на адрес этого флота. token null — отключить. Без полей — состояние. */
@@ -694,9 +694,8 @@ export const ObsRow = z.object({
 export type ObsRow = z.infer<typeof ObsRow>;
 export const obsRecent = request("obs.recent", {
   owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace.", example: {"limit":20}, reads: true,
-  // of — строки одного запроса по его trace. Поле trace здесь не работает: это имя занято конвертом кадра.
-  // name — имя запроса. Поле type здесь не работает: это имя занято конвертом кадра.
-  input: z.object({ type: z.string().optional(), name: z.string().optional(), trace: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
+  // of — строки одного запроса по его trace; name — имя запроса
+  input: z.object({ name: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(ObsRow), more: z.boolean() }),
 });
 export const obsStats = request("obs.stats", {
