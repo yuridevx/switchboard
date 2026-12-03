@@ -14,7 +14,7 @@
 // Шаги сессий — сценарии хода (tools/fleet/turn.mjs). Проверка ждёт состояние тикета, а не время: что сессия занята, держит её же шаг без вердикта.
 import { REPO } from "../box/github.mjs";
 import { DESK, FOLDER, FOLDER_ONE, GATE, LANE, PAIR, PAIR_SIZE, POSTS, PROJECT, WATCH } from "../box/queue.mjs";
-import { check } from "./harness.mjs";
+import { check, dropTicket } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
 type Note = { at: number; verdict?: string; by: string; text: string };
@@ -44,10 +44,7 @@ await check(async (t) => {
   const mine = (id: string) => {
     if (tickets.includes(id)) return id;
     tickets.push(id);
-    t.defer(`тикет ${id}`, async (go: Go) => {
-      const r = await go("ticket.set", { ticket: id, drop: true, note: "живая проверка кончена" });
-      return r.error === "bad_state" ? undefined : r;
-    });
+    t.defer(`тикет ${id}`, (go: Go) => dropTicket(go, id));
     return id;
   };
   const make = async (to: string, title: string, fields: Record<string, unknown>) => mine((await t.must("ticket.new", { project: PROJECT, to, title: `${title} ${tag}`, ...fields })).id);
