@@ -37,7 +37,8 @@ await check(async (t) => {
     if (kinds(all) !== "in out end") throw new Error(`записи хода: ${kinds(all)}`);
     if (all.some((r, i) => r.seq !== i + 1)) throw new Error(`места не подряд: ${all.map((r) => r.seq).join(" ")}`);
     if (end.stop !== "done" || !String(end.text).includes("слово-" + tag)) throw new Error(`конец хода: ${short(end)}`);
-    if ((await s.row())?.state !== "idle") throw new Error("после хода сессия не свободна");
+    // конец хода и состояние «свободна» — два события: строку ждём сигналом, а не читаем один раз
+    await s.idle();
     return `${kinds(all)} · места 1…${all.length}`;
   });
 
