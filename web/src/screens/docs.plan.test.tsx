@@ -162,21 +162,22 @@ describe("эталоны «Скилы из документов» — экран
     expect(skills()).toEqual(before);
   });
 
-  it("эталон 30 · «Ждёт слова» — разбор: одна карточка, по плитке на каждую ждущую секцию, пять кнопок под карточкой, строк списка нет", async () => {
+  it("эталон 30 · «Ждёт слова» — разбор: одна карточка, по плитке на документ со ждущими секциями, шесть кнопок под карточкой, строк списка нет", async () => {
     // чьё: дизайн «Разбор карточками», принят 1 дек. (заменил эталон «чьё: код»)
-    const asks = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.filter((p) => p.state === "ask").map((p) => p.id);
-    expect(asks.length).toBeGreaterThan(1);
+    const asks = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.filter((p) => p.state === "ask");
+    const waiting = [...new Set(asks.map((p) => p.doc))];
+    expect(waiting.length).toBeGreaterThan(1);
     docs("/docs/bot/page/wait");
     const deck = await waitFor(() => { const el = one("[data-deck]"); expect(el?.dataset.deck).toMatch(/.+/); return el!; });
-    // плитки — все ждущие секции проекта, каждая по разу; на виду одна карточка, её плитка — текущая
+    // плитки — документы со ждущими секциями, каждый по разу (дизайн «Карточка на слово человека»); на виду одна карточка, её плитка — текущая
     const tiles = all(".dkstrip .etile");
-    expect(tiles.map((x) => x.dataset.tile).sort()).toEqual([...asks].sort());
+    expect(tiles.map((x) => x.dataset.tile).sort()).toEqual([...waiting].sort());
     expect(tiles.every((x) => x.classList.contains("ask"))).toBe(true);
     expect(all(".dkstrip .etile.cur").map((x) => x.dataset.tile)).toEqual([deck.dataset.deck]);
     expect(all(".dkcard")).toHaveLength(1);
-    expect(one(".dkcard")!.dataset.part).toBe(deck.dataset.deck);
-    // под карточкой — пять слов о ней по порядку
-    expect(all(".dkbar button").map((b) => b.getAttribute("aria-label"))).toEqual(["Назад", "Не закреплять", "Перерисовать", "Да", "Дальше"]);
+    expect(one(".dkcard")!.dataset.card).toBe(deck.dataset.deck);
+    // под карточкой — шесть слов о ней по порядку
+    expect(all(".dkbar button").map((b) => b.getAttribute("aria-label"))).toEqual(["Назад", "Не закреплять", "Перерисовать", "Сказать своё", "Да", "Дальше"]);
     // строк прежнего списка и «Да на все» нет
     expect(all(".lrow")).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /^Да на все/ })).toBeNull();

@@ -18,6 +18,8 @@ export const asPattern = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "
 
 export const stateWord = (k: KindDef | undefined, s: EntityState) => k?.states?.[s] ?? WORD[s];
 export const byState = <T extends { state: EntityState }>(a: T, b: T) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state);
+/** Слово человека о секции — запись запроса: о документе целиком говорится документом. */
+export const sayOf = (s: Part, word: "yes" | "drop") => ({ ...(s.whole ? { doc: s.doc } : { part: s.id }), word });
 export const byPart = (a: Part, b: Part) => PARTS.indexOf(a.state) - PARTS.indexOf(b.state);
 export const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && e.target === e.currentTarget && run();
 export const Tile = ({ state }: { state: EntityState }) => <i className={`etile ${state}`} />;

@@ -794,6 +794,11 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .dkhead .gwhere { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .dkhead .grow { flex: 1; }
 .dkhead .schip { flex: none; }
+.dkabout { padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+.dkabout p { margin: 0; }
+.dkabout .dkwords { color: var(--mantine-color-dimmed); overflow-wrap: anywhere; }
+.dkbar .dkcount { position: absolute; left: -7px; top: -7px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 11px; background: var(--st-idle); color: var(--surface); font-size: 12px; }
+.dkbar > [data-say="own"] { width: 52px; height: 52px; }
 .dkframe { display: block; width: 100%; border: 0; background: var(--bg); }
 .dkcard { position: relative; }
 .dkcard.whole .dkpage { flex: 1; min-height: 0; display: flex; }

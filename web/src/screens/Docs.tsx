@@ -36,7 +36,7 @@ import { useFleet } from "../store/fleet.ts";
 import { MdText, SourceToggle } from "./docs/md.tsx";
 import { Deck } from "./docs/deck.tsx";
 import { LogPage, LogRows, MapPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
-import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, follow, onKey, overviewsOf, parentOf, stateWord, useDocs, type FromPage, type Note, type Overview, type DocsCtx } from "./docs/shared.tsx";
+import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, follow, onKey, overviewsOf, parentOf, sayOf, stateWord, useDocs, type FromPage, type Note, type Overview, type DocsCtx } from "./docs/shared.tsx";
 
 /** Значки обзоров проекта в шапке структуры. */
 const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot };
@@ -513,7 +513,7 @@ function DocView({ row, bind, onNotes, back }: { row: Entity; bind: (tell: ((m: 
             <button type="button" aria-label="Следующий" disabled={i === among.length - 1} onClick={() => t.toPage(among[i + 1]!, among)}>›</button>
           </span>
         )}
-        {asks.length > 1 && <button type="button" className="tall" onClick={() => t.say(asks.map((s) => ({ ...(s.whole ? { doc: s.doc } : { part: s.id }), word: "yes" as const })))}>Да на все: {asks.length}</button>}
+        {asks.length > 1 && <button type="button" className="tall" onClick={() => t.say(asks.map((s) => sayOf(s, "yes")))}>Да на все: {asks.length}</button>}
         <button type="button" className="twhole" aria-pressed={locked} aria-label={locked ? "Снять замок с документа" : "Закрепить документ целиком"} title={locked ? "Документ закреплён целиком: агент его только уточняет. Нажмите, чтобы снять" : "Закрепить документ целиком: агент сможет только уточнять"} onClick={lock}>{locked ? <IconLock size={16} stroke={1.7} /> : <IconLockOpen size={16} stroke={1.6} />}</button>
         {!old && <Views value={view} pick={setView} info />}
       </PageHead>
