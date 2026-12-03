@@ -5,7 +5,7 @@
 import { check } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
-const other = { key: process.env.SB2_MOVE_KEY ?? "gemini", model: process.env.SB2_MOVE_MODEL ?? "gemini-4-neon-high" };
+const other = { key: process.env.SB2_MOVE_KEY || "gemini", model: process.env.SB2_MOVE_MODEL || "gemini-4-hydrogen-high" };
 const short = (v, n = 120) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 
 await check(async (t) => {
