@@ -85,13 +85,14 @@ await check(async (t) => {
     return `туда ${up.ms} мс, хэш ${hash.slice(0, 12)}…`;
   });
 
-  await t.step("сессия читает загруженный файл: ответ — его содержимое", async () => {
+  await t.step("сессия читает загруженный файл: инструмент вернул его содержимое", async () => {
     const word = "слово-" + crypto.randomBytes(4).toString("hex");
     const file = path.join(tmp, "secret.txt");
     fs.writeFileSync(file, word + "\n");
     const up = await uploadFromPage(file, script(tool("Read", { file_path: `${s.cwd}/uploads/secret.txt` }), say("в файле: {итог 1}")));
-    const reply = await s.ended(up.uuid);
-    if (!reply.text.includes(word)) throw new Error(`в ответе нет содержимого файла: ${reply.text.slice(0, 120)}`);
+    // что вернул инструмент — из записи его результата в ленте, а не из пересказа модели
+    const read = answerOf((await s.ended(up.uuid)).records, "Read");
+    if (read.refused || !read.text.includes(word)) throw new Error(`инструмент не вернул содержимое файла: ${read.text.slice(0, 120)}`);
     return word;
   });
 
@@ -169,11 +170,20 @@ await check(async (t) => {
     ));
     const read = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
     if (read.rows?.[0]?.tag !== t.tag) throw new Error(`страница не видит строку сессии: ${JSON.stringify(read)}`);
+    // чужие сессии — не автор сайта и не из его проекта: удаление и запрос к базе им отказаны, сайт цел.
+    // У каждого отказа своя чужая сессия и свой ход: после отказа настоящая модель следующий вызов не делает
+    for (const [name, input] of [["site_remove", { name: siteName }], ["site_db", { name: siteName, sql: "SELECT tag FROM live" }]]) {
+      const stranger = await t.session({ name: "stranger-" + name.replace("_", "-") });
+      const refusal = await stranger.refusal(tool("mcp__fleet__" + name, input));
+      if (!refusal.includes("not_owner")) throw new Error(`${name} чужой сессии отказан не словом not_owner: ${refusal.slice(0, 200)}`);
+    }
+    const kept = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
+    if (kept.rows?.[0]?.tag !== t.tag) throw new Error(`после отказа чужой сессии строка базы пропала: ${JSON.stringify(kept)}`);
     await s.turn(script(tool("mcp__fleet__site_remove", { name: siteName }), say("удалено")));
     jsonOf(await s.records(), "site_remove", (i) => i.name === siteName);
     const gone = await fetch(siteUrl);
     if (gone.status !== 404) throw new Error(`удалённый сайт отвечает ${gone.status}`);
-    return `строка сессии прочитана страницей; после удаления ${gone.status}`;
+    return `строка сессии прочитана страницей; чужой сессии удаление и база отказаны; после удаления ${gone.status}`;
   });
 
   await t.step(`телефон: файл ${BIG_MB} МиБ в папку сессии и обратно — хэш сходится`, async () => {

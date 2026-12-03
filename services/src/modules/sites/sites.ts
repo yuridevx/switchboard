@@ -60,6 +60,26 @@ async function labelOf(ctx: Ctx, name: string): Promise<string> {
   return row.label;
 }
 
+/** Сайт по имени — только хозяину: имя в адресе, по которому идут удаление и запрос к базе. Хозяева — сессия, которая сайт выложила,
+ *  и сессии его проекта; админ флота со своего устройства — хозяин любого сайта. Сессия идёт с пропуском машины и несёт признак админа
+ *  её владельца: хозяином он её не делает. Проект сессии читается из картины флота в момент запроса. sessions: false — хозяин один,
+ *  админ: так удаляется адрес документов проекта, его ведёт служба документов. */
+async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
+  const label = await labelOf(ctx, name);
+  const { addr, admin } = ctx.who;
+  if (admin && kindOf(addr) === "device") return label;
+  const rec = await ctx.env.FILES.get(siteKey(label));
+  const s = rec ? await rec.json<Site>() : null;
+  if (s && sessions && kindOf(addr) === "session") {
+    if (addr === s.callsign) return label;
+    const project = s.project && (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((x) => x.callsign === addr)?.spec.project;
+    if (project && project === s.project) return label;
+  }
+  const owner = !sessions ? "админ флота со своего устройства: адрес ведёт служба документов" : s ? `${s.callsign}${s.project ? ` и сессии проекта ${s.project}` : ""}` : "неизвестен, удалить может админ флота";
+  ctx.log.warn("чужой сайт не тронут", { site: name, label, from: addr, ...(s ? { by: s.callsign, project: s.project } : {}) });
+  throw new Refusal("not_owner", `хозяин сайта ${name} — ${owner}`);
+}
+
 /** Запрос SQL к базе сайта: ошибка запроса — отказ словом с текстом SQLite. */
 async function query(db: Db, sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> {
   try {
@@ -268,7 +288,7 @@ export const sites: Module = {
     },
 
     async "site.remove"(i: { name: string }, ctx) {
-      const label = await labelOf(ctx, i.name);
+      const label = await owned(ctx, i.name, !i.name.startsWith(DOCS_SITE));
       await ctx.env.FILES.delete(siteKey(label));
       await base(ctx.env, ctx, label).wipe();
       await names(ctx.env, ctx.fleet).run("DELETE FROM sites WHERE name = ?", i.name);
@@ -284,7 +304,7 @@ export const sites: Module = {
     },
 
     async "site.db"(i: { name: string; sql: string; params?: (string | number | null)[] }, ctx) {
-      return { rows: await query(base(ctx.env, ctx, await labelOf(ctx, i.name)), i.sql, i.params ?? []) };
+      return { rows: await query(base(ctx.env, ctx, await owned(ctx, i.name)), i.sql, i.params ?? []) };
     },
   },
 };

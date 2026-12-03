@@ -87,7 +87,7 @@ export function coreModule(k: Kernel): Module {
     const { name: _name, wing: _wing, parent: _parent, title: _title, ...same } = lead.rec.spec;
     const wing = await k.open({ ...same, name: wingName(lead.callsign), parent: lead.callsign }, { by: ctx.from });
     lead.rec.spec = { ...lead.rec.spec, wing: wing.callsign };
-    k.save();
+    lead.save();
     lead.sync();
     wing.sync();
     ledger("session.opened", wing.callsign, `${wing.callsign} открыта ведомым ${lead.callsign}`);
@@ -103,7 +103,7 @@ export function coreModule(k: Kernel): Module {
     if (lead) {
       const { wing: _wing, ...rest } = lead.rec.spec;
       lead.rec.spec = rest;
-      k.save();
+      lead.save();
       lead.sync();
     }
     ledger("session.removed", s.callsign, `${s.callsign} убрана`);
@@ -240,7 +240,7 @@ export function coreModule(k: Kernel): Module {
         const { wing: _gone, ...left } = s.rec.spec;
         s.rec.spec = left;
       }
-      k.save();
+      s.save();
       // что вступит в силу только с новым процессом: хозяин ключа попросил перезапуск после хода
       const later = new Set<string>();
       try {
@@ -254,7 +254,7 @@ export function coreModule(k: Kernel): Module {
         // хозяин ключа отказал применить правку: документ возвращает ядро — одним правилом для любого хозяина; своё хозяин вернул сам
         s.rec.spec = before.spec;
         s.rec.cwd = before.cwd;
-        k.save();
+        s.save();
         s.sync();
         // перевод не состоялся: прежний харнес уже снят — он поднимается снова на своём разговоре
         if (moved) quiet(s.launch("resume"));
@@ -298,7 +298,7 @@ export function coreModule(k: Kernel): Module {
       // starting: после подмены Host ход идёт у держателя, вызов инструмента приходит до готовности
       if (afterTurn && midTurn(s)) {
         s.rec.removeAfter = ctx.from;
-        k.save();
+        s.save();
         return { after_turn: true };
       }
       await remove(s, ctx);
@@ -414,10 +414,10 @@ export function coreModule(k: Kernel): Module {
     // режим сменили в самой сессии — документ следует за ней
     live(s, l) {
       if (l.t !== "mode") return;
-      const rec = k.sessions.get(s.callsign)?.rec;
-      if (!rec || (rec.spec.mode ?? "all") === l.mode) return;
-      rec.spec = { ...rec.spec, mode: l.mode as Spec["mode"] };
-      k.save();
+      const own = k.sessions.get(s.callsign);
+      if (!own || (own.rec.spec.mode ?? "all") === l.mode) return;
+      own.rec.spec = { ...own.rec.spec, mode: l.mode as Spec["mode"] };
+      own.save();
     },
     state(view, state) {
       const s = k.sessions.get(view.callsign);
@@ -426,6 +426,7 @@ export function coreModule(k: Kernel): Module {
       const by = s.rec.removeAfter;
       if (by && (state === "idle" || state === "stopped" || state === "failed")) {
         s.rec.removeAfter = undefined;
+        s.save();
         quiet(remove(s, { from: by, log: k.log }).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
       }
     },

@@ -67,6 +67,7 @@ export const KeeperState = z.object({
 
 /** Строка «готов»: часть машины пишет её одной строкой JSON в свой stdout, когда готова работать; до неё часть — «запущена». */
 export const Ready = z.object({ type: z.literal("ready"), part: MachinePart, build: z.int(), pid: z.int() });
+export type Ready = z.infer<typeof Ready>;
 
 /* ===== Запись о процессе =====
    procs/<id>.json пишет держатель о себе и убирает, когда выходит; запись — копия, источник — процесс у ОС.

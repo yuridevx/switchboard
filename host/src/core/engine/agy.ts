@@ -7,7 +7,7 @@
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -20,7 +20,7 @@ export const AGY = "agy";
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string };
+export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string; /** строка журнала Host с причиной */ warn: (why: string) => void };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -56,6 +56,15 @@ process.stdin.on("data", (d) => (s += d)).on("end", async () => {
 `;
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
 const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
+
+/** Файл хуков и скрипт хука в папке данных agy: door — дверь прокси машины для событий. Команда называет Node нынешнего Host: его держит сам Host. */
+function writeHooks(dir: string, door: string): void {
+  const script = join(dir, "fleet-hook.mjs");
+  writeFileSync(script, HOOK_SCRIPT);
+  const one = { type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S };
+  mkdirSync(join(dir, "config"), { recursive: true });
+  writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
+}
 
 /** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. Вместо токена в ней секрет,
  *  с которым прокси машины пускает agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит прокси. В ней нет refresh-токена —
@@ -129,6 +138,18 @@ function connect(hold: Hold, on: { note(method: string, params: any): void; ask(
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
+  // хуки живых сессий agy остались от прежнего Host и называют его Node, а его версия уходит с диска: файл переписывается на Node нынешнего.
+  // Дверь — та же, что в файле: прокси машины держит свой адрес между запусками Host, и у живых процессов agy он же стоит в строке запуска
+  const hooks = join(a.dir, "config", "hooks.json");
+  // Файл не разбирается или двери в нём нет — файл остаётся как лежит, причина — в журнале: адрес движок не выдумывает
+  if (existsSync(hooks)) {
+    let door: string | undefined;
+    try {
+      door = String(JSON.parse(readFileSync(hooks, "utf8")).fleet.Stop[0].command).split(" ").at(-1);
+    } catch {}
+    if (door && /^https?:\/\//.test(door)) writeHooks(a.dir, door);
+    else a.warn(`файл хуков agy ${hooks} не переписан: адреса двери прокси в нём нет`);
+  }
   return {
     harness: AGY,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
@@ -143,13 +164,7 @@ export function agyEngine(a: AgyOpts): Engine {
       writeFileSync(login, JSON.stringify(loginOf(a.secret())), { mode: 0o600 });
       chmodSync(login, 0o600);
       // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
-      if (o.proxy) {
-        const script = join(a.dir, "fleet-hook.mjs");
-        writeFileSync(script, HOOK_SCRIPT);
-        const one = { type: "command", command: `"${process.execPath}" "${script}" ${o.proxy}/agy/hook`, timeout: HOOK_S };
-        mkdirSync(join(a.dir, "config"), { recursive: true });
-        writeFileSync(join(a.dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
-      }
+      if (o.proxy) writeHooks(a.dir, `${o.proxy}/agy/hook`);
       const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), ...(o.proxy ? ["--cloud_code_endpoint", `${o.proxy}/agy/${encodeURIComponent(o.callsign)}`] : [])];
       // без D-Bus вход agy на Linux — файл в папке данных, а не связка ключей человека
       const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" } as Record<string, string | undefined>;
@@ -246,8 +261,11 @@ export function agyEngine(a: AgyOpts): Engine {
           emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting" });
           const answer = await o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId, signal: stop.signal }).finally(() => asking.delete(stop));
           emit({ state: "busy" });
-          const pick = options.find((x) => x.kind === (answer.behavior === "allow" ? "allow_once" : "reject_once")) ?? options[0];
-          return pick ? { outcome: { outcome: "selected", optionId: pick.optionId } } : { outcome: { outcome: "cancelled" } };
+          // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
+          const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
+          if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
+          return { outcome: { outcome: "cancelled" } };
         },
         orphan: (result) => { if (busy && typeof result.stopReason === "string") finish(result.stopReason, result.usage); },
       });

@@ -13,7 +13,7 @@ import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { seed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -75,8 +75,7 @@ const GEMINI = { key: "gemini", model: "gemini-4-neon-high" };
 /** Стенд с аккаунтом Antigravity в записи машины и у служб, каталогом провайдера gemini; модули чата, аккаунтов, прокси и точек. */
 async function geminiStand(): Promise<Stand> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  mkdirSync(join(home, "store"), { recursive: true });
-  writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
+  seed(home, "host-accounts", ({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
   const s = await stand({ home, modules: [chat(), accounts(), proxy(), points()] });
   s.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: GEMINI.model, window: 1_000_000 }] });

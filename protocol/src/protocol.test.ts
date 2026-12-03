@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PING_MS, socketLink } from "./client.ts";
-import { accountList, CLAUDE, contract, createApi, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -47,7 +47,7 @@ describe("protocol", () => {
   });
 });
 
-import { fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
+import { docPut, docStore, docTake, fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
 describe("инструменты: одна таблица для страницы и Host", () => {
   // чьё: слово пользователя 2 дек. — «единый визуальный язык»: карточку выбирает род действия, а не имя инструмента у харнеса
   it("подпись и суть вызова — по роду действия и общим полям; своя подпись у известного инструмента; сервер MCP — «сервер · инструмент»", () => {
@@ -163,6 +163,28 @@ describe("инструменты: одна таблица для страниц�
       vi.useRealTimers();
     }
   });
+  // чьё: факт — красный полного списка 3 дек.: строка консоли страницы «WebSocket is already in CLOSING or CLOSED state» от такта живости
+  it("такт живости в закрывающееся соединение ping не шлёт: дальше работает событие close — «нет связи» и новое соединение", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      made[0]!.on.open!({});
+      // закрытие началось, события close ещё нет
+      made[0]!.readyState = 2;
+      vi.advanceTimersByTime(PING_MS);
+      expect(made[0]!.sent.filter((t) => t === "ping")).toEqual([]);
+      expect(states).toEqual(["connecting", "open"]);
+      made[0]!.on.close!({});
+      expect(states).toEqual(["connecting", "open", "closed"]);
+      vi.advanceTimersByTime(pauses[0]! + 1);
+      expect(made.length).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   // устав: закрытый список ожидаемых веток — «соединение оборвалось → клиенты переподключаются»
   it("соединение оборвалось: «нет связи», после паузы — новое соединение и hello тем же пропуском; слово revoked переподключение останавливает", () => {
     vi.useFakeTimers();
@@ -206,6 +228,24 @@ describe("инструменты: одна таблица для страниц�
     for (const name of ["fleet.list", "session.history", "keys.models", "people.list"]) expect(contract.request(name)!.reads, name).toBe(true);
     for (const name of ["message", "session.open", "session.remove", "shell.run", "keys.set"]) expect(contract.request(name)!.reads, name).toBeUndefined();
   });
+  // эталон «версия-основание»: факт — 210 из 218 документов писали две и больше сессий, запись не называла версию, с которой файл взят
+  it("запись документа называет версию-основание: целое с единицы, у нового документа её нет; взятие называет номер версии", () => {
+    const store = { callsign: "a@b", doc: "d", hash: "h", size: 1, why: "w" };
+    const put = { to: "a@b", path: "docs/d.html", why: "w" };
+    for (const [schema, body] of [[docStore.input, store], [docPut.input, put]] as const) {
+      expect(schema.parse({ ...body, base: 7 })).toEqual({ ...body, base: 7 });
+      expect(schema.parse(body)).toEqual(body);
+      for (const bad of [1.5, 0, "7"]) expect(schema.safeParse({ ...body, base: bad }).success, String(bad)).toBe(false);
+    }
+    expect(docTake.output.parse({ path: "docs/d.html", rev: 7 })).toEqual({ path: "docs/d.html", rev: 7 });
+    expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
+  });
+  // чьё: слово ведущего программы «качество по модулям» (задача svcb-prefs-1): кто пишет общую запись флота, говорит договор —
+  // участнику один список имён, всё остальное, включая незнакомое имя, — админу
+  it("общие настройки: участник пишет только имена сессий; репозитории профилей, правила прокси, цены, оповещения и незнакомое имя — админу", () => {
+    expect(memberPref("labels")).toBe(true);
+    for (const name of ["profiles.repos", "obs.alerts", "prices", "proxy.rules", "proxy.что-то", "labels.x", "новое"]) expect(memberPref(name), name).toBe(false);
+  });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера
   // идут тикетом по правилу входа — дизайн «Фабрика», слово пользователя 19 нояб. («делай»)
@@ -217,5 +257,32 @@ describe("инструменты: одна таблица для страниц�
     expect(contract.request("message")!.input.parse({ to: "a@b", text: "x", kind: "result" })).toEqual({ to: "a@b", text: "x" });
     // картина для модели — короткая строка; полная — по full
     expect(fleetList.input.parse({ full: true })).toEqual({ full: true });
+  });
+  describe("картина флота: кадр разбирается по схеме договора", () => {
+    const you = { addr: "pult~a@b.c", person: "~a@b.c", admin: true };
+    const machine = { name: "laptop", owner: "~a@b.c", online: true, since: 1 };
+    const session = { callsign: "site@laptop", state: "idle" as const, spec: { name: "site", cwd: "~/site" }, by: "~a@b.c", since: 1 };
+    const snap = { type: "roster", rev: 3, you, machines: [machine], sessions: [session] };
+    const full = applyFrame(emptyPicture, snap);
+    it("годный roster и roster.delta дают картину из строк кадра", () => {
+      expect(full).toEqual({ picture: { rev: 3, you, machines: { laptop: machine }, sessions: { "site@laptop": session } } });
+      const next = applyFrame(full.picture, { type: "roster.delta", rev: 4, machines: [{ ...machine, name: "server" }], gone: ["laptop"], sessions: [{ callsign: "site@laptop", row: null }, { callsign: "docs@server", row: { ...session, callsign: "docs@server" } }] });
+      expect(next).toEqual({ picture: { rev: 4, you, machines: { server: { ...machine, name: "server" } }, sessions: { "docs@server": { ...session, callsign: "docs@server" } } } });
+      // пустой список — годный кадр: картина без строк
+      expect(applyFrame(full.picture, { ...snap, rev: 5, machines: [], sessions: [] }).picture).toEqual({ rev: 5, you, machines: {}, sessions: {} });
+      // чужой кадр картину не трогает и отказом не считается
+      expect(applyFrame(full.picture, { type: "message" })).toEqual({ picture: full.picture });
+    });
+    it("негодный кадр картину не меняет: отказ bad_frame, исключения нет", () => {
+      const { machines: _m, ...noMachines } = snap;
+      const { sessions: _s, ...noSessions } = snap;
+      const bad = [noMachines, noSessions, { ...snap, rev: "3" }, { type: "roster.delta" }, { type: "roster.delta", rev: 4, sessions: [{ callsign: "site@laptop", row: { state: "idle" } }] }];
+      for (const f of bad) {
+        const r = applyFrame(full.picture, f);
+        expect(r.picture).toBe(full.picture);
+        expect(r.error).toBe("bad_frame");
+      }
+      expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
+    });
   });
 });

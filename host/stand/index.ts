@@ -1,14 +1,14 @@
 // Стенд Host: настоящее ядро на поддельных SDK, связи, службах, держателях и часах. Хранилище и журнал — во временной папке.
 // Файл agy у ядра — файл стенда: его процесс у держателя — поддельный agy (agy.ts).
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Reply, type Transport } from "@sb/protocol";
+import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Ready, type Reply, type Transport } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
-import type { CoreRecord } from "../src/core/store.ts";
+import { Disk, type CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
 import { FakeAgy, FakeHolders, type FakeProc, type PointAnswer } from "./holders.ts";
@@ -138,10 +138,21 @@ export class FakeServices implements Transport {
   }
 }
 
+/** Номер сессии, которую стенд кладёт в базу до старта. */
+export const serialOf = (callsign: string): string => `s-${callsign}`;
+
+/** Раздел модуля в базе до старта Host: машины и сессий по позывным (сессии — те, что стенд кладёт опцией sessions). */
+export function seed(home: string, owner: string, v: { machine?: unknown; sessions?: Record<string, unknown> }): void {
+  const disk = new Disk(join(home, "store"));
+  if (v.machine !== undefined) disk.section(owner).set(v.machine);
+  for (const [callsign, value] of Object.entries(v.sessions ?? {})) disk.section(owner, serialOf(callsign)).set(value);
+  disk.close();
+}
+
 export type StandOptions = {
   modules?: Module[];
   machine?: string;
-  /** core.json до старта: сессии прежнего Host */
+  /** записи сессий в базе до старта: сессии прежнего Host */
   sessions?: Array<Partial<CoreRecord> & { callsign: string }>;
   /** папка данных — та же между перезапусками Host */
   home?: string;
@@ -164,7 +175,11 @@ export type Stand = {
   /** рабочая папка для сессий стенда */
   dir: string;
   exits: number[];
+  /** строки «готов», которые Host сказал в свой stdout; linked и procs — было ли к этой минуте соединение с флотом и какие процессы сессий запущены */
+  said: Array<{ line: Ready; linked: boolean; procs: string[] }>;
   error?: StartError;
+  /** раздел модуля в базе идущего Host: машины и сессий по позывным */
+  stored(owner: string): { machine?: any; sessions: Record<string, any> };
   /** строки журнала Host */
   journal(): LogLine[];
   /** записи файлов разговора машины, по порядку записи; каждая строка обязана пройти схему договора */
@@ -190,9 +205,10 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   mkdirSync(dir, { recursive: true });
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
-    mkdirSync(join(home, "store"), { recursive: true });
-    const recs = o.sessions.map((r) => ({ spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
-    writeFileSync(join(home, "store", "core.json"), JSON.stringify({ sessions: recs }));
+    const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
+    const disk = new Disk(join(home, "store"));
+    for (const r of recs) disk.saveRecord(r as CoreRecord);
+    disk.close();
   }
   const sdk = new FakeSdk(o.sdkVersion ?? PINNED);
   const holders = o.holders ?? new FakeHolders();
@@ -202,16 +218,26 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
   const exits: number[] = [];
+  const said: Stand["said"] = [];
+  let linked = false;
   // у ключей документа «провайдер» и «модель» хозяин один — модуль аккаунтов; стенд без него ставит подделку: ключи приняты, модель уходит процессу как есть
   const given = o.modules ?? [];
   const free = ["key", "model"].filter((k) => !given.some((m) => m.spec?.[k]));
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: () => AGY_BIN, holders, config: o.config, connect: link.connect, transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: () => AGY_BIN, holders, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   const st: Stand = {
-    kernel, sdk, holders, link, services, clock, home, dir, exits,
+    kernel, sdk, holders, link, services, clock, home, dir, exits, said,
+    stored(owner) {
+      const sessions = Object.fromEntries([...kernel.sessions.values()].flatMap((s) => {
+        const v = kernel.disk.section(owner, s.rec.serial).get();
+        return v === undefined ? [] : [[s.callsign, v]];
+      }));
+      return { machine: kernel.disk.section(owner).get(), sessions };
+    },
     journal() {
       const j = join(home, "journal");
       if (!existsSync(j)) return [];

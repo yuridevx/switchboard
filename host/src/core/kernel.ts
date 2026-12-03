@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, ok, PROTO, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, newSerial, ok, PROTO, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { limited, realClock, within, type Clock } from "./clock.ts";
@@ -14,7 +14,7 @@ import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
-import { GEMINI } from "@sb/protocol";
+import { GEMINI, type Ready } from "@sb/protocol";
 import { AGY, agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
@@ -22,7 +22,7 @@ import { fleetPrompt } from "./prompt.ts";
 import { Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule } from "./sessions.ts";
-import { Disk } from "./store.ts";
+import { Disk, StoreError } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
@@ -69,6 +69,8 @@ export type KernelOptions = {
   clock?: Clock;
   exit?: (code: number) => void;
   log?: Logger;
+  /** куда сказать «готов»: строка в stdout процесса, её читает Keeper */
+  ready?: (line: Ready) => void;
 };
 
 export class StartError extends Error {
@@ -78,6 +80,42 @@ export class StartError extends Error {
     this.reasons = reasons;
   }
 }
+
+/** У имени запроса, кадра, ключа документа и решения — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
+function owners(mods: Module[]) {
+const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), decider: undefined as Module | undefined, source: undefined as Module | undefined, eliciter: undefined as Module | undefined, why: [] as string[] };
+const why = o.why;
+  const claim = (map: Map<string, Module>, what: string, name: string, m: Module) => {
+    const first = map.get(name);
+    if (first) why.push(`${what} ${name}: два хозяина — ${first.name} и ${m.name}`);
+    else map.set(name, m);
+  };
+  for (const m of mods) {
+    for (const name of Object.keys(m.requests ?? {})) {
+      claim(o.requests, "запрос", name, m);
+      if (!contract.request(name)) why.push(`запрос ${name} (${m.name}): нет в договоре`);
+    }
+    for (const name of Object.keys(m.frames ?? {})) claim(o.frames, "кадр", name, m);
+    for (const name of Object.keys(m.spec ?? {})) claim(o.specs, "ключ документа", name, m);
+    if (m.decide) {
+      if (o.decider) why.push(`решения: два хозяина — ${o.decider.name} и ${m.name}`);
+      o.decider = m;
+    }
+    if (m.source) {
+      if (o.source) why.push(`прошлое разговора: два хозяина — ${o.source.name} и ${m.name}`);
+      o.source = m;
+    }
+    if (m.elicit) {
+      if (o.eliciter) why.push(`формы: два хозяина — ${o.eliciter.name} и ${m.name}`);
+      o.eliciter = m;
+    }
+  }
+  return o;
+}
+
+/** Проверка набора без запуска: пустой список — годен. Ядро не строится — хранилище и журнал не открываются, на диск ничего не идёт.
+ *  Модуль ядра называет свои имена без ядра: к ядру он обращается только в обработчиках. */
+export const checkModules = (modules: Module[]): string[] => owners([coreModule(undefined as never), ...modules]).why;
 
 /** Опции query(), которые держит ядро: процесс, разговор, решения; хуки — на ход модуль подписан точками, харнесу их даёт движок. */
 const CORE_OPTIONS = new Set(["mcpServersDelivery", "prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title", "hooks"]);
@@ -125,19 +163,21 @@ export class Kernel {
     this.clock = o.clock ?? realClock;
     this.sdk = o.sdk;
     // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
-    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY) };
-    this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders);
-    this.disk = new Disk(join(o.home, "store"));
-    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"));
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
+    this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
+    try {
+      this.disk = new Disk(join(o.home, "store"));
+    } catch (e) {
+      // причина — в журнал машины: при лежащем Host агент читает её оттуда
+      if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
+      throw e instanceof StoreError ? new StartError([e.message]) : e;
+    }
+    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"), this.disk);
     this.mods = [coreModule(this), ...o.modules];
     this.api = createApi(o.transport ?? httpTransport({ base: o.base, key: o.key }));
-  }
-
-  save(): void {
-    this.disk.saveRecords([...this.sessions.values()].map((s) => s.rec));
   }
 
   /** Беда сессии — на виду: строка журнала уровня warn или error, названная сессией этой машины, уходит живым куском trouble в её ленту —
@@ -157,35 +197,12 @@ export class Kernel {
 
   // ───────────────────────── реестр и вызов модулей ─────────────────────────
 
-  /** У имени запроса, кадра, ключа документа и решения — один хозяин. */
+  /** Хозяева имён набора — в ядро; ответ — чем набор негоден. */
   private gate(): string[] {
-    const why: string[] = [];
-    const claim = (map: Map<string, Module>, what: string, name: string, m: Module) => {
-      const first = map.get(name);
-      if (first) why.push(`${what} ${name}: два хозяина — ${first.name} и ${m.name}`);
-      else map.set(name, m);
-    };
-    for (const m of this.mods) {
-      for (const name of Object.keys(m.requests ?? {})) {
-        claim(this.requestOwners, "запрос", name, m);
-        if (!contract.request(name)) why.push(`запрос ${name} (${m.name}): нет в договоре`);
-      }
-      for (const name of Object.keys(m.frames ?? {})) claim(this.frameOwners, "кадр", name, m);
-      for (const name of Object.keys(m.spec ?? {})) claim(this.specOwners, "ключ документа", name, m);
-      if (m.decide) {
-        if (this.decider) why.push(`решения: два хозяина — ${this.decider.name} и ${m.name}`);
-        this.decider = m;
-      }
-      if (m.source) {
-        if (this.sourceOwner) why.push(`прошлое разговора: два хозяина — ${this.sourceOwner.name} и ${m.name}`);
-        this.sourceOwner = m;
-      }
-      if (m.elicit) {
-        if (this.eliciter) why.push(`формы: два хозяина — ${this.eliciter.name} и ${m.name}`);
-        this.eliciter = m;
-      }
-    }
-    return why;
+    const o = owners(this.mods);
+    this.requestOwners = o.requests, this.frameOwners = o.frames, this.specOwners = o.specs;
+    this.decider = o.decider, this.sourceOwner = o.source, this.eliciter = o.eliciter;
+    return o.why;
   }
 
   /** Вызов кода модуля вне запроса: ошибка — строка журнала, модуль работает дальше. */
@@ -391,21 +408,19 @@ export class Kernel {
     throw new StartError(reasons);
   }
 
-  /** Проверка набора без запуска: пустой список — годен. */
-  check(): string[] {
-    return this.gate();
-  }
-
   async start(): Promise<void> {
     this.log.info("host_start", { build: this.o.build, sdk: this.version, modules: this.mods.map((m) => m.name) });
     this.ownEnv();
     this.refuseStart(this.gate());
     const files = this.holders.files();
     const recs = this.disk.records();
-    // место записи разговора — из файла разговора: прежний Host мог уйти, не сохранив счёт
-    const places = this.talk.last(new Set(recs.flatMap((r) => (r.talk ? [r.talk] : []))));
+    // база пуста, а процессы сессий живы: стёртая или неперенесённая база — Host принял бы их за чужие и снял
+    if (!recs.length && files.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${files.map((f) => f.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
+    // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
+    // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
+    this.talk.sync();
     for (const rec of recs) {
-      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, places.get(rec.talk) ?? 0);
+      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.last(rec.talk));
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
     for (const m of this.mods) {
@@ -413,6 +428,8 @@ export class Kernel {
       const why = await within<string | null>(this.clock, Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
       if (why) this.refuseStart([`${m.name}: ${why}`]);
     }
+    // «готов» — о самой машине: модули стартовали; связи с флотом и сессий строка не ждёт
+    this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped);
     this.connect();
     const work = [
@@ -627,7 +644,7 @@ export class Kernel {
     if (holder) throw new Refusal("conversation_taken", `разговор ${mem!.id} ведёт ${holder.callsign}`);
     // заголовок до первого слова SDK: из документа, иначе начало первой задачи
     const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);
-    const rec = { callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };
     const s = new Session(this, rec);
@@ -646,13 +663,13 @@ export class Kernel {
       parts = await this.parts(s);
       if (parts.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
     } catch (e) {
-      this.disk.dropSession(callsign);
+      this.disk.dropSession(rec.serial);
       throw e;
     } finally {
       this.opening.delete(callsign);
     }
     this.sessions.set(callsign, s);
-    this.save();
+    s.save();
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     try {
@@ -668,8 +685,7 @@ export class Kernel {
   /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
     this.sessions.delete(s.callsign);
-    this.disk.dropSession(s.callsign);
-    this.save();
+    this.disk.dropSession(s.rec.serial);
     this.log.info("remove", { callsign: s.callsign });
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     for (const m of this.mods) this.guard(m, "on.removed", s.callsign, () => m.on?.removed?.(s.callsign));
@@ -745,6 +761,7 @@ export class Kernel {
     });
     this.link?.close();
     this.holders.close();
+    this.disk.close();
     if (code === 0) this.log.info("exit", { why: `выход 0 · ${why}` });
     this.o.exit?.(code);
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { Refusal } from "@sb/protocol";
+import { Refusal, Serial } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { FakeHolders, PINNED, stand, until, type Stand } from "../stand/index.ts";
@@ -27,6 +27,10 @@ describe("ядро Host", () => {
     const last = st.link.rows("site@laptop").at(-1)!;
     expect(last.row).toMatchObject({ callsign: "site@laptop", state: "idle", by: "pult~yuri@example.com", spec: { name: "site", model: "claude-fable-5-2" } });
     expect(st.kernel.disk.records()[0]).toMatchObject({ callsign: "site@laptop", spec: { name: "site" } });
+    // строка сессии несёт её постоянный номер — тот же, что в записи хранилища, вида договора
+    const { serial } = last.row as { serial?: string };
+    expect(serial).toBe(st.kernel.disk.records()[0]!.serial);
+    expect(Serial.safeParse(serial).success).toBe(true);
   });
 
   it("подключение: снимок machine.hello со строками сессий", async () => {

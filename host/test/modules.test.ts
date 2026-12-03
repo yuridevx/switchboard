@@ -11,8 +11,9 @@ import { make as points, toBlocks } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
+import { checkModules } from "../src/core/kernel.ts";
 import { modules } from "../src/modules/index.ts";
-import { memoryDir, secretOf, stand, type Stand } from "../stand/index.ts";
+import { memoryDir, secretOf, seed, stand, type Stand } from "../stand/index.ts";
 import { signal, until } from "../stand/signal.ts";
 
 let st: Stand | undefined;
@@ -47,8 +48,7 @@ async function server(answer: (r: Seen) => { status?: number; body?: Buffer | st
 
 describe("набор модулей", () => {
   it("настоящий набор Host проходит гейт: у имён по одному хозяину, запросы есть в договоре", async () => {
-    st = await stand({ modules: modules(), start: false });
-    expect(st.kernel.check()).toEqual([]);
+    expect(checkModules(modules())).toEqual([]);
   });
 });
 
@@ -135,8 +135,7 @@ describe("proxy", () => {
   async function agyDoor(rules: unknown[] = []) {
     const provider = await server(() => ({ body: JSON.stringify({ ok: true }) }));
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    mkdirSync(join(home, "store"), { recursive: true });
-    writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { "g1@example.com": { ok: true, kind: "gemini", limits: {} } } } }));
+    seed(home, "host-accounts", { machine: { accounts: { "g1@example.com": { ok: true, kind: "gemini", limits: {} } } } });
     st = await stand({ home, modules: [accounts(), proxy()] });
     st.services.handlers["keys.list"] = () => ({ keys: [{ name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
     st.services.handlers["keys.value"] = (f: any) => ({ value: "sk-real", protocol: f.name === "team-key" ? "anthropic" : "gemini", base: provider.url });

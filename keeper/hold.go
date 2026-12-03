@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"switchboard/keeper/files"
 	"switchboard/keeper/journal"
 )
 
@@ -183,7 +184,7 @@ func (h *holder) serve() error {
 	go h.signals(sig)
 	file := filepath.Join(h.home, "procs", h.spec.id+".json")
 	b, _ := json.Marshal(about)
-	if err := writeFile(file, b); err != nil {
+	if err := files.Write(file, b); err != nil {
 		h.tree.kill()
 		return err
 	}

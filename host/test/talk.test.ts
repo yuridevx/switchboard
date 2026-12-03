@@ -1,7 +1,7 @@
 // Эталоны записи разговора: сообщения процесса сессии становятся записями одной формы с местами подряд в файле разговора журнала машины.
 // Источник — дизайн «Gemini во флоте: один разговор, любые харнесы»: слово пользователя 2 дек. — «протокол записи истории универсальный с восстановлением».
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
+import { Disk } from "../src/core/store.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -98,7 +99,9 @@ describe("запись разговора", () => {
     const recs = st.kernel.disk.records().map((r) => ({ ...r, seq: 2 }));
     const home = st.home, holders = st.holders;
     await st.kernel.shutdown("подмена");
-    st.kernel.disk.saveRecords(recs);
+    const disk = new Disk(join(home, "store"));
+    for (const r of recs) disk.saveRecord(r);
+    disk.close();
     const next = await stand({ home, holders, modules: [chat()] });
     st = next;
     await until(() => next.kernel.sessions.get("site@laptop")?.state === "idle", "сессия поднята новым Host");
@@ -406,5 +409,114 @@ describe("файл разговора и история флота", () => {
     } finally {
       await new Promise((r) => srv.close(r));
     }
+  });
+});
+
+// дизайн «Диск Host», блок «Разговор: файл — источник, индекс — производный»: эталоны «хвост», «счёт записей», «файла нет».
+// Чтение записи идёт по указателю базы Host; указатель строится из файла дня и по нему же сверяется.
+describe("индекс записей разговора", () => {
+  const CS = "site@laptop";
+  /** Файл дня разговора на машине: на стенде он один. */
+  const dayFile = (s: Stand) => join(s.home, "journal", readdirSync(join(s.home, "journal")).find((f) => TALK_FILE.test(f))!);
+  /** Один ход прошёл: в разговоре шесть записей. */
+  const turned = async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    const { s: session } = await s.open("site");
+    await say(s, "раз");
+    await s.turn(CS, reply(s, 1));
+    return { s, id: session.rec.talk!, serial: session.rec.serial };
+  };
+  /** Прежний Host ушёл; между ним и новым с файлами машины делают between. */
+  const swap = async (s: Stand, between: () => void = () => {}) => {
+    const home = s.home, holders = s.holders;
+    await s.kernel.shutdown("подмена");
+    between();
+    const next = await stand({ home, holders, modules: [chat()] });
+    st = next;
+    await until(() => !!next.kernel.sessions.get(CS)?.live, "сессия поднята новым Host");
+    return next;
+  };
+
+  // эталон (е): место и длина указателя — в байтах — чьё: тикет «индекс записей разговора в базе Host»
+  it("запись с кириллицей читается по указателю: каждая запись файла — та же, что по месту в индексе", async () => {
+    const { s, id } = await turned();
+    const written = talk(s);
+    // указатель сам показывает на свою запись: чтение по нему перестройкой индекса не подменяется
+    const bytes = readFileSync(dayFile(s));
+    expect(s.kernel.disk.ptrs(id, 0).map((p) => JSON.parse(bytes.toString("utf8", p.pos, p.pos + p.len)))).toEqual(written);
+    expect(written.map((r) => s.kernel.talk.at(id, r.seq))).toEqual(written);
+    expect(s.kernel.talk.after(id, 2)).toEqual(written.slice(2));
+    expect(s.kernel.talk.find(id, (written[0] as { id: string }).id)).toBe(1);
+  });
+
+  // сверка чтения: прочитанное по указателю — не та запись — чьё: тикет
+  it("указатель показывает не на свою запись: чужая не отдаётся, индекс файла строится заново", async () => {
+    const { s, id } = await turned();
+    const [one, two] = s.kernel.disk.ptrs(id, 0);
+    s.kernel.disk.putPtr({ ...two!, seq: 1 });
+    expect(s.kernel.talk.at(id, 1)).toMatchObject({ seq: 1, kind: "in", text: "раз" });
+    expect(s.kernel.disk.ptr(id, 1)).toEqual(one);
+  });
+
+  // эталон (а) «хвост»: Host упал между записью в файл и указателем — чьё: тикет
+  it("в файл дописаны записи без указателей: после старта чтение их находит, следующая запись получает следующий номер", async () => {
+    const { s, id } = await turned();
+    const end = talk(s)[5]!;
+    const file = dayFile(s);
+    const next = await swap(s, () => appendFileSync(file, [7, 8].map((seq) => JSON.stringify({ ...end, seq, text: `хвост ${seq}` }) + "\n").join("")));
+    expect(next.kernel.talk.at(id, 8)).toMatchObject({ seq: 8, text: "хвост 8" });
+    await say(next, "два");
+    await next.turn(CS, reply(next, 2));
+    expect(talk(next).map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(next.kernel.talk.at(id, 9)).toMatchObject({ kind: "in", text: "два" });
+  });
+
+  // эталон (б): задача hostcore-talk-3 — оборванный хвост файла закрывается переводом строки — чьё: тикет
+  it("файл кончается недописанной строкой: следующая запись к ней не приклеивается и читается", async () => {
+    const { s, id } = await turned();
+    const file = dayFile(s);
+    const next = await swap(s, () => appendFileSync(file, `{"talk":"${id}","seq":7,"kind":"in","te`));
+    await say(next, "два");
+    await next.turn(CS, reply(next, 2));
+    // обрывок записью не стал: его номер достался следующей
+    expect(next.kernel.talk.at(id, 7)).toMatchObject({ kind: "in", text: "два" });
+    expect(next.kernel.talk.after(id, 0)!.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+
+  // эталон (в) «файла нет»: файл дня доставлен в историю и убран — чьё: тикет
+  it("файл дня удалён: чтение отвечает «на машине нет», строк индекса этого файла не остаётся", async () => {
+    const { s, id } = await turned();
+    expect(s.kernel.disk.ptrs(id, 0).length).toBe(6);
+    unlinkSync(dayFile(s));
+    expect(s.kernel.talk.at(id, 3)).toBeUndefined();
+    expect(s.kernel.talk.after(id, 0)).toBeNull();
+    expect(s.kernel.disk.ptrs(id, 0)).toEqual([]);
+    expect([...s.kernel.disk.talkFiles()]).toEqual([]);
+  });
+
+  // эталон (г) «счёт записей»: номер последней записи живёт в записи сессии — чьё: тикет
+  it("файл дня удалён, Host новый: следующая запись получает следующий номер, а не первый", async () => {
+    const { s, id } = await turned();
+    const file = dayFile(s);
+    const next = await swap(s, () => unlinkSync(file));
+    await say(next, "два");
+    await next.turn(CS, reply(next, 2));
+    expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([7, 8, 9, 10, 11, 12].map((seq) => [id, seq]));
+  });
+
+  // эталон (д): Host упал между записью входящего в файл и снятием его строки ввода — чьё: тикет
+  it("входящее, найденное в хвосте файла, снимает свою строку ввода: второй раз записью оно не станет", async () => {
+    const { s, id, serial } = await turned();
+    const first = talk(s)[0]!;
+    s.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.kernel.sessions.get(CS)?.state === "busy", "ход идёт");
+    const uuid = ((await s.request("message", { to: CS, text: "ещё" })).result as { uuid: string }).uuid;
+    expect(s.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
+    const file = dayFile(s);
+    const next = await swap(s, () => appendFileSync(file, JSON.stringify({ ...first, seq: 7, id: uuid, text: "ещё" }) + "\n"));
+    expect(next.kernel.disk.inputs(serial)).toEqual([]);
+    expect(next.kernel.talk.find(id, uuid)).toBe(7);
+    expect(next.kernel.sessions.get(CS)!.rec.seq).toBe(7);
   });
 });

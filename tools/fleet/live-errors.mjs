@@ -23,7 +23,8 @@ await check(async (t) => {
     const pdf = await t.put("broken.pdf", Buffer.from("%PDF-1.7\n%âãÏÓ\nэто не PDF " + t.tag + "\n%%EOF\n"));
     // файл сообщения встаёт в uploads/ папки сессии; негодный PDF провайдер отклоняет, когда сессия его читает
     const asked = await s.send(script(tool("Read", { file_path: `${s.cwd}/uploads/broken.pdf` }), say("прочитано")), { files: [pdf] });
-    ({ end } = await s.ended(asked));
+    // ход может кончиться ошибкой: её и ждёт проверка — конец хода читает сама
+    ({ end } = await s.ended(asked, { fails: true }));
     mine = (await s.records()).find((r) => r.kind === "in" && r.id === asked);
     let troubles = [];
     const refused = await t.wait("беда отказа в истории сессии", async () => {

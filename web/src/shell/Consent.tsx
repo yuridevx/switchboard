@@ -15,11 +15,15 @@ export function consentOf(search: string): ConsentAsk | { error: string } {
   const client = q.get("client_id") ?? "", back = q.get("redirect_uri") ?? "", challenge = q.get("code_challenge") ?? "";
   if (!client || !back || !challenge) return { error: "В запросе клиента нет адреса клиента, адреса возврата или кода проверки." };
   if (q.get("code_challenge_method") && q.get("code_challenge_method") !== "S256") return { error: "Клиент просит проверку, которую флот не принимает: нужна S256." };
+  // на адрес возврата страница уходит сама (location.replace): схема вроде javascript: исполнилась бы в странице флота
+  let u: URL;
   try {
-    new URL(back);
+    u = new URL(back);
   } catch {
     return { error: "Адрес возврата клиента не разобран." };
   }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return { error: "Адрес возврата клиента — не https: флот возвращает только на https, на http — только на этот компьютер (localhost)." };
   return { client, back, challenge, state: q.get("state") ?? "" };
 }
 

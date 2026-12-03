@@ -10,6 +10,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+
+	"switchboard/keeper/files"
 )
 
 func unitPath() (string, error) {
@@ -41,7 +43,7 @@ func register(dst string, _ *bufio.Reader) error {
 	}
 	unit := fmt.Sprintf("[Unit]\nDescription=Switchboard keeper\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=%q %s\nRestart=always\nRestartSec=1\nKillMode=process\n\n[Install]\nWantedBy=default.target\n",
 		dst, strings.Join(runArgs(), " "))
-	if err := writeFile(path, []byte(unit)); err != nil {
+	if err := files.Write(path, []byte(unit)); err != nil {
 		return err
 	}
 	unitName := serviceName() + ".service"
