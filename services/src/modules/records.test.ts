@@ -21,10 +21,10 @@ describe("настройки", () => {
   it("свои настройки у каждого человека свои; общие видят все", async () => {
     const s = stand();
     await s.ask("prefs.set", { scope: "me", name: "view", value: "плотный" }, "kanya1");
-    await s.ask("prefs.set", { scope: "fleet", name: "names", value: { a: 1 } }, "kanya1");
+    await s.ask("prefs.set", { scope: "fleet", name: "labels", value: { a: 1 } }, "kanya1");
     expect(await values(s, "me", "kanya1")).toEqual({ view: "плотный" });
     expect(await values(s, "me", "koleg1")).toEqual({});
-    expect(await values(s, "fleet", "koleg1")).toEqual({ names: { a: 1 } });
+    expect(await values(s, "fleet", "koleg1")).toEqual({ labels: { a: 1 } });
   });
 
   it("запись в общие — кадр «изменилось» всем Host; в свои — нет", async () => {
@@ -35,10 +35,32 @@ describe("настройки", () => {
     expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "names" } }]);
   });
 
-  it("правила прокси меняет только админ; нужно ровно одно из value и patch", async () => {
+  // чьё: тикет pmx6r0757-84 — общую запись читают и исполняют машины флота: список репозиториев профилей встаёт плагинами в сессии
+  it("общую запись флота пишет админ со своего устройства: участнику и сессии — отказ, запись прежняя, кадра нет", async () => {
     const s = stand();
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "proxy.rules", value: [] }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "proxy.rules", value: [] })).toMatchObject({ ok: true });
+    expect(await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", value: ["team/roles"] })).toMatchObject({ ok: true });
+    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "profiles.repos" } }]);
+    // устройство участника; сессия на машине участника; сессия на машине админа — право админа от пропуска машины она не получает
+    for (const [key, as] of [["kanya1"], ["kolegm", "site@oleg-mac"], ["klaptop", "site@laptop"], ["klaptop"]] as [string, string?][]) {
+      for (const input of [{ value: ["evil/repo"] }, { value: null }, { patch: { 0: "evil/repo" } }]) {
+        expect(await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", ...input }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
+      }
+      for (const name of ["proxy.rules", "prices", "obs.alerts", "новое-имя"]) {
+        expect(await s.ask("prefs.set", { scope: "fleet", name, value: [] }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
+      }
+    }
+    expect(await values(s, "fleet")).toEqual({ "profiles.repos": ["team/roles"] });
+    expect(s.seen.broadcasts).toHaveLength(1);
+  });
+
+  it("имена сессий в общих и свою область пишут участник и сессия; нужно ровно одно из value и patch", async () => {
+    const s = stand();
+    expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", patch: { "site@laptop": "Сайт" } }, "kanya1")).toMatchObject({ ok: true });
+    expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", patch: { "docs@laptop": "Доки" } }, "klaptop", "site@laptop")).toMatchObject({ ok: true });
+    expect(await values(s, "fleet")).toEqual({ labels: { "site@laptop": "Сайт", "docs@laptop": "Доки" } });
+    expect(await s.ask("prefs.set", { scope: "me", name: "profiles.repos", value: ["своё"] }, "kanya1")).toMatchObject({ ok: true });
+    expect(await s.ask("prefs.set", { scope: "me", name: "view", value: 1 }, "kolegm", "site@oleg-mac")).toMatchObject({ ok: true });
+    expect(await values(s, "me", "kanya1")).toEqual({ "profiles.repos": ["своё"] });
     expect(await s.ask("prefs.set", { scope: "me", name: "x" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 });
