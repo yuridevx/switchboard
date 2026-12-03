@@ -33,7 +33,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     const next = (at: number) => r + (Math.floor((at - r) / WEEK) + 1) * WEEK;
     const lay = (from: number, to: number) => { const out: PlanWindow[] = []; for (let a = from; a < to; ) { const b = Math.min(next(a), to); out.push({ from: a, to: b }); a = b; } return out; };
     const far = t + 40 * DAY, back = next(t) - 2 * WEEK;
-    if (!end) return { account: name, on, windows: lay(back, back + 5 * WEEK) };
+    if (!end) return { account: name, on, windows: lay(back, back + 7 * WEEK) };
     // платёж — за BURN до первого сброса недели после конца оплаты, который ещё не прошёл
     let reset = next(end + BURN - 1);
     while (reset <= t) reset += WEEK;
