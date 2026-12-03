@@ -254,7 +254,7 @@ export const Priority = z.enum(["now", "next"]);
 export type Priority = z.infer<typeof Priority>;
 
 export const message = request("message", {
-  owner: "host-chat", target: "session",
+  owner: "host-chat", target: "session", toPerson: "человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта",
   tool: "Написать сессии флота. Бери, чтобы дать задачу дочери, ответить соседу, сообщить новость. Человеку — reach_send. to — позывной вида site@laptop; text — сообщение; priority: next (по умолчанию) — после нынешнего шага адресата, now — прервать его ход; files — файлы из хранилища флота, каждый {name, hash, size}, как в ответе file_send: встанут в uploads/ папки адресата. Текст «/model слова» меняет модель адресата: слова — часть имени модели, семейство или провайдер. Ответ: uuid и queued — адресат занят, сообщение ждёт; model — «/model» поставило эту модель. Отказы: stopped — сессия остановлена: session_start; many_models — под слова подошло несколько моделей, в отказе список.", example: {"to":"coder@server","text":"Собери срез 2 и пришли номер коммита"},
   /** voice — человек сказал это голосом и слушает ответ; heard — последние слова ответа, которые он услышал, когда перебил. */
   input: z.object({ to: Callsign, text: z.string(), files: z.array(FileIn).optional(), priority: Priority.optional(), voice: Voice.optional() }),

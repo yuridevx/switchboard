@@ -78,6 +78,15 @@ export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
 export type MarkRecord = z.infer<typeof MarkRecord>;
 
+/** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; источник у держателя — для ядра Host; разговор, сессию и харнес
+ *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */
+export const RECORD_SERVICE = ["usage", "account", "project", "talk", "session", "harness", "src"] as const;
+/** Запись для модели: запись разговора без служебных полей. Запись узнаётся по виду (kind, seq, talk); что не запись — возвращается как есть. */
+export function forModel(v: Record<string, unknown>): Record<string, unknown> {
+  if (typeof v.kind !== "string" || typeof v.seq !== "number" || typeof v.talk !== "string") return v;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !(RECORD_SERVICE as readonly string[]).includes(k)));
+}
+
 /** Запись, как её отдаёт движок: без разговора, места, времени, позывного и источника — их ставит ядро Host. */
 type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session" | "src"> : never;
 /** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер. */
