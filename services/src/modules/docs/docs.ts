@@ -15,7 +15,7 @@ import {
 import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as history } from "../analytics/contract.ts";
-import { definition, event, projectFor } from "../factory/contract.ts";
+import { definition, event, projectFor, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
 import { headOf, MARK, notesOf, type Page, type PagePart, readPage, restOf, same, titleOf } from "./page.ts";
@@ -179,20 +179,6 @@ async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: strin
 async function pageAt(env: Env, fleet: string, hash: string): Promise<Page | null> {
   const got = await read(env, fleet, hash);
   return got ? readPage(await got.text()) : null;
-}
-
-/** Задание проверяющему по документу: его версия и части — слова, место, состояние и закреплённое, которое действует на часть
- *  (своего места и мест выше, кроме неё самой). Документа нет — null. */
-export async function taskOf(env: Env, fleet: string, project: string, doc: string): Promise<{ rev: number; parts: Array<{ id: string; text: string; place: string; state: string; above: string[] }> } | null> {
-  const d = db(env, fleet, project), b = await book(d), r = b.docs.find((x) => x.id === doc);
-  if (!r) return null;
-  const placeOf = (p: PartRow) => b.docs.find((x) => x.id === p.doc)?.place ?? "";
-  const acting = b.parts.filter((p) => fixed(p) && !p.whole && under(placeOf(p), r.place));
-  // спрашивают о словах, которые принесла последняя правка слов: на прежние слова ответы уже даны
-  const asked = new Set((await d.all<{ part: string }>(
-    "SELECT part FROM log WHERE doc = ?1 AND part IS NOT NULL AND what IN ('offer', 'yes') AND rev = (SELECT MAX(rev) FROM log WHERE doc = ?1 AND part IS NOT NULL AND what IN ('offer', 'yes') AND rev IS NOT NULL)", doc,
-  )).map((x) => x.part));
-  return { rev: r.rev, parts: b.parts.filter((p) => p.doc === doc && !p.whole && asked.has(p.id)).map((p) => ({ id: p.id, text: p.text, place: r.place, state: p.state, above: acting.filter((a) => a.id !== p.id).map((a) => a.text) })) };
 }
 
 type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string }; yes?: string[] };
@@ -424,15 +410,8 @@ export const docs: Module = {
       await d.batch(ops);
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
-      // «документ положен» — событие правила входа put: его пост отвечает на закрытые вопросы по частям, чьи слова эта версия
-      // принесла или изменила; слова частей прежние — спрашивать не о чем; правила нет — события нет
-      if (born.length + reworded.length + (said ? changed.length : 0)) {
-        try {
-          await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.put, source: "name", by: FROM, trace: ctx.trace, text: `${i.doc}, версия ${rev}` });
-        } catch (e) {
-          if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
-        }
-      }
+      // «документ положен» — событие работы автора: правила-проверки проекта дают версию своим проверяющим; замечания придут автору
+      await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, key: i.doc, kind: head.kind, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
       return { rev, notes };
     },

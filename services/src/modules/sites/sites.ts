@@ -6,7 +6,7 @@
 import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, Refusal, within } from "@sb/protocol";
 import { log, outbound, type Ctx, type Deps, type Env, type Module, type Outside } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
-import { raise } from "../factory/contract.ts";
+import { raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 
 const NAME = "sites";
@@ -249,8 +249,11 @@ export const sites: Module = {
       };
       await ctx.env.FILES.put(siteKey(label), JSON.stringify(rec), { httpMetadata: { contentType: "application/json" } });
       if (!was) await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
+      // «сайт выложен» — событие работы автора: правила-проверки проекта дают сайт своим проверяющим
+      const url = `https://${label}${host}/`;
+      if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, ...(was ? {} : { why: "новый" }) });
-      return { url: `https://${label}${host}/` };
+      return { url };
     },
 
     async "site.remove"(i: { name: string }, ctx) {
