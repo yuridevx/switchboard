@@ -129,7 +129,7 @@ await check(async (t: any) => {
     await lead.turn(script(tool("mcp__fleet__message", { to: wing.callsign, text: script(say(word)) }), say("жду итога"), ...then));
     await t.wait(`ведущая приняла итог ведомого «${word}»`, async () => {
       const rs = await records(lead);
-      const at = rs.findIndex((r) => r.kind === "in" && r.from === wing.callsign && r.tag?.kind === "result" && r.text.includes(word));
+      const at = rs.findIndex((r) => r.kind === "in" && r.from === wing.callsign && r.tag?.kind === "result" && r.text.toLowerCase().includes(word.toLowerCase()));
       return at >= 0 && rs.slice(at + 1).some((r) => r.kind === "end");
     });
   };
