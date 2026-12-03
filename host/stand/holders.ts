@@ -163,7 +163,19 @@ export class FakeHolders implements HolderApi {
   spawns: Array<{ id: string; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
   /** столько следующих spawn — процессы, которые не ответят на initialize */
   failInitNext = 0;
+  /** новые держатели говорят по договору v2; прежним — пока Host говорит прежним */
+  v2 = false;
+  /** метка загрузки в записях держателей v2 */
+  boot = "boot-1";
+  /** часы стенда: время старта держателя v2 — по ним, у каждого держателя своё */
+  now: () => number = () => Date.now();
   private pids = 1000;
+  private started = 0;
+
+  /** Время старта нового держателя: не повторяется. */
+  start(): number {
+    return this.now() + this.started++;
+  }
 
   async spawn(s: { id: string; cwd?: string; env?: Record<string, string | undefined>; command: string; args: string[] }): Promise<HoldFile> {
     this.spawns.push(s);
@@ -195,8 +207,8 @@ export class FakeHolders implements HolderApi {
   }
 
   /** Процесс, оставшийся от прежнего Host. */
-  async addProcess(id: string): Promise<FakeProc> {
-    const p = await new FakeProc(this, id, ++this.pids).listen();
+  async addProcess(id: string, o: { v2?: boolean } = {}): Promise<FakeProc> {
+    const p = await new FakeProc(this, id, ++this.pids, o).listen();
     this.procs.set(id, p);
     return p;
   }
