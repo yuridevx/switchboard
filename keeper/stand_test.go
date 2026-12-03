@@ -77,7 +77,8 @@ func TestMain(m *testing.M) {
 //	child — то же, но потомок и внук уходят каждый в свою сессию ОС (ownSession);
 //	flood — после строки о старте пишет KEEPER_TEST_FLOOD байт вывода (по умолчанию 8 МиБ) строками с номерами подряд и говорит «flooded»:
 //	        запись вернулась, значит, вывод принят трубой и держателем;
-//	deaf  — после закрытия ввода не выходит: снимает его только «убей».
+//	deaf  — после закрытия ввода не выходит: снимает его только «убей»;
+//	quit  — выходит сам сразу после строки о старте, ввода не ждёт.
 func fakeApp() {
 	said := os.Getenv("KEEPER_TEST_SAID")
 	mode := map[string]bool{}
@@ -85,6 +86,9 @@ func fakeApp() {
 		mode[m] = true
 	}
 	fmt.Printf("app start pid %d\n", os.Getpid())
+	if mode["quit"] {
+		return
+	}
 	if mode["kin"] || mode["child"] {
 		spawnKid(2, mode["child"])
 	}
@@ -136,8 +140,9 @@ func fakeKid(depth int, own bool) {
 }
 
 // fakeHost — Host сборки: поведение — в тексте его main.ts. ok — живёт до закрытия ввода; crash — падает сразу; crashonce — падает один раз;
-// session — как Host, запускает держателя сессии и живёт; deaf — конец ввода не слушает. Что сделал, говорит стенду по адресу флота:
-// env — окружение записано, session — держатель сессии запущен.
+// session — как Host, запускает держателя сессии и живёт; deaf — конец ввода не слушает; heir — как deaf, и его потомок в своей сессии ОС
+// держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает. Что сделал, говорит стенду по адресу
+// флота: env — окружение записано, session — держатель сессии запущен, child <pid> — потомок роли heir.
 func fakeHost(mainTs string) {
 	b, _ := os.ReadFile(mainTs)
 	mode := strings.TrimSpace(string(b))
@@ -172,6 +177,16 @@ func fakeHost(mainTs string) {
 			}
 			say(said, "session")
 		}
+	case "heir":
+		kid := exec.Command(self(), "kid", "1", "true")
+		kid.Stdout = os.Stdout
+		kid.Env = append(os.Environ(), "KEEPER_TEST_SAID="+said)
+		ownSession(kid)
+		if err := kid.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "потомок: "+err.Error())
+			os.Exit(1)
+		}
+		fallthrough
 	case "deaf":
 		// ждёт вечно своей трубы: ввод не слушает, сам не выходит — снимает держатель
 		r, w, _ := os.Pipe()
@@ -272,13 +287,16 @@ type fleet struct {
 	hellos  []map[string]any
 	conns   []*linkView // соединения по порядку hello
 	said    []string    // слова процессов стенда
+	gets    []string    // имена файлов сборки, за которыми приходили, по порядку
 	conn    *websocket.Conn
 	replies chan map[string]any
 	// как отвечает
 	closeWith  string // закрыть новое соединение этим словом
 	pongs      int    // сколько ping подтвердить pong; дальше вместо pong — кадр: соединение есть, но сеть его не подтверждает. -1 — все
 	planRefuse string
-	planHold   chan struct{} // придержать ответ на следующий вопрос о плане, пока канал не закрыт
+	planHold   chan struct{}            // придержать ответ на следующий вопрос о плане, пока канал не закрыт
+	fileCode   map[string]int           // на путь этого файла сборки — код ответа вместо файла
+	fileHold   map[string]chan struct{} // придержать файл сборки, пока канал не закрыт
 	redeem     func(f map[string]any) map[string]any
 }
 
@@ -289,7 +307,7 @@ type linkView struct {
 }
 
 func newFleet(t *testing.T) *fleet {
-	f := &fleet{t: t, b: newBell(), files: map[string][]byte{}, replies: make(chan map[string]any, 16), pongs: -1}
+	f := &fleet{t: t, b: newBell(), files: map[string][]byte{}, fileCode: map[string]int{}, fileHold: map[string]chan struct{}{}, replies: make(chan map[string]any, 16), pongs: -1}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/call", f.call)
 	mux.HandleFunc("/m/", f.socket)
@@ -298,9 +316,24 @@ func newFleet(t *testing.T) *fleet {
 		f.b.ring()
 	})
 	mux.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/files/")
 		f.mu.Lock()
-		b, ok := f.files[strings.TrimPrefix(r.URL.Path, "/files/")]
+		b, ok := f.files[name]
+		code, hold := f.fileCode[name], f.fileHold[name]
+		f.gets = append(f.gets, name)
 		f.mu.Unlock()
+		f.b.ring()
+		if hold != nil {
+			select {
+			case <-hold:
+			case <-r.Context().Done(): // спросивший ушёл: отдавать некому
+				return
+			}
+		}
+		if code != 0 {
+			http.Error(w, "AccessDenied", code)
+			return
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -361,6 +394,29 @@ func (f *fleet) holdPlan() (release func()) {
 	release = func() { once.Do(func() { close(ch) }) }
 	f.t.Cleanup(release)
 	return release
+}
+
+// holdFile — рычаг «план исполняется»: файл сборки придержан — Keeper стоит на его скачивании, пока тест не отпустит.
+func (f *fleet) holdFile(name string) (release func()) {
+	ch := make(chan struct{})
+	f.locked(func() { f.fileHold[name] = ch })
+	var once sync.Once
+	release = func() { once.Do(func() { close(ch) }) }
+	f.t.Cleanup(release)
+	return release
+}
+
+// got — сколько раз приходили за файлом сборки.
+func (f *fleet) got(name string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, g := range f.gets {
+		if g == name {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
@@ -782,17 +838,22 @@ func running(k keeperHandle, build int) func() bool {
 	return func() bool { v := stateOf(k); return v.Host.State == "running" && v.Host.Build == build }
 }
 
-// records — строки журнала машины.
+// records — строки журнала машины. Строка, которая не разбирается как JSON, не пропускается: она идёт записью с одним полем broken —
+// кто сверяет форму строк, на ней падает.
 func records(home string) []map[string]any {
 	var out []map[string]any
 	names, _ := filepath.Glob(filepath.Join(home, "journal", "*.jsonl"))
 	for _, n := range names {
 		b, _ := os.ReadFile(n)
 		for _, l := range strings.Split(string(b), "\n") {
-			var m map[string]any
-			if json.Unmarshal([]byte(l), &m) == nil && m != nil {
-				out = append(out, m)
+			if l == "" {
+				continue
 			}
+			var m map[string]any
+			if json.Unmarshal([]byte(l), &m) != nil || m == nil {
+				m = map[string]any{"broken": l}
+			}
+			out = append(out, m)
 		}
 	}
 	return out
@@ -857,6 +918,7 @@ type heldExit struct {
 	Code   *int
 	Signal *string
 	Stderr string
+	OSStop bool `json:"os_stop"`
 }
 
 // read — вывод до кадра выхода или обрыва.
