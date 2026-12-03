@@ -7,9 +7,10 @@ import { createMock, type Mock } from "./mock/fleet.ts";
 import { useFleet } from "./store/fleet.ts";
 
 const q = new URLSearchParams(location.search);
-// Адрес флота: ?fleet=<адрес>; сборка для выкладки (VITE_FLEET=origin) берёт адрес самой страницы; ?mock — мок на любой сборке.
+// Адрес флота: сборка для выкладки (VITE_FLEET=origin) берёт адрес самой страницы, и ссылка его не меняет — иначе пропуск устройства ушёл бы на адрес из ссылки;
+// ?fleet=<адрес> действует только там, где сборка адреса не задала (разработка); ?mock — мок на любой сборке.
 const built = import.meta.env.VITE_FLEET as string | undefined;
-export const fleetBase: string = q.get("mock") !== null ? "" : (q.get("fleet") ?? (built === "origin" ? location.origin : built) ?? "");
+export const fleetBase: string = q.get("mock") !== null ? "" : built ? (built === "origin" ? location.origin : built) : (q.get("fleet") ?? "");
 export const isMock = !fleetBase;
 const KEY = "sb2.key";
 
