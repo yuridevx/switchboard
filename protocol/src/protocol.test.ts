@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { PING_MS, socketLink } from "./client.ts";
+import { httpTransport, PING_MS, socketLink } from "./client.ts";
+import { CALL_MS } from "./frame.ts";
 import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -284,5 +285,65 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
+  });
+});
+
+// устав: «у всех операций должен быть лимит» — предел на весь вызов POST /call вместе с чтением тела, по пределу запрос снят
+describe("провод: предел на весь вызов с отменой запроса", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  const answer = (id: string) => ({ status: 200, text: async () => JSON.stringify({ type: "reply", id, ok: true, result: {} }) }) as Response;
+  /** Ход вызова под часами теста: ответ, если вызов кончился к пределу. */
+  async function atLimit(net: typeof fetch) {
+    let got: unknown;
+    void httpTransport({ base: "http://x", key: "f:1:s", fetch: net }).call(frame).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(CALL_MS);
+    return got;
+  }
+
+  it("заголовки не пришли к пределу: запрос отменён, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), new Promise(() => {}))) as never);
+      expect(got).toMatchObject({ type: "reply", id: "r1", ok: false, error: "timeout", trace: "t1" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("заголовки пришли, тело не кончилось: к пределу чтение отменено, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit((async (_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), { status: 200, text: () => new Promise(() => {}) })) as never);
+      expect(got).toMatchObject({ ok: false, error: "timeout" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("после отказа по пределу следующий вызов уходит сразу, а не ждёт предыдущего", async () => {
+    vi.useFakeTimers();
+    try {
+      // одно соединение: запрос уходит, когда предыдущий ответил или снят; первый не отвечает никогда
+      let free = Promise.resolve(), n = 0;
+      const net = ((_u: string, init: RequestInit) => {
+        const mine = ++n, before = free;
+        free = new Promise<void>((done) => init.signal?.addEventListener("abort", () => done()));
+        return before.then(() => (mine === 1 ? new Promise(() => {}) : answer("r2")));
+      }) as never;
+      const wire = httpTransport({ base: "http://x", key: "f:1:s", fetch: net });
+      let first: unknown, second: unknown;
+      void wire.call(frame).then((r) => (first = r));
+      await vi.advanceTimersByTimeAsync(CALL_MS);
+      expect(first).toMatchObject({ error: "timeout" });
+      void wire.call({ ...frame, id: "r2" }).then((r) => (second = r));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(second).toMatchObject({ id: "r2", ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

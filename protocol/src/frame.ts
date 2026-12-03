@@ -183,3 +183,10 @@ export function within<T>(p: Promise<T> | T, ms = CALL_MS, why = "нет отв�
     );
   });
 }
+
+/** Запрос в сеть с пределом на весь вызов вместе с чтением тела: успел — итог read, нет — отказ timeout.
+ *  В обоих исходах запрос снят (abort): отказанный не занимает соединение, и следующий вызов за ним не стоит. */
+export function fetched<T>(f: typeof fetch, url: string, init: RequestInit, read: (res: Response) => Promise<T> | T, ms = CALL_MS, why = "нет ответа"): Promise<T> {
+  const stop = new AbortController();
+  return within(f(url, { ...init, signal: stop.signal }).then(read), ms, why).finally(() => stop.abort());
+}
