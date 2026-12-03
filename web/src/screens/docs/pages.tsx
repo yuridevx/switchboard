@@ -11,7 +11,7 @@ import { MdText, SourceToggle } from "./md.tsx";
 import { DocRow, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
-const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", no: "отклонил", drop: "снял", check: "проверка", gone: "убрал" };
+const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", drop: "снял", check: "проверка", gone: "убрал" };
 const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
 const timeOf = (at: number) => new Date(at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
 
