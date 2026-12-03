@@ -174,6 +174,7 @@ func (k *Keeper) Run() {
 		k.cancel()
 		if h != nil {
 			h.c.Close() // держатель живёт: Host остаётся у него
+			<-h.done    // чтение вывода кончено: после остановки Keeper в parts.json не пишет
 		}
 		k.links.Wait()
 		k.note("keeper_exit")
