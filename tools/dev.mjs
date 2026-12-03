@@ -11,3 +11,6 @@ export const readEnv = (file) => (fs.existsSync(file) ? Object.fromEntries(fs.re
 /** Файл настроек флота: тестовый по умолчанию; SB2_ENV=prod — прод (v2-prod.env). */
 export const fleetEnvFile = path.join(dev, process.env.SB2_ENV === "prod" ? "v2-prod.env" : "v2-fleet.env");
 export const fleetEnv = readEnv(fleetEnvFile);
+/** Файл пропуска устройства флота в настройках разработки и сам пропуск: путь знает только это место. */
+export const passFile = (fleet, device) => path.join(dev, `v2-${fleet}-${device}.pass`);
+export const pass = (fleet, device) => fs.readFileSync(passFile(fleet, device), "utf8").trim();

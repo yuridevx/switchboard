@@ -3,13 +3,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { httpTransport, newId } from "@sb/protocol";
-import { dev, fleetEnv } from "../dev.mjs";
+import { dev, fleetEnv, pass } from "../dev.mjs";
 
 const dir = dev;
 const env = fleetEnv;
 const [fleet, device, type, json = "{}"] = process.argv.slice(2);
 if (!fleet || !device || !type) throw new Error("нужно: <флот> <устройство> <имя запроса> ['<поля JSON>']");
-const key = fs.readFileSync(path.join(dir, `v2-${fleet}-${device}.pass`), "utf8").trim();
+const key = pass(fleet, device);
 const reply = await httpTransport({ base: env.SB2_BASE!, key }).call({ ...JSON.parse(json), type, id: newId("r"), trace: newId("t") });
 console.log(JSON.stringify(reply, null, 2));
 process.exit(reply.ok ? 0 : 1);

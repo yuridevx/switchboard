@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { httpTransport } from "@sb/protocol";
-import { ALONE, check, Refused } from "../fleet/harness.mjs";
+import { passFile as passFileOf } from "../dev.mjs";
+import { ALONE, check, MACHINES, Refused } from "../fleet/harness.mjs";
 import { account, Api, dev, lastId, newer, note, notes, reactions } from "./tg.mjs";
 
 const TESTER = "~tester@fleet.test";
@@ -19,7 +20,7 @@ await check(async (t) => {
   /** Слово шага: своё у каждого прогона и каждого шага. */
   const word = () => t.tag + ++n;
   const owner = (await t.must("whoami", {})).person;
-  const passFile = path.join(dev, `v2-${t.fleet}-tester.pass`);
+  const passFile = passFileOf(t.fleet, "tester");
   /** Запрос флоту от второго человека — его пропуском, тем же входом; предел — бюджет проверки. */
   const tester = async (type, fields = {}) => {
     const key = fs.readFileSync(passFile, "utf8").trim();
@@ -200,4 +201,4 @@ await check(async (t) => {
     if (between.length) throw new Error("вопрос ушёл в чат при открытой странице");
     return "до сообщения-барьера сообщений с кнопками в чате нет";
   });
-}, { title: "Telegram", slug: "tg", away: true, lane: ALONE, machine: process.argv[4] ?? "dev-lin" });
+}, { title: "Telegram", slug: "tg", away: true, lane: ALONE, machine: process.argv[4] ?? MACHINES[1] });

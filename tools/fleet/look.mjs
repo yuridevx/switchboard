@@ -7,9 +7,11 @@ import { check } from "./harness.mjs";
 
 const at = process.env.SB2_AT ?? "";
 await check(async (t) => {
+  let page;
   for (const [name, width, height] of [["pult", 1280, 800], ["phone", 390, 844]]) {
     await t.step(`снимок: ${name} ${width}`, async () => {
-      const page = await t.page({ width, height });
+      page ??= await t.page({ width, height });
+      await page.setViewportSize({ width, height });
       if (at) await page.goto(t.base + "/" + at);
       await page.locator(".screen[aria-busy='false']").first().waitFor();
       const file = path.join(t.shots(), `${name}.png`);

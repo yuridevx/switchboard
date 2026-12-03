@@ -29,12 +29,7 @@ await check(async (t: any) => {
     }, () => `входящих ${seen}`);
   };
   /** Вызов сервера инструментов тем же пропуском, что у человека со своим Claude. */
-  const mcp = async (method: string, params: unknown = {}): Promise<any> => {
-    const res = await t.fetch(t.base + "/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + t.key }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-    const j = await res.json();
-    if (j.error) throw new Error(j.error.message);
-    return j.result;
-  };
+  const mcp = (method: string, params: unknown = {}): Promise<any> => t.mcp(method, params);
 
   // ───────── без модели ─────────
 

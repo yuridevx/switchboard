@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { httpTransport, newId } from "@sb/protocol";
-import { dev, fleetEnv, readEnv } from "../dev.mjs";
+import { dev, fleetEnv, readEnv, pass } from "../dev.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CALL_MS = 30_000; // предел одного чтения
@@ -98,7 +98,7 @@ async function workerLines(fleet, needle, from, to) {
 
 /** Журналы машины живого флота: последние строки Host и службы машины. */
 async function machineLines(c, device, machine) {
-  const key = fs.readFileSync(path.join(dev, `v2-${c.fleet}-${device}.pass`), "utf8").trim();
+  const key = pass(c.fleet, device);
   const t = httpTransport({ base: fleetEnv.SB2_BASE, key });
   const out = [];
   for (const part of ["host", "keeper"]) {

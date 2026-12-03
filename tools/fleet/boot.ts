@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isReply, parseFrame } from "@sb/protocol";
-import { dev, fleetEnv } from "../dev.mjs";
+import { dev, fleetEnv, passFile } from "../dev.mjs";
 
 const dir = dev;
 const env = fleetEnv;
@@ -21,6 +21,6 @@ const r = await fetch(base + "/call", { method: "POST", headers: { "content-type
 const reply = parseFrame(await r.text());
 if (!reply || !isReply(reply) || !reply.ok) throw new Error("redeem: " + JSON.stringify(reply));
 const { key, addr } = reply.result as { key: string; addr: string };
-const file = path.join(dir, `v2-${fleet}-${device}.pass`);
+const file = passFile(fleet, device);
 fs.writeFileSync(file, key + "\n");
 console.log(`флот ${fleet}: пропуск ${addr} записан в ${file}`);

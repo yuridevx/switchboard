@@ -7,18 +7,16 @@ import { say, tool, turn } from "./turn.mjs";
 
 await check(async (t) => {
   const near = t.only("near"), far = t.only("far");
-  const rpc = async (body: unknown) => (await t.fetch(t.base + "/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + t.key }, body: JSON.stringify(body) })).json();
 
   await near("MCP: список инструментов", async () => {
-    const j = (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })) as { result?: { tools: { name: string }[] } };
-    const names = j.result?.tools.map((x) => x.name) ?? [];
+    const names = ((await t.mcp("tools/list")) as { tools: { name: string }[] }).tools.map((x) => x.name);
     for (const need of ["session_open", "message", "fleet_list", "points_list", "obs_health", "reach_send"]) if (!names.includes(need)) throw new Error("нет инструмента " + need);
     return `инструментов ${names.length}`;
   });
   await near("MCP: вызов инструмента fleet_list", async () => {
-    const j = (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "fleet_list", arguments: {} } })) as { result?: { content: { text: string }[]; isError?: boolean } };
-    if (!j.result || j.result.isError) throw new Error(JSON.stringify(j).slice(0, 200));
-    return `ответ ${j.result.content[0]!.text.length} знаков`;
+    const r = (await t.mcp("tools/call", { name: "fleet_list", arguments: {} })) as { content: { text: string }[]; isError?: boolean };
+    if (r.isError) throw new Error(JSON.stringify(r).slice(0, 200));
+    return `ответ ${r.content[0]!.text.length} знаков`;
   });
   await near("адрес установки с приглашением: страница зовёт манифест с ним, манифест запускает приложение с ним", async () => {
     // приглашение не принимается: шаг читает только разметку и манифест
