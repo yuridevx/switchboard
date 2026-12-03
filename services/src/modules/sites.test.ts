@@ -72,7 +72,7 @@ describe("сайты: адрес", () => {
     const s = await fleet();
     const { url } = (await put(s)).result!;
     // выкладывает другая сессия флота — сайт тот же
-    expect((await put(s, { callsign: "loner@laptop", files: FILES.slice(0, 2) })).result).toEqual({ url });
+    expect((await put(s, { callsign: "loner@laptop", files: FILES.slice(0, 2) })).result).toEqual({ url, notes: [] });
     const dropped = await page(s, url, "/js/app.js");
     expect(dropped.status).toBe(404);
     await dropped.text();
@@ -111,7 +111,7 @@ describe("сайты: адрес", () => {
 
   it("эталон 10 · ручной адрес: свободен — сайт на нём; занят — отказ, чужой сайт цел; у выложенного сайта адрес не меняется", async () => {
     const s = await fleet(), other = await fleet();
-    expect((await put(s, { address: "inbox" })).result).toEqual({ url: `https://inbox${TAIL}/` });
+    expect((await put(s, { address: "inbox" })).result).toEqual({ url: `https://inbox${TAIL}/`, notes: [] });
     expect((await page(s, `https://inbox${TAIL}/`, "/site.css")).status).toBe(200);
     // занят сайтом своего флота под другим именем и сайтом чужого флота
     expect(await put(s, { name: "second", address: "inbox" })).toMatchObject({ ok: false, error: "taken" });

@@ -142,4 +142,31 @@ await check(async (t) => {
     return reply.text.slice(0, 120);
   });
 
+  // дизайн «Проверки вместо просьб»: расхождение закреплённой секции с жизнью сессия сообщает к самой секции, и его видят все
+  await t.step("расхождение — к секции: сессия сообщила «нарушена» с заметкой — посту правила fixed работа, новая сессия видит заметку в промпте; файл прежней версии берётся по номеру", async () => {
+    const note = `ядро зовёт край ${tag}`;
+    const reply = await second.turn(script(
+      tool("mcp__fleet__doc_check", { part, state: "bad", note }),
+      tool("mcp__fleet__doc_take", { to: second.callsign, doc, dir: "old", rev: 1 }),
+      say("сообщено"),
+    ));
+    const told = answerOf(reply.records, "doc_check"), take = answerOf(reply.records, "doc_take");
+    if (told.refused || take.refused) throw new Error(`сообщить или взять прежнюю версию не вышло: ${told.text.slice(0, 200)} · ${take.text.slice(0, 200)}`);
+    const p = await partNow(), row = await rowNow();
+    if (p?.state !== "bad" || p.note !== note) throw new Error(`часть не нарушена с заметкой: ${JSON.stringify(p)}`);
+    // новый исход «нарушена» — событие правила fixed: у части новый тикет с заметкой
+    if (!p.ticket || p.ticket === ticket) throw new Error(`тикета правила fixed на нарушение нет: ${JSON.stringify({ was: ticket, now: p.ticket })}`);
+    const broken = p.ticket;
+    t.defer(`тикет ${broken}`, async (go) => { const x = await go("ticket.set", { ticket: broken, drop: true, note: "живая проверка кончена" }); return x.error === "bad_state" ? undefined : x; });
+    const x = (await t.must("ticket.list", { ticket: broken })).tickets[0];
+    if (x.on !== "fixed" || !x.text.includes(`нарушено: ${note}`)) throw new Error(`тикет правила не несёт заметки: ${JSON.stringify({ on: x.on, text: x.text })}`);
+    // прежняя версия — её файл: встал рядом под своим номером, хэш у службы не тот, что у последней
+    const taken = JSON.parse(take.text), first = (await t.must("doc.get", { project: PROJECT, doc, rev: 1, lines: 1 })).doc;
+    if (taken.path !== `old/${doc}.1.html` || taken.rev !== 1 || first.hash === row.hash) throw new Error(`прежняя версия не та: ${JSON.stringify({ taken, first: first.hash, last: row.hash })}`);
+    const fresh = await t.session({ name: "docs-broken", project: PROJECT, tags: [TAG] });
+    const seen = await fresh.turn(script(say("{в контексте Сообщено, что секция нарушена}")));
+    if (!seen.text.includes(`Сообщено, что секция нарушена: ${note}`)) throw new Error(`заметки нарушения нет в промпте новой сессии: ${seen.text.slice(0, 300)}`);
+    return `часть нарушена · тикет ${broken} посту правила · ${taken.path} · новая сессия видит заметку`;
+  });
+
 });
