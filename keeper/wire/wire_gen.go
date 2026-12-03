@@ -2,6 +2,8 @@
 
 package wire
 
+import "strconv"
+
 const (
 	WireProto         = 2
 	WirePingMs        = 10000
@@ -55,6 +57,16 @@ const (
 )
 
 var WireStopWords = []string{"bad_key", "revoked", "forbidden", "proto", "replaced"}
+
+// WireProcFileRecord — имя файла в договоре: {id}.json
+func WireProcFileRecord(r WireProcRecord) string {
+	return r.Id + ".json"
+}
+
+// WireProcFileLock — имя файла в договоре: {id}.{start}.lock
+func WireProcFileLock(r WireProcRecord) string {
+	return r.Id + "." + strconv.FormatInt(r.Start, 10) + ".lock"
+}
 
 type WireMachinePart = string
 

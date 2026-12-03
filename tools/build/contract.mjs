@@ -1,5 +1,5 @@
 // Go-код договора машины из одного описания: node tools/build/contract.mjs [--check]
-// Читает protocol/src/wire.ts (список GO: константы, буквы кадров, слова, списки, перечисления, структуры) и эталоны protocol/golden/wire.json;
+// Читает protocol/src/wire.ts (список GO: константы, буквы кадров, слова, списки, имена файлов, перечисления, структуры) и эталоны protocol/golden/wire.json;
 // пишет keeper/wire/wire_gen.go и keeper/wire/wire_gen_test.go. --check — ничего не пишет: порождённое в репо отличается от описания — выход 1.
 // Порождается не шире констант, слов и структур; незнакомая форма схемы — ошибка с именем поля, а не догадка.
 // Целое — int64. Необязательное поле в Go — omitempty: ноль, пустая строка и «поля нет» неразличимы, поэтому значимый ноль в договоре
@@ -61,12 +61,31 @@ export function generate(GO) {
     return `type ${name} struct {\n${columns(rows)}\n}\n`;
   }
 
-  const out = [HEAD];
+  /** Имя файла из полей структуры: "{id}.{start}.lock" → r.Id + "." + strconv.FormatInt(r.Start, 10) + ".lock". */
+  function fileName(at, struct, template) {
+    const shape = GO.structs[struct]?.def.shape;
+    if (!shape) throw new Error(`${at}: структуры ${struct} в договоре нет`);
+    return template.split(/(\{\w+\})/).filter(Boolean).map((part) => {
+      const key = /^\{(\w+)\}$/.exec(part)?.[1];
+      if (!key) return JSON.stringify(part);
+      const t = shape[key]?.def.type, int = t === "number" && shape[key].def.format === "safeint";
+      if (t !== "string" && !int) throw new Error(`${at}: поле ${key} в имени файла — только обязательная строка или целое`);
+      return int ? `strconv.FormatInt(r.${goName(key)}, 10)` : `r.${goName(key)}`;
+    }).join(" + ");
+  }
+
+  const out = [HEAD, 'import "strconv"\n'];
   const constBlock = (rows) => `const (\n${columns(rows.map(([n, v]) => [n, "= " + v]))}\n)\n`;
   out.push(constBlock(Object.entries(GO.consts).map(([n, v]) => ["Wire" + n, String(v)])));
   for (const [group, letters] of Object.entries(GO.bytes)) out.push(constBlock(Object.entries(letters).map(([n, c]) => ["Wire" + group + goName(n), `byte('${c}')`])));
   for (const [group, words] of Object.entries(GO.words)) out.push(constBlock(words.map((w) => ["Wire" + group + goName(w), JSON.stringify(w)])));
   for (const [name, list] of Object.entries(GO.lists)) out.push(`var Wire${name} = []string{${list.map((w) => JSON.stringify(w)).join(", ")}}\n`);
+  for (const [group, { of, files }] of Object.entries(GO.names)) {
+    for (const [name, template] of Object.entries(files)) {
+      const fn = "Wire" + group + goName(name);
+      out.push(`// ${fn} — имя файла в договоре: ${template}\nfunc ${fn}(r Wire${of}) string {\n\treturn ${fileName(fn, of, template)}\n}\n`);
+    }
+  }
   for (const [name, schema] of Object.entries(GO.enums)) {
     out.push(`type Wire${name} = string\n`);
     out.push(constBlock(Object.keys(schema.def.entries).map((w) => ["Wire" + name + goName(w), `Wire${name}(${JSON.stringify(w)})`])));

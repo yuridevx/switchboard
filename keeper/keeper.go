@@ -473,8 +473,10 @@ func (k *Keeper) watch(h *held, part partState) {
 }
 
 // adopt — держатель Host на старте: подключиться и продолжить с курсора из parts.json; держатели сессий (owner host) Keeper не трогает.
+// Сначала уборка: запись по договору, пережившая её, — запись живого держателя.
 // Запись, с которой подключиться нельзя, остаётся как есть со строкой журнала: её разбирает запуск Host (clearHost).
 func (k *Keeper) adopt() {
+	k.sweep()
 	r, ok := k.hostRecord()
 	if !ok {
 		return
@@ -482,10 +484,6 @@ func (k *Keeper) adopt() {
 	skip := func(why string) { k.fault("adopt", "pid", r.Pid, "holder", r.Holder, "why", why) }
 	if r.Proto != wire.WireHoldProto {
 		skip(fmt.Sprintf("запись держателя Host — протокола %d, а не %d: с ним не говорю, Host будет запущен заново", r.Proto, wire.WireHoldProto))
-		return
-	}
-	if !holderAlive(r) {
-		skip("держателя Host из записи у ОС нет: запись прежней загрузки или держатель снят")
 		return
 	}
 	h, err := attach(r)

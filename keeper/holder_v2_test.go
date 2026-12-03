@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
 
@@ -402,6 +403,119 @@ func TestLeavingHolderKeepsRecordOfNewOne(t *testing.T) {
 	// новый держатель жив и принимает хозяина по этой записи
 	if _, greet := attachHeld(t, rec); greet.Pid != now.Pid {
 		t.Fatalf("приветствие нового держателя: %+v", greet)
+	}
+	// у каждого держателя свой замок записи: прежний свой файл убрал, замок нового занят — сверка говорит «жив»
+	procs := filepath.Join(home, "procs")
+	if _, err := os.Stat(filepath.Join(procs, wire.WireProcFileLock(wire.WireProcRecord{Id: sessID, Start: old.Start}))); !os.IsNotExist(err) {
+		t.Fatalf("файл замка прежнего держателя остался: %v", err)
+	}
+	if !hold.Check(procs, recordOf(t, home, sessID)) {
+		t.Fatal("сверка сочла новый держатель мёртвым: его замок записи свободен")
+	}
+}
+
+// recordOf — запись о процессе, как её читает Keeper.
+func recordOf(t *testing.T, home, id string) wire.WireProcRecord {
+	t.Helper()
+	var r wire.WireProcRecord
+	b, err := os.ReadFile(filepath.Join(home, "procs", id+".json"))
+	if err == nil {
+		err = json.Unmarshal(b, &r)
+	}
+	if err != nil {
+		t.Fatalf("запись %s: %v", id, err)
+	}
+	return r
+}
+
+// Замок записи: жив ли держатель, говорит замок ОС на файле-соседе записи, а не pid. Держатель жив — замок занят, запись на месте; держатель
+// убит без уборки — замок берётся, сверка убирает запись и файл замка.
+func TestRecordLockTellsWhetherHolderLives(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killHolders(home) })
+	procs := filepath.Join(home, "procs")
+	h, exited := holdApp(t, home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
+	r := recordOf(t, home, sessID)
+	lock := filepath.Join(procs, wire.WireProcFileLock(r))
+	if _, err := os.Stat(lock); err != nil || filepath.Base(lock) != fmt.Sprintf("%s.%d.lock", sessID, h.Start) {
+		t.Fatalf("файл замка записи %s: %v", lock, err)
+	}
+	if _, ok := heldOf(home, sessID); !hold.Check(procs, r) || !ok {
+		t.Fatalf("держатель жив: сверка сказала «мёртв» или убрала запись (есть: %v)", ok)
+	}
+	hold.Kill(h.Holder)
+	waitChan(t, "держатель снят", exited)
+	gone(t, "держатель", h.Holder)
+	if _, ok := heldOf(home, sessID); !ok {
+		t.Fatal("убитый держатель убрал свою запись: проверять нечего")
+	}
+	if hold.Check(procs, r) {
+		t.Fatal("держатель убит, а сверка говорит «жив»")
+	}
+	if _, ok := heldOf(home, sessID); ok {
+		t.Fatal("запись убитого держателя осталась после сверки")
+	}
+	if _, err := os.Stat(lock); !os.IsNotExist(err) {
+		t.Fatalf("файл замка убитого держателя остался: %v", err)
+	}
+}
+
+// Уборка procs: запись прежней загрузки и файл замка без записи убраны; запись живого держателя и запись прежнего протокола — на месте.
+func TestSweepRemovesDeadRecordsAndOrphanLocks(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killHolders(home) })
+	procs := filepath.Join(home, "procs")
+	holdApp(t, home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
+	live := recordOf(t, home, sessID)
+	stale := wire.WireProcRecord{Id: "s-00000000-0000-4000-8000-000000000002", Owner: "host", Proto: wire.WireHoldProto, Holder: 4100, Pid: 4101, Start: 1796300000000, Boot: "прежняя загрузка", Port: 1, Key: "6b6579"}
+	write := func(name string, v any) string {
+		b, _ := json.Marshal(v)
+		file := filepath.Join(procs, name)
+		if err := os.WriteFile(file, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	staleFile := write(wire.WireProcFileRecord(stale), stale)
+	staleLock := write(wire.WireProcFileLock(stale), nil)
+	orphan := write(wire.WireProcFileLock(wire.WireProcRecord{Id: "s-00000000-0000-4000-8000-000000000003", Start: 7}), nil)
+	old := write("site@laptop.json", map[string]any{"id": "site@laptop", "owner": "host", "pid": 4201, "port": 2, "key": "6b6579"})
+	swept := hold.Sweep(procs)
+	if len(swept) != 1 || swept[0].Id != stale.Id {
+		t.Fatalf("убраны записи %+v — ждали одну, прежней загрузки", swept)
+	}
+	for _, file := range []string{staleFile, staleLock, orphan} {
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Errorf("%s остался после уборки: %v", filepath.Base(file), err)
+		}
+	}
+	for _, file := range []string{old, filepath.Join(procs, wire.WireProcFileRecord(live)), filepath.Join(procs, wire.WireProcFileLock(live))} {
+		if _, err := os.Stat(file); err != nil {
+			t.Errorf("%s убран уборкой: %v", filepath.Base(file), err)
+		}
+	}
+	if _, greet := attachHeld(t, heldFile{Port: int(live.Port), Key: live.Key}); int64(greet.Pid) != live.Pid {
+		t.Fatalf("живой держатель после уборки: %+v", greet)
+	}
+}
+
+// Держатель Host убит без уборки: запись осталась, замок свободен. Keeper перед запуском Host убирает запись уборкой — второго Host рядом
+// нет, старую запись никто не принимает за живого держателя, снимать средствами ОС некого.
+func TestKeeperSweepsRecordOfKilledHostHolder(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("Host сборки 1 работает", running(k, 1))
+	was, _ := heldOf(s.home, "host")
+	hold.Kill(was.Holder)
+	gone(t, "держатель Host", was.Holder)
+	s.until("запись убитого держателя убрана уборкой", func() bool { return s.n("proc_swept", "id", "host") == 1 })
+	s.until("Host поднят заново", func() bool {
+		now, ok := heldOf(s.home, "host")
+		return ok && now.Holder != was.Holder && running(k, 1)()
+	})
+	if s.n("host_takeover") != 0 || s.n("host_start") != 2 {
+		t.Fatalf("после гибели держателя: снятий средствами ОС %d, запусков Host %d", s.n("host_takeover"), s.n("host_start"))
 	}
 }
 

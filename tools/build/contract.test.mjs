@@ -19,4 +19,5 @@ test("форма, которой в Go нет, — ошибка с именем 
   const bad = { ...GO, structs: { Odd: z.object({ ratio: z.number() }) }, enums: {} };
   assert.throws(() => generate(bad), /WireOddRatio: число без z\.int\(\)/);
   assert.throws(() => generate({ ...bad, structs: { Odd: z.object({ any: z.unknown() }) } }), /WireOddAny: форма unknown/);
+  assert.throws(() => generate({ ...GO, names: { ProcFile: { of: "ProcRecord", files: { lock: "{id}.{programs}.lock" } } } }), /WireProcFileLock: поле programs в имени файла/);
 });

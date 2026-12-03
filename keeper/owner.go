@@ -216,10 +216,12 @@ func (k *Keeper) hostRecord() (wire.WireProcRecord, bool) {
 	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper"
 }
 
-// holderAlive — держатель записи жив: запись нынешней загрузки (у записи прежнего протокола метки загрузки нет), и процесс с его номером —
-// держатель Host: номер из записи мог занять чужой процесс.
-func holderAlive(r wire.WireProcRecord) bool {
-	return (r.Proto != wire.WireHoldProto || r.Boot == hold.Boot()) && hostHolder(int(r.Holder))
+// sweep — уборка procs перед тем, как записи читают: записи по договору, чьи держатели мертвы (убиты без уборки, прежняя загрузка), и
+// файлы замков без записи. Жив ли держатель, говорит замок записи.
+func (k *Keeper) sweep() {
+	for _, r := range hold.Sweep(filepath.Join(k.home, "procs")) {
+		k.note("proc_swept", "id", r.Id, "holder", r.Holder, "pid", r.Pid, "why", "держателя записи нет: замок записи свободен или запись прежней загрузки — запись убрана")
+	}
 }
 
 // gone — процесс вышел за предел остановки; false — не вышел или Keeper останавливается.
@@ -237,13 +239,16 @@ func (k *Keeper) gone(pid int) bool {
 // clearHost — место для нового Host: запись о держателе, которого этот Keeper не ведёт (прежний протокол, приветствие не сошлось, курсор
 // потерян, связь оборвалась), не даёт поднять второй Host рядом с живым. Живой держатель снимается средствами ОС: по сигналу остановки он
 // закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host вышел — держатель снят, запись убрана. Запись о
-// мёртвом держателе просто убирается.
+// мёртвом держателе по договору убирает уборка (sweep), прежнего протокола — этот код.
 func (k *Keeper) clearHost() error {
+	k.sweep()
 	r, ok := k.hostRecord()
 	if !ok {
 		return nil
 	}
-	if holderAlive(r) {
+	// запись по договору пережила уборку — её держатель жив. У записи прежнего протокола замка нет (разовый переход): жив ли держатель,
+	// говорит сам процесс с номером из записи — номер мог занять чужой
+	if r.Proto == wire.WireHoldProto || hostHolder(int(r.Holder)) {
 		if hold.Alive(int(r.Pid)) {
 			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем, которого этот Keeper не ведёт, — держатель снимается средствами ОС")
 			hold.Terminate(int(r.Holder))
@@ -256,6 +261,11 @@ func (k *Keeper) clearHost() error {
 			return fmt.Errorf("прежний держатель Host (pid %d) не вышел за %v", r.Holder, k.o.Stop)
 		}
 	}
-	os.Remove(filepath.Join(k.home, "procs", "host.json"))
+	// держатель снят: запись по договору убирает уборка — её замок свободен; запись прежнего протокола убирается здесь
+	if r.Proto == wire.WireHoldProto {
+		k.sweep()
+	} else {
+		os.Remove(filepath.Join(k.home, "procs", "host.json"))
+	}
 	return nil
 }

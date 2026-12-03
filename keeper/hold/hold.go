@@ -3,8 +3,8 @@
 //
 //	hold --id <id> --owner keeper|host [--cwd <папка>] [--detach-children] [--program имя,версия,путь]… [--lock <файл>] -- <команда>…
 //
-// Папка флота — из SB_HOME: её ставит Keeper для Host, Host — для держателей своих сессий. О себе держатель пишет procs/<id>.json и одной
-// строкой то же — в свой stdout.
+// Папка флота — из SB_HOME: её ставит Keeper для Host, Host — для держателей своих сессий. О себе держатель пишет запись в procs и одной
+// строкой то же — в свой stdout; пока он жив, он держит замок ОС на файле-соседе записи: по замку Keeper узнаёт, жив ли держатель записи.
 // Вывод процесса — куски: целая строка с номером с 1. Кусок лежит в буфере, пока хозяин его не подтвердил; новый хозяин получает всё после
 // последнего подтверждённого. Ввод — целые строки с номерами, в трубу процесса по порядку. Выход — последняя нумерованная единица: хозяин
 // подтвердил её — держатель вышел; хозяина нет дольше ExitWait после выхода процесса — вышел сам. Сигнал ОС — ввод процесса закрыт, выход с os_stop.
@@ -161,8 +161,7 @@ type owner struct {
 
 type holder struct {
 	spec spec
-	home string
-	file string // запись о процессе
+	dir  string // procs папки флота: запись о процессе и её замок
 	rec  wire.WireProcRecord
 	j    *journal.Journal
 	tree *Tree
@@ -203,7 +202,7 @@ func Run(args []string) int {
 		fmt.Fprintln(os.Stderr, "hold: нет SB_HOME — папки флота")
 		return 1
 	}
-	h := &holder{spec: s, home: home, file: filepath.Join(home, "procs", s.id+".json"),
+	h := &holder{spec: s, dir: filepath.Join(home, "procs"),
 		j: journal.New(home, os.Getenv("SB_FLEET"), os.Getenv("SB_MACHINE")), over: make(chan struct{}), osSignal: make(chan struct{})}
 	h.cond = sync.NewCond(&h.mu)
 	if err := h.serve(); err != nil {
@@ -242,6 +241,17 @@ func (h *holder) serve() error {
 	if err != nil {
 		return err
 	}
+	// замок записи — до запуска программы и до записи о себе, до самого выхода: имя — с меткой старта, прежний держатель того же id не мешает
+	h.rec = wire.WireProcRecord{Id: h.spec.id, Owner: h.spec.owner, Proto: wire.WireHoldProto, Holder: int64(os.Getpid()), Start: time.Now().UnixMilli(), Boot: Boot()}
+	if err := os.MkdirAll(h.dir, 0o700); err != nil {
+		return err
+	}
+	mine := filepath.Join(h.dir, wire.WireProcFileLock(h.rec))
+	held, err := lockFile(mine)
+	if err != nil {
+		return err
+	}
+	defer func() { held.Close(); os.Remove(mine) }() // после уборки записи: файл замка убирается закрытым — открытый Windows не удалит
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -266,15 +276,14 @@ func (h *holder) serve() error {
 		return err
 	}
 	h.tree.Adopt(cmd.Process)
-	h.rec = wire.WireProcRecord{Id: h.spec.id, Owner: h.spec.owner, Proto: wire.WireHoldProto, Holder: int64(os.Getpid()), Pid: int64(cmd.Process.Pid),
-		Start: time.Now().UnixMilli(), Boot: Boot(), Port: int64(ln.Addr().(*net.TCPAddr).Port), Key: hex.EncodeToString(key),
-		Programs: append(programs{{Name: wire.WireProgramNameHolder, Version: Version, Path: me}}, h.spec.programs...)}
+	h.rec.Pid, h.rec.Port, h.rec.Key = int64(cmd.Process.Pid), int64(ln.Addr().(*net.TCPAddr).Port), hex.EncodeToString(key)
+	h.rec.Programs = append(programs{{Name: wire.WireProgramNameHolder, Version: Version, Path: me}}, h.spec.programs...)
 	// сигнал слушается до строки о себе: кто её прочитал, может его прислать
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
 	go h.signals(sig)
 	b, _ := json.Marshal(h.rec)
-	if err := files.Write(h.file, b); err != nil {
+	if err := files.Write(filepath.Join(h.dir, wire.WireProcFileRecord(h.rec)), b); err != nil {
 		h.tree.Kill()
 		return err
 	}
@@ -330,13 +339,58 @@ func (h *holder) unlock() {
 	}
 }
 
-// forget — убрать свою запись: только если в файле всё ещё этот держатель — под тем же id мог встать новый. Чтение и удаление подряд.
+// forget — убрать свою запись.
 func (h *holder) forget() {
 	Probe("leave", 0)
-	var r wire.WireProcRecord
-	if b, err := os.ReadFile(h.file); err == nil && json.Unmarshal(b, &r) == nil && r.Holder == h.rec.Holder && r.Start == h.rec.Start {
-		os.Remove(h.file)
+	removeRecord(h.dir, h.rec)
+}
+
+// removeRecord — убрать запись держателя r: только если в файле всё ещё он — под тем же id мог встать новый. Чтение и удаление подряд.
+func removeRecord(dir string, r wire.WireProcRecord) bool {
+	file := filepath.Join(dir, wire.WireProcFileRecord(r))
+	var now wire.WireProcRecord
+	b, err := os.ReadFile(file)
+	return err == nil && json.Unmarshal(b, &now) == nil && now.Holder == r.Holder && now.Start == r.Start && os.Remove(file) == nil
+}
+
+// Check — сверка записи: жив ли её держатель. Жив — метка загрузки нынешняя и замок записи занят: его держит сам держатель. Ни pid, ни
+// времени создания у ОС не спрашивается, к держателю не подключаются. Иначе держатель мёртв, и запись убирается: под взятым замком — сама
+// запись, пока в файле те же holder и start, затем файл замка.
+func Check(dir string, r wire.WireProcRecord) bool {
+	lock := filepath.Join(dir, wire.WireProcFileLock(r))
+	if r.Boot == Boot() {
+		l, err := lockFile(lock)
+		if err != nil {
+			return true
+		}
+		defer os.Remove(lock) // после Close: открытый файл Windows не удалит
+		defer l.Close()
+	} else {
+		defer os.Remove(lock)
 	}
+	removeRecord(dir, r)
+	return false
+}
+
+// Sweep — уборка procs: записи по договору, чьи держатели мертвы, и файлы замков без записи. Возврат — убранные записи. Запись другого
+// протокола не трогается: замка у неё нет, по ней ничего не доказать.
+func Sweep(dir string) (gone []wire.WireProcRecord) {
+	names, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, name := range names {
+		var r wire.WireProcRecord
+		if b, err := os.ReadFile(name); err == nil && json.Unmarshal(b, &r) == nil && r.Proto == wire.WireHoldProto && !Check(dir, r) {
+			gone = append(gone, r)
+		}
+	}
+	// замок без записи: держатель убит между замком и записью либо запись убрали без него; занятый — держатель жив
+	locks, _ := filepath.Glob(filepath.Join(dir, "*.lock"))
+	for _, name := range locks {
+		if l, err := lockFile(name); err == nil {
+			l.Close()
+			os.Remove(name)
+		}
+	}
+	return gone
 }
 
 // lonely — процесс вышел, а хозяина нет ExitWait подряд: alone закрыт.
