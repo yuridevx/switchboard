@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Как работает фабрика: два CLI, один флот</title>
+<style>
+:root{--bg:#fff;--fg:#1d1d1f;--mut:#5f6368;--line:#d0d4da;--card:#f6f7f9;--ok:#1e7d43;--bad:#c5352b;--blue:#2f6fde;
+--c:#fbe9dc;--cs:#c2622a;--g:#dfeafc;--gs:#2f6fde;--s:#e9f3ea;--ss:#3c8a55}
+@media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#ececee;--mut:#a3a8b0;--line:#3a3f46;--card:#1f2226;--ok:#4cc27a;--bad:#ff8a80;--blue:#7aa7ff;
+--c:#3b2a1e;--cs:#e0935f;--g:#1d2a40;--gs:#7aa7ff;--s:#1d2e22;--ss:#62b37e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:24px;margin:0 0 6px}h2{font-size:18px;margin:34px 0 4px}h3{font-size:14px;margin:14px 0 6px}p{margin:6px 0}
+.lead{color:var(--mut)}.mut{color:var(--mut);font-size:13px}
+svg{width:100%;height:auto;display:block;margin:8px 0}
+svg text{font:12px system-ui,sans-serif;fill:var(--fg)}svg .m{fill:var(--mut);font-size:11px}svg .b{font-weight:600}
+.box{fill:var(--card);stroke:var(--line)}.c{fill:var(--c);stroke:var(--cs)}.g{fill:var(--g);stroke:var(--gs)}.s{fill:var(--s);stroke:var(--ss)}
+.zone{fill:none;stroke:var(--line);stroke-dasharray:5 4}
+.arr{stroke:var(--mut);fill:none;stroke-width:1.5;marker-end:url(#ah)}.dash{stroke-dasharray:4 3}
+#ah path{fill:var(--mut)}
+[data-tip]{cursor:pointer}g[data-tip]:hover rect{stroke:var(--blue);stroke-width:2}g[data-tip]:hover path.arr{stroke:var(--blue);stroke-width:2.5}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin:6px 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid;vertical-align:-1px;margin-right:5px}
+.lc{background:var(--c);border-color:var(--cs)!important}.lg{background:var(--g);border-color:var(--gs)!important}.ls{background:var(--s);border-color:var(--ss)!important}
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.chip,.pair>div,.card{border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:13.5px;line-height:1.3}
+.chip{background:var(--s);border-color:var(--ss)}.chip:hover,.pair>div[data-tip]:hover,.card:hover{outline:2px solid var(--blue);outline-offset:-1px}
+.chip b,.card b{display:block;font-size:14px}
+.pair{display:grid;grid-template-columns:1fr 118px 1fr;gap:6px;margin:6px 0;align-items:stretch}
+.pair>.l{background:var(--c);border-color:var(--cs)}.pair>.r{background:var(--g);border-color:var(--gs)}
+.pair>.w{border:0;padding:6px 0;text-align:center;font-weight:600;font-size:13px;align-self:center}
+.pair.head>div{border:0;background:none;font-weight:700;padding:0 9px}
+.cards{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.card{background:var(--card);padding:8px}.card span{display:block;margin-top:4px}
+.y::before{content:"✓ ";color:var(--ok);font-weight:700}.n::before{content:"✕ ";color:var(--bad);font-weight:700}
+.only{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.only .card.l{background:var(--c);border-color:var(--cs)}.only .card.r{background:var(--g);border-color:var(--gs)}
+details{margin:10px 0;font-size:13.5px}summary{cursor:pointer;color:var(--mut)}
+table{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}td,th{border:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+@media (max-width:560px){.chips{grid-template-columns:1fr 1fr}.cards{grid-template-columns:1fr 1fr}.pair{grid-template-columns:1fr 74px 1fr}.pair>.w{font-size:11.5px}}
+</style></head><body><main>
+<svg width="0" height="0" style="position:absolute"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs></svg>
+
+<section data-block id="top">
+<h1>Как работает фабрика: два CLI, один флот</h1>
+<p class="lead">Сессию ведёт один из двух CLI — Claude Code или Antigravity (agy). Всё вокруг них одно: разговор, аккаунты, прокси, история, правила, документы. Своё у каждого CLI только то, что знает его форму.</p>
+<p class="mut">Состояние: main и прод — одна и та же сборка 68. Нажатие на узел или стрелку — пояснение и основание в коде.</p>
+<div class="legend"><span><i class="lc"></i>Claude Code</span><span><i class="lg"></i>Antigravity (agy)</span><span><i class="ls"></i>общее для обоих</span></div>
+</section>
+
+<section data-block id="overview">
+<h2>От человека до модели</h2>
+<svg viewBox="0 0 728 444" role="img" aria-label="Путь вызова от человека до модели через два CLI">
+<g data-tip="Одна страница, две раскладки: пульт и телефон. Человек пишет сообщение сессии; лента показывает записи разговора и не знает, какой CLI их породил. Основание: свёртка ленты на странице (web/src/chat/fold.ts) — «формы харнеса свёртка не знает».">
+<rect class="box" x="96" y="8" width="250" height="40" rx="8"/><text x="221" y="33" text-anchor="middle" class="b">Человек · пульт и телефон</text></g>
+<g data-tip="Сообщение человека уходит в службы одним запросом. Основание: договор запросов сессии (protocol/src/contracts/session.ts)."><path class="arr" d="M221 48V72"/></g>
+<g data-tip="Службы флота — облачная часть без состояния: единый вход запросов, сервер инструментов флота, история, фабрика, документы, ключи аккаунтов. 17 модулей, каждый со своими записями. Основание: services/src/modules/index.ts.">
+<rect class="s" x="96" y="72" width="250" height="44" rx="8"/><text x="221" y="91" text-anchor="middle" class="b">Службы флота</text><text x="221" y="107" text-anchor="middle" class="m">вход, инструменты, история, фабрика</text></g>
+<g data-tip="Службы зовут платформу привязкой; запрос с позывным платформа пересылает как есть — модулей она не знает."><path class="arr" d="M346 94H382"/></g>
+<g data-tip="Платформа: объект флота (люди, пропуска, проекты) и объект на каждую машину — он держит сокеты Host, Keeper и зрителей и доставляет кадры. На диск объект машины не пишет. Основание: platform/src/machine.ts.">
+<rect class="s" x="382" y="72" width="250" height="44" rx="8"/><text x="507" y="91" text-anchor="middle" class="b">Платформа</text><text x="507" y="107" text-anchor="middle" class="m">объект флота, объект машины</text></g>
+<g data-tip="Кадр с сообщением приходит на машину по её соединению с объектом машины. Оборвалось — Host переподключается."><path class="arr" d="M507 116V172"/></g>
+<rect class="zone" x="8" y="140" width="712" height="236" rx="10"/><text x="20" y="158" class="m">машина</text>
+<g data-tip="Keeper — служба ОС: держит Host и держатели процессов, сам ничего не решает. Обновление Host идёт по плану, сессии при этом живут. Основание: keeper/.">
+<rect class="s" x="24" y="172" width="150" height="44" rx="8"/><text x="99" y="191" text-anchor="middle" class="b">Keeper</text><text x="99" y="207" text-anchor="middle" class="m">служба ОС</text></g>
+<g data-tip="Keeper поднимает Host и перезапускает его один раз при падении."><path class="arr" d="M174 194H232"/></g>
+<g data-tip="Ядро Host — единственная точка к сессиям: очередь ввода, записи разговора, точки хода, реестр модулей. О CLI ядро знает только имя движка. Движок выбирается по провайдеру сессии: аккаунты Antigravity — agy, всё остальное — Claude Code; модель на выбор не влияет. Основание: host/src/core/kernel.ts, host/src/core/engine/engine.ts; PR #173.">
+<rect class="s" x="232" y="172" width="400" height="44" rx="8"/><text x="432" y="191" text-anchor="middle" class="b">Host · ядро</text><text x="432" y="207" text-anchor="middle" class="m">сессии, очередь ввода, записи разговора, 10 модулей</text></g>
+<g data-tip="Ход уходит движку Claude Code: вызов Claude Agent SDK, процесс claude у держателя. Основание: host/src/core/engine/claude.ts."><path class="arr" d="M327 216V244"/></g>
+<g data-tip="Ход уходит движку Antigravity: запрос хода по открытому протоколу ACP в процесс agy. Основание: host/src/core/engine/agy.ts."><path class="arr" d="M537 216V244"/></g>
+<g data-tip="Движок Claude Code: Claude Agent SDK, версия закреплена точно. Единственное место Host, которое знает форму сообщений и хуки Claude Code. Основание: host/src/core/engine/claude.ts, protocol/src/claude.ts.">
+<rect class="c" x="232" y="244" width="190" height="48" rx="8"/><text x="327" y="264" text-anchor="middle" class="b">Движок Claude Code</text><text x="327" y="281" text-anchor="middle" class="m">Agent SDK → процесс claude</text></g>
+<g data-tip="Движок Antigravity: официальный сервер agy по протоколу ACP, выпуск 1.5.22 закреплён адресом и хэшем. Разбор его сообщений живёт только здесь. Основание: host/src/core/engine/agy.ts, host/src/agy.ts; PR #173.">
+<rect class="g" x="442" y="244" width="190" height="48" rx="8"/><text x="537" y="264" text-anchor="middle" class="b">Движок Antigravity</text><text x="537" y="281" text-anchor="middle" class="m">ACP → процесс agy</text></g>
+<g data-tip="Оба CLI получают один и тот же сервер инструментов флота (сообщения, сессии, тикеты, документы, история) — по адресу служб, с позывным сессии. Основание: host/src/core/kernel.ts (сервер fleet), services/src/modules/mcp/.">
+<rect class="s" x="24" y="246" width="150" height="44" rx="8"/><text x="99" y="265" text-anchor="middle" class="b">Инструменты флота</text><text x="99" y="281" text-anchor="middle" class="m">сессия → службы</text>
+<path class="arr dash" d="M232 268H174"/></g>
+<g data-tip="Процесс claude направлен на прокси адресом провайдера в окружении; вместо токена у него слово-заглушка. Основание: host/src/core/engine/claude.ts, host/src/modules/accounts/accounts.ts."><path class="arr" d="M327 292V320"/></g>
+<g data-tip="Процесс agy запущен с адресом прокси вместо адреса Google; вход у него — запись-заглушка файлом. Основание: host/src/core/engine/agy.ts; PR #201."><path class="arr" d="M537 292V320"/></g>
+<g data-tip="Прокси машины — один на оба CLI: узнаёт сессию, спрашивает у модуля аккаунтов маршрут, ставит настоящий секрет, выносит вердикт по ответу. Подробно — в блоке «Прокси». Основание: host/src/modules/proxy/proxy.ts, dialect.ts; PR #170.">
+<rect class="s" x="232" y="320" width="400" height="40" rx="8"/><text x="432" y="345" text-anchor="middle" class="b">Прокси машины · выбор аккаунта, настоящий секрет</text></g>
+<g data-tip="Вызов Claude Code уходит в Anthropic с годовым токеном аккаунта."><path class="arr" d="M327 360V400"/></g>
+<g data-tip="Вызов agy уходит в Google с часовым токеном; его заранее обновляет служба ключей. Основание: services/src/modules/keys/keys.ts."><path class="arr" d="M537 360V400"/></g>
+<g data-tip="Провайдер Claude Code. Окна лимитов аккаунта приходят заголовками каждого ответа."><rect class="c" x="232" y="400" width="190" height="36" rx="8"/><text x="327" y="423" text-anchor="middle" class="b">Anthropic</text></g>
+<g data-tip="Провайдер Antigravity. Окна лимитов машина узнаёт отдельным запросом квоты; без названия клиента Google отвечает отказом. Основание: host/src/modules/accounts/accounts.ts; PR #180, #181."><rect class="g" x="442" y="400" width="190" height="36" rx="8"/><text x="537" y="423" text-anchor="middle" class="b">Google</text></g>
+<g data-tip="Третьего CLI в коде нет. Подписки ChatGPT, ключи OpenAI и Meta работают через Claude Code: прокси переводит его вызовы в формат этих провайдеров. Отдельных движков Codex и Gemini CLI нет — есть только страницы дизайнов. Основание: host/src/modules/proxy/proxy.ts, host/src/modules/proxy/muse/.">
+<rect class="box" x="24" y="400" width="190" height="36" rx="8"/><text x="119" y="423" text-anchor="middle">ChatGPT · OpenAI · Meta</text>
+<path class="arr dash" d="M232 340H200V400"/></g>
+</svg>
+</section>
+
+<section data-block id="shared">
+<h2>Общее — одно на оба CLI</h2>
+<div class="chips">
+<div class="chip" data-tip="Запись разговора — единственная форма разговора для всех читателей: ленты, истории, точек, перевода. Её строит движок, место в разговоре ставит ядро; в записи ответа названо, какой CLI отвечал. Слово владельца 2 дек.: «один разговор, любые харнесы». Основание: protocol/src/contracts/talk.ts."><b>Записи разговора</b>одна форма, CLI — поле</div>
+<div class="chip" data-tip="Ввод сессии — одна очередь ядра; срочное сообщение сначала прерывает ход. Основание: host/src/core/session.ts, модуль разговора host/src/modules/chat/."><b>Очередь ввода</b>сообщения, тикеты, голос</div>
+<div class="chip" data-tip="Пять точек хода ядра: новая сессия, начало хода, перед инструментом, после инструмента, конец хода. Модули подписываются на них, а не на хуки CLI. Основание: host/src/core/kernel.ts; PR #176."><b>Точки хода</b>модули слушают ядро</div>
+<div class="chip" data-tip="Сервер инструментов флота один; у agy есть предел на объём объявлений инструментов, и сервер укладывает в него весь набор. Основание: services/src/modules/mcp/mcp.ts; PR #177."><b>Инструменты флота</b>один сервер</div>
+<div class="chip" data-tip="Добавка к системному промпту собирается ядром из вкладов модулей — закреплённые секции документов, инструкции флота — и отдаётся обоим CLI одинаково. Основание: host/src/core/kernel.ts, host/src/modules/docs/docs.ts."><b>Промпт с закреплённым</b>одна сборка</div>
+<div class="chip" data-tip="Лестница выбора аккаунта одна для аккаунтов Claude и Antigravity: режим канала, ручной порядок, счёт по остатку и сроку. Модули управления аккаунтами под второй CLI не дублировались — это решение дизайна. Основание: host/src/modules/accounts/limits.ts; заметки дизайна Gemini во флоте."><b>Аккаунты и каналы</b>одна лестница</div>
+<div class="chip" data-tip="Правила прокси общие: выбор аккаунта, подстановка секрета, вердикт по ответу. Своя у CLI только «дверь» — как узнать сессию и какими словами отказать. Основание: host/src/modules/proxy/dialect.ts; PR #170."><b>Прокси</b>общие правила</div>
+<div class="chip" data-tip="Точка — место в разговоре, файлы памяти CLI и пакет git. Какие файлы считать памятью, говорит движок; архив у обоих один. Основание: host/src/modules/points/points.ts, services/src/modules/archive/."><b>Точки и архив</b>один архив</div>
+<div class="chip" data-tip="Разрешение на действие решает ядро: вопрос человеку один и тот же у любого CLI. Род действия инструмента (чтение, правка, команда) — общая таблица. Основание: host/src/core/engine/agy.ts (решение ядра), protocol/src/tools.ts."><b>Разрешения и вопросы</b>решает ядро</div>
+</div>
+</section>
+
+<section data-block id="pairs">
+<h2>Намеренные пары: своё у каждого CLI</h2>
+<p class="mut">Правило одно: форму CLI знает только его движок. Поэтому эти вещи существуют дважды — и только они.</p>
+<div class="pair head"><div>Claude Code</div><div></div><div>Antigravity (agy)</div></div>
+<div class="pair"><div class="l" data-tip="Основание: host/src/core/engine/claude.ts — «единственное место Host, которое знает их форму».">Claude Agent SDK</div><div class="w">движок</div><div class="r" data-tip="Основание: host/src/core/engine/agy.ts; PR #173.">сервер agy по протоколу ACP</div></div>
+<div class="pair"><div class="l" data-tip="Основание: protocol/src/claude.ts — «форму Claude Code знает только этот файл»; гейт сборки не пускает второго читателя.">один переводчик сообщений SDK</div><div class="w">перевод в записи</div><div class="r" data-tip="Основание: разбор событий ACP внутри host/src/core/engine/agy.ts.">разбор событий ACP в движке</div></div>
+<div class="pair"><div class="l" data-tip="Основание: host/src/core/engine/claude.ts — «хуки SDK в Host знает только этот файл».">хуки SDK</div><div class="w">точки хода</div><div class="r" data-tip="У agy хуки — команды из его файла настроек; они шлют событие в дверь прокси машины. Основание: host/src/core/engine/agy.ts, host/src/modules/proxy/proxy.ts.">команды-хуки шлют событие в прокси</div></div>
+<div class="pair"><div class="l" data-tip="Сессия узнаётся по заголовку вызова. Нет годного аккаунта — отказ «лимит», Claude Code ждёт. Основание: host/src/modules/proxy/dialect.ts.">сессия — по заголовку вызова</div><div class="w">дверь прокси</div><div class="r" data-tip="Своих заголовков сессии у agy нет, поэтому позывной стоит в адресе. Нет годного аккаунта — отказ «запрещено»: на «лимит» agy сам повторяет ход. Основание: host/src/modules/proxy/dialect.ts; PR #170.">сессия — по адресу с позывным</div></div>
+<div class="pair"><div class="l" data-tip="Годовой токен аккаунта — ключ флота; у процесса вместо него слово. Основание: host/src/modules/accounts/accounts.ts; слово владельца 15 нояб.">слово-заглушка вместо токена</div><div class="w">вход</div><div class="r" data-tip="Вход Google — ключ флота; токен на час, меняет служба ключей за пять минут до срока. У процесса — файл-заглушка, на любой ОС. Основание: host/src/core/engine/agy.ts, services/src/modules/keys/keys.ts; PR #201; слово владельца 2 дек.">файл-заглушка входа Google</div></div>
+<div class="pair"><div class="l" data-tip="Основание: host/src/core/claude.ts.">программа из пакета SDK</div><div class="w">программа</div><div class="r" data-tip="Основание: host/src/agy.ts — выпуск 1.5.22, сверка хэша после скачивания.">выпуск по адресу и хэшу</div></div>
+<div class="pair"><div class="l" data-tip="Основание: host/src/core/engine/memory.ts.">файл разговора в папке проекта</div><div class="w">память на диске</div><div class="r" data-tip="Основание: host/src/core/engine/agy.ts (список файлов памяти).">база разговора и папки agy</div></div>
+<div class="pair"><div class="l" data-tip="Основание: host/src/core/engine/claude.ts, host/src/core/engine/flags.ts.">режим и настройки — на лету</div><div class="w">режим</div><div class="r" data-tip="Режим у agy — флаг запуска; смена настроек на лету — отказ словом. Основание: host/src/core/engine/agy.ts.">режим — при запуске</div></div>
+<div class="pair"><div class="l" data-tip="Окна приходят заголовками каждого ответа — расход вне флота учтён сам. Основание: host/src/modules/accounts/limits.ts.">окна — в каждом ответе</div><div class="w">лимиты</div><div class="r" data-tip="Окна машина берёт запросом квоты; на «лимит выбран» — следующий аккаунт и новый запрос квоты. Основание: host/src/modules/accounts/accounts.ts.">окна — запросом квоты</div></div>
+<div class="only">
+<div class="card l" data-tip="Чего agy не несёт, то в запросе получает отказ словом, а не подделку. Основание: host/src/core/engine/agy.ts, host/src/modules/docs/docs.ts, host/src/core/kernel.ts."><b>Только у Claude Code</b>скилы и плагины · откат разговора · копия сессии · побочный вопрос</div>
+<div class="card r" data-tip="Основание: host/src/core/engine/agy.ts (предел 60 000 байт на объявления инструментов); PR #177."><b>Только у agy</b>предел на объём объявлений инструментов</div>
+</div>
+</section>
+
+<section data-block id="proxy">
+<h2>Прокси: каждый вызов модели</h2>
+<svg viewBox="0 0 728 312" role="img" aria-label="Прокси: четыре шага вызова, вердикт по ответу, каналы аккаунта">
+<g data-tip="Дверь прокси узнаёт, чья это сессия: у Claude Code — по заголовку, у agy — по адресу. Дальше путь общий. Основание: host/src/modules/proxy/dialect.ts.">
+<rect class="s" x="4" y="8" width="153" height="48" rx="8"/><text x="80" y="28" text-anchor="middle" class="b">1 · Узнать сессию</text><text x="80" y="45" text-anchor="middle" class="m">дверь своя у CLI</text></g>
+<path class="arr" d="M157 32H193"/>
+<g data-tip="Решает машина, модуль аккаунтов, на каждый вызов. Новая или остывшая сессия берёт верх лестницы: режим канала → ручной порядок → счёт (остаток недели к оставшемуся сроку, делённый на занятость). Тёплая сессия держится своего аккаунта, пока жив кэш; контроллер уводит её только вверх по лестнице. Проект можно подключить к плану или к названным аккаунтам. Основание: host/src/modules/accounts/limits.ts, accounts.ts; дизайн «Каналы аккаунта».">
+<rect class="s" x="193" y="8" width="153" height="48" rx="8"/><text x="269" y="28" text-anchor="middle" class="b">2 · Выбрать аккаунт</text><text x="269" y="45" text-anchor="middle" class="m">лестница, на вызов</text></g>
+<path class="arr" d="M346 32H382"/>
+<g data-tip="Прокси убирает заглушку и ставит настоящий токен аккаунта; токены живут только в памяти машины. Имя модели подставляет модуль аккаунтов. Основание: host/src/modules/proxy/proxy.ts.">
+<rect class="s" x="382" y="8" width="153" height="48" rx="8"/><text x="458" y="28" text-anchor="middle" class="b">3 · Поставить секрет</text><text x="458" y="45" text-anchor="middle" class="m">вместо заглушки</text></g>
+<path class="arr" d="M535 32H571"/>
+<g data-tip="Тело вызова идёт провайдеру как есть. Перевод формата есть только для ChatGPT, OpenAI и Meta — из формата Claude Code. Между форматами Claude и Google прокси не переводит: смена CLI — отдельный механизм, см. «Перенос». Основание: host/src/modules/proxy/proxy.ts, muse/.">
+<rect class="box" x="571" y="8" width="153" height="48" rx="8"/><text x="647" y="28" text-anchor="middle" class="b">4 · Провайдер</text><text x="647" y="45" text-anchor="middle" class="m">Anthropic или Google</text></g>
+
+<text x="4" y="92" class="b">Ответ провайдера — вердикт</text>
+<g data-tip="Токен не принят: аккаунт помечается негодным, по правилу проекта заводится событие, тот же вызов уходит на следующий аккаунт. Каждый аккаунт пробуется один раз за вызов. Основание: host/src/modules/accounts/accounts.ts.">
+<rect class="box" x="4" y="102" width="153" height="58" rx="8"/><text x="80" y="122" text-anchor="middle" class="b">Вход не принят</text><text x="80" y="139" text-anchor="middle" class="m">следующий аккаунт,</text><text x="80" y="152" text-anchor="middle" class="m">событие проекту</text></g>
+<g data-tip="Лимит выбран: окно аккаунта записывается выбранным до сброса, числа уходят всему флоту, на час сброса ставится побудка, вызов идёт на следующий аккаунт. Основание: host/src/modules/accounts/accounts.ts.">
+<rect class="box" x="193" y="102" width="153" height="58" rx="8"/><text x="269" y="122" text-anchor="middle" class="b">Лимит выбран</text><text x="269" y="139" text-anchor="middle" class="m">следующий аккаунт,</text><text x="269" y="152" text-anchor="middle" class="m">побудка на сброс</text></g>
+<g data-tip="Короткая пауза Claude — до 60 секунд: одно ожидание и один повтор на том же аккаунте. Основание: host/src/modules/accounts/accounts.ts.">
+<rect class="box" x="382" y="102" width="153" height="58" rx="8"/><text x="458" y="122" text-anchor="middle" class="b">Короткая пауза</text><text x="458" y="139" text-anchor="middle" class="m">один повтор</text><text x="458" y="152" text-anchor="middle" class="m">на том же аккаунте</text></g>
+<g data-tip="Годных аккаунтов нет: ход оборван, сессия ждёт ближайшего сброса; аккаунт снова годен — сессии вводится «Продолжай». Обрыв потока прокси не повторяет — повторяет сам CLI; тишину провайдера дольше 10 минут прокси рвёт. Канал выключили или нажали «все сюда» — прокси рвёт идущий вызов, повтор уходит на новый аккаунт. Основание: host/src/modules/accounts/accounts.ts, host/src/modules/proxy/upstream.ts.">
+<rect class="box" x="571" y="102" width="153" height="58" rx="8"/><text x="647" y="122" text-anchor="middle" class="b">Годных нет</text><text x="647" y="139" text-anchor="middle" class="m">сессия ждёт сброса,</text><text x="647" y="152" text-anchor="middle" class="m">потом «Продолжай»</text></g>
+
+<text x="4" y="198" class="b">Каналы аккаунта — группы моделей со своим счётом и рычагом</text>
+<text x="4" y="222" class="m">аккаунт Claude: одна неделя на оба канала</text><text x="382" y="222" class="m">аккаунт Antigravity: у канала своя неделя</text>
+<g data-tip="Канал Fable: тратит общую неделю аккаунта, но со своим потолком — половина недели. Режимы канала: выключен, по счёту, первым; кнопка «все сюда». Основание: protocol/src/contracts/services.ts; дизайн «Каналы аккаунта».">
+<rect class="c" x="4" y="232" width="153" height="44" rx="8"/><text x="80" y="251" text-anchor="middle" class="b">Fable</text><text x="80" y="267" text-anchor="middle" class="m">свой потолок в неделе</text></g>
+<g data-tip="Канал обычных моделей Claude. Оба канала выключены — аккаунт выключен, токен машина не берёт.">
+<rect class="c" x="193" y="232" width="153" height="44" rx="8"/><text x="269" y="251" text-anchor="middle" class="b">Обычные модели</text><text x="269" y="267" text-anchor="middle" class="m">Opus, Sonnet, Haiku</text></g>
+<g data-tip="Канал моделей Gemini у аккаунта Antigravity: своя неделя и свои пять часов. Основание: protocol/src/contracts/services.ts.">
+<rect class="g" x="382" y="232" width="153" height="44" rx="8"/><text x="458" y="251" text-anchor="middle" class="b">Gemini</text><text x="458" y="267" text-anchor="middle" class="m">своя неделя</text></g>
+<g data-tip="Канал сторонних моделей в Antigravity — Claude и GPT: отдельный счёт от Gemini. Основание: protocol/src/contracts/services.ts.">
+<rect class="g" x="571" y="232" width="153" height="44" rx="8"/><text x="647" y="251" text-anchor="middle" class="b">Claude и GPT</text><text x="647" y="267" text-anchor="middle" class="m">своя неделя</text></g>
+<text x="4" y="302" class="m">Канал сессии определяет имя её модели. Своего счётчика расхода нет: считают окна, которые называет провайдер.</text>
+</svg>
+</section>
+
+<section data-block id="move">
+<h2>Перенос сессии: что меняем — что остаётся</h2>
+<div class="cards">
+<div class="card" data-tip="Отдельного переноса нет: аккаунт ставит прокси на каждый вызов, разговор лежит на машине и не двигается. «Все сюда» — рычаг канала. Основание: host/src/modules/accounts/accounts.ts; PR #169."><b>Аккаунт</b><span class="y">разговор и память</span><span class="y">тёплый кэш, пока аккаунт прежний</span></div>
+<div class="card" data-tip="В том же CLI модель меняется на лету; при другом окружении процесс перезапускается после хода. Кэш новой модели холодный. Основание: host/src/modules/accounts/accounts.ts; дизайн «Свободная смена модели»."><b>Модель</b><span class="y">разговор и память</span><span class="n">кэш модели</span></div>
+<div class="card" data-tip="Папка меняется в документе сессии, процесс поднимается заново с тем же разговором; история читается по номеру разговора, а не по папке. Основание: host/src/core/sessions.ts; PR #194."><b>Папка</b><span class="y">разговор и память</span><span class="y">история с начала</span></div>
+<div class="card" data-tip="Прежняя машина останавливает сессию и снимает свежую точку; новая скачивает память из архива и открывает ту же сессию с тем же разговором, прежняя её удаляет. Нужна хотя бы одна точка. Прежняя машина не на связи — поднимается копия последней точки со своим разговором. Со сменой CLI за один шаг — отказ. Основание: host/src/modules/points/points.ts; PR #178."><b>Машина</b><span class="y">разговор, память, файлы git</span><span class="n">родитель и ведомый</span></div>
+<div class="card" data-tip="Разговор флота остаётся тем же; родная память прежнего CLI не переносится — прошлое идёт вложением в первый ход. Подробно — на рисунке ниже. Основание: host/src/core/sessions.ts, kernel.ts; PR #174."><b>CLI</b><span class="y">разговор, позывной, папка, заголовок</span><span class="n">память CLI, рассуждения</span></div>
+</div>
+<h3>Перевод с одного CLI на другой</h3>
+<svg viewBox="0 0 728 178" role="img" aria-label="Шаги перевода сессии между CLI">
+<g data-tip="У сессии меняют провайдера; если у нового провайдера другой движок — это перевод. Идёт ход — перевод ждёт его конца. Основание: host/src/core/sessions.ts.">
+<rect class="box" x="4" y="8" width="153" height="48" rx="8"/><text x="80" y="28" text-anchor="middle" class="b">1 · Новый провайдер</text><text x="80" y="45" text-anchor="middle" class="m">ждёт конца хода</text></g>
+<path class="arr" d="M157 32H193"/>
+<g data-tip="Ядро собирает записи разговора: из файла машины, недостающее начало — из истории флота. Форма записей одна, поэтому источник не важен. Основание: host/src/core/kernel.ts.">
+<rect class="s" x="193" y="8" width="153" height="48" rx="8"/><text x="269" y="28" text-anchor="middle" class="b">2 · Собрать записи</text><text x="269" y="45" text-anchor="middle" class="m">машина + история флота</text></g>
+<path class="arr" d="M346 32H382"/>
+<g data-tip="Разговор должен влезть в окно новой модели; не влезает — отказ, прежний CLI поднимается снова. Основание: host/src/core/sessions.ts.">
+<rect class="box" x="382" y="8" width="153" height="48" rx="8"/><text x="458" y="28" text-anchor="middle" class="b">3 · Влезет в окно?</text><text x="458" y="45" text-anchor="middle" class="m">нет — прежний CLI</text></g>
+<path class="arr" d="M535 32H571"/>
+<g data-tip="Прежний процесс снимается, поднимается процесс другого CLI с новой родной сессией; разговор флота и место в нём — прежние. Основание: host/src/core/session.ts.">
+<rect class="box" x="571" y="8" width="153" height="48" rx="8"/><text x="647" y="28" text-anchor="middle" class="b">4 · Новый процесс</text><text x="647" y="45" text-anchor="middle" class="m">тот же разговор</text></g>
+<path class="arr" d="M647 56V96"/>
+<g data-tip="История вкладывается в первый ход одним текстом одной формы: Claude Code получает её блоком перед словами человека, agy — приложенным ресурсом. Итоги инструментов обрезаны до 2000 знаков, рассуждения модели не идут; сжатый разговор начинается со сводки сжатия. Вложение кончается границей «дальше новое сообщение — ответь на него»: без неё модель отвечала на новое 7 раз из 9. Основание: protocol/src/transcript.ts; PR #174, #210.">
+<rect class="s" x="270" y="96" width="454" height="48" rx="8"/><text x="497" y="116" text-anchor="middle" class="b">История — вложением в первый ход</text><text x="497" y="133" text-anchor="middle" class="m">одна форма текста, граница «дальше — новое сообщение»</text></g>
+<path class="arr" d="M270 120H232"/>
+<g data-tip="В разговоре остаётся отметка перевода; лента показывает «Сессия переведена» с именами CLI. По ней же место перевода видно в истории. Основание: host/src/core/session.ts, web/src/chat/fold.ts.">
+<rect class="s" x="4" y="96" width="228" height="48" rx="8"/><text x="118" y="116" text-anchor="middle" class="b">Отметка в разговоре</text><text x="118" y="133" text-anchor="middle" class="m">«Сессия переведена»</text></g>
+<text x="4" y="170" class="m">Живая проверка: Claude Code → agy → Claude Code помнит кодовое слово.</text>
+</svg>
+</section>
+
+<section data-block id="history">
+<h2>Поиск по истории: что откуда читается</h2>
+<svg viewBox="0 0 728 76" role="img" aria-label="Как записи обоих CLI попадают в историю">
+<g data-tip="Оба движка пишут записи одной формы; какой CLI отвечал — поле записи. Основание: protocol/src/contracts/talk.ts.">
+<rect class="c" x="4" y="8" width="74" height="48" rx="8"/><text x="41" y="37" text-anchor="middle">Claude</text>
+<rect class="g" x="83" y="8" width="74" height="48" rx="8"/><text x="120" y="37" text-anchor="middle">agy</text></g>
+<path class="arr" d="M157 32H193"/>
+<g data-tip="Ядро ставит записи в один разговор по порядку; перевод CLI разговор не меняет. Основание: host/src/core/session.ts.">
+<rect class="s" x="193" y="8" width="153" height="48" rx="8"/><text x="269" y="28" text-anchor="middle" class="b">Записи разговора</text><text x="269" y="45" text-anchor="middle" class="m">один разговор</text></g>
+<path class="arr" d="M346 32H382"/>
+<g data-tip="Каждая запись дописывается в файл журнала машины за день. Основание: host/src/core/talk.ts.">
+<rect class="s" x="382" y="8" width="153" height="48" rx="8"/><text x="458" y="28" text-anchor="middle" class="b">Файл на машине</text><text x="458" y="45" text-anchor="middle" class="m">сырьё, по дням</text></g>
+<path class="arr" d="M535 32H571"/>
+<g data-tip="Модуль машины пачками отправляет записи в хранилище истории флота (ClickHouse); CLI там — колонка. Основание: host/src/modules/machine/machine.ts, services/src/modules/analytics/analytics.ts.">
+<rect class="s" x="571" y="8" width="153" height="48" rx="8"/><text x="647" y="28" text-anchor="middle" class="b">История флота</text><text x="647" y="45" text-anchor="middle" class="m">ClickHouse</text></g>
+</svg>
+<svg viewBox="0 0 728 196" role="img" aria-label="Четыре хранилища и что из них читают">
+<text x="4" y="14" class="b">Вопрос</text><text x="4" y="124" class="b">Где лежит</text>
+<g data-tip="Разговор одной сессии или один разговор целиком — вместе с бедами из журнала; поиск слов по всем разговорам; строки журналов машин и служб; расход по записям ответов. Сессии Claude Code и agy ищутся одинаково; переведённая сессия читается сквозной. Хранилище не на связи — отказ словом. Основание: services/src/modules/analytics/analytics.ts.">
+<rect class="box" x="4" y="22" width="170" height="74" rx="8"/><text x="89" y="42" text-anchor="middle">разговор сессии</text><text x="89" y="58" text-anchor="middle">слова во всех разговорах</text><text x="89" y="74" text-anchor="middle">журналы машин и служб</text><text x="89" y="90" text-anchor="middle">расход</text>
+<path class="arr" d="M89 96V132"/>
+<rect class="s" x="4" y="132" width="170" height="44" rx="8"/><text x="89" y="151" text-anchor="middle" class="b">История флота</text><text x="89" y="167" text-anchor="middle" class="m">ClickHouse</text></g>
+<g data-tip="Точка: место в разговоре, память CLI и пакет git. Реестр точек — записи архива на каждую машину, блоки памяти — в файловом хранилище. От истории флота точки не зависят; исключение — подъём точки другим CLI, ему нужна история. Основание: services/src/modules/archive/archive.ts, host/src/modules/points/points.ts.">
+<rect class="box" x="190" y="22" width="170" height="74" rx="8"/><text x="275" y="50" text-anchor="middle">список точек сессии</text><text x="275" y="66" text-anchor="middle">поднять из точки</text><text x="275" y="82" text-anchor="middle">перенос на машину</text>
+<path class="arr" d="M275 96V132"/>
+<rect class="s" x="190" y="132" width="170" height="44" rx="8"/><text x="275" y="151" text-anchor="middle" class="b">Архив точек</text><text x="275" y="167" text-anchor="middle" class="m">записи машины + файлы</text></g>
+<g data-tip="Поиск по тексту документов — как по папке файлов: шаблон, документ, номер строки. Журнал документа: кто, что и чьим словом. Основание: services/src/modules/docs/docs.ts; дизайн «Поиск по документам».">
+<rect class="box" x="376" y="22" width="170" height="74" rx="8"/><text x="461" y="50" text-anchor="middle">строки документов</text><text x="461" y="66" text-anchor="middle">журнал правок:</text><text x="461" y="82" text-anchor="middle">кто и чьим словом</text>
+<path class="arr" d="M461 96V132"/>
+<rect class="s" x="376" y="132" width="170" height="44" rx="8"/><text x="461" y="151" text-anchor="middle" class="b">Документы</text><text x="461" y="167" text-anchor="middle" class="m">записи проекта</text></g>
+<g data-tip="Журнал флота — выкладки, входы, сбои частей; наблюдение — отказы и числа за семь дней. Свежие файлы журнала самой машины читаются прямо с её диска. Основание: services/src/modules/ledger/ledger.ts, services/src/modules/obs/obs.ts, host/src/modules/machine/machine.ts.">
+<rect class="box" x="562" y="22" width="162" height="74" rx="8"/><text x="643" y="50" text-anchor="middle">события флота</text><text x="643" y="66" text-anchor="middle">отказы и числа, 7 дней</text><text x="643" y="82" text-anchor="middle">журнал машины</text>
+<path class="arr" d="M643 96V132"/>
+<rect class="s" x="562" y="132" width="162" height="44" rx="8"/><text x="643" y="151" text-anchor="middle" class="b">Записи флота</text><text x="643" y="167" text-anchor="middle" class="m">и диск машины</text></g>
+</svg>
+</section>
+
+<section data-block id="factory">
+<h2>Правила фабрики: вход → тикет → пост → вердикт</h2>
+<svg viewBox="0 0 728 268" role="img" aria-label="Правила входа, тикет, пост и вердикт">
+<text x="4" y="14" class="b">Правило входа: не больше одного входа</text>
+<g data-tip="Срок: каждые столько-то или по расписанию с часовым поясом. Со скриптом-проверкой тикет заводит только находка: код 0 — тихо, ни тикета, ни хода модели. Основание: services/src/modules/factory/factory.ts, часы флота services/src/modules/clock/.">
+<rect class="box" x="4" y="22" width="170" height="44" rx="8"/><text x="89" y="41" text-anchor="middle" class="b">По сроку</text><text x="89" y="57" text-anchor="middle" class="m">проверка молчит — тихо</text></g>
+<g data-tip="Адрес с секретом: внешняя служба шлёт событие, оно становится тикетом. Основание: services/src/modules/hooks/hooks.ts.">
+<rect class="box" x="190" y="22" width="170" height="44" rx="8"/><text x="275" y="41" text-anchor="middle" class="b">По адресу с секретом</text><text x="275" y="57" text-anchor="middle" class="m">событие снаружи</text></g>
+<g data-tip="Событие работы автора: положил документ, выложил сайт или сказал «сдал». Заводит тикет посту-проверяющему — см. второй рисунок. Основание: protocol/src/contracts/factory.ts, services/src/modules/factory/factory.ts.">
+<rect class="box" x="376" y="22" width="170" height="44" rx="8"/><text x="461" y="41" text-anchor="middle" class="b">По работе автора</text><text x="461" y="57" text-anchor="middle" class="m">документ · сайт · «сдал»</text></g>
+<g data-tip="Любое правило зовётся по имени сессией. Четыре имени зовёт сама система: вход аккаунта не принят, ответила не та модель, тикет встал (надзирателю), закреплённое разошлось с делом. Основание: protocol/src/contracts/factory.ts.">
+<rect class="box" x="562" y="22" width="162" height="44" rx="8"/><text x="643" y="41" text-anchor="middle" class="b">По имени</text><text x="643" y="57" text-anchor="middle" class="m">сессия или система</text></g>
+<path class="arr" d="M89 66V100"/><path class="arr" d="M275 66V100"/><path class="arr" d="M461 66V86H330V100"/><path class="arr" d="M643 66V92H346"/>
+<g data-tip="Тикет — единица работы: исполнитель, состояние и заметки с вердиктами. Пока открыт тикет с тем же правилом и ключом, новое событие ложится в него заметкой, а не вторым тикетом. Основание: services/src/modules/factory/factory.ts.">
+<rect class="s" x="4" y="100" width="342" height="44" rx="8"/><text x="175" y="119" text-anchor="middle" class="b">Тикет</text><text x="175" y="135" text-anchor="middle" class="m">то же правило и ключ — заметка в открытый</text></g>
+<path class="arr" d="M346 122H382"/>
+<g data-tip="Пост — очередь роли и её постоянные сессии: машина, папка, провайдер, модель, срок тикета. Свободная сессия берёт срочный, потом старший. Правило разговора поста: продолжать, по предмету или каждый тикет заново. Сессии нет — машина открывает её, остановлена — поднимает. Основание: protocol/src/contracts/factory.ts, host/src/modules/work/work.ts.">
+<rect class="s" x="382" y="100" width="342" height="44" rx="8"/><text x="553" y="119" text-anchor="middle" class="b">Пост · очередь роли</text><text x="553" y="135" text-anchor="middle" class="m">срочный, потом старший; сессию открывает машина</text></g>
+<path class="arr" d="M553 144V178"/>
+<g data-tip="Ход с тикетом кончается вердиктом, сном или передачей. Перед «сдал» машина запускает проверку поста: код не 0 — вердикт не уходит, тикет возвращается с выводом скрипта. Непрочитанная заметка — «сдал» возвращается один раз. Основание: host/src/modules/work/work.ts.">
+<rect class="s" x="382" y="178" width="342" height="44" rx="8"/><text x="553" y="197" text-anchor="middle" class="b">Вердикт: сдал · вернул · стоп</text><text x="553" y="213" text-anchor="middle" class="m">или сон и передача; перед «сдал» — проверка поста</text></g>
+<path class="arr" d="M382 200H346"/>
+<g data-tip="Ход кончился без вердикта, сна и передачи: первый раз — напоминание, второй подряд — тикет встаёт с последними словами сессии. Вставший тикет идёт надзирателю, дальше — людям проекта. Ход, который начал человек, и ход с живым фоном не трогают. Основание: host/src/modules/work/work.ts, services/src/modules/factory/factory.ts.">
+<rect class="box" x="4" y="178" width="342" height="44" rx="8"/><text x="175" y="197" text-anchor="middle" class="b">Без вердикта</text><text x="175" y="213" text-anchor="middle" class="m">напоминание → на второй раз тикет встаёт</text></g>
+<text x="4" y="250" class="m">Определение проекта — один файл в репозитории ролей: посты, правила входа, виды документов, места, теги.</text>
+</svg>
+<h3>Проверяющие: работа автора заводит проверку</h3>
+<svg viewBox="0 0 728 150" role="img" aria-label="Проверяющие и теневое правило">
+<g data-tip="Автор положил документ, выложил сайт или сказал «сдал» — служба сама заводит тикет посту-проверяющему. Свою работу пост не проверяет. Основание: services/src/modules/factory/factory.ts; дизайн «Сверочные сессии».">
+<rect class="box" x="4" y="8" width="153" height="48" rx="8"/><text x="80" y="28" text-anchor="middle" class="b">Автор сделал</text><text x="80" y="45" text-anchor="middle" class="m">документ · сайт · «сдал»</text></g>
+<path class="arr" d="M157 32H193"/>
+<g data-tip="При записи документа первым идёт уровень без модели — замечания к странице: текст вместо рисунка, копия, служебные имена. Второй уровень — сессия-проверяющий. Основание: services/src/modules/docs/page.ts; дизайн «Проверки вместо просьб», PR #203.">
+<rect class="s" x="193" y="8" width="153" height="48" rx="8"/><text x="269" y="28" text-anchor="middle" class="b">Тикет на проверку</text><text x="269" y="45" text-anchor="middle" class="m">своё пост не проверяет</text></g>
+<g data-tip="Все проверяющие ответили «чисто» — тикет автора закрывается сам."><path class="arr" d="M346 24H382"/>
+<rect class="box" x="382" y="8" width="153" height="34" rx="8"/><text x="458" y="30" text-anchor="middle"><tspan fill="var(--ok)" font-weight="700">✓</tspan> чисто — закрыт</text></g>
+<g data-tip="Есть замечания — тикет возвращается той же сессии автора; второй возврат — стоп, тикет ждёт человека. Проверка встала — тикет автора встаёт следом. Основание: services/src/modules/factory/factory.ts."><path class="arr" d="M346 44H364V67H382"/>
+<rect class="box" x="382" y="50" width="342" height="34" rx="8"/><text x="553" y="72" text-anchor="middle"><tspan fill="var(--bad)" font-weight="700">✕</tspan> замечания — возврат автору; второй — стоп</text></g>
+<g data-tip="Теневое правило: ответ проверяющего только записывается, автор его не ждёт и «сдал» проходит сразу. Так новое правило сначала замеряют на живой работе, а потом включают всерьёз. Основание: services/src/modules/factory/factory.ts, protocol/src/contracts/factory.ts.">
+<rect class="box" x="193" y="100" width="531" height="34" rx="8" style="stroke-dasharray:5 4"/><text x="458" y="122" text-anchor="middle"><tspan class="b">Тень:</tspan> ответ проверяющего только записан — автор не ждёт</text>
+<path class="arr dash" d="M269 56V100"/></g>
+</svg>
+</section>
+
+<section data-block id="docs">
+<h2>Документы: один файл → страница и промпт</h2>
+<svg viewBox="0 0 728 214" role="img" aria-label="Документ проекта: страница для человека, текст для сессии, закреплённое в промпт">
+<g data-tip="Документ проекта — один файл страницы; система документов — его единственный источник. Основание: services/src/modules/docs/; дизайн «Документ — один файл», PR #130.">
+<rect class="s" x="4" y="50" width="153" height="48" rx="8"/><text x="80" y="70" text-anchor="middle" class="b">Файл страницы</text><text x="80" y="87" text-anchor="middle" class="m">единственный источник</text></g>
+<path class="arr" d="M157 62H175V32H193"/><path class="arr" d="M157 86H175V118H193"/>
+<g data-tip="Человек смотрит страницу с рисунками; всё, что ждёт его слова, проходит колодой карточек, по одной секции. Основание: дизайн «Разбор карточками», PR #160, #189.">
+<rect class="box" x="193" y="8" width="153" height="48" rx="8"/><text x="269" y="28" text-anchor="middle" class="b">Страница</text><text x="269" y="45" text-anchor="middle" class="m">смотрит человек</text></g>
+<g data-tip="Сессия читает текст, сложенный системой из того же файла, с пометками секций. Основание: services/src/modules/docs/docs.ts, page.ts.">
+<rect class="box" x="193" y="94" width="153" height="48" rx="8"/><text x="269" y="114" text-anchor="middle" class="b">Текст</text><text x="269" y="131" text-anchor="middle" class="m">читает сессия</text></g>
+<path class="arr" d="M346 32H382"/>
+<g data-tip="Закрепляет слово человека: сам со своего устройства; через сессию, которой он написал в этом ходе; или по ссылке на его сообщение, сверенной с историей флота. Изменить или убрать закреплённый текст без слова — отказ; замену предлагают отдельной секцией. Основание: services/src/modules/docs/docs.ts, host/src/modules/docs/docs.ts; PR #193.">
+<rect class="s" x="382" y="8" width="342" height="48" rx="8"/><text x="553" y="28" text-anchor="middle" class="b">🔒 закреплено словом человека</text><text x="553" y="45" text-anchor="middle" class="m">🟡 предложено и ждёт слова · остальное — рабочее</text></g>
+<path class="arr" d="M553 56V94"/>
+<g data-tip="Закреплённые секции документов корня проекта и документов с тегами сессии стоят в её системном промпте дословно — у Claude Code и у agy одинаково. Индекс проекта приходит в начале разговора и после сжатия; чужие изменения — заметкой в начале хода. Основание: services/src/modules/docs/docs.ts, host/src/modules/docs/docs.ts, host/src/core/engine/claude.ts и agy.ts.">
+<rect class="s" x="382" y="94" width="342" height="48" rx="8"/><text x="553" y="114" text-anchor="middle" class="b">По тегам — в промпт сессии</text><text x="553" y="131" text-anchor="middle" class="m">оба CLI; индекс и заметки об изменениях</text></g>
+<g data-tip="Документ-скил становится скилом сессии; новая версия доходит без перезапуска. Скилы несёт только Claude Code: у agy плагинов нет. Основание: host/src/modules/docs/docs.ts; дизайн «Скилы из документов», PR #150.">
+<rect class="c" x="193" y="160" width="250" height="44" rx="8"/><text x="318" y="179" text-anchor="middle" class="b">Документы-скилы</text><text x="318" y="195" text-anchor="middle" class="m">только Claude Code</text>
+<path class="arr" d="M269 142V160"/></g>
+<g data-tip="Закреплённое, которое разошлось с делом, уходит правилу фабрики тикетом; сессия сообщает о разрыве к секции. Основание: services/src/modules/docs/docs.ts; PR #197.">
+<rect class="box" x="474" y="160" width="250" height="44" rx="8"/><text x="599" y="179" text-anchor="middle" class="b">Разошлось с делом</text><text x="599" y="195" text-anchor="middle" class="m">тикет фабрике, к секции</text>
+<path class="arr" d="M599 142V160"/></g>
+</svg>
+</section>
+
+<section data-block id="deploy">
+<h2>Выкладка и план подписок</h2>
+<svg viewBox="0 0 728 150" role="img" aria-label="Путь изменения от ветки до прода">
+<g data-tip="Сессия разработки пишет код в ветке и гоняет коробку у себя.">
+<rect class="box" x="4" y="8" width="153" height="48" rx="8"/><text x="80" y="28" text-anchor="middle" class="b">Ветка</text><text x="80" y="45" text-anchor="middle" class="m">двигает сессия</text></g>
+<path class="arr" d="M157 32H193"/>
+<g data-tip="Коробка — весь флот на одном компьютере с двойниками облака и модели: проверки частей и живой список до слияния. Красное — слияния нет. Основание: .github/workflows/ci.yml, tools/box/.">
+<rect class="s" x="193" y="8" width="153" height="48" rx="8"/><text x="269" y="28" text-anchor="middle" class="b">Коробка в CI</text><text x="269" y="45" text-anchor="middle" class="m">весь живой список</text></g>
+<path class="arr" d="M346 32H382"/>
+<g data-tip="Каждое слияние в main CI несёт на дев-флот — только изменившиеся части, по порядку: платформа, службы, машины. Дев-флот — настоящие службы и две ОС на Hetzner. Основание: .github/workflows/deploy.yml, tools/deploy/fleet.mjs.">
+<rect class="s" x="382" y="8" width="153" height="48" rx="8"/><text x="458" y="28" text-anchor="middle" class="b">main → дев-флот</text><text x="458" y="45" text-anchor="middle" class="m">двигает CI</text></g>
+<path class="arr" d="M535 32H571"/>
+<g data-tip="После выкладки идут проверки швов с настоящими службами; красный шов метку выложенного не двигает. Основание: .github/workflows/deploy.yml, tools/fleet/live.mjs.">
+<rect class="s" x="571" y="8" width="153" height="48" rx="8"/><text x="647" y="28" text-anchor="middle" class="b">Живые проверки</text><text x="647" y="45" text-anchor="middle" class="m">настоящие службы</text></g>
+<path class="arr" d="M647 56V92"/>
+<g data-tip="Раз в день правило проекта сравнивает метки выложенного; есть разрыв и дев-флот зелёный — владельцу один вопрос с числом коммитов. Без «Да» прод не трогается.">
+<rect class="box" x="382" y="92" width="342" height="48" rx="8"/><text x="553" y="112" text-anchor="middle" class="b">Слово владельца: «в прод N коммитов?»</text><text x="553" y="129" text-anchor="middle" class="m">вопрос раз в день, если прод отстал</text></g>
+<path class="arr" d="M382 116H346"/>
+<g data-tip="На прод идёт ровно тот коммит, что стоит на дев-флоте: ручной запуск работы в CI. Сейчас метки прода, дев-флота и main совпадают — сборка 68. Основание: .github/workflows/deploy.yml; метки выложенного в репозитории.">
+<rect class="s" x="4" y="92" width="342" height="48" rx="8"/><text x="175" y="112" text-anchor="middle" class="b">Прод · сборка 68</text><text x="175" y="129" text-anchor="middle" class="m">тот же коммит, что на дев-флоте</text></g>
+</svg>
+<h3>План подписок: платёж и сразу кенсел</h3>
+<svg viewBox="0 0 728 96" role="img" aria-label="Месяц оплаты накрывает шесть недель лимита">
+<g data-tip="Цикл аккаунта в плане: платёж $200 и сразу кенсел; следующий платёж — за 36 часов до сброса недели. Месяц оплаты накрывает шесть недель лимита вместо 4,4. Служба хранит два: «в плане» и «оплачено до»; недели и час платежа считает на каждый запрос. Основание: services/src/modules/strategy/strategy.ts; PR #212–#214.">
+<rect class="s" x="4" y="26" width="30" height="30"/><rect class="s" x="34" y="26" width="140" height="30"/><rect class="s" x="174" y="26" width="140" height="30"/><rect class="s" x="314" y="26" width="140" height="30"/><rect class="s" x="454" y="26" width="140" height="30"/><rect class="s" x="594" y="26" width="30" height="30"/>
+<text x="4" y="16" class="b">31 день оплаты = 6 недель лимита</text>
+<text x="19" y="74" text-anchor="middle" class="m">36 ч</text><text x="314" y="74" text-anchor="middle" class="m">четыре полные недели</text><text x="609" y="74" text-anchor="middle" class="m">36 ч</text></g>
+<g data-tip="После конца оплаты аккаунт машина не берёт, пока план не назовёт новый срок; срок траты аккаунта — что раньше: сброс недели или конец оплаты. Четыре дня между концом оплаты и платежом аккаунт стоит без подписки. Не проверено живым циклом: кенсела во флоте ещё не было. Основание: host/src/modules/accounts/limits.ts; запись о плане в карте состояния репозитория.">
+<rect class="box" x="624" y="26" width="100" height="30" style="stroke:var(--bad);stroke-dasharray:4 3"/><text x="674" y="46" text-anchor="middle" class="m">без подписки</text>
+<text x="674" y="74" text-anchor="middle" class="m">4 дня</text></g>
+<text x="4" y="92" class="m">Проект, подключённый к плану, берёт только аккаунты плана.</text>
+</svg>
+</section>
+
+<section data-block id="gaps">
+<h2>Что разошлось с текстом</h2>
+<p class="mut">Найдено по пути; код не менялся.</p>
+<details><summary>Четыре расхождения устава и карты с кодом</summary>
+<table>
+<tr><th>Где написано</th><th>Что в коде</th></tr>
+<tr><td>Устав репозитория: «модуль — папка с манифестом»</td><td>Манифестов в дереве нет ни одного; границы держит гейт импортов и один договор запросов.</td></tr>
+<tr><td>Карта состояния репозитория</td><td>О втором CLI — ни слова: движок agy, перевод между CLI и дверь прокси в ней не описаны.</td></tr>
+<tr><td>Договор приложения GitHub: «слияние PR сдаёт шаг-ожидание тикета»</td><td>Событие GitHub пишется строкой истории и тикетов не двигает.</td></tr>
+<tr><td>Слова «намеренный дубликат»</td><td>В коде их нет: пары под CLI объясняет одно правило — «форму знает только движок».</td></tr>
+</table>
+</details>
+</section>
+
+</main></body></html>
