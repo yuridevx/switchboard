@@ -37,8 +37,13 @@ export const Usage = z.object({ in: z.number(), out: z.number(), cached: z.numbe
 export type Usage = z.infer<typeof Usage>;
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;
- *  under — номер вызова субагента, под которым запись идёт. */
-const Base = { talk: z.string(), seq: z.number().int().positive(), at: z.number(), session: z.string(), under: z.string().optional() };
+ *  under — номер вызова субагента, под которым запись идёт. src — источник записи: кусок вывода держателя (start — старт держателя, seq — номер
+ *  куска, i — номер записи внутри куска); ставит ядро Host, живёт только в файле разговора машины — в историю флота не едет. По нему ядро
+ *  не пишет запись второй раз, когда кусок пришёл повторно. */
+const Base = {
+  talk: z.string(), seq: z.number().int().positive(), at: z.number(), session: z.string(), under: z.string().optional(),
+  src: z.object({ start: z.number().int(), seq: z.number().int(), i: z.number().int() }).optional(),
+};
 
 /** Входящее: человек, сессия или система. id — номер сообщения: тот же, что у него в памяти харнеса. Записью входящее становится,
  *  когда ход его взял: до того оно в очереди ввода. */
@@ -73,8 +78,8 @@ export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
 export type MarkRecord = z.infer<typeof MarkRecord>;
 
-/** Запись, как её отдаёт движок: без разговора, места, времени и позывного — их ставит ядро Host. */
-type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session"> : never;
+/** Запись, как её отдаёт движок: без разговора, места, времени, позывного и источника — их ставит ядро Host. */
+type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session" | "src"> : never;
 /** Картинка результата инструмента, как её отдаёт движок: содержимое base64. Ядро кладёт его вложением и оставляет в записи имя, хэш и размер. */
 export type EnginePic = { name: string; data: string };
 export type EngineRecord = Bare<Exclude<TalkRecord, ToolRecord>> | (Omit<Bare<ToolRecord>, "pics" | "more"> & { pics?: EnginePic[] });
