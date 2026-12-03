@@ -184,7 +184,12 @@ async function pageAt(env: Env, fleet: string, hash: string): Promise<Page | nul
   return got ? readPage(await got.text()) : null;
 }
 
-type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string }; word?: WordAt; yes?: string[] };
+type Store = { callsign: string; doc: string; hash: string; size: number; why: string; base?: number; words?: string; said?: { who: string; words: string }; word?: WordAt; yes?: string[] };
+/** Отказ записи: документ ушёл вперёд с версии, с которой взят файл. last — последняя версия, 0 — документа нет. */
+const stale = (doc: string, last: number, base?: number) =>
+  new Refusal("stale", last
+    ? `документ ${doc} ушёл вперёд: последняя версия — ${last}${base !== undefined ? `, а файл взят с версии ${base}` : ", её положили, пока шла эта запись"}. Версия не принята — чужая правка цела. Возьми заново: doc_take, перенеси свою правку в свежий файл и положи с base: ${last}`
+    : `документа ${doc} нет: его убрали, а файл взят с версии ${base}. Версия не принята. Нужен снова — положи как новый, без base`);
 
 export const docs: Module = {
   name: NAME,
@@ -309,6 +314,9 @@ export const docs: Module = {
       if (head.place && !places.some((x) => x.path === head.place)) throw new Refusal("bad_page", `места ${head.place} в уставе фабрики нет: места называет поле places`);
 
       const b = await book(d), was = b.docs.find((r) => r.id === i.doc), mine = b.parts.filter((x) => x.doc === i.doc);
+      // основание — версия, с которой сессия взяла файл: документ с тех пор ушёл вперёд — версия затёрла бы чужую правку
+      const last = was?.rev ?? 0;
+      if (i.base !== undefined && i.base !== last) throw stale(i.doc, last, i.base);
       const prev = was ? await d.first<{ body: string }>("SELECT body FROM doc WHERE id = ?", was.id) : null;
       // части страницы: имя, занятое частью другого документа, — показ той части, а не своя
       const foreign = (id: string) => b.parts.some((x) => x.id === id && x.doc !== i.doc);
@@ -324,7 +332,7 @@ export const docs: Module = {
       if (i.word && !cited) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${i.word.id} в разговоре сессии ${i.word.session}: закреплённое меняет его слово. Предложи замену — она будет ждать слова`);
       const spoke = cited ?? i.said;
       const said = spoke ? { who: spoke.who, words: quote && one(spoke.words).includes(quote) ? quote : spoke.words } : undefined;
-      const by = i.callsign, now = Date.now(), rev = (was?.rev ?? 0) + 1;
+      const by = i.callsign, now = Date.now(), rev = last + 1;
       if (i.yes?.length && !said) throw new Refusal("no_word", "поле yes закрепляет предложения словом человека: нужна пометка word и его сообщение в идущем ходе");
       const lost = held.filter((x) => !onPage.has(x.id)), changed = held.filter((x) => onPage.has(x.id) && !same(onPage.get(x.id)!.words, x.text));
       // текст страницы без мест частей: по нему видно, тронуты ли слова документа, закреплённого целиком
@@ -421,8 +429,9 @@ export const docs: Module = {
       const quality = p.meta[HEAD.quality] !== undefined && p.meta[HEAD.quality] !== "" ? Number(p.meta[HEAD.quality]) : null;
       ops.push(
         [
-          "INSERT INTO doc (id, place, kind, title, about, tags, state, quality, page, at, note, made, rev, notes, hash, body, work) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) " +
-            "ON CONFLICT (id) DO UPDATE SET place = ?2, kind = ?3, title = ?4, about = ?5, tags = ?6, state = ?7, quality = ?8, page = ?9, at = ?10, note = ?11, made = ?12, rev = ?13, notes = ?14, hash = ?15, body = ?16, work = ?17",
+          // новый документ встаёт строкой, которой ещё нет: вторая запись того же нового документа пачку не пройдёт
+          "INSERT INTO doc (id, place, kind, title, about, tags, state, quality, page, at, note, made, rev, notes, hash, body, work) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)" +
+            (was ? " ON CONFLICT (id) DO UPDATE SET place = ?2, kind = ?3, title = ?4, about = ?5, tags = ?6, state = ?7, quality = ?8, page = ?9, at = ?10, note = ?11, made = ?12, rev = ?13, notes = ?14, hash = ?15, body = ?16, work = ?17" : ""),
           i.doc, head.place, head.kind, head.title, head.about, tags.length ? JSON.stringify(tags) : null, state, Number.isFinite(quality) ? quality : null, page, now, p.meta[HEAD.note] || null,
           made ? JSON.stringify(made) : null, rev, notes.length ? JSON.stringify(notes) : null, i.hash, p.body, p.work,
         ],
@@ -432,9 +441,17 @@ export const docs: Module = {
         ...to.map((dest): Op => ["INSERT INTO refs (src, dest) VALUES (?, ?)", i.doc, dest]),
         line(now, { doc: i.doc, who: by, what: "drew", text: i.why, words: said?.words ?? i.words, session, rev }),
       );
-      // страница встаёт на адрес проекта раньше записи: запись без страницы человеку показать нечего
+      // версию принимает реестр: номер версии у документа один, пачка — всё или ничего. Не прошла, а документ за время записи
+      // ушёл вперёд — с того же основания успела другая запись: отказ тем же словом, что по названному основанию
+      try {
+        await d.batch(ops);
+      } catch (e) {
+        const moved = (await d.first<{ rev: number }>("SELECT rev FROM doc WHERE id = ?", i.doc))?.rev ?? 0;
+        if (moved === last) throw e;
+        throw stale(i.doc, moved);
+      }
+      // страница встаёт на адрес после записи реестра: на адресе — файл принятой версии, отказ записи его не трогает
       await placePage(ctx.env, ctx.fleet, { name: docsSite(project), project, path: page, hash: i.hash, size: i.size, by });
-      await d.batch(ops);
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
       // «документ положен» — событие работы автора: правила-проверки проекта дают версию своим проверяющим; замечания придут автору
