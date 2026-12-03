@@ -1,6 +1,6 @@
 // Вход платформы: адреса соединений, заведение флота и вход привязки для служб.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { fail, type Frame, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
+import { fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, parsePass, READ_MS, type Reply, type SessionRow, type Who } from "@sb/protocol";
 import { type PlatformApi, ROUTES } from "./contract.ts";
 import { type Drop, type Env, fleetStub, log, machineStub } from "./env.ts";
 
@@ -28,9 +28,9 @@ export async function clientDoc(f: typeof fetch, client: string, back: string): 
   }
   let doc: { client_id?: unknown; redirect_uris?: unknown; client_name?: unknown; client_uri?: unknown };
   try {
-    const res = await within(f(client, { headers: { accept: "application/json" } }), READ_MS, "описание клиента " + client + " молчит");
-    if (!res.ok) return { why: "описание клиента " + client + ": " + res.status };
-    doc = await res.json();
+    const got = await fetched(f, client, { headers: { accept: "application/json" } }, async (res) => (res.ok ? { doc: await res.json() } : { status: res.status }), READ_MS, "описание клиента " + client + " молчит");
+    if (!("doc" in got)) return { why: "описание клиента " + client + ": " + got.status };
+    doc = got.doc as typeof doc;
   } catch (e) {
     return { why: "описание клиента " + client + ": " + (e instanceof Error ? e.message : String(e)) };
   }

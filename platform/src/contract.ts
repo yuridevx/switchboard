@@ -5,7 +5,7 @@ export const ENTRYPOINT = "Platform";
 
 export interface PlatformApi {
   /** Кто пришёл. as — позывной сессии при пропуске машины: машина говорит за свои сессии. Отказ — словом. */
-  who(key: string, as?: string): Promise<Who | { error: string; why?: string }>;
+  who(key: string, as?: string): Promise<Who | { error: "bad_key" | "forbidden"; why?: string }>;
   /** Запрос объекту флота (invite, passes, revoke, whoami, people.*, project.*, fleet.list, consent; redeem — who null, флот берётся из приглашения).
    *  consent: вход платформы сам сверяет описание клиента OAuth по его адресу; адреса возврата в нём нет — отказ bad_client. */
   fleetCall(fleet: string, who: Who | null, frame: Frame): Promise<Reply>;
