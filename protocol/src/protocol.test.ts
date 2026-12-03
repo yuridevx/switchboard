@@ -47,7 +47,7 @@ describe("protocol", () => {
   });
 });
 
-import { fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
+import { docPut, docStore, docTake, fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
 describe("инструменты: одна таблица для страницы и Host", () => {
   // чьё: слово пользователя 2 дек. — «единый визуальный язык»: карточку выбирает род действия, а не имя инструмента у харнеса
   it("подпись и суть вызова — по роду действия и общим полям; своя подпись у известного инструмента; сервер MCP — «сервер · инструмент»", () => {
@@ -205,6 +205,18 @@ describe("инструменты: одна таблица для страниц�
     // пометку «читает» пишет хозяин запроса: меняющий запрос её не несёт
     for (const name of ["fleet.list", "session.history", "keys.models", "people.list"]) expect(contract.request(name)!.reads, name).toBe(true);
     for (const name of ["message", "session.open", "session.remove", "shell.run", "keys.set"]) expect(contract.request(name)!.reads, name).toBeUndefined();
+  });
+  // эталон «версия-основание»: факт — 210 из 218 документов писали две и больше сессий, запись не называла версию, с которой файл взят
+  it("запись документа называет версию-основание: целое с единицы, у нового документа её нет; взятие называет номер версии", () => {
+    const store = { callsign: "a@b", doc: "d", hash: "h", size: 1, why: "w" };
+    const put = { to: "a@b", path: "docs/d.html", why: "w" };
+    for (const [schema, body] of [[docStore.input, store], [docPut.input, put]] as const) {
+      expect(schema.parse({ ...body, base: 7 })).toEqual({ ...body, base: 7 });
+      expect(schema.parse(body)).toEqual(body);
+      for (const bad of [1.5, 0, "7"]) expect(schema.safeParse({ ...body, base: bad }).success, String(bad)).toBe(false);
+    }
+    expect(docTake.output.parse({ path: "docs/d.html", rev: 7 })).toEqual({ path: "docs/d.html", rev: 7 });
+    expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера
