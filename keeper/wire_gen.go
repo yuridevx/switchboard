@@ -16,6 +16,7 @@ const (
 	WireHoldGreetMs   = 5000
 	WireHoldWriteMs   = 10000
 	WireHoldExitMs    = 60000
+	WireHoldStderrMax = 16384
 )
 
 const (

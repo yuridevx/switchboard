@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { GO, HOLD, holdAdopt, type HoldCursor, holdFrame, holdFrames, holdReader, holdUnit, newSerial, parseHoldUnit, Serial } from "./wire.ts";
+import { GO, HOLD, holdAdopt, type HoldCursor, holdFrame, holdFrames, holdReader, holdSent, holdUnit, newSerial, parseHoldUnit, Serial } from "./wire.ts";
 import { hello, helloOk } from "./contracts/fleet.ts";
 
 type GoldenFrame = { name: string; kind: keyof typeof HOLD.frames; hex: string; json?: unknown; seq?: number; text?: string };
@@ -22,6 +22,7 @@ const golden = JSON.parse(readFileSync(new URL("../golden/wire.json", import.met
   structs: Record<string, unknown[]>;
   frames: GoldenFrame[];
   crash: { units: Unit[]; afterSave: Crash; afterSaveIdle: Crash; midUnit: Crash };
+  inputOnce: { about: string; mark: { start: number; seq: number }; greet: { start: number; in: number }; is: string }[];
   inputCut: { lines: string[]; first: { greet: { in: number }; sentHex: string }; holder: { in: number; pipe: string }; second: { greet: { in: number }; sentHex: string }; pipe: string };
 };
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
@@ -37,12 +38,14 @@ function owner(units: Unit[]) {
       const cur = holdAdopt(store.cursor, run.greet);
       if (cur === "lost") throw new Error("lost");
       store.cursor = cur;
-      const acks: number[] = cur.seen > run.greet.acked ? [cur.seen] : [];
+      const acks: number[] = [];
       const take = holdReader(run.greet.acked);
       const takes: string[] = [];
       for (const seq of run.sent) {
         const t = take(seq, cur.seen);
         takes.push(t);
+        // хозяин помнил больше, чем подтверждено: подтверждает, как только дошёл повтор последнего обработанного куска
+        if (t === "skip" && seq === cur.seen && cur.seen > run.greet.acked) acks.push(seq);
         if (t !== "take") continue;
         const all = Array.from({ length: units[seq - 1]!.records }, (_, i) => `${seq}.${i}`);
         const limit = run.stop?.at === seq ? run.stop.written! : all.length;
@@ -110,7 +113,7 @@ describe("договор машины", () => {
     expect(o.store.records).toEqual(units.flatMap((u) => Array.from({ length: u.records }, (_, i) => `${u.seq}.${i}`)));
   });
 
-  it("то же без новых кусков: подтверждение уходит сразу после приветствия, выход принят и подтверждён своим номером", () => {
+  it("то же без новых кусков: подтверждение уходит с повтором последнего обработанного куска, выход принят и подтверждён своим номером", () => {
     const { units, afterSaveIdle: c } = golden.crash;
     const o = owner(units);
     o.run(c.first);
@@ -156,6 +159,11 @@ describe("договор машины", () => {
     connect(c.second.sentHex);
     expect(holder.pipe).toBe(c.pipe);
     expect(holder.pipe).toBe(c.lines.join(""));
+  });
+
+  it("строка ввода, отмеченная перед отправкой: не принята — слать, принята — не повторять, держатель другой — исход неизвестен", () => {
+    for (const c of golden.inputOnce) expect(holdSent(c.mark, c.greet), c.about).toBe(c.is);
+    expect(new Set(golden.inputOnce.map((c) => c.is))).toEqual(new Set(["send", "sent", "unknown"]));
   });
 
   it("курсор: другой держатель — счёт с начала; держатель подтвердил больше, чем помнит хозяин, — lost; пропуск номера — gap", () => {
