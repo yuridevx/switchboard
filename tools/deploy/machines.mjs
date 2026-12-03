@@ -45,10 +45,11 @@ export async function rollMachines(fleet, device = "ci") {
   const was = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
   const built = await exec(process.execPath, [path.join(root, "tools/build/build.mjs"), String(build), "--upload", fleet, device], { cwd: root, stdio: "inherit", timeout: BUILD_MS });
   if (built.status !== 0) throw new Error(`сборка ${build}: ${built.status === null ? "предел вышел" : "код " + built.status}`);
-  await call("builds.deploy", { build });
-  // сборка назначена флоту; машины на связи должны на неё встать
+  // сборка назначена флоту; на неё встают машины, чья служба (Keeper) получила весть о плане: Host подменяет только она.
+  // Машину без службы на связи ждать нечего — она встанет на сборку, когда её служба подключится и спросит план
+  const { told } = await call("builds.deploy", { build });
   for (const end = Date.now() + ROLL_MS; ; await sleep(2000)) {
-    const late = (await call("fleet.list")).machines.filter((m) => m.online && m.build !== build).map((m) => m.name);
+    const late = (await call("fleet.list")).machines.filter((m) => told.includes(m.name) && m.build !== build).map((m) => m.name);
     if (!late.length) break;
     if (Date.now() > end) throw new Error(`машины не встали на сборку ${build} за ${ROLL_MS / 60_000} мин: ${late.join(", ")}`);
   }
@@ -59,11 +60,11 @@ export async function rollMachines(fleet, device = "ci") {
     failed = [...was.keys()].filter((c) => now.get(c) === "failed" && was.get(c) !== "failed");
     if (!lost.length || Date.now() > end) break;
   }
-  return { build, back: catalog.stable, was: was.size, lost, failed };
+  return { build, back: catalog.stable, told, was: was.size, lost, failed };
 }
 
 /** Итог шага одной строкой. */
-export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}); сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
+export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}) на ${r.told.join(", ") || "ни одной: служб машин на связи нет"}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [fleet, device] = process.argv.slice(2);
