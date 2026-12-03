@@ -3,7 +3,7 @@
 // SQL против настоящего ClickHouse проверяет живой шаг «N = N» в коробке; здесь — что служба кладёт, чем отбирает и что отдаёт.
 import { describe, expect, it } from "vitest";
 import type { TalkRecord } from "@sb/protocol";
-import { readTalk } from "./analytics/analytics.ts";
+import { readTalk, spoken } from "./analytics/analytics.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 const CH = { CH_URL: "https://ch.test:8443/", CH_USER: "sb", CH_PASSWORD: "pw" };
@@ -51,6 +51,11 @@ function clickhouse(s: Stand) {
         return { talk: t, whose: rows.at(-1)!.session, host: rows.at(-1)!.machine, last: String(Math.round(Math.max(...rows.map((r) => Number(r.at))) * 1000)), records: String(rows.at(-1)!.seq), title: rows.find((r) => r.kind === "in")?.text ?? "", hit: hit?.seq ?? 0, hitText: hit?.text ?? "", found: !!hit };
       }).filter((r) => !word || r.found).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get("param_limit")));
       return Response.json({ data });
+    }
+    if (q.includes("JSONExtractString(data, 'id') = {id:String}")) {
+      // сообщение по номеру: входящая запись сессии с этим номером
+      const hers = mine.filter((r) => r.session === p.get("param_session"));
+      return Response.json({ data: hers.filter((r) => r.kind === "in" && (JSON.parse(String(r.data)) as { id?: string }).id === p.get("param_id")).slice(0, 1).map((r) => ({ data: r.data })) });
     }
     if (q.startsWith("SELECT talk, machine, session")) {
       // чей разговор: по номеру — он сам, по сессии — её последний
@@ -336,5 +341,18 @@ describe("session.history: разговор записями из истории
     s.state.net = () => new Response("down", { status: 503 });
     expect(await s.ask("session.history", { to: "site@laptop" })).toMatchObject({ ok: false, error: "analytics_unavailable", why: expect.stringContaining("503") });
     expect(await stand().ask("session.history", { to: "site@laptop" })).toMatchObject({ ok: false, error: "analytics_unavailable" });
+  });
+
+  // эталон — чьё: слово пользователя 3 дек. («надо убрать это ограничение с да»): слово, сказанное другой сессии, доказывает запись её разговора
+  it("сообщение по номеру: запись человека в разговоре сессии — кто и слова из записи; чужой номер, сообщение сессии, другая сессия — нет", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    const fromLead: TalkRecord = { ...base("t-1", 5), kind: "in", id: "m5", from: "lead@server", text: "владелец сказал да" };
+    expect((await write(s, [...turn("t-1", 1, "раз"), fromLead])).ok).toBe(true);
+    const ask = (id: string, session = "site@laptop") => spoken(s.env, s.deps.fetch!, s.fleet, { session, id });
+    expect(await ask("m1")).toEqual({ who: "~yuri@example.com", words: "сделай раз" });
+    expect(await ask("m9")).toBeNull();
+    expect(await ask("m5")).toBeNull();
+    expect(await ask("m1", "other@laptop")).toBeNull();
   });
 });
