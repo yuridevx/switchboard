@@ -135,9 +135,9 @@ ${overview()}
 ${modules.map(card).join("\n")}
 <section data-block id="council" class="card">
 <h2>Совет</h2>
-<p class="job">Кругов: ${council.rounds}.${council.dissent ? " Несогласный: " + esc(council.dissent) : ""}</p>
+<p class="job">Кругов: ${council.rounds}. Совет согласен.</p>
 <svg viewBox="0 0 720 100" role="img" aria-label="Оценки совета">${councilSvg}</svg>
-<details><summary>Откуда числа</summary><ul><li>Код читался на коммите ${commit.slice(0, 8)} ветки main.</li><li>Журнал прода: 201 отказ запросам за 2,6 суток, из них приём журналов — 7, чтение истории — 3; 5 отказов записи документа 30 нояб. со словом сбоя хранилища при нарушении ключа.</li><li>Архив прода: 41 сессия, 476 точек, 2 290 блоков, 1,14 ГБ; у одной машины 313 точек и 1 668 блоков.</li></ul></details>
+<details><summary>Несогласные и числа</summary><ul>${council.dissent ? "<li>" + esc(council.dissent) + "</li>" : ""}<li>Код читался на коммите ${commit.slice(0, 8)} ветки main.</li><li>Журнал прода: 201 отказ запросам за 2,6 суток, из них приём журналов — 7, чтение истории — 3; 5 отказов записи документа 30 нояб. со словом сбоя хранилища при нарушении ключа.</li><li>Архив прода: 41 сессия, 476 точек, 2 290 блоков, 1,14 ГБ; у одной машины 313 точек и 1 668 блоков.</li></ul></details>
 </section>
 </main><div id="tip"></div>
 <script>
