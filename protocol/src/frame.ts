@@ -52,17 +52,28 @@ export const WORDS = {
 export type Word = keyof typeof WORDS;
 /** Слова, которыми закрывается соединение: слово читает другая сторона. stop — после него не переподключаются. */
 export const CLOSE_WORDS = {
-  bad_key: { stop: true, text: "пропуск не принят" },
-  revoked: { stop: true, text: "пропуск отозван" },
-  forbidden: { stop: true, text: "пропуску сюда нельзя" },
-  proto: { stop: true, text: "конверт не той версии" },
-  replaced: { stop: true, text: "пришёл второй с тем же именем" },
-  bad_frame: { stop: false, text: "первый кадр — не hello или кадр не разобран" },
-  hello_timeout: { stop: false, text: "соединение не представилось за отведённое время" },
-  silent: { stop: false, text: "соединение молчит дольше двух тактов сигнала" },
-  access: { stop: false, text: "доступ изменился: флот отдаст новую картину новому соединению" },
-  bye: { stop: false, text: "клиент закрыл соединение сам" },
-  ping: { stop: false, text: "клиент не дождался pong и закрыл соединение" },
+  /** пропуск не принят */
+  bad_key: { stop: true },
+  /** пропуск отозван */
+  revoked: { stop: true },
+  /** пропуску сюда нельзя */
+  forbidden: { stop: true },
+  /** конверт не той версии */
+  proto: { stop: true },
+  /** пришёл второй с тем же именем */
+  replaced: { stop: true },
+  /** первый кадр — не hello или кадр не разобран */
+  bad_frame: { stop: false },
+  /** соединение не представилось за отведённое время */
+  hello_timeout: { stop: false },
+  /** соединение молчит дольше двух тактов сигнала */
+  silent: { stop: false },
+  /** доступ изменился: флот отдаст новую картину новому соединению */
+  access: { stop: false },
+  /** клиент закрыл соединение сам */
+  bye: { stop: false },
+  /** клиент не дождался pong и закрыл соединение */
+  ping: { stop: false },
 } as const;
 export type CloseWord = keyof typeof CLOSE_WORDS;
 /** Слова закрытия, после которых не переподключаются. */
