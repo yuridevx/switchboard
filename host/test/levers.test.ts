@@ -39,7 +39,7 @@ describe("рычаг «обрыв Host» у поддельного держат�
     zombie.ack(3);
     zombie.input(1, '{"$":"user","message":{"content":"мимо"}}\n');
     await until(() => p.unheard === 2, "кадры оборванного хозяина не услышаны");
-    expect([w.acked, w.in, p.inputs.length]).toEqual([1, 0, 0]);
+    expect([w.acked, w.missed, w.in, p.inputs.length]).toEqual([1, 3, 0, 0]);
     expect(await new Owner(p.port).key(key).refusal()).toBe("bad_key");
     expect(p.file.key).not.toBe(key);
     const next = new Owner(p.port).key(p.file.key);

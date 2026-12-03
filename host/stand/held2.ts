@@ -15,7 +15,10 @@ export class Held2 implements HeldWire {
   private units: Buffer[] = [];
   /** последняя единица вывода, которую хозяин подтвердил */
   acked = 0;
-  private last = 0;
+  /** последняя строка вывода процесса */
+  last = 0;
+  /** рычаг «обрыв»: старшее подтверждение оборванного хозяина, которого держатель не услышал, — тот сохранил всё по этот номер */
+  missed = 0;
   /** номер последней принятой строки ввода */
   in = 0;
   private exitInfo: HoldExit | null = null;
@@ -70,7 +73,10 @@ export class Held2 implements HeldWire {
         return;
       }
       // кадр вытесненного или оборванного хозяина не применяется
-      if (!p.hears(sock)) return;
+      if (!p.hears(sock)) {
+        if (t === F.ack) this.missed = Math.max(this.missed, parseHoldUnit(data).seq);
+        return;
+      }
       if (t === F.input) {
         const u = parseHoldUnit(data);
         if (u.seq !== this.in + 1) return this.refuse(sock, "bad_seq");
