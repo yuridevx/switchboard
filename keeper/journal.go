@@ -1,70 +1,14 @@
 package main
 
-// Папка флота на машине: журнал, keeper.json и machine.key.
-//   journal/keeper-<дата UTC>.jsonl — строка JSON на запись в форме LogLine протокола: t (мс), level (info | warn | error), part "keeper",
-//     module (keeper | holder), msg и поля записи; Keeper и держатели пишут в один файл, Host читает его запросом machine.journal.
+// Папка флота на машине: keeper.json и machine.key; журнал — пакет keeper/journal.
 //   keeper.json — { base, machine, node }: адрес флота, имя машины, путь к Node.
 //   machine.key — пропуск машины флот:номер:секрет.
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"time"
 )
-
-type journal struct {
-	dir, fleet, machine string
-	mu                  sync.Mutex
-	tap                 func([]byte) // записанные строки — ещё и сюда, в порядке записи; ставит только стенд
-}
-
-func newJournal(home, fleet, machine string) *journal {
-	return &journal{dir: filepath.Join(home, "journal"), fleet: fleet, machine: machine}
-}
-
-// add — строка журнала; kv — пары имя, значение.
-func (j *journal) add(module, level, msg string, kv ...any) { j.write(j.record(module, level, msg, kv...)) }
-
-// record — строка журнала с переводом строки, ещё не записанная.
-func (j *journal) record(module, level, msg string, kv ...any) []byte {
-	r := map[string]any{"t": time.Now().UnixMilli(), "level": level, "part": "keeper", "module": module, "msg": msg}
-	if j.fleet != "" {
-		r["fleet"] = j.fleet
-	}
-	if j.machine != "" {
-		r["machine"] = j.machine
-	}
-	for i := 0; i+1 < len(kv); i += 2 {
-		r[kv[i].(string)] = kv[i+1]
-	}
-	var b bytes.Buffer
-	e := json.NewEncoder(&b) // перевод строки дописывает Encode
-	e.SetEscapeHTML(false)   // журнал читают люди
-	e.Encode(r)
-	return b.Bytes()
-}
-
-// write — готовые строки одной записью в файл дня.
-func (j *journal) write(b []byte) {
-	if len(b) == 0 {
-		return
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	os.MkdirAll(j.dir, 0o700)
-	f, err := os.OpenFile(filepath.Join(j.dir, "keeper-"+time.Now().UTC().Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	f.Write(b)
-	f.Close()
-	if j.tap != nil {
-		j.tap(b)
-	}
-}
 
 // conf — keeper.json.
 type conf struct {
