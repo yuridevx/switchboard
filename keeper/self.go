@@ -1,17 +1,18 @@
 package main
 
-// Подмена себя — последним шагом плана: sha256 своего файла не тот, что у файла Keeper в плане → новый файл скачан, сверен, ответил на
-// version номером сборки плана → свой файл подменён, keeper выходит, ОС поднимает новый; Host и сессии живут у держателей.
+// Подмена себя — последним шагом плана: sha256 своего файла не тот, что у файла Keeper в плане → новый файл скачан потоком и сверен, своей
+// командой check прочёл папку флота (настройки, план, записи о частях) и назвал номер сборки плана → свой файл подменён, keeper выходит,
+// ОС поднимает новый; Host и сессии живут у держателей.
 // Сбой — строка в журнале машины и в журнале флота; тот же план в следующий раз пробует снова.
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"switchboard/keeper/hold"
@@ -30,23 +31,21 @@ func (k *Keeper) selfUpdate(p plan) bool {
 	if p.Keeper.Sha256 == "" {
 		return failed("download_failed: в плане нет sha256 файла Keeper")
 	}
-	b, err := k.fetch(fmt.Sprintf("Keeper %d", p.Build), p.Keeper)
+	dir := filepath.Join(k.home, "keeper-next")
+	os.RemoveAll(dir)
+	defer os.RemoveAll(dir)
+	bin := filepath.Join(dir, exe("keeper"))
+	os.MkdirAll(dir, 0o700)
+	err := k.fetch(fmt.Sprintf("Keeper %d", p.Build), p.Keeper, bin)
 	if k.ctx.Err() != nil {
 		return false
 	}
 	if err != nil {
 		return failed(err.Error())
 	}
-	dir := filepath.Join(k.home, "keeper-next")
-	os.RemoveAll(dir)
-	defer os.RemoveAll(dir)
-	bin := filepath.Join(dir, exe("keeper"))
-	os.MkdirAll(dir, 0o700)
-	if err := os.WriteFile(bin, b, 0o755); err != nil {
-		return failed("новый файл не записан: " + err.Error())
-	}
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.Stop)
-	check := exec.CommandContext(ctx, bin, "version")
+	check := exec.CommandContext(ctx, bin, "check")
+	check.Env = append(os.Environ(), "SB_HOME="+k.home)
 	check.WaitDelay = waitDelay
 	hold.Detached(check) // своя группа, без окна: у службы консоли нет
 	out, err := check.Output()
@@ -58,7 +57,8 @@ func (k *Keeper) selfUpdate(p plan) bool {
 	if late {
 		return failed(fmt.Sprintf("check_failed: новый файл не ответил за %v", k.o.Stop))
 	}
-	if got := strings.TrimSpace(string(out)); err != nil || got != strconv.Itoa(p.Build) {
+	var r checked
+	if got := strings.TrimSpace(string(out)); json.Unmarshal([]byte(got), &r) != nil || err != nil || !r.Ok || r.Build != p.Build {
 		return failed(fmt.Sprintf("check_failed: новый файл ответил «%s» (%v), а в плане сборка %d", got, err, p.Build))
 	}
 	target, err := k.o.Self()
@@ -71,6 +71,34 @@ func (k *Keeper) selfUpdate(p plan) bool {
 	k.note("self_update", "from", buildNumber(), "to", p.Build, "why", "файл подменён — выход, ОС поднимет новый")
 	k.ledger("keeper.updated", fmt.Sprintf("Keeper %d → %d", buildNumber(), p.Build), map[string]any{"from": buildNumber(), "to": p.Build})
 	return true
+}
+
+// checked — ответ команды check: папка флота прочитана этой сборкой Keeper.
+type checked struct {
+	Ok    bool   `json:"ok"`
+	Build int    `json:"build"`
+	Why   string `json:"why,omitempty"`
+}
+
+// checkHome — команда check: файл Keeper читает папку флота своими формами — keeper.json, plan.json, parts.json. Файла нет — это не отказ:
+// Keeper стартует и без него.
+func checkHome(home string) checked {
+	bad := func(name string, err error) checked {
+		return checked{Build: buildNumber(), Why: name + " не прочитан: " + err.Error()}
+	}
+	if _, err := readConf(home); err != nil {
+		return bad("keeper.json", err)
+	}
+	for name, v := range map[string]any{"plan.json": &plan{}, "parts.json": &map[string]partState{}} {
+		b, err := os.ReadFile(filepath.Join(home, name))
+		if err == nil {
+			err = json.Unmarshal(b, v)
+		}
+		if err != nil && !os.IsNotExist(err) {
+			return bad(name, err)
+		}
+	}
+	return checked{Ok: true, Build: buildNumber()}
 }
 
 // replace — dst становится копией src: копия рядом, прежний файл — в <dst>.<сборка>.<pid>.old (занятое и работающее имя не мешает),

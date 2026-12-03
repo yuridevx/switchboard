@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +17,7 @@ import (
 	"switchboard/keeper/hold"
 )
 
-const usage = "keeper: run | install --base <https://адрес флота> | uninstall | hold … | version; у run и uninstall — --name <флот>"
+const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | hold … | version; у run, check и uninstall — --name <флот>"
 
 // build — номер сборки: его ставит сборка (-ldflags "-X main.build=412"); у файла, собранного руками, — 0.
 var build = "0"
@@ -84,6 +85,17 @@ func main() {
 		os.Exit(hold.Run(args))
 	case "run":
 		os.Exit(runFleet(args))
+	case "check":
+		// проверка файла перед подменой: папка флота читается этой сборкой; одна строка JSON, код 0 или 1
+		var home string
+		if home, err = homeDir(); err == nil {
+			r := checkHome(home)
+			b, _ := json.Marshal(r)
+			fmt.Println(string(b))
+			if !r.Ok {
+				os.Exit(1)
+			}
+		}
 	case "install":
 		err = install(args)
 	case "uninstall":

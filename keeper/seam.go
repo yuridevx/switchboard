@@ -12,9 +12,9 @@ import (
 
 // tuning — пределы стенда; ноль — как в работе. tap — строки журнала keeper стенду, в порядке записи: стенд ждёт строку, а не читает файл.
 type tuning struct {
-	stop, planWait, ping, pauseFirst, pauseMax, download, holderWait time.Duration
-	self                                                             func() (string, error)
-	tap                                                              func([]byte)
+	stop, planWait, ping, pauseFirst, pauseMax, download, holderWait, ready, check time.Duration
+	self                                                                           func() (string, error)
+	tap                                                                            func([]byte)
 }
 
 // keeperHandle — запущенный keeper.
@@ -29,7 +29,7 @@ func (k *Keeper) StateJSON() []byte { b, _ := json.Marshal(k.State()); return b 
 // bootKeeper — keeper на папке home: тот же старт, что у службы.
 func bootKeeper(home string, t tuning) (keeperHandle, error) {
 	k, err := newKeeper(home, Options{Stop: t.stop, PlanWait: t.planWait, Ping: t.ping, PauseFirst: t.pauseFirst,
-		PauseMax: t.pauseMax, Download: t.download, HolderWait: t.holderWait, Self: t.self})
+		PauseMax: t.pauseMax, Download: t.download, HolderWait: t.holderWait, Ready: t.ready, Check: t.check, Self: t.self})
 	if err != nil {
 		return nil, err
 	}

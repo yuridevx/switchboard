@@ -609,7 +609,7 @@ func TestGoldenCrashKeeperOwnerSkipsSeenAndAcks(t *testing.T) {
 				t.Fatal(err)
 			}
 			var saves []int64
-			h.watch(seen, func(n int64) error { saves = append(saves, n); return nil }, func(*held) {})
+			h.watch(seen, func([]byte) {}, func(n int64) error { saves = append(saves, n); return nil }, func(*held) {})
 			var got []int64
 			select {
 			case got = <-acks:

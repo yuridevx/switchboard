@@ -1,7 +1,7 @@
 package main
 
 // Держатель глазами Keeper: запустить командой hold, подключиться хозяином по договору, вести курсор вывода и подтверждать его, закрыть ввод,
-// убить дерево, получить выход. Вывод части Keeper не толкует: в журнал его пишет держатель.
+// убить дерево, получить выход. В выводе части Keeper читает одно — строку «готов» договора; в журнал вывод пишет держатель.
 import (
 	"bufio"
 	"bytes"
@@ -25,13 +25,17 @@ const (
 )
 
 // partState — что Keeper помнит о запущенной части в parts.json: сборка, процесс и его держатель по ОС, курсор — последний обработанный
-// кусок вывода. Курсор пишется до подтверждения: после своего перезапуска Keeper знает, что уже обработал.
+// кусок вывода, сказала ли часть «готов». Курсор и «готова» пишутся до подтверждения: после своего перезапуска Keeper знает, что уже обработал.
 type partState struct {
 	Build int    `json:"build"`
 	Pid   int64  `json:"pid"`
 	Start int64  `json:"start"`
 	Boot  string `json:"boot"`
 	Seen  int64  `json:"seen"`
+	// State — «запущена» (started) или «готова» (ready), словами договора; пусто — запись писал Keeper, который «готов» не читал.
+	State string `json:"state,omitempty"`
+	// Raised — процесс поднят после падения: следующее падение — failed и после смены Keeper.
+	Raised bool `json:"raised,omitempty"`
 }
 
 func (k *Keeper) parts() map[string]partState {
@@ -127,10 +131,11 @@ func attach(rec wire.WireProcRecord) (*held, error) {
 	return &held{c: c, pid: int(g.Pid), greet: g, done: make(chan struct{})}, nil
 }
 
-// watch — кадры держателя до выхода или обрыва. seen — курсор: кусок с номером не больше него уже обработан прежним Keeper. Прочитанное подряд
+// watch — кадры держателя до выхода или обрыва. seen — курсор: кусок с номером не больше него уже обработан прежним Keeper. Кусок новее
+// курсора отдаётся unit — до сохранения: что в нём прочитано, ложится одной записью с курсором. Прочитанное подряд
 // сохраняется (save) и только потом подтверждается; курсор, который больше подтверждённого держателем, подтверждается, как только пришёл кусок
 // с его номером. Номер не следующий по порядку — связь закрыта. onDone — раньше, чем done.
-func (h *held) watch(seen int64, save func(seen int64) error, onDone func(*held)) {
+func (h *held) watch(seen int64, unit func(b []byte), save func(seen int64) error, onDone func(*held)) {
 	go func() {
 		r := bufio.NewReaderSize(h.c, 64<<10)
 		got, sent := h.greet.Acked, h.greet.Acked
@@ -141,9 +146,10 @@ func (h *held) watch(seen int64, save func(seen int64) error, onDone func(*held)
 				break
 			}
 			seq := got
+			var out []byte
 			switch t {
 			case wire.WireHoldFrameOutput:
-				seq, _, _ = hold.Unit(b)
+				seq, out, _ = hold.Unit(b)
 			case wire.WireHoldFrameExit:
 				var x wire.WireHoldExit
 				json.Unmarshal(b, &x)
@@ -159,6 +165,9 @@ func (h *held) watch(seen int64, save func(seen int64) error, onDone func(*held)
 				break
 			}
 			got = seq
+			if got > seen && t == wire.WireHoldFrameOutput {
+				unit(out)
+			}
 			if got > seen && (r.Buffered() == 0 || h.exit != nil) {
 				if err := save(got); err != nil {
 					h.exit, h.lost = nil, "курсор вывода не записан: "+err.Error()
@@ -241,22 +250,51 @@ func (k *Keeper) gone(pid int) bool {
 	}
 }
 
-// clearHost — место для нового Host: запись о держателе, которого этот Keeper не ведёт (прежний протокол, приветствие не сошлось, курсор
-// потерян, связь оборвалась), не даёт поднять второй Host рядом с живым. Живой держатель снимается средствами ОС: по сигналу остановки он
-// закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host не вышел за предел остановки — держатель снимается
-// жёстко, Host не вышел и тогда — отказ словом; Host вышел — держатель снят, запись убрана. Запись о
-// мёртвом держателе по договору убирает уборка (sweep), прежнего протокола — этот код.
+// errUnconfirmed — новый Host запускается только после подтверждённого выхода прежнего.
+func errUnconfirmed(why string) error {
+	return fmt.Errorf("выход Host не подтверждён: %s", why)
+}
+
+// clearHost — подтверждённый выход прежнего Host перед запуском нового: кадр выхода уже получен либо нет ни держателя, ни процесса Host.
+// Запись о держателе по договору, которого этот Keeper не ведёт (связь оборвалась без кадра выхода, приветствие не сошлось, курсор
+// потерян), не снимается: процесс Host жив за предел остановки — отказ словом, второго Host рядом нет. Процесса Host нет, а держатель жив —
+// он выходит после подтверждения выхода: Keeper ждёт его до предела остановки. Запись мёртвого держателя и запись прежней загрузки
+// убирает уборка. Запись прежнего протокола — разовый переход (takeOld).
 func (k *Keeper) clearHost() error {
-	k.sweep()
 	r, ok := k.hostRecord()
 	if !ok {
 		return nil
 	}
-	// запись по договору пережила уборку — её держатель жив. У записи прежнего протокола замка нет (разовый переход): жив ли держатель,
-	// говорит сам процесс с номером из записи — номер мог занять чужой
-	if r.Proto == wire.WireHoldProto || hostHolder(int(r.Holder)) {
+	if r.Proto != wire.WireHoldProto {
+		return k.takeOld(r)
+	}
+	if r.Boot == hold.Boot() { // у записи прежней загрузки номера процессов — чужие
+		if !k.gone(int(r.Pid)) {
+			if k.ctx.Err() != nil {
+				return k.ctx.Err()
+			}
+			return errUnconfirmed(fmt.Sprintf("процесс Host (pid %d) жив под держателем (pid %d), которого Keeper не ведёт", r.Pid, r.Holder))
+		}
+		k.sweep()
+		if now, ok := k.hostRecord(); ok && now.Start == r.Start && !k.gone(int(r.Holder)) {
+			if k.ctx.Err() != nil {
+				return k.ctx.Err()
+			}
+			return errUnconfirmed(fmt.Sprintf("держатель Host (pid %d) не вышел за %v", r.Holder, k.o.Stop))
+		}
+	}
+	k.sweep()
+	return nil
+}
+
+// takeOld — разовый переход: запись держателя Host прежнего протокола. С ним Keeper не говорит, замка у записи нет: жив ли держатель,
+// говорит сам процесс с номером из записи — номер мог занять чужой. Живой держатель снимается средствами ОС: по сигналу остановки он
+// закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host не вышел за предел остановки — держатель снимается
+// жёстко, Host не вышел и тогда — отказ словом; Host вышел — держатель снят, запись убрана.
+func (k *Keeper) takeOld(r wire.WireProcRecord) error {
+	if hostHolder(int(r.Holder)) {
 		if hold.Alive(int(r.Pid)) {
-			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем, которого этот Keeper не ведёт, — держатель снимается средствами ОС")
+			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем прежнего протокола — держатель снимается средствами ОС")
 			hold.Terminate(int(r.Holder))
 			if !k.gone(int(r.Pid)) {
 				if k.ctx.Err() != nil {
@@ -275,11 +313,6 @@ func (k *Keeper) clearHost() error {
 			return fmt.Errorf("прежний держатель Host (pid %d) не вышел за %v", r.Holder, k.o.Stop)
 		}
 	}
-	// держатель снят: запись по договору убирает уборка — её замок свободен; запись прежнего протокола убирается здесь
-	if r.Proto == wire.WireHoldProto {
-		k.sweep()
-	} else {
-		os.Remove(k.hostFile())
-	}
+	os.Remove(k.hostFile())
 	return nil
 }

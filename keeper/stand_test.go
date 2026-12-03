@@ -55,6 +55,10 @@ func TestMain(m *testing.M) {
 		case a == "version":
 			fmt.Println(os.Getenv("KEEPER_TEST_VERSION"))
 			return
+		case a == "check":
+			// новый файл keeper: папку флота прочёл, сборку называет стенд
+			fmt.Printf("{\"ok\":true,\"build\":%s}\n", os.Getenv("KEEPER_TEST_VERSION"))
+			return
 		case a == "app":
 			fakeApp()
 			return
@@ -173,17 +177,36 @@ func fakeKid(depth int, own bool) {
 	if depth > 1 {
 		spawnKid(depth-1, own)
 	}
-	select {}
+	// ждёт вечно своей трубы: пустой select среда Go без других горутин (адреса стенда нет) считает тупиком и завершает процесс
+	r, w, _ := os.Pipe()
+	defer w.Close()
+	r.Read(make([]byte, 1))
 }
 
-// fakeHost — Host сборки: поведение — в тексте его main.ts. ok — живёт до закрытия ввода; crash — падает сразу; crashonce — падает один раз;
-// session — как Host, запускает держателя сессии и живёт; deaf — конец ввода не слушает; heir — как deaf, и его потомок в своей сессии ОС
+// fakeHost — Host сборки: поведение — в тексте его main.ts. ok — говорит «готов» строкой договора и живёт до закрытия ввода; crash —
+// падает сразу, «готов» не сказав; crashonce — так падает один раз; fall — говорит «готов», говорит стенду «fall <номер запуска>» и, получив
+// ответ, падает (рычаг fleet.gate держит ответ); mute — жив, «готов» не говорит; late — говорит стенду «late» и «готов» — только получив
+// ответ; session — как ok, запускает держателя сессии; deaf — конец ввода не слушает; heir — как deaf, и его потомок в своей сессии ОС
 // держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает; more — как ok, но говорит стенду
-// «more» и, получив ответ, пишет вторую строку вывода (рычаг fleet.gate держит ответ). Что сделал, говорит стенду по адресу
-// флота: env — окружение записано, session — держатель сессии запущен, child <pid> — потомок роли heir.
+// «more» и, получив ответ, пишет вторую строку вывода. Что сделал, говорит стенду по адресу флота: env — окружение записано, session —
+// держатель сессии запущен, child <pid> — потомок роли heir.
+// С аргументом --check — проверка сборки до запуска: строка JSON и код; badcheck — не годна, mutecheck — не отвечает; на диск не пишет.
 func fakeHost(mainTs string) {
 	b, _ := os.ReadFile(mainTs)
 	mode := strings.TrimSpace(string(b))
+	said := os.Getenv("SB_BASE") + "/said"
+	if len(os.Args) > 2 && os.Args[2] == "--check" {
+		switch mode {
+		case "badcheck":
+			fmt.Println(`{"ok":false,"why":"набор модулей не годен"}`)
+			os.Exit(1)
+		case "mutecheck":
+			say(said, "check")
+			select {}
+		}
+		fmt.Println(`{"ok":true}`)
+		return
+	}
 	data := os.Getenv("SB_DATA")
 	env := map[string]string{}
 	for _, n := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_BASE", "SB_BUILD", "SB_DATA", "SB_HOLDER", "SB_BOOT"} {
@@ -193,19 +216,37 @@ func fakeHost(mainTs string) {
 	env["cwd"], env["main"] = wd, mainTs
 	eb, _ := json.Marshal(env)
 	os.WriteFile(filepath.Join(data, "env.json"), eb, 0o644)
-	said := os.Getenv("SB_BASE") + "/said"
 	say(said, "env")
-	fmt.Printf("host %s start pid %d\n", os.Getenv("SB_BUILD"), os.Getpid())
+	// первая строка вывода: «готов» договора, а у ролей, которые его не говорят или говорят позже, — строка о старте
+	ready := func() {
+		fmt.Printf("{\"type\":\"ready\",\"part\":\"host\",\"build\":%s,\"pid\":%d}\n", os.Getenv("SB_BUILD"), os.Getpid())
+	}
+	start := func() { fmt.Printf("host %s start pid %d\n", os.Getenv("SB_BUILD"), os.Getpid()) }
+	crashed := filepath.Join(data, "crashed")
+	switch {
+	case mode == "crash", mode == "crashonce" && !fileExists(crashed), mode == "mute", mode == "late":
+		start()
+	default:
+		ready()
+	}
 	switch mode {
 	case "crash":
 		fmt.Fprintln(os.Stderr, "упал нарочно")
 		os.Exit(1)
 	case "crashonce":
-		mark := filepath.Join(data, "crashed")
-		if !fileExists(mark) {
-			os.WriteFile(mark, nil, 0o644)
+		if !fileExists(crashed) {
+			os.WriteFile(crashed, nil, 0o644)
 			os.Exit(1)
 		}
+	case "fall":
+		runs := filepath.Join(data, "runs")
+		was, _ := os.ReadFile(runs)
+		os.WriteFile(runs, append(was, 'x'), 0o644)
+		say(said, fmt.Sprintf("fall %d", len(was)+1))
+		os.Exit(1)
+	case "late":
+		say(said, "late")
+		ready()
 	case "session":
 		if !fileExists(filepath.Join(os.Getenv("SB_HOME"), "procs", sessID+".json")) {
 			me, _ := os.Executable()
@@ -700,7 +741,7 @@ func (s *stand) conf(base string) {
 // fast — пределы стенда. Срок, который проверяется (ping, «закрой ввод»), тест задаёт сам; пределы сбоев — дольше срока теста и на медленной
 // машине не срабатывают; паузы переподключения короткие — тест ждёт переподключения.
 var fast = tuning{stop: time.Hour, planWait: time.Hour, ping: time.Hour, pauseFirst: 30 * time.Millisecond,
-	pauseMax: 200 * time.Millisecond, download: time.Hour, holderWait: time.Hour}
+	pauseMax: 200 * time.Millisecond, download: time.Hour, holderWait: time.Hour, ready: time.Hour, check: time.Hour}
 
 func (s *stand) start() keeperHandle { return s.startWith(fast) }
 
@@ -911,7 +952,32 @@ type stateView struct {
 		State string
 		Why   string
 		Since int64
+		Pid   int
 	}
+	Plan  int
+	Parts []partView
+}
+
+// partView — состояние части словами договора.
+type partView struct {
+	Name, State, Why string
+	Build, Pid       int
+	Since            int64
+}
+
+// hostPart — часть host ответа о состоянии.
+func hostPart(k keeperHandle) partView {
+	for _, p := range stateOf(k).Parts {
+		if p.Name == "host" {
+			return p
+		}
+	}
+	return partView{}
+}
+
+// partIs — часть host в этом состоянии.
+func partIs(k keeperHandle, state string) func() bool {
+	return func() bool { return hostPart(k).State == state }
 }
 
 func stateOf(k keeperHandle) stateView {
@@ -954,12 +1020,14 @@ func journalText(home string) string {
 func partsOf(home string) map[string]struct {
 	Build, Pid  int
 	Start, Seen int64
-	Boot        string
+	Boot, State string
+	Raised      bool
 } {
 	var m map[string]struct {
 		Build, Pid  int
 		Start, Seen int64
-		Boot        string
+		Boot, State string
+		Raised      bool
 	}
 	b, _ := os.ReadFile(filepath.Join(home, "parts.json"))
 	json.Unmarshal(b, &m)
