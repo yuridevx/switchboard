@@ -765,8 +765,8 @@ describe("документы: список — текст, реестр — от
 });
 
 describe("документы: событие «положен»", () => {
-  const PUT = { name: "put", title: "Проверить документ", to: "lead" };
-  /** Флот, у которого в уставе правило put посту lead; без put — только fixed. */
+  const CARD = { name: "card", when: "doc", kinds: ["design"], title: "Сверка страницы", text: "Смысл секции несёт рисунок?", to: "lead" };
+  /** Флот, у которого в уставе правило-проверка записи документа посту lead; без него — только fixed. */
   async function putFleet(on: unknown[]): Promise<Stand> {
     const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on, kinds: KINDS, places: PLACES });
     s.state.sessions = [session(CS, "site")];
@@ -774,22 +774,24 @@ describe("документы: событие «положен»", () => {
   }
   const tickets = async (s: Stand) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { project: "site" })).tickets;
 
-  // эталон 27 — чьё: код (копящий тикет — поведение фабрики) и слово пользователя 30 нояб. («для Haiku пока отдельной служебной сессией»)
-  it("эталон 27 · событие «положен»: два документа с частями подряд — посту правила put один тикет с обоими документами и версиями; документ без частей — без события; правила нет — запись проходит без тикета", async () => {
-    const s = await putFleet([PUT]);
-    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
-    result(await put(s, "dodge", page(el("d1", P2), { title: "Уворот", place: "fight/dodge" }), { words: WORDS }));
-    const got = await tickets(s);
-    expect(got).toHaveLength(1);
-    expect(got[0]).toMatchObject({ on: "put", to: "lead", by: ".docs" });
-    // текст тикета и заметки, которыми открытый тикет копит события
+  // эталон 27 — чьё: слово пользователя 3 дек. («инструменты документации могут запускать задания сверочной сессии») и код (копящий тикет)
+  it("эталон 27 · событие «положен»: версия документа — тикет проверяющему от имени автора, предмет — документ; вторая версия при открытой проверке — заметкой в неё; другой документ — свой тикет; вид вне фильтра и флот без правила — без события", async () => {
+    const s = await putFleet([CARD]);
+    const kind = { kind: "design" };
+    result(await put(s, "plan", page(el("p1", P1), kind), { words: WORDS }));
+    result(await put(s, "plan", page(el("p1", P1 + " Всегда."), kind), { words: WORDS }));
+    result(await put(s, "dodge", page(el("d1", P2), { title: "Уворот", place: "fight/dodge", ...kind }), { words: WORDS }));
+    const got = (await tickets(s)).reverse();
+    expect(got).toHaveLength(2);
+    expect(got[0]).toMatchObject({ on: "card", to: "lead", by: CS, key: "plan" });
+    expect(got[1]).toMatchObject({ on: "card", key: "dodge" });
     const said = async (id: string) => { const t = await ticketOf(s, id); return [t.text, ...(t.notes ?? []).map((n) => n.text)].join("\n"); };
-    expect(await said(got[0]!.id)).toContain("plan, версия 1");
-    expect(await said(got[0]!.id)).toContain("dodge, версия 1");
-    // документ без частей проверять нечего — событие не даётся
-    result(await put(s, "draft", page("<p>Черновик без частей.</p>", { title: "Черновик" })));
-    expect(await tickets(s)).toHaveLength(1);
-    expect(await said(got[0]!.id)).not.toContain("draft");
+    expect(await said(got[0]!.id)).toContain("Документ plan, версия 1");
+    expect(await said(got[0]!.id)).toContain("Документ plan, версия 2");
+    expect(await said(got[0]!.id)).toContain("Смысл секции несёт рисунок?");
+    // вид документа вне фильтра правила — события нет
+    result(await put(s, "draft", page("<p>Срез.</p>", { kind: "view", title: "Срез" })));
+    expect(await tickets(s)).toHaveLength(2);
 
     const bare = await putFleet([RULE]);
     expect(result<Stored>(await put(bare, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);

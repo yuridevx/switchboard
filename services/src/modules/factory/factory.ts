@@ -11,12 +11,16 @@
 // назвал: итога каждого названного тикета (сдан, снят или встал) или своего срока — будит первое; ещё его будит resume. Заметка не будит:
 // она доходит до сессии при выдаче и отказом перед «сдал». Итог тикета ложится одной заметкой в тикет, с которого он заведён, и в тикеты,
 // которые его ждут.
+// Правило входа с событием работы (when) — проверка: автор положил документ, выложил сайт или сказал «сдал» — тикет получает пост-проверяющий,
+// а помнит он тикет, который автор держит в работе. Проверяющий сдаёт его списком замечаний; замечания идут автору заметкой. «Сдал» автора
+// ждёт проверяющих: тикет спит с отложенным вердиктом — все ответили «чисто» — закрывается сам, есть замечания — возвращается той же сессии
+// (второй возврат — «стоп»), проверка встала — встаёт следом.
 // Сама Фабрика ничего не чинит и не повторяет: отказ машины, второй возврат и вышедший срок ставят тикет в «стоп» с причиной.
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
-  CALL_MS, canReach, checkOutcome, checkRun, errFields, FACTORY, FACTORY_FILE, FactoryDef, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, newId, type PostDef, postOf, postSessions, type Project, Refusal,
-  RULE_CHECK_MS, type RuleDef, sessionName, type Spec, splitPiece, termMs, type Ticket, type TicketAct, type TicketNote, type TicketState, type Verdict, within,
+  CALL_MS, canReach, checkOutcome, checkRun, errFields, FACTORY, FACTORY_FILE, FactoryDef, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
+  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, termMs, type Ticket, type TicketAct, type TicketNote, type TicketState, type Verdict, within,
 } from "@sb/protocol";
 import type { Ctx, Env, Module, Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -244,9 +248,42 @@ async function wake(env: Env, w: Outside, fleet: string, project: string, n: num
   return true;
 }
 
+/** Исход тикета для тех, кто его ждёт: clean — сдан без замечаний или снят, bad — проверяющий сдал с замечаниями, fell — встал. */
+type Outcome = "clean" | "bad" | "fell";
+
+/** Отложенный «сдал» спящего тикета: автор сдал, а его работу ещё читают проверяющие — последний вердикт тикета «сдал». Нет — null. */
+async function pending(d: Db, n: number): Promise<{ by: string; text: string } | null> {
+  const last = await d.first<{ verdict: Verdict; by: string; text: string }>("SELECT verdict, by, text FROM notes WHERE n = ? AND verdict IS NOT NULL ORDER BY rowid DESC LIMIT 1", n);
+  return last?.verdict === "done" ? last : null;
+}
+
+/** Тикет с отложенным «сдал» дождался не «чисто»: замечания — возврат той же сессии, второй возврат — «стоп»; проверка встала — он встаёт
+ *  следом. Закрытым он не становится. Ответ — изменился ли тикет. */
+async function bounce(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, n: number, outcome: "bad" | "fell", from: string, now: number): Promise<boolean> {
+  const d = db(env, fleet, project);
+  const why = outcome === "bad" ? "второй возврат" : `проверка ${from} встала`;
+  const text = outcome === "bad" ? `проверка ${from} вернула замечания: они в заметках тикета` : why;
+  const got = await d.batch([
+    outcome === "bad"
+      ? ["UPDATE tickets SET state = CASE WHEN returns + 1 >= ?1 THEN 'stop' ELSE 'ready' END, why = CASE WHEN returns + 1 >= ?1 THEN ?2 ELSE NULL END, returns = returns + 1, start = NULL, moved = ?3 WHERE n = ?4 AND state = 'wait' RETURNING *", RETURNS, why, now, n]
+      : ["UPDATE tickets SET state = 'stop', why = ?, start = NULL, moved = ? WHERE n = ? AND state = 'wait' RETURNING *", why, now, n],
+    ["INSERT INTO notes (n, at, by, verdict, text) SELECT ?, ?, ?, ?, ? WHERE changes() > 0", n, now, FACTORY, outcome === "bad" ? "back" : "stop", text],
+    ["DELETE FROM waits WHERE n = ?", n],
+  ]);
+  const s = got[0]![0] as unknown as Stored | undefined;
+  if (!s) return false;
+  await trail(env, w, fleet, project, s, s.state === "stop" ? "stop" : "back", FACTORY, text, { from });
+  if (s.state === "stop") {
+    await fell(env, w, fleet, project, def, s, FACTORY, now);
+    await report(env, w, fleet, project, def, s, `${idOf(project, n)} встал: ${s.why ?? ""}`, now, "fell");
+  }
+  return true;
+}
+
 /** Итог тикета — тем, кому он нужен: тикету, с которого этот заведён, и тикетам, которые его ждут; каждому — одна заметка. Ждущий,
- *  у которого итог есть у всех названных, просыпается. Ответ — проснулся ли кто-нибудь. */
-async function report(env: Env, w: Outside, fleet: string, project: string, s: Stored, text: string, now: number): Promise<boolean> {
+ *  у которого итог есть у всех названных, просыпается; ждущий с отложенным «сдал» закрывается словом своей сессии, а не «чистый» исход
+ *  возвращает или ставит его сразу. Ответ — есть ли что раздать. */
+async function report(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, s: Stored, text: string, now: number, outcome: Outcome = "clean"): Promise<boolean> {
   const d = db(env, fleet, project);
   const got = await d.batch([
     ["SELECT parent AS n FROM parents WHERE n = ?", s.n],
@@ -258,10 +295,25 @@ async function report(env: Env, w: Outside, fleet: string, project: string, s: S
   await d.batch(to.map((n): Op => ["INSERT INTO notes (n, at, by, verdict, text) VALUES (?, ?, ?, NULL, ?)", n, now, FACTORY, text]));
   let woke = false;
   for (const n of waiting) {
+    const held = await pending(d, n);
+    if (held && outcome !== "clean") {
+      if (await bounce(env, w, fleet, project, def, n, outcome, idOf(project, s.n), now)) woke = true;
+      continue;
+    }
     const left = await d.first<{ c: number }>("SELECT count(*) AS c FROM waits WHERE n = ?", n);
-    if (!left?.c && (await wake(env, w, fleet, project, n, FACTORY, now, idOf(project, s.n)))) woke = true;
+    if (left?.c) continue;
+    if (held ? await close(env, w, fleet, project, def, n, held, now) : await wake(env, w, fleet, project, n, FACTORY, now, idOf(project, s.n))) woke = true;
   }
   return woke;
+}
+
+/** Тикет с отложенным «сдал» дождался проверяющих: закрыт словом своей сессии, без её хода. Ответ — закрылся ли. */
+async function close(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, n: number, held: { by: string; text: string }, now: number): Promise<boolean> {
+  const s = await db(env, fleet, project).first<Stored>("UPDATE tickets SET state = 'done', target = NULL, why = NULL, start = NULL, moved = ? WHERE n = ? AND state = 'wait' RETURNING *", now, n);
+  if (!s) return false;
+  await trail(env, w, fleet, project, s, "done", held.by, held.text, { checked: true });
+  await report(env, w, fleet, project, def, s, `${idOf(project, n)} сдан${held.text ? `: ${held.text}` : ""}`, now);
+  return true;
 }
 
 /** Текст тикета для сессии: что сделать, замечание возврата, заметки, которых сессия ещё не получала (повторные находки, слово человека, итоги тикетов), и чем работа кончается. */
@@ -303,7 +355,7 @@ async function stop(env: Env, w: Outside, fleet: string, project: string, n: num
   if (!s) return null;
   await trail(env, w, fleet, project, s, "stop", by, why);
   await fell(env, w, fleet, project, def, s, by, now);
-  return { s, woke: await report(env, w, fleet, project, s, `${idOf(project, n)} встал: ${why}`, now) };
+  return { s, woke: await report(env, w, fleet, project, def, s, `${idOf(project, n)} встал: ${why}`, now, "fell") };
 }
 
 /** Кому идут вопросы сессии по тикету: создателю тикета — человеку или сессии (не ей самой); тикет завело правило входа — человеку из call проекта. */
@@ -408,7 +460,7 @@ export async function run(env: Env, w: Outside, fleet: string, project: string, 
 }
 
 /** После движения тикета: срок на часах, зов человека, итог заведшему и ждущим, строка истории и раздача готового. */
-async function settle(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, was: Stored | null, s: Stored, move: string, by: string, note: string, trace: string): Promise<void> {
+async function settle(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, was: Stored | null, s: Stored, move: string, by: string, note: string, trace: string, bad = false): Promise<void> {
   const id = idOf(project, s.n);
   const now = Date.now();
   if (was?.state === "work" && s.state !== "work") await drop(env, fleet, { id: timer(project, s.n) });
@@ -421,9 +473,9 @@ async function settle(env: Env, w: Outside, fleet: string, project: string, def:
   await trail(env, w, fleet, project, s, move, by, note, { ...(move === "assign" && was ? { from: was.state } : {}), ...(move === "defer" && s.start ? { start: s.start } : {}) });
   if (s.state === "stop" && was?.state !== "stop") {
     await fell(env, w, fleet, project, def, s, by, now);
-    await report(env, w, fleet, project, s, `${id} встал: ${s.why ?? ""}`, now);
+    await report(env, w, fleet, project, def, s, `${id} встал: ${s.why ?? ""}`, now, "fell");
   }
-  if (s.state === "done" && was?.state !== "done") await report(env, w, fleet, project, s, `${id} ${s.dropped ? "снят" : "сдан"}${note ? `: ${note}` : ""}`, now);
+  if (s.state === "done" && was?.state !== "done") await report(env, w, fleet, project, def, s, `${id} ${s.dropped ? "снят" : "сдан"}${note ? `: ${note}` : ""}`, now, bad ? "bad" : "clean");
   await run(env, w, fleet, project, trace);
 }
 
@@ -495,6 +547,39 @@ async function decide(env: Env, fleet: string, project: string, def: FactoryDef 
   return { s, word: s.state === "stop" && v.verdict === "back" ? "stop" : v.verdict };
 }
 
+/* ===== Проверяющие ===== */
+
+/** Что держит «сдал» сессии: событие работы «сдал» заводит свои проверки, потом читаются проверки тикета без итога. Ответ: open — их
+ *  номера, stuck — номер вставшей; держать нечему — null. */
+async function checking(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, was: Stored, by: string, note: string, trace: string): Promise<{ open: number[]; stuck?: string } | null> {
+  const names = (def?.on ?? []).filter(holds).map((r) => r.name);
+  if (!names.length) return null;
+  const id = idOf(project, was.n);
+  await worked(env, w, fleet, { project, when: "done", author: by, key: id, text: `Сдан тикет ${id}: ${was.title}${note ? `\nЗаметка «сдал»: ${note}` : ""}\nТекст тикета и его заметки — ticket_list {"ticket":"${id}"}.`, trace });
+  const open = await db(env, fleet, project).all<{ n: number; state: TicketState }>(
+    "SELECT c.n, c.state FROM parents p JOIN tickets c ON c.n = p.n WHERE p.parent = ? AND c.state <> 'done' AND c.rule IN (SELECT value FROM json_each(?)) ORDER BY c.n", was.n, JSON.stringify(names),
+  );
+  if (!open.length) return null;
+  const stuck = open.find((c) => c.state === "stop");
+  return { open: open.map((c) => c.n), ...(stuck ? { stuck: idOf(project, stuck.n) } : {}) };
+}
+
+/** Замечания проверки автору, у которого тикета в работе не было: тикет на его позывной со сроком поста-проверяющего — тем же путём,
+ *  каким автору приходят комментарии человека к сайту. У проверки с тикетом автора замечания уже легли в него заметкой. */
+async function told(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef, check: Stored, text: string, trace: string): Promise<void> {
+  if (kindOf(check.by) !== "session" || (await db(env, fleet, project).first("SELECT 1 FROM parents WHERE n = ?", check.n))) return;
+  const term = def.posts[check.dest ?? ""]?.for;
+  if (!term) return;
+  try {
+    const { id } = await raise(env, w, fleet, { project, to: check.by, for: term, title: `Замечания проверки «${check.rule}»: ${check.key ?? ""}`, text: `${text}\n\nПоправь и положи снова — проверка пойдёт заново. Не согласна — сдай этот тикет с пояснением.`, by: FACTORY, trace });
+    w.log.info("замечания проверки ушли автору тикетом", { module: NAME, fleet, project, check: idOf(project, check.n), ticket: id, to: check.by });
+  } catch (e) {
+    // автора уже нет во флоте: замечания остаются в тикете проверки
+    if (!(e instanceof Refusal)) throw e;
+    w.log.warn("замечания проверки автору не ушли", { module: NAME, fleet, project, check: idOf(project, check.n), to: check.by, ...errFields(e) });
+  }
+}
+
 /* ===== Сон ===== */
 
 /** Тикеты, которых названный собирается ждать: каждый есть в этом проекте, и ни один не ждёт его самого — иначе круг не кончится. Ответ — их номера. */
@@ -560,8 +645,8 @@ async function create(env: Env, w: Outside, fleet: string, project: string, def:
   return made;
 }
 
-/** Откуда событие правила входа: срок часов, зов по имени или запрос на адрес с секретом. */
-type Source = "time" | "name" | "hook";
+/** Откуда событие правила входа: срок часов, зов по имени, запрос на адрес с секретом или работа автора. */
+type Source = "time" | "name" | "hook" | "work";
 /** Что принесло событие: ключ (нет — ключ правила или его имя), текст, файлы и кто его прислал. */
 type Found = { key?: string; text: string; files?: FileIn[]; by: string };
 
@@ -634,6 +719,36 @@ export async function event(env: Env, w: Outside, fleet: string, e: Found & { pr
   await ruleLine(env, w, fleet, e.project, rule.name, e.source, f.note ? "note" : "ticket", { text: e.text, data: { ticket: f.id, by: e.by } });
   return f;
 }
+
+/** Правило — проверка, чьего ответа автор ждёт: с событием работы и не теневое. */
+const holds = (r: RuleDef | undefined): boolean => !!r?.when && !r.shadow;
+
+/** Событие работы автора: положена версия документа, выложен сайт или сказано «сдал». Каждое правило с этим событием, под чей фильтр
+ *  работа подходит, даёт тикет своему посту-проверяющему; ключ — предмет работы: пока проверка предмета открыта, следующая его версия
+ *  ложится в неё заметкой. Тикет проверки помнит тикет, который автор держит в работе: замечания лягут туда заметкой. Работу самого
+ *  проверяющего его же пост не проверяет. Определения нет — событий нет. Ответ — номера тикетов проверок. */
+export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: RuleWhen; author: string; key: string; text: string; kind?: string; trace: string }): Promise<string[]> {
+  const a = await applied(env, fleet, e.project);
+  if (!a) return [];
+  const post = postOf(a.def.posts, e.author)?.name;
+  const rules = a.def.on.filter((r) => r.when === e.when && r.to !== post && (!r.kinds || (e.kind !== undefined && r.kinds.includes(e.kind))) && (!r.posts || (post !== undefined && r.posts.includes(post))));
+  if (!rules.length) return [];
+  const d = db(env, fleet, e.project);
+  const now = Date.now();
+  const up = kindOf(e.author) === "session" ? await d.first<{ n: number }>("SELECT n FROM tickets WHERE state = 'work' AND session = ? LIMIT 1", e.author) : null;
+  const text = `${e.text}\nАвтор: ${e.author}.\nПрочитай названное сама и отдай замечания вердиктом: ticket_set {ticket, verdict: "done", problems: [{at — где, text — что не так, что сделать и зачем}]}; замечаний нет — verdict "done" без problems. Сама ничего не правь.`;
+  const ids: string[] = [];
+  for (const rule of rules) {
+    const f = await found(env, w, fleet, e.project, a.def, rule, { key: e.key, text, by: e.author }, e.trace, now);
+    if (!f.note && up && holds(rule)) await d.run("INSERT OR IGNORE INTO parents (n, parent) VALUES (?, ?)", parse(f.id).n, up.n);
+    await ruleLine(env, w, fleet, e.project, rule.name, "work", f.note ? "note" : "ticket", { text: e.text, data: { ticket: f.id, by: e.author, when: e.when } });
+    ids.push(f.id);
+  }
+  return ids;
+}
+
+/** Замечания проверяющего одним текстом: так их читает автор — заметкой своего тикета или тикетом себе. */
+const problemsText = (rule: string, problems: Problem[]) => [`Замечания проверки «${rule}» (${problems.length}):`, ...problems.map((p) => `— ${p.at ? `${p.at}: ` : ""}${p.text}`)].join("\n");
 
 /** Правило входа с адресом: пришедший — участник проекта, правило есть и у него hook. Ответ — проект. Спрашивают «Входы» перед выдачей адреса. */
 export async function hookable(ctx: Ctx, named: string | undefined, rule: string): Promise<string> {
@@ -721,7 +836,12 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
     if (names.has(rule.name)) errors.push(`${path}.name: правило ${rule.name} уже есть`);
     names.add(rule.name);
     // вход у правила не больше чем один: срок или адрес; без входа правило зовут по имени
-    if ([rule.every, rule.cron, rule.hook].filter((x) => x !== undefined).length > 1) errors.push(`${path}: у правила не больше одного входа — every, cron или hook`);
+    if ([rule.every, rule.cron, rule.hook, rule.when].filter((x) => x !== undefined).length > 1) errors.push(`${path}: у правила не больше одного входа — every, cron, hook или when`);
+    // фильтры и «только запись» — слова проверки: без события работы им не к чему относиться
+    if (!rule.when && (rule.kinds || rule.posts || rule.shadow)) errors.push(`${path}: kinds, posts и shadow бывают у правила с when`);
+    if (rule.kinds && rule.when !== "doc") errors.push(`${path}.kinds: виды документов бывают у правила с when: doc`);
+    for (const k of rule.kinds ?? []) if (!def.kinds.some((x) => x.name === k)) errors.push(`${path}.kinds: вида ${k} нет в kinds`);
+    for (const p of rule.posts ?? []) if (!def.posts[p]) errors.push(`${path}.posts: поста ${p} нет в posts`);
     if (rule.check && rule.every === undefined && rule.cron === undefined) errors.push(`${path}.check: проверка бывает у правила со сроком`);
     if (rule.tz && !rule.cron) errors.push(`${path}.tz: часовой пояс бывает у cron`);
     if (rule.cron)
@@ -791,7 +911,7 @@ export const factory: Module = {
       return { tickets: rows.map((s) => ticket(project, s, def, busy)) };
     },
 
-    async "ticket.set"(i: { ticket: string; verdict?: Verdict; note?: string; to?: string; for?: string; resume?: boolean; drop?: boolean; in?: string; after?: string[]; first?: boolean }, ctx) {
+    async "ticket.set"(i: { ticket: string; verdict?: Verdict; note?: string; problems?: Problem[]; to?: string; for?: string; resume?: boolean; drop?: boolean; in?: string; after?: string[]; first?: boolean }, ctx) {
       const { project, n } = parse(i.ticket);
       await member(ctx, project);
       const d = db(ctx.env, ctx.fleet, project);
@@ -803,8 +923,11 @@ export const factory: Module = {
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
       const by = ctx.who.addr;
       const now = Date.now();
-      const note = i.note ?? "";
       const w = outside(ctx);
+      // тикет проверки — тикет правила с событием работы: его «сдал» несёт замечания автору
+      const rule = def?.on.find((r) => r.name === was.rule && r.when);
+      if (i.problems && !(rule && i.verdict === "done")) throw new Refusal("bad_input", "problems — замечания проверяющего: их несёт только «сдал» тикета проверки");
+      const note = [i.note, i.problems && problemsText(rule!.name, i.problems)].filter(Boolean).join("\n");
       const { move, planned } = mover(ctx.env, ctx.fleet, project, def, was, by, now);
       /** Отказ, если пришедшему это с тикетом нельзя. */
       const no = (act: TicketAct) => {
@@ -825,8 +948,19 @@ export const factory: Module = {
             throw new Refusal("unread", `к тикету ${i.ticket} пришли заметки, которых ты ещё не видела. Учти их и сдай снова.\n${pack(i.ticket, fresh)}`);
           }
         }
+        // «сдал» сессии ждёт проверяющих её работы: сначала проверки события «сдал», потом — есть ли у тикета проверки без итога.
+        // Проверка встала — тикет встаёт следом; идут — спит с отложенным «сдал»; тикет самой проверки никто не проверяет
+        const held = i.verdict === "done" && kindOf(by) === "session" && !rule ? await checking(ctx.env, w, ctx.fleet, project, def, was, by, note, ctx.trace) : null;
+        if (held?.stuck) ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: "stop", note: `проверка ${held.stuck} встала`, by }, now));
+        else if (held) {
+          s = await move("state = 'wait', target = ?, session = NULL, until = NULL, start = NULL", [by], "done", note);
+          const open = await d.all<{ n: number }>(`INSERT OR IGNORE INTO waits (n, blocker) SELECT ?, n FROM tickets WHERE n IN (${held.open.map(() => "?").join(", ")}) AND state IN ('ready', 'work', 'wait') RETURNING blocker AS n`, n, ...held.open);
+          word = "checking";
+          // проверяющие успели ответить, пока вердикт записывался: ждать некого
+          if (!open.length && (await close(ctx.env, w, ctx.fleet, project, def, n, { by, text: note }, now))) s = { ...s, state: "done" };
+        }
         // возврат от машины сессии — проверка поста не прошла: тикет остаётся у той же сессии
-        ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: i.verdict, note, by, same: kindOf(by) === "machine" }, now));
+        else ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: i.verdict, note, by, same: kindOf(by) === "machine" }, now));
       } else if (i.in || i.after) {
         // сессия усыпляет тикет, который ведёт: место свободно, тикет вернётся ей — с итогом названных тикетов или по сроку, что раньше
         if (was.state !== "work") throw new Refusal("bad_state", `тикет ${i.ticket} — ${was.state}: усыпляют тикет в работе`);
@@ -870,7 +1004,7 @@ export const factory: Module = {
           word = "note";
         }
       }
-      ctx.after(settle(ctx.env, w, ctx.fleet, project, def, was, s, word, by, note, ctx.trace));
+      ctx.after(settle(ctx.env, w, ctx.fleet, project, def, was, s, word, by, note, ctx.trace, !!i.problems).then(() => (i.problems && holds(rule) ? told(ctx.env, w, ctx.fleet, project, def!, was, note, ctx.trace) : undefined)));
       return { id: i.ticket, state: s.state };
     },
 
