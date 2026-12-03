@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,3 +37,6 @@ func waitGone(pid int) {
 		}
 	}
 }
+
+// ownSession — процесс уходит в свою сессию ОС: вне группы процессов родителя.
+func ownSession(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
