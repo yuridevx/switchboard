@@ -300,26 +300,5 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
 </table>
 </section>
 </main>
-<script>
-(function(){
-  var tip=null;
-  function close(){if(tip){tip.remove();tip=null}}
-  document.addEventListener('click',function(e){
-    var el=e.target.closest?e.target.closest('[data-tip]'):null;
-    close();
-    if(!el)return;
-    tip=document.createElement('div');tip.className='tip';tip.textContent=el.getAttribute('data-tip');
-    document.body.appendChild(tip);
-    var r=el.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight,vw=document.documentElement.clientWidth;
-    var cx=r.left+r.width/2,left=Math.max(8,Math.min(cx-w/2,vw-w-8));
-    var up=r.top-h-10>0;
-    tip.classList.add(up?'up':'down');
-    tip.style.left=(left+window.scrollX)+'px';
-    tip.style.top=((up?r.top-h-10:r.bottom+10)+window.scrollY)+'px';
-    tip.style.setProperty('--ax',(cx-left)+'px');
-  });
-  window.addEventListener('scroll',close,{passive:true});
-})();
-</script>
 </body>
 </html>
