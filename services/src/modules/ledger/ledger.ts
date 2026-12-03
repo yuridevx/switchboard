@@ -1,6 +1,6 @@
 // Журнал флота: выкладки, входы, сбои частей.
 import { ledgerAdd, ledgerRead, type LedgerEvent, newId, type Who } from "@sb/protocol";
-import { type Env, type Module, on } from "../../env.ts";
+import { type Env, type Module, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 import { PART_FAILS, partFailed } from "../obs/contract.ts";
 
@@ -41,13 +41,13 @@ const visible = (who: Who) => (s: Stored) => who.admin || !s.machine || who.mach
 export const ledger: Module = {
   name: NAME,
   handlers: [
-    on(ledgerAdd, async (i, ctx) => {
+    handle(ledgerAdd, async (i, ctx) => {
       await record(ctx.env, ctx.fleet, { ...i, who: ctx.who.addr, trace: ctx.trace });
       // сбой части — ещё и в наблюдение: сводка здоровья и оповещение админам
       if (PART_FAILS.includes(i.what)) ctx.after(partFailed(ctx.env, ctx.fleet, ctx, { what: i.what, who: ctx.who.addr, machine: i.machine, text: i.text }));
       return {};
     }),
-    on(ledgerRead, async (i, ctx) => {
+    handle(ledgerRead, async (i, ctx) => {
       const limit = Math.min(i.limit ?? 100, 500);
       // after — чтение вперёд: события новее этого времени, от старых к новым
       const forward = i.after !== undefined;

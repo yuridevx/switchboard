@@ -3,7 +3,7 @@
 // новый отзывает прежний. Правил модуль не знает: есть ли у проекта правило с таким именем, отвечает «Фабрика».
 // События приложения GitHub флота приходят сюда же — на /github/<флот>: подпись сверяет и событие разбирает служба GitHub, вердикт тикетам даёт «Фабрика».
 import { errFields, type FileIn, hookUrl, MAX_FRAME, newId, Refusal, sha256hex } from "@sb/protocol";
-import { log, on, outbound, type Deps, type Env, type Module, type Outside } from "../../env.ts";
+import { log, handle, outbound, type Deps, type Env, type Module, type Outside } from "../../env.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { event, hookable } from "../factory/contract.ts";
@@ -112,7 +112,7 @@ export async function githubHook(req: Request, env: Env, deps: Deps): Promise<Re
 export const hooks: Module = {
   name: NAME,
   handlers: [
-    on(hookUrl, async (i, ctx) => {
+    handle(hookUrl, async (i, ctx) => {
       const project = await hookable(ctx, i.project, i.name);
       const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
       const now = Date.now();
