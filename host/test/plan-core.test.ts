@@ -47,7 +47,8 @@ describe("план v2: запуск Host", () => {
   it("процесс у держателя без сессии убит, в журнале orphan_kill с позывным", async () => {
     const holders = new FakeHolders();
     const ghost = await holders.addProcess("ghost@laptop");
-    st = await stand({ holders });
+    // в базе есть своя сессия: пустая база при живых процессах — отказ старта, а не снятие (эталон 4 хранилища)
+    st = await stand({ holders, sessions: [{ callsign: "own@laptop", stopped: true }] });
     expect(ghost.alive).toBe(false);
     expect(logged("orphan_kill")[0]).toMatchObject({ callsign: "ghost@laptop" });
     expect(String(logged("orphan_kill")[0]!.why)).toContain(String(ghost.pid));

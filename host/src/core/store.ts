@@ -1,5 +1,8 @@
 // Хранилище Host: один файл встроенной базы store/host.db. Строка на «хозяин × сессия»: правка одной сессии пишет одну строку.
-// Пишет в базу только этот Host: файл открыт с исключительным замком — второй Host на той же папке данных не стартует.
+// Пишет в базу только этот Host: замок берётся записью на старте и держится до выхода — второй Host на той же папке данных не стартует.
+// Папка базы — только её: чтение файла базы тем же процессом сняло бы замок на Linux, поэтому состояние живого Host читают копией файла.
+// Синхронизация обычная (synchronous = normal): падение Host база переживает целиком; при отключении питания могут пропасть последние записи —
+// процессы сессий тогда тоже мертвы. Синхронизация каждой записи стоит 5 мс и держала бы весь Host.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -36,10 +39,11 @@ export type CoreRecord = {
    *  очистка и смена харнеса разговор флота не меняют; у копии он новый */
   talk?: string;
   seq?: number;
-  /** очередь ввода: входящие, которые ход ещё не взял, по номеру сообщения — когда приняты и запись, которой они станут.
-   *  Процесс переживает подмену Host, и взять их может уже при новом */
-  waiting?: Record<string, { at: number; rec: EngineRecord }>;
 };
+
+/** Принятый ввод, который ход ещё не взял: когда принят и запись разговора, которой он станет. Строка базы на сообщение:
+ *  процесс переживает подмену Host, и взять сообщение может уже при новом. */
+export type Waiting = { at: number; rec: EngineRecord };
 
 /** Постоянный номер новой сессии. */
 export const newSid = (): string => `s-${randomUUID()}`;
@@ -54,7 +58,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
 
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true });
@@ -63,12 +67,19 @@ export class Disk {
     if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает агент командой --move при остановленном Host`);
     this.db = new DatabaseSync(join(dir, "host.db"));
     try {
-      this.db.exec("pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = full");
+      this.db.exec("pragma busy_timeout = 0; pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = normal");
+      // замок — сейчас, записью: до связи с флотом и до держателей
+      this.db.exec("begin immediate; create table if not exists lock (at integer); commit");
       const { user_version: version } = this.db.prepare("pragma user_version").get() as { user_version: number };
       if (version !== 0 && version !== SCHEMA) throw new StoreError(`база ${join(dir, "host.db")}: схема ${version}, этому Host нужна ${SCHEMA}`);
       this.db.exec(`
         create table if not exists session (sid text primary key, callsign text not null unique, rec text not null) without rowid;
         create table if not exists section (owner text not null, sid text not null, value text not null, primary key (owner, sid)) without rowid;
+        create table if not exists input (sid text not null, id text not null, n integer not null, value text not null, primary key (sid, id)) without rowid;
+        create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
+        create index if not exists talk_msg on talk (talk, msg) where msg is not null;
+        create index if not exists talk_src on talk (src) where src is not null;
+        create table if not exists talk_file (file text primary key, size integer not null) without rowid;
         pragma user_version = ${SCHEMA}`);
     } catch (e) {
       this.db.close();
@@ -84,6 +95,10 @@ export class Disk {
       putRec: this.db.prepare("insert into session (sid, callsign, rec) values (?, ?, ?) on conflict (sid) do update set callsign = excluded.callsign, rec = excluded.rec"),
       delRec: this.db.prepare("delete from session where sid = ?"),
       delSections: this.db.prepare("delete from section where sid = ?"),
+      inputs: this.db.prepare("select id, value from input where sid = ? order by n"),
+      putInput: this.db.prepare("insert into input (sid, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where sid = ?), ?) on conflict do update set value = excluded.value"),
+      delInput: this.db.prepare("delete from input where sid = ? and id = ?"),
+      delInputs: this.db.prepare("delete from input where sid = ?"),
     };
   }
 
@@ -108,12 +123,26 @@ export class Disk {
     };
   }
 
-  /** Сессии больше нет: её запись и разделы у всех модулей — одной операцией. */
+  /** Принятый ввод сессии по порядку приёма: номер сообщения и строка. */
+  inputs(sid: string): Array<[string, Waiting]> {
+    return (this.q.inputs.all(sid) as Array<{ id: string; value: string }>).map((r) => [r.id, JSON.parse(r.value) as Waiting]);
+  }
+
+  putInput(sid: string, id: string, w: Waiting): void {
+    this.q.putInput.run(sid, id, sid, JSON.stringify(w));
+  }
+
+  dropInput(sid: string, id: string): void {
+    this.q.delInput.run(sid, id);
+  }
+
+  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. */
   dropSession(sid: string): void {
     this.db.exec("begin");
     try {
       this.q.delRec.run(sid);
       this.q.delSections.run(sid);
+      this.q.delInputs.run(sid);
       this.db.exec("commit");
     } catch (e) {
       this.db.exec("rollback");

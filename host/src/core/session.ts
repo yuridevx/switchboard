@@ -8,7 +8,7 @@ import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
 import type { Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
-import type { CoreRecord } from "./store.ts";
+import type { CoreRecord, Waiting } from "./store.ts";
 
 const INIT_MS = 60_000; // предел готовности процесса: как initializeTimeoutMs у startup() SDK — у query() своего предела нет
 const STEP_MS = 30_000;
@@ -44,9 +44,11 @@ export class Session {
   private turnEnds: Array<() => void> = [];
   private changed: Array<() => void> = [];
   private sent = "";
-  /** номера сообщений, положенных во ввод: их запись ведёт ядро, эхо процесса записью не становится. Входящие, которые ход ещё не взял,
-   *  лежат в записи сессии (rec.waiting): записью входящее становится, когда ход его взял, — в том числе при новом Host */
+  /** номера сообщений, положенных во ввод: их запись ведёт ядро, эхо процесса записью не становится */
   private said: Set<string>;
+  /** очередь ввода: входящие, которые ход ещё не взял, по порядку приёма — строки базы. Записью входящее становится, когда ход его взял, —
+   *  в том числе при новом Host */
+  private waiting: Map<string, Waiting>;
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
   private lastCall: { account?: string; status: number; why?: string } | undefined;
   private views = new Map<Module, SessionApi>();
@@ -55,7 +57,8 @@ export class Session {
     this.k = k;
     this.rec = rec;
     this.state = rec.stopped ? "stopped" : "starting";
-    this.said = new Set(Object.keys(rec.waiting ?? {}));
+    this.waiting = new Map(k.disk.inputs(rec.sid));
+    this.said = new Set(this.waiting.keys());
   }
 
   get callsign(): string {
@@ -110,7 +113,7 @@ export class Session {
           self.sync();
         },
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
-        queue: () => Object.entries(self.rec.waiting ?? {}).map(([id, w]) => self.queued(id, w)),
+        queue: () => [...self.waiting].map(([id, w]) => self.queued(id, w)),
         forget: (id) => self.drop([id]),
         mark: (m) => self.record({ kind: "mark", ...(m.what === "open" ? { harness: self.harness } : {}), ...m }),
         called: (c) => void (self.lastCall = c),
@@ -157,7 +160,7 @@ export class Session {
     this.rec.state = state;
     this.rec.error = state === "failed" ? error : undefined;
     // процесса нет — очереди ввода у него тоже нет: принятое и не взятое ушло вместе с ним
-    if (state === "stopped" || state === "failed") this.drop(Object.keys(this.rec.waiting ?? {}));
+    if (state === "stopped" || state === "failed") this.drop([...this.waiting.keys()]);
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
     if (isBusy(state) && !isBusy(was)) this.answered = false;
@@ -195,8 +198,8 @@ export class Session {
       // Ввод без названного номера — команда Host самому харнесу: записью становится сразу
       if (o.uuid) {
         const w = { at: this.k.clock.now(), rec };
-        this.rec.waiting = { ...this.rec.waiting, [id]: w };
-        this.save();
+        this.waiting.set(id, w);
+        this.k.disk.putInput(this.rec.sid, id, w);
         this.tell(this.queued(id, w));
       } else this.record(rec);
     }
@@ -360,12 +363,12 @@ export class Session {
     }
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
-      const w = this.rec.waiting?.[id];
+      const w = this.waiting.get(id);
       if (!w) continue;
-      const { [id]: _taken, ...rest } = this.rec.waiting!;
-      this.rec.waiting = Object.keys(rest).length ? rest : undefined;
+      // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       this.record(w.rec);
-      this.save();
+      this.waiting.delete(id);
+      this.k.disk.dropInput(this.rec.sid, id);
     }
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
@@ -505,7 +508,7 @@ export class Session {
     this.save();
     // ждавшие сообщения были к разговору, которого больше нет
     this.inbox.length = 0;
-    this.drop(Object.keys(this.rec.waiting ?? {}));
+    this.drop([...this.waiting.keys()]);
     if (run) await this.shut(run, false);
     await this.launch("resume");
   }
@@ -518,12 +521,11 @@ export class Session {
 
   /** Снять с очереди ввода то, что ход уже не возьмёт: записью оно не станет, зрителям — «снято». */
   private drop(ids: string[]): void {
-    const left = { ...this.rec.waiting };
-    const gone = ids.filter((id) => id in left);
-    if (!gone.length) return;
-    for (const id of gone) delete left[id];
-    this.rec.waiting = Object.keys(left).length ? left : undefined;
-    this.save();
+    const gone = ids.filter((id) => this.waiting.has(id));
+    for (const id of gone) {
+      this.waiting.delete(id);
+      this.k.disk.dropInput(this.rec.sid, id);
+    }
     for (const id of gone) this.tell({ t: "queue", id, status: "cancelled" });
   }
 

@@ -383,6 +383,8 @@ export class Kernel {
     this.refuseStart(this.gate());
     const files = this.holders.files();
     const recs = this.disk.records();
+    // база пуста, а процессы сессий живы: стёртая или неперенесённая база — Host принял бы их за чужие и снял
+    if (!recs.length && files.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${files.map((f) => f.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
     // место записи разговора — из файла разговора: прежний Host мог уйти, не сохранив счёт
     const places = this.talk.last(new Set(recs.flatMap((r) => (r.talk ? [r.talk] : []))));
     for (const rec of recs) {
