@@ -163,6 +163,7 @@ describe("договор машины", () => {
         holder.in = u.seq;
         holder.pipe += new TextDecoder().decode(u.bytes);
       });
+      expect(sentHex.length % 2, "эталон — целые байты: Go нечётную строку не разберёт").toBe(0);
       feed(Buffer.from(sentHex, "hex"));
     };
     connect(c.first.sentHex);
