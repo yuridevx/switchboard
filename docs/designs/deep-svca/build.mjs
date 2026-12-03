@@ -102,18 +102,20 @@ function jobs(m) {
     return `<g class="axis" data-tip="${esc(`${j.name} — ${j.score} из 5. ${j.why} Где: ${j.where}.`)}"><rect x="${x + 4}" y="${y + 2}" width="368" height="30" rx="6" class="row"/><text x="${x + 16}" y="${y + 22}" class="cap">${esc(j.name)}</text>${dots(j.score, x + 250, y + 17, 4.5, 13)}<text x="${x + 322}" y="${y + 22}" class="sub">${j.score} из 5</text></g>`;
   }).join("")}</svg>`;
 }
-const task = (t, n) => `<div class="task" data-tip="${esc(`${t.what}. Где: ${t.where}. Почему: ${t.why}. Как проверить: ${t.check}. Номер задачи: ${t.id.replace(/-(\d+)$/, " № $1")}.${t.after.length ? ` Сначала: ${t.after.map((a) => a.replace(/-(\d+)$/, " № $1")).join(", ")}.` : ""}`)}">
+const task = (t, n) => `<div class="task" data-tip="${esc(tipOf(t))}">
   <span class="n">${n}</span><span class="sev" title="${esc(t.severity)}">${SEV[t.severity]}</span><span class="what">${esc(t.title ?? t.what)}</span><span class="size">${t.size}</span><span class="own${t.owner === "свободна" ? "" : " flow"}">${esc(t.owner)}</span></div>`;
+const tipOf = (t) => `${t.what}. Где: ${t.where}. Почему: ${t.why}. Как проверить: ${t.check}. Размер ${t.size}, ${t.owner}, ${t.severity}.${t.after.length ? ` Сначала: ${t.after.map((a) => a.replace(/^svca-/, "").replace(/-(\d+)$/, " № $1")).join(", ")}.` : ""}`;
+const chip = (t, n) => `<span class="chip${t.owner === "свободна" ? "" : " flow"}" data-tip="${esc(tipOf(t))}">${SEV[t.severity]} ${n} · ${t.size}</span>`;
 const violation = (v) => `<div class="viol" data-tip="${esc(`Основание: ${v.where}.`)}"><span class="sev">✕</span><span class="what">${esc(v.what)}</span></div>`;
 
 const card = (m) => `<section data-block id="m-${key(m)}" class="card">
   <h2>${esc(human(m.name))} <svg class="score" viewBox="0 0 84 16" role="img" aria-label="${m.score} из 5">${dots(m.score, 8, 8)}</svg><span class="of">${m.score} из 5</span></h2>
   <p class="job">${esc(m.job)}.</p>
   ${boundary(m)}
-  ${m.violations.length ? `<h3>Нарушения границы</h3>${m.violations.map(violation).join("")}` : ""}
+  ${m.violations.length ? `<details><summary>Нарушения границы — ${m.violations.length}</summary>${m.violations.map(violation).join("")}</details>` : ""}
   <h3>Качество по осям</h3>${axes(m)}
   ${jobs(m)}
-  <h3>Задачи качества — ${m.tasks.length}</h3>${m.tasks.map((t, i) => task(t, i + 1)).join("")}
+  <h3>Задачи качества — ${m.tasks.length}</h3><div class="chips">${m.tasks.map((t, i) => chip(t, i + 1)).join("")}</div><details><summary>списком</summary>${m.tasks.map((t, i) => task(t, i + 1)).join("")}</details>
 </section>`;
 
 function council() {
@@ -122,9 +124,9 @@ function council() {
   const who = [["neon", "Gemini Neon"], ["astra", "GPT Astra"], ["fable", "Fable"]];
   return `<section data-block id="council" class="card"><h2>Совет трёх моделей</h2>
   <svg viewBox="0 0 760 ${40 + who.length * 34}" role="img" aria-label="Оценки совета по кругам">
-  ${Array.from({ length: rounds }, (_, r) => `<text x="${300 + r * 120}" y="22" class="sub">круг ${r + 1}</text>`).join("")}
+  <g class="axis" data-tip="${esc([c.council.changes, c.council.dissent && `Несогласие: ${c.council.dissent}`].filter(Boolean).join(" "))}"><rect x="4" y="2" width="752" height="26" rx="6" class="row"/><text x="16" y="20" class="sub">что изменил совет — нажми</text>${Array.from({ length: rounds }, (_, r) => `<text x="${300 + r * 120}" y="20" class="sub">круг ${r + 1}</text>`).join("")}</g>
   ${who.map(([k, name], i) => `<g class="axis" data-tip="${esc(c.council.tips?.[k] ?? name)}"><rect x="4" y="${32 + i * 34}" width="752" height="30" rx="6" class="row"/><text x="16" y="${52 + i * 34}" class="cap">${name}</text>${(s[k] ?? []).map((v, r) => `<text x="${300 + r * 120}" y="${52 + i * 34}" class="name">${v === null ? "нет оценки" : `${v} из 10`}</text>`).join("")}</g>`).join("")}
-  </svg>${c.council.dissent ? `<p class="job">Несогласие: ${esc(c.council.dissent)}</p>` : ""}${c.council.changes ? `<p class="job">${esc(c.council.changes)}</p>` : ""}</section>`;
+  </svg></section>`;
 }
 
 const total = c.modules.reduce((n, m) => n + m.tasks.length, 0), lines = c.modules.reduce((n, m) => n + m.lines, 0);
@@ -149,13 +151,14 @@ circle.on{fill:var(--on)}circle.off{fill:var(--off)}.row{fill:var(--soft)}.step{
 .task,.viol{display:flex;gap:8px;align-items:baseline;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:4px 0;font-size:13.5px}
 .task .n{color:var(--mute);min-width:1.2em}.sev{min-width:1em;text-align:center}.what{flex:1}.size{font-weight:600;color:var(--mute)}.own{font-size:12px;color:var(--mute);white-space:nowrap}.own.flow{color:var(--flow);background:var(--flowbg);border-radius:6px;padding:0 6px}
 .viol{border-color:var(--bad);background:var(--badbg)}.viol .sev{color:var(--bad)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}.chip{border:1px solid var(--line);border-radius:8px;padding:4px 9px;font-size:13px;background:var(--soft)}.chip.flow{color:var(--flow);background:var(--flowbg)}.chip:hover{border-color:var(--on)}details summary{cursor:pointer;color:var(--mute);font-size:13px;margin:6px 0}
 .legend{font-size:12.5px;color:var(--mute);display:flex;gap:14px;flex-wrap:wrap;margin:8px 0 0}
 </style></head><body><main>
 <section data-block id="overview" class="card">
 <h1>Разбор вглубь: модули служб</h1>
 <p class="lead">Шесть модулей, ${lines} строк прочитано целиком, ${total} задач качества. Нажми на узел, стрелку, ось или задачу — пояснение с основанием в коде.</p>
 ${overview()}
-<div class="legend"><span>●●●○○ оценка из 5</span><span>◆ потеря данных</span><span>● гонка</span><span>■ граница</span><span>○ прочее</span><span>S до 50 строк · M до 300</span></div>
+<div class="legend"><span>●●●○○ оценка из 5</span><span>◆ потеря данных</span><span>● гонка</span><span>■ граница</span><span>○ прочее</span><span>S до 50 строк · M до 300</span><span>жёлтая плашка — задача ведущего потока</span></div>
 </section>
 <section data-block id="heavy" class="card"><h2>Три самые тяжёлые находки</h2><div class="heavies">${HEAVY.map(heavy).join("")}</div></section>
 ${council()}
