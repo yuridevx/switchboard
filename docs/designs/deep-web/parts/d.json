@@ -1,0 +1,951 @@
+[
+ {
+  "name": "web/api.ts",
+  "path": "web/src/api.ts",
+  "lines": 93,
+  "job": "Провод страницы: выбирает мок или адрес флота, хранит пропуск, принимает приглашение и показывает отказы действий — четыре дела в одном файле",
+  "gives": [
+   "api (Api, let)",
+   "mock (Mock|null, let)",
+   "connect()",
+   "fleetBase",
+   "isMock",
+   "keyStore {get,set,clear}",
+   "mirror()",
+   "putBytes()",
+   "inviteInHash()",
+   "inviteFrom()",
+   "acceptInvite()",
+   "sayError()",
+   "sayWord (реэкспорт lib/words)",
+   "act()",
+   "quietly()"
+  ],
+  "calledBy": [
+   "web/main",
+   "web/shell",
+   "web/session",
+   "web/lib",
+   "web/screens/fleet",
+   "web/screens/settings",
+   "web/screens/docs",
+   "web/screens/archive",
+   "web/screens/Archive",
+   "web/screens/Docs",
+   "web/screens/Factory",
+   "web/screens/Observe",
+   "web/screens/Work"
+  ],
+  "calls": [
+   "protocol/client.ts",
+   "protocol/contracts/fleet.ts",
+   "web/lib",
+   "web/store",
+   "web/mock"
+  ],
+  "violations": [
+   {
+    "what": "Сборка прода принимает ?fleet=<любой адрес> и шлёт туда пропуск из localStorage: Bearer в POST /call и key в hello сокета; тот же адрес пишется сервис-воркеру. Ссылка на страницу флота с чужим ?fleet уносит пропуск",
+    "where": "web/src/api.ts:12"
+   },
+   {
+    "what": "Мок флота импортирован статически и едет в сборку прода (≈3,4 тыс. строк web/src/mock и картинка); ?mock на проде показывает выдуманный флот без единого знака, что это мок",
+    "where": "web/src/api.ts:6"
+   },
+   {
+    "what": "Пропуск хранится в двух местах: localStorage sb2.key и копия в IndexedDB для сервис-воркера; копию досинхронизирует вход повторной записью keyStore.set(keyStore.get())",
+    "where": "web/src/api.ts:23"
+   },
+   {
+    "what": "Круг модулей: api → lib (kv, words), lib/files → api",
+    "where": "web/src/api.ts:4"
+   },
+   {
+    "what": "Провод знает состояние связи из стора картины (useFleet.link), чтобы решить, показывать ли тост",
+    "where": "web/src/api.ts:82"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 2,
+    "why": "Выбор провода, хранилище пропуска, разбор и приём приглашения, тосты отказов — четыре дела; меняются по разным причинам",
+    "where": "web/src/api.ts:16"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "api и mock — изменяемые экспорты let, connect() зовётся дважды за вход; приглашение декодируется дважды (вход и acceptInvite) — скрытая договорённость о форме секрета",
+    "where": "web/src/api.ts:60"
+   },
+   "dups": {
+    "score": 3,
+    "why": "Разбор invite= тремя регулярками в двух функциях; пропуск в двух хранилищах; кадр ответа из уведомления сервис-воркер собирает руками мимо createApi",
+    "where": "web/src/api.ts:45"
+   },
+   "dead": {
+    "score": 4,
+    "why": "mirror экспортирован, снаружи его никто не зовёт (grep: только api.ts)",
+    "where": "web/src/api.ts:23"
+   },
+   "errors": {
+    "score": 4,
+    "why": "act: отказ — красный тост с запросом и причиной, без повторов; quietly — закрытый список из двух запросов, остальное бросает. По уставу. Запись в хранилище глотается с комментарием",
+    "where": "web/src/api.ts:89"
+   },
+   "concurrency": {
+    "score": 4,
+    "why": "Таймеров нет; предел вызова даёт общий клиент (within CALL_MS). putBytes — fetch без предела",
+    "where": "web/src/api.ts:31"
+   },
+   "nosnapshot": {
+    "score": 3,
+    "why": "Копия пропуска и адреса для сервис-воркера: хозяин есть (keyStore), признака устаревания нет — сбой записи IndexedDB глотается, воркер ответит старым пропуском",
+    "where": "web/src/api.ts:23"
+   },
+   "tests": {
+    "score": 2,
+    "why": "Закреплено: act и quietly (shell/failed.test.tsx), inviteFrom (screens.test.tsx). НЕ покрыто: выбор fleetBase (?fleet, ?mock, VITE_FLEET), keyStore и mirror, connect, acceptInvite, inviteInHash с уже принятым приглашением — gate.plan.test.tsx подменяет api.ts целиком",
+    "where": "web/src/shell/gate.plan.test.tsx:19"
+   }
+  },
+  "score": 2,
+  "reasons": [
+   "?fleet в сборке прода отдаёт пропуск чужому адресу (api.ts:12, 40)",
+   "Четыре дела в одном файле, вход страницы без единого своего теста",
+   "Мок едет в прод статическим импортом, пропуск — в двух хранилищах"
+  ],
+  "tasks": [
+   {
+    "id": "web-api-1",
+    "what": "Адрес флота из ?fleet принимать только в сборке разработки (import.meta.env.DEV); в сборке с VITE_FLEET адрес — только свой",
+    "where": "web/src/api.ts:12",
+    "why": "граница: пропуск уходит на адрес из ссылки",
+    "check": "тест: сборочный флаг прод + ?fleet=https://x → fleetBase === location.origin; до правки — https://x",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-api-2",
+    "what": "Мок грузить динамическим import() под isMock: connect становится async, в основном куске сборки мока нет",
+    "where": "web/src/api.ts:6",
+    "why": "граница: стенд в сборке прода (гейт числит web/src/mock стендом, tools/gate/gate.mjs:77)",
+    "check": "замер: в dist основной кусок не содержит строки createMock; размер куска до и после",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-api-3",
+    "what": "Пропуск держать в одном хранилище — IndexedDB (его читает и воркер); убрать mirror и повторную запись keyStore.set(keyStore.get())",
+    "where": "web/src/api.ts:16",
+    "why": "дубль состояния: sb2.key и kv key",
+    "check": "тест: после keyStore.set сбой IndexedDB виден страницей (вход не «ready»); grep mirror — 0",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-api-4",
+    "what": "Приглашение декодировать один раз — в inviteInHash; acceptInvite берёт готовое",
+    "where": "web/src/api.ts:60",
+    "why": "понятность: двойной decodeURIComponent (Gate.tsx:118 и api.ts:60)",
+    "check": "тест: приглашение с «%25» в секрете доходит до redeem без изменений; до правки — искажено",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-api-5",
+    "what": "Тест выбора провода и входа: ?mock, VITE_FLEET=origin, пропуск из хранилища уходит в httpTransport, принятое приглашение второй раз не предъявляется",
+    "where": "web/src/api.ts:35",
+    "why": "тесты: вход страницы не закреплён",
+    "check": "новый api.test.ts падает при поломке fleetBase или usedInvite",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/store",
+  "path": "web/src/store/fleet.ts",
+  "lines": 40,
+  "job": "Картина флота на странице: стор из кадров снимка и изменений и выборки по ней",
+  "gives": [
+   "useFleet (Picture + link + apply + setLink)",
+   "applyFrame, emptyPicture (реэкспорт protocol)",
+   "machineOfCall()",
+   "nameOfCall()",
+   "waitsYou()",
+   "isMine()",
+   "byUrgency()"
+  ],
+  "calledBy": [
+   "web/api.ts",
+   "web/main",
+   "web/lib",
+   "web/shell",
+   "web/session",
+   "web/screens/fleet",
+   "web/screens/settings",
+   "web/screens/archive",
+   "web/screens/Archive",
+   "web/screens/Docs",
+   "web/screens/Factory",
+   "web/screens/Machine",
+   "web/screens/Observe",
+   "web/screens/Work"
+  ],
+  "calls": [
+   "protocol/picture.ts",
+   "protocol/client.ts"
+  ],
+  "violations": [
+   {
+    "what": "Состояние связи лежит в двух сторах: useFleet.link и useLink.state; оба пишет один обработчик onState",
+    "where": "web/src/shell/link.ts:31"
+   },
+   {
+    "what": "Стор не владеет своей подпиской: сокет открывает и кадры в него кладёт оболочка (shell/link.ts), стор — пассивная копия",
+    "where": "web/src/shell/link.ts:25"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 4,
+    "why": "Стор и чистые выборки по картине; лишнее — поле link (связь, а не картина)",
+    "where": "web/src/store/fleet.ts:8"
+   },
+   "clarity": {
+    "score": 4,
+    "why": "40 строк, имена по делу; isMine по окончанию строки s.by.endsWith(me.person) — договорённость о форме адреса устройства",
+    "where": "web/src/store/fleet.ts:32"
+   },
+   "dups": {
+    "score": 3,
+    "why": "Связь в двух сторах; условие «открыл я» повторено дословно в lib/work.ts:118 (whyMine)",
+    "where": "web/src/store/fleet.ts:32"
+   },
+   "dead": {
+    "score": 4,
+    "why": "nameOfCall не зовёт никто (grep по web/src — 0)",
+    "where": "web/src/store/fleet.ts:20"
+   },
+   "errors": {
+    "score": 5,
+    "why": "Ошибок не глотает: чистые функции и стор",
+    "where": "web/src/store/fleet.ts:10"
+   },
+   "concurrency": {
+    "score": 5,
+    "why": "Таймеров и гонок нет: кадры применяются по порядку сокета",
+    "where": "web/src/store/fleet.ts:13"
+   },
+   "nosnapshot": {
+    "score": 4,
+    "why": "Копия картины по подписке: хозяин — объект флота, снимок при каждом подключении заменяет всё (picture.ts:13), обрыв виден полосой «данные на ЧЧ:ММ» (Shell.tsx:99). Лампы строк при обрыве остаются прежними — знак один, полоса",
+    "where": "protocol/src/picture.ts:13"
+   },
+   "tests": {
+    "score": 4,
+    "why": "Закреплено: снимок, изменение, null убирает сессию; waitsYou; isMine (web.test.ts:89–117). НЕ покрыто: byUrgency, цикл в isMine (seen), setLink",
+    "where": "web/src/web.test.ts:98"
+   }
+  },
+  "score": 4,
+  "reasons": [
+   "Маленький и чистый: разбор кадров — общий, из договора",
+   "Связь хранится дважды — здесь и в оболочке",
+   "Мёртвый nameOfCall и повтор правила «моя сессия» в lib/work"
+  ],
+  "tasks": [
+   {
+    "id": "web-store-1",
+    "what": "Убрать link из стора картины: связь — только useLink; читатели (Shell, Find, api.act) берут её оттуда",
+    "where": "web/src/store/fleet.ts:8",
+    "why": "дубль состояния: useFleet.link и useLink.state",
+    "check": "grep setLink — 0; тест failed.test «связи нет — тоста нет» проходит на useLink",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-store-2",
+    "what": "Удалить nameOfCall; whyMine зовёт isMine вместо повтора условия",
+    "where": "web/src/store/fleet.ts:20",
+    "why": "мёртвый код и дубль логики (lib/work.ts:118)",
+    "check": "typecheck зелёный; тест iter2 whyMine проходит",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/lib",
+  "path": "web/src/lib",
+  "lines": 1200,
+  "job": "Общая папка страницы: правила списков (работа, аккаунты, фабрика), слова и время, хранилища устройства, пуши, файлы и готовые виджеты — сборная папка без одного дела",
+  "gives": [
+   "accounts: columns, metersOf, meterOf, limitTone, KIND_WORD",
+   "browser: browserLacks",
+   "comments: startComments, drafts",
+   "DeleteTyped",
+   "drag: useRowDrag",
+   "factory: слова и порядок тикетов (stateWord, ofDoer, sleepWord, ruleWord, targetsOf, postStep)",
+   "files: upload, download, useBytes, sha256",
+   "journal: journalWord",
+   "kv: kvSet, kvGet",
+   "local: useLocal, getLocal, setLocal, wipeDevice",
+   "metrics: HostSeries, HostNumbers, seriesPoints, hostLine",
+   "pdf: pdfText",
+   "push: pushState, enablePush, disablePush, onOpenFromPush",
+   "Sortable, nudge",
+   "Split: useSplit, clampSplit",
+   "time: ago, duration, count, byDay, leftWord, …",
+   "words: SAY, sayWord",
+   "work: rowsOf, treeOf, groupsOf, projectOf, matches, dropTarget, reorder, …"
+  ],
+  "calledBy": [
+   "web/api.ts",
+   "web/main",
+   "web/shell",
+   "web/session",
+   "web/chat",
+   "web/screens/fleet",
+   "web/screens/settings",
+   "web/screens/docs",
+   "web/screens/archive",
+   "web/screens/Archive",
+   "web/screens/Docs",
+   "web/screens/Factory",
+   "web/screens/Machine",
+   "web/screens/Observe",
+   "web/screens/Spend",
+   "web/screens/Work"
+  ],
+  "calls": [
+   "protocol/contracts/services.ts",
+   "protocol/contracts/machine.ts",
+   "protocol/client.ts",
+   "web/api.ts",
+   "web/store",
+   "web/main",
+   "services/obs",
+   "services/reach",
+   "services/files"
+  ],
+  "violations": [
+   {
+    "what": "Импорт вверх: lib/metrics.tsx берёт Failed, STATE_WORD, useCall, useWide из common.tsx, а common.tsx — lib/time: круг модулей lib ↔ main",
+    "where": "web/src/lib/metrics.tsx:6"
+   },
+   {
+    "what": "Круг модулей lib ↔ api: files.ts зовёт api, api зовёт lib/kv и lib/words",
+    "where": "web/src/lib/files.ts:4"
+   },
+   {
+    "what": "Правило на странице и на машине: проект дочерней сессии Host ставит при открытии (fill.project), страница заново выводит его по родителю и по s.by",
+    "where": "web/src/lib/work.ts:13"
+   },
+   {
+    "what": "Страница сама складывает минутные окна Host в точки графика: на 7 дней просит до 10 080 строк и повторяет запрос каждые 60 с; служба отдаёт сырьё",
+    "where": "web/src/lib/metrics.tsx:92"
+   },
+   {
+    "what": "Имя базы устройства «sb2» и хранилища «kv» записаны в трёх местах: kv.ts, local.ts (deleteDatabase) и sw.js",
+    "where": "web/src/lib/local.ts:49"
+   },
+   {
+    "what": "Два словаря имён окон лимита: LIMIT_NAMES страницы и LIMIT_WORD договора; константы WEEK/FABLE/FIVE повторяют host/src/modules/accounts/limits.ts:23",
+    "where": "web/src/lib/time.ts:30"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 2,
+    "why": "18 файлов четырёх родов: правила предметов (work, accounts, factory), слова (time, words, journal), устройство (kv, local, push, files), виджеты с запросами и графиками (metrics.tsx, Sortable, Split, DeleteTyped). time.ts несёт имена лимитов и «точки/файлы/правила»",
+    "where": "web/src/lib/time.ts:30"
+   },
+   "clarity": {
+    "score": 4,
+    "why": "Функции короткие и чистые, у каждой строка «что это»; исключение — startComments на 140 строк с innerHTML",
+    "where": "web/src/lib/comments.ts:80"
+   },
+   "dups": {
+    "score": 3,
+    "why": "nudge (Sortable.tsx:11) и shift (work.ts:58) — один сдвиг на шаг дважды; LIMIT_NAMES против LIMIT_WORD; «sb2» трижды; STATE_WORD — одно имя для слов тикета (factory.ts:6) и слов сессии (common.tsx:14)",
+    "where": "web/src/lib/work.ts:58"
+   },
+   "dead": {
+    "score": 3,
+    "why": "Без потребителей: kvGet, nDays, nDevices, nRules, экспорт WARN/BAD/FABLE; только в тестах: limitName (и LIMIT_NAMES), resetWord, nTools",
+    "where": "web/src/lib/kv.ts:30"
+   },
+   "errors": {
+    "score": 3,
+    "why": "push.registration глотает ошибку регистрации воркера и отдаёт «браузер не умеет»: причины нет ни на экране, ни в журнале; kvSet глотает сбой записи пропуска для воркера",
+    "where": "web/src/lib/push.ts:28"
+   },
+   "concurrency": {
+    "score": 3,
+    "why": "comments.ts: setInterval 2 с и слушатели документа без остановки (сборка тестовой выкладки); drag снимает всё в stop(); upload и useBytes — fetch без предела",
+    "where": "web/src/lib/comments.ts:220"
+   },
+   "nosnapshot": {
+    "score": 4,
+    "why": "local.ts — настройки устройства, не данные флота; useBytes staleTime Infinity оправдан (содержимое по хэшу). В localStorage страница кладёт только пропуск, вид и черновики комментариев",
+    "where": "web/src/lib/files.ts:23"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: work (rowsOf, treeOf, groupsOf, dropTarget — screens.test, iter2.test), accounts.columns, seriesPoints, pushStateOf, comments, journalWord, factory-слова. НЕ покрыто: useSplit (только clampSplit), kv.ts, local.wipeDevice, files.upload/useBytes/download, HostSeries, enablePush/disablePush, projectOf по цепочке, shift",
+    "where": "web/src/lib/Split.tsx:29"
+   }
+  },
+  "score": 3,
+  "reasons": [
+   "Сборная папка: правила предметов, устройство и виджеты под одним именем",
+   "Импорты вверх в common.tsx и api.ts — два круга модулей",
+   "Страница повторяет правила машины и службы: проект сессии, свёртка рядов, имена лимитов"
+  ],
+  "tasks": [
+   {
+    "id": "web-lib-1",
+    "what": "Удалить мёртвое: kvGet, nDays, nDevices, nRules, limitName с LIMIT_NAMES, resetWord, nTools; снять export с WARN, BAD, FABLE",
+    "where": "web/src/lib/time.ts:30",
+    "why": "мёртвый код: потребителей 0 вне тестов",
+    "check": "typecheck и vitest зелёные; grep имён — 0",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-lib-2",
+    "what": "projectOf читает только s.spec.project: выведение по родителю и s.by убрать — проект ставит Host при открытии",
+    "where": "web/src/lib/work.ts:13",
+    "why": "дубль логики с host/src/core/sessions.ts:402",
+    "check": "тест: дочь без project в документе стоит в «Без проекта» (сейчас — в проекте родителя); живой замер: сессий без spec.project у дочерей проектных — 0",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-lib-3",
+    "what": "Свёртку рядов Host в отрезки перенести в obs.series (вход step), страница получает готовые точки; seriesPoints со страницы убрать",
+    "where": "web/src/lib/metrics.tsx:24",
+    "why": "дубль логики и объём: 10 080 строк на запрос каждые 60 с",
+    "check": "тест службы: obs.series {step} отдаёт ≤48 точек; замер байтов ответа за 7 дней до и после",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-lib-4",
+    "what": "metrics.tsx (графики и запрос) вынести из lib к экранам машины и наблюдения; lib перестаёт импортировать common.tsx",
+    "where": "web/src/lib/metrics.tsx:6",
+    "why": "граница: импорт вверх, круг lib ↔ main",
+    "check": "гейт импортов: правило «lib не импортирует common, api, shell, screens» падает до правки",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-lib-5",
+    "what": "Имя базы и хранилища устройства — одна константа в kv.ts: wipeDevice зовёт kv, sw.js получает имя при сборке или читает тот же файл",
+    "where": "web/src/lib/local.ts:49",
+    "why": "дубль: «sb2»/«kv» в трёх местах",
+    "check": "тест sw-harness: воркер читает ключ, записанный kvSet, при смене имени базы в одном месте",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-lib-6",
+    "what": "push.registration не глотает ошибку регистрации воркера: причина — в состояние и в obs.report",
+    "where": "web/src/lib/push.ts:28",
+    "why": "ошибки: сбой регистрации виден как «браузер не умеет»",
+    "check": "тест: register бросает → turnOnPush показывает причину, а не PUSH_WORD.unsupported",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-lib-7",
+    "what": "nudge и shift свести к одной функции сдвига на шаг",
+    "where": "web/src/lib/Sortable.tsx:11",
+    "why": "дубль логики (work.ts:58)",
+    "check": "тест iter3 «с клавиатуры строка сдвигается» проходит на общей функции; grep nudge|shift — одно определение",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-lib-8",
+    "what": "Тесты на useSplit (перетаскивание, стрелки, доля при смене окна) и files.upload (уже лежащее содержимое не грузится второй раз)",
+    "where": "web/src/lib/Split.tsx:29",
+    "why": "тесты: не покрыто",
+    "check": "новые тесты падают при поломке save/fit и ветки links[hash]",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/shell",
+  "path": "web/src/shell",
+  "lines": 1000,
+  "job": "Оболочка страницы: вход по пропуску, соединение с картиной, панель разделов, полосы связи и отказов, страница шага — и ещё форма «Новая сессия», согласие внешнего клиента, «Найти»",
+  "gives": [
+   "Shell",
+   "Gate, gateOf, stopOf, confirmWipe",
+   "link: openPage, closePage, useLink, linkWord",
+   "Page, RoutePage, Steps, StepUrl, openStep, HOST",
+   "Screen, Loading (знак aria-busy)",
+   "FailedBar, failedReads",
+   "PushBar, turnOnPush, PUSH_WORD",
+   "nav: NAV, REST, LAMP",
+   "NewSession, NewForm, newPath и правила формы (freeName, sortMachines, piecesFor, modelFor, tabInto…)",
+   "Find, More, Keys, findIn",
+   "Consent, consentOf, backUrl",
+   "openFromQuery"
+  ],
+  "calledBy": [
+   "web/main",
+   "web/session",
+   "web/screens/fleet",
+   "web/screens/settings",
+   "web/screens/Archive",
+   "web/screens/Docs",
+   "web/screens/Factory",
+   "web/screens/Machine",
+   "web/screens/Settings",
+   "web/screens/Work"
+  ],
+  "calls": [
+   "web/api.ts",
+   "web/main",
+   "web/store",
+   "web/lib",
+   "web/session",
+   "protocol/client.ts",
+   "protocol/contracts/fleet.ts",
+   "protocol/contracts/session.ts",
+   "protocol/contracts/services.ts",
+   "platform/fleet.ts",
+   "host/machine",
+   "host/profiles",
+   "services/keys",
+   "services/reach"
+  ],
+  "violations": [
+   {
+    "what": "Круг модулей shell ↔ session: форма «Новая сессия» берёт useTags и ModelPicker из session, а session берёт Page из shell",
+    "where": "web/src/shell/NewSession.tsx:9"
+   },
+   {
+    "what": "Круг модулей shell ↔ main: common.tsx импортирует openStep из shell/Page.tsx, шесть файлов оболочки импортируют common.tsx",
+    "where": "web/src/common.tsx:11"
+   },
+   {
+    "what": "Связь — в двух сторах: один onState пишет и useFleet.link, и useLink.state; читатели берут то одно, то другое (Shell.tsx:75 и Shell.tsx:52)",
+    "where": "web/src/shell/link.ts:31"
+   },
+   {
+    "what": "Экран «Клавиши» — ручная копия горячих клавиш и уже разошёлся с кодом: «E — Прочитано» нет ни в одном обработчике; «G затем…» не знает Документов и Фабрики",
+    "where": "web/src/shell/Find.tsx:101"
+   },
+   {
+    "what": "Свободное имя сессии считает страница по своей копии картины (freeName); машина проверяет имя сама (name_taken, host/src/core/kernel.ts:617) и умеет номер (number)",
+    "where": "web/src/shell/NewSession.tsx:17"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 2,
+    "why": "Оболочка «и»: форма новой сессии на 220 строк с правилами предмета (модель по соседу, кусочки, дополнение пути), согласие OAuth и поиск лежат рядом с входом и навигацией",
+    "where": "web/src/shell/NewSession.tsx:72"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Page.tsx держит историю браузера модульным флагом pushed и setTimeout 0 — три эффекта, порядок которых и есть договор; Gate: два подряд doc-комментария, первый ни к чему не относится",
+    "where": "web/src/shell/Page.tsx:12"
+   },
+   "dups": {
+    "score": 3,
+    "why": "Связь дважды; список клавиш — копия; условие имени устройства /^[a-z0-9][a-z0-9_-]*$/ дважды в Consent (70 и 73); строка «Подключаюсь к флоту» дважды в Gate (130, 131)",
+    "where": "web/src/shell/Consent.tsx:70"
+   },
+   "dead": {
+    "score": 4,
+    "why": "Мёртвых экспортов нет; GateView и ConsentAsk экспортированы без внешних потребителей",
+    "where": "web/src/shell/Gate.tsx:13"
+   },
+   "errors": {
+    "score": 4,
+    "why": "Вход: отказ — экран со словом, обрыв — «Нет связи» с «Повторить», отзыв — экран остановки; полоса отказов читает кэш, своего списка нет. По уставу, самопочинки нет",
+    "where": "web/src/shell/Gate.tsx:99"
+   },
+   "concurrency": {
+    "score": 4,
+    "why": "Таймеры сняты (OfflineBar clearInterval, StepUrl clearTimeout); переподключение с ростом паузы — в общем клиенте. enter() без защиты от второго нажатия «Повторить» во время первого",
+    "where": "web/src/shell/Gate.tsx:84"
+   },
+   "nosnapshot": {
+    "score": 4,
+    "why": "Обрыв показан: «данные на ЧЧ:ММ», «Сейчас»; форма новой сессии отсеивает кусочки, которых на машине уже нет (NewSession.tsx:118). Недавние места — запись настроек человека, проверяются по online",
+    "where": "web/src/shell/Shell.tsx:37"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: вход 1–4 (gate.plan), gateOf/stopOf/consentOf/offlineLine (screens.test), полоса отказов и тосты (failed.test), aria-busy (busy.test), меню 54–56 (nav.test), шаг и «Назад» (Page.test). НЕ покрыто: остановка связи после входа (Gate.tsx:128), link.ts openPage/closePage (в gate.plan подменён), OfflineBar и «Сейчас», PushBar, StepUrl, useGoKeys, Consent «Разрешить», экран install, NewForm.start с mkdir/pair/number",
+    "where": "web/src/shell/gate.plan.test.tsx:34"
+   }
+  },
+  "score": 3,
+  "reasons": [
+   "Не одно дело: в оболочке живут форма новой сессии, согласие и поиск",
+   "Два круга модулей (shell ↔ session, shell ↔ common) и связь в двух сторах",
+   "Вход закреплён четырьмя сценариями, но соединение и остановка после входа — без теста"
+  ],
+  "tasks": [
+   {
+    "id": "web-shell-1",
+    "what": "Форму «Новая сессия» вынести из оболочки своим экраном (screens/New.tsx); оболочке остаётся newPath",
+    "where": "web/src/shell/NewSession.tsx:72",
+    "why": "связность и круг shell ↔ session",
+    "check": "гейт импортов: shell не импортирует session — падает до правки",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-shell-2",
+    "what": "openStep и confirmDanger — одному владельцу (shell/Page.tsx); common.tsx перестаёт импортировать оболочку",
+    "where": "web/src/common.tsx:11",
+    "why": "круг shell ↔ main",
+    "check": "гейт импортов: common.tsx не импортирует shell — падает до правки",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-shell-3",
+    "what": "Тест: после входа соединение закрыто словом revoked → экран «Пропуск больше не действует»; словом proto → «Приложение устарело»",
+    "where": "web/src/shell/Gate.tsx:128",
+    "why": "тесты: ожидаемая ветка без закрепления",
+    "check": "новый тест на настоящем link.ts с подделкой WebSocket падает, если убрать строку 128",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-shell-4",
+    "what": "Экран «Клавиши» собирать из одной таблицы клавиш, по которой и вешаются обработчики; «E — Прочитано» убрать или сделать",
+    "where": "web/src/shell/Find.tsx:100",
+    "why": "дубль: список и обработчики разошлись",
+    "check": "тест: у каждой строки «Клавиш» есть обработчик — падает сейчас на «E»",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-shell-5",
+    "what": "freeName убрать: пустое имя — имя папки с number: true, свободный номер ставит машина",
+    "where": "web/src/shell/NewSession.tsx:17",
+    "why": "дубль логики с ядром Host (kernel.ts:617) по копии картины",
+    "check": "тест: две формы подряд с одной папкой открывают две сессии без name_taken",
+    "size": "S",
+    "owner": "поток 5"
+   },
+   {
+    "id": "web-shell-6",
+    "what": "Тест OfflineBar и «Сейчас»: обрыв → полоса с «данные на», кнопка зовёт openPage, открытие — полосы нет",
+    "where": "web/src/shell/Shell.tsx:43",
+    "why": "тесты: не покрыто",
+    "check": "новый тест падает при поломке условия Shell.tsx:99",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/speech",
+  "path": "web/src/speech",
+  "lines": 173,
+  "job": "Речь страницы: договор «уши и рот», список поставщиков и поставщик на речи браузера",
+  "gives": [
+   "speech() — первый годный поставщик",
+   "типы Speech, Ears, Hearing, Mouth, Speaking",
+   "phraseMouth(), phrases()",
+   "chromeSpeech()"
+  ],
+  "calledBy": [
+   "web/session",
+   "web/mock"
+  ],
+  "calls": [
+   "web/mock"
+  ],
+  "violations": [
+   {
+    "what": "Боевой список поставщиков статически импортирует стенд: scriptedSpeech из mock/speech.ts едет в сборку прода и опрашивается первым",
+    "where": "web/src/speech/index.ts:3"
+   },
+   {
+    "what": "Круг модулей speech ↔ mock: mock/speech.ts берёт contract.ts и mouth.ts, speech/index.ts берёт mock/speech.ts",
+    "where": "web/src/mock/speech.ts:3"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 5,
+    "why": "Одно дело, договор отдельным файлом, общая часть ртов — отдельно",
+    "where": "web/src/speech/contract.ts:20"
+   },
+   "clarity": {
+    "score": 4,
+    "why": "Малые файлы с объяснением зачем; скрытое — годность scripted завязана на window.__mock, который ставит api.connect",
+    "where": "web/src/mock/speech.ts:14"
+   },
+   "dups": {
+    "score": 5,
+    "why": "Нарезка на фразы и очередь — в одном месте (mouth.ts), оба поставщика зовут её",
+    "where": "web/src/speech/mouth.ts:20"
+   },
+   "dead": {
+    "score": 5,
+    "why": "Мёртвого нет",
+    "where": "web/src/speech/index.ts:8"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Нефатальная ошибка распознавания молча игнорируется (chrome.ts:49), а onend тут же стартует снова — без предела и без строки журнала; start() в onend может бросить, и уши умрут молча",
+    "where": "web/src/speech/chrome.ts:54"
+   },
+   "concurrency": {
+    "score": 3,
+    "why": "Перезапуск распознавания в onend без паузы и счётчика — цикл, пока браузер закрывает сессию; выбранный поставщик запоминается один раз на страницу (picked)",
+    "where": "web/src/speech/chrome.ts:54"
+   },
+   "nosnapshot": {
+    "score": 5,
+    "why": "Данных флота не держит",
+    "where": "web/src/speech/index.ts:10"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: phrases и phraseMouth через сценарий (session/voice.test.tsx). НЕ покрыто: chrome.ts целиком (эхо-фильтр, фатальные отказы, перезапуск), выбор поставщика speech()",
+    "where": "web/src/speech/chrome.ts:26"
+   }
+  },
+  "score": 4,
+  "reasons": [
+   "Чистый договор и один владелец нарезки фраз",
+   "Стенд в боевом списке поставщиков",
+   "Поставщик браузера без теста, перезапуск ушей без предела"
+  ],
+  "tasks": [
+   {
+    "id": "web-speech-1",
+    "what": "Поставщика по сценарию регистрировать со стороны мока (мок добавляет его в список при создании); speech/index.ts мок не импортирует",
+    "where": "web/src/speech/index.ts:3",
+    "why": "граница: стенд в сборке прода, круг speech ↔ mock",
+    "check": "гейт импортов: вне mock никто не импортирует web/src/mock — падает до правки",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-speech-2",
+    "what": "Перезапуск ушей в onend: после второго подряд мгновенного закрытия — on.fail с причиной, без цикла",
+    "where": "web/src/speech/chrome.ts:54",
+    "why": "конкурентность: операция без предела",
+    "check": "тест с подделкой SpeechRecognition: onend трижды подряд → один fail, start не больше двух раз",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-speech-3",
+    "what": "Тест chrome.ts на подделке распознавания: эхо своих слов отброшено, фатальный отказ — fail словом",
+    "where": "web/src/speech/chrome.ts:38",
+    "why": "тесты: файл без покрытия",
+    "check": "новый тест падает при удалении строки 43",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/main",
+  "path": "web/src/main.tsx, common.tsx, theme.ts, web/public/sw.js",
+  "lines": 400,
+  "job": "Корень приложения: маршруты, отчёт об ошибках страницы и запуск; common.tsx — общий вход экранов, в котором на деле девять разных дел; sw.js — сервис-воркер пушей",
+  "gives": [
+   "main.tsx: маршруты, QueryClient, отчёт об ошибках в наблюдение",
+   "common.tsx: STATE_WORD, EFFORTS, MODES, MODELS, modelWord, personWord, partWord",
+   "common.tsx: confirmDanger, later, usePending, UNDO_MS",
+   "common.tsx: Lamp, SessionLine, treeWord, ownerWord, rowMark, AfterTurn",
+   "common.tsx: useCall, useLabels, useMachineName, useMyPrefs",
+   "common.tsx: Failed, useInPlace, Boundary, useUi, useWide",
+   "theme",
+   "sw.js: показ пуша, переход в сессию, ответ на вопрос из уведомления"
+  ],
+  "calledBy": [
+   "web/shell",
+   "web/session",
+   "web/lib",
+   "web/screens/fleet",
+   "web/screens/settings",
+   "web/screens/docs",
+   "web/screens/archive",
+   "web/screens/Archive",
+   "web/screens/Docs",
+   "web/screens/Factory",
+   "web/screens/Fleet",
+   "web/screens/Machine",
+   "web/screens/Observe",
+   "web/screens/Spend",
+   "web/screens/Work"
+  ],
+  "calls": [
+   "web/api.ts",
+   "web/store",
+   "web/lib",
+   "web/shell",
+   "web/screens/Work",
+   "web/screens/Archive",
+   "web/screens/Docs",
+   "web/screens/Factory",
+   "web/screens/Fleet",
+   "web/screens/Machine",
+   "web/screens/Observe",
+   "web/screens/Settings",
+   "web/screens/Spend",
+   "services/prefs",
+   "services/obs",
+   "protocol/contracts/services.ts",
+   "protocol/contracts/session.ts"
+  ],
+  "violations": [
+   {
+    "what": "Имена сессий и машин (запись флота labels) и свои настройки страница читает один раз и держит копией: службы шлют «изменилось» только Host (broadcast …, \"host\"), странице сигнала нет, чтения — без повтора. Переименование с другого устройства в открытом списке не появляется — «старый заголовок в списке»",
+    "where": "web/src/common.tsx:90"
+   },
+   {
+    "what": "Ошибка экрана уходит в наблюдение дважды: Boundary.componentDidCatch и onCaughtError корня",
+    "where": "web/src/common.tsx:140"
+   },
+   {
+    "what": "Своя таблица моделей MODELS/modelWord рядом с общей modelName договора (protocol/src/words.ts:4), которой пользуется лента; каталог моделей — у служб (keys.models)",
+    "where": "web/src/common.tsx:17"
+   },
+   {
+    "what": "sw.js собирает кадр запроса answer руками (id, trace, Bearer) мимо общего клиента и повторяет чтение IndexedDB из lib/kv.ts",
+    "where": "web/public/sw.js:66"
+   },
+   {
+    "what": "useMyPrefs.save пишет значение в кэш до ответа и не возвращает его при отказе: до следующего чтения экран показывает то, чего во флоте нет",
+    "where": "web/src/common.tsx:108"
+   },
+   {
+    "what": "common.tsx импортирует оболочку (openStep из shell/Page.tsx), оболочка импортирует common.tsx",
+    "where": "web/src/common.tsx:11"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 2,
+    "why": "common.tsx — девять дел в 161 строке: словари, отложенное действие с отменой, лампа и строка сессии, чтение с кэшем, имена, настройки человека, блок отказа, граница ошибки, состояние оболочки",
+    "where": "web/src/common.tsx:33"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "SessionLine — одна строка JSX на 600 знаков с пятью вложенными условиями; main.tsx читается сверху вниз, но ограничитель отчётов — модульная переменная и вечный setInterval",
+    "where": "web/src/common.tsx:76"
+   },
+   "dups": {
+    "score": 3,
+    "why": "Двойной отчёт об ошибке; MODELS против modelName; EFFORTS и MODES повторяют перечисления договора (session.ts:10, 12) с русскими словами; стандартное условие standalone — в main.tsx:84 и lib/push.ts:22",
+    "where": "web/src/main.tsx:84"
+   },
+   "dead": {
+    "score": 4,
+    "why": "MODELS и PART экспортированы, снаружи нужны только modelWord и partWord; treeWord, ownerWord — только внутри",
+    "where": "web/src/common.tsx:17"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Ошибки страницы идут в наблюдение с местом и браузером — по уставу; но дважды для экрана, а Failed/Boundary не различают отказ чтения и ошибку кода. Живой журнал: 4 отчёта «Cannot read properties of undefined (reading '0')» на #/work/<сессия> среди последних 40 отказов прода — без стека в списке",
+    "where": "web/src/main.tsx:106"
+   },
+   "concurrency": {
+    "score": 3,
+    "why": "later(): таймер на 5 с живёт вне компонента — уход со страницы до срока теряет действие молча; sw.js answer — fetch без предела; setInterval сброса счётчика отчётов вечный",
+    "where": "web/src/common.tsx:36"
+   },
+   "nosnapshot": {
+    "score": 2,
+    "why": "labels и настройки человека — копии без признака устаревания: staleTime 10 с, без повтора и без подписки (main.tsx:42, common.tsx:90); сигнал «изменилось» в системе есть, до страницы не доходит (services/src/modules/prefs/prefs.ts:45)",
+    "where": "web/src/main.tsx:42"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: SessionLine и «Вид списка» (iter3.test), Failed и useCall (failed.test), confirmDanger (Page.test), later через экраны сессии, sw.js через sw-harness (screens.test, plan.test). НЕ покрыто: main.tsx целиком (ограничитель отчётов, errorText, маршруты), Boundary, useLabels/useMachineName, useMyPrefs.save при отказе, useWide",
+    "where": "web/src/main.tsx:79"
+   }
+  },
+  "score": 3,
+  "reasons": [
+   "common.tsx — общий вход без одного дела: девять ответственностей, от него зависят все экраны",
+   "Имена и настройки — копии без сигнала об изменении",
+   "Двойной отчёт об ошибке экрана и своя таблица моделей рядом с общей"
+  ],
+  "tasks": [
+   {
+    "id": "web-main-1",
+    "what": "Кадр «изменилось» настроек флота слать и страницам (роль page); страница по нему сбрасывает кэш prefs.get",
+    "where": "services/src/modules/prefs/prefs.ts:45",
+    "why": "«без слепков»: labels и настройки без признака устаревания",
+    "check": "тест страницы: кадр changed {what: labels} → SessionLine показывает новое имя без перемонтирования; до правки — старое",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-main-2",
+    "what": "Убрать отчёт из Boundary.componentDidCatch: ошибку экрана шлёт один onCaughtError корня (с именем экрана из componentStack)",
+    "where": "web/src/common.tsx:139",
+    "why": "дубль: два отчёта на одну ошибку",
+    "check": "тест: экран бросает → quietly(obsReport) вызван ровно один раз; сейчас — два",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-main-3",
+    "what": "Удалить MODELS и modelWord: подпись модели — modelName договора",
+    "where": "web/src/common.tsx:17",
+    "why": "дубль логики с protocol/src/words.ts:4; таблица устареет с новой моделью",
+    "check": "тест: modelName(\"claude-opus-5-5[1m]\") в Архиве и Расходе; grep MODELS — 0",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-main-4",
+    "what": "common.tsx разнести по владельцам: строка сессии и лампа — к списку сессий, useCall/useLabels/useMyPrefs — к проводу, Failed/Boundary — к оболочке, словари — к lib",
+    "where": "web/src/common.tsx:1",
+    "why": "связность: девять дел",
+    "check": "гейт импортов: common.tsx нет; файлы экранов импортируют по делу. Резать по одному переносу на PR",
+    "size": "L",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-main-5",
+    "what": "useMyPrefs.save: при отказе записи сбросить кэш prefs.get (invalidate), а не оставлять несохранённое",
+    "where": "web/src/common.tsx:108",
+    "why": "«без слепков»: экран показывает то, чего во флоте нет",
+    "check": "тест: prefs.set отказал → values возвращают прежнее значение; до правки — новое",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-main-6",
+    "what": "sw.js: ответ на вопрос — с пределом времени (AbortSignal.timeout) и одним описанием кадра с общим клиентом",
+    "where": "web/public/sw.js:64",
+    "why": "операция без предела; кадр собран руками",
+    "check": "тест sw-harness: fetch не отвечает → уведомление «Ответ не ушёл» по сроку",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-main-7",
+    "what": "Тест main: ограничитель отчётов (шестой за минуту не уходит) и errorText для «Script error.»",
+    "where": "web/src/main.tsx:79",
+    "why": "тесты: корень без покрытия",
+    "check": "вынести report в функцию, тест падает при снятии ограничителя",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ }
+]

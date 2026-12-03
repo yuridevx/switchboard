@@ -1,0 +1,668 @@
+[
+ {
+  "name": "web/Docs",
+  "path": "web/src/screens/Docs.tsx + web/src/screens/docs/",
+  "lines": 1393,
+  "job": "Экран «Документы»: структура проекта, страница документа в рамке, разбор карточками, обзоры — и ещё сам доставляет комментарии человека рабочей сессии и ведёт опрос журнала (дело с «и» — находка)",
+  "gives": [
+   "Docs (маршрут /docs/*)",
+   "docs/deck.tsx: Deck, cardsOf, Card",
+   "docs/md.tsx: MdText, SourceToggle, forShow, useSource",
+   "docs/pages.tsx: LogRows, LogPage, SessionPage, TagPage, MapPage, listOf",
+   "docs/shared.tsx: DocsCtx, useDocs, DocRow, Line, follow, overviewsOf, asPattern, sayOf, EVERY",
+   "ключи устройства docs.project, docs.open.<проект>, docs.chat.<проект>, docs.kind, docs.tree, docs.sent.<проект>, docs.session.tags.<проект>, docs.md.source, docs.w.tree, docs.w.chat"
+  ],
+  "calledBy": [
+   "web/main"
+  ],
+  "calls": [
+   "protocol/contracts/docs",
+   "protocol/contracts/factory",
+   "protocol/contracts/services",
+   "protocol/contracts/fleet",
+   "web/api",
+   "web/common",
+   "web/store",
+   "web/lib",
+   "web/session",
+   "web/shell",
+   "services/docs",
+   "services/sites",
+   "services/factory"
+  ],
+  "violations": [
+   {
+    "what": "Экран читает и пишет чужую таблицу sb_comments базы сайта сырым SQL (хозяин таблицы — служба сайтов, services/src/modules/sites/sites.ts:22); в поле ticket кладёт позывной сессии вместо номера тикета — одно имя, два смысла (у службы там номер тикета, sites.ts:113)",
+    "where": "web/src/screens/Docs.tsx:404, web/src/screens/Docs.tsx:675"
+   },
+   {
+    "what": "Второй механизм отправки комментариев: служба сайтов шлёт неотправленные комментарии тикетом автору страницы (sites.ts:99-117), экран те же строки шлёт сообщением выбранной сессии — адресат выбирается двумя разными правилами",
+    "where": "web/src/screens/Docs.tsx:663-680"
+   },
+   {
+    "what": "Импорт нутра session мимо общего входа: Chat из session/Conversation.tsx, AddrOpen/docsPath/FromFeed из session/addr.ts, ленивый session/Markdown.tsx",
+    "where": "web/src/screens/Docs.tsx:31, web/src/screens/Docs.tsx:34, web/src/screens/docs/md.tsx:8"
+   },
+   {
+    "what": "Экран знает адреса чужих экранов строкой: тикет «Фабрики» (/factory/<проект>/t/<id> — дубль ticketPath из Factory.tsx:29) и разговор «Работы» (/work/<позывной>)",
+    "where": "web/src/screens/Docs.tsx:375, web/src/screens/Docs.tsx:710, web/src/screens/Docs.tsx:759"
+   },
+   {
+    "what": "Опрос вместо события: служба документов уже шлёт кадр changed docs/<проект> (services/src/modules/docs/docs.ts:160), но только Host; страница опрашивает журнал, тикеты и базу сайта каждые 15 с",
+    "where": "web/src/screens/Docs.tsx:586-593"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 2,
+    "why": "Docs() — и раскладка трёх колонок, и транспорт комментариев (сообщение + UPDATE), и автооткрытие нарисованного документа, и опрос журнала; внутри экрана ещё своя доска тикетов Work",
+    "where": "web/src/screens/Docs.tsx:663-694, web/src/screens/Docs.tsx:97-120"
+   },
+   "clarity": {
+    "score": 2,
+    "why": "Docs() — 221 строка (554–775), 10 отключений exhaustive-deps в Docs.tsx и 4 в deck.tsx; комментарий «единственный опрос» при трёх опросах (586, 587, 593); const lacks вклинен между импортами; api.ts импортирован двумя строками",
+    "where": "web/src/screens/Docs.tsx:591, web/src/screens/Docs.tsx:19, web/src/screens/Docs.tsx:26-27"
+   },
+   "dups": {
+    "score": 2,
+    "why": "Три рисовалки тикета во фронте (Work в Docs.tsx, Tile и TicketRow в Factory.tsx); onKey в shared.tsx:24 и Factory.tsx:30 с разным поведением; ключи кэша строками 'doc.book'… рядом с docGet.name; слушатель сообщений рамки и tell написаны дважды (DocView и Deck); шапки Head и PageHead",
+    "where": "web/src/screens/Docs.tsx:589, web/src/screens/Docs.tsx:466-480, web/src/screens/docs/deck.tsx:158-167"
+   },
+   "dead": {
+    "score": 4,
+    "why": "Мёртвого почти нет: экспорт WORD нужен только внутри shared.tsx, thumbOf — только там же",
+    "where": "web/src/screens/docs/shared.tsx:11, web/src/screens/docs/shared.tsx:51"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Отказы чтения показаны (Failed), запись через act — тост; но отказ опросов news/list/drafts и поиска docGrep на экран не выходит: поиск при отказе пуст без слова; отказ UPDATE после ушедшего сообщения оставляет комментарий неотправленным — он уйдёт второй раз",
+    "where": "web/src/screens/Docs.tsx:150, web/src/screens/Docs.tsx:176-177, web/src/screens/Docs.tsx:672-675"
+   },
+   "concurrency": {
+    "score": 2,
+    "why": "Отправка комментариев — «прочитал, послал, пометил» без атомарности: защита sending живёт в одной вкладке; две вкладки или пульт и телефон шлют одно и то же дважды. useAgentText дочитывает текст циклом без предела и без отмены при уходе",
+    "where": "web/src/screens/Docs.tsx:663-680, web/src/screens/Docs.tsx:137-141"
+   },
+   "nosnapshot": {
+    "score": 3,
+    "why": "docs.sent.<проект> — копия «секция у агента» на устройстве: признак устаревания есть (версия документа), но записи не убираются никогда и на втором устройстве секция снова «ждёт»; правда уже лежит в строках sb_comments. docs.chat сверяется с живой картиной (583) — хорошо",
+    "where": "web/src/screens/docs/deck.tsx:46-47, web/src/screens/docs/deck.tsx:89"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: разбор (эталоны 43–56), обзоры, Markdown, адреса, отправка комментария (42), опрос по строке журнала (9). НЕ покрыто: поиск в структуре (Tree find, «Ничего не найдено»), вид «Связи и журнал» (InfoView), схема вида и «нет: …», дочитка текста частями (useAgentText), вкладка «Работа» места, отказ отправки комментария и повтор, follow() по обычной ссылке, смена проекта",
+    "where": "web/src/screens/Docs.tsx:173-179, web/src/screens/Docs.tsx:409-439, web/src/screens/Docs.tsx:132-145"
+   }
+  },
+  "score": 2,
+  "reasons": [
+   "Экран сам ведёт доставку комментариев: сырой SQL в чужую таблицу и второй путь рядом с тикетом службы сайтов (Docs.tsx:404, 663-680; sites.ts:99-117)",
+   "Docs() — 221 строка с 10 отключёнными проверками зависимостей эффектов: порядок эффектов — скрытая договорённость (Docs.tsx:554-775)",
+   "Три опроса по 15 с при готовом событии службы и гонка двойной отправки между вкладками (Docs.tsx:586-593, 663-680)"
+  ],
+  "tasks": [
+   {
+    "id": "web-Docs-1",
+    "what": "Убрать из экрана отправку комментариев: один запрос службе сайтов «отправить неотправленные комментарии сессии X» (выбор, сообщение и пометка — в службе, одной операцией); из Docs.tsx уходят NOTES_SQL, UPDATE и эффект отправки",
+    "where": "web/src/screens/Docs.tsx:663-680",
+    "why": "граница: чужая таблица сырым SQL; дубль механизма с sites.ts:99-117; гонка двух вкладок",
+    "check": "тест экрана: два экземпляра Docs на одном моке с одним комментарием — сессии уходит ровно одно сообщение (сейчас два); grep sb_comments в web/src/screens пуст",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-2",
+    "what": "Поле ticket у комментария перестаёт принимать позывной: «кому ушло» — отдельным значением в службе сайтов",
+    "where": "web/src/screens/Docs.tsx:675",
+    "why": "дубль смысла: одно имя — номер тикета (sites.ts:113) и позывной сессии",
+    "check": "тест службы сайтов: после отправки сессии ticket остаётся номером или пустым, получатель — в своём поле",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-3",
+    "what": "Кадр changed docs/<проект> отдавать и страницам; экран перечитывает реестр по кадру, опрос журнала (news) и seen убрать",
+    "where": "web/src/screens/Docs.tsx:591-600",
+    "why": "опрос там, где есть событие (services/src/modules/docs/docs.ts:160 шлёт его только Host)",
+    "check": "тест экрана на часах теста: после doc.put реестр перечитан без хода времени; счётчик запросов doc.log за минуту простоя 0 (сейчас 4)",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-4",
+    "what": "Разрезать Docs(): выбор проекта и рабочей сессии, чтения и их обновление, автооткрытие нарисованного — в свои хуки; в Docs() остаётся раскладка",
+    "where": "web/src/screens/Docs.tsx:554-775",
+    "why": "понятность: 221 строка, 10 eslint-disable exhaustive-deps",
+    "check": "тесты docs.plan и docs.deck зелёные; в Docs.tsx отключений exhaustive-deps не больше 3; ни одной функции длиннее 80 строк",
+    "size": "L",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-5",
+    "what": "Слушатель сообщений рамки и tell — один хук на DocView и Deck (источник сверяется, origin — адрес сайта вместо \"*\")",
+    "where": "web/src/screens/Docs.tsx:465-480, web/src/screens/docs/deck.tsx:67, web/src/screens/docs/deck.tsx:158-167",
+    "why": "дубль логики: два разбора FromPage; postMessage с целью \"*\"",
+    "check": "тест: сообщение не от рамки документа не вызывает doc.say — один тест на оба места",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-6",
+    "what": "Доску тикетов места (Work) и адрес тикета брать у «Фабрики» через общий вход (строка тикета и ticketPath), свой onKey свести с shared",
+    "where": "web/src/screens/Docs.tsx:97-120, web/src/screens/Docs.tsx:375",
+    "why": "дубль: третья рисовалка тикета, адрес /factory/…/t/… строкой в двух экранах",
+    "check": "grep '/factory/' в web/src/screens/Docs.tsx пуст; новый тест: вкладка «Работа» места показывает тикет и открывает его страницу",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-7",
+    "what": "Дочитка текста для агента: предел числа частей и отмена по signal при уходе с документа; отказ поиска docGrep показывать словом",
+    "where": "web/src/screens/Docs.tsx:132-145, web/src/screens/Docs.tsx:150",
+    "why": "конкурентность: цикл без предела и остановки; ошибки: отказ поиска молчит",
+    "check": "тест: служба всегда отвечает next — запросов не больше предела и отказ на экране; отказ doc.grep — блок Failed вместо пустого списка",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-8",
+    "what": "docs.sent: «секция у агента» считать из строк комментариев сайта (отправленные после версии документа), запись на устройстве убрать",
+    "where": "web/src/screens/docs/deck.tsx:46-47, web/src/screens/docs/deck.tsx:89",
+    "why": "без слепков: копия на устройстве растёт без уборки и расходится между пультом и телефоном",
+    "check": "эталоны 47–48 зелёные без localStorage: тест чистит хранилище между комментарием и проверкой плитки",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Docs-9",
+    "what": "Тесты на непокрытое: поиск в структуре, «Связи и журнал» со схемой вида, смена проекта",
+    "where": "web/src/screens/Docs.tsx:173-179, web/src/screens/Docs.tsx:409-439",
+    "why": "тесты: три ветки экрана без единой проверки",
+    "check": "новые тесты падают при удалении веток find, InfoView и меню проекта",
+    "size": "M",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Archive",
+  "path": "web/src/screens/Archive.tsx + web/src/screens/archive/",
+  "lines": 602,
+  "job": "Экран «Архив»: каталог разговоров с поиском, лента разговора с точками — и диалоги подъёма, копии, переноса, отката и «пожара» машины (диалоги зовут и другие экраны — дело с «и»)",
+  "gives": [
+   "Archive (маршрут /archive/:talk?)",
+   "Archive.tsx: bareOf, branches, Hit, runsOfRecord, statsLines, cutByPoints, modelCalls",
+   "archive/Raise.tsx: Raise, RAISE_TITLE, RaiseKind, raiseInput, sourceOf, checkWord, nearFirst, stepsOf",
+   "archive/Fire.tsx: Fire, fireList, fireInput, fireRun",
+   "ключ устройства archive.listw"
+  ],
+  "calledBy": [
+   "web/main",
+   "web/Machine (Fire)",
+   "web/session (Raise — в тесте comms.plan)"
+  ],
+  "calls": [
+   "protocol/contracts/session",
+   "protocol/contracts/talk",
+   "protocol/contracts/services",
+   "protocol/contracts/fleet",
+   "web/api",
+   "web/common",
+   "web/store",
+   "web/lib",
+   "web/chat",
+   "web/session",
+   "web/shell",
+   "web/fleet",
+   "services/archive",
+   "host/points"
+  ],
+  "violations": [
+   {
+    "what": "Экран→экран мимо общего входа: fireCount берётся из экрана «Флот» (fleet/Machines.tsx:26), а экран «Машина» берёт диалог Fire из папки архива (Machine.tsx:14) — правило «пожара» и его диалог живут в двух чужих экранах",
+    "where": "web/src/screens/Archive.tsx:22, web/src/screens/Machine.tsx:14"
+   },
+   {
+    "what": "Импорт нутра session и chat: FeedEnv/FeedEnvProvider/Rows из session/Feed.tsx, placed из session/talk.ts, fold из chat/fold.ts, ModelPicker/offerWord/useOffers из session/ModelPicker.tsx; строки ленты приводятся «as never»",
+    "where": "web/src/screens/Archive.tsx:13, web/src/screens/Archive.tsx:17-18, web/src/screens/Archive.tsx:286-287, web/src/screens/archive/Raise.tsx:7"
+   },
+   {
+    "what": "Правило «кто может удалить из архива» считается и на странице, и в службе — и расходится: страница разрешает при пустом owner, служба пускает только владельца машины и админа (services/src/modules/archive/archive.ts:303-304)",
+    "where": "web/src/screens/Archive.tsx:221"
+   },
+   {
+    "what": "Правило имени сессии повторено своим шаблоном без предела длины; в договоре Name — до 63 знаков (protocol/src/define.ts:90)",
+    "where": "web/src/screens/archive/Raise.tsx:107"
+   },
+   {
+    "what": "Страница знает устройство подъёма: откат собирает из двух запросов (session.stop, потом session.open), потому что Host отказывает «running» (host/src/modules/points/points.ts:238); шаги хода (stepsOf) — рассказ страницы о чужой работе, а не сигналы системы",
+    "where": "web/src/screens/archive/Raise.tsx:95-99, web/src/screens/archive/Raise.tsx:51-55"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 3,
+    "why": "Каталог и лента — одно дело; но Raise и Fire — диалоги открытия сессии, которыми пользуются «Машина» и сессия: чужое дело в папке архива",
+    "where": "web/src/screens/Machine.tsx:14, web/src/screens/archive/Fire.tsx:39"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Detail — 126 строк (186–311) с вложенным pointRow; ключи строк ленты разбираются по скрытой договорённости «ключ начинается с места записи» (parseInt(r.key), startsWith(seq + ':')); инлайн-стили по всему файлу",
+    "where": "web/src/screens/Archive.tsx:53, web/src/screens/Archive.tsx:115, web/src/screens/Archive.tsx:186-311"
+   },
+   "dups": {
+    "score": 2,
+    "why": "Правило удаления (221) и правило имени (Raise.tsx:107) дублируют службу и договор; ключ кэша 'points.list' строкой при queryKey pointsList.name; обработчик строки точки написан дважды (onClick и onKeyDown)",
+    "where": "web/src/screens/Archive.tsx:221, web/src/screens/Archive.tsx:302, web/src/screens/Archive.tsx:230"
+   },
+   "dead": {
+    "score": 4,
+    "why": "Мёртвого нет; экспорт Hit и Step снаружи не нужен",
+    "where": "web/src/screens/Archive.tsx:43, web/src/screens/archive/Raise.tsx:12"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Отказы каталога и истории показаны; отказ points.list и points.stats на экран не выходит — разговор молча выглядит «без точек», только чтение; отказ дочитки останавливает цикл (refused) — по уставу",
+    "where": "web/src/screens/Archive.tsx:193-194, web/src/screens/Archive.tsx:328-329, web/src/screens/Archive.tsx:175"
+   },
+   "concurrency": {
+    "score": 2,
+    "why": "Дочитка до найденной записи — цикл запросов по 200 без предела числа кругов и без отмены при уходе; подсветка ждёт 250 мс вместо сигнала «лента дорисована»; fireRun поднимает сессии по одной без остановки — закрытие диалога ход не прерывает; откат — два запроса без отката первого",
+    "where": "web/src/screens/Archive.tsx:180-182, web/src/screens/Archive.tsx:75-92, web/src/screens/archive/Fire.tsx:22-37, web/src/screens/archive/Raise.tsx:95-99"
+   },
+   "nosnapshot": {
+    "score": 2,
+    "why": "Каталог (talk.find) и сводка читаются раз, без обновления и без признака устаревания: заголовок и «когда» разговора стареют, пока открыт экран; история живой сессии («идёт») — слепок первых 80 записей; выбранная машина подъёма — копия списка «на связи» на момент открытия диалога: машина ушла, кнопка активна",
+    "where": "web/src/screens/Archive.tsx:322, web/src/screens/Archive.tsx:161-167, web/src/screens/archive/Raise.tsx:66, web/src/screens/archive/Fire.tsx:44"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: каталог и поиск, дочитка до записи, разрез по точкам, вызовы модели, ввод подъёма (open.plan 1–7), fireList/fireRun, branches, bareOf. НЕ покрыто: удаление из архива глазами не-хозяина (правило 221), отказ points.list, диалог Fire целиком (выбор машины, «Машин на связи нет»), ушедшая с связи выбранная машина, сбой отката после остановки, «по машинам» сводки на экране",
+    "where": "web/src/screens/Archive.tsx:221, web/src/screens/archive/Fire.tsx:39-82, web/src/screens/archive/Raise.tsx:95-104"
+   }
+  },
+  "score": 3,
+  "reasons": [
+   "Правило удаления и правило имени считаются на странице и расходятся со службой и договором (Archive.tsx:221 против archive.ts:303-304; Raise.tsx:107 против define.ts:90)",
+   "Слепки: каталог без обновления, история живой сессии, выбранная машина «на связи» (Archive.tsx:322, 161-167; Raise.tsx:66; Fire.tsx:44)",
+   "Откат и «пожар» — оркестровка на странице без предела и остановки; экраны берут друг у друга нутро (Raise.tsx:95-99, Fire.tsx:22-37, Archive.tsx:22, Machine.tsx:14)"
+  ],
+  "tasks": [
+   {
+    "id": "web-Archive-1",
+    "what": "Убрать правило canDelete со страницы: показывать «Удалить» по ответу службы (поле сессии архива «можно удалить») либо всегда и показывать отказ словом",
+    "where": "web/src/screens/Archive.tsx:221",
+    "why": "дубль логики, расходится с services/src/modules/archive/archive.ts:303-304",
+    "check": "тест: сессия архива без owner, зритель не владелец машины — кнопки нет (сейчас есть, и нажатие даёт отказ not_owner)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Archive-2",
+    "what": "Имя сессии в диалоге проверять схемой Name из договора",
+    "where": "web/src/screens/archive/Raise.tsx:107",
+    "why": "дубль логики с protocol/src/define.ts:90: имя из 64 знаков страница пропускает, служба отказывает",
+    "check": "тест: имя из 64 знаков — поле с ошибкой и кнопка заперта (сейчас запрос уходит)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Archive-3",
+    "what": "Откат одной операцией: session.open с точкой сам останавливает идущую сессию; страница шлёт один запрос, session.stop из Raise уходит",
+    "where": "web/src/screens/archive/Raise.tsx:95-99",
+    "why": "знание чужого устройства и операция из двух запросов без отката: сбой второго оставляет сессию остановленной (points.ts:238 требует остановить заранее)",
+    "check": "open.plan 4 переписан: на откат идущей сессии уходит один запрос session.open; стенд Host: откат идущей сессии не отказывает running",
+    "size": "M",
+    "owner": "поток 6"
+   },
+   {
+    "id": "web-Archive-4",
+    "what": "Диалоги Raise и Fire и счёт fireCount — в общий вход открытия сессии (рядом с NewSession в shell или lib), экраны «Архив», «Машина», «Флот» берут их оттуда",
+    "where": "web/src/screens/Archive.tsx:22, web/src/screens/Machine.tsx:14, web/src/screens/fleet/Machines.tsx:26",
+    "why": "граница: экран импортирует нутро другого экрана в обе стороны",
+    "check": "гейт импортов: правило «screens/X не импортирует screens/Y» падает на нынешнем коде и проходит после",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Archive-5",
+    "what": "Выбранная машина подъёма сверяется с живой картиной: ушла со связи — выбор сброшен, кнопка заперта (Raise и Fire)",
+    "where": "web/src/screens/archive/Raise.tsx:66, web/src/screens/archive/Fire.tsx:44",
+    "why": "без слепков: копия «машина на связи» на момент открытия диалога",
+    "check": "тест: диалог открыт, кадр картины снимает машину со связи — кнопка «Поднять» заперта (сейчас активна)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Archive-6",
+    "what": "Дочитке до найденной записи — предел кругов и отмена при уходе с разговора; подсветку вести от сигнала дорисовки ленты, а не от 250 мс",
+    "where": "web/src/screens/Archive.tsx:180-182, web/src/screens/Archive.tsx:75-92",
+    "why": "конкурентность: цикл без предела и остановки; таймер вместо сигнала",
+    "check": "тест: история всегда отвечает more и запись недостижима — запросов не больше предела; тест подсветки проходит без хода часов",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Archive-7",
+    "what": "Каталог и сводка: перечитывать по кадру картины (новая или переименованная сессия) либо показывать возраст данных; отказ points.list показывать блоком",
+    "where": "web/src/screens/Archive.tsx:322, web/src/screens/Archive.tsx:193-194",
+    "why": "без слепков: старый заголовок в списке; ошибки: отказ точек молчит",
+    "check": "тест: сессию переименовали при открытом архиве — строка каталога с новым заголовком без перезахода; отказ points.list — Failed на экране",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Archive-8",
+    "what": "Лента архива получает строки своим типом: убрать «as never» и разбор ключа строки по договорённости — место записи отдаёт свёртка полем",
+    "where": "web/src/screens/Archive.tsx:53, web/src/screens/Archive.tsx:115, web/src/screens/Archive.tsx:286-287",
+    "why": "скрытая договорённость о форме ключа между экраном и chat/fold",
+    "check": "typecheck без приведений; тесты cutByPoints и runsOfRecord на поле места вместо строки ключа",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Factory",
+  "path": "web/src/screens/Factory.tsx",
+  "lines": 380,
+  "job": "Экран «Фабрика»: цех, бэклог и входы проекта, страница тикета и форма нового тикета",
+  "gives": [
+   "Factory (маршрут /factory/:project/:tab?)",
+   "TicketPage (/factory/:project/t/:id)",
+   "NewTicket (/factory/:project/new)",
+   "ключ устройства factory.project"
+  ],
+  "calledBy": [
+   "web/main",
+   "web/Docs (адресом тикета строкой)"
+  ],
+  "calls": [
+   "protocol/contracts/factory",
+   "protocol/contracts/fleet",
+   "web/api",
+   "web/common",
+   "web/store",
+   "web/lib",
+   "web/shell",
+   "services/factory"
+  ],
+  "violations": [
+   {
+    "what": "Порядок очереди исполнителя считается и на странице (срочные, потом по since), и в службе (rank, совпадение ключа разговора, номер — services/src/modules/factory/factory.ts:452, 458); шапка файла при этом обещает «правил экран не считает»",
+    "where": "web/src/lib/factory.ts:22-25, web/src/screens/Factory.tsx:5-6"
+   },
+   {
+    "what": "Кто занят чем, какие посты свободны и чьи дорожки рисовать — вывод страницы из списка тикетов (postStep, idle, direct), а не ответ службы",
+    "where": "web/src/screens/Factory.tsx:151-162"
+   },
+   {
+    "what": "Адрес разговора «Работы» собирается строкой в двух местах экрана",
+    "where": "web/src/screens/Factory.tsx:163, web/src/screens/Factory.tsx:306"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 4,
+    "why": "Один экран, три вкладки и две страницы одного предмета — тикета",
+    "where": "web/src/screens/Factory.tsx:96-141"
+   },
+   "clarity": {
+    "score": 4,
+    "why": "Функции короткие, слова вынесены в lib/factory.ts; мешает переменная calls, затенённая внутри posts.map, и sleepWord({}, …) с пустым тикетом",
+    "where": "web/src/screens/Factory.tsx:149-153, web/src/screens/Factory.tsx:302"
+   },
+   "dups": {
+    "score": 3,
+    "why": "Порядок очереди повторяет службу; адреса тикета собираются и ticketPath, и строкой; срок спящего считается в двух местах (sleeps и страница тикета)",
+    "where": "web/src/lib/factory.ts:22-25, web/src/screens/Factory.tsx:29, web/src/screens/Factory.tsx:135, web/src/screens/Factory.tsx:45, web/src/screens/Factory.tsx:302"
+   },
+   "dead": {
+    "score": 5,
+    "why": "Мёртвого кода нет",
+    "where": "web/src/screens/Factory.tsx:1-380"
+   },
+   "errors": {
+    "score": 4,
+    "why": "Отказы чтения — Failed с повтором, записи — тост act; на странице тикета повтора нет",
+    "where": "web/src/screens/Factory.tsx:116-117, web/src/screens/Factory.tsx:287"
+   },
+   "concurrency": {
+    "score": 3,
+    "why": "Пять опросов по 15 с (104, 111, 112, 281, 282) идут, пока экран открыт; сроки «через N» и «спит ещё» считаются от Date.now() в рендере и между опросами стоят; двойное нажатие «Создать» шлёт два тикета — кнопка не запирается на время запроса",
+    "where": "web/src/screens/Factory.tsx:21, web/src/screens/Factory.tsx:366-370, web/src/screens/Factory.tsx:377"
+   },
+   "nosnapshot": {
+    "score": 4,
+    "why": "Тикеты и определение перечитываются каждые 15 с и после записи; лампы сессий — из живой картины; копий на устройстве, кроме последнего проекта, нет",
+    "where": "web/src/screens/Factory.tsx:104-112, web/src/screens/Factory.tsx:182"
+   },
+   "tests": {
+    "score": 4,
+    "why": "Закреплено 19 свойств: дорожки, «Нужен человек», бэклог, входы, пауза, числа очереди, спящий, срочный, действия по acts. НЕ покрыто: смена проекта селектором, «Назначить» на пост со страницы тикета, «Снять», переключатель «Срочный» на странице, отказ чтения тикета, двойное создание",
+    "where": "web/src/screens/Factory.tsx:127, web/src/screens/Factory.tsx:339-345, web/src/screens/Factory.tsx:304"
+   }
+  },
+  "score": 4,
+  "reasons": [
+   "Порядок очереди и занятость постов выводит страница, хотя шапка обещает, что правил экран не считает (lib/factory.ts:22-25 против factory.ts:452)",
+   "Пять опросов по 15 с вместо события о тикетах (Factory.tsx:104-112, 281-282)",
+   "Экран цельный и хорошо покрыт: 19 свойств в тестах, отказы показаны"
+  ],
+  "tasks": [
+   {
+    "id": "web-Factory-1",
+    "what": "Порядок тикетов исполнителя отдавать службой (тикеты в ответе уже в порядке раздачи либо поле места в очереди); ofDoer оставляет только группировку по состоянию",
+    "where": "web/src/lib/factory.ts:22-25",
+    "why": "дубль логики с services/src/modules/factory/factory.ts:452, 458: страница сортирует по since, служба — по rank, ключу разговора и номеру",
+    "check": "тест: два готовых тикета, у младшего ключ разговора сессии поста — на странице он первый, как его выдаст служба (сейчас второй)",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Factory-2",
+    "what": "Кнопка «Создать» и кнопки действий тикета заперты на время запроса",
+    "where": "web/src/screens/Factory.tsx:366-377, web/src/screens/Factory.tsx:292-294",
+    "why": "конкурентность: двойное нажатие — два тикета",
+    "check": "тест: два клика подряд по «Создать» — один запрос ticket.new (сейчас два)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Factory-3",
+    "what": "Адреса тикета, новой заявки и разговора — одной функцией каждого экрана из общего входа; строки '/factory/…' и '/work/…' убрать",
+    "where": "web/src/screens/Factory.tsx:29, web/src/screens/Factory.tsx:135, web/src/screens/Factory.tsx:163, web/src/screens/Factory.tsx:306",
+    "why": "дубль: адрес собирается в 4 местах и ещё в Docs.tsx:375",
+    "check": "grep \"`/factory/\" и \"`/work/\" в screens/Factory.tsx даёт по одному месту",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Factory-4",
+    "what": "Тесты на непокрытое: «Назначить», «Снять», переключатель «Срочный», смена проекта",
+    "where": "web/src/screens/Factory.tsx:339-345, web/src/screens/Factory.tsx:304, web/src/screens/Factory.tsx:127",
+    "why": "тесты: четыре действия без проверки",
+    "check": "новые тесты падают при удалении соответствующих кнопок",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Factory-5",
+    "what": "Шапку файла привести к коду после задачи 1 либо убрать из экрана вывод занятости постов (postStep, idle) в пользу ответа службы",
+    "where": "web/src/screens/Factory.tsx:151-162",
+    "why": "явное: обещание «правил экран не считает» расходится с кодом",
+    "check": "тест: пост занят тикетом по позывному — строка «занят» приходит из ответа службы, а не из фильтра тикетов на странице",
+    "size": "M",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Work",
+  "path": "web/src/screens/Work.tsx",
+  "lines": 306,
+  "job": "Экран «Работа»: список и доска сессий по проектам с фильтрами, закреплением и своим порядком — и управление проектами (переименовать, удалить, порядок)",
+  "gives": [
+   "Work (маршруты «Работы» в main.tsx)",
+   "pickOpen",
+   "LIST_W, LIST_MIN, TALK_MIN, clampList",
+   "ключи устройства work.view, work.filter, work.closed, work.group, work.nested, work.row, work.last, work.listw",
+   "настройки человека pins, order, filters, projects"
+  ],
+  "calledBy": [
+   "web/main"
+  ],
+  "calls": [
+   "protocol/contracts/session",
+   "protocol/contracts/fleet",
+   "web/api",
+   "web/common",
+   "web/store",
+   "web/lib",
+   "web/session",
+   "web/shell",
+   "services/prefs",
+   "platform/fleet"
+  ],
+  "violations": [
+   {
+    "what": "Свой порядок сохраняется из отфильтрованного списка: перетаскивание под фильтром «Мои» перезаписывает общий порядок только видимыми сессиями — порядок остальных стирается",
+    "where": "web/src/screens/Work.tsx:159"
+   },
+   {
+    "what": "Проект сессии «по наследству» считается на странице (lib/work.ts:13-19), хотя Host уже ставит проект родителя при открытии (host/src/core/sessions.ts:402) — одно правило в двух местах",
+    "where": "web/src/lib/work.ts:13-19, web/src/screens/Work.tsx:161"
+   },
+   {
+    "what": "Экран читает настройку устройства модуля session по его ключу (pairKey) и импортирует нутро session/Conversation.tsx",
+    "where": "web/src/screens/Work.tsx:19, web/src/screens/Work.tsx:129"
+   },
+   {
+    "what": "Экран читает адрес окна мимо маршрутизатора (window.location.hash), чтобы не перебить чужой переход",
+    "where": "web/src/screens/Work.tsx:138"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 3,
+    "why": "Список сессий — одно дело, но в том же файле редактор фильтров и управление проектами флота (переименование, удаление, порядок)",
+    "where": "web/src/screens/Work.tsx:26-71, web/src/screens/Work.tsx:242-246, web/src/screens/Work.tsx:292-303"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Work() — 222 строки (84–306), 4 отключения exhaustive-deps; правила вынесены в lib/work.ts — хорошо; askLine зовётся дважды на строку",
+    "where": "web/src/screens/Work.tsx:84-306, web/src/screens/Work.tsx:214, web/src/screens/Work.tsx:264"
+   },
+   "dups": {
+    "score": 3,
+    "why": "Сохранение имени проекта написано дважды (Enter и кнопка); ключ кэша 'people.list' строкой трижды; правило проекта сессии повторяет Host",
+    "where": "web/src/screens/Work.tsx:299-300, web/src/screens/Work.tsx:245, web/src/lib/work.ts:13-19"
+   },
+   "dead": {
+    "score": 4,
+    "why": "clampList нужен только тесту (work.test.ts), экран зовёт useSplit напрямую; shift в lib/work.ts без потребителей",
+    "where": "web/src/screens/Work.tsx:82, web/src/lib/work.ts:58"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Записи идут через act с тостом; prefs.save ставит значение в кэш до ответа и при отказе не возвращает — экран показывает несохранённое до перезахода",
+    "where": "web/src/common.tsx:107-110, web/src/screens/Work.tsx:159, web/src/screens/Work.tsx:164"
+   },
+   "concurrency": {
+    "score": 3,
+    "why": "Таймеров и опросов нет; перенос строки шлёт две независимые записи (порядок и проект) без связи: отказ одной оставляет половину; автооткрытие сессии спорит с переходом человека и чинится чтением адреса окна",
+    "where": "web/src/screens/Work.tsx:159-161, web/src/screens/Work.tsx:135-142"
+   },
+   "nosnapshot": {
+    "score": 3,
+    "why": "Сессии — из живой картины; work.last сверяется с картиной (133, pickOpen). Но pins и order в настройках человека и work.closed на устройстве — списки позывных без уборки: убранная сессия остаётся в них навсегда, а новая с тем же позывным получает чужое закрепление",
+    "where": "web/src/screens/Work.tsx:109-110, web/src/screens/Work.tsx:164, web/src/screens/Work.tsx:166"
+   },
+   "tests": {
+    "score": 2,
+    "why": "Закреплено: автооткрытие (pickOpen), доска против списка, сторона пары, ширина списка, перенос в другой проект; дерево и группы — в session/iter2. НЕ покрыто: свои фильтры (создать, править, порядок, удалить), порядок проектов, переименование и удаление проекта, закрепление, клавиши J и K, состав строки («Вид списка»), сохранение порядка под фильтром",
+    "where": "web/src/screens/Work.tsx:26-71, web/src/screens/Work.tsx:148, web/src/screens/Work.tsx:164, web/src/screens/Work.tsx:292-303"
+   }
+  },
+  "score": 3,
+  "reasons": [
+   "Перетаскивание под фильтром стирает общий порядок сессий: order пишется из отфильтрованных строк (Work.tsx:159)",
+   "Половина экрана без тестов: фильтры, проекты, закрепление, клавиши (Work.tsx:26-71, 148, 164, 292-303)",
+   "pins, order и свёрнутое — списки позывных без уборки; проект сессии считается и на странице, и в Host (Work.tsx:109-110, 166; lib/work.ts:13-19 против sessions.ts:402)"
+  ],
+  "tasks": [
+   {
+    "id": "web-Work-1",
+    "what": "Порядок сохранять в общем списке: reorder по прежнему order, дополненному видимыми строками, а не по отфильтрованным rows",
+    "where": "web/src/screens/Work.tsx:159",
+    "why": "ошибка поведения: под фильтром порядок невидимых сессий стирается",
+    "check": "тест: order [a,b,c], фильтр прячет c, человек ставит b перед a — в настройках [b,a,c] (сейчас [b,a])",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Work-2",
+    "what": "Убрать projectOf «по наследству» со страницы: группа — spec.project сессии, как его поставил Host",
+    "where": "web/src/lib/work.ts:13-19",
+    "why": "дубль логики с host/src/core/sessions.ts:402; при расхождении страница показывает проект, которого у сессии нет (маршрут ключей по проекту — accounts.ts:149 — его не увидит)",
+    "check": "тест: дочь без spec.project у родителя с проектом стоит в «Без проекта»; стенд Host: дочь при открытии получает проект родителя",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Work-3",
+    "what": "pins, order и work.closed: при записи убирать позывные, которых нет в картине",
+    "where": "web/src/screens/Work.tsx:164, web/src/screens/Work.tsx:166, web/src/screens/Work.tsx:159",
+    "why": "без слепков: списки позывных без хозяина уборки",
+    "check": "тест: сессия убрана, человек закрепляет другую — в сохранённых pins убранной нет (сейчас остаётся)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Work-4",
+    "what": "Редактор фильтров и управление проектами вынести из Work.tsx в свои файлы; сохранение имени проекта — одной функцией",
+    "where": "web/src/screens/Work.tsx:26-71, web/src/screens/Work.tsx:292-303",
+    "why": "связность и понятность: Work() 222 строки; дубль обработчика 299-300",
+    "check": "тесты work.plan зелёные; Work() не длиннее 150 строк; act(projectSet…) в файле один",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Work-5",
+    "what": "Тесты на непокрытое: свой фильтр (создать и применить), закрепление, J и K, переименование и удаление проекта",
+    "where": "web/src/screens/Work.tsx:26-71, web/src/screens/Work.tsx:148, web/src/screens/Work.tsx:164, web/src/screens/Work.tsx:242-246",
+    "why": "тесты: пять веток без проверки",
+    "check": "новые тесты падают при удалении соответствующих веток",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Work-6",
+    "what": "Автооткрытие сессии — без чтения window.location.hash: решение принимает маршрут /work (индексный элемент), а не эффект экрана",
+    "where": "web/src/screens/Work.tsx:135-142",
+    "why": "скрытая договорённость с маршрутизатором; гонка эффекта с переходом человека",
+    "check": "новый тест: переход на «Новую сессию» до первой картины не перебивается автооткрытием; grep location.hash в Work.tsx пуст",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Work-7",
+    "what": "prefs.save: при отказе записи вернуть прежнее значение кэша",
+    "where": "web/src/common.tsx:107-110",
+    "why": "ошибки: экран показывает несохранённый порядок и закрепление до перезахода",
+    "check": "тест: prefs.set отказал — строка возвращается на прежнее место",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Work-8",
+    "what": "Убрать clampList и его тест; shift в lib/work.ts убрать",
+    "where": "web/src/screens/Work.tsx:82, web/src/lib/work.ts:58",
+    "why": "мёртвый код: потребителей, кроме теста, нет",
+    "check": "grep clampList и shift( по web/src вне тестов пуст; typecheck зелёный",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ }
+]

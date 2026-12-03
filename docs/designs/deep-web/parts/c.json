@@ -1,0 +1,403 @@
+[
+ {
+  "name": "web/session",
+  "path": "web/src/session",
+  "lines": 3114,
+  "job": "Разговор одной сессии на странице: копия ленты по подписке, её отрисовка, ввод и голос, вопросы сессии, инспектор, правка документа сессии, выбор модели, показ файлов и Markdown — восемь дел, не одно (находка: «и» семь раз)",
+  "gives": [
+   "Conversation, Chat, pairOf, pairKey, Side, Slot (Conversation.tsx)",
+   "Rows, FeedEnv, FeedEnvProvider, Md, TodoList, Tail, Diff, toolSecs (Feed.tsx)",
+   "useTalk, useMarkRead, placed, append, bindLocal, draft, Talk, Aside (talk.ts)",
+   "ModelPicker, useOffers, useModelWord, offerWord, offerId, offersOf, arrange, PINS, Offer (ModelPicker.tsx)",
+   "useTags, useDoc, pickModel, ModelFace (DocFields.tsx); patchDoc, useLater, mergeLater (doc.ts)",
+   "AddrOpen, docsPath, FromFeed, leftAt (addr.ts); Markdown (default), safeHref (Markdown.tsx)",
+   "Sent, Site, Attachment, Sheet (files.tsx); showKind, HtmlFrame, SvgView, fenceHtml, textOf (html.tsx); diffLines (diff.ts)",
+   "useVoice, spoken, answerText, IDLE_MS (voice.ts); Inspector, pairRows, pointsHead, stopBackup (Inspector.tsx); Composer, commandPicks, sideQuestion, modelAsk, returned (Composer.tsx); AskCard (Ask.tsx); Running, Asides, runningOf (Dock.tsx)",
+   "localStorage sb2.draft.<позывной> (talk.ts:248); общего входа (index.ts) у папки нет"
+  ],
+  "calledBy": [
+   "web/Work.tsx",
+   "web/Docs.tsx",
+   "web/docs",
+   "web/Archive.tsx",
+   "web/archive",
+   "web/shell"
+  ],
+  "calls": [
+   "web/chat",
+   "web/api.ts",
+   "web/store",
+   "web/lib",
+   "web/shell",
+   "web/speech",
+   "web/main",
+   "protocol/contracts/session.ts",
+   "protocol/contracts/talk.ts",
+   "protocol/frame.ts"
+  ],
+  "violations": [
+   {
+    "what": "Общего входа у папки нет: 9 импортов снаружи тянут 7 внутренних файлов поимённо (Feed, talk, Conversation, addr, ModelPicker, DocFields, Markdown)",
+    "where": "web/src/screens/Archive.tsx:17-18; web/src/screens/Docs.tsx:31,34; web/src/screens/Work.tsx:19; web/src/screens/docs/md.tsx:8; web/src/screens/archive/Raise.tsx:7; web/src/shell/NewSession.tsx:9-10"
+   },
+   {
+    "what": "Страница знает формы ответов методов SDK: session.call в договоре отдаёт z.unknown(), а инспектор, ввод, док и вопрос сбоку разбирают их сами (в том числе два варианта формы «на всякий случай») — устав: форму харнеса знает только его движок",
+    "where": "protocol/src/contracts/session.ts:191-192; web/src/session/Inspector.tsx:111-113,147,153,159,165-166; web/src/session/Composer.tsx:23-25; web/src/session/Dock.tsx:14,22; web/src/session/talk.ts:229"
+   },
+   {
+    "what": "Правило «кто пара» считается на странице в трёх местах, хотя машина уже называет lead в строке сессии",
+    "where": "web/src/session/Conversation.tsx:505-511; web/src/lib/work.ts:97; web/src/screens/Work.tsx:128; protocol/src/contracts/session.ts:117"
+   },
+   {
+    "what": "Круг между папками: session → shell/Page.tsx, shell/NewSession.tsx → session/ModelPicker.tsx и DocFields.tsx",
+    "where": "web/src/session/Conversation.tsx:6; web/src/session/files.tsx:10; web/src/shell/NewSession.tsx:9-10"
+   },
+   {
+    "what": "Скрытая договорённость о значках: свёртка называет значок строкой, лента держит свою таблицу; двух имён в таблице нет — молча рисуется общий ключ",
+    "where": "web/src/chat/fold.ts:149,212,296; web/src/session/Feed.tsx:48-58"
+   },
+   {
+    "what": "Снятие «Сохранять точки» — три запроса подряд со страницы (документ → список точек → удаление): оборвётся посередине — флажок снят, точки остались",
+    "where": "web/src/session/Inspector.tsx:187-192"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 2,
+    "why": "Восемь дел в одной папке; Conversation.tsx — 15 компонентов и 576 строк (значения документа, кольцо контекста, час кэша, действия, пара, имя, откат, лента, колонка); выбор модели и теги нужны оболочке и архиву, Markdown — документам",
+    "where": "web/src/session/Conversation.tsx:31-576; web/src/shell/NewSession.tsx:9-10"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "FeedPane — 115 строк с 4 эффектами; useTalk — эффект на 82 строки с пятью вложенными функциями и флагом busy; 7 eslint-disable на зависимостях эффектов; два разных Running (Feed.tsx:160 и Dock.tsx:85); midTurn определён дважды по-разному; правка ref во время рендера",
+    "where": "web/src/session/Conversation.tsx:365-481,194,337; web/src/session/talk.ts:90-172; web/src/session/voice.ts:116"
+   },
+   "dups": {
+    "score": 3,
+    "why": "«Сессия жива» — 5 копий по странице (2 здесь); пара — 3 места; адрес → вид отправителя своим регэкспом в обход kindOf договора делает chat; CACHE_HOUR = 60 мин зашит рядом с комментарием «страница их не считает»; машина из позывного — machineOfCall вместо machineOf договора",
+    "where": "web/src/session/Conversation.tsx:28,142,164-165; web/src/session/Inspector.tsx:105; web/src/screens/Docs.tsx:534; web/src/screens/archive/Raise.tsx:77; web/src/screens/fleet/ClaudePools.tsx:82"
+   },
+   "dead": {
+    "score": 4,
+    "why": "Недостижимая кнопка «Стоп» у законченной задачи (внутри ветки t.end проверяется !t.end); ветка «у старых версий SDK — в поле commands» при точно закреплённой версии SDK; шапка инспектора обещает вкладку «файлы», которой нет",
+    "where": "web/src/session/Feed.tsx:403-405; web/src/session/Composer.tsx:23-25; web/src/session/Inspector.tsx:1"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Отказ подписки на ленту — только тост: лента стоит без подписки и без пометки; скачивание файла — void download(): отказ уходит в необработанное отклонение; ответ на вопрос живёт 5 с в таймере страницы — закрыл вкладку, ответ пропал, хотя показано «уходит сессии»; отказ истории и отказ инструмента показаны словами на месте — по уставу",
+    "where": "web/src/session/talk.ts:125-126; web/src/session/files.tsx:54; web/src/session/Ask.tsx:115-117"
+   },
+   "concurrency": {
+    "score": 2,
+    "why": "loadMore без проверки живости: ответ старой сессии встаёт в начало ленты новой; смена фильтра журнала — поздний ответ затирает свежий; события ленты копятся без предела (каждый кусок печати остаётся в списке) и вся лента сворачивается заново на каждый кадр; опрос вывода фоновой задачи раз в 2 с без ожидания прошлого ответа и без остановки после отказа; две синхронизации ленты могут идти разом (кадр с дырой и возврат соединения)",
+    "where": "web/src/session/talk.ts:174-182,136-147,164,235; web/src/session/Inspector.tsx:254-262; web/src/session/Dock.tsx:22-24"
+   },
+   "nosnapshot": {
+    "score": 3,
+    "why": "Лента — копия с хозяином и признаком: места записей, gap, дыра, переподписка при open (хорошо). Слепки: пометки «после хода» — ответ Host в памяти страницы, после перезагрузки и на втором устройстве их нет, снимаются догадкой idle|stopped; мигнула связь машины — лента и «не ушедшие» сообщения стираются; talk в состоянии Conversation — вторая копия вида для инспектора; контекст и MCP инспектора читаются раз и не обновляются; имя сессии (labels) — кэш 10 с без подписки",
+    "where": "web/src/session/doc.ts:8-11,25-32; web/src/session/talk.ts:97-98,172; web/src/session/Conversation.tsx:495,538,557; web/src/session/Inspector.tsx:106-107; web/src/main.tsx:42"
+   },
+   "tests": {
+    "score": 3,
+    "why": "15 файлов, 2685 строк: места записей, gap, дыра, обрыв, отказ истории, голос (9 эталонов), откат, вопросы, файлы, модели, кэш. НЕ покрыто: loadMore («Раньше» в живом разговоре), смена сессии и гонка ответов, мигание связи машины, resend и drop в useTalk (везде подделка Talk), aside в useTalk, useMarkRead, TaskOutput (опрос вывода), вкладки инспектора «Контекст», «Точки», «Журнал» и stopBackup, NameButton, перезапуск сессии, значки смены аккаунта и лимита",
+    "where": "web/src/session/talk.test.tsx:70-237; web/src/session/iter2.screens.test.tsx:51; web/src/session/cards.test.tsx:110-123"
+   }
+  },
+  "score": 3,
+  "reasons": [
+   "Папка без входа и без одного дела: семь внутренних файлов тянут пять соседей, Conversation.tsx — 15 компонентов (Conversation.tsx:31-576)",
+   "Гонки и работа без предела в копии ленты: loadMore после смены сессии, список событий растёт с каждым куском печати и сворачивается целиком на каждый кадр (talk.ts:174-182,235)",
+   "Страница разбирает сырые ответы SDK и держит ответ Host «после хода» слепком в памяти (Inspector.tsx:111-166; doc.ts:8-32)"
+  ],
+  "tasks": [
+   {
+    "id": "web-session-1",
+    "what": "loadMore: ответ применять только к той сессии, что его просила (живость эффекта или сверка позывного), иначе отбрасывать",
+    "where": "web/src/session/talk.ts:174-182",
+    "why": "конкурентность: старый ответ после смены сессии встаёт в чужую ленту",
+    "check": "новый тест talk.test: «Раньше» у site@laptop, смена на docs@laptop до ответа — в ленте docs нет записей site; до правки падает",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-2",
+    "what": "Отказ session.watch ставить в error ленты («лента не обновляется: причина») и снимать при удачной подписке — вместо одного тоста",
+    "where": "web/src/session/talk.ts:123-133",
+    "why": "без слепков: копия ленты без подписки не знает, что устарела",
+    "check": "тест: мок отказывает session.watch — на месте ленты слова отказа; до правки их нет",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-3",
+    "what": "Не копить куски печати: кусок delta, чью запись ответа принесла лента, убирать из списка событий (или сворачивать прирост, а не всю ленту)",
+    "where": "web/src/session/talk.ts:31-44,135-139,235",
+    "why": "конкурентность: список без предела, полная свёртка на каждый кадр",
+    "check": "замер в тесте: 2000 кадров delta и запись ответа — events.length не растёт выше числа записей плюс открытая печать; до правки 2000+",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-4",
+    "what": "Мигание связи машины не стирает ленту: смена online переподписывает, но не обнуляет список, свои «не ушло» и вопросы сбоку",
+    "where": "web/src/session/talk.ts:90-101,156,172",
+    "why": "без слепков и ошибки: человек теряет неотправленное при ожидаемом обрыве",
+    "check": "тест: сообщение «не ушло», machines.online false→true — строка и «Отправить ещё раз» на месте; до правки пусто",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-5",
+    "what": "Пометки «после хода» брать из строки сессии: Host называет ждущие ключи в картине (поле у владельца сессии), useLaterStore и догадку idle|stopped убрать",
+    "where": "web/src/session/doc.ts:8-32",
+    "why": "без слепков: копия ответа Host без хозяина, пропадает при перезагрузке и не видна второму устройству",
+    "check": "тест: правка усилия посреди хода, новая страница на том же моке — точка «после хода» стоит; до правки нет. Часть Host — поток 5 (sessions.ts:211,245-251), на странице — эта задача",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-6",
+    "what": "Общий вход папки: index.ts с тем, что берут соседи (Conversation, Chat, Rows+FeedEnv, placed, ModelPicker+useOffers, useTags, AddrOpen+docsPath, Markdown); правило гейта импортов «в session — только через вход»",
+    "where": "web/src/session (новый index.ts); tools/gate/gate.mjs:26",
+    "why": "граница: 9 импортов мимо входа в 7 файлов",
+    "check": "гейт импортов падает на web/src/screens/Archive.tsx:17 до правки и проходит после",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-7",
+    "what": "Вынести выбор модели и теги (ModelPicker.tsx, DocFields.useTags) из session в общий слой lib: ими пользуются оболочка и архив, круг session↔shell рвётся",
+    "where": "web/src/session/ModelPicker.tsx:1-98; web/src/session/DocFields.tsx:17-19; web/src/shell/NewSession.tsx:9-10",
+    "why": "связность и круговая зависимость папок",
+    "check": "граф импортов: ребра shell → session нет (скрипт графа), тесты accounts.plan зелёные",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-8",
+    "what": "Разрезать Conversation.tsx: ряд значений документа (Chip, DocValues, CtxRing, CacheClock) — в свой файл; шаг отката Rewind — в свой; в Conversation.tsx остаются пара, колонка и лента",
+    "where": "web/src/session/Conversation.tsx:31-178,332-363",
+    "why": "связность и понятность: 15 компонентов в файле на 576 строк",
+    "check": "wc -l Conversation.tsx < 350; тесты chatbar.plan, accounts.plan, plan зелёные без правок",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-9",
+    "what": "Формы ответов методов SDK — в договор: session.call отдаёт по методу свою схему (context, mcp, rules, hooks, agents, commands, taskOutput, sideQuestion), страница читает поля договора без Any и без двух вариантов формы",
+    "where": "protocol/src/contracts/session.ts:188-193; web/src/session/Inspector.tsx:104-171; web/src/session/Composer.tsx:23-26",
+    "why": "граница: форму харнеса знает только его движок; сейчас её знает страница",
+    "check": "tsc: в Inspector.tsx нет типа Any; тест договора: ответ contextUsage проходит схему",
+    "size": "L",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-10",
+    "what": "Правило пары — одно: pairOf читает только lead из строки сессии и spec.wing; lib/work.ts и Work.tsx зовут pairOf",
+    "where": "web/src/session/Conversation.tsx:505-511; web/src/lib/work.ts:97; web/src/screens/Work.tsx:128",
+    "why": "дубль логики на странице и с машиной",
+    "check": "тест iter2.test «пара находится с любой стороны» зелёный; grep spec.wing вне pairOf и treeWord — 0",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-11",
+    "what": "Журнал инспектора: ответ применять только если фильтры и сессия те же, что у запроса (или читать через useCall с ключом по фильтрам)",
+    "where": "web/src/session/Inspector.tsx:249-262",
+    "why": "конкурентность: поздний ответ прежнего фильтра затирает свежий",
+    "check": "тест: «Ошибки» затем «Все», ответы в обратном порядке — на экране строки «Все»; до правки строки «Ошибки»",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-12",
+    "what": "Опрос вывода фоновой задачи: следующий запрос — после ответа прошлого; после отказа опрос стоит, отказ словами",
+    "where": "web/src/session/Dock.tsx:17-29",
+    "why": "конкурентность и ошибки: запросы без предела, после отказа идут дальше",
+    "check": "тест на часах теста: ответ taskOutput висит 5 с — за это время ушёл 1 запрос; до правки 3",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-13",
+    "what": "Скачивание файла через act: отказ files.get — красным тостом, а не необработанным отклонением",
+    "where": "web/src/session/files.tsx:53-55; web/src/lib/files.ts:34-43",
+    "why": "ошибки: отказ глотается",
+    "check": "тест: мок отказывает files.get — тост «Не получилось: files.get»; до правки тоста нет",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-14",
+    "what": "Убрать мёртвое: кнопку «Стоп» в строке законченной задачи и ветку «старые версии SDK — поле commands»",
+    "where": "web/src/session/Feed.tsx:403-405; web/src/session/Composer.tsx:23-25",
+    "why": "мёртвый код; обратная совместимость по уставу не нужна",
+    "check": "tsc и тесты session.test «команды «/»» зелёные; grep 'commands?: unknown' — 0",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-15",
+    "what": "Снятие «Сохранять точки» — одним запросом владельцу точек (патч backup:false сам удаляет точки) вместо трёх запросов со страницы",
+    "where": "web/src/session/Inspector.tsx:181-196",
+    "why": "граница и ошибки: поток из трёх шагов на странице, обрыв оставляет половину",
+    "check": "тест: один запрос session.update, pointsDelete со страницы не уходит; точки в моке удалены. Часть Host (модуль points) — поток 6",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-session-16",
+    "what": "Тесты непокрытого useTalk: resend, drop, aside и useMarkRead на настоящем хуке, а не на подделке Talk",
+    "where": "web/src/session/talk.ts:203-245; web/src/session/talk.test.tsx",
+    "why": "тесты: четыре ветки без единой проверки",
+    "check": "новые тесты падают при удалении тела resend/drop/aside/useMarkRead",
+    "size": "M",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/chat",
+  "path": "web/src/chat",
+  "lines": 644,
+  "job": "Чистая свёртка событий разговора в строки ленты и её производные виды: фокус, выгрузка, ответы на вопросы, состояние карточки инструмента",
+  "gives": [
+   "fold, View, Row, Part, Tool, Task, Todo, Event, Local, isLocal, MeState, todoProgress (fold.ts)",
+   "focused, exportMd, Item, Steps (focus.ts)",
+   "questionsOf, questionAnswer, questionSaid, answeredAll, actionAnswer, ACTION_WORD, formFields, formReady, formAnswer, seenWord, askedOf, askOutcome (answers.ts)",
+   "toolLook (переэкспорт договора), toolState, isShell, isAgent, isDenied, deniedWhy, readText, answeredWith, editsOf, editStat, agentSteps, startedInBackground (tools.ts)",
+   "TASK_END, CONTEXT_PARTS, STATUS_LABELS (words.ts)"
+  ],
+  "calledBy": [
+   "web/session",
+   "web/Archive.tsx"
+  ],
+  "calls": [
+   "web/lib",
+   "protocol/contracts/talk.ts",
+   "protocol/frame.ts"
+  ],
+  "violations": [
+   {
+    "what": "Страница знает слова Claude Code в тексте результата инструмента (отказ человека, ответ на вопрос, уход в фон, номера строк) — файл сам пишет «уйдёт в договор с движком»",
+    "where": "web/src/chat/tools.ts:8-13,17-23,55"
+   },
+   {
+    "what": "Вид отправителя своим регэкспом рядом с kindOf договора в соседней строке",
+    "where": "web/src/chat/fold.ts:92-93; protocol/src/frame.ts:101-118"
+   },
+   {
+    "what": "Слова панели инспектора (части контекста, подписи статуса SDK) лежат в свёртке, а читает их только инспектор; это тоже формы SDK",
+    "where": "web/src/chat/words.ts:11-36; web/src/session/Inspector.tsx:9"
+   },
+   {
+    "what": "Имена значков — строки без общего списка: «arrow-left-right» и «gauge» лента не знает",
+    "where": "web/src/chat/fold.ts:149,212,296; web/src/session/Feed.tsx:48-54"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 4,
+    "why": "Одно дело — свёртка и её виды; лишнее — слова инспектора в words.ts",
+    "where": "web/src/chat/words.ts:11-36"
+   },
+   "clarity": {
+    "score": 4,
+    "why": "Шаг на вид события таблицами RECORD и LIVE, функции до 45 строк; минус — Input = Record<string, any> и разбор ответа вопроса из unknown приведением типов",
+    "where": "web/src/chat/fold.ts:19,224-230,311-330; web/src/chat/answers.ts:77,99"
+   },
+   "dups": {
+    "score": 3,
+    "why": "viaOf против kindOf; whoWord против personWord и ownerWord общего файла; ответ вопроса разбирается дважды (askedOf и askOutcome) одним и тем же приведением",
+    "where": "web/src/chat/fold.ts:92; web/src/chat/answers.ts:57-63,77,99; web/src/common.tsx:19,51-54"
+   },
+   "dead": {
+    "score": 4,
+    "why": "answeredAll зовёт только тест: карточка вопроса считает то же сама; пустой шаг mode в таблице живых кусков — по типу договора",
+    "where": "web/src/chat/answers.ts:22; web/src/session/Ask.tsx:23,59; web/src/chat/fold.ts:329"
+   },
+   "errors": {
+    "score": 4,
+    "why": "Чистые функции, своих отказов нет; незнакомое значение показывается как есть; минус — незнакомый значок молча становится ключом",
+    "where": "web/src/chat/fold.ts:300-308; web/src/session/Feed.tsx:55-58"
+   },
+   "concurrency": {
+    "score": 3,
+    "why": "Состояния и таймеров нет; свёртка — полный проход по всем событиям на каждый вызов, а зовут её на каждый кадр ленты: цена растёт с длиной разговора без предела",
+    "where": "web/src/chat/fold.ts:338-357; web/src/session/talk.ts:235"
+   },
+   "nosnapshot": {
+    "score": 4,
+    "why": "Копий данных флота не держит: вид строится из событий заново; время в строках — уже отформатированной строкой (hhmm), пересчёта при смене дня нет",
+    "where": "web/src/chat/fold.ts:102,119,192"
+   },
+   "tests": {
+    "score": 4,
+    "why": "fold.test (13), errors.test (5), session.test (свёртка, фокус, вопросы, формы). НЕ покрыто: значки смены аккаунта и лимита, строка «Сессия переведена» (mark open с harness), вывод команды харнеса за её строкой — только в web.test, startedInBackground и readText, askOutcome для формы и ссылки",
+    "where": "web/src/chat/fold.test.tsx:73-162; web/src/chat/errors.test.ts:16-58; web/src/chat/fold.ts:212"
+   }
+  },
+  "score": 4,
+  "reasons": [
+   "Чистая свёртка одной формой для любого харнеса, шаг на вид события, закреплена эталоном «одна лента у двух харнесов» (fold.ts:224-230,311-330; fold.test.tsx:24-63)",
+   "Четыре регэкспа знают слова Claude Code в результате инструмента — граница с движком протекла на страницу (tools.ts:8-13)",
+   "Полная свёртка на каждый кадр и значки без общего списка (fold.ts:338-357,149,296)"
+  ],
+  "tasks": [
+   {
+    "id": "web-chat-1",
+    "what": "Отказ человека, ответ на вопрос, уход в фон и чистый текст прочитанного файла — полями записи результата из договора (их ставит переводчик движка); четыре регэкспа со страницы убрать",
+    "where": "web/src/chat/tools.ts:8-23,55",
+    "why": "граница: форму харнеса знает только его движок",
+    "check": "эталон «одна лента у двух харнесов»: отказ инструмента от agy и от claude даёт одно состояние denied; grep регэкспов в tools.ts — 0. Часть договора — поток 1, часть движка — поток 6",
+    "size": "L",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-chat-2",
+    "what": "viaOf через kindOf договора: service, keeper и machine — «служба», session — «сессия»",
+    "where": "web/src/chat/fold.ts:92",
+    "why": "дубль логики адресов рядом с договором",
+    "check": "тест свёртки: входящее от «.reach» и от «@laptop» — via service, от «site@laptop» — session; регэксп /^[.@]/ удалён",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-chat-3",
+    "what": "Значки — одним списком: тип имени значка в chat, таблица ленты обязана покрывать его целиком; добавить «arrow-left-right» и «gauge»",
+    "where": "web/src/chat/fold.ts:149,212,296; web/src/session/Feed.tsx:48-54",
+    "why": "явное: скрытая договорённость строками, два значка молча общим ключом",
+    "check": "tsc падает, если имени нет в таблице; тест cards.test: строка смены аккаунта даёт data-icon=arrow-left-right, сейчас «tool»",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-chat-4",
+    "what": "Слова инспектора (CONTEXT_PARTS, STATUS_LABELS) перенести к инспектору; в chat остаётся TASK_END",
+    "where": "web/src/chat/words.ts:11-36; web/src/session/Inspector.tsx:9",
+    "why": "связность: свёртка не знает панель",
+    "check": "grep CONTEXT_PARTS в web/src/chat — 0; тесты зелёные",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-chat-5",
+    "what": "Убрать answeredAll; карточка вопроса и тест читают одно правило «отвечено N из M»",
+    "where": "web/src/chat/answers.ts:22; web/src/session/Ask.tsx:23,59; web/src/session/session.test.ts:158",
+    "why": "мёртвый код и второе место того же правила",
+    "check": "grep answeredAll — 0, session.test зелёный",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-chat-6",
+    "what": "Ответ на вопрос — один разбор: тип ответа из договора (answers | action | строка) и одна функция, которой пользуются askedOf и askOutcome",
+    "where": "web/src/chat/answers.ts:76-109",
+    "why": "дубль логики и понятность: два приведения unknown к одной форме",
+    "check": "tsc без «as { answers?…»; тесты «итог вопроса — строкой ленты» и «отвеченный вопрос» зелёные",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ }
+]

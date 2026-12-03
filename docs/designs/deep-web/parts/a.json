@@ -1,0 +1,926 @@
+[
+ {
+  "name": "web/fleet",
+  "path": "web/src/screens/fleet/",
+  "lines": 1246,
+  "job": "Вкладки экрана «Флот»: аккаунты с рычагами каналов, календарь плана подписок, провайдеры, история, машины с приглашением, профили и выпуски — шесть разных дел в одной папке (находка: «и»)",
+  "gives": [
+   "Accounts({part})",
+   "Machines",
+   "Profiles",
+   "Releases",
+   "ClaudePools, useIcon, Patch",
+   "PlanPage",
+   "fireCount, HOST_WORD, installCommand (Machines.tsx)",
+   "rollState, bulkPlan, RollState (Releases.tsx)",
+   "parsePairs, pairsText, keyInput (Accounts.tsx)",
+   "VIEW_TABS, CLONE_WORD, summary, firstPick, memoryWord, mergeTask, repoUse, tabOfKind, promptLayers, memoryType, itemMatches, pieceMatches (Profiles.tsx)"
+  ],
+  "calledBy": [
+   "web/Fleet",
+   "web/Machine (fireCount, HOST_WORD)",
+   "web/Archive (fireCount)"
+  ],
+  "calls": [
+   "web/api",
+   "web/common",
+   "web/store",
+   "web/lib (accounts, time, local, pdf)",
+   "web/shell (Page, NewSession.newPath)",
+   "protocol/contracts",
+   "services/keys",
+   "services/strategy",
+   "services/builds",
+   "services/prefs",
+   "services/ledger (log.query)",
+   "host/accounts",
+   "host/profiles",
+   "keeper/keeper (keeper.state, host.restart)",
+   "platform/fleet (invite)"
+  ],
+  "violations": [
+   {
+    "what": "Экраны Machine и Archive тянут из вкладки «Машины» правило «пожар» и словарь состояний Host: вкладка стала общим входом для соседних экранов",
+    "where": "web/src/screens/Machine.tsx:15; web/src/screens/Archive.tsx:22"
+   },
+   {
+    "what": "Вид строки истории выводится из хвоста имени строки журнала (account.moved/full/closed/token/use): скрытая договорённость с host/accounts и services/keys, в договоре её нет",
+    "where": "web/src/screens/fleet/Accounts.tsx:55-58 ↔ host/src/modules/accounts/accounts.ts:459,523,696; services/src/modules/keys/keys.ts:356"
+   },
+   {
+    "what": "Адрес-заглушка мока в продуктовой ветке: без адреса флота команда установки печатается с https://fleet.example.com",
+    "where": "web/src/screens/fleet/Machines.tsx:35"
+   },
+   {
+    "what": "Знание устройства чужого модуля: имя настройки profiles.repos и её форма (string[]) зашиты на странице приведением типа",
+    "where": "web/src/screens/fleet/Profiles.tsx:96-99"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 2,
+    "why": "Accounts — четыре экрана под флагом part: история и провайдеры всё равно грузят keys.list, account.list и people.list; в папке шесть несвязанных вкладок",
+    "where": "web/src/screens/fleet/Accounts.tsx:169-178"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Строки по 300–500 знаков, Calendar — 130 строк JSX с пятью IIFE; Profiles() — 80 строк с 9 useState; зато шапки файлов объясняют модель",
+    "where": "web/src/screens/fleet/PlanPage.tsx:39-167; web/src/screens/fleet/Profiles.tsx:242-324"
+   },
+   "dups": {
+    "score": 2,
+    "why": "short и pct — дословно в двух файлах; строка «Host сборка · состояние» и «Keeper» — в Machines и в Machine; «машины на связи» считается заново в Accounts, Profiles; машина из позывного — мимо machineOfCall; «живая сессия» определена двумя разными правилами; KIND_WORD — одно имя, два смысла",
+    "where": "web/src/screens/fleet/ClaudePools.tsx:16-17 = PlanPage.tsx:19-20; Machines.tsx:78-79 = Machine.tsx:54-55; Profiles.tsx:289 vs ClaudePools.tsx:82; Profiles.tsx:24 vs lib/accounts.ts:49"
+   },
+   "dead": {
+    "score": 4,
+    "why": "Экспорты MEMORY_PAGE, MemoryMeasure, CLONE_WORD, RollState не читает никто снаружи; мёртвых веток нет",
+    "where": "web/src/screens/fleet/Profiles.tsx:25,42,79; Releases.tsx:16"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Отказы действий идут через act (тост) — по уставу; но отказ people.list не показан нигде, отказ keeper.state в карточке — только словом «не отвечает», а отказ опроса Keeper в «Выпусках» не виден вовсе (data undefined → «ждёт план»)",
+    "where": "web/src/screens/fleet/Accounts.tsx:177-179; Releases.tsx:38-39,24"
+   },
+   "concurrency": {
+    "score": 2,
+    "why": "Раскатка опрашивает Keeper каждой машины раз в 3 с без конца: fast всегда true, хотя комментарий обещает «пока кто-то обновляется»; закрепление пачкой шлёт запросы по одному и обрывается на первом отказе без отчёта, что уже применено; «Перечитать сессии» — веер запросов без предела числа",
+    "where": "web/src/screens/fleet/Releases.tsx:36-43,82; Profiles.tsx:287-292"
+   },
+   "nosnapshot": {
+    "score": 2,
+    "why": "Лимиты аккаунтов (account.list) читаются один раз без перечитывания и без «замер от…»; «осталось до сброса» считается от Date.now() на отрисовке и не тикает; сборка Keeper в карточке машины — одно чтение; roll — копия цели раскатки без связи с pins; выбранная машина профилей остаётся, когда машина ушла со связи",
+    "where": "web/src/screens/fleet/Accounts.tsx:176; ClaudePools.tsx:83; PlanPage.tsx:40; Machines.tsx:65; Releases.tsx:73,128; Profiles.tsx:248"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: аккаунты и рычаги (plan.test 1–2т, Г1–Г7), календарь (planpage 1–15), rollState, bulkPlan, installCommand, fireCount, функции профилей. Не покрыто: Releases.send/deploy/restart и компонент Rollout с опросом, AddMachine целиком, Profiles.sync/reread/mergeIn, форма Providers (сохранение и удаление в отрисовке), Repos (profiles.repos), Viewer/FileView",
+    "where": "web/src/screens/iter2.test.tsx:35-54; screens.test.tsx:345-355"
+   }
+  },
+  "score": 2.5,
+  "reasons": [
+   "Числа лимитов и сборок — копии без признака устаревания: одно чтение, время не тикает (Accounts.tsx:176, ClaudePools.tsx:83, Machines.tsx:65)",
+   "Раскатка опрашивает Keeper раз в 3 с без условия остановки и молчит об отказе опроса (Releases.tsx:38-43)",
+   "Папка — шесть дел, Accounts — четыре экрана под флагом; соседние экраны берут из вкладки правила и словари (Machine.tsx:15, Archive.tsx:22)"
+  ],
+  "tasks": [
+   {
+    "id": "web-fleet-1",
+    "what": "Опрос Keeper в раскатке: быстрый (3 с) только пока есть машина не done и на связи, иначе 15 с; отказ опроса показать словом в строке машины",
+    "where": "web/src/screens/fleet/Releases.tsx:36-47",
+    "why": "конкурентность: fast=true всегда; ошибки: отказ опроса не виден",
+    "check": "тест отрисовки Rollout на часах теста: все машины на сборке → за 15 с ровно 1 запрос keeper.state на машину (сейчас 5); отказ keeper.state → в строке «Keeper не отвечает»",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-fleet-2",
+    "what": "Лимиты аккаунтов: перечитывать account.list по интервалу и показывать время замера; «осталось» считать от общих часов страницы, а не от Date.now() отрисовки",
+    "where": "web/src/screens/fleet/Accounts.tsx:176; web/src/screens/fleet/ClaudePools.tsx:83; web/src/screens/fleet/PlanPage.tsx:40",
+    "why": "без слепков: копия чисел без признака устаревания",
+    "check": "тест на часах теста: прошёл час — подпись «осталось» уменьшилась без действий человека; account.list запрошен повторно",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-fleet-3",
+    "what": "Вынести fireCount и HOST_WORD (и строку «Host/Keeper словами») из вкладки «Машины» в общий вход (web/lib), все три экрана берут оттуда",
+    "where": "web/src/screens/fleet/Machines.tsx:13,26-28,78-79; web/src/screens/Machine.tsx:15,54-55; web/src/screens/Archive.tsx:22",
+    "why": "граница: импорт экран→экран; дубль строки состояния Host",
+    "check": "гейт импортов: экран не импортирует папку другого экрана — падает до правки на Machine.tsx:15 и Archive.tsx:22",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-fleet-4",
+    "what": "Разделить Accounts на четыре компонента вкладок: история не грузит ключи и лимиты, провайдеры не грузят account.list и людей",
+    "where": "web/src/screens/fleet/Accounts.tsx:169-242",
+    "why": "связность: один компонент — четыре экрана, лишние запросы",
+    "check": "тест: открыть /fleet/history на моке — запросов keys.list, account.list, people.list нет (сейчас есть)",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-fleet-5",
+    "what": "Закрепление пачкой: при отказе на машине N сказать, на каких уже применено, и показать раскатку применённых",
+    "where": "web/src/screens/fleet/Releases.tsx:80-88",
+    "why": "ошибки: после отказа цикл обрывается, но раскатка ставится на все выбранные машины — и на те, которым сборка не назначена",
+    "check": "тест: мок отказывает builds.deploy второй машине из трёх → раскатка показывает одну машину (сейчас три)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-fleet-6",
+    "what": "Убрать дубли short, pct, машина-из-позывного и свести «живую сессию» к одной выборке в web/store",
+    "where": "web/src/screens/fleet/ClaudePools.tsx:16-17,82; web/src/screens/fleet/PlanPage.tsx:19-20; web/src/screens/fleet/Profiles.tsx:289",
+    "why": "дубли: два правила «живая сессия» расходятся (starting/stopping входят в одно и не входят в другое)",
+    "check": "тест выборки: сессия starting — одинаковый ответ для счётчика канала и для «Перечитать сессии»",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-fleet-7",
+    "what": "Тесты отрисовки непокрытого: AddMachine (приглашение → команда), Releases (подтверждение → builds.deploy → раскатка), Profiles (свести, перечитать, свести в сессии)",
+    "where": "web/src/screens/fleet/Machines.tsx:31-59; web/src/screens/fleet/Releases.tsx:80-127; web/src/screens/fleet/Profiles.tsx:269-293",
+    "why": "тесты: действия, меняющие флот, без единого теста отрисовки",
+    "check": "новые тесты на моке флота; мутация «убрать confirmDanger» в deploy роняет тест",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-fleet-8",
+    "what": "Убрать адрес-заглушку из команды установки: нет адреса флота — команда не печатается",
+    "where": "web/src/screens/fleet/Machines.tsx:35",
+    "why": "граница: знание мока в продукте; явное лучше неявного",
+    "check": "тест installCommand/AddMachine: fleetBase пуст — на экране нет fleet.example.com",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Fleet",
+  "path": "web/src/screens/Fleet.tsx",
+  "lines": 38,
+  "job": "Экран «Флот» из семи вкладок и общий каркас страницы с вкладками TabsPage для трёх экранов (находка: «и»)",
+  "gives": [
+   "Fleet",
+   "TabsPage"
+  ],
+  "calledBy": [
+   "web/main (маршрут /fleet)",
+   "web/Settings (TabsPage)",
+   "web/Observe (TabsPage)"
+  ],
+  "calls": [
+   "web/fleet",
+   "web/common (useWide)"
+  ],
+  "violations": [
+   {
+    "what": "Общий каркас страницы живёт в файле экрана: «Настройки» и «Наблюдение» импортируют экран «Флот» ради TabsPage",
+    "where": "web/src/screens/Settings.tsx:8; web/src/screens/Observe.tsx:15; web/src/screens/Fleet.tsx:10"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 3,
+    "why": "Два дела: каркас вкладок для всех и состав вкладок «Флота»",
+    "where": "web/src/screens/Fleet.tsx:10,36"
+   },
+   "clarity": {
+    "score": 4,
+    "why": "Короткий; вкладка — кортеж [id, слово, рендер]; шапка называет вкладку «инциденты», которой нет",
+    "where": "web/src/screens/Fleet.tsx:1,37"
+   },
+   "dups": {
+    "score": 5,
+    "why": "Дублей нет: каркас один на три экрана",
+    "where": "web/src/screens/Fleet.tsx:10-34"
+   },
+   "dead": {
+    "score": 5,
+    "why": "Мёртвого кода нет",
+    "where": "web/src/screens/Fleet.tsx:1-38"
+   },
+   "errors": {
+    "score": 4,
+    "why": "Неизвестная вкладка в адресе молча открывает первую — выбранное решение, отказов нет",
+    "where": "web/src/screens/Fleet.tsx:13"
+   },
+   "concurrency": {
+    "score": 5,
+    "why": "Асинхронного нет",
+    "where": "web/src/screens/Fleet.tsx:1-38"
+   },
+   "nosnapshot": {
+    "score": 5,
+    "why": "Состояние — только адрес",
+    "where": "web/src/screens/Fleet.tsx:11-13"
+   },
+   "tests": {
+    "score": 3,
+    "why": "TabsPage не закреплён своим тестом: переключение Tabs/Select по ширине и неизвестная вкладка идут только попутно в отрисовках экранов",
+    "where": "web/src/screens/iter2.test.tsx:202-219"
+   }
+  },
+  "score": 4,
+  "reasons": [
+   "TabsPage — общий вход, лежащий в экране: два импорта экран→экран (Settings.tsx:8, Observe.tsx:15)",
+   "Иначе короткий и чистый",
+   "Своего теста каркаса нет"
+  ],
+  "tasks": [
+   {
+    "id": "web-Fleet-1",
+    "what": "Перенести TabsPage в общий вход оболочки (web/shell), Fleet/Settings/Observe берут оттуда",
+    "where": "web/src/screens/Fleet.tsx:10-34",
+    "why": "граница: экран как общий вход для двух других",
+    "check": "гейт импортов экран→экран падает до правки на Settings.tsx:8 и Observe.tsx:15",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Fleet-2",
+    "what": "Тест каркаса: узкий экран — Select «Раздел», широкий — Tabs; неизвестная вкладка → первая",
+    "where": "web/src/screens/Fleet.tsx:13,22-29",
+    "why": "тесты: общий каркас трёх экранов без теста",
+    "check": "новый тест; мутация «now = tabs[0] всегда» роняет его",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/settings",
+  "path": "web/src/screens/settings/",
+  "lines": 785,
+  "job": "Вкладки экрана «Настройки»: люди и проекты, пропуска, уведомления и бот, правила прокси с проверкой, оповещения и цены, GitHub, имена, это устройство",
+  "gives": [
+   "People, inviteFor, reachOf",
+   "Passes, byWord",
+   "Alerts, ThisDevicePush, myPushDevices",
+   "ProxyRules, newRule, ruleLine, callOf, callParts, lineDiff, callRef, ruleFlaw",
+   "Fleetwide, AlertPrefs, ALERT_DEFAULTS, alertsToSave, rowsOfPrices, pricesOfRows",
+   "GitHub, Names, Device, githubReturn, setupAsk",
+   "InviteLink, linkOf, qrSvg"
+  ],
+  "calledBy": [
+   "web/Settings"
+  ],
+  "calls": [
+   "web/api",
+   "web/common",
+   "web/store",
+   "web/lib (push, time, drag, work)",
+   "web/shell (Page, Gate.confirmWipe, PushBar.turnOnPush/PUSH_WORD)",
+   "protocol/contracts",
+   "platform/fleet (people, passes, invite, revoke, project.set)",
+   "services/prefs",
+   "services/reach",
+   "services/github",
+   "host/proxy (rules.test)",
+   "services/archive (session.history)"
+  ],
+  "violations": [
+   {
+    "what": "Правило «кто до каких машин достаёт» пересчитано на странице, хотя платформа прямо пишет «Считается только здесь»",
+    "where": "web/src/screens/settings/People.tsx:19-21 ↔ platform/src/fleet.ts:72-86"
+   },
+   {
+    "what": "Значения по умолчанию оповещений (50 отказов, 10 минут) продублированы числами на странице; alertsToSave решает, что писать, сравнивая с копией серверной константы",
+    "where": "web/src/screens/settings/Fleetwide.tsx:15,19 ↔ services/src/modules/obs/obs.ts:43,49"
+   },
+   {
+    "what": "Тип настройки obs.alerts объявлен дважды: на странице и в службе, в договоре его нет",
+    "where": "web/src/screens/settings/Fleetwide.tsx:11 ↔ services/src/modules/obs/obs.ts:42"
+   },
+   {
+    "what": "Номер проекта придумывает страница (p + время в base36), а не владелец понятия — платформа",
+    "where": "web/src/screens/settings/People.tsx:96"
+   },
+   {
+    "what": "Правило имени устройства и машины — своя регулярка в трёх местах вместо Name договора (там ещё предел 63 знака и регистр)",
+    "where": "web/src/screens/settings/Passes.tsx:61; People.tsx:94,105; web/src/screens/fleet/Machines.tsx:44 ↔ protocol/src/define.ts:90"
+   },
+   {
+    "what": "Одно имя — два правила: byWord в «Пропусках» и свой byWord в «Фабрике» по-разному решают, человек это или сессия",
+    "where": "web/src/screens/settings/Passes.tsx:15 ↔ web/src/screens/Factory.tsx:28"
+   },
+   {
+    "what": "Знание мока в продукте: номер пропуска-заглушка",
+    "where": "web/src/screens/settings/Rest.tsx:127"
+   },
+   {
+    "what": "Логика включения пушей лежит в полосе оболочки и импортируется вкладкой",
+    "where": "web/src/screens/settings/Alerts.tsx:12"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 3,
+    "why": "Каждый файл — своя вкладка, но Rest.tsx — три несвязанных (GitHub, имена, устройство), а Proxy.tsx несёт свой построчный diff и разбор записей разговора",
+    "where": "web/src/screens/settings/Rest.tsx:32,94,124; Proxy.tsx:29-59"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Чистые функции вынесены и названы; но Passes.drop — три вложенных тернарника в одну строку, People — 9 состояний формы и JSX по 400 знаков",
+    "where": "web/src/screens/settings/Passes.tsx:27-31; People.tsx:29-34,64"
+   },
+   "dups": {
+    "score": 2,
+    "why": "reachOf и ALERT_DEFAULTS дублируют сервер; nameOf (Passes) = deviceName (People); kid пропуска разбирается в трёх местах; регулярка имени ×3; lineDiff рядом с session/diff.ts",
+    "where": "web/src/screens/settings/Passes.tsx:13 = People.tsx:13; Alerts.tsx:24,86; Rest.tsx:127; Proxy.tsx:44"
+   },
+   "dead": {
+    "score": 4,
+    "why": "AlertPrefs и ALERT_DEFAULTS экспортированы без внешних читателей; Alerts создаёт refresh и kid второй раз рядом с ThisDevicePush",
+    "where": "web/src/screens/settings/Fleetwide.tsx:11,15; Alerts.tsx:84-87"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Действия — через act; но pushState() без catch — при отказе вечное «Проверяю…»; отказ reach.devices в ThisDevicePush не показан; отказ people.list во Fleetwide молчит (поле «Кого звать» пустое)",
+    "where": "web/src/screens/settings/Alerts.tsx:21-23; Fleetwide.tsx:37,62"
+   },
+   "concurrency": {
+    "score": 3,
+    "why": "Возврат с GitHub защищён от двойного вызова ref-флагом; выключение пушей — цикл последовательных запросов без остановки на отказе; опрос людей и пропусков раз в 20 с идёт, пока вкладка открыта, без события",
+    "where": "web/src/screens/settings/Rest.tsx:37-48; Alerts.tsx:26-31; People.tsx:25; Passes.tsx:19"
+   },
+   "nosnapshot": {
+    "score": 2,
+    "why": "Fleetwide копирует настройки флота в форму один раз и пишет obs.alerts и prices целиком: правка другого админа затирается без признака; Proxy так же, но хотя бы показывает «несохранённые правки»; тестовая машина Proxy выбрана один раз и остаётся после её ухода",
+    "where": "web/src/screens/settings/Fleetwide.tsx:40-44,48; Proxy.tsx:108,111,139"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Закреплено: reachOf, inviteFor, byWord, linkOf/qrSvg, правила прокси (форма, проверка, diff, callRef, callParts), цены, alertsToSave, бот Telegram на моке, GitHub-замена. Не покрыто: отрисовка People (чекбокс проекта, админ, удаление, создание проекта), Passes (отзыв своего устройства), Fleetwide форма, Names (сохранение по blur/Escape), Device, ThisDevicePush.off, перетаскивание правил",
+    "where": "web/src/screens/screens.test.tsx:487-555; iter4.test.tsx"
+   }
+  },
+  "score": 2.5,
+  "reasons": [
+   "Два правила сервера пересчитаны на странице: «достаёт» (People.tsx:19 ↔ platform/src/fleet.ts:72) и умолчания оповещений (Fleetwide.tsx:15 ↔ obs.ts:43,49)",
+   "Формы общих настроек — копии без признака устаревания, запись целиком затирает чужую правку (Fleetwide.tsx:40-48)",
+   "Понятия без владельца на странице: номер проекта (People.tsx:96), правило имени ×3, kid-заглушка мока (Rest.tsx:127)"
+  ],
+  "tasks": [
+   {
+    "id": "web-settings-1",
+    "what": "Убрать reachOf: «достаёт до машин» отдаёт платформа в people.list (поле machines у человека), страница только рисует",
+    "where": "web/src/screens/settings/People.tsx:19-21,64",
+    "why": "дубль логики со платформой (platform/src/fleet.ts:72-86 «Считается только здесь»)",
+    "check": "тест договора: people.list несёт machines; grep reachOf в web/src пуст; тест экрана берёт значки из ответа",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-2",
+    "what": "Умолчания оповещений — одним источником: служба отдаёт действующие значения (или константы уходят в договор), страница не знает 50 и 10",
+    "where": "web/src/screens/settings/Fleetwide.tsx:15-20,56-59",
+    "why": "дубль логики и состояния со службой obs (obs.ts:43,49); тип AlertPrefs объявлен дважды",
+    "check": "тест: сменить OFFLINE_MIN в одном месте — страница показывает новое число; до правки показывает старое",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-3",
+    "what": "Fleetwide: форма отличает «пришло новое с флота» от своих правок — при смене prefs без своих правок перечитывает, при своих — показывает «настройка изменилась на флоте»",
+    "where": "web/src/screens/settings/Fleetwide.tsx:40-48",
+    "why": "без слепков: копия настроек флота без признака устаревания, запись целиком затирает чужое",
+    "check": "тест: prefs.get вернул новые цены после открытия формы → строки обновились (сейчас остаются старые)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-4",
+    "what": "Номер нового проекта выдаёт платформа: project.set без номера создаёт проект и возвращает его",
+    "where": "web/src/screens/settings/People.tsx:96",
+    "why": "владелец понятия: идентификатор придумывает страница",
+    "check": "тест платформы: project.set без project возвращает номер; на странице нет Date.now().toString(36)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-5",
+    "what": "Имя устройства и машины проверять Name из договора в одном помощнике, убрать три регулярки",
+    "where": "web/src/screens/settings/Passes.tsx:61; web/src/screens/settings/People.tsx:94,105; web/src/screens/fleet/Machines.tsx:44",
+    "why": "дубль логики: правило имени на странице расходится с protocol/src/define.ts:90 (длина, регистр)",
+    "check": "тест: имя из 64 знаков — кнопка «Выдать приглашение» выключена (сейчас включена, отказ приходит от сервера)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-6",
+    "what": "ThisDevicePush: отказ pushState и reach.devices показать словом вместо вечного «Проверяю…»",
+    "where": "web/src/screens/settings/Alerts.tsx:21-23,37",
+    "why": "ошибки: обещание без catch, отказ чтения не показан",
+    "check": "тест: pushState отклонён → на экране причина, не «Проверяю…»",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-7",
+    "what": "Разнести Rest.tsx на три файла вкладок; byWord, nameOf/deviceName и разбор kid — по одному разу в общем входе (web/lib), «Фабрика» берёт тот же byWord",
+    "where": "web/src/screens/settings/Rest.tsx:32,94,124; Passes.tsx:13-15; People.tsx:13; web/src/screens/Factory.tsx:28",
+    "why": "связность; дубль смысла: byWord с двумя правилами, nameOf=deviceName",
+    "check": "тест byWord: адрес устройства «phone~a@b.c» даёт одно слово в «Пропусках» и в «Фабрике» (сейчас разное)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-8",
+    "what": "Убрать заглушку номера пропуска из Device: мок отдаёт пропуск, который разбирает тот же parsePass",
+    "where": "web/src/screens/settings/Rest.tsx:127",
+    "why": "граница: продукт знает мок (isMock)",
+    "check": "grep isMock в screens/settings пуст; тест Device на моке показывает номер из пропуска мока",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-settings-9",
+    "what": "Тесты отрисовки непокрытого: People (проект, админ, удаление, новый проект), Passes (отзыв), Names (blur сохраняет, Escape возвращает), Fleetwide (сохранение)",
+    "where": "web/src/screens/settings/People.tsx:57-63,80,96; Passes.tsx:27-31; Rest.tsx:99-103",
+    "why": "тесты: действия, меняющие доступ людей, без теста отрисовки",
+    "check": "новые тесты на моке; мутация «убрать confirmDanger у удаления человека» роняет тест",
+    "size": "M",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Settings",
+  "path": "web/src/screens/Settings.tsx",
+  "lines": 19,
+  "job": "Состав вкладок экрана «Настройки»",
+  "gives": [
+   "Settings"
+  ],
+  "calledBy": [
+   "web/main (маршрут /settings)"
+  ],
+  "calls": [
+   "web/settings",
+   "web/Fleet (TabsPage)",
+   "web/shell (nav.REST)"
+  ],
+  "violations": [
+   {
+    "what": "Импорт экрана «Флот» ради общего каркаса вкладок",
+    "where": "web/src/screens/Settings.tsx:8"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 5,
+    "why": "Одно дело — перечень вкладок",
+    "where": "web/src/screens/Settings.tsx:11-19"
+   },
+   "clarity": {
+    "score": 4,
+    "why": "Читается за раз; вкладка «fleet» с подписью «Сбои и цены» — id не о том",
+    "where": "web/src/screens/Settings.tsx:15"
+   },
+   "dups": {
+    "score": 5,
+    "why": "Дублей нет",
+    "where": "web/src/screens/Settings.tsx:1-19"
+   },
+   "dead": {
+    "score": 5,
+    "why": "Мёртвого нет",
+    "where": "web/src/screens/Settings.tsx:1-19"
+   },
+   "errors": {
+    "score": 5,
+    "why": "Отказов нет",
+    "where": "web/src/screens/Settings.tsx:1-19"
+   },
+   "concurrency": {
+    "score": 5,
+    "why": "Асинхронного нет",
+    "where": "web/src/screens/Settings.tsx:1-19"
+   },
+   "nosnapshot": {
+    "score": 5,
+    "why": "Состояния нет",
+    "where": "web/src/screens/Settings.tsx:1-19"
+   },
+   "tests": {
+    "score": 3,
+    "why": "Состав вкладок не закреплён: тест ?open=settings/github идёт мимо компонента",
+    "where": "web/src/screens/screens.test.tsx:166,551"
+   }
+  },
+  "score": 4.5,
+  "reasons": [
+   "Один импорт экран→экран (Settings.tsx:8)",
+   "Иначе — чистый перечень",
+   "Состав вкладок без теста"
+  ],
+  "tasks": [
+   {
+    "id": "web-Settings-1",
+    "what": "После переноса TabsPage в оболочку (web-Fleet-1) импортировать его оттуда",
+    "where": "web/src/screens/Settings.tsx:8",
+    "why": "граница: импорт экран→экран",
+    "check": "гейт импортов экран→экран зелёный",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Machine",
+  "path": "web/src/screens/Machine.tsx",
+  "lines": 104,
+  "job": "Экран одной машины: связь, сборки Host и Keeper, её сессии, события флота, числа и журнал; без связи — «пожар»",
+  "gives": [
+   "Machine"
+  ],
+  "calledBy": [
+   "web/main (маршрут /machine/:name)"
+  ],
+  "calls": [
+   "web/fleet (fireCount, HOST_WORD)",
+   "web/archive (Fire)",
+   "web/shell (Page, NewSession.newPath)",
+   "web/lib (metrics, time, journal)",
+   "web/common",
+   "web/store",
+   "protocol/contracts",
+   "keeper/keeper (keeper.state)",
+   "services/ledger (ledger.read)",
+   "host/machine (machine.journal, machine.metrics)"
+  ],
+  "violations": [
+   {
+    "what": "Импорт двух соседних экранов мимо общего входа: форма «пожар» из архива и правило с словарём из вкладки машин",
+    "where": "web/src/screens/Machine.tsx:14-15"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 4,
+    "why": "Одно дело — всё об одной машине; собирает готовые куски",
+    "where": "web/src/screens/Machine.tsx:18-104"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Строки Host и Keeper — вложенные тернарники по 250 знаков; порядок импортов сбит",
+    "where": "web/src/screens/Machine.tsx:54-55,5,16"
+   },
+   "dups": {
+    "score": 3,
+    "why": "Строки «Host сборка · состояние» и «Keeper» — копия карточки вкладки «Машины»; строка журнала — копия разметки из Observe",
+    "where": "web/src/screens/Machine.tsx:54-55 = fleet/Machines.tsx:78-79; Machine.tsx:93 = Observe.tsx:201"
+   },
+   "dead": {
+    "score": 5,
+    "why": "Мёртвого нет",
+    "where": "web/src/screens/Machine.tsx:1-104"
+   },
+   "errors": {
+    "score": 2,
+    "why": "Отказы трёх чтений не показаны никак: события флота, журнал и числа при отказе выглядят как «пусто»; виден только отказ Keeper словом «не отвечает»",
+    "where": "web/src/screens/Machine.tsx:27-30,78-84,92"
+   },
+   "concurrency": {
+    "score": 4,
+    "why": "Опросы через кэш с интервалом (15 с Keeper, 60 с числа) останавливаются с экраном; журнал и события читаются один раз",
+    "where": "web/src/screens/Machine.tsx:26-30"
+   },
+   "nosnapshot": {
+    "score": 3,
+    "why": "«Журнал машины» и «События флота» — одно чтение без перечитывания и без времени замера, пока экран открыт; «на связи N минут» считается на отрисовке",
+    "where": "web/src/screens/Machine.tsx:27-28,43"
+   },
+   "tests": {
+    "score": 2,
+    "why": "Свой тест отрисовки один: числа Host у машины на связи и их отсутствие без связи; не покрыто: кнопка «Поднять её сессии» и значок пожара, «Такой машины нет», отказ Keeper, блок «План … ещё не исполнен»",
+    "where": "web/src/iter4.test.tsx:155-164; web/src/screens/Machine.tsx:31,47,58"
+   }
+  },
+  "score": 3,
+  "reasons": [
+   "Отказы трёх чтений из четырёх молчат: экран диагностики показывает «пусто» вместо причины (Machine.tsx:27-30)",
+   "Два импорта экран→экран (Machine.tsx:14-15) и копия строки Host/Keeper",
+   "Журнал и события — одно чтение на экране, который держат открытым при разборе сбоя"
+  ],
+  "tasks": [
+   {
+    "id": "web-Machine-1",
+    "what": "Показать отказ событий флота, журнала и чисел Host блоком Failed в своей карточке",
+    "where": "web/src/screens/Machine.tsx:27-30,75-96",
+    "why": "ошибки: отказ чтения неотличим от пустого ответа",
+    "check": "тест на моке: ledger.read отказывает → в карточке причина и «Повторить» (сейчас пустая карточка)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Machine-2",
+    "what": "Журнал и события перечитывать по интервалу, как Keeper и числа",
+    "where": "web/src/screens/Machine.tsx:27-28",
+    "why": "без слепков: копия журнала без обновления и признака устаревания",
+    "check": "тест на часах теста: новая строка журнала мока появляется без перезахода",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Machine-3",
+    "what": "Брать fireCount, HOST_WORD и общую строку Host/Keeper из общего входа (после web-fleet-3); Fire — через общий вход архива",
+    "where": "web/src/screens/Machine.tsx:14-15,54-55",
+    "why": "граница: импорт экран→экран; дубль строки",
+    "check": "гейт импортов экран→экран зелёный для Machine.tsx",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Machine-4",
+    "what": "Тесты отрисовки: машина без связи (пожар и кнопка подъёма), неизвестная машина, отказ Keeper, неисполненный план",
+    "where": "web/src/screens/Machine.tsx:31,46-47,55,58",
+    "why": "тесты: ветки экрана диагностики не закреплены",
+    "check": "новые тесты на моке; мутация условия !m.online в строке 47 роняет тест",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Spend",
+  "path": "web/src/screens/Spend.tsx",
+  "lines": 85,
+  "job": "Экран «Расход»: вызовы модели и деньги по дням и по выбранному разрезу",
+  "gives": [
+   "Spend"
+  ],
+  "calledBy": [
+   "web/main (маршрут расхода)"
+  ],
+  "calls": [
+   "web/common",
+   "web/lib (time)",
+   "protocol/contracts",
+   "services/analytics (analytics.query)",
+   "platform/fleet (people.list)"
+  ],
+  "violations": [
+   {
+    "what": "Запрос мимо договора: страница шлёт поле split приведением as never и читает поле parts приведением типа — ни того, ни другого в договоре analytics.query нет, служба split не знает; слои столбиков есть только на моке (он отвечает parts), на настоящем флоте не появляются никогда",
+    "where": "web/src/screens/Spend.tsx:21,29,32 ↔ protocol/src/contracts/services.ts:373-374; web/src/mock/fleet.ts:969"
+   },
+   {
+    "what": "Причина отказа читается регуляркой по свободному тексту службы («не подключена»): скрытая договорённость о формулировке",
+    "where": "web/src/screens/Spend.tsx:53 ↔ services/src/modules/analytics/analytics.ts:93"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 4,
+    "why": "Одно дело; подготовка рядов графика и отрисовка в одной функции",
+    "where": "web/src/screens/Spend.tsx:15-42"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Три приведения типов прячут расхождение с договором; ключи слоёв k0…kN объяснены комментарием",
+    "where": "web/src/screens/Spend.tsx:21,29,32-35"
+   },
+   "dups": {
+    "score": 3,
+    "why": "money() рядом с тем же в PlanPage; два слова об одном отказе (word и регулярка по why); цвета слоёв — свой список рядом с цветами lib/metrics",
+    "where": "web/src/screens/Spend.tsx:12-13,53"
+   },
+   "dead": {
+    "score": 2,
+    "why": "Ветка раскладки по слоям (split, shown, rest, легенда) на настоящем флоте недостижима: служба parts не отдаёт; работает только на моке, который отвечает полем мимо договора",
+    "where": "web/src/screens/Spend.tsx:29-42,65; web/src/mock/fleet.ts:969"
+   },
+   "errors": {
+    "score": 3,
+    "why": "Отказ дневного запроса показан; отказ запроса разреза (cut) и people.list не показан: таблица молча пустая",
+    "where": "web/src/screens/Spend.tsx:22-23,56,71"
+   },
+   "concurrency": {
+    "score": 4,
+    "why": "Только чтения через кэш; «Повторить» перечитывает оба",
+    "where": "web/src/screens/Spend.tsx:54"
+   },
+   "nosnapshot": {
+    "score": 3,
+    "why": "Даты периода считаются на отрисовке, ключ запроса меняется только со сменой суток; перечитывания нет — расход за сегодня остаётся числом на момент открытия без времени замера",
+    "where": "web/src/screens/Spend.tsx:19-22"
+   },
+   "tests": {
+    "score": 1,
+    "why": "Ни одного теста: слово Spend не встречается ни в одном *.test.*",
+    "where": "web/src/screens/Spend.tsx:1-85"
+   }
+  },
+  "score": 2.5,
+  "reasons": [
+   "Поле split/parts мимо договора: раскладка по слоям — мёртвая ветка, спрятанная за as never (Spend.tsx:21,29)",
+   "Ни одного теста на экран денег",
+   "Отказ второго запроса молчит; «не подключена» ловится регуляркой по тексту (Spend.tsx:53)"
+  ],
+  "tasks": [
+   {
+    "id": "web-Spend-1",
+    "what": "Решить раскладку по слоям: либо поле split/parts входит в договор analytics.query и службу, либо ветка слоёв и приведения типов удаляются",
+    "where": "web/src/screens/Spend.tsx:21,29-42 ↔ protocol/src/contracts/services.ts:373",
+    "why": "граница: запрос мимо договора; мёртвый код",
+    "check": "tsc без as never в Spend.tsx; тест: ответ с parts даёт серии по ключам, без parts — одну (или ветки нет)",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Spend-2",
+    "what": "Различать «не подключена» и «не отвечает» словом отказа, а не регуляркой по тексту причины",
+    "where": "web/src/screens/Spend.tsx:53 ↔ services/src/modules/analytics/analytics.ts:93",
+    "why": "явное: смысл в свободном тексте",
+    "check": "тест: смена формулировки why в службе не меняет текст на экране",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Spend-3",
+    "what": "Показать отказ запроса разреза и перечитывать расход за текущие сутки по интервалу",
+    "where": "web/src/screens/Spend.tsx:22,56,71",
+    "why": "ошибки: отказ cut молчит; без слепков: сегодняшний расход без обновления",
+    "check": "тест на моке: analytics.query by=model отказывает → причина над таблицей; на часах теста — повторный запрос",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Spend-4",
+    "what": "Первый тест экрана: итог по дням, смена разреза, слова ключей (модель, человек, проект), «Аналитика недоступна»",
+    "where": "web/src/screens/Spend.tsx:15-85",
+    "why": "тесты: экран без единого теста",
+    "check": "новый тест на моке; мутация суммы total роняет его",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ },
+ {
+  "name": "web/Observe",
+  "path": "web/src/screens/Observe.tsx",
+  "lines": 334,
+  "job": "Экран «Наблюдение»: сводка здоровья, отказы с путём по частям, ряды, журнал флота, состояние ClickHouse и журнал машины — пять вкладок в одном файле",
+  "gives": [
+   "Observe",
+   "Analytics",
+   "mergeLedger",
+   "ledgerMatches"
+  ],
+  "calledBy": [
+   "web/main (маршрут /observe)"
+  ],
+  "calls": [
+   "web/Fleet (TabsPage)",
+   "web/api",
+   "web/common",
+   "web/store",
+   "web/lib (metrics, journal, time)",
+   "protocol/contracts",
+   "services/obs",
+   "services/ledger",
+   "services/analytics",
+   "host/machine (machine.journal)"
+  ],
+  "violations": [
+   {
+    "what": "Импорт экрана «Флот» ради каркаса вкладок",
+    "where": "web/src/screens/Observe.tsx:15"
+   },
+   {
+    "what": "Свой механизм чтения рядом с общим: журнал флота грузится через api.call + setInterval + useState мимо useCall и кэша запросов",
+    "where": "web/src/screens/Observe.tsx:103-120"
+   }
+  ],
+  "axes": {
+   "cohesion": {
+    "score": 3,
+    "why": "Пять вкладок-компонентов в одном файле: общее у них только каркас; PART_OF дублирует словарь частей из common",
+    "where": "web/src/screens/Observe.tsx:20,53,92,159,212,241,292"
+   },
+   "clarity": {
+    "score": 3,
+    "why": "Компоненты по 30–50 строк, но MachineLog держит часть фильтров в адресе, часть в useState; KINDS — имя, занятое договором под другое",
+    "where": "web/src/screens/Observe.tsx:163-171,157"
+   },
+   "dups": {
+    "score": 3,
+    "why": "График «Отказы» — дважды; строка журнала — копия Machine.tsx; «машины на связи» считаются заново; машина из адреса — регуляркой мимо machineOfCall; PART_OF рядом с PART",
+    "where": "web/src/screens/Observe.tsx:233=258; 201=Machine.tsx:93; 27; 20"
+   },
+   "dead": {
+    "score": 5,
+    "why": "Мёртвого нет; Analytics экспортирован для теста",
+    "where": "web/src/screens/Observe.tsx:292"
+   },
+   "errors": {
+    "score": 2,
+    "why": "Сводка здоровья глотает оба отказа: при отказе obs.health и obs.stats на экране вечные «…» и пустой график; фоновый опрос журнала флота молча проглатывает отказ; строки ключуются индексом",
+    "where": "web/src/screens/Observe.tsx:246-255,109-111,200"
+   },
+   "concurrency": {
+    "score": 2,
+    "why": "Гонка журнала флота: ответ запроса прежней машины, пришедший после смены фильтра, вливается в новый список (mergeLedger к live.current); то же у «Раньше» в журнале машины (older дописывается после смены фильтра); запросы не отменяются",
+    "where": "web/src/screens/Observe.tsx:103-120,177-184"
+   },
+   "nosnapshot": {
+    "score": 1,
+    "why": "Окно сводки заморожено на момент открытия: range в useMemo([]) — запрос раз в 15 с перечитывает одно и то же прошлое окно, «отказы за 2 часа» не двигаются; у рядов окно меняется только со сменой периода",
+    "where": "web/src/screens/Observe.tsx:245-246,221-222"
+   },
+   "tests": {
+    "score": 2,
+    "why": "Закреплено: mergeLedger, ledgerMatches, сводка на моке одним ответом, ClickHouse «не подключён». Не покрыто: Refused и Path (раскрытие, путь по частям), MachineLog (фильтры в адресе, «Раньше»), Series, замороженное окно Health, опрос журнала и смена машины",
+    "where": "web/src/screens/screens.test.tsx:556-578; plan.test.tsx:680-688"
+   }
+  },
+  "score": 2.5,
+  "reasons": [
+   "Экран наблюдения показывает слепок: окно сводки и рядов заморожено в useMemo, опрос перечитывает прошлое (Observe.tsx:245, 221)",
+   "Сводка здоровья молчит об отказе своих чтений — «…» навсегда (Observe.tsx:246-255)",
+   "Журнал флота — свой опрос с гонкой при смене машины (Observe.tsx:103-120)"
+  ],
+  "tasks": [
+   {
+    "id": "web-Observe-1",
+    "what": "Окно сводки и рядов двигать вместе с опросом: until считать в функции запроса или от общих часов страницы, а не в useMemo",
+    "where": "web/src/screens/Observe.tsx:221,245",
+    "why": "без слепков: замороженное окно при живом опросе",
+    "check": "тест на часах теста: прошло 30 минут — запрос obs.stats уходит с новым until (сейчас с прежним)",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Observe-2",
+    "what": "Сводка здоровья: показать отказ obs.health и obs.stats блоком Failed",
+    "where": "web/src/screens/Observe.tsx:246-259",
+    "why": "ошибки: отказ неотличим от загрузки",
+    "check": "тест на моке: obs.health отказывает → причина и «Повторить» вместо «…»",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Observe-3",
+    "what": "Журнал флота перевести на общий механизм чтения с ключом по машине (страницы «Раньше» — в том же кэше), убрать свой setInterval и ref",
+    "where": "web/src/screens/Observe.tsx:92-121",
+    "why": "конкурентность: гонка при смене машины; юнификация: второй механизм чтения",
+    "check": "тест: сменить машину при висящем запросе прежней — в списке только события новой (сейчас смешиваются)",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Observe-4",
+    "what": "Журнал машины: «Раньше» привязать к ключу фильтра — ответ под прежний фильтр отбрасывается; строкам дать устойчивый ключ",
+    "where": "web/src/screens/Observe.tsx:170-188,200",
+    "why": "конкурентность: older дописывается после смены фильтра",
+    "check": "тест: нажать «Раньше», сменить уровень до ответа — старые строки не появляются",
+    "size": "S",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Observe-5",
+    "what": "Разнести пять вкладок по файлам папки observe/, график отказов — одним компонентом; TabsPage брать из оболочки",
+    "where": "web/src/screens/Observe.tsx:15,53-322,233,258",
+    "why": "связность: пять дел в файле; дубль графика; импорт экран→экран",
+    "check": "гейт импортов экран→экран зелёный; grep 'label: \"Отказы\"' — одно место",
+    "size": "M",
+    "owner": "свободна"
+   },
+   {
+    "id": "web-Observe-6",
+    "what": "Тесты отрисовки: раскрытие отказа с путём по частям и ссылкой на журнал машины; фильтры журнала машины в адресе",
+    "where": "web/src/screens/Observe.tsx:23-51,163-175",
+    "why": "тесты: основной сценарий диагностики не закреплён",
+    "check": "новые тесты на моке; мутация refused = i === 0 в Path роняет тест",
+    "size": "S",
+    "owner": "свободна"
+   }
+  ]
+ }
+]
