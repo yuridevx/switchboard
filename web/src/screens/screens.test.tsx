@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  consent, createApi, fleetList, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
+  alertsGet, alertsSet, consent, createApi, fleetList, prefsSet, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
   profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
@@ -44,6 +44,10 @@ import { newRule, ProxyRules, ruleFlaw, ruleLine } from "./settings/Proxy.tsx";
 import { githubReturn } from "./settings/Rest.tsx";
 import { worker } from "./sw-harness.ts";
 import { Work } from "./Work.tsx";
+import { Conversation } from "../session/Conversation.tsx";
+import { Fleetwide } from "./settings/Fleetwide.tsx";
+import { Profiles } from "./fleet/Profiles.tsx";
+import { Settings } from "./Settings.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -642,6 +646,83 @@ describe("экраны в отрисовке", () => {
     await waitFor(() => expect(screen.queryByText("Есть несохранённые правки")).toBeNull());
     expect(save().disabled).toBe(true);
     expect((screen.getByLabelText("Правило «Номера карт» включено") as HTMLInputElement).checked).toBe(true);
+  });
+
+  /** Запросы страницы за тест: что и с чем она звала. */
+  const calls = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
+  /** В общую область настроек страница не пишет: запись принимает только хозяин. */
+  const fleetWrites = (spy: { mock: { calls: unknown[][] } }) => calls(spy, prefsSet).filter((i) => i.scope === "fleet");
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — список репозиториев читается и пишется у хозяина GitHub
+  it("«Профили → Репозитории»: список — из repos.get; «убрать» и «добавить» пишут repos.set списком целиком", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    page(<Profiles />, "/fleet/profiles");
+    fireEvent.click((await screen.findByText("Репозитории")).closest("button")!);
+    const field = await screen.findByLabelText("Добавить репозиторий");
+    await waitFor(() => expect(screen.getByLabelText("Убрать репозиторий example/sb-web")).toBeTruthy());
+    fireEvent.change(field, { target: { value: "team/extra" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(screen.getByLabelText("Убрать репозиторий team/extra")).toBeTruthy());
+    expect(calls(spy, reposSet).at(-1)).toEqual({ repos: ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research", "team/extra"] });
+    expect((await waitFor(() => apiModule.api.call(reposGet, {}))).repos).toContain("team/extra");
+    expect(fleetWrites(spy)).toEqual([]);
+  });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» — числа умолчаний знает служба наблюдения, страница своих не держит
+  it("«Сбои и цены»: незаданное показывает умолчания из ответа alerts.get — и когда «машина без связи» включают обратно; записи идут alerts.set и prices.set", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === alertsGet ? Promise.resolve({ set: { to: ["~yuri@example.com"] }, defaults: { min: 70, offline: 25 } }) : real(def, input))) as never);
+    page(<Fleetwide />, "/settings/fleet");
+    const min = await screen.findByLabelText("Отказов за 5 минут") as HTMLInputElement;
+    const long = () => screen.getByLabelText("Дольше, минут") as HTMLInputElement;
+    expect([min.value, long().value]).toEqual(["70", "25"]);
+    const offline = screen.getByLabelText("Машина без связи") as HTMLInputElement;
+    fireEvent.click(offline);
+    expect(long().value).toBe("");
+    fireEvent.click(offline);
+    expect(long().value).toBe("25");
+    const [alerts, prices] = screen.getAllByText("Сохранить").map((b) => b.closest("button")!);
+    fireEvent.click(alerts!);
+    // умолчание службы в запись не идёт: сменит его служба — действует новое
+    await waitFor(() => expect(calls(spy, alertsSet)).toEqual([{ to: ["~yuri@example.com"] }]));
+    await waitFor(() => expect(screen.getAllByLabelText("Модель")).toHaveLength(3));
+    fireEvent.click(prices!);
+    await waitFor(() => expect(calls(spy, pricesSet)).toHaveLength(1));
+    expect(Object.keys(calls(spy, pricesSet)[0].prices)).toEqual(["claude-fable", "claude-sonnet", "glm"]);
+    expect(fleetWrites(spy)).toEqual([]);
+  });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» — имя сессии для людей есть её заголовок в документе сессии
+  it("имя сессии — её заголовок: поле в шапке пишет session.update title, пустое — title: null, и заголовок снова даёт разговор", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    // картина страницы идёт за флотом: строка сессии меняется кадром
+    const link = mock.transport.open("page", { onFrame: (f) => useFleet.getState().apply(f) });
+    page(<Conversation callsign="site@laptop" />);
+    const name = () => document.querySelector(".conv-head .namebtn") as HTMLButtonElement;
+    await waitFor(() => expect(name().textContent).toBe("Шапка сайта на узких экранах"));
+    const put = (v: string) => {
+      fireEvent.click(name());
+      const field = screen.getByLabelText("Имя для site@laptop");
+      fireEvent.change(field, { target: { value: v } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    };
+    put("Сайт: шапка и подвал");
+    await waitFor(() => expect(name().textContent).toBe("Сайт: шапка и подвал"));
+    expect(calls(spy, sessionUpdate).at(-1)).toEqual({ to: "site@laptop", patch: { title: "Сайт: шапка и подвал" } });
+    expect(mock.state.sessions["site@laptop"]).toMatchObject({ title: "Сайт: шапка и подвал", spec: { title: "Сайт: шапка и подвал" } });
+    put("");
+    await waitFor(() => expect(calls(spy, sessionUpdate).at(-1)).toEqual({ to: "site@laptop", patch: { title: null } }));
+    // имени в документе нет: до следующего заголовка разговора строка зовётся именем сессии
+    await waitFor(() => expect(name().textContent).toBe("site"));
+    expect(mock.state.sessions["site@laptop"].spec.title).toBeUndefined();
+    expect(fleetWrites(spy)).toEqual([]);
+    link.close();
+  });
+
+  it("«Настройки»: вкладки имён нет — имя сессии правится в её шапке, машина зовётся своим именем во флоте", async () => {
+    page(<Settings />, "/settings/people");
+    await waitFor(() => expect(screen.getAllByText("Сбои и цены").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Имена")).toBeNull();
   });
 
   it("«Работа»: проекты группами; свёрнутый проект помнит устройство и показывает лампы; фильтр «Все» добавляет чужие сессии", async () => {

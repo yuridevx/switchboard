@@ -1,18 +1,20 @@
 // Профиль сессии — список кусочков из git-репозиториев; каждая часть кусочка идёт в Claude штатным путём. Файлы читаются на каждом старте, копий нет.
-// Состояние репозитория живёт в памяти Host: следующее сведение узнает его заново. Список репозиториев — настройка флота; машина её не хранит.
+// Состояние репозитория живёт в памяти Host: следующее сведение узнает его заново. Список репозиториев флота ведёт служба GitHub; машина его не хранит.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { CALL_MS, githubToken, prefsGet, READ_MS, Refusal, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within } from "@sb/protocol";
+import { CALL_MS, githubToken, READ_MS, Refusal, reposGet, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within } from "@sb/protocol";
 import type { HostApi, Module, ModulePoints, QueryPart, SessionApi } from "../../core/contract.ts";
 import { assemble, BadPieces, indexMeasure, namesIn, nearMemory, readPiece, valuesOf, type Assembly } from "./pieces.ts";
-import { gitWithin, syncRepo, type Git, type RepoState } from "./sync.ts";
+import { gitWithin, syncRepo, unsent, type Git, type RepoState } from "./sync.ts";
 import { FILE_MAX, insideFile, viewOf } from "./view.ts";
 
 export type { Git, RepoState };
 
 const SYNC_MS = 60_000;
-/** Ключ настроек флота: список репозиториев кусочков вида team/profiles. */
-export const PROFILE_REPOS = "profiles.repos";
+/** Вид кадра «изменилось» о списке репозиториев флота. */
+const REPOS = "repos";
+/** Шаг состояния клона, чей репозиторий убран из списка флота, а работа в клоне не отправлена. */
+const LEFT = "убран из списка";
 
 /** Модели, которым открыта запись в память кусочков (слово пользователя 19 нояб. 2026: «Opus 5.5 и более сильные»). Любая другая и неизвестная модель память читает.
  *  Список один, здесь: справка флота называет правило без имён, свою модель сессия узнаёт из причины отказа. */
@@ -26,7 +28,7 @@ const INDEX = "memory/MEMORY.md";
 /** Сравнение путей: у Windows регистр букв в пути не значит ничего. */
 const same = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 
-/** gone — репозитория больше нет в списке: сведение отправит последнее и уберёт клон. */
+/** gone — репозитория больше нет в списке флота: токен ему не берётся, сети нет; клон без неотправленной работы убирается, с ней — остаётся. */
 type Repo = { state: RepoState; running?: Promise<void>; again?: boolean; gone?: boolean };
 
 export function make(o: { git?: Git } = {}): Module {
@@ -43,10 +45,10 @@ export function make(o: { git?: Git } = {}): Module {
 
   const root = () => join(host.dataDir, "profiles");
   const cloneOf = (repo: string) => join(root(), repo.replace("/", "__"));
-  /** Папка кусочка на диске: на подъёме списка репозиториев ещё нет. */
+  /** Папка кусочка на диске: на подъёме списка репозиториев ещё нет. Кусочек репозитория, убранного из списка флота, сессиям не подключается. */
   function folderOf(id: string): string | null {
     const p = splitPiece(id);
-    if (!p) return null;
+    if (!p || repos.get(p.repo)?.gone) return null;
     const dir = join(cloneOf(p.repo), p.folder);
     return existsSync(dir) ? dir : null;
   }
@@ -61,6 +63,21 @@ export function make(o: { git?: Git } = {}): Module {
     return fresh.token;
   }
 
+  /** Клон репозитория, убранного из списка флота: без сети и токена. Неотправленной работы нет — клон удалён; есть — остаётся на диске,
+   *  причина и файлы — в журнале (один раз) и в состоянии клона: дальше решает агент. */
+  async function left(repo: string, r: Repo, clone: string): Promise<void> {
+    if (!existsSync(clone)) return void repos.delete(repo);
+    const { files, commits } = await unsent(git!, clone);
+    if (!files.length && !commits.length) {
+      rmSync(clone, { recursive: true, force: true });
+      repos.delete(repo);
+      return host.log.info("sync", { why: `${repo}: убран из списка — клон удалён` });
+    }
+    const error = `репозитория нет в списке флота, клон оставлен: неотправленных правок ${files.length}, локальных коммитов ${commits.length}`;
+    if (r.state.op !== LEFT || r.state.error !== error) host.log.warn("sync", { word: "left", why: `${repo}: ${error} — ${[...files, ...commits].join(", ")}`, dir: clone });
+    r.state = { state: "error", op: LEFT, error, files, dir: clone };
+  }
+
   /** Одно сведение репозитория за раз; запись посреди идущего — следующее после него. */
   function kick(repo: string): Promise<void> {
     const r = repos.get(repo);
@@ -71,7 +88,7 @@ export function make(o: { git?: Git } = {}): Module {
     }
     r.running = (async () => {
       const clone = cloneOf(repo);
-      if (r.gone && !existsSync(clone)) return void repos.delete(repo);
+      if (r.gone) return await left(repo, r, clone);
       const was = r.state.state;
       const state = await syncRepo(git!, repo, clone, host.machine, () => token(repo), (why) => host.log.info("sync", { why }));
       const { pulled, ...rest } = state;
@@ -85,10 +102,6 @@ export function make(o: { git?: Git } = {}): Module {
         // сведение не прошло — следующее возьмёт токен заново: негодный токен не держим до его срока
         tokens.delete(repo);
         host.log.warn("sync", { word: state.state, why: `${repo}: ${state.op} — ${state.error ?? state.files?.join(", ")}` });
-      } else if (r.gone) {
-        rmSync(clone, { recursive: true, force: true });
-        repos.delete(repo);
-        host.log.info("sync", { why: `${repo}: убран из списка — клон удалён` });
       } else if (was !== "ok") {
         host.log.info("sync", { why: `${repo}: сведён` });
       }
@@ -109,28 +122,26 @@ export function make(o: { git?: Git } = {}): Module {
 
   const clonesOnDisk = () => (existsSync(root()) ? readdirSync(root()).map((n) => n.replace("__", "/")) : []);
 
-  /** Список репозиториев, каким его назвали настройки флота; не читан или настройки не ответили — нет. */
-  let listed: { repos: unknown } | undefined;
+  /** Список репозиториев флота, каким его назвала служба; не читан или служба не ответила — нет. */
+  let listed: string[] | undefined;
 
   /** Такт сведения: все репозитории списка флота. fresh — сначала перечитать список: когда связь с флотом принята, по кадру «изменилось»
-   *  и по «свести сейчас»; такт по времени читает его, только пока список не прочитан. Ключа нет или служба молчит — не значит
+   *  и по «свести сейчас»; такт по времени читает его, только пока список не прочитан. Служба отказала или молчит — не значит
    *  «репозиториев нет»: клоны не трогаем. */
   async function tick(fresh = false): Promise<void> {
     let word: string | null = null;
     if (fresh || !listed) {
       listed = undefined;
       try {
-        listed = { repos: (await within(host.call(prefsGet, { scope: "fleet", prefix: PROFILE_REPOS }), READ_MS, "нет ответа", host.clock)).values[PROFILE_REPOS] };
+        listed = (await within(host.call(reposGet, {}), READ_MS, "нет ответа", host.clock)).repos;
       } catch (e) {
         word = (e as Refusal).word ?? "offline";
       }
     }
-    const list = listed?.repos;
-    const skip = word ?? (Array.isArray(list) ? null : "no_repos");
-    if (skip !== skipped && skip) host.log.warn("sync", { word: skip, why: word ? `настройки флота не ответили: ${word} — сведение пропущено` : `ключа ${PROFILE_REPOS} нет — сведение пропущено` });
-    skipped = skip;
-    if (skip) return;
-    const wanted = list as string[];
+    if (word !== skipped && word) host.log.warn("sync", { word, why: `список репозиториев флота не прочитан: ${word} — сведение пропущено` });
+    skipped = word;
+    if (!listed) return;
+    const wanted = listed;
     for (const repo of new Set([...wanted, ...repos.keys(), ...clonesOnDisk()])) {
       const r = repos.get(repo) ?? { state: { state: "wait" as const, dir: cloneOf(repo) } };
       r.gone = !wanted.includes(repo);
@@ -222,7 +233,7 @@ export function make(o: { git?: Git } = {}): Module {
 
   /** Клоны машины строками: что с каждым сейчас. */
   const clones = (only?: Set<string>): RepoClone[] =>
-    [...repos].filter(([repo, r]) => !r.gone && (!only || only.has(repo))).map(([repo, r]) => ({
+    [...repos].filter(([repo]) => !only || only.has(repo)).map(([repo, r]) => ({
       repo, state: r.state.state, ...(r.state.op ? { op: r.state.op } : {}), ...(r.state.files?.length ? { files: r.state.files } : {}),
       ...(r.state.error ? { error: r.state.error } : {}), dir: cloneOf(repo), ...(r.state.at ? { at: r.state.at } : {}),
     }));
@@ -276,7 +287,7 @@ export function make(o: { git?: Git } = {}): Module {
       async "profile.sync"({ session }: { session?: string }) {
         if (!session) {
           await tick(true);
-          if (skipped) throw new Refusal(skipped, skipped === "no_repos" ? `ключа ${PROFILE_REPOS} нет в настройках флота` : "настройки флота не ответили");
+          if (skipped) throw new Refusal(skipped, "список репозиториев флота не прочитан");
           return { repos: clones() };
         }
         const s = host.session(session);
@@ -330,7 +341,7 @@ export function make(o: { git?: Git } = {}): Module {
         void tick(true);
       },
       changed(what) {
-        if (what === PROFILE_REPOS) void tick(true);
+        if (what === REPOS) void tick(true);
       },
     },
     async stop() {

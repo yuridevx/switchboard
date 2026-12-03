@@ -222,11 +222,10 @@ export function coreModule(k: Kernel): Module {
         if (e instanceof Refusal) throw e;
         throw new Refusal("sdk_error", `${to}: ${tuned.join(", ")} — ${(e as Error).message}`);
       }));
-      if (patch.title !== undefined) {
-        // заголовок живёт в файле разговора: файла ещё нет — он встанет с первым процессом
-        await sdk(view, "renameSession", patch.title).catch((e: unknown) => ctx.log.warn("title", { callsign: to, why: (e as Error).message }));
-        s.rec.title = patch.title;
-      }
+      // имя, данное человеком, живёт в документе и записи сессии, в разговор харнеса не пишется: снятое имя (title: null) уходит из обоих,
+      // и заголовок снова даёт харнес — прежнему имени вернуться неоткуда
+      if (patch.title !== undefined) s.rec.title = patch.title;
+      else if (dropped.includes("title")) delete s.rec.title;
       const before = { spec: s.rec.spec, cwd: s.rec.cwd };
       s.rec.spec = { ...s.rec.spec, ...patch };
       s.rec.cwd = cwd;

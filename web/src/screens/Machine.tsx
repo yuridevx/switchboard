@@ -6,7 +6,7 @@ import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { partWord, personWord, SessionLine, useCall, useMachineName } from "../common.tsx";
+import { partWord, personWord, SessionLine, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNumbers, HostSeries } from "../lib/metrics.tsx";
 import { ago, day, hhmm, nSessions } from "../lib/time.ts";
@@ -18,7 +18,6 @@ import { journalWord } from "../lib/journal.ts";
 export function Machine() {
   const { name = "" } = useParams();
   const go = useNavigate();
-  const nameOf = useMachineName();
   const m = useFleet((f) => f.machines[name]);
   const sessions = useFleet((f) => f.sessions);
   const others = useFleet((f) => Object.values(f.machines).some((x) => x.online && x.name !== name));
@@ -38,8 +37,7 @@ export function Machine() {
         <Group gap="sm" mb="md" wrap="wrap">
           <ActionIcon variant="subtle" aria-label="К машинам" onClick={() => go("/fleet/machines")}><IconArrowLeft size={18} /></ActionIcon>
           <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
-          <h1 style={{ fontSize: 20, margin: 0 }}>{nameOf(m.name)}</h1>
-          {nameOf(m.name) !== m.name && <Text className="mono muted">{m.name}</Text>}
+          <h1 style={{ fontSize: 20, margin: 0 }}>{m.name}</h1>
           <Text c={m.online ? undefined : "red"}>{m.online ? `на связи ${ago(m.since) === "сейчас" ? "только что" : ago(m.since)}` : `без связи с ${day(m.since)}, ${hhmm(m.since)}`}</Text>
           <div style={{ flex: 1 }} />
           {m.online && <Button size="xs" onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}

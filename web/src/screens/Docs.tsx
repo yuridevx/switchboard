@@ -25,7 +25,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { newPath } from "../shell/NewSession.tsx";
 import { act } from "../api.ts";
 import { api } from "../api.ts";
-import { Failed, Lamp, useCall, useLabels, useWide } from "../common.tsx";
+import { Failed, Lamp, useCall, useWide } from "../common.tsx";
 import { STATE_LAMP } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
 import { AddrOpen, docsPath, type FromFeed } from "../session/addr.ts";
@@ -529,8 +529,7 @@ function DocView({ row, bind, onNotes, back }: { row: Entity; bind: (tell: ((m: 
 /** Какая сессия работает: сессии этого проекта, за ними остальные. Ей идут сообщения, комментарии и весть о закреплённом. */
 function SessionPick({ value, project, onPick }: { value: string; project: string; onPick: (callsign: string) => void }) {
   const sessions = useFleet((f) => f.sessions);
-  const labels = useLabels();
-  const nameOf = (s: SessionRow) => labels.of(s.callsign) ?? s.title ?? s.spec.name;
+  const nameOf = (s: SessionRow) => s.title ?? s.spec.name;
   const all = Object.values(sessions).filter((s) => s.state !== "stopped" && s.state !== "failed").sort((a, b) => a.callsign.localeCompare(b.callsign));
   const mine = all.filter((s) => s.spec.project === project), rest = all.filter((s) => s.spec.project !== project);
   const item = (s: SessionRow) => (

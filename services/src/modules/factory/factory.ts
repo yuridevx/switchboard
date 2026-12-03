@@ -26,8 +26,7 @@ import type { Ctx, Env, Module, Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, next, on, set } from "../clock/contract.ts";
-import { file } from "../github/contract.ts";
-import { fleetPref } from "../prefs/contract.ts";
+import { file, fleetRepos } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 
 const NAME = "factory";
@@ -44,7 +43,6 @@ const FIRST = -1;
 /** Сколько знаков заметок идёт сессии разом — вместе с тикетом и в отказе перед «сдал»; что не вошло, читается ticket_list. */
 const NOTES_OUT = 4000;
 /** Настройка флота со списком репозиториев ролей: определение проекта читается только из них. */
-const REPOS = "profiles.repos";
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, dest TEXT, step INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL, session TEXT, target TEXT, runs TEXT NOT NULL DEFAULT '{}', by TEXT NOT NULL, why TEXT, key TEXT, rule TEXT, tag TEXT, pr TEXT,
@@ -823,7 +821,7 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
   const def = parsed.data;
   const errors: string[] = [];
   if (def.project !== project) errors.push(`project: в файле ${def.project}, применяется к ${project}`);
-  const repos = (await fleetPref<string[]>(ctx.env, ctx.fleet, REPOS)) ?? [];
+  const repos = await fleetRepos(ctx.env, ctx.fleet);
   const machines = new Set((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => m.name));
   const place = (path: string, at: string) => {
     const m = at.slice(1);
@@ -832,7 +830,7 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
   };
   for (const [name, post] of Object.entries(def.posts)) {
     place(`posts.${name}.at`, post.at);
-    for (const p of post.pieces ?? []) if (!repos.includes(splitPiece(p)?.repo ?? "")) errors.push(`posts.${name}.pieces: роли ${p} нет в репозиториях флота (${REPOS})`);
+    for (const p of post.pieces ?? []) if (!repos.includes(splitPiece(p)?.repo ?? "")) errors.push(`posts.${name}.pieces: роли ${p} нет в списке репозиториев флота (Флот → Профили)`);
     for (const t of post.tags ?? []) if (!def.tags.some((x) => x.name === t)) errors.push(`posts.${name}.tags: тега ${t} нет в словаре tags`);
     // вторая и следующие сессии поста зовутся имя-2, имя-3: такое имя не должно быть занято
     for (const session of postSessions(name, post).slice(1).map(sessionName)) if (def.posts[session]) errors.push(`posts.${name}.size: имя сессии ${session} занято постом`);
@@ -1026,7 +1024,7 @@ export const factory: Module = {
         // где лежит файл: репозиторий ролей — в корне; кусочек в нём — в папке кусочка
         const piece = splitPiece(i.repo);
         const from = piece ? { repo: piece.repo, path: `${piece.folder}/${FACTORY_FILE}` } : { repo: i.repo, path: FACTORY_FILE };
-        if (!((await fleetPref<string[]>(ctx.env, ctx.fleet, REPOS)) ?? []).includes(from.repo)) throw new Refusal("bad_factory", `репозитория ${from.repo} нет в настройке флота ${REPOS}: роли из него сессии не получат`);
+        if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(from.repo)) throw new Refusal("bad_factory", `репозитория ${from.repo} нет в списке репозиториев флота (Флот → Профили): роли из него сессии не получат`);
         const got = await file(ctx, from.repo, from.path);
         commit = got.commit;
         def = await check(ctx, i.project, got.text);

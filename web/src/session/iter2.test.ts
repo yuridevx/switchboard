@@ -99,7 +99,7 @@ describe("«Работа»: дерево и пара", () => {
     expect(whyMine(p, p.sessions["alien@server"]!, [])).toBe("");
   });
   it("группы по машинам; фильтр по кусочкам берёт сессию с любым из названных", () => {
-    expect(groupsByMachine(rows, (m) => (m === "laptop" ? "Ноутбук" : m)).map((g) => [g.project, g.name, g.rows.length])).toEqual([["@server", "server", 1], ["@laptop", "Ноутбук", 4]].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "ru")));
+    expect(groupsByMachine(rows).map((g) => [g.project, g.name, g.rows.length])).toEqual([["@server", "server", 1], ["@laptop", "laptop", 4]].sort((a, b) => String(a[1]).localeCompare(String(b[1]), "ru")));
     const p = picture([row("web@laptop", { pieces: ["base", "web"] }), row("ops@laptop", { pieces: ["ops"] })]);
     const f = { id: "f", name: "веб", who: "all" as const, pieces: ["web", "design"] };
     expect(Object.values(p.sessions).filter((s) => matches(p, s, f, [])).map((s) => s.callsign)).toEqual(["web@laptop"]);

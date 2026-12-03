@@ -101,7 +101,6 @@ const offSchema: string[] = [];
 /** Обычный ответ служб пустого флота на запросы, которые модули шлют сами по себе, — в одном месте; тест переопределяет своё в handlers. */
 const EMPTY_FLEET: Record<string, (f: Frame) => unknown> = {
   "reach.send": () => ({ online: false, devices: [] }),
-  "prefs.get": () => ({ values: {} }),
   "rewrite.get": () => ({ rules: [] }),
 };
 

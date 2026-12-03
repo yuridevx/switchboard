@@ -8,60 +8,44 @@ const values = async (s: ReturnType<typeof stand>, scope: string, as = "kyura1",
 describe("настройки", () => {
   it("значение целиком, заплатка одним запросом, null убирает ключ", async () => {
     const s = stand();
-    await s.ask("prefs.set", { scope: "fleet", name: "projects", value: { site: { order: ["a"] }, docs: { order: [] } } });
-    await s.ask("prefs.set", { scope: "fleet", name: "projects", patch: { site: { order: ["a", "b"] }, docs: null, infra: {} } });
-    expect(await values(s, "fleet")).toEqual({ projects: { site: { order: ["a", "b"] }, infra: {} } });
+    await s.ask("prefs.set", { scope: "me", name: "projects", value: { site: { order: ["a"] }, docs: { order: [] } } });
+    await s.ask("prefs.set", { scope: "me", name: "projects", patch: { site: { order: ["a", "b"] }, docs: null, infra: {} } });
+    expect(await values(s, "me")).toEqual({ projects: { site: { order: ["a", "b"] }, infra: {} } });
     // заплатка по ключу, которого ещё нет, заводит его
-    await s.ask("prefs.set", { scope: "fleet", name: "names", patch: { "site@laptop": "Сайт" } });
-    expect((await values(s, "fleet", "kyura1", "na")).names).toEqual({ "site@laptop": "Сайт" });
-    await s.ask("prefs.set", { scope: "fleet", name: "names", value: null });
-    expect(await values(s, "fleet", "kyura1", "na")).toEqual({});
+    await s.ask("prefs.set", { scope: "me", name: "names", patch: { "site@laptop": "Сайт" } });
+    expect((await values(s, "me", "kyura1", "na")).names).toEqual({ "site@laptop": "Сайт" });
+    await s.ask("prefs.set", { scope: "me", name: "names", value: null });
+    expect(await values(s, "me", "kyura1", "na")).toEqual({});
   });
 
-  it("свои настройки у каждого человека свои; общие видят все", async () => {
+  it("свои настройки у каждого человека свои, пишут их участник и сессия; запись кадра машинам не шлёт; нужно ровно одно из value и patch", async () => {
     const s = stand();
     await s.ask("prefs.set", { scope: "me", name: "view", value: "плотный" }, "kanya1");
-    await s.ask("prefs.set", { scope: "fleet", name: "labels", value: { a: 1 } }, "kanya1");
+    expect(await s.ask("prefs.set", { scope: "me", name: "view", value: 1 }, "kolegm", "site@oleg-mac")).toMatchObject({ ok: true });
     expect(await values(s, "me", "kanya1")).toEqual({ view: "плотный" });
-    expect(await values(s, "me", "koleg1")).toEqual({});
-    expect(await values(s, "fleet", "koleg1")).toEqual({ labels: { a: 1 } });
-  });
-
-  it("запись в общие — кадр «изменилось» всем Host; в свои — нет", async () => {
-    const s = stand();
-    await s.ask("prefs.set", { scope: "me", name: "view", value: 1 });
+    // сессия пишет настройки хозяина своей машины
+    expect(await values(s, "me", "koleg1")).toEqual({ view: 1 });
+    expect(await values(s, "me", "kyura1")).toEqual({});
     expect(s.seen.broadcasts).toHaveLength(0);
-    await s.ask("prefs.set", { scope: "fleet", name: "names", value: {} });
-    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "names" } }]);
+    expect(await s.ask("prefs.set", { scope: "me", name: "x" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
-  // чьё: тикет pmx6r0757-84 — общую запись читают и исполняют машины флота: список репозиториев профилей встаёт плагинами в сессии
-  it("общую запись флота пишет админ со своего устройства: участнику и сессии — отказ, запись прежняя, кадра нет", async () => {
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), тикет pmx6r0757-143: общие записи переехали к службам-хозяевам;
+  // давно открытая вкладка старой страницы не пишет в старое место молча
+  it("общая область закрыта на запись: значение и заплатка — отказ любому, записи нет; снять запись может только админ со своего устройства", async () => {
     const s = stand();
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", value: ["team/roles"] })).toMatchObject({ ok: true });
-    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "profiles.repos" } }]);
-    // устройство участника; сессия на машине участника; сессия на машине админа — право админа от пропуска машины она не получает
-    for (const [key, as] of [["kanya1"], ["kolegm", "site@oleg-mac"], ["klaptop", "site@laptop"], ["klaptop"]] as [string, string?][]) {
-      for (const input of [{ value: ["evil/repo"] }, { value: null }, { patch: { 0: "evil/repo" } }]) {
-        expect(await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", ...input }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
-      }
-      for (const name of ["proxy.rules", "prices", "obs.alerts", "новое-имя"]) {
-        expect(await s.ask("prefs.set", { scope: "fleet", name, value: [] }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
+    // админ с устройства; участник; сессия на машине админа
+    for (const [key, as] of [["kyura1"], ["kanya1"], ["klaptop", "site@laptop"]] as [string, string?][]) {
+      for (const input of [{ name: "profiles.repos", value: ["team/roles"] }, { name: "labels", patch: { "site@laptop": "Сайт" } }, { name: "obs.alerts", value: {} }]) {
+        const r = await s.ask("prefs.set", { scope: "fleet", ...input }, key, as);
+        expect(r).toMatchObject({ ok: false, error: "forbidden" });
+        expect(r.why).toContain("обновите страницу");
       }
     }
-    expect(await values(s, "fleet")).toEqual({ "profiles.repos": ["team/roles"] });
-    expect(s.seen.broadcasts).toHaveLength(1);
-  });
-
-  it("имена сессий в общих и свою область пишут участник и сессия; нужно ровно одно из value и patch", async () => {
-    const s = stand();
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", patch: { "site@laptop": "Сайт" } }, "kanya1")).toMatchObject({ ok: true });
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", patch: { "docs@laptop": "Доки" } }, "klaptop", "site@laptop")).toMatchObject({ ok: true });
-    expect(await values(s, "fleet")).toEqual({ labels: { "site@laptop": "Сайт", "docs@laptop": "Доки" } });
-    expect(await s.ask("prefs.set", { scope: "me", name: "profiles.repos", value: ["своё"] }, "kanya1")).toMatchObject({ ok: true });
-    expect(await s.ask("prefs.set", { scope: "me", name: "view", value: 1 }, "kolegm", "site@oleg-mac")).toMatchObject({ ok: true });
-    expect(await values(s, "me", "kanya1")).toEqual({ "profiles.repos": ["своё"] });
-    expect(await s.ask("prefs.set", { scope: "me", name: "x" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await values(s, "fleet")).toEqual({});
+    expect(s.seen.broadcasts).toHaveLength(0);
+    for (const [key, as] of [["kanya1"], ["klaptop", "site@laptop"]] as [string, string?][]) expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", value: null }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", value: null })).toMatchObject({ ok: true });
   });
 });
 

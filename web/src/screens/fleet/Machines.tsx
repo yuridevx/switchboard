@@ -5,7 +5,7 @@ import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { act, fleetBase } from "../../api.ts";
-import { personWord, useCall, useMachineName } from "../../common.tsx";
+import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { machineOfCall, useFleet } from "../../store/fleet.ts";
@@ -61,7 +61,6 @@ function AddMachine({ onClose }: { onClose: () => void }) {
 function MachineCard({ m }: { m: MachineRow }) {
   const go = useNavigate();
   const sessions = useFleet((f) => f.sessions);
-  const nameOf = useMachineName();
   const keeper = useCall(keeperState, m.online ? { to: ".keeper@" + m.name } : null);
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === m.name);
   const k = keeper.data;
@@ -70,8 +69,7 @@ function MachineCard({ m }: { m: MachineRow }) {
     <div className={`card mline${m.online ? "" : " off"}`}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
         <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
-        <Text fw={600} className="trunc" component="button" type="button" style={{ border: 0, background: "none", padding: 0, cursor: "pointer", color: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={() => go(`/machine/${m.name}`)}>{nameOf(m.name)}</Text>
-        {nameOf(m.name) !== m.name && <Text size="xs" className="mono muted">{m.name}</Text>}
+        <Text fw={600} className="trunc" component="button" type="button" style={{ border: 0, background: "none", padding: 0, cursor: "pointer", color: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text>
       </Group>
       {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>без связи {ago(m.since)}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{personWord(m.owner)}</Text>

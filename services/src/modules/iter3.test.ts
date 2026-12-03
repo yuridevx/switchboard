@@ -136,7 +136,7 @@ describe("наблюдение: оповещения о машине и сесс
     s.machines[3]!.since = Date.now() - 11 * 60_000;
     await s.ask("ledger.read", {}); // запросы людей картину не сверяют: её срок держат часы
     expect(pushes(s)).toBe(0);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { offline: 5 } });
+    await s.ask("alerts.set", { offline: 5 });
     const { watchFleet } = await import("./obs/obs.ts");
     const watch = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never };
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
@@ -148,7 +148,7 @@ describe("наблюдение: оповещения о машине и сесс
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
     expect(pushes(s)).toBe(2);
     // порог 0 — о машинах не звать
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { offline: 0 } });
+    await s.ask("alerts.set", { offline: 0 });
     s.machines[3]!.since = Date.now() - 60 * 60_000;
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
     await drop(s.env, s.fleet, { id: "obs.watch" });
@@ -166,10 +166,10 @@ describe("наблюдение: оповещения о машине и сесс
     // сессию запустили, и она упала снова — новый сбой
     s.state.sessions = [failed("a@laptop", 9)];
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { failed: false } });
+    await s.ask("alerts.set", { failed: false });
     s.state.sessions = [failed("b@server")];
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { off: true } });
+    await s.ask("alerts.set", { off: true });
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
   });
 
