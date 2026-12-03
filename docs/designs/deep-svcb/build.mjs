@@ -3,21 +3,13 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { commit, group, modules } from "./data.mjs";
+import { AFTER, fix, HEAVY, SEVERITY } from "./fixes.mjs";
+fix(modules);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const council = existsSync(join(here, "council.json")) ? JSON.parse(readFileSync(join(here, "council.json"), "utf8")) : { rounds: 0, scores: { neon: [], astra: [], fable: [] }, dissent: "" };
 
 /** Тяжесть и порядок задач: чего нет в таблице — «прочее» и без условий. */
-const SEVERITY = {
-  безопасность: ["archive-1", "sites-1", "ledger-2", "prefs-1", "files-1", "core-index-1"],
-  "потеря данных": ["analytics-2", "sites-3", "records-1"],
-  гонка: ["sites-2", "sites-4", "reach-3", "oauth-1"],
-  граница: ["mcp-2", "analytics-3", "archive-2", "archive-5", "hooks-1", "entrance-1", "entrance-2", "prefs-2", "env-1", "env-2", "index-1", "github-3", "obs-1", "records-2"],
-};
-const AFTER = {
-  "mcp-3": ["mcp-1"], "reach-5": ["reach-1", "reach-2", "reach-3", "reach-4"], "archive-4": ["r2-2"], "obs-3": ["obs-1", "obs-2"],
-  "github-3": ["hooks-1"], "entrance-3": ["entrance-1", "entrance-2", "archive-2"], "r2-2": ["r2-1"],
-};
 const sevOf = (id) => Object.entries(SEVERITY).find(([, ids]) => ids.includes(id.replace("svcb-", "")))?.[0] ?? "прочее";
 for (const m of modules) for (const k of m.tasks) { k.severity = sevOf(k.id); k.after = (AFTER[k.id.replace("svcb-", "")] ?? []).map((x) => `svcb-${x}`); }
 
@@ -97,11 +89,6 @@ function overview() {
 
 const all = modules.flatMap((m) => m.tasks);
 const bySev = (s) => all.filter((k) => k.severity === s).length;
-const HEAVY = [
-  ["Хозяина можно подставить", "Три запроса верят слову звонящего или не спрашивают прав: перенос сессии архива проходит с чужим именем владельца, адрес документов проекта стирает любой участник, сбой части объявляет любой участник.", "svcb-archive-1, svcb-sites-1, svcb-ledger-2, svcb-prefs-1"],
-  ["Хранилище по адресу без входа", "Три адреса без пропуска принимают любое имя флота, и первый же запрос заводит под него объект с таблицами — до проверки секрета или подписи.", "svcb-core-index-1"],
-  ["Слепок позывного и потерянная страница", "Запись сайта помнит позывной автора на момент выкладки и пишется без условия: тикет с комментариями уходит убранной сессии, а из двух одновременных записей страниц одна пропадает.", "svcb-sites-2, svcb-sites-3"],
-];
 const heavy = HEAVY.map(([title, text, ids], i) => `<g class="node heavy" data-tip="${esc(`${text} Задачи: ${ids.split(", ").map(idOf).join(", ")}.`)}"><rect x="${i * 242 + 2}" y="2" width="232" height="58" rx="7"/><text x="${i * 242 + 12}" y="24" class="n">${i + 1}</text><text x="${i * 242 + 30}" y="24">${esc(cut(title, 27))}</text><text x="${i * 242 + 12}" y="46" class="sub">${ids.split(", ").length} ${ids.split(", ").length === 1 ? "задача" : "задачи"} · нажми</text></g>`).join("");
 
 const who = [["neon", "Gemini Neon"], ["astra", "GPT Astra"], ["fable", "Fable"]];
