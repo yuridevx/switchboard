@@ -215,7 +215,7 @@ func fakeKid(depth int, own bool) {
 // держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает; more — как ok, но говорит стенду
 // «more» и, получив ответ, пишет вторую строку вывода. Что сделал, говорит стенду по адресу флота: env — окружение записано, session —
 // держатель сессии запущен, child <pid> — потомок роли heir.
-// «proxy <порт>» — поддельный посредник (fakeProxy): порт ему даёт стенд текстом роли, мимо Keeper.
+// «proxy <порт> [адрес стенда]» — поддельный посредник (fakeProxy): порт и адрес для своих слов ему даёт стенд текстом роли, мимо Keeper.
 // С аргументом --check — проверка сборки до запуска: строка JSON и код; badcheck — не годна, mutecheck — не отвечает; на диск не пишет.
 // Запущенный программой node плана с частями говорит стенду «checked <свой файл>».
 func fakeHost(mainTs string) {
@@ -238,8 +238,11 @@ func fakeHost(mainTs string) {
 		fmt.Println(`{"ok":true}`)
 		return
 	}
-	if port, ok := strings.CutPrefix(mode, "proxy "); ok {
-		fakeProxy(port, said)
+	if f := strings.Fields(mode); len(f) >= 2 && f[0] == "proxy" {
+		if len(f) > 2 {
+			said = f[2]
+		}
+		fakeProxy(f[1], said)
 		return
 	}
 	data := os.Getenv("SB_DATA")
@@ -315,8 +318,8 @@ func fakeHost(mainTs string) {
 	io.Copy(io.Discard, os.Stdin)
 }
 
-// fakeProxy — поддельный посредник, вторая часть машины: держит названный порт, говорит «готов» строкой договора с частью proxy и стенду —
-// «proxy <pid>»; соединению отвечает строкой «proxy <pid>» и дальше — эхом каждой его строки: открытый вызов жив, пока жив посредник. Ввод
+// fakeProxy — поддельный посредник, вторая часть машины: держит названный порт, говорит стенду «proxy <pid>» и, получив ответ (рычаг
+// fleet.gate держит его: порт уже взят, «готов» ещё не сказан), — «готов» строкой договора с частью proxy; соединению отвечает строкой «proxy <pid>» и дальше — эхом каждой его строки: открытый вызов жив, пока жив посредник. Ввод
 // закрыт — выход 0. Порт занят — «готов» не сказан, причина — последней строкой stderr, выход 1. В папку данных не пишет.
 func fakeProxy(port, said string) {
 	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
@@ -326,8 +329,8 @@ func fakeProxy(port, said string) {
 	}
 	build, _ := strconv.ParseInt(os.Getenv("SB_BUILD"), 10, 64)
 	ready, _ := json.Marshal(wire.WireReady{Type: wire.WireReadyType, Part: wire.WireMachinePartProxy, Build: build, Pid: int64(os.Getpid())})
-	fmt.Println(string(ready))
 	say(said, fmt.Sprintf("proxy %d", os.Getpid()))
+	fmt.Println(string(ready))
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -346,6 +349,9 @@ func fakeProxy(port, said string) {
 	}()
 	io.Copy(io.Discard, os.Stdin)
 }
+
+// proxyRole — текст роли поддельного посредника на этом порту: свои слова он говорит этому стенду.
+func (f *fleet) proxyRole(port int) string { return fmt.Sprintf("proxy %d %s/said", port, f.srv.URL) }
 
 // say — слово процесса стенду: что сделано; стенда нет — молча.
 func say(url, what string) {
@@ -825,8 +831,8 @@ func tgz(files map[string]string) []byte {
 
 // hostPlan — план со сборкой Host по договору: поведение Host — mode; extra — ещё файлы архива. План с частями: файл Keeper — тот, что уже стоит,
 // отпечаток кода Host — от его архива, программа node — этот тестовый файл; ревизия растёт с каждым планом флота стенда.
-// with — ещё части и программы плана (withPart, withProgram). Возврат — план, прошедший структуру договора, разобранным JSON:
-// тест правит его как ответ флота.
+// with — ещё части и программы плана по договору (withPart, withProgram): такой план проходит структуру договора и возвращается
+// разобранным JSON. Без with план — как его собрал стенд: тесты правят его поля как ответ флота.
 func (f *fleet) hostPlan(build int, mode string, extra map[string]string, with ...func(*wire.WirePlan)) map[string]any {
 	files := map[string]string{"src/main.ts": mode + "\n", "build": strconv.Itoa(build)}
 	for n, t := range extra {
@@ -839,7 +845,11 @@ func (f *fleet) hostPlan(build int, mode string, extra map[string]string, with .
 	me, _ := os.ReadFile(self())
 	var rev int
 	f.locked(func() { f.revs++; rev = f.revs })
-	return byContract(f.partsPlan(rev, f.keeperPart("k", 0, me), host), with...)
+	plan := f.partsPlan(rev, f.keeperPart("k", 0, me), host)
+	if len(with) == 0 {
+		return plan
+	}
+	return byContract(plan, with...)
 }
 
 // byContract — план стенда структурой договора: собранный план разобран ею, к нему приложены with, и он снова JSON — чего в договоре
@@ -857,10 +867,10 @@ func byContract(plan map[string]any, with ...func(*wire.WirePlan)) map[string]an
 	return m
 }
 
-// withPart — часть плана по договору: архив сборки части с src/main.ts роли mode лежит у флота под своим отпечатком; needs — программы,
-// которые ей нужны. Часть с таким именем в плане уже есть — названная встаёт на её место.
+// withPart — часть плана по договору: архив сборки части с src/main.ts роли mode лежит у флота под своим отпечатком — у каждой сборки
+// части свой архив и свой отпечаток; needs — программы, которые ей нужны. Часть с таким именем в плане уже есть — названная встаёт на её место.
 func (f *fleet) withPart(name wire.WireMachinePart, build int, mode string, needs ...wire.WirePlanPartNeedsItem) func(*wire.WirePlan) {
-	b := tgz(map[string]string{"src/main.ts": mode + "\n"})
+	b := tgz(map[string]string{"src/main.ts": mode + "\n", "part.txt": fmt.Sprintf("%s %d\n", name, build)})
 	f.put(b)
 	if needs == nil {
 		needs = []wire.WirePlanPartNeedsItem{}

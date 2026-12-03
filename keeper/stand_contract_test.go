@@ -25,8 +25,8 @@ func strictPlan(b []byte) (wire.WirePlan, error) {
 	return p, d.Decode(&p)
 }
 
-// План стенда — план договора: разбирается структурой договора строго и без потерь; rev — номер сборки; части и программы — как названы,
-// их файлы лежат у флота под названным sha256. Поле мимо договора строгий разбор не пропускает.
+// План стенда — план договора: разбирается структурой договора строго и без потерь; ревизия названа; части и программы — как названы
+// (части keeper и host у плана стенда есть всегда), их файлы лежат у флота под названным sha256. Поле мимо договора строгий разбор не пропускает.
 func TestStandPlanIsContractPlan(t *testing.T) {
 	f := newFleet(t)
 	node := wire.WirePlanPartNeedsItem{Name: wire.WireProgramNameNode, Version: "24.23.0"}
@@ -42,21 +42,38 @@ func TestStandPlanIsContractPlan(t *testing.T) {
 			t.Fatalf("%s: план стенда не разобран структурой договора: %v", name, err)
 		}
 		back, _ := json.Marshal(p)
-		var got map[string]any
+		// сравнение — разобранным JSON: план без with стенд отдаёт своими числами Go
+		var want, got map[string]any
+		json.Unmarshal(b, &want)
 		json.Unmarshal(back, &got)
-		if !reflect.DeepEqual(m, got) {
+		if !reflect.DeepEqual(want, got) {
 			t.Fatalf("%s: план стенда %s, структурой договора — %s", name, b, back)
 		}
-		if p.Rev != p.Build || p.Host.Sha256 == "" || p.Keeper.Sha256 == "" {
+		if p.Rev == 0 || p.Host.Sha256 == "" || p.Keeper.Sha256 == "" {
 			t.Fatalf("%s: rev %d при сборке %d, файлы %+v %+v", name, p.Rev, p.Build, p.Host, p.Keeper)
 		}
 	}
 	b, _ := json.Marshal(plans["части и программы"])
 	p, _ := strictPlan(b)
-	if len(p.Parts) != 2 || p.Parts[0].Name != "host" || len(p.Parts[0].Needs) != 1 || p.Parts[1].Name != "proxy" || p.Parts[1].Needs == nil || len(p.Programs) != 1 {
-		t.Fatalf("части и программы плана: %+v", p)
+	// части keeper и host у плана стенда свои; названная часть host встала на место своей, proxy — добавлена
+	if len(p.Parts) != 3 || p.Parts[0].Name != "keeper" || p.Parts[1].Name != "host" || len(p.Parts[1].Needs) != 1 || p.Parts[1].Needs[0] != node || p.Parts[2].Name != "proxy" || p.Parts[2].Needs == nil {
+		t.Fatalf("части плана: %+v", p.Parts)
 	}
-	for _, file := range []struct{ name, sha string }{{p.Parts[0].File, p.Parts[0].Sha256}, {p.Parts[1].File, p.Parts[1].Sha256}, {p.Programs[0].File, p.Programs[0].Sha256}} {
+	named := false
+	for _, g := range p.Programs {
+		named = named || (g.Name == wire.WireProgramNameNode && g.Version == "24.23.0")
+	}
+	if !named {
+		t.Fatalf("названной программы нет в плане: %+v", p.Programs)
+	}
+	files := []struct{ name, sha string }{}
+	for _, part := range p.Parts {
+		files = append(files, struct{ name, sha string }{part.File, part.Sha256})
+	}
+	for _, g := range p.Programs {
+		files = append(files, struct{ name, sha string }{g.File, g.Sha256})
+	}
+	for _, file := range files {
 		if sha(f.files[file.name]) != file.sha {
 			t.Fatalf("файл %s у флота не тот, что назван в плане", file.name)
 		}
@@ -68,13 +85,13 @@ func TestStandPlanIsContractPlan(t *testing.T) {
 	}
 }
 
-// proxyRun — поддельный посредник отдельным процессом: сборка с ролью «proxy <порт>» запущена, как запускается часть машины.
-func proxyRun(t *testing.T, port int) (cmd *exec.Cmd, closeInput func(), out *bufio.Reader, stderr *bytes.Buffer) {
+// proxyRun — поддельный посредник отдельным процессом: сборка с этой ролью запущена, как запускается часть машины.
+func proxyRun(t *testing.T, role string) (cmd *exec.Cmd, closeInput func(), out *bufio.Reader, stderr *bytes.Buffer) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "src")
 	os.MkdirAll(dir, 0o700)
 	main := filepath.Join(dir, "main.ts")
-	os.WriteFile(main, fmt.Appendf(nil, "proxy %d\n", port), 0o600)
+	os.WriteFile(main, []byte(role+"\n"), 0o600)
 	cmd = exec.Command(self(), main)
 	cmd.Env = append(os.Environ(), "SB_BUILD=5")
 	stderr = &bytes.Buffer{}
@@ -97,7 +114,8 @@ func TestStandProxyRole(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	cmd, closeInput, out, _ := proxyRun(t, port)
+	f := newFleet(t)
+	cmd, closeInput, out, _ := proxyRun(t, f.proxyRole(port))
 	line, _ := out.ReadString('\n')
 	var ready wire.WireReady
 	if json.Unmarshal([]byte(line), &ready) != nil || ready != (wire.WireReady{Type: wire.WireReadyType, Part: wire.WireMachinePartProxy, Build: 5, Pid: int64(cmd.Process.Pid)}) {
@@ -113,7 +131,10 @@ func TestStandProxyRole(t *testing.T) {
 	if l, _ := r.ReadString('\n'); l != fmt.Sprintf("proxy %d\n", cmd.Process.Pid) {
 		t.Fatalf("ответ посредника на соединение: %q", l)
 	}
-	second, _, secondOut, secondErr := proxyRun(t, port)
+	if !f.saidHas(fmt.Sprintf("proxy %d", cmd.Process.Pid)) {
+		t.Fatal("посредник сказал «готов» раньше своего слова стенду")
+	}
+	second, _, secondOut, secondErr := proxyRun(t, fmt.Sprintf("proxy %d", port))
 	if l, _ := secondOut.ReadString('\n'); l != "" {
 		t.Fatalf("второй посредник на занятом порту сказал: %q", l)
 	}
