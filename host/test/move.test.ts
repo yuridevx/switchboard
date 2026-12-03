@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HISTORY_HEAD, type TalkRecord } from "@sb/protocol";
+import { HISTORY_HEAD, HISTORY_TAIL, type TalkRecord } from "@sb/protocol";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
@@ -113,6 +113,8 @@ describe("перевод разговора между харнесами", () =
     expect(prompt[0]).toMatchObject({ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain" } });
     const told1 = historyOf(prompt);
     expect(told1.startsWith(`${HISTORY_HEAD}\n\n`)).toBe(true);
+    // чьё: живой флот 3 дек. — без границы новое сообщение после вложения оставалось без ответа: вложение кончается строкой «конец истории»
+    expect(told1.endsWith(`\n\n${HISTORY_TAIL}`)).toBe(true);
     expect(told1).toContain(`[${PULT}] Запомни кодовое слово ГРАНАТ`);
     expect(told1).toContain("[модель] Запомнил слово ГРАНАТ");
     expect(told1).toContain(`[вызов Bash · toolu_1] ${JSON.stringify({ command: "echo ГРАНАТ" })}`);
@@ -140,6 +142,7 @@ describe("перевод разговора между харнесами", () =
     expect(content).toHaveLength(2);
     expect(content[0]!.type).toBe("text");
     expect(content[0]!.text.startsWith(`${HISTORY_HEAD}\n\n`)).toBe(true);
+    expect(content[0]!.text.endsWith(`\n\n${HISTORY_TAIL}`)).toBe(true);
     expect(content[0]!.text).toContain(`[${PULT}] Запомни кодовое слово ГРАНАТ`);
     expect(content[0]!.text).toContain("[модель] Gemini помнит: ГРАНАТ");
     expect(content[1]).toEqual({ type: "text", text: "Какое было слово?" });
