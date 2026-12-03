@@ -47,9 +47,21 @@ export class MachineObject extends DurableObject<Env> {
     return null;
   }
 
-  /** Будильник: сверить молчание без обращений к машине. Соединений Host и Keeper не осталось — больше не взводится. */
+  /** Живое соединение роли для обращения. Его нет — картина узнаёт об уходе: молчащее уходит в find, а если соединения не было
+   *  вовсе, запись картины могла его пережить (объект перезапущен без события закрытия) — её исправит та же весть, что при уходе. */
+  private reach(fleet: string, machine: string, role: "host" | "keeper"): WebSocket | null {
+    const had = !!this.socket(role);
+    const ws = this.find(role);
+    if (!ws && !had) this.ctx.waitUntil(this.rows(fleetStub(this.env, fleet), machine, role === "host" ? { kind: "offline" } : { kind: "keeper", on: false }));
+    return ws;
+  }
+
+  /** Будильник: сверить картину с соединениями без обращений к машине. Имя объекта — «флот/машина».
+   *  Соединений Host и Keeper не осталось — больше не взводится. */
   override async alarm(): Promise<void> {
-    const host = this.find("host"), keeper = this.find("keeper");
+    const [fleet, machine] = (this.ctx.id.name ?? "").split("/");
+    if (!fleet || !machine) return log.warn("будильник без имени объекта: картина не сверена");
+    const host = this.reach(fleet, machine, "host"), keeper = this.reach(fleet, machine, "keeper");
     if (host || keeper) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
     await this.tail;
   }
@@ -80,11 +92,8 @@ export class MachineObject extends DurableObject<Env> {
     const t0 = Date.now();
     const to = typeof f.to === "string" ? f.to : "";
     const role = kindOf(to) === "keeper" ? "keeper" : "host";
-    const had = !!this.socket(role);
-    const ws = this.find(role);
+    const ws = this.reach(fleet, machine, role);
     if (!ws) {
-      // соединения не было вовсе, а запись картины могла его пережить: та же весть, что при уходе, её исправит
-      if (!had) this.ctx.waitUntil(this.rows(fleetStub(this.env, fleet), machine, role === "host" ? { kind: "offline" } : { kind: "keeper", on: false }));
       log.info("доставка: адресат не на связи", { fleet, machine, type: f.type, trace: f.trace, to, ok: false, word: "offline" });
       return f.id ? { ...fail(f.id, "offline", (role === "keeper" ? "Keeper" : "Host") + " машины " + machine + " не на связи"), trace: f.trace, spans: [{ part: "platform", ms: Date.now() - t0 }] } : null;
     }
@@ -181,7 +190,8 @@ export class MachineObject extends DurableObject<Env> {
     if (role !== "watch") {
       const was = this.socket(role);
       if (was) {
-        // второй вытесняет первого: прежний не считается ушедшим
+        // второй вытесняет первого: прежний не считается ушедшим; его ответы уже не придут — ждущие узнают сразу
+        for (const [id, w] of this.pending) if (w.role === role) this.settle(fail(id, "offline", (role === "keeper" ? "Keeper" : "Host") + " машины " + c.machine + " подключился заново"));
         was.serializeAttachment({ role: "new" } satisfies Card);
         shut(was, "replaced");
       }

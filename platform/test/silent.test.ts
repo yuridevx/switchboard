@@ -99,6 +99,27 @@ describe("молчание машины", () => {
     expect((await api.machines(fleet))[0]).toMatchObject({ online: true, since });
   });
 
+  it("будильник: запись «на связи» без соединения исправляется без обращений", async () => {
+    const { fleet, p } = await stand();
+    // соединение пропало без события закрытия: карточка снята, как после перезапуска объекта
+    await runInDurableObject(machineStub(E, fleet, "laptop"), (_o, state) => {
+      for (const ws of state.getWebSockets()) ws.serializeAttachment({ role: "new" });
+    });
+    expect(await runDurableObjectAlarm(machineStub(E, fleet, "laptop"))).toBe(true);
+    await p.next(online(false));
+    expect(await alarmOf(fleet)).toBeNull();
+  });
+
+  it("новое соединение вытеснило прежнее — ждущий запрос получает offline сразу", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
+    // эта подделка Host на запросы не отвечает
+    const mute = await connect("/m/" + fleet + "/laptop", laptop, "host");
+    const waiting = api.deliver(fleet, { type: "message", id: "m-1", to: "site@laptop", text: "x" });
+    await mute.next((f) => f.type === "message");
+    await host(fleet, "laptop", laptop);
+    expect(await waiting).toMatchObject({ ok: false, error: "offline" });
+  });
+
   it("ушла по молчанию и вернулась — снова на связи, запросы проходят", async () => {
     const { fleet, laptop, h, p } = await stand();
     await api.deliver(fleet, { type: "message", id: "m-1", to: "site@laptop", text: "x" });
