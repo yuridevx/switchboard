@@ -13,7 +13,7 @@ export type Column = {
   why?: string;
   /** режимы каналов аккаунта — по каналам его вида */
   channels: Partial<Record<Channel, ChannelUse>>;
-  /** аккаунт ведёт стратегия подписок: срок его окна называет она */
+  /** аккаунт стоит в плане подписок */
   led: boolean;
   /** Claude ответил этой машине «аккаунт полон» */
   full: boolean;

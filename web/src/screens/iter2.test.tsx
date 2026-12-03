@@ -127,7 +127,7 @@ describe("аккаунты", () => {
     const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, limits }), acc("gone@b.c")]);
     expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, full: true, limits }]);
     // срок от стратегии в записи ключа — аккаунт ведёт план подписок
-    expect(columns([key("p@b.c", { strategy: { to: T + 1000 } })], [acc("p@b.c")])[0]!.led).toBe(true);
+    expect(columns([key("p@b.c", { strategy: true })], [acc("p@b.c")])[0]!.led).toBe(true);
   });
   it("мок отдаёт через машину все аккаунты флота в порядке траты: «первым» сверху, дальше — по давлению; у каждого — срок и темп; окна недели и Fable со временем замера", async () => {
     // чьё: код — правило порядка мока

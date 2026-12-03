@@ -2,7 +2,7 @@
 // Значение получает только машина. Настройки аккаунта — режимы каналов его вида — называет только список ключей; там же ручной порядок траты аккаунтов
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol, type StrategyWindow } from "@sb/protocol";
+import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol } from "@sb/protocol";
 import type { Ctx, Env, Module, Outside } from "../../env.ts";
 import { records, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -22,9 +22,9 @@ const SCHEMA = [
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-/** channels — режимы каналов аккаунта (канал не записан — по счёту); strategy — аккаунт Claude ведёт стратегия подписок: его идущее окно;
+/** channels — режимы каналов аккаунта (канал не записан — по счёту); strategy — аккаунт Claude стоит в плане подписок (в старой записи — окно: читается как «в плане»);
  *  since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: StrategyWindow; since?: number };
+type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: unknown; since?: number };
 /** Куда подключён проект — как лежит в записи. */
 type Route = { accounts: string[]; strategy?: boolean };
 type Stored = { name: string; provider: string; value: string; base: string | null; at: number; opts: string | null };
@@ -205,13 +205,13 @@ const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.f
 /** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
 /** Настройки аккаунта — только в список ключей. */
-const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: optsOf(s).strategy } : {}) } : {});
+const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true } : {}) } : {});
 const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: "keys", ...(c.trace ? { trace: c.trace } : {}) }, "host");
 
-/* ===== Вход для соседа: стратегия подписок ===== */
+/* ===== Вход для соседа: план подписок ===== */
 
-/** Аккаунт Claude глазами стратегии: режимы каналов, окно, которым она его ведёт, и окно недели — как его последней назвала любая машина. */
-export type ClaudeAccount = { name: string; channels: Record<"fable" | "other", ChannelUse>; strategy?: StrategyWindow; week?: { used: number; resets?: number; at: number } };
+/** Аккаунт Claude глазами плана: режимы каналов, в плане ли он, и окно недели — как его последней назвала любая машина. */
+export type ClaudeAccount = { name: string; channels: Record<"fable" | "other", ChannelUse>; strategy?: boolean; week?: { used: number; resets?: number; at: number } };
 export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAccount[]> {
   const d = db(env, fleet);
   const [rows, weeks] = await Promise.all([d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, CLAUDE), d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE win = 'seven_day'")]);
@@ -221,22 +221,13 @@ export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAcc
   });
 }
 
-/** Стратегия ведёт аккаунты: window — срок идущего окна аккаунта (null — аккаунт больше не под стратегией). Режимы каналов она не трогает.
- *  Все правки — одной пачкой, машинам — один кадр. */
-export async function lead(env: Env, fleet: string, w: Outside, changes: Array<{ name: string; window: StrategyWindow | null }>): Promise<void> {
-  if (!changes.length) return;
+/** Аккаунт в плане подписок или вне его. Режимы каналов план не трогает. Машинам — кадр, если запись сменилась. */
+export async function lead(env: Env, fleet: string, w: Outside, name: string, on: boolean): Promise<void> {
   const d = db(env, fleet);
-  const rows = await d.all<Stored>(`${SELECT} WHERE keys.provider = ?`, CLAUDE);
-  const ops: Op[] = [];
-  for (const c of changes) {
-    const s = rows.find((x) => x.name === c.name);
-    if (!s) continue;
-    const { strategy: _was, ...rest } = optsOf(s);
-    const opts: Opts = { ...rest, ...(c.window ? { strategy: c.window } : {}) };
-    ops.push(["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", c.name, JSON.stringify(opts)]);
-  }
-  if (!ops.length) return;
-  await d.batch(ops);
+  const s = await d.first<Stored>(`${SELECT} WHERE keys.provider = ? AND keys.name = ?`, CLAUDE, name);
+  if (!s || !!optsOf(s).strategy === on) return;
+  const { strategy: _was, ...rest } = optsOf(s);
+  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(on ? { strategy: true } : {}) } satisfies Opts));
   await told({ platform: w.platform, fleet });
 }
 
@@ -350,9 +341,9 @@ export const keys: Module = {
         ...(i.env ?? before.env ? { env: i.env ?? before.env } : {}),
         // 0 — срок снят: провайдер его не называет, и человек больше не утверждает
         ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
-        // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и стратегия подписок — у аккаунта Claude
+        // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и план подписок — у аккаунта Claude
         ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
-        ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: before.strategy } : {}), since: i.value !== undefined ? now : before.since } : {}),
+        ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: true } : {}), since: i.value !== undefined ? now : before.since } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
       const who = i.name.split("@")[0];

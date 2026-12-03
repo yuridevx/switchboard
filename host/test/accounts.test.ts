@@ -53,8 +53,8 @@ const QUOTA = ":retrieveUserQuotaSummary";
 type Channel = "fable" | "other";
 type Mode = "off" | "auto" | "first";
 /** Запись аккаунта: неделя и окно Fable с часом сброса через hours часов; mode — режим обоих каналов, fableMode и otherMode — одного;
- *  pull — «все сюда» канала: час нажатия, мс; strategy — срок окна стратегии подписок: его называет только список ключей. */
-type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>>; strategy?: { to: number } };
+ *  pull — «все сюда» канала: час нажатия, мс; strategy — аккаунт в плане подписок: отметку называет только список ключей. */
+type Preset = { week?: number; hours?: number; fable?: number; mode?: Mode; fableMode?: Mode; otherMode?: Mode; pull?: Partial<Record<Channel, number>>; strategy?: boolean };
 const channels = (p: Preset): NonNullable<Account["channels"]> => ({
   fable: { mode: p.fableMode ?? p.mode ?? "auto", ...(p.pull?.fable ? { pull: p.pull.fable } : {}) },
   other: { mode: p.otherMode ?? p.mode ?? "auto", ...(p.pull?.other ? { pull: p.pull.other } : {}) },
@@ -1056,18 +1056,19 @@ describe("каналы, контроллер и подключения прое�
 });
 
 describe("стратегия подписок на машине", () => {
-  // слово пользователя 1 дек. — «в режиме по плану он сам будет переключать режимы»: окно аккаунта называет стратегия
-  it("строка списка ключей с окном стратегии — account.list называет due недели концом этого окна, а не часом сброса недели", async () => {
-    await fleet({ [A]: { week: 0.1, hours: 100, strategy: { to: T0 + 30 * HOUR } }, [B]: { week: 0.1, hours: 100 } });
+  // слово пользователя 3 дек. — «200 + ресеты + вейт»: срок аккаунта в плане — сброс его недели; запись прежней сборки с окном читается как «в плане»
+  it("аккаунт в плане — account.list называет due недели часом её сброса, как у аккаунта вне плана; старая запись с окном { to } срока не меняет", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 100, strategy: true }, [B]: { week: 0.1, hours: 100 }, [C]: { week: 0.1, hours: 100, strategy: { to: T0 + 30 * HOUR } as never } });
     const rows = await listed();
     const due = (n: string) => rows.find((a) => a.name === n)!.limits.find((l) => l.name === "seven_day")!.due;
-    expect(due(A)).toBe(T0 + 30 * HOUR);
+    expect(due(A)).toBe(T0 + 100 * HOUR);
     expect(due(B)).toBe(T0 + 100 * HOUR);
+    expect(due(C)).toBe(T0 + 100 * HOUR);
   });
 
   // слово пользователя 1 дек. — «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
   it("проект подключён к плану — сессия проекта берёт аккаунт под стратегией, хотя аккаунт вне плана стоит «первым»", async () => {
-    await fleet({ [A]: { week: 0.4, hours: 72, strategy: { to: T0 + 72 * HOUR } }, [B]: { week: 0.1, hours: 20, mode: "first" } }, () => ({}), { routes: [{ project: "site", accounts: [], strategy: true }] });
+    await fleet({ [A]: { week: 0.4, hours: 72, strategy: true }, [B]: { week: 0.1, hours: 20, mode: "first" } }, () => ({}), { routes: [{ project: "site", accounts: [], strategy: true }] });
     const { s } = await st!.open("site", { ...claude(OPUS), project: "site" });
     expect(await routed(s.rec.sessionId)).toBe(A);
     expect(journal("route").at(-1).candidates.map((c: any) => c.account)).toEqual([A]);
@@ -1075,7 +1076,7 @@ describe("стратегия подписок на машине", () => {
 
   // слово пользователя 1 дек. — «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
   it("проект подключён к названным аккаунтам — аккаунт под стратегией ему не достаётся, даже если назван", async () => {
-    await fleet({ [A]: { week: 0.1, hours: 20, strategy: { to: T0 + 20 * HOUR } }, [B]: { week: 0.4, hours: 72 } }, () => ({}), { routes: [{ project: "site", accounts: [A, B] }] });
+    await fleet({ [A]: { week: 0.1, hours: 20, strategy: true }, [B]: { week: 0.4, hours: 72 } }, () => ({}), { routes: [{ project: "site", accounts: [A, B] }] });
     // без подключения сессия взяла бы A: он под стратегией и давление у него выше
     const { s: free } = await st!.open("free", claude(OPUS));
     expect(await routed(free.rec.sessionId)).toBe(A);
