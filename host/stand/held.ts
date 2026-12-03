@@ -2,6 +2,8 @@
 // Процесс живёт, пока его не убили: без Host копит вывод и выход и отдаёт их следующему подключению. Что процесс говорит —
 // у наследника: поддельный claude (holders.ts) или поддельный agy (agy.ts). Каким протоколом говорит держатель — его провод: прежним
 // (Held1, здесь) или по договору v2 (held2.ts); процессу всё равно.
+// Рычаг «обрыв Host» (cut, cutAfter): держатель перестаёт слышать нынешнего хозяина — как при смерти Host. Вывод тому по-прежнему идёт:
+// прежнее ядро стенда доделывает начатое на своей папке, а его подтверждения, ввод, «закрой» и «убей» до держателя не доходят.
 import { randomBytes } from "node:crypto";
 import net from "node:net";
 import { frame, frames } from "../src/core/holders.ts";
@@ -42,8 +44,15 @@ export abstract class FakeHeld {
   noKill = false;
   /** нынешний хозяин */
   sock: net.Socket | null = null;
+  /** рычаг «обрыв»: хозяин, которого держатель больше не слышит */
+  private deaf: net.Socket | null = null;
+  /** после единицы вывода с этим номером держатель перестаёт слышать хозяина */
+  private cutAt = 0;
+  /** кадры оборванного хозяина, которые держатель не услышал */
+  unheard = 0;
   protected holders: HeldBy;
-  readonly key: string;
+  /** ключ держателя: после обрыва — новый, прежнему хозяину он не известен */
+  key: string;
   port = 0;
   readonly wire: HeldWire;
   private server: net.Server | null = null;
@@ -88,6 +97,36 @@ export abstract class FakeHeld {
     this.sock = sock;
     this.holders.ops.push({ op: "attach", id: this.id, ...about });
     signal();
+  }
+
+  /** Слышит ли держатель кадр этого соединения: оно нынешнее и не оборвано рычагом. */
+  hears(sock: net.Socket): boolean {
+    if (this.sock !== sock) return false;
+    if (this.deaf !== sock) return true;
+    this.unheard++;
+    signal();
+    return false;
+  }
+
+  /** Единица вывода с этим номером отдана хозяину. */
+  gave(n: number): void {
+    if (n === this.cutAt) this.cut();
+  }
+
+  /** Рычаг «обрыв Host» с этого момента: кадры нынешнего хозяина держатель больше не слышит, и заново тот не подключится — ключ сменён
+   *  (иначе прежнее ядро стенда вернулось бы и вытеснило новое). Новый хозяин берёт ключ из записи о процессе. */
+  cut(): void {
+    this.cutAt = 0;
+    this.deaf = this.sock;
+    this.key = randomBytes(16).toString("hex");
+    this.holders.ops.push({ op: "cut", id: this.id });
+    signal();
+  }
+
+  /** Рычаг «обрыв Host» с единицы вывода: единица n отдана хозяину — после неё его кадры не слышны. Номер — как у держателя по договору:
+   *  строки вывода с 1, выход — следующий за последней; прежний держатель номеров не шлёт, счёт тот же. */
+  cutAfter(n: number): void {
+    this.cutAt = n;
   }
 
   /** Байты ввода процессу: строки JSON. */
@@ -140,6 +179,8 @@ class Held1 implements HeldWire {
   private out: Buffer[] = [];
   /** выход, ещё не отданный Host */
   private exitInfo: ExitInfo | null = null;
+  /** сколько единиц вывода отдано хозяевам: номеров прежний протокол не несёт, счёт — для рычага «обрыв» */
+  private given = 0;
   private p: FakeHeld;
 
   constructor(p: FakeHeld) {
@@ -171,10 +212,11 @@ class Held1 implements HeldWire {
           // новый хозяин вытесняет прежнего
           p.attached(sock, { buffered: this.buffered });
           sock.write(frame("h", JSON.stringify({ pid: p.pid, buffered: this.buffered })));
-          for (const b of this.out.splice(0)) sock.write(frame("o", b));
+          for (const b of this.out.splice(0)) this.give(sock, b);
           if (this.exitInfo) this.deliverExit();
           return;
         }
+        if (!p.hears(sock)) return;
         if (t === "i") p.input(data);
         else if (t === "c") p.closeInput();
         else if (t === "k") p.kill();
@@ -190,12 +232,18 @@ class Held1 implements HeldWire {
     if (!sock || sock.destroyed || !this.exitInfo) return;
     sock.end(frame("x", JSON.stringify(this.exitInfo)));
     this.exitInfo = null;
+    this.p.gave(++this.given);
     this.p.left();
+  }
+
+  private give(sock: net.Socket, b: Buffer): void {
+    sock.write(frame("o", b));
+    this.p.gave(++this.given);
   }
 
   write(b: Buffer): void {
     const sock = this.p.sock;
-    if (sock && !sock.destroyed) sock.write(frame("o", b));
+    if (sock && !sock.destroyed) this.give(sock, b);
     else this.out.push(b);
   }
 
