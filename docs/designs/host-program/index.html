@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switchboard на машине: семь дизайнов</title>
+<style>
+:root{
+  --bg:#fbfaf7;--ink:#1d1c1a;--mute:#6b6862;--line:#d9d5cc;--card:#fff;--soft:#f1eee7;
+  --c1:#b3402e;--c2:#2f6fb0;--c3:#2e8b6a;--c4:#8a55b8;--c5:#a8741a;--c6:#3d7f8f;--c7:#5a6272;
+  --bad:#b3402e;--good:#2e8b6a;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#171614;--ink:#ece9e2;--mute:#a09c93;--line:#3a3833;--card:#1f1e1b;--soft:#272520;
+  --c1:#e07a66;--c2:#6ea8e0;--c3:#5fc09c;--c4:#b88ee0;--c5:#d9a64a;--c6:#6fb6c6;--c7:#a3abba;
+  --bad:#e07a66;--good:#5fc09c;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:24px;margin:0 0 4px}
+h2{font-size:18px;margin:0 0 10px;display:flex;align-items:center;gap:10px}
+.lead{color:var(--mute);margin:0 0 14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
+svg{width:100%;height:auto;display:block}
+svg text{font-family:inherit;fill:var(--ink)}
+.n{fill:var(--card);stroke:var(--line);stroke-width:1.2}
+.zone{fill:var(--soft);stroke:var(--line);stroke-dasharray:4 4}
+.a{stroke:var(--mute);stroke-width:1.4;fill:none;marker-end:url(#ar)}
+.hit{stroke:transparent;stroke-width:14;fill:none}
+[data-tip]:hover .n,[data-tip]:hover>rect{stroke:var(--ink)}
+.t{font-size:13px;font-weight:600}.s{font-size:11px;fill:var(--mute)}
+.b{font-size:12px;font-weight:700;fill:#fff}
+.num{display:inline-flex;width:26px;height:26px;border-radius:50%;color:#fff;font-weight:700;font-size:14px;align-items:center;justify-content:center;flex:none}
+.k1{background:var(--c1)}.k2{background:var(--c2)}.k3{background:var(--c3)}.k4{background:var(--c4)}.k5{background:var(--c5)}.k6{background:var(--c6)}.k7{background:var(--c7)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 12px}
+.tile{background:var(--soft);border-radius:10px;padding:10px 10px 8px}
+.tile b{display:block;font-size:22px;line-height:1.1}
+.tile span{font-size:12px;color:var(--mute)}
+.flow{display:grid;grid-template-columns:54px 1fr;gap:6px 10px;align-items:center;margin:6px 0}
+.flow>i{font-style:normal;font-size:12px;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.chip{border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:13px;background:var(--card)}
+.chip.x{border-color:var(--bad);color:var(--bad)}
+.chip.ok{border-color:var(--good);color:var(--good)}
+.ar{color:var(--mute)}
+.check{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--good);background:var(--soft);border-radius:0 8px 8px 0;font-size:13px}
+.check b{font-weight:600}
+a{color:inherit}
+.council{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.council .tile b{font-size:20px}
+.later .chip{color:var(--mute)}
+@media (max-width:520px){.tiles,.council{grid-template-columns:1fr 1fr}.flow{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Switchboard на машине: семь дизайнов</h1>
+<p class="lead">Всё, что живёт на компьютере флота, разбито на семь независимых работ. Числа — с рабочей машины за 8 дней.</p>
+
+<section data-block id="map">
+<h2>Карта: где какая работа</h2>
+<svg viewBox="0 0 760 440" role="img" aria-label="Карта частей на машине и семи дизайнов">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker></defs>
+
+<text x="16" y="20" class="s">облако</text>
+<a href="#d7"><g data-tip="Проверка ветки и выкладка: единственный путь сборки на флот. Работа 7 — порядок шагов, метки выложенного, повтор недоведённой выкладки.">
+  <rect class="n" x="16" y="30" width="200" height="58" rx="10"/><text x="30" y="54" class="t">Проверка и выкладка</text><text x="30" y="72" class="s">ветка → слияние → флот</text>
+  <circle cx="212" cy="30" r="11" fill="var(--c7)"/><text x="212" y="34" text-anchor="middle" class="b">7</text></g></a>
+<a href="#d2"><g data-tip="Каталог сборок: номер, три файла, отпечатки. Отсюда машина получает план — что поставить. Работа 2.">
+  <rect class="n" x="280" y="30" width="200" height="58" rx="10"/><text x="294" y="54" class="t">Каталог сборок</text><text x="294" y="72" class="s">план машины</text>
+  <circle cx="476" cy="30" r="11" fill="var(--c2)"/><text x="476" y="34" text-anchor="middle" class="b">2</text></g></a>
+<a href="#d4"><g data-tip="Платформа держит соединения машин и знает, кто на связи. Работа 4 — машина, которая молча умерла, должна уходить из картины.">
+  <rect class="n" x="544" y="30" width="200" height="58" rx="10"/><text x="558" y="54" class="t">Кто на связи</text><text x="558" y="72" class="s">картина флота</text>
+  <circle cx="740" cy="30" r="11" fill="var(--c4)"/><text x="740" y="34" text-anchor="middle" class="b">4</text></g></a>
+<g data-tip="Выкладка кладёт новую сборку в каталог и объявляет её текущей."><path class="a" d="M216 59H278"/><path class="hit" d="M216 59H278"/></g>
+<g data-tip="Каталог через платформу сообщает машинам: план изменился."><path class="a" d="M480 59H542"/><path class="hit" d="M480 59H542"/></g>
+
+<rect class="zone" x="16" y="128" width="728" height="296" rx="14"/>
+<text x="30" y="148" class="s">машина · Linux · Windows · WSL</text>
+
+<g data-tip="Постоянное соединение машины с платформой: по нему приходит план и идут запросы. За 8 дней на одной машине оно рвалось 163 раза."><path class="a" d="M644 88V160"/><path class="hit" d="M644 88V160"/></g>
+<g data-tip="Служба машины скачивает файлы сборки по плану и сверяет их отпечаток."><path class="a" d="M380 88V160"/><path class="hit" d="M380 88V160"/></g>
+
+<a href="#d3"><g data-tip="Установка и снятие машины: приглашение, команда, служба операционной системы. Работа 3 — одна команда на любой системе, снятие без остатков.">
+  <rect class="n" x="30" y="162" width="170" height="58" rx="10"/><text x="44" y="186" class="t">Установка и снятие</text><text x="44" y="204" class="s">приглашение → служба</text>
+  <circle cx="196" cy="162" r="11" fill="var(--c3)"/><text x="196" y="166" text-anchor="middle" class="b">3</text></g></a>
+<g data-tip="Keeper — служба операционной системы: держит Host, исполняет план сборки, сам ничего не решает.">
+  <rect class="n" x="264" y="162" width="200" height="58" rx="10"/><text x="278" y="186" class="t">Keeper</text><text x="278" y="204" class="s">служба машины</text></g>
+<g data-tip="Host — один на машину: ведёт сессии, держит связь с облаком. Перезапускается при каждой новой сборке; сессии при этом живут.">
+  <rect class="n" x="544" y="162" width="186" height="58" rx="10"/><text x="558" y="186" class="t">Host</text><text x="558" y="204" class="s">ведёт сессии</text></g>
+<g data-tip="Установка регистрирует Keeper службой и отдаёт ему пропуск машины."><path class="a" d="M200 191H262"/><path class="hit" d="M200 191H262"/></g>
+<g data-tip="Keeper запускает Host и перезапускает его один раз при падении."><path class="a" d="M464 191H542"/><path class="hit" d="M464 191H542"/></g>
+
+<a href="#d2"><g data-tip="Папки сборок на диске машины. Сейчас программа модели лежит внутри папки сборки — сессии остаются на старых сборках. Работа 2.">
+  <rect class="n" x="264" y="252" width="200" height="58" rx="10"/><text x="278" y="276" class="t">Сборка на диске</text><text x="278" y="294" class="s">смена и возврат</text>
+  <circle cx="460" cy="252" r="11" fill="var(--c2)"/><text x="460" y="256" text-anchor="middle" class="b">2</text></g></a>
+<a href="#d6"><g data-tip="Держатель — маленький процесс на каждую сессию: держит программу модели, пока Host перезапускается. Работа 6 — пределы и чистая остановка.">
+  <rect class="n" x="544" y="252" width="186" height="58" rx="10"/><text x="558" y="276" class="t">Держатели</text><text x="558" y="294" class="s">по одному на сессию</text>
+  <circle cx="726" cy="252" r="11" fill="var(--c6)"/><text x="726" y="256" text-anchor="middle" class="b">6</text></g></a>
+<g data-tip="Keeper распаковывает сборку и переключает Host на неё."><path class="a" d="M364 220V250"/><path class="hit" d="M364 220V250"/></g>
+<g data-tip="Host запускает каждую сессию через своего держателя и подключается к нему заново после перезапуска."><path class="a" d="M637 220V250"/><path class="hit" d="M637 220V250"/></g>
+
+<a href="#d1"><g data-tip="Пропуск машины, ключи моделей и местный посредник вызовов модели. Работа 1 — пропуск не должен быть виден соседям по компьютеру.">
+  <rect class="n" x="30" y="342" width="170" height="58" rx="10"/><text x="44" y="366" class="t">Ключи и посредник</text><text x="44" y="384" class="s">пропуск, вызовы модели</text>
+  <circle cx="196" cy="342" r="11" fill="var(--c1)"/><text x="196" y="346" text-anchor="middle" class="b">1</text></g></a>
+<a href="#d5"><g data-tip="Журналы Host и Keeper, файлы разговоров, временные папки. Работа 5 — у каждого вида файлов одно правило, когда он удаляется.">
+  <rect class="n" x="264" y="342" width="200" height="58" rx="10"/><text x="278" y="366" class="t">Журналы и диск</text><text x="278" y="384" class="s">что растёт и чистится</text>
+  <circle cx="460" cy="342" r="11" fill="var(--c5)"/><text x="460" y="346" text-anchor="middle" class="b">5</text></g></a>
+<g data-tip="Программа модели: Claude Code или Antigravity. Её запускает держатель, вызовы модели идут через посредника машины.">
+  <rect class="n" x="544" y="342" width="186" height="58" rx="10"/><text x="558" y="366" class="t">Claude · Antigravity</text><text x="558" y="384" class="s">программа модели</text></g>
+<g data-tip="Держатель запускает программу модели и держит её ввод и вывод."><path class="a" d="M637 310V340"/><path class="hit" d="M637 310V340"/></g>
+<g data-tip="Каждый вызов модели идёт через посредника машины: он ставит настоящий ключ вместо заглушки."><path class="a" d="M637 400V414H115V402" /><path class="hit" d="M637 400V414H115V402"/></g>
+</svg>
+</section>
+
+<section data-block id="d1">
+<h2><span class="num k1">1</span>Пропуск машины не виден соседям</h2>
+<div class="tiles">
+  <div class="tile" data-tip="Список процессов рабочей машины, 3 дек.: у 112 процессов пропуск флота стоит прямо в строке запуска. Список процессов читает любой пользователь компьютера."><b>112</b><span>процессов с пропуском в строке запуска</span></div>
+  <div class="tile" data-tip="Журнал Keeper и Host на одной машине за 8 дней: 406 строк содержат пропуск текстом. Журнал читается запросом флота."><b>406</b><span>строк журнала с пропуском за 8 дней</span></div>
+  <div class="tile" data-tip="Посредник вызовов модели слушает местный адрес без проверки, кто пришёл. Сессия получает всё окружение Host."><b>0</b><span>проверок у посредника вызовов</span></div>
+</div>
+<div class="flow"><i>сейчас</i><div class="row">
+  <span class="chip" data-tip="Host кладёт пропуск машины в настройки сервера инструментов сессии.">Host</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Настройки уходят программе модели в строке запуска: её видит любой пользователь компьютера, в том числе пользователь дев-флота на той же машине.">строка запуска</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Держатель пишет строку запуска в журнал целиком — вместе с пропуском.">журнал</span></div></div>
+<div class="flow"><i>должно</i><div class="row">
+  <span class="chip">Host</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Движок Claude умеет отдавать настройки серверов через ввод процесса, а не строкой запуска — документированная настройка. Пропуск в строку запуска не попадает.">ввод процесса</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Посредник пускает только свои сессии. Сессии достаётся только нужное окружение. Пропуска, попавшие в журнал, перевыпускаются.">посредник знает своих</span></div></div>
+<p class="check" data-tip="Файлы: ядро Host — запуск сессии и её окружение, движок Claude; посредник вызовов. Держатель и журнал — в работах 6 и 5."><b>Проверим на дев-флоте:</b> процессов с пропуском в строке запуска 112 → 0 на Linux и Windows; строк журнала с пропуском за полный живой список — 0; чужой местный процесс получает отказ посредника.</p>
+</section>
+
+<section data-block id="d2">
+<h2><span class="num k2">2</span>Сборка приходит готовой и сменяется целиком</h2>
+<div class="tiles">
+  <div class="tile" data-tip="Рабочая машина, 3 дек.: 54 держателя запущены из пяти разных сборок; 42 из них — из папки сборки, которой на диске уже нет."><b>42 из 54</b><span>сессий на удалённой сборке</span></div>
+  <div class="tile" data-tip="За 8 дней: 8 отказов запуска программы модели из папки старой сборки и 4 сессии в состоянии «сбой» по этой причине."><b>8</b><span>отказов запуска из старой папки</span></div>
+  <div class="tile" data-tip="Машина Windows: при каждой смене сборки Keeper пишет, что папка сборки 53 занята и не удаляется. Сборок с тех пор вышло 15."><b>каждая</b><span>смена на Windows не убирает старое</span></div>
+</div>
+<div class="flow"><i>сейчас</i><div class="row">
+  <span class="chip" data-tip="Сборка — архив Host без зависимостей.">архив</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Машина сама ставит зависимости из сети при каждой смене. Версия Node — та, что нашлась на машине. Был отказ установки на этом шаге.">доустановка на машине</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Программа модели лежит внутри папки сборки: сессия привязана к папке, которую следующая смена удаляет. Возврата на прошлую сборку нет.">модель внутри сборки</span></div></div>
+<div class="flow"><i>должно</i><div class="row">
+  <span class="chip ok" data-tip="Сборка собрана в проверке целиком под каждую систему: на машине только распаковка и сверка отпечатка. Сети и доустановки нет.">готовая сборка</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Программы моделей — Claude и Antigravity — лежат отдельно от сборки Host, по версии. Удаляются, когда ни одна сессия ими не пользуется.">модели отдельно</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Новый Host не вышел на связь за предел — Keeper возвращает прошлую сборку и пишет причину. Выкладка видит отказ словом.">не встала — прошлая</span></div></div>
+<p class="check" data-tip="Файлы: сборщик; каталог сборок и план машины в службах; в Keeper — скачивание, исполнение плана, самообновление; в Host — поиск программы Claude и скачивание Antigravity."><b>Проверим на дев-флоте:</b> смена сборки без сети к хранилищу пакетов; сессия, начатая до смены, перезапускается после двух смен — отказов 8 → 0; заведомо негодная сборка — машина остаётся на прошлой, выкладка красная со словом.</p>
+</section>
+
+<section data-block id="d3">
+<h2><span class="num k3">3</span>Машина ставится и снимается одной командой</h2>
+<div class="tiles">
+  <div class="tile" data-tip="Linux: приглашение, команда, Node заранее, запуск. Windows: ещё права администратора, пароль пользователя и временное членство в администраторах."><b>4–6</b><span>ручных шагов на машину</span></div>
+  <div class="tile" data-tip="Картина рабочего флота, 3 дек.: у двух машин из семи Keeper не числится на связи — они стоят не службой."><b>2 из 7</b><span>машин без службы Keeper</span></div>
+  <div class="tile" data-tip="Отдельного пути для WSL в коде нет: работает путь Linux, включён ли там системный менеджер служб — никто не проверяет."><b>0</b><span>проверок для WSL</span></div>
+</div>
+<div class="flow"><i>сейчас</i><div class="row">
+  <span class="chip" data-tip="Приглашение машины живёт сутки и гасится при первом предъявлении.">приглашение</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Отказ на полпути оставляет следы: пропуск записан, приглашение погашено, службы нет. Повтор на Linux перезаписывает службу, на Windows — отказ.">установка с остатком</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Снятие убирает службу, но держатели и папка флота остаются. Коробка для проверок ставит машину в обход настоящей установки.">снятие с остатком</span></div></div>
+<div class="flow"><i>должно</i><div class="row">
+  <span class="chip ok" data-tip="Одна команда с приглашением на любой системе; сначала проверка условий словом — права, служба, Node не нужен (приходит со сборкой).">одна команда</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Повтор установки даёт тот же результат на обеих системах. WSL без менеджера служб — отказ словом до любых изменений.">повтор безвреден</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Снятие останавливает держателей, убирает службу и папку. Коробка ставит машину той же командой, что и человек.">снята — следов нет</span></div></div>
+<p class="check" data-tip="Файлы: в Keeper — установка, служба Linux, служба Windows, разбор команд; страница машин; установка машины в коробке; живая проверка установки."><b>Проверим на дев-флоте:</b> сессия сама снимает и ставит обе машины дев-флота одной командой; после снятия держателей 0 и папки нет; проверка установки в коробке идёт настоящей командой на обеих системах.</p>
+</section>
+
+<section data-block id="d4">
+<h2><span class="num k4">4</span>Мёртвая машина уходит из картины</h2>
+<div class="tiles">
+  <div class="tile" data-tip="Рабочий флот: машина выключилась 2 дек., последняя строка журнала в 14:01; 3 дек. картина всё ещё показывает её на связи."><b>сутки+</b><span>выключенная машина «на связи»</span></div>
+  <div class="tile" data-tip="Выкладка считает такую машину живой, ждёт на ней новую сборку 10 минут и падает."><b>10 мин</b><span>ждёт её выкладка</span></div>
+  <div class="tile" data-tip="Одна машина за 8 дней: соединение Keeper рвалось 89 раз, Host — 74. В 11 случаях обрыв заметила сама машина по молчанию."><b>163</b><span>обрыва связи за 8 дней</span></div>
+</div>
+<div class="flow"><i>сейчас</i><div class="row">
+  <span class="chip" data-tip="Машина каждые 10 секунд шлёт короткий сигнал и сама рвёт соединение, если ответа нет.">машина следит</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Платформа об уходе узнаёт только по событию закрытия. Выключенная машина события не шлёт.">платформа ждёт закрытия</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Картина флота, выкладка и оповещение «машина без связи» верят устаревшей записи.">все верят записи</span></div></div>
+<div class="flow"><i>должно</i><div class="row">
+  <span class="chip">машина следит</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Платформа помнит время последнего сигнала каждого соединения — это умеет сама Cloudflare. Сигнала нет дольше двух тактов — соединение закрыто, машина ушла.">платформа видит молчание</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Картина, выкладка и оповещение получают уход машины тем же сообщением, что и при обычном закрытии. Второго механизма нет.">уход — одно сообщение</span></div></div>
+<p class="check" data-tip="Файлы: объекты машины и флота в платформе; общий клиент связи; связь Keeper с платформой."><b>Проверим на дев-флоте:</b> замораживаем процессы машины дев-флота без закрытия соединения — картина показывает уход за два такта сигнала; выкладка её не ждёт; после разморозки машина возвращается сама.</p>
+</section>
+
+<section data-block id="d5">
+<h2><span class="num k5">5</span>Диск и журналы: у каждого файла срок</h2>
+<div class="tiles">
+  <div class="tile" data-tip="Папка флота на рабочей машине: 12 ГБ, из них 9,9 ГБ — файлы разговоров Claude, 4242 файла; 1690 не менялись две недели. Диск занят на 81 %, у соседней машины — на 95 %."><b>9,9 ГБ</b><span>разговоров, чистки нет</span></div>
+  <div class="tile" data-tip="Журналы Host и Keeper лежат по дням с первого дня установки: 48 файлов, 108 МБ. Они уже отправлены в общее хранилище журналов."><b>48</b><span>дневных журналов, ни один не удалён</span></div>
+  <div class="tile" data-tip="Из 142 903 строк за 8 дней: 1184 — одно и то же предупреждение движка, 1114 — «сессии нет» у посредника, 159 «ошибок» — чужие серверы инструментов пользователя."><b>2457</b><span>строк шума за 8 дней</span></div>
+</div>
+<div class="flow"><i>сейчас</i><div class="row">
+  <span class="chip" data-tip="Журналы, разговоры, вложения, временные папки, старые версии программ.">шесть видов файлов</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Чистится только то, что отправлено из журнала разговоров. Остальное лежит до ручной уборки; рядом — ручные копии «до переноса».">чистится один</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Уровень «ошибка» стоит у событий, которые чинить не надо; настоящая ошибка тонет. Ошибки записи журнала теряются молча.">ошибка тонет в шуме</span></div></div>
+<div class="flow"><i>должно</i><div class="row">
+  <span class="chip ok" data-tip="У каждого вида файлов один хозяин и одно правило: отправлено в хранилище — удалено; сессии нет — её файлов нет.">отправлено — удалено</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Разговор сессии уже хранится записями флота; файл разговора нужен только живой сессии.">файлы только у живых сессий</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="«Ошибка» — только то, что требует починки агентом. На здоровой машине в простое таких строк нет.">ошибка = чинить</span></div></div>
+<p class="check" data-tip="Файлы: журнал и журнал разговоров ядра Host; модуль машины — отправка и чистка; раскладка памяти Claude; журнал Keeper; временные папки команд."><b>Проверим на дев-флоте:</b> размер папки флота до и после полного живого списка — не растёт; удалённая сессия — её файлов нет; строк уровня «ошибка» на здоровой машине за час простоя — 0.</p>
+</section>
+
+<section data-block id="d6">
+<h2><span class="num k6">6</span>Держатели: пределы и чистая остановка</h2>
+<div class="tiles">
+  <div class="tile" data-tip="За 8 дней на одной машине: 19 раз программа модели не вышла за 30 секунд после закрытия ввода и была убита."><b>19</b><span>остановок только убийством</span></div>
+  <div class="tile" data-tip="За 8 дней: 90 раз программа модели вышла сама, чаще всего аварийным сигналом."><b>90</b><span>внезапных выходов программы модели</span></div>
+  <div class="tile" data-tip="По коду: вывод без хозяина копится без предела; запись и чтение у держателя без срока; на Windows ошибки привязки дерева процессов не замечаются; служба Windows останавливается без запаса времени."><b>6</b><span>операций без предела</span></div>
+</div>
+<div class="flow"><i>сейчас</i><div class="row">
+  <span class="chip" data-tip="Держатель переживает перезапуск Host и Keeper — это работает и закреплено проверками.">держатель живёт</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Повисший держатель для Host и Keeper выглядит работающим: чтение без срока, сигнала жизни нет.">повис — не видно</span><span class="ar">→</span>
+  <span class="chip x" data-tip="На Windows процесс попадает в группу уже после запуска, ошибки привязки пропускаются: снятие дерева может молча ничего не сделать.">дерево не снято</span></div></div>
+<div class="flow"><i>должно</i><div class="row">
+  <span class="chip ok" data-tip="У каждой операции с держателем срок; у буферов предел. Вышел срок — отказ словом и строка журнала.">везде срок и предел</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Остановка одна на обеих системах: закрыть ввод, ждать, снять дерево, проверить, что снято.">одна остановка</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Держатель пишет в журнал имя программы, а не всю строку запуска; одно и то же предупреждение — один раз.">журнал без лишнего</span></div></div>
+<p class="check" data-tip="Файлы: в Keeper — держатель, связь хозяина с держателем, дерево процессов Linux и Windows; в Host — клиент держателей и остановка сессии."><b>Проверим на дев-флоте:</b> перезапуск Host посреди хода с большим выводом на обеих системах — сессии целы; замороженный держатель — отказ по сроку; после остановки сессии её процессов 0, в том числе на Windows.</p>
+</section>
+
+<section data-block id="d7">
+<h2><span class="num k7">7</span>Выкладка: недоведённое повторяется, в прод — проверенное</h2>
+<div class="tiles">
+  <div class="tile" data-tip="Запуски выкладки на дев-флот до переезда на Hetzner: 7 из 8 последних красные."><b>7 из 8</b><span>красных выкладок подряд</span></div>
+  <div class="tile" data-tip="Сборка объявляется текущей до того, как машины её поставили. Машины не встали — повторный запуск видит «уже выложено» и шаг пропускает."><b>0</b><span>повторов недоведённой выкладки</span></div>
+  <div class="tile" data-tip="Метка «выложено на дев-флот» ставится до проверок с настоящими службами, а прод берёт коммит по этой метке."><b>до</b><span>проверок ставится метка для прода</span></div>
+</div>
+<div class="flow"><i>сейчас</i><div class="row">
+  <span class="chip" data-tip="Слияние в основную ветку запускает выкладку изменившихся частей.">слияние</span><span class="ar">→</span>
+  <span class="chip x" data-tip="«Текущая сборка» записана раньше, чем машины ответили; возврат только печатается номером.">объявлено до машин</span><span class="ar">→</span>
+  <span class="chip x" data-tip="Метка ставится до проверок; проверка на Windows в коробке слияние не держит; часть настроек флота меняется с компьютера, мимо очереди.">метка до проверок</span></div></div>
+<div class="flow"><i>должно</i><div class="row">
+  <span class="chip ok" data-tip="Выкладка сверяет не запись каталога, а то, что стоит на машинах: недоведённое доводится повторным запуском.">сверка по машинам</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Метка двигается после зелёных проверок с настоящими службами. Прод берёт только такой коммит.">метка после проверок</span><span class="ar">→</span>
+  <span class="chip ok" data-tip="Выкладку на прод решает совет трёх моделей, двое из трёх; запуск — той же очередью выкладки, решение записано в запуске.">прод — решение совета</span></div></div>
+<p class="check" data-tip="Файлы: описания работ проверки и выкладки; скрипты выкладки; список и обвязка живых проверок; настройки разработки."><b>Проверим на дев-флоте:</b> выкладка с выключенной машиной — повторный запуск доводит её до конца; красная проверка после выкладки — метка не двигается; три выкладки подряд зелёные.</p>
+</section>
+
+<section data-block id="own">
+<h2>Кто что трогает: пересечений нет</h2>
+<svg viewBox="0 0 760 300" role="img" aria-label="Матрица: работа и часть кода">
+<g class="s">
+<text x="238" y="18" text-anchor="middle">Keeper</text><text x="326" y="18" text-anchor="middle">ядро Host</text><text x="414" y="18" text-anchor="middle">модули Host</text><text x="502" y="18" text-anchor="middle">платформа</text><text x="590" y="18" text-anchor="middle">службы</text><text x="678" y="18" text-anchor="middle">выкладка</text>
+</g>
+<g font-size="13">
+<text x="10" y="50">1 · пропуск</text><text x="10" y="88">2 · сборка</text><text x="10" y="126">3 · установка</text><text x="10" y="164">4 · связь</text><text x="10" y="202">5 · диск</text><text x="10" y="240">6 · держатели</text><text x="10" y="278">7 · выкладка</text>
+</g>
+<g stroke="var(--line)"><path d="M0 26H760M0 64H760M0 102H760M0 140H760M0 178H760M0 216H760M0 254H760M0 292H760"/></g>
+<g font-size="11" text-anchor="middle">
+<g data-tip="Работа 1, ядро Host: запуск сессии, её окружение, движок Claude."><rect x="286" y="32" width="80" height="26" rx="6" fill="var(--c1)"/><text x="326" y="49" fill="#fff" style="fill:#fff">запуск</text></g>
+<g data-tip="Работа 1, модули Host: посредник вызовов модели."><rect x="374" y="32" width="80" height="26" rx="6" fill="var(--c1)"/><text x="414" y="49" style="fill:#fff">посредник</text></g>
+
+<g data-tip="Работа 2, Keeper: скачивание, исполнение плана, самообновление."><rect x="198" y="70" width="80" height="26" rx="6" fill="var(--c2)"/><text x="238" y="87" style="fill:#fff">план</text></g>
+<g data-tip="Работа 2, ядро Host: где лежит программа Claude и Antigravity."><rect x="286" y="70" width="80" height="26" rx="6" fill="var(--c2)"/><text x="326" y="87" style="fill:#fff">модель</text></g>
+<g data-tip="Работа 2, службы: каталог сборок и план машины."><rect x="550" y="70" width="80" height="26" rx="6" fill="var(--c2)"/><text x="590" y="87" style="fill:#fff">каталог</text></g>
+<g data-tip="Работа 2, выкладка: сборщик файлов сборки."><rect x="638" y="70" width="80" height="26" rx="6" fill="var(--c2)"/><text x="678" y="87" style="fill:#fff">сборщик</text></g>
+
+<g data-tip="Работа 3, Keeper: установка, служба Linux, служба Windows, разбор команд."><rect x="198" y="108" width="80" height="26" rx="6" fill="var(--c3)"/><text x="238" y="125" style="fill:#fff">установка</text></g>
+<g data-tip="Работа 3, выкладка: установка машины в коробке и живая проверка установки; страница машин."><rect x="638" y="108" width="80" height="26" rx="6" fill="var(--c3)"/><text x="678" y="125" style="fill:#fff">коробка</text></g>
+
+<g data-tip="Работа 4, Keeper: связь с платформой."><rect x="198" y="146" width="80" height="26" rx="6" fill="var(--c4)"/><text x="238" y="163" style="fill:#fff">связь</text></g>
+<g data-tip="Работа 4, платформа: объекты машины и флота, общий клиент связи."><rect x="462" y="146" width="80" height="26" rx="6" fill="var(--c4)"/><text x="502" y="163" style="fill:#fff">на связи</text></g>
+
+<g data-tip="Работа 5, Keeper: запись журнала."><rect x="198" y="184" width="80" height="26" rx="6" fill="var(--c5)"/><text x="238" y="201" style="fill:#fff">журнал</text></g>
+<g data-tip="Работа 5, ядро Host: журнал, журнал разговоров, раскладка памяти Claude."><rect x="286" y="184" width="80" height="26" rx="6" fill="var(--c5)"/><text x="326" y="201" style="fill:#fff">журналы</text></g>
+<g data-tip="Работа 5, модули Host: модуль машины — отправка и чистка; временные папки команд."><rect x="374" y="184" width="80" height="26" rx="6" fill="var(--c5)"/><text x="414" y="201" style="fill:#fff">чистка</text></g>
+
+<g data-tip="Работа 6, Keeper: держатель, связь хозяина с держателем, дерево процессов."><rect x="198" y="222" width="80" height="26" rx="6" fill="var(--c6)"/><text x="238" y="239" style="fill:#fff">держатель</text></g>
+<g data-tip="Работа 6, ядро Host: клиент держателей и остановка сессии."><rect x="286" y="222" width="80" height="26" rx="6" fill="var(--c6)"/><text x="326" y="239" style="fill:#fff">остановка</text></g>
+
+<g data-tip="Работа 7, выкладка: описания работ проверки и выкладки, скрипты выкладки, список живых проверок."><rect x="638" y="260" width="80" height="26" rx="6" fill="var(--c7)"/><text x="678" y="277" style="fill:#fff">метки</text></g>
+</g>
+</svg>
+<p class="check" data-tip="В одной части кода работы берут разные файлы. Два общих шва названы заранее: форму плана машины ведёт работа 2, форму строки журнала — работа 5."><b>Правило:</b> у каждого файла одна работа. В одной колонке работы берут разные файлы; общих швов два — план машины (ведёт 2) и строка журнала (ведёт 5).</p>
+</section>
+
+<section data-block id="council">
+<h2>Совет</h2>
+<div class="council" id="council-scores">
+  <div class="tile"><b>—</b><span>Gemini Neon</span></div>
+  <div class="tile"><b>—</b><span>GPT Astra</span></div>
+  <div class="tile"><b>—</b><span>Fable</span></div>
+</div>
+</section>
+
+<section data-block id="later" class="later">
+<h2>Не входит</h2>
+<div class="row">
+  <span class="chip" data-tip="Выбор аккаунта, окна лимитов и самостоятельные действия модуля аккаунтов ведёт отдельная работа «план подписок»: тот же файл двум работам не даём.">аккаунты и лимиты</span>
+  <span class="chip" data-tip="По уставу модуль после ошибки выключается; в коде он работает дальше со строкой журнала. Это ядро Host, а не машина: отдельная работа после семи.">ошибка модуля Host</span>
+  <span class="chip" data-tip="Сборки только под процессоры x86 и только Linux и Windows. Других машин во флоте нет — не нужно, пока не появятся.">другие процессоры и macOS</span>
+  <span class="chip" data-tip="Подпись сборок отдельным ключом: сейчас отпечаток приходит тем же путём, что и ссылка. Решается после работы 2, когда сборка станет готовой.">подпись сборок</span>
+</div>
+</section>
+</main>
+</body>
+</html>
