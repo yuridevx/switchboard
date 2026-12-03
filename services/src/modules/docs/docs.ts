@@ -446,9 +446,9 @@ export const docs: Module = {
       try {
         await d.batch(ops);
       } catch (e) {
-        const moved = (await d.first<{ rev: number }>("SELECT rev FROM doc WHERE id = ?", i.doc))?.rev ?? 0;
-        if (moved === last) throw e;
-        throw stale(i.doc, moved);
+        const ahead = (await d.first<{ rev: number }>("SELECT rev FROM doc WHERE id = ?", i.doc))?.rev ?? 0;
+        if (ahead === last) throw e;
+        throw stale(i.doc, ahead);
       }
       // страница встаёт на адрес после записи реестра: на адресе — файл принятой версии, отказ записи его не трогает
       await placePage(ctx.env, ctx.fleet, { name: docsSite(project), project, path: page, hash: i.hash, size: i.size, by });
