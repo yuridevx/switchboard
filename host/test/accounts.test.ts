@@ -1,6 +1,6 @@
 // Эталоны машины дизайна «Аккаунты и модели»: выбор аккаунта, привязка сессии, отказы Claude, провайдеры, сверка модели, «/model».
 // Claude на стенде — локальный сервер: отвечает статусом и заголовками лимитов, как настоящий. Источник свойства — над каждым эталоном.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { make as accounts, type AccountsApi } from "../src/modules/accounts/acco
 import { choose, nextReset, open, pressure, type Account } from "../src/modules/accounts/limits.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { signal, stand, until, type Stand } from "../stand/index.ts";
+import { seed, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -123,8 +123,7 @@ async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) 
   const home = o.home ?? mkdtempSync(join(tmpdir(), "sb2-host-"));
   const agy = o.agy ?? {};
   if (!o.home) {
-    mkdirSync(join(home, "store"), { recursive: true });
-    writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { ...book(all), ...Object.fromEntries(Object.entries(agy).map(([n, b]) => [n, agyRecord(b)])) } } }));
+    seed(home, "host-accounts", ({ machine: { accounts: { ...book(all), ...Object.fromEntries(Object.entries(agy).map(([n, b]) => [n, agyRecord(b)])) } } }));
   }
   st = await stand({ home, modules: [...(o.extra ?? []), accounts(), proxy()] });
   st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
@@ -185,7 +184,7 @@ const liveCli = () => {
   };
 };
 /** Запись машины в хранилище: аккаунты, порядок и подключения проектов, как их записал модуль. */
-const machine = () => JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine as { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, { accounts: string[]; strategy?: boolean }> };
+const machine = () => st!.stored("host-accounts").machine as { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, { accounts: string[]; strategy?: boolean }> };
 const stored = () => machine().accounts;
 /** Подключение проекта к аккаунтам в ответе keys.list. */
 type Route = { project: string; accounts: string[]; strategy?: boolean };
@@ -251,7 +250,7 @@ describe("привязка сессии", () => {
     expect(api.hits).toMatchObject([{ account: A }]);
     expect(api.hits[0]!.headers.authorization).toBe(`Bearer tok-${A}`);
     expect(api.hits[0]!.headers["x-api-key"]).toBeUndefined();
-    expect(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).not.toContain("tok-");
+    expect(JSON.stringify(st!.stored("host-accounts"))).not.toContain("tok-");
     expect(row().account).toBe(A);
   });
 
@@ -312,12 +311,12 @@ describe("привязка сессии", () => {
     all[B] = {};
     api.names.list.push(B);
     st!.link.deliver({ type: "changed", what: "keys" });
-    await until(() => (JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine.accounts[B] ? true : false), "B в записи");
+    await until(() => (st!.stored("host-accounts").machine.accounts[B] ? true : false), "B в записи");
     expect(await listed()).toHaveLength(2);
     const { s: fresh } = await st!.open("fresh", claude(OPUS));
     // свежая неделя B: 100 % на 168 часов против 50 % на 90 — счёт выше у B
     expect(await routed(fresh.rec.sessionId)).toBe(B);
-    const stored = JSON.parse(readFileSync(join(st!.home, "store", "host-accounts.json"), "utf8")).machine;
+    const stored = st!.stored("host-accounts").machine;
     expect(Object.keys(stored)).toEqual(["accounts"]);
   });
 

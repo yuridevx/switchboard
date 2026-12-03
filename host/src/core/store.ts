@@ -1,11 +1,16 @@
-// Хранилище Host: store/<модуль>.json — { machine, sessions: { callsign: … } }, store/core.json — { sessions: [запись] }. Запись сразу: временный файл и rename.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+// Хранилище Host: один файл встроенной базы store/host.db. Строка на «хозяин × сессия»: правка одной сессии пишет одну строку.
+// Пишет в базу только этот Host: файл открыт с исключительным замком — второй Host на той же папке данных не стартует.
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { EngineRecord, SessionState, Spec } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
+  /** постоянный номер сессии: ключ её строк в базе; позывной — поле записи */
+  sid: string;
   callsign: string;
   spec: Spec;
   /** папка на диске: spec.cwd глазами машины */
@@ -36,76 +41,97 @@ export type CoreRecord = {
   waiting?: Record<string, { at: number; rec: EngineRecord }>;
 };
 
-type Sections = { machine?: unknown; sessions?: Record<string, unknown> };
+/** Постоянный номер новой сессии. */
+export const newSid = (): string => `s-${randomUUID()}`;
 
-/** Значение таким, каким его прочтёт следующий Host. */
-const copy = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
+/** Версия схемы базы: другая — Host не стартует, базу переносит агент. */
+const SCHEMA = 1;
+/** Раздел модуля на машину — строка с пустым номером сессии. */
+const MACHINE = "";
+
+/** Хранилище не годится для старта: причина словами. */
+export class StoreError extends Error {}
 
 export class Disk {
-  private files = new Map<string, Sections>();
-  private dir: string;
+  private db: DatabaseSync;
+  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections", StatementSync>;
 
   constructor(dir: string) {
-    this.dir = dir;
     mkdirSync(dir, { recursive: true });
-  }
-
-  private path = (name: string) => join(this.dir, `${name}.json`);
-
-  private file(name: string): Sections {
-    let f = this.files.get(name);
-    if (!f) {
-      f = existsSync(this.path(name)) ? (JSON.parse(readFileSync(this.path(name), "utf8")) as Sections) : {};
-      this.files.set(name, f);
+    // прежние файлы хранилища на месте: Host с пустой базой принял бы живые процессы сессий за чужие и снял их
+    const old = readdirSync(dir).filter((f) => f.endsWith(".json"));
+    if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает агент командой --move при остановленном Host`);
+    this.db = new DatabaseSync(join(dir, "host.db"));
+    try {
+      this.db.exec("pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = full");
+      const { user_version: version } = this.db.prepare("pragma user_version").get() as { user_version: number };
+      if (version !== 0 && version !== SCHEMA) throw new StoreError(`база ${join(dir, "host.db")}: схема ${version}, этому Host нужна ${SCHEMA}`);
+      this.db.exec(`
+        create table if not exists session (sid text primary key, callsign text not null unique, rec text not null) without rowid;
+        create table if not exists section (owner text not null, sid text not null, value text not null, primary key (owner, sid)) without rowid;
+        pragma user_version = ${SCHEMA}`);
+    } catch (e) {
+      this.db.close();
+      // замок держит другой процесс
+      if ((e as { errcode?: number }).errcode === 5 || /locked|busy/i.test((e as Error).message)) throw new StoreError(`база ${join(dir, "host.db")} занята другим Host: на папку данных — один Host`);
+      throw e;
     }
-    return f;
+    this.q = {
+      get: this.db.prepare("select value from section where owner = ? and sid = ?"),
+      put: this.db.prepare("insert into section (owner, sid, value) values (?, ?, ?) on conflict do update set value = excluded.value"),
+      del: this.db.prepare("delete from section where owner = ? and sid = ?"),
+      recs: this.db.prepare("select rec from session order by callsign"),
+      putRec: this.db.prepare("insert into session (sid, callsign, rec) values (?, ?, ?) on conflict (sid) do update set callsign = excluded.callsign, rec = excluded.rec"),
+      delRec: this.db.prepare("delete from session where sid = ?"),
+      delSections: this.db.prepare("delete from section where sid = ?"),
+    };
   }
 
-  private write(name: string, value: unknown): void {
-    const tmp = `${this.path(name)}.tmp`;
-    writeFileSync(tmp, JSON.stringify(value), { flush: true });
-    renameSync(tmp, this.path(name));
-  }
-
-  /** Раздел модуля: машины или сессии callsign. */
-  section<T>(name: string, callsign?: string): Store<T> {
+  /** Раздел модуля: машины или сессии с номером sid. Значение — таким, каким его прочтёт следующий Host. */
+  section<T>(owner: string, sid: string = MACHINE): Store<T> {
     const get = () => {
-      const f = this.file(name);
-      return (callsign === undefined ? f.machine : f.sessions?.[callsign]) as T | undefined;
+      const row = this.q.get.get(owner, sid) as { value: string } | undefined;
+      return row ? (JSON.parse(row.value) as T) : undefined;
     };
     const set = (value: T | undefined) => {
-      const f = this.file(name);
-      if (callsign === undefined) f.machine = value;
-      else if (value === undefined) delete (f.sessions ??= {})[callsign];
-      else (f.sessions ??= {})[callsign] = value;
-      this.write(name, f);
+      const text = value === undefined ? undefined : JSON.stringify(value);
+      if (text === undefined) this.q.del.run(owner, sid);
+      else this.q.put.run(owner, sid, text);
     };
     return {
-      get: () => copy(get()),
-      set: (v) => set(copy(v)),
+      get,
+      set,
       update(fn) {
-        const v = fn(copy(get()));
-        set(copy(v));
-        return copy(v);
+        set(fn(get()));
+        return get();
       },
     };
   }
 
-  /** Разделы сессии у всех модулей на диске. */
-  dropSession(callsign: string): void {
-    for (const f of readdirSync(this.dir)) {
-      const name = f.slice(0, -".json".length);
-      if (!f.endsWith(".json") || name === "core" || this.file(name).sessions?.[callsign] === undefined) continue;
-      delete this.file(name).sessions![callsign];
-      this.write(name, this.file(name));
+  /** Сессии больше нет: её запись и разделы у всех модулей — одной операцией. */
+  dropSession(sid: string): void {
+    this.db.exec("begin");
+    try {
+      this.q.delRec.run(sid);
+      this.q.delSections.run(sid);
+      this.db.exec("commit");
+    } catch (e) {
+      this.db.exec("rollback");
+      throw e;
     }
   }
 
   records(): CoreRecord[] {
-    return existsSync(this.path("core")) ? (JSON.parse(readFileSync(this.path("core"), "utf8")) as { sessions: CoreRecord[] }).sessions : [];
+    return (this.q.recs.all() as Array<{ rec: string }>).map((r) => JSON.parse(r.rec) as CoreRecord);
   }
 
-  saveRecords(sessions: CoreRecord[]): void {
-    this.write("core", { sessions });
+  /** Запись одной сессии: одна строка. */
+  saveRecord(rec: CoreRecord): void {
+    this.q.putRec.run(rec.sid, rec.callsign, JSON.stringify(rec));
+  }
+
+  /** Отдать файл базы: замок снят. */
+  close(): void {
+    this.db.close();
   }
 }

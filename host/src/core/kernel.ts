@@ -22,7 +22,7 @@ import { fleetPrompt } from "./prompt.ts";
 import { Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule } from "./sessions.ts";
-import { Disk } from "./store.ts";
+import { Disk, newSid } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
@@ -134,10 +134,6 @@ export class Kernel {
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     this.mods = [coreModule(this), ...o.modules];
     this.api = createApi(o.transport ?? httpTransport({ base: o.base, key: o.key }));
-  }
-
-  save(): void {
-    this.disk.saveRecords([...this.sessions.values()].map((s) => s.rec));
   }
 
   /** Беда сессии — на виду: строка журнала уровня warn или error, названная сессией этой машины, уходит живым куском trouble в её ленту —
@@ -612,7 +608,7 @@ export class Kernel {
     if (holder) throw new Refusal("conversation_taken", `разговор ${mem!.id} ведёт ${holder.callsign}`);
     // заголовок до первого слова SDK: из документа, иначе начало первой задачи
     const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);
-    const rec = { callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+    const rec = { sid: newSid(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };
     const s = new Session(this, rec);
@@ -631,13 +627,13 @@ export class Kernel {
       parts = await this.parts(s);
       if (parts.conflicts.length) throw new Refusal("open_failed", parts.conflicts.join("; "));
     } catch (e) {
-      this.disk.dropSession(callsign);
+      this.disk.dropSession(rec.sid);
       throw e;
     } finally {
       this.opening.delete(callsign);
     }
     this.sessions.set(callsign, s);
-    this.save();
+    s.save();
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
     try {
@@ -653,8 +649,7 @@ export class Kernel {
   /** Сессия убрана: записи и разделов нет, из картины снята. */
   forget(s: Session): void {
     this.sessions.delete(s.callsign);
-    this.disk.dropSession(s.callsign);
-    this.save();
+    this.disk.dropSession(s.rec.sid);
     this.log.info("remove", { callsign: s.callsign });
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     for (const m of this.mods) this.guard(m, "on.removed", s.callsign, () => m.on?.removed?.(s.callsign));
@@ -729,6 +724,7 @@ export class Kernel {
     });
     this.link?.close();
     this.holders.close();
+    this.disk.close();
     if (code === 0) this.log.info("exit", { why: `выход 0 · ${why}` });
     this.o.exit?.(code);
   }

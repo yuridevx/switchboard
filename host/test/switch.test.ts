@@ -1,6 +1,6 @@
 // Эталоны машины дизайна «Свободная смена модели»: смена на лету, окно, имена, сверка, путь OpenAI-протокола.
 // Провайдеры на стенде — один локальный сервер: помнит каждый вызов. Источник свойства — над каждым эталоном; номер — номер эталона дизайна.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { capOf, procModel } from "../src/modules/accounts/pair.ts";
 import { encodeSignature, toMetaRequest } from "../src/modules/proxy/muse/request.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { seed, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -61,8 +61,7 @@ async function fleet(answer: (hit: Hit) => Reply = () => ({}), o: { home?: strin
   const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
   const home = o.home ?? mkdtempSync(join(tmpdir(), "sb2-host-"));
   if (!o.home) {
-    mkdirSync(join(home, "store"), { recursive: true });
-    writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { [A]: { ok: true, keep: false, limits: {} } } } }));
+    seed(home, "host-accounts", ({ machine: { accounts: { [A]: { ok: true, keep: false, limits: {} } } } }));
   }
   st = await stand({ home, ...(o.holders ? { holders: o.holders } : {}), modules: [accounts(), proxy()], start: false });
   st.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
@@ -236,14 +235,14 @@ describe("смена на лету", () => {
     const { s } = await st!.open("site", { key: "claude", model: FABLE });
     expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true });
     const sid = s.rec.sessionId, holders = st!.holders;
-    expect(JSON.parse(readFileSync(join(api.home, "store", "host-accounts.json"), "utf8")).sessions[CS].pair).toMatchObject({ key: "orca", model: "glm-5.3", protocol: "anthropic" });
+    expect(st!.stored("host-accounts").sessions[CS].pair).toMatchObject({ key: "orca", model: "glm-5.3", protocol: "anthropic" });
     await st!.kernel.shutdown("подмена");
     api.hits.length = 0;
     // запись о паре пережила подмену: адрес и ключ провайдера — из неё, каталог заново не читается
     await fleet(() => ({}), { home: api.home, holders });
     await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "idle после подмены");
     expect(st!.kernel.sessions.get(CS)!.launched).toBe("attach");
-    const base = `http://127.0.0.1:${JSON.parse(readFileSync(join(api.home, "store", "host-proxy.json"), "utf8")).machine.port}`;
+    const base = `http://127.0.0.1:${st!.stored("host-proxy").machine.port}`;
     await fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-claude-code-session-id": sid }, body: JSON.stringify({ model: "glm-5.3", messages: [] }) });
     expect(api.hits.map((h) => [h.headers["x-api-key"], h.model])).toEqual([["sk-orca", "glm-5.3"]]);
     expect(st!.services.of("keys.models")).toHaveLength(0);

@@ -1,7 +1,7 @@
 // Перевод разговора между харнесами: провайдер другого харнеса в документе сессии или открытие разговора другим харнесом. Новый харнес начинает
 // свой разговор, история прежнего идёт вложением в его первый ход; разговор флота тот же, в нём отметка «открыт историей».
 // На стенде — настоящее ядро, модули аккаунтов, прокси и чата, аккаунты Claude и Antigravity, поддельные SDK и agy. Источник свойства — над каждым эталоном.
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { HISTORY_HEAD, HISTORY_TAIL, type TalkRecord } from "@sb/protocol";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { seed, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -32,8 +32,7 @@ const GEMINI = { key: "gemini", model: NEON };
  *  window — окно модели Gemini по каталогу; home и sessions — папка Host и записи сессий прежнего Host: службы отвечают до старта ядра. */
 async function fleet(o: { window?: number; home?: string; sessions?: Array<Record<string, unknown> & { callsign: string }> } = {}): Promise<Stand> {
   const home = o.home ?? realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  mkdirSync(join(home, "store"), { recursive: true });
-  writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: {
+  seed(home, "host-accounts", ({ machine: { accounts: {
     [A]: { ok: true, channels: { fable: { mode: "auto" }, other: { mode: "auto" } }, limits: {} },
     [G1]: { ok: true, kind: "gemini", limits: {} },
   } } }));

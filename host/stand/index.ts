@@ -1,6 +1,6 @@
 // Стенд Host: настоящее ядро на поддельных SDK, связи, службах, держателях и часах. Хранилище и журнал — во временной папке.
 // Файл agy у ядра — файл стенда: его процесс у держателя — поддельный agy (agy.ts).
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
@@ -8,7 +8,7 @@ import { fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link,
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
-import type { CoreRecord } from "../src/core/store.ts";
+import { Disk, type CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
 import { FakeAgy, FakeHolders, type FakeProc, type PointAnswer } from "./holders.ts";
@@ -112,10 +112,21 @@ export class FakeServices implements Transport {
   }
 }
 
+/** Номер сессии, которую стенд кладёт в базу до старта. */
+export const sidOf = (callsign: string): string => `s-${callsign}`;
+
+/** Раздел модуля в базе до старта Host: машины и сессий по позывным (сессии — те, что стенд кладёт опцией sessions). */
+export function seed(home: string, owner: string, v: { machine?: unknown; sessions?: Record<string, unknown> }): void {
+  const disk = new Disk(join(home, "store"));
+  if (v.machine !== undefined) disk.section(owner).set(v.machine);
+  for (const [callsign, value] of Object.entries(v.sessions ?? {})) disk.section(owner, sidOf(callsign)).set(value);
+  disk.close();
+}
+
 export type StandOptions = {
   modules?: Module[];
   machine?: string;
-  /** core.json до старта: сессии прежнего Host */
+  /** записи сессий в базе до старта: сессии прежнего Host */
   sessions?: Array<Partial<CoreRecord> & { callsign: string }>;
   /** папка данных — та же между перезапусками Host */
   home?: string;
@@ -139,6 +150,8 @@ export type Stand = {
   dir: string;
   exits: number[];
   error?: StartError;
+  /** раздел модуля в базе идущего Host: машины и сессий по позывным */
+  stored(owner: string): { machine?: any; sessions: Record<string, any> };
   /** строки журнала Host */
   journal(): LogLine[];
   /** записи файлов разговора машины, по порядку записи; каждая строка обязана пройти схему договора */
@@ -164,9 +177,10 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   mkdirSync(dir, { recursive: true });
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
-    mkdirSync(join(home, "store"), { recursive: true });
-    const recs = o.sessions.map((r) => ({ spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? "0.3.321", stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
-    writeFileSync(join(home, "store", "core.json"), JSON.stringify({ sessions: recs }));
+    const recs = o.sessions.map((r) => ({ sid: sidOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? "0.3.321", stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
+    const disk = new Disk(join(home, "store"));
+    for (const r of recs) disk.saveRecord(r as CoreRecord);
+    disk.close();
   }
   const sdk = new FakeSdk(o.sdkVersion ?? "0.3.321");
   const holders = o.holders ?? new FakeHolders();
@@ -186,6 +200,13 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   });
   const st: Stand = {
     kernel, sdk, holders, link, services, clock, home, dir, exits,
+    stored(owner) {
+      const sessions = Object.fromEntries([...kernel.sessions.values()].flatMap((s) => {
+        const v = kernel.disk.section(owner, s.rec.sid).get();
+        return v === undefined ? [] : [[s.callsign, v]];
+      }));
+      return { machine: kernel.disk.section(owner).get(), sessions };
+    },
     journal() {
       const j = join(home, "journal");
       if (!existsSync(j)) return [];

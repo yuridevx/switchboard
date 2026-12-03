@@ -1,6 +1,6 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модули аккаунтов, прокси и чата, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import type { Module } from "../src/core/contract.ts";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { AGY_BIN, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
+import { seed, AGY_BIN, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -27,8 +27,7 @@ const OPTIONS = [{ optionId: "always", kind: "allow_always", name: "Always allow
 /** Флот на стенде: один аккаунт Antigravity в записи машины и у служб, каталог провайдера gemini, модули аккаунтов, прокси и чата; more — модули сверх них. */
 async function fleet(...more: Module[]): Promise<Stand> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  mkdirSync(join(home, "store"), { recursive: true });
-  writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
+  seed(home, "host-accounts", ({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
   st = await stand({ home, modules: [chat(), accounts(), proxy(), ...more] });
   return answering(st);
 }

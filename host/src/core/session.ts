@@ -62,6 +62,11 @@ export class Session {
     return this.rec.callsign;
   }
 
+  /** Запись сессии — одной строкой в базу. Сессии, которой в списке ядра уже нет или ещё нет, запись не достаётся: убранная не воскресает. */
+  save(): void {
+    if (this.k.sessions.get(this.callsign) === this) this.k.disk.saveRecord(this.rec);
+  }
+
   /** Движок, который ведёт харнес этой сессии. */
   private get engine(): Engine {
     return this.k.engine(this.rec.spec);
@@ -96,12 +101,12 @@ export class Session {
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start()),
         remove: () => quiet(self.remove()),
-        store: <T>() => self.k.disk.section<T>(m.name, self.callsign),
+        store: <T>() => self.k.disk.section<T>(m.name, self.rec.sid),
         sync: () => self.sync(),
         retitle: (title) => {
           if (title === self.rec.title) return;
           self.rec.title = title;
-          self.k.save();
+          self.save();
           self.sync();
         },
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
@@ -156,7 +161,7 @@ export class Session {
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
     if (isBusy(state) && !isBusy(was)) this.answered = false;
-    this.k.save();
+    this.save();
     this.k.each(this, "on.state", (mod, view) => mod.on?.state?.(view, state, was));
     this.sync();
     for (const f of this.changed.splice(0)) f();
@@ -191,7 +196,7 @@ export class Session {
       if (o.uuid) {
         const w = { at: this.k.clock.now(), rec };
         this.rec.waiting = { ...this.rec.waiting, [id]: w };
-        this.k.save();
+        this.save();
         this.tell(this.queued(id, w));
       } else this.record(rec);
     }
@@ -251,7 +256,7 @@ export class Session {
       throw new Error(why);
     }
     if (kind !== "attach") rec.sdk = k.version;
-    k.save();
+    this.save();
     this.launched = start;
     k.log.info("launch", { callsign: this.callsign, start, sdk: rec.sdk, sessionId: rec.sessionId });
 
@@ -338,12 +343,12 @@ export class Session {
       this.rec.upto = undefined;
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
       if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
-      this.k.save();
+      this.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
     if (this.rec.upto && step.moved) {
       this.rec.upto = undefined;
-      this.k.save();
+      this.save();
     }
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
     if (step.answered) this.answered = true;
@@ -351,7 +356,7 @@ export class Session {
     // первый ход нового харнеса взят: история переведённого разговора ушла в него вложением
     if (step.taken?.length && this.rec.history) {
       this.rec.history = undefined;
-      this.k.save();
+      this.save();
     }
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
@@ -360,7 +365,7 @@ export class Session {
       const { [id]: _taken, ...rest } = this.rec.waiting!;
       this.rec.waiting = Object.keys(rest).length ? rest : undefined;
       this.record(w.rec);
-      this.k.save();
+      this.save();
     }
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
@@ -444,7 +449,7 @@ export class Session {
     const run = this.run;
     if (!run && this.rec.stopped) return;
     this.rec.stopped = true;
-    this.k.save();
+    this.save();
     if (run) {
       const busy = isBusy(this.state);
       this.setState("stopping");
@@ -479,7 +484,7 @@ export class Session {
     rec.fork = undefined;
     rec.upto = undefined;
     rec.history = history || undefined;
-    this.k.save();
+    this.save();
     this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, was, by });
     if (!rec.stopped) await this.launch("spawn");
   }
@@ -497,7 +502,7 @@ export class Session {
   async rewind(at: string): Promise<void> {
     const run = this.run;
     this.rec.upto = at;
-    this.k.save();
+    this.save();
     // ждавшие сообщения были к разговору, которого больше нет
     this.inbox.length = 0;
     this.drop(Object.keys(this.rec.waiting ?? {}));
@@ -518,7 +523,7 @@ export class Session {
     if (!gone.length) return;
     for (const id of gone) delete left[id];
     this.rec.waiting = Object.keys(left).length ? left : undefined;
-    this.k.save();
+    this.save();
     for (const id of gone) this.tell({ t: "queue", id, status: "cancelled" });
   }
 
@@ -537,7 +542,7 @@ export class Session {
     if (!rec.talk) {
       rec.talk = `t-${randomUUID()}`;
       rec.seq = 0;
-      this.k.save();
+      this.save();
     }
     rec.seq = (rec.seq ?? 0) + 1;
     // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход

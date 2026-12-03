@@ -10,6 +10,7 @@ import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
+import { Disk } from "../src/core/store.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -98,7 +99,9 @@ describe("запись разговора", () => {
     const recs = st.kernel.disk.records().map((r) => ({ ...r, seq: 2 }));
     const home = st.home, holders = st.holders;
     await st.kernel.shutdown("подмена");
-    st.kernel.disk.saveRecords(recs);
+    const disk = new Disk(join(home, "store"));
+    for (const r of recs) disk.saveRecord(r);
+    disk.close();
     const next = await stand({ home, holders, modules: [chat()] });
     st = next;
     await until(() => next.kernel.sessions.get("site@laptop")?.state === "idle", "сессия поднята новым Host");
