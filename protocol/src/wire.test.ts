@@ -8,7 +8,7 @@ type Run = {
   greet: { start: number; acked: number };
   sent: number[];
   /** первый Host: after — упал после сохранения этого куска; at и written — упал посреди куска, записав столько его записей */
-  stop?: { after?: number; at?: number; written?: number };
+  stop?: { after?: number; at?: number; written?: number; afterExit?: boolean };
   ackSent?: number;
   ackFirst?: number;
   takes?: string[];
@@ -17,11 +17,11 @@ type Run = {
   ack?: number;
 };
 type Unit = { seq: number; text: string; records: number };
-type Crash = { first: Run; second: Run; records: number };
+type Crash = { first: Run; second: Run; records: number; exits?: number };
 const golden = JSON.parse(readFileSync(new URL("../golden/wire.json", import.meta.url), "utf8")) as {
   structs: Record<string, unknown[]>;
   frames: GoldenFrame[];
-  crash: { units: Unit[]; afterSave: Crash; afterSaveIdle: Crash; midUnit: Crash };
+  crash: { units: Unit[]; afterSave: Crash; afterSaveIdle: Crash; midUnit: Crash; exitSaved: Crash };
   inputOnce: { about: string; mark: { start: number; seq: number }; greet: { start: number; in: number }; is: string }[];
   inputCut: { lines: string[]; first: { greet: { in: number }; sentHex: string }; holder: { in: number; pipe: string }; second: { greet: { in: number }; sentHex: string }; pipe: string };
 };
@@ -30,7 +30,7 @@ const text = (s: string) => new TextEncoder().encode(s);
 
 /** Хозяин по договору: хранилище переживает Host. Запись разговора несёт источник «кусок.номер» — по нему она не пишется второй раз. */
 function owner(units: Unit[]) {
-  const store: { records: string[]; cursor?: HoldCursor } = { records: [] };
+  const store: { records: string[]; exits: number; cursor?: HoldCursor } = { records: [], exits: 0 };
   return {
     store,
     /** одно соединение: возвращает решения по кускам, первое подтверждение и последнее */
@@ -58,7 +58,12 @@ function owner(units: Unit[]) {
       let exitTake: string | undefined;
       if (run.exit !== undefined) {
         exitTake = take(run.exit, cur.seen);
-        if (exitTake === "take") (cur.seen = run.exit), acks.push(run.exit);
+        // выход — такая же единица: сохранить один раз; повтор уже сохранённого — только подтвердить
+        if (exitTake === "take") {
+          store.exits++;
+          cur.seen = run.exit;
+          if (!run.stop?.afterExit) acks.push(run.exit);
+        } else if (exitTake === "skip" && run.exit === cur.seen && cur.seen > run.greet.acked) acks.push(run.exit);
       }
       return { takes, acks, exitTake };
     },
@@ -122,6 +127,16 @@ describe("договор машины", () => {
     expect(second.acks[0]).toBe(c.second.ackFirst);
     expect([second.exitTake, second.acks.at(-1)]).toEqual([c.second.exitTake, c.second.ack]);
     expect(o.store.records.length).toBe(c.records);
+  });
+
+  it("Host сохранил выход и упал до подтверждения: повтор выхода не обрабатывается второй раз, но подтверждается — держатель может уйти", () => {
+    const { units, exitSaved: c } = golden.crash;
+    const o = owner(units);
+    expect(o.run(c.first).acks.at(-1)).toBe(c.first.ackSent);
+    expect([o.store.cursor!.seen, o.store.exits]).toEqual([c.first.exit, 1]);
+    const second = o.run(c.second);
+    expect([second.exitTake, second.acks]).toEqual([c.second.exitTake, [c.second.ack]]);
+    expect([o.store.exits, o.store.records.length]).toEqual([c.exits, c.records]);
   });
 
   it("Host упал посреди куска: кусок приходит снова, записанное не повторяется, недописанное дописывается", () => {

@@ -496,6 +496,37 @@
     "ack": 4
    },
    "records": 5
+  },
+  "exitSaved": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "exit": 4,
+    "stop": {
+     "afterExit": true
+    },
+    "ackSent": 3
+   },
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 3
+    },
+    "sent": [],
+    "takes": [],
+    "exit": 4,
+    "exitTake": "skip",
+    "ack": 4
+   },
+   "records": 4,
+   "exits": 1
   }
  },
  "inputCut": {
