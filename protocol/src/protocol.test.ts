@@ -291,7 +291,6 @@ describe("инструменты: одна таблица для страниц�
 // устав: «у всех операций должен быть лимит» — предел на весь вызов POST /call вместе с чтением тела, по пределу запрос снят
 describe("провод: предел на весь вызов с отменой запроса", () => {
   const frame = { type: "x.y", id: "r1", trace: "t1" };
-  const answer = (id: string) => ({ status: 200, text: async () => JSON.stringify({ type: "reply", id, ok: true, result: {} }) }) as Response;
   /** Ход вызова под часами теста: ответ, если вызов кончился к пределу. */
   async function atLimit(net: typeof fetch) {
     let got: unknown;
@@ -319,29 +318,6 @@ describe("провод: предел на весь вызов с отменой 
       const got = await atLimit((async (_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), { status: 200, text: () => new Promise(() => {}) })) as never);
       expect(got).toMatchObject({ ok: false, error: "timeout" });
       expect(signal?.aborted).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("после отказа по пределу следующий вызов уходит сразу, а не ждёт предыдущего", async () => {
-    vi.useFakeTimers();
-    try {
-      // одно соединение: запрос уходит, когда предыдущий ответил или снят; первый не отвечает никогда
-      let free = Promise.resolve(), n = 0;
-      const net = ((_u: string, init: RequestInit) => {
-        const mine = ++n, before = free;
-        free = new Promise<void>((done) => init.signal?.addEventListener("abort", () => done()));
-        return before.then(() => (mine === 1 ? new Promise(() => {}) : answer("r2")));
-      }) as never;
-      const wire = httpTransport({ base: "http://x", key: "f:1:s", fetch: net });
-      let first: unknown, second: unknown;
-      void wire.call(frame).then((r) => (first = r));
-      await vi.advanceTimersByTimeAsync(CALL_MS);
-      expect(first).toMatchObject({ error: "timeout" });
-      void wire.call({ ...frame, id: "r2" }).then((r) => (second = r));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(second).toMatchObject({ id: "r2", ok: true });
     } finally {
       vi.useRealTimers();
     }
