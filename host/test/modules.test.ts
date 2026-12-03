@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { modules } from "../src/modules/index.ts";
-import { memoryDir, stand, type Stand } from "../stand/index.ts";
+import { memoryDir, secretOf, seed, stand, type Stand } from "../stand/index.ts";
 import { signal, until } from "../stand/signal.ts";
 
 let st: Stand | undefined;
@@ -110,7 +110,7 @@ describe("proxy", () => {
     const base = (q.options as any).env.ANTHROPIC_BASE_URL as string;
     expect(base).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     const call = (sid: string) =>
-      fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": "fleet", "x-claude-code-session-id": sid }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "зайди на internal.example" }] }) });
+      fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": secretOf(st!, sid), "x-claude-code-session-id": sid }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "зайди на internal.example" }] }) });
     const blocked = await call(s.rec.sessionId);
     expect(blocked.status).toBe(529);
     expect(await blocked.text()).toContain("rules_unavailable");
@@ -126,43 +126,60 @@ describe("proxy", () => {
     expect(JSON.parse(provider.seen[0]!.body.toString("utf8")).messages[0].content).toBe("зайди на example");
   });
 
-  /** Сессия на ключе провайдера и адрес прокси машины; провайдер — локальный сервер. */
-  async function proxied(rules: unknown[] = []) {
-    const provider = await server(() => ({ body: JSON.stringify({ ok: true }) }));
-    st = await stand({ modules: [accounts(), proxy()] });
-    st.services.handlers["keys.value"] = () => ({ value: "sk-real", protocol: "anthropic", base: provider.url });
-    st.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": rules } });
-    const { s, q } = await st.open("site", { key: "team-key", model: "m" });
-    return { provider, sid: s.rec.sessionId, base: (q.options as any).env.ANTHROPIC_BASE_URL as string };
-  }
   const DOMAIN = { name: "домен", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "example.com", replacement: "***" };
   const post = (url: string, body: string, headers: Record<string, string> = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer stub", ...headers }, body });
   const calls = () => st!.journal().filter((l) => l.msg === "call") as any[];
 
+  /** Сессия agy на аккаунте Antigravity и её дверь в прокси — адрес, который Host назвал процессу agy; рядом сессия на ключе провайдера.
+   *  key — секрет, с которым прокси пускает agy. */
+  async function agyDoor(rules: unknown[] = []) {
+    const provider = await server(() => ({ body: JSON.stringify({ ok: true }) }));
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    seed(home, "host-accounts", { machine: { accounts: { "g1@example.com": { ok: true, kind: "gemini", limits: {} } } } });
+    st = await stand({ home, modules: [accounts(), proxy()] });
+    st.services.handlers["keys.list"] = () => ({ keys: [{ name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
+    st.services.handlers["keys.value"] = (f: any) => ({ value: "sk-real", protocol: f.name === "team-key" ? "anthropic" : "gemini", base: provider.url });
+    st.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
+    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": rules } });
+    const { s, q } = await st.open("site", { key: "team-key", model: "m" });
+    await st.open("agent", { key: "gemini", model: "m" });
+    const args = st.agy("agent@laptop").args;
+    const base = (q.options as any).env.ANTHROPIC_BASE_URL as string;
+    return { provider, base, sid: s.rec.sessionId, door: args[args.indexOf("--cloud_code_endpoint") + 1]!, key: { authorization: `Bearer ${st.kernel.secret("agy")}` } };
+  }
+
   // чьё: факт 2 дек. — agy держит префикс пути в адресе провайдера (8 из 8); код — чужая сессия у двери Claude получает 403. Дизайн «Gemini во флоте», эталон 17
-  it("дверь agy: POST /agy/‹сессия›/v1internal:… уходит провайдеру тем же путём без префикса, с секретом маршрута; чужой номер — 403 в форме ошибки Google", async () => {
-    const { provider, sid, base } = await proxied();
+  // чьё: решение совета 3 дек. (дизайн «Пропуск машины не виден соседям») — дверь agy пускает с секретом agy и только сессии agy
+  it("дверь agy: POST /agy/‹сессия›/v1internal:… уходит провайдеру тем же путём без префикса, с секретом маршрута; чужой номер, сессия Claude и запрос без секрета — 403 в форме ошибки Google", async () => {
+    const { provider, base, door, key } = await agyDoor();
     const body = JSON.stringify({ model: "m", project: "p", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
-    const r = await post(`${base}/agy/${sid}/v1internal:streamGenerateContent?alt=sse`, body);
+    const r = await post(`${door}/v1internal:streamGenerateContent?alt=sse`, body, key);
     expect(r.status).toBe(200);
     expect(provider.seen.map((x) => x.url)).toEqual(["/v1internal:streamGenerateContent?alt=sse"]);
     expect(provider.seen[0]!.headers.authorization).toBe("Bearer sk-real");
     expect(provider.seen[0]!.body.toString("utf8")).toBe(body);
-    const stranger = await post(`${base}/agy/stranger/v1internal:streamGenerateContent?alt=sse`, body);
-    expect(stranger.status).toBe(403);
-    expect(await stranger.json()).toMatchObject({ error: { code: 403, status: "PERMISSION_DENIED", message: expect.stringContaining("unknown_session") } });
+    const denied = [
+      await post(`${base}/agy/stranger/v1internal:streamGenerateContent?alt=sse`, body, key),
+      // секрет agy с позывным сессии Claude её маршрут не открывает
+      await post(`${base}/agy/${encodeURIComponent("site@laptop")}/v1internal:streamGenerateContent?alt=sse`, body, key),
+      // позывной верный, секрета нет: слово-заглушка — не секрет
+      await post(`${door}/v1internal:streamGenerateContent?alt=sse`, body, { authorization: "Bearer fleet" }),
+    ];
+    for (const d of denied) {
+      expect(d.status).toBe(403);
+      expect(await d.json()).toMatchObject({ error: { code: 403, status: "PERMISSION_DENIED", message: expect.stringContaining("unknown_session") } });
+    }
     expect(provider.seen).toHaveLength(1);
   });
 
   // чьё: слово пользователя 2 дек. — «правила и замена в прокси». Дизайн «Gemini во флоте», эталон 18
   it("правило на двух диалектах: тот же текст в теле Anthropic и в теле Gemini заменён одинаково; ответ модели, рассуждение и вызов инструмента не тронуты; в строке call — rules 1", async () => {
-    const { provider, sid, base } = await proxied([DOMAIN]);
+    const { provider, sid, base, door, key } = await agyDoor([DOMAIN]);
     const text = "зайди на example.com";
     const said = { role: "assistant", content: [{ type: "thinking", thinking: "думаю про example.com" }, { type: "text", text: "иду на example.com" }, { type: "tool_use", id: "t1", name: "fetch", input: { url: "https://example.com" } }] };
     const model = { role: "model", parts: [{ text: "думаю про example.com", thought: true }, { text: "иду на example.com" }, { functionCall: { name: "fetch", args: { url: "https://example.com" } } }] };
-    await post(`${base}/v1/messages`, JSON.stringify({ model: "m", messages: [{ role: "user", content: [{ type: "text", text }] }, said] }), { "x-claude-code-session-id": sid });
-    await post(`${base}/agy/${sid}/v1internal:streamGenerateContent?alt=sse`, JSON.stringify({ model: "m", request: { contents: [{ role: "user", parts: [{ text }] }, model] } }));
+    await post(`${base}/v1/messages`, JSON.stringify({ model: "m", messages: [{ role: "user", content: [{ type: "text", text }] }, said] }), { "x-claude-code-session-id": sid, authorization: `Bearer ${secretOf(st!, sid)}` });
+    await post(`${door}/v1internal:streamGenerateContent?alt=sse`, JSON.stringify({ model: "m", request: { contents: [{ role: "user", parts: [{ text }] }, model] } }), key);
     const [a, g] = provider.seen.map((x) => JSON.parse(x.body.toString("utf8")));
     expect(a.messages[0].content[0].text).toBe("зайди на ***");
     expect(g.request.contents[0].parts[0].text).toBe("зайди на ***");
@@ -174,9 +191,9 @@ describe("proxy", () => {
 
   // чьё: дизайн «Gemini во флоте» — разговор несут вызовы модели, служебные запросы agy идут как есть
   it("служебный запрос agy: тело не разбирается и правилами не правится, секрет подставлен, срабатываний в строке call нет", async () => {
-    const { provider, sid, base } = await proxied([DOMAIN]);
+    const { provider, door, key } = await agyDoor([DOMAIN]);
     const body = "не JSON, example.com";
-    const r = await post(`${base}/agy/${sid}/v1internal:loadCodeAssist`, body);
+    const r = await post(`${door}/v1internal:loadCodeAssist`, body, key);
     expect(r.status).toBe(200);
     expect(provider.seen.map((x) => [x.url, x.headers.authorization, x.body.toString("utf8")])).toEqual([["/v1internal:loadCodeAssist", "Bearer sk-real", body]]);
     expect(calls().map((l) => l.rules)).toEqual([undefined]);

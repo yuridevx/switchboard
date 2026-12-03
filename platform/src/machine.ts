@@ -1,10 +1,16 @@
-// Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт.
+// Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
+// в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, fail, type Frame, isReply, kindOf, machineAddr, machineOf, parseFrame, parsePass, PROTO, type Reply, type SessionRow } from "@sb/protocol";
+import { CALL_MS, fail, PING_MS, type Frame, isReply, kindOf, machineAddr, machineOf, parseFrame, parsePass, PROTO, type Reply, type SessionRow } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, fleetStub, helloLimit, log, machineStub, send, shut } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
 type Waiting = { resolve: (r: Reply) => void; role: "host" | "keeper"; timer: ReturnType<typeof setTimeout> };
+
+/** Соединение Host или Keeper молчит дольше — машина ушла: два такта сигнала, за которые живая машина сама бы уже переподключилась. */
+const SILENT_MS = 2 * PING_MS;
+/** Как часто будильник сверяет молчание, пока у машины есть соединение Host или Keeper: к мёртвой машине могут не обращаться часами. */
+const SWEEP_MS = 60_000;
 
 /** Запросы, которые зритель шлёт своим соединением: уходят Host с адресом зрителя. */
 const WATCHER_ASKS = new Set(["session.watch", "session.unwatch", "session.read"]);
@@ -20,9 +26,53 @@ export class MachineObject extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
-  private find(role: "host" | "keeper"): WebSocket | null {
+  /** Соединение роли, каким бы оно ни было. */
+  private socket(role: "host" | "keeper"): WebSocket | null {
     for (const ws of this.ctx.getWebSockets()) if (cardOf(ws).role === role) return ws;
     return null;
+  }
+
+  /** Живое соединение Host или Keeper. Молчащее дольше SILENT_MS уходит тем же путём, что закрытое: выключенная машина события
+   *  закрытия не шлёт. Время сигнала помнит Cloudflare, время входа — карточка соединения. */
+  private find(role: "host" | "keeper"): WebSocket | null {
+    const ws = this.socket(role);
+    if (!ws) return null;
+    const c = cardOf(ws) as Live;
+    const quiet = Date.now() - Math.max(this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0, c.at ?? 0);
+    if (quiet <= SILENT_MS) return ws;
+    // по этой строке считаются ложные уходы: та же машина вернулась сразу после неё
+    log.info("соединение молчит", { fleet: c.fleet, machine: c.machine, role, word: "silent", ms: quiet });
+    this.left(ws, c);
+    shut(ws, "silent");
+    return null;
+  }
+
+  /** Живое соединение роли для обращения. Его нет — картина узнаёт об уходе: молчащее уходит в find, а если соединения не было
+   *  вовсе, запись картины могла его пережить (объект перезапущен без события закрытия) — её исправит та же весть, что при уходе. */
+  private reach(fleet: string, machine: string, role: "host" | "keeper"): WebSocket | null {
+    const had = !!this.socket(role);
+    const ws = this.find(role);
+    if (!ws && !had) this.ctx.waitUntil(this.rows(fleetStub(this.env, fleet), machine, role === "host" ? { kind: "offline" } : { kind: "keeper", on: false }));
+    return ws;
+  }
+
+  /** Будильник: сверить картину с соединениями без обращений к машине. Имя объекта — «флот/машина».
+   *  Соединений Host и Keeper не осталось — больше не взводится. */
+  override async alarm(): Promise<void> {
+    const [fleet, machine] = (this.ctx.id.name ?? "").split("/");
+    // без имени молчание сверяется как прежде, не исправляется только запись, у которой соединения уже нет
+    if (!fleet || !machine) log.warn("будильник без имени объекта: запись без соединения не сверена");
+    this.lost = null;
+    const live = (role: "host" | "keeper") => (fleet && machine ? this.reach(fleet, machine, role) : this.find(role));
+    const host = live("host"), keeper = live("keeper");
+    if (host || keeper) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
+    await this.tail;
+    // весть не дошла до флота — будильник падает, Cloudflare повторяет его: соединения уже нет, и reach шлёт весть заново
+    if (this.lost) {
+      const why = this.lost;
+      this.lost = null;
+      throw why;
+    }
   }
 
   /** Отдать кадр-запрос и дождаться ответа по id; предел — CALL_MS. */
@@ -51,7 +101,7 @@ export class MachineObject extends DurableObject<Env> {
     const t0 = Date.now();
     const to = typeof f.to === "string" ? f.to : "";
     const role = kindOf(to) === "keeper" ? "keeper" : "host";
-    const ws = this.find(role);
+    const ws = this.reach(fleet, machine, role);
     if (!ws) {
       log.info("доставка: адресат не на связи", { fleet, machine, type: f.type, trace: f.trace, to, ok: false, word: "offline" });
       return f.id ? { ...fail(f.id, "offline", (role === "keeper" ? "Keeper" : "Host") + " машины " + machine + " не на связи"), trace: f.trace, spans: [{ part: "platform", ms: Date.now() - t0 }] } : null;
@@ -107,6 +157,8 @@ export class MachineObject extends DurableObject<Env> {
     }
   }
 
+  /** Ошибка последней недошедшей вести: её читает будильник. */
+  private lost: unknown = null;
   /** Хвост очереди изменений строк. */
   private tail: Promise<unknown> = Promise.resolve();
   /** Изменение строк — объекту флота строго в порядке прихода: строка идёт целиком, и обогнавшее старое изменение затёрло бы новое
@@ -114,7 +166,7 @@ export class MachineObject extends DurableObject<Env> {
   private rows<F extends { rows(machine: string, change: never): unknown }>(fleet: F, machine: string, change: Parameters<F["rows"]>[1]): Promise<unknown> {
     const send = () => Promise.resolve(fleet.rows(machine, change));
     const next = this.tail.then(send, send);
-    this.tail = next.catch(() => {});
+    this.tail = next.catch((e) => void (this.lost = e));
     return next;
   }
 
@@ -147,14 +199,16 @@ export class MachineObject extends DurableObject<Env> {
       return shut(ws, "forbidden");
     }
     if (role !== "watch") {
-      const was = this.find(role);
+      const was = this.socket(role);
       if (was) {
-        // второй вытесняет первого: прежний не считается ушедшим
+        // второй вытесняет первого: прежний не считается ушедшим; его ответы уже не придут — ждущие узнают сразу
+        for (const [id, w] of this.pending) if (w.role === role) this.settle(fail(id, "offline", (role === "keeper" ? "Keeper" : "Host") + " машины " + c.machine + " подключился заново"));
         was.serializeAttachment({ role: "new" } satisfies Card);
         shut(was, "replaced");
       }
     }
-    ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet: c.fleet, machine: c.machine } satisfies Card);
+    ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
+    if (role !== "watch" && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
     if (role === "keeper") await this.rows(fleetStub(this.env, c.fleet), c.machine, { kind: "keeper", on: true });
     send(ws, { type: "hello.ok", addr: who.addr });
     log.info("соединение принято", { fleet: c.fleet, machine: c.machine, from: who.addr, role });
@@ -182,7 +236,7 @@ export class MachineObject extends DurableObject<Env> {
     if (!WATCHER_ASKS.has(f.type) || typeof f.to !== "string" || kindOf(f.to) !== "session" || machineOf(f.to) !== c.machine) {
       return send(ws, { ...fail(f.id, "unknown_request", "этим соединением идут только session.watch, session.unwatch и session.read сессиям этой машины"), trace: f.trace });
     }
-    const host = this.find("host");
+    const host = this.reach(c.fleet, c.machine!, "host");
     if (!host) return send(ws, { ...fail(f.id, "offline", "Host машины " + c.machine + " не на связи"), trace: f.trace });
     const t0 = Date.now();
     const r = await this.ask(host, "host", { ...f, from: c.addr });

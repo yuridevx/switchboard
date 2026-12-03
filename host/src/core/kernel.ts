@@ -1,7 +1,7 @@
 // Ядро Host: реестр модулей, старт и остановка, связь, вход запросов и кадров, сборка опций запуска, Host глазами модуля.
 import { Spec as SessionDoc } from "@sb/protocol";
-import { randomUUID } from "node:crypto";
-import { mkdirSync, statSync } from "node:fs";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -80,7 +80,7 @@ export class StartError extends Error {
 }
 
 /** Опции query(), которые держит ядро: процесс, разговор, решения; хуки — на ход модуль подписан точками, харнесу их даёт движок. */
-const CORE_OPTIONS = new Set(["prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title", "hooks"]);
+const CORE_OPTIONS = new Set(["mcpServersDelivery", "prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title", "hooks"]);
 export class Kernel {
   readonly sessions = new Map<string, Session>();
   readonly mods: Module[];
@@ -125,7 +125,7 @@ export class Kernel {
     this.clock = o.clock ?? realClock;
     this.sdk = o.sdk;
     // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
-    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY) };
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY) };
     this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders);
@@ -231,6 +231,21 @@ export class Kernel {
   }
 
   // ───────────────────────── опции запуска ─────────────────────────
+
+  /** корень секретов: случайное число этого Host */
+  private root?: Buffer;
+
+  /** Секрет названного — из корня секретов: хранить его не надо, после перезапуска Host он тот же, и процессы, пережившие подмену, с ним узнаются.
+   *  Корень — свой файл с доступом только владельцу: создаётся при первой надобности, от пропуска машины не зависит. */
+  secret(name: string): string {
+    if (!this.root) {
+      const file = join(this.o.home, "secret");
+      if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString("hex"), { mode: 0o600 });
+      chmodSync(file, 0o600);
+      this.root = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
+    }
+    return createHmac("sha256", this.root).update(name).digest("base64url");
+  }
 
   private env(extra?: Record<string, string>): Record<string, string | undefined> {
     // свой таймер Claude Code в сессиях флота выключен: расписание живёт в определении проекта (правила входа «Фабрики»), а не в разговоре
@@ -680,6 +695,7 @@ export class Kernel {
         key,
         log: this.log.with({ module: m.name }),
         signal: this.abort.signal,
+        secret: (name) => this.secret(name),
         session: (callsign) => this.sessions.get(callsign)?.facade(m),
         sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
         open: async (spec, o) => (await this.open(spec, o)).facade(m),

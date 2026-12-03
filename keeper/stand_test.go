@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +48,10 @@ func TestMain(m *testing.M) {
 		case a == "app":
 			fakeApp()
 			return
+		case a == "kid":
+			depth, _ := strconv.Atoi(os.Args[2])
+			fakeKid(depth, os.Args[3] == "true")
+			return
 		case strings.HasSuffix(a, "main.ts"):
 			fakeHost(a)
 			return
@@ -61,19 +66,69 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeApp — процесс под держателем: строка о старте, эхо каждой строки ввода, ввод закрыт — «bye» и выход 0. С KEEPER_TEST_SAID — после строки
-// о старте вывод больше трубы и слово стенду «printed»: запись в трубу вернулась, значит, держатель уже прочитал начало вывода.
+// fakeApp — процесс под держателем: строка о старте, эхо каждой строки ввода, ввод закрыт — «bye» и выход 0. Что он сделал, говорит стенду по
+// адресу KEEPER_TEST_SAID. Режимы — KEEPER_TEST_APP, через запятую:
+//
+//	kin   — запускает потомка, тот — внука; оба в его группе ОС и живут, пока их не снимут; каждый говорит стенду «child <pid>»;
+//	child — то же, но потомок и внук уходят каждый в свою сессию ОС (ownSession);
+//	flood — после строки о старте пишет KEEPER_TEST_FLOOD байт вывода (по умолчанию 8 МиБ) строками с номерами подряд и говорит «flooded»:
+//	        запись вернулась, значит, вывод принят трубой и держателем;
+//	deaf  — после закрытия ввода не выходит: снимает его только «убей».
 func fakeApp() {
+	said := os.Getenv("KEEPER_TEST_SAID")
+	mode := map[string]bool{}
+	for _, m := range strings.Split(os.Getenv("KEEPER_TEST_APP"), ",") {
+		mode[m] = true
+	}
 	fmt.Printf("app start pid %d\n", os.Getpid())
-	if u := os.Getenv("KEEPER_TEST_SAID"); u != "" {
-		fmt.Println(strings.Repeat("x", 1<<20))
-		say(u, "printed")
+	if mode["kin"] || mode["child"] {
+		spawnKid(2, mode["child"])
+	}
+	if mode["flood"] {
+		n, err := strconv.Atoi(os.Getenv("KEEPER_TEST_FLOOD"))
+		if err != nil {
+			n = 8 << 20
+		}
+		out := bufio.NewWriterSize(os.Stdout, 1<<16)
+		for i := 0; i*floodLine < n; i++ {
+			fmt.Fprintf(out, "flood %08d %s\n", i, strings.Repeat("x", floodLine-16))
+		}
+		out.Flush()
+		say(said, "flooded")
 	}
 	in := bufio.NewScanner(os.Stdin)
 	for in.Scan() {
 		fmt.Println("echo " + in.Text())
 	}
+	if mode["deaf"] {
+		say(said, "deaf")
+		select {}
+	}
 	fmt.Println("bye")
+}
+
+// floodLine — длина строки потока вывода fakeApp вместе с переводом строки.
+const floodLine = 64
+
+// spawnKid — потомок fakeApp: без ввода и вывода родителя — трубы держателя он не держит; own — в своей сессии ОС.
+func spawnKid(depth int, own bool) {
+	cmd := exec.Command(self(), "kid", strconv.Itoa(depth), strconv.FormatBool(own))
+	if own {
+		ownSession(cmd)
+	}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "потомок: "+err.Error())
+		os.Exit(1)
+	}
+}
+
+// fakeKid — потомок fakeApp: говорит стенду «child <pid>», запускает следующего и живёт, пока его не снимут.
+func fakeKid(depth int, own bool) {
+	say(os.Getenv("KEEPER_TEST_SAID"), fmt.Sprintf("child %d", os.Getpid()))
+	if depth > 1 {
+		spawnKid(depth-1, own)
+	}
+	select {}
 }
 
 // fakeHost — Host сборки: поведение — в тексте его main.ts. ok — живёт до закрытия ввода; crash — падает сразу; crashonce — падает один раз;
@@ -125,7 +180,10 @@ func fakeHost(mainTs string) {
 
 // say — слово процесса стенду: что сделано; стенда нет — молча.
 func say(url, what string) {
-	if r, err := http.Get(url + "?what=" + what); err == nil {
+	if url == "" {
+		return
+	}
+	if r, err := http.Get(url + "?what=" + neturl.QueryEscape(what)); err == nil {
 		r.Body.Close()
 	}
 }
@@ -371,6 +429,27 @@ func (f *fleet) ledgerHas(what string, sub string) bool {
 		}
 	}
 	return false
+}
+
+// kids — номера процессов потомков fakeApp, назвавших себя стенду.
+func (f *fleet) kids() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []int
+	for _, w := range f.said {
+		if pid, err := strconv.Atoi(strings.TrimPrefix(w, "child ")); err == nil && strings.HasPrefix(w, "child ") {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+// gone — процесс вышел за срок теста.
+func gone(t *testing.T, what string, pid int) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { waitGone(pid); close(done) }()
+	waitChan(t, what+" вышел", done)
 }
 
 // push — кадр keeper'у по живому соединению: его нет — ждёт приветствия; предел — срок теста.

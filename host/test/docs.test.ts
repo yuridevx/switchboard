@@ -383,7 +383,7 @@ describe("документ — один файл на диске сессии", 
     const m = await machine();
     const V = "<!doctype html>\r\n<title>Режим хвоста</title>\r\n<p>версия 4 — «как есть»</p>\n";
     m.blobs.set(sha(V), Buffer.from(V));
-    m.st.services.handlers["doc.get"] = () => ({ doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(V), rev: 4 }, parts: [], md: "" });
+    m.st.services.handlers["doc.get"] = () => ({ doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(V), rev: 4 }, md: "", total: 0 });
     const r = await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, CS);
     expect(r).toMatchObject({ ok: true, result: { path: "drafts/d-grace.html", rev: 4 } });
     expect(m.st.services.of("doc.get")[0]).toMatchObject({ project: "site", doc: "d-grace" });
@@ -401,7 +401,7 @@ describe("документ — один файл на диске сессии", 
     const NOW = "<!doctype html><title>Режим хвоста</title><p>версия 4</p>", OLD = "<!doctype html><title>Режим хвоста</title><p>версия 2</p>";
     m.blobs.set(sha(NOW), Buffer.from(NOW));
     m.blobs.set(sha(OLD), Buffer.from(OLD));
-    m.st.services.handlers["doc.get"] = (f) => { const rev = (f as { rev?: number }).rev; return { doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(rev === 2 ? OLD : NOW), rev: rev ?? 4 }, parts: [], md: "" }; };
+    m.st.services.handlers["doc.get"] = (f) => { const rev = (f as { rev?: number }).rev; return { doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(rev === 2 ? OLD : NOW), rev: rev ?? 4 }, md: "", total: 0 }; };
     expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, CS)).toMatchObject({ ok: true, result: { path: "drafts/d-grace.html", rev: 4 } });
     expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts", rev: 2 }, CS)).toMatchObject({ ok: true, result: { path: "drafts/d-grace.2.html", rev: 2 } });
     expect(m.st.services.of("doc.get")[1]).toMatchObject({ project: "site", doc: "d-grace", rev: 2 });

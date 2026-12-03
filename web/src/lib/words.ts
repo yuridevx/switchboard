@@ -4,7 +4,7 @@ export const SAY: Record<string, string> = {
   // вход и связь
   offline: "Машина не на связи", forbidden: "Нет права", no_checkpoint: "Файлы к этому сообщению не вернуть", busy: "Ход не прервался", timeout: "Нет ответа", bad_input: "Ввод не подходит", bad_frame: "Запрос не разобран", too_large: "Слишком большое сообщение",
   unknown_request: "Здесь это не обслуживается", module_failed: "Ошибка в модуле", not_found: "Не найдено", not_session: "Адресат — не сессия", shutting_down: "Часть останавливается", proto: "Приложение устарело",
-  replaced: "Соединение заменено другим", hello_timeout: "Соединение не представилось", access: "Доступ изменился", error: "Ошибка", server_error: "Ошибка сервера",
+  replaced: "Соединение заменено другим", silent: "Соединение молчит", hello_timeout: "Соединение не представилось", access: "Доступ изменился", error: "Ошибка", server_error: "Ошибка сервера",
   // пропуска, люди, вход внешних клиентов
   bad_key: "Пропуск не принят", revoked: "Пропуск отозван", bad_invite: "Приглашение не принято", exists: "Такой человек уже во флоте", name_taken: "Имя занято", conversation_taken: "Разговор уже ведёт другая сессия",
   bad_client: "Клиент не опознан", invalid_grant: "Код входа не принят", invalid_request: "Запрос входа не разобран", unsupported_grant_type: "Такой вход не поддерживается", bad_token: "Токен не принят",

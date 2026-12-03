@@ -54,7 +54,7 @@ export type Drop = { kids?: string[]; persons?: string[] };
 /** Карточка соединения: переживает усыпление объекта. */
 export type Card =
   | { role: "new"; fleet?: string; machine?: string }
-  | { role: "page" | "host" | "keeper" | "watch"; kid: string; addr: string; person: string; admin: boolean; fleet: string; machine?: string };
+  | { role: "page" | "host" | "keeper" | "watch"; kid: string; addr: string; person: string; admin: boolean; fleet: string; machine?: string; /** когда вошло: точка отсчёта молчания до первого сигнала */ at?: number };
 
 export const cardOf = (ws: WebSocket): Card => (ws.deserializeAttachment() as Card | null) ?? { role: "new" };
 
