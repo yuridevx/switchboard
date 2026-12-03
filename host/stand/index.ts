@@ -16,6 +16,9 @@ import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 export { probe, type Says } from "./probe.ts";
 
+/** Секрет, с которым прокси стенда пускает вызов с таким номером разговора: сессии — секрет её позывного, разовому запуску — секрет его номера. */
+export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([...st.kernel.sessions.values()].find((s) => s.rec.sessionId === sid)?.callsign ?? sid);
+
 export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 

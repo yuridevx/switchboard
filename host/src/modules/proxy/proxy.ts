@@ -3,16 +3,17 @@
 // шлёт тот же вызов на следующий аккаунт или ждёт короткую паузу. Правила флота — из ключа proxy.rules настроек флота.
 // Тела ответа не читает и переписку не пишет: её пишет сам claude в файл сессии; у отказа провайдера читает причину — она идёт в строку журнала вызова.
 // Недоступный прокси и оборванный поток claude повторяет сам.
+// Пускает прокси только с секретом названного (host.secret): адрес местный, и без секрета вызов модели на аккаунте флота получил бы любой процесс компьютера.
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { PROXY_RULES, prefsGet, READ_MS, Refusal } from "@sb/protocol";
 import { limited, type Clock } from "../../core/clock.ts";
 import type { HostApi, Module } from "../../core/contract.ts";
 import type { AccountsApi, Answered, Route } from "../accounts/contract.ts";
-import { enter } from "./dialect.ts";
+import { enter, HOOK_SECRET, type Entered } from "./dialect.ts";
 import { compile, type Hits, type Rule, type Scope } from "./rules.ts";
 import { countTokens, messages, sendJson } from "./muse/handle.ts";
 import { museVersion } from "./muse/headers.ts";
@@ -79,8 +80,29 @@ const sleep = (clock: Clock, ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", () => (clock.clearTimeout(t), fail(new Error("вызов снят во время паузы"))), { once: true });
   });
 
+/** Что предъявлено у двери: программа модели шлёт слово своего ключа в Authorization или в x-api-key. */
+function presented(req: IncomingMessage): string[] {
+  const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
+  const key = req.headers["x-api-key"];
+  return [bearer, typeof key === "string" ? key : undefined].filter((x): x is string => !!x);
+}
+
 export function make(): Module {
   let host: HostApi;
+  /** Чей секрет ждать у двери: сессии — по её позывному (разговор харнес может начать заново, позывной тот же); разового запуска Host
+   *  (проба аккаунта, проверка ключа) — по его номеру; у двери с общим входом — секрет харнеса, и только для его сессий. null — пускать некого. */
+  const holder = (door: Entered): string | null => {
+    if (!door.session) return null;
+    if (!door.shared) return host.sessions().find((x) => x.info.sessionId === door.session)?.callsign ?? door.session;
+    const s = host.session(door.session);
+    return s && host.harness(s.spec.key) === door.shared ? door.shared : null;
+  };
+  /** Предъявлен ли секрет названного. Сравнение — одно на все двери. */
+  const admits = (req: IncomingMessage, name: string | null): boolean => {
+    if (!name) return false;
+    const want = Buffer.from(host.secret(name));
+    return presented(req).some((given) => { const got = Buffer.from(given); return got.length === want.length && timingSafeEqual(got, want); });
+  };
   const accounts = () => {
     const api = host.module<AccountsApi>("host-accounts");
     if (!api) throw refuse("no_accounts", "модуля аккаунтов нет в этом Host");
@@ -153,6 +175,10 @@ export function make(): Module {
   /** Дверь харнеса: хук-команда agy зовёт Host по адресу прокси — второго местного адреса у Host нет. Событие называет свой разговор;
    *  что оно значит и что ответить, знает движок сессии: прокси только передаёт. Сессии разговора нет — пустой ответ: хук ничего не меняет. */
   async function hook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!admits(req, HOOK_SECRET)) {
+      host.log.warn("proxy", { word: "unknown_session", why: "хук харнеса без секрета: событие не принято" });
+      return sendJson(res, 403, {});
+    }
     let answer: unknown = {};
     try {
       const event = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>;
@@ -181,6 +207,11 @@ export function make(): Module {
       else res.destroy();
     };
     const sid = door.session;
+    // секрет — первым: без него нет ни чтения тела, ни маршрута, ни выбора аккаунта
+    if (!admits(req, holder(door))) {
+      host.log.warn("proxy", { word: "unknown_session", why: `${sid || "без имени"}: секрет не предъявлен или чужой` });
+      return say("unknown_session", "секрет сессии не предъявлен");
+    }
     const acc = checks.has(sid) ? null : accounts();
     /** аккаунты, которые этот вызов уже пробовал: не больше, чем их есть — у соседа кончатся годные */
     const tried: string[] = [];
@@ -281,7 +312,7 @@ export function make(): Module {
     }
   }
 
-  /** Проверка ключа: разовый запуск claude через прокси, как у сессии на этом ключе; значение ключа не попадает ни в аргументы, ни в окружение. */
+  /** Проверка ключа: разовый запуск claude через прокси, как у сессии на этом ключе; значение ключа не попадает ни в аргументы, ни в окружение: в окружении — секрет этого запуска. */
   async function keyCheck(name: string): Promise<{ ok: boolean; word: string }> {
       if (!NAME.test(name)) throw refuse("bad_input", "имя ключа — латиница, цифры, - и _");
     const route = await accounts().keyRoute(name);
@@ -290,7 +321,7 @@ export function make(): Module {
     checks.set(sid, route);
     try {
       const args = ["-p", CHECK_PROMPT, "--output-format", "json", "--no-session-persistence", "--session-id", sid];
-      const env = { ...route.env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_MAX_RETRIES: "0" };
+      const env = { ...route.env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, CLAUDE_CODE_OAUTH_TOKEN: host.secret(sid), CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_MAX_RETRIES: "0" };
       const { code, out } = await host.cli(args, { env });
       return checked(code, out);
     } finally {

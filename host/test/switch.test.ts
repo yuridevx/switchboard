@@ -9,7 +9,7 @@ import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { capOf, procModel } from "../src/modules/accounts/pair.ts";
 import { encodeSignature, toMetaRequest } from "../src/modules/proxy/muse/request.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { secretOf, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -81,7 +81,7 @@ const swaps = (q: { calls: Array<{ name: string; args: unknown[] }> }) => q.call
 /** Вызов модели от процесса сессии через прокси машины. */
 const call = (sid: string, model: string, extra: Record<string, unknown> = {}) => {
   const base = (st!.sdk.queries.at(-1)!.options as any).env.ANTHROPIC_BASE_URL as string;
-  return fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet", "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет" }], ...extra }) });
+  return fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secretOf(st!, sid)}`, "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет" }], ...extra }) });
 };
 const said = (model: string) => ({ type: "assistant", uuid: `u-${model}-${Math.random()}`, parent_tool_use_id: null, message: { model, content: [{ type: "text", text: "ок" }] } });
 const busy = async (s: { state: string }) => {
@@ -94,7 +94,7 @@ describe("смена на лету", () => {
   it("1 · сессия свободна, Claude → модель OpenAI-протокола: документ записан, живой процесс переключён командой, первый вызов — новому провайдеру, перезапуска нет; 22 · строка журнала о смене", async () => {
     const api = await fleet();
     const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
-    expect([(q.options as any).model, (q.options as any).env.CLAUDE_CODE_OAUTH_TOKEN]).toEqual([`${FABLE}[1m]`, "fleet"]);
+    expect([(q.options as any).model, (q.options as any).env.CLAUDE_CODE_OAUTH_TOKEN]).toEqual([`${FABLE}[1m]`, st!.kernel.secret(CS)]);
     // открытие читает каталог один раз: проверка документа и запись о паре — из одного ответа
     expect(st!.services.of("keys.models")).toHaveLength(1);
     const queries = st!.sdk.queries.length;
@@ -184,7 +184,7 @@ describe("смена на лету", () => {
     await st!.request("session.start", { to: CS });
     await until(() => s.state === "idle", "idle");
     const o = st!.sdk.queries.at(-1)!.options as any;
-    expect([o.model, o.env.CLAUDE_CODE_OAUTH_TOKEN, o.env.ANTHROPIC_API_KEY]).toEqual(["grok-4.5", "fleet", undefined]);
+    expect([o.model, o.env.CLAUDE_CODE_OAUTH_TOKEN, o.env.ANTHROPIC_API_KEY]).toEqual(["grok-4.5", st!.kernel.secret(CS), undefined]);
   });
 
   // чьё: факт живой проверки 18 нояб. на wsl — итог хода приходит раньше состояния «свободна»; после смены посреди хода на модель с пределом окна
@@ -244,7 +244,7 @@ describe("смена на лету", () => {
     await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "idle после подмены");
     expect(st!.kernel.sessions.get(CS)!.launched).toBe("attach");
     const base = `http://127.0.0.1:${JSON.parse(readFileSync(join(api.home, "store", "host-proxy.json"), "utf8")).machine.port}`;
-    await fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-claude-code-session-id": sid }, body: JSON.stringify({ model: "glm-5.3", messages: [] }) });
+    await fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secretOf(st!, sid)}`, "x-claude-code-session-id": sid }, body: JSON.stringify({ model: "glm-5.3", messages: [] }) });
     expect(api.hits.map((h) => [h.headers["x-api-key"], h.model])).toEqual([["sk-orca", "glm-5.3"]]);
     expect(st!.services.of("keys.models")).toHaveLength(0);
   });
@@ -309,7 +309,7 @@ describe("окно, имена и сверка", () => {
     const { s } = await st!.open("site", { key: "orca", model: "glm-5.3" });
     const count = (sid: string, model: string) => {
       const base = (st!.sdk.queries.at(-1)!.options as any).env.ANTHROPIC_BASE_URL as string;
-      return fetch(`${base}/v1/messages/count_tokens?beta=true`, { method: "POST", headers: { "content-type": "application/json", "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет, сколько здесь токенов?" }] }) });
+      return fetch(`${base}/v1/messages/count_tokens?beta=true`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secretOf(st!, sid)}`, "x-claude-code-session-id": sid }, body: JSON.stringify({ model, messages: [{ role: "user", content: "привет, сколько здесь токенов?" }] }) });
     };
     const r = await count(s.rec.sessionId, "glm-5.3");
     expect(r.status).toBe(200);
