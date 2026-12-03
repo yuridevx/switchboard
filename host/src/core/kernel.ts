@@ -1,5 +1,5 @@
 // Ядро Host: реестр модулей, старт и остановка, связь, вход запросов и кадров, сборка опций запуска, Host глазами модуля.
-import { Spec as SessionDoc } from "@sb/protocol";
+import { Spec as SessionDoc, within } from "@sb/protocol";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,7 +8,7 @@ import {
   CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, newSerial, ok, PROTO, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
-import { limited, realClock, within, type Clock } from "./clock.ts";
+import { realClock, waitOr, type Clock } from "./clock.ts";
 import type { Ctx, DecideOpts, HostApi, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
 import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
@@ -303,7 +303,7 @@ export class Kernel {
     const live = this.mods.filter((m) => m.compose);
     const got = await Promise.all(
       live.map((m) =>
-        within<QueryPart | undefined>(this.clock, Promise.resolve().then(() => m.compose!(s.facade(m))), MODULE_MS, () => {
+        waitOr<QueryPart | undefined>(this.clock, Promise.resolve().then(() => m.compose!(s.facade(m))), MODULE_MS, () => {
           conflicts.push(`${m.name}: compose не вернулся за ${MODULE_MS / 1000} с`);
           return undefined;
         }).catch((e: unknown) => {
@@ -443,7 +443,7 @@ export class Kernel {
     }
     for (const m of this.mods) {
       if (!m.start) continue;
-      const why = await within<string | null>(this.clock, Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
+      const why = await waitOr<string | null>(this.clock, Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
       if (why) this.refuseStart([`${m.name}: ${why}`]);
     }
     // «готов» — о самой машине: модули стартовали; связи с флотом и сессий строка не ждёт
@@ -475,7 +475,7 @@ export class Kernel {
     this.log.warn("orphan_kill", { serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
     const h = this.holders.connect(f);
     h.destroy();
-    await within<unknown>(this.clock, h.exited, KILL_MS, () => this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }));
+    await waitOr<unknown>(this.clock, h.exited, KILL_MS, () => this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }));
     h.detach();
   }
 
@@ -581,7 +581,7 @@ export class Kernel {
     if (def.target !== "keeper" && target === this.machine) r = await this.serve(f);
     else if (!this.send(f)) r = fail(f.id!, "offline", "нет соединения с флотом");
     else {
-      r = await within<Reply>(this.clock, new Promise((res) => this.pending.set(f.id!, res)), CALL_MS, () => fail(f.id!, "timeout", `${def.name}: нет ответа за ${CALL_MS / 1000} с`));
+      r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(f.id!, res)), CALL_MS, () => fail(f.id!, "timeout", `${def.name}: нет ответа за ${CALL_MS / 1000} с`));
       this.pending.delete(f.id!);
     }
     if (!r.ok) throw new Refusal(r.error ?? "module_failed", r.why);
@@ -624,7 +624,7 @@ export class Kernel {
     if (!records) {
       const head: TalkRecord[] = [];
       for (let before: number | undefined; ; ) {
-        const page = await limited(this.clock, this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), READ_MS, () => new Refusal("timeout", `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`));
+        const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), READ_MS, `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
         head.unshift(...page.records);
         if (!page.more || !page.records.length) break;
         before = page.records[0]!.seq;
@@ -780,7 +780,7 @@ export class Kernel {
       }
       return 0;
     };
-    const code = await within(this.clock, work(), SHUTDOWN_MS, () => {
+    const code = await waitOr(this.clock, work(), SHUTDOWN_MS, () => {
       this.log.error("shutdown_late", { why: `остановка не успела за ${SHUTDOWN_MS / 1000} с: ждёт ${waits} — жёсткий выход 1 · ${why}` });
       return 1;
     });

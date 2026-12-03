@@ -22,6 +22,7 @@ const PULT = "pult~yuri@example.com";
 const G1 = "g1@example.com";
 const NEON = "gemini-4-neon-high";
 const GEMINI = { key: "gemini", model: NEON };
+const LOW = "gemini-4-neon-low";
 /** Варианты вопроса о разрешении, как их шлёт agy: «разрешить раз» и «отказать раз» — не первые, выбор по первому варианту виден. */
 const OPTIONS = [{ optionId: "always", kind: "allow_always", name: "Always allow" }, { optionId: "once", kind: "allow_once", name: "Allow" }, { optionId: "reject", kind: "reject_once", name: "Reject" }];
 
@@ -41,10 +42,10 @@ function answering(s: Stand): Stand {
 }
 /** Подмена Host: прежний останавливается, процессы у держателей живут; новый Host на той же папке и тех же держателях подключается к ним.
  *  Службы отвечают до старта нового ядра. */
-async function swap(): Promise<Stand> {
+async function swap(more: { agy?: () => string | undefined } = {}): Promise<Stand> {
   const { home, holders } = st!;
   await st!.kernel.shutdown("подмена");
-  st = answering(await stand({ home, holders, modules: [chat(), accounts(), proxy()], start: false }));
+  st = answering(await stand({ home, holders, modules: [chat(), accounts(), proxy()], start: false, ...more }));
   await st.kernel.start();
   return st;
 }
@@ -264,6 +265,83 @@ describe("движок agy", () => {
     expect(got[4]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
     await say("ещё", 2);
     expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "ещё" }]);
+  });
+
+  // чьё: тикет «подмена Host и гонки хода» — совет группы «ядро Host»: живому процессу файл программы не нужен
+  it("подмена Host, файла программы agy на машине нет (закреплённая версия сменилась): сессия подхвачена, процесс тот же и берёт ход", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.end();
+    await until(() => s.state === "idle", "ход кончился");
+    await swap({ agy: () => undefined });
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2 && again.state !== "starting", "подключение к процессу agy");
+    expect(again.state).toBe("idle");
+    expect(st!.agy(CS)).toBe(agy);
+    expect(st!.holders.ops.filter((x) => x.op === "kill")).toEqual([]);
+    expect(st!.holders.spawns).toHaveLength(1);
+    await say("два", 2);
+  });
+
+  // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу
+  it("вопрос о разрешении висит, ход прерван: после конца хода сессия свободна — ответ на снятый вопрос «занята» не возвращает", async () => {
+    await fleet();
+    const { s } = await st!.open("site", { ...GEMINI, mode: "ask" });
+    const agy = st!.agy(CS);
+    await say("удали x", 1);
+    const asked = agy.ask({ toolCallId: "p-1", name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
+    await until(() => row()?.ask?.id === "p-1", "вопрос в строке");
+    expect((await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    // agy получил ответ на вопрос: движок прошёл место, где слал «занята»
+    await asked;
+    await agy.settle();
+    await until(() => st!.talk().some((r) => r.kind === "end"), "конец хода записан");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "interrupted" });
+    expect(s.state).toBe("idle");
+    expect(row().state).toBe("idle");
+  });
+
+  // чьё: тикет «подмена Host и гонки хода»: предел смены модели держит её хозяин — модуль аккаунтов (эталон 24 смены провайдера)
+  it("смена модели отказана по часам, agy ответил «да» позже: записи ответов несут прежнюю модель", async () => {
+    await fleet();
+    st!.services.handlers["keys.models"] = () => ({ models: [{ id: NEON, window: 1_000_000 }, { id: LOW, window: 1_000_000 }] });
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("работай", 1);
+    agy.holdModel = true;
+    const asked = st!.request("session.update", { to: CS, patch: { model: LOW } }, PULT);
+    await until(() => agy.of("session/set_model").length === 2 && st!.clock.pending().includes(30_000), "смена модели ждёт процесс");
+    st!.clock.advance(30_000);
+    expect(await asked).toMatchObject({ ok: false, error: "model_refused" });
+    agy.releaseModel();
+    await agy.settle();
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end"), "ход кончился");
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? [r.model] : []))).toEqual([NEON]);
+  });
+
+  // чьё: тикет «подмена Host и гонки хода»: ответ на ход прежнего Host не уходит ждущему запросу нового
+  it("подмена Host посреди хода, новый Host шлёт свои запросы до конца хода: ответ на прежний session/prompt кончает ход, а не отвечает чужому запросу", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("работай", 1);
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2 && again.state === "busy", "подключение к процессу agy");
+    // запросы нового Host ждут ответа: у прежнего ход был четвёртым запросом — столько же шлёт новый
+    agy.holdModel = true;
+    const calls = [1, 2, 3].map(() => again.call("setModel", [NEON]));
+    await until(() => agy.of("session/set_model").length === 4, "запросы нового Host у agy");
+    agy.say("сделано");
+    agy.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+    agy.releaseModel();
+    expect(await Promise.all(calls)).toEqual([undefined, undefined, undefined]);
   });
 
   // чьё: факт опыта 2 дек. 2026 — agy 1.5.21–1.5.22 на отказ вызова модели (401, 403, 429) кончает ход end_turn, отказ — текстом «⚠ … (code N)»
