@@ -93,8 +93,8 @@ pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, monospace
   <h2>Рисунок и текст сверяет запись, а не человек</h2>
   <svg viewBox="0 0 360 424" role="img" aria-label="Сейчас расхождение рисунка и текста видит только человек; должно — запись документа сверяет пару и говорит автору">
     <defs><marker id="ar-pr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
-    <text class="h l" x="8" y="16">сейчас</text>
     <g data-tip="Подпись стоит на рисунке сама по себе, пояснения у неё нет. Агент получает её отдельной строкой и не знает, к чему она: таких подписей 88.">
+      <text class="h l" x="8" y="16">сейчас</text>
       <rect class="box" x="8" y="26" width="120" height="46" rx="8"/><text x="68" y="45">Ничего</text><text class="s" x="68" y="61">см. ниже</text>
       <text class="s l r" x="140" y="45">подпись без пояснения:</text><text class="s l r" x="140" y="61">агент не знает, чья она</text>
     </g>
@@ -105,8 +105,8 @@ pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, monospace
     <g data-tip="Сейчас запись документа проверяет только длину строк и размер рисунка. Сошлись ли рисунок и текст, видит один человек, глазами.">
       <text class="s r" x="180" y="150">замечает это только человек, глазами</text>
     </g>
-    <text class="h l" x="8" y="186">должно</text>
     <g data-tip="Автор кладёт документ. Запись сама сверяет каждый узел рисунка: есть ли у подписи пояснение и добавляет ли оно что-то к подписи.">
+      <text class="h l" x="8" y="186">должно</text>
       <rect class="box" x="8" y="196" width="104" height="44" rx="9"/><text x="60" y="215">автор кладёт</text><text class="s" x="60" y="231">документ</text>
       <path class="ln ok" d="M112,218 L146,218" marker-end="url(#ar-pr)"/>
       <rect class="okbox" x="150" y="196" width="202" height="44" rx="9"/><text x="251" y="215">запись сверяет пару</text><text class="s" x="251" y="231">узел = подпись + пояснение</text>
@@ -133,8 +133,8 @@ pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, monospace
 <section id="tip" data-block data-part="tip-above-node" data-held="code">
   <h2>Пояснение — над узлом, одно на все страницы</h2>
   <svg viewBox="0 0 360 372" role="img" aria-label="Сейчас пояснение показывается по-разному или никак; должно — плашкой над узлом, которую рисует система">
-    <text class="h l" x="8" y="16">сейчас — три способа</text>
     <g data-tip="На 22 страницах пояснение рисует свой скрипт страницы — у места нажатия. Скрипт скопирован в каждую страницу: 22 копии.">
+      <text class="h l" x="8" y="16">сейчас — три способа</text>
       <rect class="box" x="8" y="26" width="108" height="92" rx="9"/>
       <rect class="dim" x="20" y="38" width="60" height="22" rx="6"/><rect class="hot" x="52" y="62" width="56" height="18" rx="4"/>
       <text class="s" x="62" y="102">у курсора</text><text class="s" x="62" y="114">22 страницы</text>
@@ -149,8 +149,8 @@ pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, monospace
       <rect class="dim" x="268" y="34" width="60" height="18" rx="6"/><rect class="nobox" x="252" y="68" width="92" height="16" rx="4"/>
       <text class="s" x="298" y="102">внизу экрана</text><text class="s" x="298" y="114">сайты</text>
     </g>
-    <text class="h l" x="8" y="152">должно — один</text>
     <g data-tip="Нажатие на узел или стрелку открывает плашку прямо над ним, со стрелкой к узлу. Нет места сверху — плашка встаёт под узлом.">
+      <text class="h l" x="8" y="152">должно — один</text>
       <rect class="ph" x="8" y="162" width="344" height="124" rx="12"/>
       <rect class="ink" x="70" y="174" width="220" height="44" rx="8"/><path class="ink" d="M172,218 L188,218 L180,227 z"/>
       <text class="s w" x="180" y="192" style="fill:var(--card)">Проба даётся один раз</text><text class="s w" x="180" y="208" style="fill:var(--card)">на устройство</text>
@@ -169,8 +169,8 @@ pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, monospace
 <section id="yellow" data-block data-part="no-yellow-on-pages" data-held="code">
   <h2>Жёлтого на страницах нет</h2>
   <svg viewBox="0 0 360 446" role="img" aria-label="Сейчас жёлтым отмечены три разные вещи; должно — жёлтого нет, состояние секции показывает номер">
-    <text class="h l" x="8" y="16">сейчас — три жёлтых</text>
     <g data-tip="Сайт заливает жёлтым каждый блок, пока человек не отметил его просмотренным. Это включено у всех сайтов само, и вся новая страница жёлтая.">
+      <text class="h l" x="8" y="16">сейчас — три жёлтых</text>
       <rect class="y1" x="8" y="26" width="84" height="40" rx="7"/>
       <text class="l" x="104" y="43">блок «не просмотрен»</text><text class="s l" x="104" y="59">заливка, у сайтов включена сама</text>
     </g>
@@ -182,8 +182,8 @@ pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, monospace
       <rect class="box" x="8" y="126" width="84" height="40" rx="7"/><rect class="y1" x="18" y="140" width="64" height="12" rx="2" style="stroke:none"/>
       <text class="l" x="104" y="143">правка автора</text><text class="s l" x="104" y="159">правило в 9 местах, 4 способами</text>
     </g>
-    <text class="h l" x="8" y="202">должно — ни одного</text>
     <g data-tip="Что секция ждёт слова, показывает номер в кружке у её угла и карточка разбора. Полосы и жёлтого цвета у секции нет; закреплённая — зелёный номер.">
+      <text class="h l" x="8" y="202">должно — ни одного</text>
       <rect class="box" x="8" y="212" width="84" height="40" rx="7"/><circle class="hot" cx="14" cy="216" r="9"/><text class="s" x="14" y="220" style="fill:var(--fg)">2</text>
       <text class="l" x="104" y="229">ждёт слова — номер</text><text class="s l" x="104" y="245">без полосы и без цвета</text>
     </g>
