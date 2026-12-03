@@ -13,10 +13,11 @@ const text = (s: string) => new TextEncoder().encode(s);
 export class Held2 implements HeldWire {
   /** неподтверждённые куски: первый — номер acked + 1, последний — last */
   private units: Buffer[] = [];
-  private acked = 0;
+  /** последняя единица вывода, которую хозяин подтвердил */
+  acked = 0;
   private last = 0;
   /** номер последней принятой строки ввода */
-  private in = 0;
+  in = 0;
   private exitInfo: HoldExit | null = null;
   /** следующая единица нынешнему хозяину */
   private next = 1;
@@ -68,8 +69,8 @@ export class Held2 implements HeldWire {
         this.send();
         return;
       }
-      // кадр вытесненного хозяина не применяется
-      if (p.sock !== sock) return;
+      // кадр вытесненного или оборванного хозяина не применяется
+      if (!p.hears(sock)) return;
       if (t === F.input) {
         const u = parseHoldUnit(data);
         if (u.seq !== this.in + 1) return this.refuse(sock, "bad_seq");
@@ -81,6 +82,7 @@ export class Held2 implements HeldWire {
         if (seq >= this.next) return this.refuse(sock, "bad_seq");
         const n = Math.min(seq, this.last) - this.acked;
         if (n > 0) (this.units.splice(0, n), (this.acked += n));
+        signal(); // подтверждение дошло
         if (this.exitInfo && seq === this.exitInfo.seq) {
           sock.end();
           p.left();
@@ -105,10 +107,13 @@ export class Held2 implements HeldWire {
   private send(): void {
     const sock = this.p.sock;
     if (!sock || sock.destroyed) return;
-    for (; this.next <= this.last; this.next++) sock.write(holdFrame(F.output, holdUnit(this.next, this.units[this.next - this.acked - 1]!)));
+    for (; this.next <= this.last; this.next++) {
+      sock.write(holdFrame(F.output, holdUnit(this.next, this.units[this.next - this.acked - 1]!)));
+      this.p.gave(this.next);
+    }
     if (this.exitInfo && this.next === this.exitInfo.seq) {
       sock.write(holdFrame(F.exit, text(JSON.stringify(this.exitInfo))));
-      this.next++;
+      this.p.gave(this.next++);
     }
   }
 

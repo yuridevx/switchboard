@@ -1,6 +1,8 @@
 // Поддельные держатели: у каждого поддельного процесса — свой TCP на 127.0.0.1 с протоколом держателя (кадры, held.ts).
 // Команда — файл agy стенда: поднимается поддельный agy (agy.ts); любая другая — поддельный claude.
+// Рычаги: «обрыв Host» — cut() здесь и у процесса (held.ts), вход держателей на одно ядро — view(); «перезагрузка» — reboot().
 import { randomUUID } from "node:crypto";
+import net from "node:net";
 import type { HoldFile, HolderApi } from "../src/core/holders.ts";
 import { AGY_BIN, FakeAgy } from "./agy.ts";
 import { FakeHeld } from "./held.ts";
@@ -169,8 +171,61 @@ export class FakeHolders implements HolderApi {
   boot = "boot-1";
   /** часы стенда: время старта держателя v2 — по ним, у каждого держателя своё */
   now: () => number = () => Date.now();
+  /** записи о процессах, которых после перезагрузки нет: держатель свою не убрал, под тем же id её заменит новый */
+  dead = new Map<string, HoldFile>();
+  /** чужой слушатель стенда на порту одной из таких записей: сколько соединений принял и что в них пришло */
+  foreign: { port: number; conns: number; got: Buffer[]; listening: boolean } | null = null;
+  private stranger: { server: net.Server; socks: net.Socket[] } | null = null;
   private pids = 1000;
   private started = 0;
+  private boots = 1;
+
+  /** Вход держателей для одного ядра стенда: тот же, что у всех, пока ядро не оборвано; после cut() — заглушён: запуск отвергнут,
+   *  записей не видно. Так прежнее ядро, оставшееся на своей папке, к держателям нового не вернётся. */
+  view(): HolderApi & { cut(): void } {
+    let cut = false;
+    return {
+      spawn: (s) => (cut ? Promise.reject(new Error("стенд: этот Host оборван")) : this.spawn(s)),
+      files: () => (cut ? [] : this.files()),
+      cut: () => void (cut = true),
+    };
+  }
+
+  /** Рычаг «обрыв Host» с этого момента: все держатели перестают слышать нынешних хозяев. */
+  cut(): void {
+    for (const p of [...this.procs.values(), ...this.agys.values()]) p.cut();
+  }
+
+  /** Рычаг «перезагрузка»: процессов и держателей больше нет — без выхода и прощания; их записи остались: у держателя по договору —
+   *  с меткой прежней загрузки, у прежнего — как есть. Метка загрузки новая. На порту первой записи слушает чужой слушатель стенда:
+   *  кто придёт к нему по старой записи, найдёт не держатель. */
+  async reboot(): Promise<void> {
+    const gone = [...this.procs.values(), ...this.agys.values()];
+    for (const p of gone) {
+      this.dead.set(p.file.id, p.file);
+      p.alive = false;
+      await p.close();
+    }
+    this.procs.clear();
+    this.agys.clear();
+    this.boot = `boot-${++this.boots}`;
+    const port = gone[0]?.port;
+    if (port !== undefined) {
+      const f: NonNullable<FakeHolders["foreign"]> = (this.foreign = { port, conns: 0, got: [], listening: true });
+      const socks: net.Socket[] = [];
+      const server = net.createServer((sock) => {
+        f.conns++;
+        socks.push(sock);
+        sock.on("error", () => {});
+        sock.on("data", (b) => (f.got.push(b), signal()));
+        signal();
+      });
+      server.on("close", () => (f.listening = false));
+      this.stranger = { server, socks };
+      await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+    }
+    signal();
+  }
 
   /** Время старта нового держателя: не повторяется. */
   start(): number {
@@ -178,6 +233,7 @@ export class FakeHolders implements HolderApi {
   }
 
   async spawn(s: { id: string; cwd?: string; env?: Record<string, string | undefined>; command: string; args: string[] }): Promise<HoldFile> {
+    this.dead.delete(s.id);
     this.spawns.push(s);
     this.ops.push({ op: "spawn", id: s.id });
     if (s.command === AGY_BIN) {
@@ -197,7 +253,7 @@ export class FakeHolders implements HolderApi {
   }
 
   files(): HoldFile[] {
-    return [...this.procs.values(), ...this.agys.values()].map((p) => p.file);
+    return [...[...this.procs.values(), ...this.agys.values()].map((p) => p.file), ...this.dead.values()];
   }
 
   /** Процесс вышел и отдал выход Host: держателя больше нет. */
@@ -215,5 +271,11 @@ export class FakeHolders implements HolderApi {
 
   async close(): Promise<void> {
     for (const p of [...this.procs.values(), ...this.agys.values()]) await p.close();
+    const x = this.stranger;
+    this.stranger = null;
+    if (x) {
+      for (const sock of x.socks) sock.destroy();
+      await new Promise<void>((r) => x.server.close(() => r()));
+    }
   }
 }
