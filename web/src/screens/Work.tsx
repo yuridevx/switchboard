@@ -158,7 +158,7 @@ export function Work() {
       if (!s) return;
       void prefs.save("order", reorder(rows.map((r) => r.callsign), id, before));
       // строка упала в другой проект — меняется документ сессии
-      if (projectOf(picture, s) !== group) void act(sessionUpdate, { to: id, patch: { project: group } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
+      if (projectOf(picture, s) !== group) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
     },
   });
   const pin = (c: string) => prefs.save("pins", pins.includes(c) ? pins.filter((p) => p !== c) : [...pins, c]);

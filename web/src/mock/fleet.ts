@@ -665,9 +665,11 @@ export function createMock(o: MockOptions = {}) {
         if (!catalogs[key]?.models.some((x) => x.id === model)) throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}`);
         setRow(c, { account: (key === (s.spec.key ?? CLAUDE) ? s.account : undefined) ?? pickAccount(machineOf(c) ?? "", { key, model }), answers: undefined });
       }
-      // как Host: parent: null снимает родителя, в документ null не идёт
-      const free = patch.parent === null;
-      if (free) delete patch.parent;
+      // как Host: null снимает поле — в документ null не идёт, ключ из него уходит; ведомый уходит ниже, вместе со своей сессией
+      const gone = (["parent", "project", "style", "title"] as const).filter((key) => patch[key] === null);
+      for (const key of gone) delete patch[key];
+      // как Host: проект — номер из списка проектов флота
+      if (patch.project !== undefined && !projects.some((p) => p.id === patch.project)) throw new Refusal("no_project", `проекта ${String(patch.project)} нет`);
       let wing: string | undefined;
       if (patch.wing === null) {
         const was = s.spec.wing;
@@ -686,9 +688,9 @@ export function createMock(o: MockOptions = {}) {
         }
         setRow(c, { spec: { ...s.spec, ...patch } });
       }
-      if (free) {
+      if (gone.length) {
         const spec = { ...sessions[c]!.spec };
-        delete spec.parent;
+        for (const key of gone) delete spec[key];
         setRow(c, { spec });
       }
       // посреди хода модель, усилие, аккаунт, кусочки и папка вступают в силу с новым процессом — после хода
