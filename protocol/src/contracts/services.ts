@@ -21,8 +21,10 @@ export const buildsUpload = request("builds.upload", {
 });
 export const buildsDeploy = request("builds.deploy", {
   owner: "builds", target: "service", admin: true,
-  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером.", example: {"build":27},
-  input: z.object({ build: z.number().nullable(), machine: Name.optional() }), output: Done,
+  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером. Ответ: told — машины, чья служба получила новый план.", example: {"build":27},
+  input: z.object({ build: z.number().nullable(), machine: Name.optional() }),
+  // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами
+  output: z.object({ told: z.array(Name) }),
 });
 const PlanFile = z.object({ url: z.string(), sha256: z.string() });
 /** План машины: спрашивает Keeper своим пропуском. Ссылки живут час. */

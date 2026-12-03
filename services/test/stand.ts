@@ -82,7 +82,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     async broadcast(_f, frame, role) {
       if (state.broadcastFails) throw new Error("платформа упала");
       seen.broadcasts.push({ frame, role });
-      return machines.length;
+      return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),
     machines: async () => machines,

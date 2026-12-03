@@ -90,9 +90,9 @@ export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
       const machines = await fleetStub(env, fleet).machines();
       const { id: _id, ...rest } = frame;
       const sent = await Promise.all(machines.map((m) => machineStub(env, fleet, m.name).push({ ...rest, to: role === "keeper" ? keeperAddr(m.name) : machineAddr(m.name) }, role)));
-      const n = sent.filter(Boolean).length;
-      log.info("рассылка машинам", { fleet, type: frame.type, trace: frame.trace, role, n, of: machines.length });
-      return n;
+      const told = machines.filter((_, i) => sent[i]).map((m) => m.name);
+      log.info("рассылка машинам", { fleet, type: frame.type, trace: frame.trace, role, n: told.length, of: machines.length });
+      return told;
     },
     online: (fleet, person) => fleetStub(env, fleet).online(person),
     alive: (fleet, kids) => fleetStub(env, fleet).alive(kids),

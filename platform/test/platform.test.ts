@@ -369,10 +369,10 @@ describe("доставка", () => {
     const kl = await connect("/m/" + t.fleet + "/laptop", t.laptop, "keeper");
     const y = await page(t.fleet, t.yuri);
     await y.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.keeper === true || (f.type === "roster" && (f.machines as MachineRow[]).some((m) => m.keeper === true)));
-    expect(await api.broadcast(t.fleet, { type: "changed", what: "proxy.rules", trace: "tb" }, "host")).toBe(2);
+    expect(await api.broadcast(t.fleet, { type: "changed", what: "proxy.rules", trace: "tb" }, "host")).toEqual(["laptop", "server"]);
     expect(await hl.next((f) => f.type === "changed")).toMatchObject({ what: "proxy.rules", to: "@laptop", trace: "tb" });
     expect(await hs.next((f) => f.type === "changed")).toMatchObject({ to: "@server" });
-    expect(await api.broadcast(t.fleet, { type: "plan.changed" }, "keeper")).toBe(1);
+    expect(await api.broadcast(t.fleet, { type: "plan.changed" }, "keeper")).toEqual(["laptop"]);
     expect(await kl.next((f) => f.type === "plan.changed")).toMatchObject({ to: ".keeper@laptop" });
     // запрос keeper идёт его соединением, а не Host
     const waiting = api.deliver(t.fleet, { type: "keeper.state", id: "k-1", to: ".keeper@laptop" });

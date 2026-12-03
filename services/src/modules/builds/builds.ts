@@ -60,7 +60,7 @@ export const builds: Module = {
       }
       const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, "keeper");
       await record(ctx.env, ctx.fleet, { what: "builds.deploy", who: ctx.who.addr, machine: i.machine, text: i.build === null ? "закрепление снято" : `сборка ${i.build}`, data: { build: i.build, told }, trace: ctx.trace });
-      return {};
+      return { told };
     },
 
     async "builds.keeper"(i: { os: string; arch?: string }, ctx) {
