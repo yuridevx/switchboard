@@ -253,17 +253,21 @@ export const docs: Module = {
       const { project, kinds, d } = await open(ctx, i.project);
       const b = await book(d), r = b.docs.find((x) => x.id === i.doc);
       if (!r) throw new Refusal("no_doc", `документа ${i.doc} у проекта ${project.id} нет`);
-      let text: { body: string; work: string }, rev = r.rev, hash = r.hash;
+      let text: { body: string; work: string }, rev = r.rev, hash = r.hash, at = b;
       if (i.rev !== undefined && i.rev !== r.rev) {
         // прежняя версия: её текст складывается из её файла — он лежит в хранилище флота под своим хэшем
         const v = await d.first<{ hash: string }>("SELECT hash FROM ver WHERE doc = ? AND rev = ?", r.id, i.rev);
         const old = v ? await pageAt(ctx.env, ctx.fleet, v.hash) : null;
         if (!old) throw new Refusal("no_doc", `версии ${i.rev} у документа ${r.id} нет: последняя — ${r.rev}`);
-        text = old;
+        // слова секций прежней версии — её собственные: реестр частей хранит только нынешние. Секция, которой в реестре уже нет, — строками её слов
+        const then = new Map(old.parts.map((x) => [x.id, x.words]));
+        at = { ...b, parts: b.parts.map((p) => (p.doc === r.id && then.has(p.id) ? { ...p, text: then.get(p.id)! } : p)) };
+        const gone = (l: string) => l.startsWith(MARK) && !b.parts.some((p) => p.id === l.slice(1)) && then.has(l.slice(1));
+        text = { body: old.body.split("\n").map((l) => (gone(l) ? then.get(l.slice(1))! : l)).join("\n"), work: old.work };
         rev = i.rev;
         hash = v!.hash;
       } else text = (await d.first<{ body: string; work: string }>("SELECT body, work FROM doc WHERE id = ?", r.id))!;
-      const all = mdOf(b, kinds, { ...r, rev }, text.body, text.work).split("\n");
+      const all = mdOf(at, kinds, { ...r, rev }, text.body, text.work).split("\n");
       // отрезок: с названной строки, сколько названо; текст длиннее предела приходит частью, первая строка входит всегда
       const from = i.from ?? 1, end = Math.min(all.length, i.lines === undefined ? all.length : from - 1 + i.lines);
       let to = from - 1, size = 0;
