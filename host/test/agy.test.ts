@@ -1,7 +1,7 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модули аккаунтов, прокси и чата, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -307,6 +307,29 @@ describe("движок agy: точки хода хуками agy", () => {
       expect(c.endsWith(` ${door}`)).toBe(true);
     }
     expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
+  });
+
+  // чьё: находка совета к дизайну «Host и Keeper на диске» — Node приходит планом и лежит по версии, прежняя версия уходит с диска;
+  // хуки живых сессий agy должны называть Node нынешнего Host
+  it("старт Host переписывает хуки на свой Node: в папке данных hooks.json с чужим путём Node — после создания движка в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт хука записан", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = "http://127.0.0.1:4141/agy/hook";
+    const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
+    mkdirSync(join(dir, "config"), { recursive: true });
+    writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }], PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
+    st = await stand({ home, modules: [], start: false });
+    const hooks = JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; hooks?: Array<{ command: string }> }>>;
+    const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
+    expect(commands).toHaveLength(4);
+    for (const c of commands) expect(c).toBe(`"${process.execPath}" "${script}" ${door}`);
+    expect(existsSync(script)).toBe(true);
+  });
+
+  it("старт Host без файла хуков: файл хуков и скрипт хука не появились", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [], start: false });
+    expect(existsSync(join(home, "agy", "config", "hooks.json"))).toBe(false);
+    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(false);
   });
 
   // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», эталон 25;

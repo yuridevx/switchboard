@@ -7,7 +7,7 @@
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -56,6 +56,15 @@ process.stdin.on("data", (d) => (s += d)).on("end", async () => {
 `;
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
 const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
+
+/** Файл хуков и скрипт хука в папке данных agy: door — дверь прокси машины для событий. Команда называет Node нынешнего Host: его держит сам Host. */
+function writeHooks(dir: string, door: string): void {
+  const script = join(dir, "fleet-hook.mjs");
+  writeFileSync(script, HOOK_SCRIPT);
+  const one = { type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S };
+  mkdirSync(join(dir, "config"), { recursive: true });
+  writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
+}
 
 /** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. Вместо токена в ней секрет,
  *  с которым прокси машины пускает agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит прокси. В ней нет refresh-токена —
@@ -129,6 +138,10 @@ function connect(hold: Hold, on: { note(method: string, params: any): void; ask(
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
+  // хуки живых сессий agy остались от прежнего Host и называют его Node, а его версия уходит с диска: файл переписывается на Node нынешнего.
+  // Дверь — та же, что в файле: прокси машины держит свой адрес между запусками Host, и у живых процессов agy он же стоит в строке запуска
+  const hooks = join(a.dir, "config", "hooks.json");
+  if (existsSync(hooks)) writeHooks(a.dir, String(JSON.parse(readFileSync(hooks, "utf8")).fleet.Stop[0].command).split(" ").at(-1)!);
   return {
     harness: AGY,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
@@ -143,13 +156,7 @@ export function agyEngine(a: AgyOpts): Engine {
       writeFileSync(login, JSON.stringify(loginOf(a.secret())), { mode: 0o600 });
       chmodSync(login, 0o600);
       // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
-      if (o.proxy) {
-        const script = join(a.dir, "fleet-hook.mjs");
-        writeFileSync(script, HOOK_SCRIPT);
-        const one = { type: "command", command: `"${process.execPath}" "${script}" ${o.proxy}/agy/hook`, timeout: HOOK_S };
-        mkdirSync(join(a.dir, "config"), { recursive: true });
-        writeFileSync(join(a.dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
-      }
+      if (o.proxy) writeHooks(a.dir, `${o.proxy}/agy/hook`);
       const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), ...(o.proxy ? ["--cloud_code_endpoint", `${o.proxy}/agy/${encodeURIComponent(o.callsign)}`] : [])];
       // без D-Bus вход agy на Linux — файл в папке данных, а не связка ключей человека
       const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" } as Record<string, string | undefined>;
