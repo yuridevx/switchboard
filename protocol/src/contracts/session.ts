@@ -2,7 +2,7 @@
 import { Callsign, Done, Empty, frame, MachineAddr, Name, Person, request, SiteName, z } from "../define.ts";
 import { FeedEvent, Live, Voice } from "./talk.ts";
 import { Note } from "./note.ts";
-import { Sid } from "../wire.ts";
+import { Serial } from "../wire.ts";
 
 /** Состояния сессии. */
 export const SessionState = z.enum(["starting", "idle", "busy", "waiting", "stopping", "stopped", "failed"]);
@@ -79,7 +79,7 @@ export type Ask = z.infer<typeof Ask>;
 export const SessionRow = z.object({
   callsign: Callsign,
   /** постоянный номер сессии: позывной меняется при переименовании и переносе, номер — нет */
-  sid: Sid.optional(),
+  serial: Serial.optional(),
   state: SessionState,
   spec: Spec,
   /** кто открыл: человек или сессия */

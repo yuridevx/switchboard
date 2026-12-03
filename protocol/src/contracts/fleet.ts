@@ -1,6 +1,7 @@
 // Объект флота: кто пришёл, люди, проекты, пропуска и картина флота.
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
 import { SessionRow } from "./session.ts";
+import { Hello, HelloOk } from "../wire.ts";
 
 export const PassRow = z.object({
   kid: z.string(),
@@ -147,11 +148,11 @@ export const rosterDelta = frame("roster.delta", {
 /** Первое сообщение соединения. role: page — к объекту флота; host, keeper, watch — к объекту машины. */
 export const hello = frame("hello", {
   owner: "fleet",
-  payload: z.object({ proto: z.number(), key: z.string(), role: z.enum(["page", "host", "keeper", "watch"]), as: z.string().optional() }),
+  payload: Hello.omit({ type: true }),
 });
 
 /** Зритель ушёл: объект машины → Host, когда у адреса не осталось соединений с этой машиной. from — адрес зрителя. */
 export const watcherGone = frame("watcher.gone", { owner: "platform", payload: z.object({}) });
 
 /** Соединение с объектом машины принято: ответ на hello ролям host, keeper и watch. Странице ответом служит roster. */
-export const helloOk = frame("hello.ok", { owner: "platform", payload: z.object({ addr: z.string() }) });
+export const helloOk = frame("hello.ok", { owner: "platform", payload: HelloOk.omit({ type: true }) });

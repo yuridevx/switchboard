@@ -8,13 +8,14 @@ const (
 	WireReadMs        = 10000
 	WireFrameMax      = 33554432
 	WireHoldProto     = 2
-	WireHoldFrameMax  = 4194304
-	WireHoldUnitMax   = 4194296
-	WireHoldBufferMax = 16777216
-	WireHoldInputMax  = 16777216
+	WireHoldFrameMax  = 16777216
+	WireHoldUnitMax   = 16777208
+	WireHoldBufferMax = 33554432
+	WireHoldInputMax  = 33554432
 	WireHoldKeyMs     = 10000
 	WireHoldGreetMs   = 5000
 	WireHoldWriteMs   = 10000
+	WireHoldExitMs    = 60000
 )
 
 const (
@@ -43,10 +44,13 @@ const (
 )
 
 const (
-	WireHoldWordBadKey  = "bad_key"
-	WireHoldWordProto   = "proto"
-	WireHoldWordBadSeq  = "bad_seq"
-	WireHoldWordNoGroup = "no_group"
+	WireHoldWordBadKey    = "bad_key"
+	WireHoldWordProto     = "proto"
+	WireHoldWordBadSeq    = "bad_seq"
+	WireHoldWordTooLarge  = "too_large"
+	WireHoldWordInputFull = "input_full"
+	WireHoldWordNoGroup   = "no_group"
+	WireHoldWordLocked    = "locked"
 )
 
 var WireStopWords = []string{"bad_key", "revoked", "forbidden", "proto", "replaced"}
@@ -81,9 +85,10 @@ const (
 
 type WireHello struct {
 	Type  string `json:"type"`
-	Proto int    `json:"proto"`
+	Proto int64  `json:"proto"`
 	Key   string `json:"key"`
 	Role  string `json:"role"`
+	As    string `json:"as,omitempty"`
 }
 
 type WireHelloOk struct {
@@ -99,9 +104,10 @@ type WirePlanFile struct {
 type WirePlanPart struct {
 	Name   WireMachinePart         `json:"name"`
 	Print  string                  `json:"print"`
+	Build  int64                   `json:"build"`
 	File   string                  `json:"file"`
 	Sha256 string                  `json:"sha256"`
-	Size   int                     `json:"size"`
+	Size   int64                   `json:"size"`
 	Needs  []WirePlanPartNeedsItem `json:"needs"`
 }
 
@@ -110,78 +116,78 @@ type WirePlanProgram struct {
 	Version string          `json:"version"`
 	File    string          `json:"file"`
 	Sha256  string          `json:"sha256"`
-	Size    int             `json:"size"`
+	Size    int64           `json:"size"`
 }
 
 type WirePlan struct {
-	Build    int               `json:"build"`
+	Build    int64             `json:"build"`
 	Host     WirePlanFile      `json:"host"`
 	Keeper   WirePlanFile      `json:"keeper"`
-	Rev      int               `json:"rev,omitempty"`
-	Parts    []WirePlanPart    `json:"parts,omitempty"`
-	Programs []WirePlanProgram `json:"programs,omitempty"`
+	Rev      int64             `json:"rev,omitempty"`
+	Parts    []WirePlanPart    `json:"parts,omitzero"`
+	Programs []WirePlanProgram `json:"programs,omitzero"`
 }
 
 type WireMachinePartStatus struct {
 	Name  WireMachinePart      `json:"name"`
 	State WireMachinePartState `json:"state"`
-	Build int                  `json:"build"`
+	Build int64                `json:"build"`
 	Why   string               `json:"why,omitempty"`
-	Since int                  `json:"since"`
-	Pid   int                  `json:"pid,omitempty"`
+	Since int64                `json:"since"`
+	Pid   int64                `json:"pid,omitempty"`
 }
 
 type WireKeeperState struct {
-	Build int                     `json:"build"`
+	Build int64                   `json:"build"`
 	Host  WireKeeperStateHost     `json:"host"`
 	Os    string                  `json:"os"`
-	Plan  int                     `json:"plan,omitempty"`
-	Pid   int                     `json:"pid,omitempty"`
-	Parts []WireMachinePartStatus `json:"parts,omitempty"`
+	Plan  int64                   `json:"plan,omitempty"`
+	Pid   int64                   `json:"pid,omitempty"`
+	Parts []WireMachinePartStatus `json:"parts,omitzero"`
 }
 
 type WireReady struct {
 	Type  string          `json:"type"`
 	Part  WireMachinePart `json:"part"`
-	Build int             `json:"build"`
-	Pid   int             `json:"pid"`
+	Build int64           `json:"build"`
+	Pid   int64           `json:"pid"`
 }
 
 type WireProcRecord struct {
 	Id       string                       `json:"id"`
 	Owner    string                       `json:"owner"`
-	Proto    int                          `json:"proto"`
-	Holder   int                          `json:"holder"`
-	Pid      int                          `json:"pid"`
-	Start    int                          `json:"start"`
+	Proto    int64                        `json:"proto"`
+	Holder   int64                        `json:"holder"`
+	Pid      int64                        `json:"pid"`
+	Start    int64                        `json:"start"`
 	Boot     string                       `json:"boot"`
-	Port     int                          `json:"port"`
+	Port     int64                        `json:"port"`
 	Key      string                       `json:"key"`
+	Build    int64                        `json:"build,omitempty"`
 	Programs []WireProcRecordProgramsItem `json:"programs"`
 }
 
 type WireHoldKey struct {
-	Proto int    `json:"proto"`
+	Proto int64  `json:"proto"`
 	Key   string `json:"key"`
 }
 
 type WireHoldGreet struct {
-	Proto  int `json:"proto"`
-	Holder int `json:"holder"`
-	Pid    int `json:"pid"`
-	Start  int `json:"start"`
-	Acked  int `json:"acked"`
-	Next   int `json:"next"`
-	In     int `json:"in"`
+	Proto int64 `json:"proto"`
+	Pid   int64 `json:"pid"`
+	Start int64 `json:"start"`
+	Acked int64 `json:"acked"`
+	In    int64 `json:"in"`
 }
 
 type WireHoldExit struct {
-	Code   *int    `json:"code"`
+	Seq    int64   `json:"seq"`
+	Code   *int64  `json:"code"`
 	Signal *string `json:"signal"`
 	Stderr string  `json:"stderr"`
 	OsStop bool    `json:"os_stop,omitempty"`
-	Last   int     `json:"last"`
-	Left   int     `json:"left"`
+	Word   string  `json:"word,omitempty"`
+	Left   int64   `json:"left"`
 }
 
 type WirePlanPartNeedsItem struct {
@@ -190,15 +196,21 @@ type WirePlanPartNeedsItem struct {
 }
 
 type WireKeeperStateHost struct {
-	Build int    `json:"build"`
+	Build int64  `json:"build"`
 	State string `json:"state"`
 	Why   string `json:"why,omitempty"`
-	Since int    `json:"since,omitempty"`
-	Pid   int    `json:"pid,omitempty"`
+	Since int64  `json:"since,omitempty"`
+	Pid   int64  `json:"pid,omitempty"`
 }
 
 type WireProcRecordProgramsItem struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	Path    string `json:"path"`
+	Name    WireProgramName `json:"name"`
+	Version string          `json:"version"`
+	Path    string          `json:"path"`
 }
+
+const (
+	WireHelloType   = "hello"
+	WireHelloOkType = "hello.ok"
+	WireReadyType   = "ready"
+)

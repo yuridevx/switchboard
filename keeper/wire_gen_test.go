@@ -3,6 +3,8 @@
 package main
 
 import (
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -16,6 +18,9 @@ func TestWireGolden(t *testing.T) {
 	}
 	var golden struct {
 		Structs map[string][]json.RawMessage `json:"structs"`
+		Frames  []struct {
+			Name, Kind, Hex string
+		} `json:"frames"`
 	}
 	if err := json.Unmarshal(b, &golden); err != nil {
 		t.Fatal(err)
@@ -52,6 +57,38 @@ func TestWireGolden(t *testing.T) {
 			if !reflect.DeepEqual(want, got) {
 				t.Errorf("%s: было %s, стало %s", name, sample, back)
 			}
+		}
+	}
+	letters := map[string]byte{
+		"key":    WireHoldFrameKey,
+		"input":  WireHoldFrameInput,
+		"ack":    WireHoldFrameAck,
+		"close":  WireHoldFrameClose,
+		"kill":   WireHoldFrameKill,
+		"greet":  WireHoldFrameGreet,
+		"output": WireHoldFrameOutput,
+		"exit":   WireHoldFrameExit,
+		"refuse": WireHoldFrameRefuse,
+	}
+	seen := map[string]bool{}
+	for _, f := range golden.Frames {
+		raw, err := hex.DecodeString(f.Hex)
+		letter, known := letters[f.Kind]
+		if err != nil || !known || len(raw) < 5 {
+			t.Errorf("кадр %s: вид %q, байт %d, %v", f.Name, f.Kind, len(raw), err)
+			continue
+		}
+		seen[f.Kind] = true
+		if raw[0] != letter {
+			t.Errorf("кадр %s: буква %c, в договоре у %s — %c", f.Name, raw[0], f.Kind, letter)
+		}
+		if n := int(binary.BigEndian.Uint32(raw[1:5])); n != len(raw)-5 || n > WireHoldFrameMax {
+			t.Errorf("кадр %s: длина в заголовке %d, данных %d", f.Name, n, len(raw)-5)
+		}
+	}
+	for kind := range letters {
+		if !seen[kind] {
+			t.Errorf("в эталонах нет кадра вида %s", kind)
 		}
 	}
 }

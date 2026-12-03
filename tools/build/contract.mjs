@@ -2,6 +2,8 @@
 // Читает protocol/src/wire.ts (список GO: константы, буквы кадров, слова, списки, перечисления, структуры) и эталоны protocol/golden/wire.json;
 // пишет keeper/wire_gen.go и keeper/wire_gen_test.go. --check — ничего не пишет: порождённое в репо отличается от описания — выход 1.
 // Порождается не шире констант, слов и структур; незнакомая форма схемы — ошибка с именем поля, а не догадка.
+// Целое — int64. Необязательное поле в Go — omitempty: ноль, пустая строка и «поля нет» неразличимы, поэтому значимый ноль в договоре
+// необязательным не бывает; у необязательного списка — omitzero: пустой список остаётся списком.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,18 +23,23 @@ function columns(rows) {
 export function generate(GO) {
   const named = new Map([...Object.entries(GO.structs), ...Object.entries(GO.enums)].map(([name, schema]) => [schema, "Wire" + name]));
   const extra = []; // структуры вложенных объектов без своего имени
+  const literals = []; // поля-литералы: константа <Структура><Поле>
 
   /** Тип Go поля; ptr — нужен ли указатель (поле может быть null). */
   function typeOf(schema, at) {
     const d = schema.def;
     if (named.has(schema) && at !== named.get(schema)) return named.get(schema);
     switch (d.type) {
-      case "string": case "literal": return "string";
+      case "string": return "string";
+      case "literal":
+        if (d.values.length !== 1 || typeof d.values[0] !== "string") throw new Error(`${at}: литерал в Go — только одна строка`);
+        literals.push([at, d.values[0]]);
+        return "string";
       case "enum": return "string";
       case "boolean": return "bool";
       case "number":
         if (d.format !== "safeint") throw new Error(`${at}: число без z.int() — в Go нужен целый тип`);
-        return "int";
+        return "int64";
       case "array": return "[]" + typeOf(d.element, at + "Item");
       case "object": extra.push([at, schema]); return at;
       default: throw new Error(`${at}: форма ${d.type} в Go не порождается`);
@@ -49,7 +56,7 @@ export function generate(GO) {
       }
       const t = typeOf(f, name + goName(key));
       const ptr = nullable || (optional && f.def.type === "object");
-      return [goName(key), (ptr ? "*" : "") + t, "`json:\"" + key + (optional ? ",omitempty" : "") + "\"`"];
+      return [goName(key), (ptr ? "*" : "") + t, "`json:\"" + key + (optional ? (f.def.type === "array" ? ",omitzero" : ",omitempty") : "") + "\"`"];
     });
     return `type ${name} struct {\n${columns(rows)}\n}\n`;
   }
@@ -66,15 +73,21 @@ export function generate(GO) {
   }
   for (const [name, schema] of Object.entries(GO.structs)) out.push(struct("Wire" + name, schema));
   for (let i = 0; i < extra.length; i++) out.push(struct(...extra[i]));
+  out.push(constBlock(literals.map(([n, v]) => [n, JSON.stringify(v)])));
   return out.join("\n");
 }
 
-/** Тест Go: каждый эталон структуры разбирается в неё и собирается обратно тем же JSON — имя поля, тип и «может не быть» сходятся с описанием. */
+/** Тест Go: каждый эталон структуры разбирается в неё и собирается обратно тем же JSON — имя поля, тип и «может не быть» сходятся с описанием;
+ *  у каждого эталонного кадра держателя буква — порождённая константа своего смысла, длина в заголовке — длина данных. */
 export function generateTest(GO) {
-  const width = Math.max(...Object.keys(GO.structs).map((n) => n.length)) + 3;
-  const cases = Object.keys(GO.structs).map((n) => `\t\t${`"${n}":`.padEnd(width)} func() any { return new(Wire${n}) },`).join("\n");
+  const pad = (names) => Math.max(...names.map((n) => n.length)) + 3;
+  const structs = Object.keys(GO.structs), kinds = Object.keys(GO.bytes.HoldFrame);
+  const cases = structs.map((n) => `\t\t${`"${n}":`.padEnd(pad(structs))} func() any { return new(Wire${n}) },`).join("\n");
+  const letters = kinds.map((k) => `\t\t${`"${k}":`.padEnd(pad(kinds))} WireHoldFrame${goName(k)},`).join("\n");
   return `${HEAD}
 import (
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -88,6 +101,9 @@ func TestWireGolden(t *testing.T) {
 	}
 	var golden struct {
 		Structs map[string][]json.RawMessage \`json:"structs"\`
+		Frames  []struct {
+			Name, Kind, Hex string
+		} \`json:"frames"\`
 	}
 	if err := json.Unmarshal(b, &golden); err != nil {
 		t.Fatal(err)
@@ -112,6 +128,30 @@ ${cases}
 			if !reflect.DeepEqual(want, got) {
 				t.Errorf("%s: было %s, стало %s", name, sample, back)
 			}
+		}
+	}
+	letters := map[string]byte{
+${letters}
+	}
+	seen := map[string]bool{}
+	for _, f := range golden.Frames {
+		raw, err := hex.DecodeString(f.Hex)
+		letter, known := letters[f.Kind]
+		if err != nil || !known || len(raw) < 5 {
+			t.Errorf("кадр %s: вид %q, байт %d, %v", f.Name, f.Kind, len(raw), err)
+			continue
+		}
+		seen[f.Kind] = true
+		if raw[0] != letter {
+			t.Errorf("кадр %s: буква %c, в договоре у %s — %c", f.Name, raw[0], f.Kind, letter)
+		}
+		if n := int(binary.BigEndian.Uint32(raw[1:5])); n != len(raw)-5 || n > WireHoldFrameMax {
+			t.Errorf("кадр %s: длина в заголовке %d, данных %d", f.Name, n, len(raw)-5)
+		}
+	}
+	for kind := range letters {
+		if !seen[kind] {
+			t.Errorf("в эталонах нет кадра вида %s", kind)
 		}
 	}
 }

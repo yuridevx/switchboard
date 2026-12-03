@@ -6,6 +6,13 @@
     "proto": 2,
     "key": "home:k8f3a2:0123456789abcdef0123",
     "role": "keeper"
+   },
+   {
+    "type": "hello",
+    "proto": 2,
+    "key": "home:k8f3a2:0123456789abcdef0123",
+    "role": "page",
+    "as": "pult"
    }
   ],
   "HelloOk": [
@@ -24,6 +31,7 @@
    {
     "name": "host",
     "print": "p1",
+    "build": 104,
     "file": "host.tgz",
     "sha256": "ab12",
     "size": 5120000,
@@ -75,6 +83,7 @@
      {
       "name": "keeper",
       "print": "p0",
+      "build": 101,
       "file": "keeper-linux-amd64",
       "sha256": "ef56",
       "size": 9000000,
@@ -83,6 +92,7 @@
      {
       "name": "host",
       "print": "p1",
+      "build": 104,
       "file": "host.tgz",
       "sha256": "ab12",
       "size": 5120000,
@@ -103,6 +113,20 @@
       "size": 52000000
      }
     ]
+   },
+   {
+    "build": 105,
+    "host": {
+     "url": "https://files.example/host.tgz",
+     "sha256": "ab12"
+    },
+    "keeper": {
+     "url": "https://files.example/keeper",
+     "sha256": "ef56"
+    },
+    "rev": 1,
+    "parts": [],
+    "programs": []
    }
   ],
   "MachinePartStatus": [
@@ -151,6 +175,15 @@
       "since": 1796300000000
      }
     ]
+   },
+   {
+    "build": 104,
+    "host": {
+     "build": 104,
+     "state": "stopped"
+    },
+    "os": "linux",
+    "parts": []
    }
   ],
   "Ready": [
@@ -176,12 +209,12 @@
      {
       "name": "holder",
       "version": "2",
-      "path": "programs/holder/2/holder"
+      "path": "/home/fleet/programs/holder/2/holder"
      },
      {
       "name": "claude",
       "version": "2.3.332",
-      "path": "programs/claude/2.3.332/claude"
+      "path": "/home/fleet/programs/claude/2.3.332/claude"
      }
     ]
    },
@@ -195,7 +228,19 @@
     "boot": "3e1f0c5a-boot",
     "port": 40001,
     "key": "6b6579",
-    "programs": []
+    "build": 104,
+    "programs": [
+     {
+      "name": "holder",
+      "version": "2",
+      "path": "/home/fleet/programs/holder/2/holder"
+     },
+     {
+      "name": "node",
+      "version": "24.23.0",
+      "path": "/home/fleet/programs/node/24.23.0/bin/node"
+     }
+    ]
    }
   ],
   "HoldKey": [
@@ -207,28 +252,27 @@
   "HoldGreet": [
    {
     "proto": 2,
-    "holder": 4100,
     "pid": 4101,
     "start": 1796300000000,
     "acked": 0,
-    "next": 1,
     "in": 0
    }
   ],
   "HoldExit": [
    {
+    "seq": 5,
     "code": 0,
     "signal": null,
     "stderr": "",
-    "last": 4,
     "left": 0
    },
    {
+    "seq": 10,
     "code": null,
     "signal": "SIGKILL",
-    "stderr": "убит",
+    "stderr": "",
     "os_stop": true,
-    "last": 9,
+    "word": "too_large",
     "left": 2
    }
   ]
@@ -236,8 +280,8 @@
  "frames": [
   {
    "name": "key",
+   "kind": "key",
    "from": "owner",
-   "type": "a",
    "json": {
     "proto": 2,
     "key": "6b6579"
@@ -246,79 +290,77 @@
   },
   {
    "name": "greet",
+   "kind": "greet",
    "from": "holder",
-   "type": "h",
    "json": {
     "proto": 2,
-    "holder": 4100,
     "pid": 4101,
     "start": 1796300000000,
     "acked": 0,
-    "next": 1,
     "in": 0
    },
-   "hex": "68000000547b2270726f746f223a322c22686f6c646572223a343130302c22706964223a343130312c227374617274223a313739363330303030303030302c2261636b6564223a302c226e657874223a312c22696e223a307d"
+   "hex": "680000003d7b2270726f746f223a322c22706964223a343130312c227374617274223a313739363330303030303030302c2261636b6564223a302c22696e223a307d"
   },
   {
    "name": "output",
+   "kind": "output",
    "from": "holder",
-   "type": "o",
    "seq": 1,
    "text": "{\"n\":1}\n",
    "hex": "6f0000001000000000000000017b226e223a317d0a"
   },
   {
    "name": "output-tail",
+   "kind": "output",
    "from": "holder",
-   "type": "o",
    "seq": 258,
-   "text": "без перевода строки",
-   "hex": "6f0000002c0000000000000102d0b1d0b5d0b720d0bfd0b5d180d0b5d0b2d0bed0b4d0b020d181d182d180d0bed0bad0b8"
+   "text": "хвост без перевода строки",
+   "hex": "6f000000370000000000000102d185d0b2d0bed181d18220d0b1d0b5d0b720d0bfd0b5d180d0b5d0b2d0bed0b4d0b020d181d182d180d0bed0bad0b8"
   },
   {
    "name": "ack",
+   "kind": "ack",
    "from": "owner",
-   "type": "r",
    "seq": 3,
    "hex": "72000000080000000000000003"
   },
   {
    "name": "input",
+   "kind": "input",
    "from": "owner",
-   "type": "i",
    "seq": 1,
    "text": "{\"type\":\"user\"}\n",
    "hex": "690000001800000000000000017b2274797065223a2275736572227d0a"
   },
   {
    "name": "close",
+   "kind": "close",
    "from": "owner",
-   "type": "c",
    "hex": "6300000000"
   },
   {
    "name": "kill",
+   "kind": "kill",
    "from": "owner",
-   "type": "k",
    "hex": "6b00000000"
   },
   {
    "name": "exit",
+   "kind": "exit",
    "from": "holder",
-   "type": "x",
    "json": {
+    "seq": 5,
     "code": 0,
     "signal": null,
     "stderr": "",
-    "last": 4,
     "left": 0
    },
-   "hex": "78000000367b22636f6465223a302c227369676e616c223a6e756c6c2c22737464657272223a22222c226c617374223a342c226c656674223a307d"
+   "hex": "78000000357b22736571223a352c22636f6465223a302c227369676e616c223a6e756c6c2c22737464657272223a22222c226c656674223a307d"
   },
   {
    "name": "refuse",
+   "kind": "refuse",
    "from": "holder",
-   "type": "e",
    "text": "bad_seq",
    "hex": "65000000076261645f736571"
   }
@@ -346,36 +388,114 @@
     "records": 1
    }
   ],
-  "first": {
-   "greet": {
-    "start": 1796300000000,
-    "acked": 0
+  "afterSave": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "stop": {
+     "after": 3
+    },
+    "ackSent": 1
    },
-   "sent": [
-    1,
-    2,
-    3
-   ],
-   "processed": 3,
-   "ackSent": 1
-  },
-  "second": {
-   "greet": {
-    "start": 1796300000000,
-    "acked": 1
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 1
+    },
+    "ackFirst": 3,
+    "sent": [
+     2,
+     3,
+     4
+    ],
+    "takes": [
+     "skip",
+     "skip",
+     "take"
+    ],
+    "ack": 4
    },
-   "sent": [
-    2,
-    3,
-    4
-   ],
-   "takes": [
-    "skip",
-    "skip",
-    "take"
-   ],
-   "ack": 4
+   "records": 5
   },
-  "records": 5
+  "afterSaveIdle": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "stop": {
+     "after": 3
+    },
+    "ackSent": 1
+   },
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 1
+    },
+    "ackFirst": 3,
+    "sent": [
+     2,
+     3
+    ],
+    "takes": [
+     "skip",
+     "skip"
+    ],
+    "exit": 4,
+    "exitTake": "take",
+    "ack": 4
+   },
+   "records": 4
+  },
+  "midUnit": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "stop": {
+     "at": 3,
+     "written": 2
+    },
+    "ackSent": 1
+   },
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 1
+    },
+    "ackFirst": 2,
+    "sent": [
+     2,
+     3,
+     4
+    ],
+    "takes": [
+     "skip",
+     "take",
+     "take"
+    ],
+    "ack": 4
+   },
+   "records": 5
+  }
  }
 }
