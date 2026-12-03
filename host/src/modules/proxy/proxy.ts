@@ -9,8 +9,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { PROXY_RULES, prefsGet, READ_MS, Refusal } from "@sb/protocol";
-import { limited, type Clock } from "../../core/clock.ts";
+import { PROXY_RULES, prefsGet, READ_MS, Refusal, within } from "@sb/protocol";
+import type { Clock } from "../../core/clock.ts";
 import type { HostApi, Module } from "../../core/contract.ts";
 import type { AccountsApi, Answered, Route } from "../accounts/contract.ts";
 import { enter, HOOK_SECRET, type Entered } from "./dialect.ts";
@@ -126,7 +126,7 @@ export function make(): Module {
   function loadRules(): Promise<ReturnType<typeof compile>> {
     loading ??= (async () => {
       try {
-        const r = await limited(host.clock, host.call(prefsGet, { scope: "fleet", prefix: RULES }), READ_MS, () => new Refusal("timeout", "нет ответа")).catch((e: unknown) => {
+        const r = await within(host.call(prefsGet, { scope: "fleet", prefix: RULES }), READ_MS, "нет ответа", host.clock).catch((e: unknown) => {
           const x = e as Refusal;
           throw refuse("rules_unavailable", `prefs.get ${RULES}: ${x.word ?? "offline"}${x.why ? ` — ${x.why}` : ""}`);
         });
@@ -372,7 +372,7 @@ export function make(): Module {
       server.close();
       server.closeIdleConnections();
       const idle = new Promise<void>((done) => server.once("close", () => done()));
-      await limited(host.clock, idle, STOP_MS, () => new Refusal("timeout", "вызовы не кончились")).catch(() => {
+      await within(idle, STOP_MS, "вызовы не кончились", host.clock).catch(() => {
         host.log.info("proxy_stop", { why: `незаконченных вызовов ${calls.size}: оборваны — claude повторит их` });
       });
       for (const c of calls) c.abort();

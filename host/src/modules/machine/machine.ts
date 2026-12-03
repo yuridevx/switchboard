@@ -4,8 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { filesPut, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
@@ -152,7 +151,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
     const waiting = [...hashes].filter((h) => existsSync(join(dir, h)));
     if (!waiting.length) return;
     const files = await Promise.all(waiting.map(async (hash) => ({ hash, size: (await stat(join(dir, hash))).size })));
-    const { upload } = await limited(host.clock, host.call(filesPut, { files }), SHIP_CALL_MS, () => new Refusal("timeout", `служба файлов не ответила за ${SHIP_CALL_MS / 1000} с`));
+    const { upload } = await within(host.call(filesPut, { files }), SHIP_CALL_MS, `служба файлов не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock);
     for (const [hash, url] of Object.entries(upload)) await storePut(url, await readFile(join(dir, hash)), AbortSignal.timeout(SHIP_CALL_MS));
     for (const hash of waiting) await unlink(join(dir, hash));
   };
@@ -174,7 +173,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
           continue;
         }
         if (b.lines.length && TALK_FILE.test(b.file)) await attach(b.lines);
-        if (b.lines.length) await limited(host.clock, host.call(logWrite, { file: b.file, pos: b.pos, lines: b.lines }), SHIP_CALL_MS, () => new Refusal("timeout", `служба не ответила за ${SHIP_CALL_MS / 1000} с`));
+        if (b.lines.length) await within(host.call(logWrite, { file: b.file, pos: b.pos, lines: b.lines }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock);
         else host.log.error("log_ship", { word: "line_too_long", why: `${b.file}: строка с места ${b.pos} длиннее пачки ${batch} байт — в историю флота не ушла` });
         // остановка оборвала запрос: место прежнее, новая машина пришлёт пачку снова
         if (stopped) break;

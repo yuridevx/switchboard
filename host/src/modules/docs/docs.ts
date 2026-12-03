@@ -15,8 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BRIEF_MAX, DOCS_BRIEF, docGet, docsChanged, docSession, type DocsFixed, type DocsLine, type DocsSkill, docStore, personOf, READ_MS, Refusal, SKILLS_PLUGIN, type WordAt } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { BRIEF_MAX, DOCS_BRIEF, docGet, docsChanged, docSession, type DocsFixed, type DocsLine, type DocsSkill, docStore, personOf, READ_MS, Refusal, SKILLS_PLUGIN, type WordAt, within } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import type { ChatApi } from "../chat/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -202,7 +201,7 @@ export function make(): Module {
       const project = s.spec.project;
       if (!project) return {};
       const tagsOf = () => s.spec.tags ?? [];
-      const ask = (): Promise<Want> => limited(host.clock, host.call(docSession, { project, tags: tagsOf() }), READ_MS, () => new Refusal("timeout", "служба документов не ответила в предел"));
+      const ask = (): Promise<Want> => within(host.call(docSession, { project, tags: tagsOf() }), READ_MS, "служба документов не ответила в предел", host.clock);
       const warn = (e: unknown, what: string) => host.log.warn("docs", { callsign: s.callsign, project, word: (e as Refusal).word ?? "offline", why: `${what} — ${(e as Error).message}` });
       const told = (why: string, t0: number, n: { fixed: number; gone?: number; skills: number; index: number }) => host.log.info("docs", { callsign: s.callsign, project, why, tags: tagsOf(), ...n, ms: host.clock.now() - t0 });
 

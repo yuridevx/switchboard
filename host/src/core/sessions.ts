@@ -1,6 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource } from "@sb/protocol";
-import { limited } from "./clock.ts";
+import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import { FLAGS } from "./flags.ts";
@@ -68,7 +67,7 @@ export function coreModule(k: Kernel): Module {
    *  Проекта нет — отказ называет «номер — имя»; флот не ответил — отказ словом: открытия «без проверки» нет. */
   async function project(v: unknown): Promise<void> {
     text(v);
-    const { projects } = await limited(k.clock, k.call(peopleList, {}), READ_MS, () => new Refusal("timeout", `проект ${String(v)} не проверен: флот не ответил за ${READ_MS / 1000} с`));
+    const { projects } = await within(k.call(peopleList, {}), READ_MS, `проект ${String(v)} не проверен: флот не ответил за ${READ_MS / 1000} с`, k.clock);
     if (!projects.some((p) => p.id === v)) throw new Refusal("no_project", `проекта ${String(v)} нет; есть: ${projects.map((p) => `${p.id} — ${p.name}`).join(", ") || "ни одного"}`);
   }
 
@@ -76,7 +75,7 @@ export function coreModule(k: Kernel): Module {
   async function docOf(parent: string): Promise<Spec | undefined> {
     const here = k.sessions.get(parent);
     if (here) return here.rec.spec;
-    const { sessions } = await limited(k.clock, k.call(fleetList, { machine: machineOf(parent)!, full: true }), READ_MS, () => new Refusal("timeout", `документ родителя ${parent} не прочитан: флот не ответил за ${READ_MS / 1000} с`));
+    const { sessions } = await within(k.call(fleetList, { machine: machineOf(parent)!, full: true }), READ_MS, `документ родителя ${parent} не прочитан: флот не ответил за ${READ_MS / 1000} с`, k.clock);
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
@@ -127,7 +126,7 @@ export function coreModule(k: Kernel): Module {
   async function keptUpto(src: Session, upto: number): Promise<string> {
     const next = src.rec.talk ? k.talk.at(src.rec.talk, upto + 1) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
-    const said = (((await limited(k.clock, sdk(src.facade(self), "getSessionMessages", { includeSystemMessages: true }) as Promise<Said[]>, REWIND_MS, () => new Refusal("sdk_error", `${src.callsign}: харнес не отдал разговор за ${REWIND_MS / 1000} с`))) ?? []) as Said[]).filter((m) => !m.parent_tool_use_id);
+    const said = (((await within(sdk(src.facade(self), "getSessionMessages", { includeSystemMessages: true }) as Promise<Said[]>, REWIND_MS, () => new Refusal("sdk_error", `${src.callsign}: харнес не отдал разговор за ${REWIND_MS / 1000} с`), k.clock)) ?? []) as Said[]).filter((m) => !m.parent_tool_use_id);
     const at = said.findIndex((m) => m.uuid === next.id);
     const kept = at < 0 ? undefined : said.slice(0, at).filter((m) => m.type !== "system").at(-1)?.uuid;
     if (!kept) throw new Refusal("not_found", `${src.callsign}: в памяти харнеса нет сообщения записи ${upto + 1} или перед ним пусто`);
@@ -311,7 +310,7 @@ export function coreModule(k: Kernel): Module {
       const api = s.facade(self);
       if (!live(api)) throw new Refusal("stopped", `session.rewind ${to}: сессия ${api.state}`);
       const step = <T>(name: string, ...a: unknown[]) =>
-        limited(k.clock, sdk(api, name, ...a) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${REWIND_MS / 1000} с`));
+        within(sdk(api, name, ...a) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${REWIND_MS / 1000} с`), k.clock);
       const said = ((await step<Said[]>("getSessionMessages", { includeSystemMessages: true })) ?? []).filter((m) => !m.parent_tool_use_id);
       const at = upto ? said.findIndex((m) => m.uuid === upto) : 0;
       if (at < 0) throw new Refusal("not_found", `session.rewind ${to}: сообщения ${upto} в разговоре нет`);
@@ -359,7 +358,7 @@ export function coreModule(k: Kernel): Module {
       if (method === "reload") {
         // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
         const step = (name: string, ...a: unknown[]) =>
-          limited(k.clock, sdk(s, name, ...a), RELOAD_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${RELOAD_MS / 1000} с`));
+          within(sdk(s, name, ...a), RELOAD_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${RELOAD_MS / 1000} с`), k.clock);
         const { mcpServers = [] } = ((await step("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
         await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => step("reconnectMcpServer", m.name)));
         return {};
