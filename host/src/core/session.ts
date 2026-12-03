@@ -283,9 +283,12 @@ export class Session {
     const read = (async () => {
       try {
         for await (const step of run.wire.steps) this.step(run, step);
-      } catch {
-        // поток сломался раньше процесса: чистый перезапуск через выход
-        if (!run.closing) (await hold).destroy();
+      } catch (e) {
+        // поток сломался раньше процесса: чистый перезапуск через выход; причина — в журнал, иначе виден только выход
+        if (!run.closing) {
+          k.log.warn("steps_failed", { callsign: this.callsign, why: (e as Error)?.message ?? String(e), stack: (e as Error)?.stack });
+          (await hold).destroy();
+        }
       }
     })();
     // выход — от держателя, дочитать остаток — не дольше ступени
