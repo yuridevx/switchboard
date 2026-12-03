@@ -1,6 +1,6 @@
 package main
 
-// Сборка Host на диске: host/<сборка>/ — архив по ссылке плана, сверенный sha256 и распакованный; есть package-lock.json — npm ci;
+// Сборка Host на диске: host/<сборка>/ — архив по ссылке плана, скачанный потоком, сверенный sha256 и распакованный; есть package-lock.json — npm ci;
 // build.sha256 — метка готовой сборки. Готовая сборка ставится с диска, без ссылки: ссылка из плана живёт час. host/data — данные Host.
 import (
 	"archive/tar"
@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,23 +37,27 @@ func (k *Keeper) installed(build int) (string, error) {
 // errNoLink — сборки нет на диске, а в плане нет ссылки: план с диска.
 var errNoLink = errors.New("сборки нет на диске и нет ссылки")
 
-// installHost — сборка плана готова на диске. План без sha256 архива не исполняется: метка на диске сверяется только с ним.
-func (k *Keeper) installHost(p plan) (string, error) {
-	if p.Host.Sha256 == "" {
-		return "", fmt.Errorf("download_failed: в плане нет sha256 архива Host %d", p.Build)
+// installHost — сборка плана готова на диске: что лежит с нужным отпечатком, не качается; иначе архив потоком на диск, сверка, распаковка,
+// npm ci. План без sha256 архива не исполняется: метка на диске сверяется только с ним. Архив на диске не остаётся.
+func (k *Keeper) installHost(build int, f planFile) (string, error) {
+	if f.Sha256 == "" {
+		return "", fmt.Errorf("download_failed: в плане нет sha256 архива Host %d", build)
 	}
-	dir := filepath.Join(k.hostDir(), strconv.Itoa(p.Build))
+	dir := filepath.Join(k.hostDir(), strconv.Itoa(build))
 	stamp := filepath.Join(dir, "build.sha256")
-	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == p.Host.Sha256 {
+	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == f.Sha256 {
 		return dir, nil
 	}
-	if p.Host.URL == "" {
+	if f.URL == "" {
 		return "", errNoLink
 	}
 	os.RemoveAll(dir)
-	b, err := k.fetch(fmt.Sprintf("Host %d", p.Build), p.Host)
+	os.MkdirAll(k.hostDir(), 0o700)
+	archive := dir + ".tgz"
+	defer os.Remove(archive)
+	err := k.fetch(fmt.Sprintf("Host %d", build), f, archive)
 	if err == nil {
-		if err = unpack(b, dir); err != nil {
+		if err = unpack(archive, dir); err != nil {
 			err = fmt.Errorf("download_failed: распаковка: %v", err)
 		}
 	}
@@ -60,45 +65,119 @@ func (k *Keeper) installHost(p plan) (string, error) {
 		err = k.setup(dir)
 	}
 	if err == nil {
-		err = os.WriteFile(stamp, []byte(p.Host.Sha256+"\n"), 0o600)
+		err = os.WriteFile(stamp, []byte(f.Sha256+"\n"), 0o600)
 	}
 	if err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
-	k.note("installed", "build", p.Build)
+	k.note("installed", "build", build)
 	return dir, nil
 }
 
-// fetch — файл по ссылке за предел, сверенный sha256. В ошибке нет ссылки: её подпись — секрет.
-func (k *Keeper) fetch(what string, f planFile) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(k.ctx, k.o.Download)
+// beat — чтение потока скачивания: каждый пришедший кусок отодвигает предел простоя.
+type beat struct {
+	r    io.Reader
+	idle *time.Timer
+	d    time.Duration
+}
+
+func (b beat) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if n > 0 {
+		b.idle.Reset(b.d)
+	}
+	return n, err
+}
+
+// fetch — файл по ссылке потоком в dst, sha256 считается на лету. Предел — на простой потока, а не на весь файл. Не скачался или отпечаток
+// не сошёлся — файла на диске нет. В ошибке нет ссылки: её подпись — секрет.
+func (k *Keeper) fetch(what string, f planFile, dst string) error {
+	ctx, cancel := context.WithCancel(k.ctx)
 	defer cancel()
+	idle := time.AfterFunc(k.o.Download, cancel)
+	defer idle.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("download_failed: GET %s: ссылка не разобрана", what)
+		return fmt.Errorf("download_failed: GET %s: ссылка не разобрана", what)
 	}
-	var b []byte
+	sum := sha256.New()
 	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("download_failed: GET %s: %d", what, resp.StatusCode)
+			return fmt.Errorf("download_failed: GET %s: %d", what, resp.StatusCode)
 		}
-		b, err = io.ReadAll(resp.Body)
+		var out *os.File
+		if out, err = os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755); err == nil {
+			_, err = io.Copy(io.MultiWriter(out, sum), beat{resp.Body, idle, k.o.Download})
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+		}
 	}
 	if err != nil {
+		os.Remove(dst)
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, fmt.Errorf("download_failed: GET %s: %v", what, err)
+		if ctx.Err() != nil && k.ctx.Err() == nil {
+			return fmt.Errorf("download_failed: GET %s: поток стоял %v", what, k.o.Download)
+		}
+		return fmt.Errorf("download_failed: GET %s: %v", what, err)
 	}
-	sum := sha256.Sum256(b)
-	if got := hex.EncodeToString(sum[:]); got != f.Sha256 {
-		return nil, fmt.Errorf("download_failed: sha256 %s — в плане %s, у файла %s", what, f.Sha256, got)
+	if got := hex.EncodeToString(sum.Sum(nil)); got != f.Sha256 {
+		os.Remove(dst)
+		return fmt.Errorf("download_failed: sha256 %s — в плане %s, у файла %s", what, f.Sha256, got)
 	}
-	return b, nil
+	return nil
+}
+
+// hostEnv — окружение Host сборки: с ним идут и запуск, и проверка. SB_BOOT — метка загрузки ОС: по ней Host сверяет записи о процессах
+// своих сессий.
+func (k *Keeper) hostEnv(build int) []string {
+	me, _ := os.Executable()
+	return append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
+		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.hostData(), "SB_HOLDER="+me, "SB_BOOT="+hold.Boot())
+}
+
+// checkHost — проверка сборки до остановки прежней: node <сборка>/src/main.ts --check с окружением запуска. Годна — код 0 и строка JSON
+// {"ok":true}; не годна — {"ok":false,"why"}; не ответила за предел — отказ.
+func (k *Keeper) checkHost(build int, dir string) error {
+	os.MkdirAll(k.hostData(), 0o700)
+	ctx, cancel := context.WithTimeout(k.ctx, k.o.Check)
+	defer cancel()
+	c := exec.CommandContext(ctx, k.node(), filepath.Join(dir, "src", "main.ts"), "--check")
+	c.Env, c.Dir, c.WaitDelay = k.hostEnv(build), k.hostData(), waitDelay
+	hold.Detached(c) // своя группа, без окна: у службы консоли нет
+	out, err := c.Output()
+	if k.ctx.Err() != nil {
+		return k.ctx.Err()
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("check_failed: проверка Host %d не ответила за %v", build, k.o.Check)
+	}
+	var r struct {
+		Ok  bool   `json:"ok"`
+		Why string `json:"why"`
+	}
+	text := strings.TrimSpace(string(out))
+	if json.Unmarshal([]byte(text), &r) != nil || err != nil || !r.Ok {
+		if r.Why == "" {
+			r.Why = fmt.Sprintf("ответ «%s» (%v)", lastBytes(text, 2000), err)
+		}
+		return fmt.Errorf("check_failed: Host %d не прошёл проверку: %s", build, r.Why)
+	}
+	return nil
+}
+
+// lastBytes — конец строки не длиннее max байт.
+func lastBytes(s string, max int) string {
+	if len(s) > max {
+		return s[len(s)-max:]
+	}
+	return s
 }
 
 // fileSha — sha256 файла.
@@ -116,8 +195,13 @@ func fileSha(path string) (string, error) {
 }
 
 // unpack — tar.gz в dir: только файлы и папки, только внутри dir.
-func unpack(b []byte, dir string) error {
-	zr, err := gzip.NewReader(bytes.NewReader(b))
+func unpack(archive, dir string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
 	if err != nil {
 		return err
 	}
@@ -175,11 +259,7 @@ func (k *Keeper) setup(dir string) error {
 		return fmt.Errorf("setup_failed: npm ci не завершился за %v", k.o.Stop)
 	}
 	if err != nil {
-		text := strings.TrimSpace(out.String())
-		if len(text) > 2000 {
-			text = text[len(text)-2000:]
-		}
-		return fmt.Errorf("setup_failed: npm ci: %v: %s", err, text)
+		return fmt.Errorf("setup_failed: npm ci: %v: %s", err, lastBytes(strings.TrimSpace(out.String()), 2000))
 	}
 	return nil
 }

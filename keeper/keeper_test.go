@@ -70,8 +70,8 @@ func TestSavedPlanRunsWithoutNetwork(t *testing.T) {
 	asks := s.f.asksN()
 	s.conf("http://127.0.0.1:1") // флота нет
 	k2 := s.start()
-	s.until("Host сборки 1 поднят с диска", func() bool { return s.n("host_start") == 2 })
-	if h, ok := heldOf(s.home, "host"); !running(k2, 1)() || !ok || h.Pid == old.Pid {
+	s.until("Host сборки 1 поднят с диска", func() bool { return s.n("host_start") == 2 && running(k2, 1)() })
+	if h, ok := heldOf(s.home, "host"); !ok || h.Pid == old.Pid {
 		t.Fatalf("Host с диска: %+v, был pid %d", h, old.Pid)
 	}
 	if s.f.asksN() != asks {
@@ -126,8 +126,8 @@ func TestFirstCrashRestartsOnce(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "crashonce", nil))
 	k := s.start()
-	s.until("Host поднят после падения", func() bool { return s.n("host_start") == 2 })
-	if !running(k, 1)() || s.n("host_failed") > 0 {
+	s.until("Host поднят после падения", func() bool { return s.n("host_start") == 2 && running(k, 1)() })
+	if s.n("host_failed") > 0 {
 		t.Fatal("одно падение записано как failed")
 	}
 }
@@ -660,7 +660,9 @@ func TestHolderRefusesBadKey(t *testing.T) {
 // Путь архива наружу папки сборки — отказ.
 func TestUnpackRefusesPathOutside(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "build")
-	if err := unpack(tgz(map[string]string{"../evil.txt": "x"}), dir); err == nil || !strings.Contains(err.Error(), "вне папки") {
+	archive := filepath.Join(t.TempDir(), "a.tgz")
+	os.WriteFile(archive, tgz(map[string]string{"../evil.txt": "x"}), 0o600)
+	if err := unpack(archive, dir); err == nil || !strings.Contains(err.Error(), "вне папки") {
 		t.Fatalf("распаковка наружу: %v", err)
 	}
 	if fileExists(filepath.Join(filepath.Dir(dir), "evil.txt")) {
