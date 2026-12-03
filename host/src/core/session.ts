@@ -153,6 +153,12 @@ export class Session {
     this.k.send({ type: "session.state", callsign: this.callsign, row: r });
   }
 
+  /** Сессию нельзя вести: причина — в журнал и в состояние; процесс не запускается. */
+  fail(why: string): void {
+    this.k.log.error("session_failed", { callsign: this.callsign, why });
+    this.setState("failed", why);
+  }
+
   private setState(state: SessionState, error?: string): void {
     if (this.state === state) return;
     const was = this.state;
@@ -269,7 +275,7 @@ export class Session {
     const opened = new Promise<void>((r) => (open = r));
     // процесс харнеса у держателя: команду называет движок; процесс, переживший подмену Host, не поднимается заново — к нему подключаются
     const onHold = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
-      const h = kind === "attach" ? k.holders.attach(this.callsign) : k.holders.spawn({ id: this.callsign, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
+      const h = kind === "attach" ? k.holders.attach(rec.serial) : k.holders.spawn({ id: rec.serial, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
       held(h);
       return h;
     };

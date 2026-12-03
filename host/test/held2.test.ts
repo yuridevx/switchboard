@@ -74,7 +74,7 @@ describe("поддельный держатель v2 говорит по дог�
   let by: HeldBy & { left: FakeHeld[] };
   let procs: Proc[] = [];
   const held = async (o: { pid?: number; key?: string } = {}): Promise<Proc> => {
-    by = { ops: [], left: [], gone: (p) => (by.left.push(p), signal()), v2: true, boot: "3e1f0c5a-boot", start: () => START };
+    by = { ops: [], left: [], gone: (p) => (by.left.push(p), signal()), boot: "3e1f0c5a-boot", start: () => START };
     const p = await new Proc(by, "s-6f1c2a9e-0b7d-4c3a-9e2f-5d8a1b4c7e90", o.pid ?? 4101, { key: o.key ?? "6b6579" }).listen();
     procs.push(p);
     return p;
@@ -212,7 +212,7 @@ describe("поддельный держатель v2 говорит по дог�
 
   it("прежний и новый держатели рядом: каждый говорит своим протоколом, запись прежнего — без proto", async () => {
     const p = await held();
-    const old = await new Proc({ ...by, v2: false }, "site@laptop", 4200).listen();
+    const old = await new Proc(by, "site@laptop", 4200, { old: true }).listen();
     procs.push(old);
     expect(old.file).toEqual({ id: "site@laptop", owner: "host", pid: 4200, port: old.port, key: old.key });
     expect("proto" in old.file).toBe(false);

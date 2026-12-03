@@ -59,7 +59,7 @@ export class FakeQuery {
     })();
   }
 
-  /** process id канала keeper: callsign сессии */
+  /** id процесса у держателя: постоянный номер сессии */
   get id(): string | undefined {
     return (this.proc as unknown as { id?: string } | null)?.id;
   }
@@ -215,9 +215,12 @@ export class FakeSdk {
     return { code: 0, out: "" };
   };
 
+  /** позывной сессии по её постоянному номеру: ставит стенд */
+  who: (serial: string) => string | undefined = () => undefined;
+
   /** Все query() сессии по порядку запуска. */
   of(callsign: string): FakeQuery[] {
-    return this.queries.filter((q) => q.id === callsign);
+    return this.queries.filter((q) => q.id !== undefined && (this.who(q.id) ?? q.id) === callsign);
   }
 
   /** Нынешний query() сессии. */
