@@ -619,7 +619,6 @@ describe("документы: замечания к версии", () => {
     ["имя", `<p id="step">раз</p><p id="step">два</p>`],
     ["скрипт", `<script src="https://cdn.example.com/lib.js"></script><p>текст</p>`],
     ["подпорка", "<p>Сначала думай по шагам, потом пиши.</p>"],
-    ["история", "<p>Раньше было три шага, теперь два.</p>"],
     ["запреты", "<ul><li>Не трогай карту</li><li>Не меняй шаг</li><li>Не пиши в журнал</li></ul>"],
     ["повтор", "<p>Удар идёт первым кадром и не прерывается уворотом.</p><p>Удар идёт первым кадром и не прерывается уворотом.</p>"],
   ])("признак «%s»: замечание есть, запись проходит", async (sign, body, head) => {
@@ -630,12 +629,34 @@ describe("документы: замечания к версии", () => {
   });
 
   // чьё: код
-  it("признак «повтор»: те же слова уже закреплены в другом документе — замечание с частью", async () => {
+  it("признак «копия»: те же слова уже закреплены в другом документе — замечание с частью", async () => {
     const s = await fleet();
     await fixedPlan(s);
     const r = result<Stored>(await put(s, "dodge", page(el("d1", P1), { title: "Уворот", place: "fight/dodge" }), { words: WORDS }));
-    expect(r.notes).toEqual([expect.objectContaining({ sign: "повтор", part: "d1" })]);
+    expect(r.notes).toEqual([expect.objectContaining({ sign: "копия", part: "d1" })]);
     expect(r.notes[0]!.text).toContain("plan");
+  });
+
+  // дизайн «Проверки вместо просьб» — чьё: слово пользователя 2 дек. («я должен проверять рисунки, а не текст»): рисунок есть,
+  // а смысл остался в абзацах — проверка рисунка молчала, человек нажимал «Перерисовать»
+  it("признак «текст»: в секции на слово рядом с рисунком больше 300 знаков текста и больше, чем на рисунке, — замечание с числами; запись проходит", async () => {
+    const s = await fleet();
+    const LINE = "Уворот не прерывает удар, который уже начат: игрок видит замах до конца и получает урон в срок.";
+    const r = result<Stored>(await put(s, "plan", page(el("p1", P1, "", [LINE, LINE.replace("Уворот", "Рывок"), LINE.replace("Уворот", "Прыжок"), LINE.replace("Уворот", "Блок")])), { words: WORDS }));
+    expect(r.rev).toBe(1);
+    const note = r.notes.find((n) => n.sign === "текст");
+    expect(note).toMatchObject({ part: "p1" });
+    expect(note!.text).toMatch(/в секции 3\d\d знаков текста вне рисунка при 0 на нём/);
+  });
+
+  // чьё: замер 3 дек. — секции с текстом рядом с рисунком до 281 знака человек принял: мера на них молчит
+  it("признак «текст» молчит: короткий текст рядом с рисунком; тот же длинный текст в пояснениях узлов; текста меньше, чем подписей", async () => {
+    const s = await fleet();
+    const LINE = "Уворот не прерывает удар, который уже начат: игрок видит замах до конца и получает урон в срок.";
+    const none = async (doc: string, html: string) => expect(signs(result<Stored>(await put(s, doc, html, { words: WORDS })).notes)).not.toContain("текст");
+    await none("short", page(el("s1", P1, "", [LINE, LINE.replace("Уворот", "Рывок")])));
+    const tips = [LINE, LINE.replace("Уворот", "Рывок"), LINE.replace("Уворот", "Прыжок"), LINE.replace("Уворот", "Блок")].map((t, n) => `<g data-tip="${t}"><text>узел ${n}</text></g>`).join("");
+    await none("tips", page(el("t1", P2, "", [], `<svg viewBox="0 0 360 200">${tips}</svg>`)));
   });
 
   // чьё: код
@@ -809,7 +830,7 @@ describe("разбор файла страницы", () => {
       `<p data-part="p2" data-held="чушь">Замена</p>`,
     ]));
     expect(p.parts).toEqual([
-      { id: "s1", words: "## Уворот\nУворот не прерывает удар", block: true, held: "etalon", instead: "s0" },
+      { id: "s1", words: "## Уворот\nУворот не прерывает удар", block: true, held: "etalon", instead: "s0", pic: 0, out: "УворотУворот не прерывает удар".length },
       { id: "n1", words: "Узел боя ждёт уворот", block: false },
       { id: "p1", words: "Показ чужой части", block: false },
       { id: "p2", words: "Замена", block: false },
