@@ -1,6 +1,7 @@
 // Процесс Host. Всё о машине — из окружения, его ставит Keeper (для запуска руками — те же переменные):
 //   SB_HOME — папка флота (~/.switchboard2/<флот>): в ней machine.key и procs/ держателей; SB_DATA — папка данных Host (по умолчанию <SB_HOME>/host/data);
 //   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл keeper для `keeper hold`;
+//   SB_BOOT — метка загрузки ОС от Keeper: по ней сверяются записи о процессах сессий;
 //   SB_AGY — готовый файл agy: без него Host сам качает закреплённый выпуск в папку данных.
 // Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора: одна строка JSON, код 0 или 1; на диск не пишет.
 // stdout Host читает Keeper: в него идёт одна строка «готов». Остальное Host пишет в журнал машины сам; причина отказа старта — ещё и в stderr.
@@ -50,7 +51,7 @@ function options() {
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
     agy: agy.file,
     // держатель берёт папку флота только из SB_HOME: файлы procs/ лежат в ней
-    holders: realHolders(home, env.SB_HOLDER, realClock),
+    holders: realHolders(home, env.SB_HOLDER, env.SB_BOOT, realClock),
     // часы одни на Host: ядро, команда claude и держатели
     clock: realClock,
     exit: (code: number) => process.exit(code),

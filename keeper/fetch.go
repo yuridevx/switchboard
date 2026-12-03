@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"switchboard/keeper/hold"
 )
 
 // installed — папка готовой сборки на диске.
@@ -160,15 +162,15 @@ func (k *Keeper) setup(dir string) error {
 	x := exec.Command(c[0], c[1:]...)
 	var out bytes.Buffer
 	x.Dir, x.WaitDelay, x.Stdout, x.Stderr = dir, waitDelay, &out, &out
-	t := newTree(x, false)
+	t := hold.NewTree(x, false)
 	err := x.Start()
 	if err == nil {
-		t.adopt(x.Process)
-		stop := context.AfterFunc(ctx, t.kill) // снятие — только после adopt: дерево уже известно
+		t.Adopt(x.Process)
+		stop := context.AfterFunc(ctx, t.Kill) // снятие — только после adopt: дерево уже известно
 		err = x.Wait()
 		stop()
 	}
-	t.reap()
+	t.Reap()
 	if ctx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("setup_failed: npm ci не завершился за %v", k.o.Stop)
 	}

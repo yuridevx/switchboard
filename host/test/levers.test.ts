@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HOLD } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import type { Held2 } from "../stand/held2.ts";
-import { crashed, FakeHolders, signal, stand, until, type Stand } from "../stand/index.ts";
+import { crashed, FakeHolders, serialOf, signal, stand, until, type Stand } from "../stand/index.ts";
 import { Owner } from "../stand/owner.ts";
 
 const CS = "site@laptop";
@@ -24,7 +24,7 @@ describe("рычаг «обрыв Host» у поддельного держат�
   // чьё: дизайн потока 7, блок «Рычаги» — держатель перестаёт слышать хозяина, как при смерти Host
   it("держатель по договору: после названной единицы подтверждения и ввод хозяина не слышны, вывод ему идёт; прежний ключ отвергнут, новому хозяину — заново после подтверждённого", async () => {
     holders = new FakeHolders();
-    const p = await holders.addProcess(CS, { v2: true });
+    const p = await holders.addProcess(CS);
     const w = p.wire as Held2;
     const key = p.key;
     const zombie = new Owner(p.port).key(key);
@@ -42,7 +42,7 @@ describe("рычаг «обрыв Host» у поддельного держат�
     expect([w.acked, w.missed, w.in, p.inputs.length]).toEqual([1, 3, 0, 0]);
     expect(await new Owner(p.port).key(key).refusal()).toBe("bad_key");
     expect(p.file.key).not.toBe(key);
-    const next = new Owner(p.port).key(p.file.key);
+    const next = new Owner(p.port).key(String(p.file.key));
     expect(await next.greet()).toMatchObject({ proto: HOLD.proto, acked: 1, in: 0 });
     await until(() => next.seqs().length === 2, "новому хозяину — заново");
     expect(next.seqs()).toEqual([2, 3]);
@@ -52,15 +52,15 @@ describe("рычаг «обрыв Host» у поддельного держат�
   it("обрыв с названного момента — у всех держателей стенда; вход держателей оборванного ядра заглушён, у нового — прежний", async () => {
     holders = new FakeHolders();
     const old = holders.view();
-    const a = await holders.addProcess("a@laptop");
-    const b = await holders.addProcess("b@laptop", { v2: true });
+    const a = await holders.addProcess("a@laptop", { old: true });
+    const b = await holders.addProcess("b@laptop");
     const keys = [a.key, b.key];
     old.cut();
     holders.cut();
     expect([a.key, b.key].some((k) => keys.includes(k))).toBe(false);
-    expect(old.files()).toEqual([]);
+    expect(old.records()).toEqual([]);
     await expect(old.spawn({ id: "c@laptop", command: "claude", args: [] })).rejects.toThrow("оборван");
-    expect(holders.view().files().map((f) => f.id)).toEqual(["a@laptop", "b@laptop"]);
+    expect(holders.view().records().map((r) => r.id)).toEqual(["a@laptop", serialOf("b@laptop")]);
     expect(holders.spawns).toEqual([]);
   });
 });
@@ -75,6 +75,8 @@ describe("рычаг «обрыв Host»: новый Host на копии пап
     await st.turn(CS, [said("ответ")]);
     const before = st.talk();
     expect(before.map((r) => r.kind)).toEqual(["in", "out", "end"]);
+    // обрыв — после того как держатель получил подтверждения: неподтверждённое он отдал бы новому хозяину заново
+    await until(() => proc.buffered === 0, "вывод подтверждён хозяином");
     st.cut();
     // прежнее ядро живо на своей папке и ввод принимает, но держатель его не слышит
     expect(await st.request("message", { to: CS, text: "от прежнего ядра" })).toMatchObject({ ok: true });
@@ -92,14 +94,15 @@ describe("рычаг «обрыв Host»: новый Host на копии пап
     await next.turn(CS);
     expect(next.talk().length).toBeGreaterThan(before.length);
     // прежнее ядро к держателям не возвращается: записей не видит, запуск от него отвергнут
-    expect(st.kernel.holders.files()).toEqual([]);
-    expect(next.kernel.holders.files().map((f) => f.id)).toEqual([CS]);
+    expect(st.kernel.holders.records()).toEqual([]);
+    expect(next.kernel.holders.records().map((r) => r.id)).toEqual([s.rec.serial]);
   });
 
   it("обрыв посреди записей разговора: копия снята сразу после названной записи — у нового Host их ровно столько, прежнее ядро дописывает своё", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     await st.open("site");
-    const crash = crashed(st, { modules: [chat()], when: () => st.talk().length === 2 });
+    // новый Host не запущен: запущенный получил бы от держателя неподтверждённый итог хода заново и дописал бы свою запись
+    const crash = crashed(st, { modules: [chat()], start: false, when: () => st.talk().length === 2 });
     await st.request("message", { to: CS, text: "раз" });
     await st.settle(CS);
     await st.turn(CS, [said("ответ")]);
@@ -113,8 +116,9 @@ describe("рычаг «перезагрузка»", () => {
   // чьё: дизайн потока 7, блок «Рычаги» — процессы сняты без прощания, записи остались, на прежнем порту — чужой
   it("процессов нет, записи остались: у держателя по договору — с меткой прежней загрузки, у прежнего — как есть; на порту первой записи — чужой слушатель; новый держатель под тем же id заменяет запись", async () => {
     holders = new FakeHolders();
-    const a = await holders.addProcess("a@laptop");
-    const b = await holders.addProcess("b@laptop", { v2: true });
+    const a = await holders.addProcess("a@laptop", { old: true });
+    const b = await holders.addProcess("b@laptop");
+    const B = serialOf("b@laptop");
     const files = holders.files();
     await holders.reboot();
     expect([a.alive, b.alive, holders.procs.size]).toEqual([false, false, 0]);
@@ -133,9 +137,9 @@ describe("рычаг «перезагрузка»", () => {
     let refused = false;
     dead.on("error", () => ((refused = true), signal()));
     await until(() => refused, "порт снятого держателя закрыт");
-    await holders.spawn({ id: "b@laptop", command: "claude", args: [] });
-    expect(holders.files().map((f) => [f.id, f.pid])).toEqual([["b@laptop", holders.procs.get("b@laptop")!.pid], ["a@laptop", a.pid]]);
-    expect(holders.procs.get("b@laptop")!.pid).not.toBe(b.pid);
+    await holders.spawn({ id: B, command: "claude", args: [] });
+    expect(holders.files().map((f) => [f.id, f.pid])).toEqual([[B, holders.procs.get(B)!.pid], ["a@laptop", a.pid]]);
+    expect(holders.procs.get(B)!.pid).not.toBe(b.pid);
   });
 
   // чьё: код — сессия, чей процесс снят, запускается заново возобновлением разговора; чужой слушатель Host не закрывает

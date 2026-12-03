@@ -38,7 +38,9 @@ func TestLatePlanReplyDoesNotRollBack(t *testing.T) {
 	s.f.push(map[string]any{"type": "host.restart"})
 	s.until("перезапуск по запросу исполнен", func() bool { return s.f.ledgerHas("host.restarted", "") })
 	s.until("Host работает", func() bool { return stateOf(k).Host.State == "running" })
-	if h, _ := heldOf(s.home, "host"); stateOf(k).Host.Build != 2 || h.Tag != "2" {
-		t.Fatalf("поздний ответ о плане сборки 1 откатил Host: сборка %d, держатель сборки %s — ждали 2", stateOf(k).Host.Build, h.Tag)
+	// сборка работающего держателя — в parts.json, при старте его записи о процессе
+	h, _ := heldOf(s.home, "host")
+	if p := partsOf(s.home)["host"]; stateOf(k).Host.Build != 2 || p.Build != 2 || p.Start != h.Start {
+		t.Fatalf("поздний ответ о плане сборки 1 откатил Host: сборка %d, держатель %+v сборки %d — ждали 2", stateOf(k).Host.Build, h, p.Build)
 	}
 }

@@ -1,73 +1,87 @@
-// Держатели процессов claude. Протокол заморожен, им же говорит keeper: TCP на 127.0.0.1, кадры [тип 1 байт][длина 4 байта, big-endian][данные].
-//   хозяин → держатель: a ключ (первым), i ввод, c закрыть ввод, k убить дерево процесса
-//   держатель → хозяин: h {pid, buffered}, o вывод, x {code, signal, stderr, os_stop?}, e слово отказа
+// Держатели процессов сессий глазами Host: хозяин по договору держателя (protocol/src/wire.ts, комментарий «Держатель»). Кадры и их разбор —
+// только функциями договора. Ключ с номером протокола, приветствие за срок, вывод кусками с номерами и подтверждением, ввод целыми
+// строками с номерами после приветствия; выход — последняя нумерованная единица.
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
+import { HOLD, HoldExit, HoldGreet, ProcRecord, holdAdopt, holdFrame, holdFrames, holdReader, holdUnit, parseHoldUnit, type HoldCursor } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 
-/** Файл держателя procs/<id>.json. */
-export type HoldFile = { id: string; owner: string; pid: number; port: number; key: string };
+/** Запись о процессе procs/<id>.json; id — постоянный номер сессии. */
+export type HoldFile = ProcRecord;
+/** Запись procs/ глазами ядра. file — держатель этой загрузки и этого протокола: к нему подключаются. Иначе off: stale — запись прежней
+ *  загрузки, её процесс мёртв; foreign — запись другого протокола или не по договору: процесс может быть жив, подключаться нельзя. */
+export type HoldSeen = { id: string; pid?: number; file?: HoldFile; off?: { word: "stale" | "foreign"; why: string } };
 export type HoldSpec = { id: string; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> };
-export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; files(): HoldFile[] };
-/** Выход процесса: кадр держателя или слова о том, что держателя нет. */
-export type Exit = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean };
+export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; records(): HoldSeen[] };
+/** Выход процесса: кадр держателя или слова о том, что держателя нет. word — слово отказа держателя или договора; left — сколько процессов
+ *  осталось в группе ОС после снятия. */
+export type Exit = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean; word?: string; left?: number };
+/** Приветствие держателя глазами ядра: старт держателя, последний подтверждённый кусок вывода и последняя принятая строка ввода. */
+export type Hello = { start: number; acked: number; in: number };
 
-/** Держатель читает кадр до 4 МиБ: длинный ввод идёт кусками. */
-const INPUT_CHUNK = 1 << 20;
 const SPAWN_MS = 30_000;
+const F = HOLD.frames;
+const utf8 = (b: Uint8Array) => Buffer.from(b).toString("utf8");
+const json = (x: unknown) => new TextEncoder().encode(JSON.stringify(x));
 
-export function frame(type: string, data: string | Buffer = ""): Buffer {
-  const body = Buffer.from(data);
-  const head = Buffer.alloc(5);
-  head.write(type, "latin1");
-  head.writeUInt32BE(body.length, 1);
-  return Buffer.concat([head, body]);
-}
-
-/** Режет поток байт на кадры. */
-export function frames(on: (type: string, data: Buffer) => void): (chunk: Buffer) => void {
-  let buf = Buffer.alloc(0);
-  return (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
-    while (buf.length >= 5 && buf.length >= 5 + buf.readUInt32BE(1)) {
-      const end = 5 + buf.readUInt32BE(1);
-      on(String.fromCharCode(buf[0]!), buf.subarray(5, end));
-      buf = buf.subarray(end);
-    }
-  };
+/** Запись procs/ против договора и нынешней загрузки. boot — метка загрузки ОС от Keeper: непрозрачная строка, сравнивается на равенство. */
+export function seen(raw: unknown, boot: string | undefined): HoldSeen | null {
+  const r = raw as { id?: unknown; owner?: unknown; pid?: unknown; proto?: unknown } | null;
+  if (!r || typeof r.id !== "string" || r.owner !== "host") return null;
+  const base = { id: r.id, ...(typeof r.pid === "number" ? { pid: r.pid } : {}) };
+  const off = (word: "stale" | "foreign", why: string): HoldSeen => ({ ...base, off: { word, why } });
+  if (r.proto !== HOLD.proto) return off("foreign", `запись держателя протокола ${r.proto ?? "без номера"}, а Host говорит ${HOLD.proto}`);
+  const rec = ProcRecord.safeParse(raw);
+  if (!rec.success) return off("foreign", `запись держателя не по договору: ${rec.error.issues[0]?.path.join(".")}`);
+  if (boot === undefined) return off("foreign", "нет SB_BOOT — метки загрузки от Keeper: запись не сверить");
+  if (rec.data.boot !== boot) return off("stale", "запись прежней загрузки системы");
+  return { ...base, file: rec.data };
 }
 
 /** Процесс у держателя глазами SDK. kill SDK не слышит: когда убивать, решает ядро; соединение снято — процесс живёт дальше. */
 export class Hold extends EventEmitter {
-  /** callsign сессии */
+  /** постоянный номер сессии */
   readonly id: string;
   readonly stdout = new PassThrough();
-  readonly stdin = new Writable({
-    write: (chunk: Buffer, _enc, done) => {
-      for (let at = 0; at < chunk.length; at += INPUT_CHUNK) this.out(frame("i", chunk.subarray(at, at + INPUT_CHUNK)));
-      done();
-    },
-    final: (done) => {
-      this.out(frame("c"));
-      done();
-    },
-  });
+  /** SDK пишет сюда байты; наружу, держателю, идут только целые строки — после приветствия, каждая через шлюз gate */
+  readonly stdin: Writable;
   readonly killed = false;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   readonly exited: Promise<Exit>;
+  /** приветствие держателя; не пришло — обещание не исполняется, конец скажет exited */
+  readonly hello: Promise<Hello>;
+  /** отвод кусков вывода: номер и байты, в порядке stdout */
+  onUnit: (seq: number, bytes: Uint8Array) => void = () => {};
+  /** шлюз ввода: строка с этим номером уйдёт держателю, только когда обещание исполнится — до этого ядро надёжно записывает номер при ней */
+  gate: (seq: number, line: Uint8Array) => Promise<void> = async () => {};
+  private greeted!: (h: Hello) => void;
   private finish!: (x: Exit) => void;
   private sock: net.Socket | null = null;
-  private waiting: Buffer[] = [];
   private over = false;
+  /** кадры без номера («убей»), сказанные до соединения */
+  private waiting: Uint8Array[] = [];
+  /** начало строки ввода без перевода строки */
+  private rest: Buffer[] = [];
+  private restSize = 0;
+  /** номер последней строки ввода, отданной держателю */
+  private in = 0;
+  /** номер выхода: по его подтверждению соединение закрывается */
+  private exitSeq = 0;
+  private clock: Clock;
+  private cursor: HoldCursor | undefined;
+  private lost = "";
 
-  constructor(id: string, file: Promise<HoldFile>) {
+  constructor(id: string, file: Promise<HoldFile>, clock: Clock, cursor?: HoldCursor) {
     super();
     this.id = id;
+    this.clock = clock;
+    this.cursor = cursor;
+    this.hello = new Promise((r) => (this.greeted = r));
     this.exited = new Promise((resolve) => {
       this.finish = (x) => {
         if (this.over) return;
@@ -75,7 +89,6 @@ export class Hold extends EventEmitter {
         this.exitCode = x.code ?? 1;
         this.signalCode = x.signal as NodeJS.Signals | null;
         this.stdout.end();
-        this.sock?.destroy();
         // выход идёт после вывода: следующий тик отдаёт читателю всё, что он ещё не забрал. Код не null: иначе SDK ждёт выхода, который уже был
         setImmediate(() => {
           this.emit("exit", this.exitCode, x.signal);
@@ -83,39 +96,126 @@ export class Hold extends EventEmitter {
         });
       };
     });
+    this.stdin = new Writable({
+      write: (chunk: Buffer, _enc, done) => void this.lines(chunk).then(() => done(), done),
+      final: (done) => void this.lines(null).then(() => done(), done),
+    });
+    // ошибку записи SDK видит в ответе записи; без слушателя поток бросил бы её мимо
+    this.stdin.on("error", () => {});
     file.then(
       (f) => this.connect(f),
       (e: Error) => this.finish({ code: null, signal: null, stderr: `держатель: ${e.message}` }),
     );
   }
 
+  /** Отказ словом: процесс у держателя больше не ведётся этим хозяином. kill — снять его: состояние неизвестно, сессия начнёт начисто. */
+  private refuse(word: string, why: string, kill = false): void {
+    if (kill) this.sock?.write(holdFrame(F.kill));
+    this.finish({ code: null, signal: null, stderr: `держатель: ${word} — ${why}`, word });
+    this.sock?.end();
+  }
+
   private connect(f: HoldFile): void {
     if (this.over) return;
     const sock = net.connect(f.port, "127.0.0.1");
     this.sock = sock;
-    sock.on("error", () => {});
-    sock.on("close", () => this.finish({ code: null, signal: null, stderr: "держатель пропал" }));
-    sock.on(
-      "data",
-      frames((type, data) => {
-        if (type === "o") this.stdout.write(Buffer.from(data));
-        else if (type === "x") this.finish(JSON.parse(data.toString("utf8")) as Exit);
-        else if (type === "e") this.finish({ code: null, signal: null, stderr: `держатель: ${data.toString("utf8")}` });
-      }),
-    );
-    sock.write(frame("a", f.key));
-    for (const b of this.waiting.splice(0)) sock.write(b);
+    const late = this.clock.setTimeout(() => this.refuse("timeout", `нет приветствия за ${HOLD.greetMs / 1000} с`), HOLD.greetMs);
+    sock.on("error", (e) => (this.lost = e.message));
+    sock.on("close", () => {
+      this.clock.clearTimeout(late);
+      this.finish({ code: null, signal: null, stderr: `держатель пропал: ${this.lost || "соединение закрыто"}` });
+    });
+    let take: ReturnType<typeof holdReader> | undefined;
+    /** курсор хозяина: последний обработанный кусок */
+    let cur: HoldCursor = { start: 0, seen: 0 };
+    const frames = holdFrames((type, data) => {
+      if (this.over) return;
+      if (type === F.refuse) return this.refuse(utf8(data), "держатель отказал");
+      if (!take) {
+        if (type !== F.greet) return this.refuse("proto", `первый кадр держателя — «${type}», а не приветствие`);
+        this.clock.clearTimeout(late);
+        const g = HoldGreet.safeParse(JSON.parse(utf8(data)));
+        if (!g.success || g.data.proto !== HOLD.proto) return this.refuse("proto", `приветствие держателя не по договору: ${utf8(data)}`);
+        if (g.data.pid !== f.pid || g.data.start !== f.start) return this.refuse("bad_key", `приветствие называет процесс ${g.data.pid} и старт ${g.data.start}, запись — ${f.pid} и ${f.start}`);
+        // КУРСОР В ПАМЯТИ — единственное место прежней семантики, его снимает поток 5: пока ядро сессии курсор не хранит, курсора между
+        // запусками Host нет, и клиент принимает подтверждённое держателем за обработанное (подтверждает он сам, отдав кусок в stdout — ниже)
+        const adopted = holdAdopt(this.cursor ?? { start: g.data.start, seen: g.data.acked }, g.data);
+        if (adopted === "lost") return this.refuse("lost", `держатель подтвердил вывод по кусок ${g.data.acked}, а курсор хозяина — ${this.cursor?.seen}: обработанное потеряно`, true);
+        cur = adopted;
+        take = holdReader(g.data.acked);
+        this.in = g.data.in;
+        for (const b of this.waiting.splice(0)) sock.write(b);
+        this.greeted({ start: g.data.start, acked: g.data.acked, in: g.data.in });
+        return;
+      }
+      const exit = type === F.exit ? HoldExit.parse(JSON.parse(utf8(data))) : undefined;
+      if (type !== F.output && !exit) return;
+      const unit = exit ? { seq: exit.seq, bytes: new Uint8Array(0) } : parseHoldUnit(data);
+      const was = take(unit.seq, cur.seen);
+      if (was === "gap") return this.refuse("bad_seq", `единица вывода ${unit.seq} не следующая по порядку`, true);
+      if (exit) this.exitSeq = exit.seq;
+      if (was === "take" && !exit) {
+        this.stdout.write(Buffer.from(unit.bytes));
+        this.onUnit(unit.seq, unit.bytes);
+      }
+      // то же место прежней семантики (снимает поток 5): кусок считается обработанным, как только отдан в stdout, выход — как только получен
+      cur.seen = Math.max(cur.seen, unit.seq);
+      if (unit.seq === cur.seen) this.ack(unit.seq);
+      if (exit) this.finish({ code: exit.code, signal: exit.signal, stderr: exit.stderr, ...(exit.os_stop ? { os_stop: true } : {}), ...(exit.word ? { word: exit.word } : {}), left: exit.left });
+    });
+    sock.on("data", (chunk: Buffer) => {
+      try {
+        frames(chunk);
+      } catch (e) {
+        this.refuse("proto", `кадр держателя не разобран: ${(e as Error).message}`, true);
+      }
+    });
+    sock.write(holdFrame(F.key, json({ proto: HOLD.proto, key: f.key })));
   }
 
-  private out(b: Buffer): void {
-    if (this.over) return;
-    if (this.sock) this.sock.write(b);
-    else this.waiting.push(b);
+  /** Обработано всё по seq включительно — держатель освобождает буфер; подтверждён выход — соединение закрыто, держатель уходит. */
+  ack(seq: number): void {
+    const sock = this.sock;
+    if (!sock || sock.destroyed) return;
+    sock.write(holdFrame(F.ack, holdUnit(seq)));
+    if (this.exitSeq && seq >= this.exitSeq) sock.end();
+  }
+
+  /** Байты SDK копятся до перевода строки; каждая целая строка — следующим номером, через шлюз, после приветствия. null — конец ввода. */
+  private async lines(chunk: Buffer | null): Promise<void> {
+    const out: Buffer[] = [];
+    if (chunk) {
+      let from = 0;
+      for (let i = chunk.indexOf(10); i >= 0; i = chunk.indexOf(10, from)) {
+        out.push(Buffer.concat([...this.rest.splice(0), chunk.subarray(from, i + 1)]));
+        this.restSize = 0;
+        from = i + 1;
+      }
+      if (from < chunk.length) (this.rest.push(chunk.subarray(from)), (this.restSize += chunk.length - from));
+    } else if (this.restSize) {
+      out.push(Buffer.concat(this.rest.splice(0)));
+      this.restSize = 0;
+    }
+    // отказ до отправки: строку длиннее предела держатель не примет
+    if (this.restSize > HOLD.unitMax || out.some((l) => l.length > HOLD.unitMax)) throw new Error(`too_large: строка ввода длиннее ${HOLD.unitMax} байт`);
+    if (!out.length && chunk) return;
+    await Promise.race([this.hello, this.exited]);
+    for (const line of out) {
+      if (this.over) return;
+      const seq = ++this.in;
+      await this.gate(seq, line);
+      if (this.over) return;
+      this.sock?.write(holdFrame(F.input, holdUnit(seq, line)));
+    }
+    if (!chunk && !this.over) this.sock?.write(holdFrame(F.close));
   }
 
   /** «Убей» от ядра. */
   destroy(): void {
-    this.out(frame("k"));
+    if (this.over) return;
+    const b = holdFrame(F.kill);
+    if (this.sock) this.sock.write(b);
+    else this.waiting.push(b);
   }
 
   /** Для SDK: убивает только ядро. */
@@ -134,15 +234,17 @@ export class Hold extends EventEmitter {
 export class Holders {
   private held = new Set<Hold>();
   private api: HolderApi;
+  private clock: Clock;
 
-  constructor(api: HolderApi) {
+  constructor(api: HolderApi, clock: Clock) {
     this.api = api;
+    this.clock = clock;
   }
 
-  files = (): HoldFile[] => this.api.files();
+  records = (): HoldSeen[] => this.api.records();
 
-  private keep(id: string, file: Promise<HoldFile>): Hold {
-    const h = new Hold(id, file);
+  private keep(id: string, file: Promise<HoldFile>, cursor?: HoldCursor): Hold {
+    const h = new Hold(id, file, this.clock, cursor);
     this.held.add(h);
     void h.exited.then(() => this.held.delete(h));
     return h;
@@ -150,10 +252,10 @@ export class Holders {
 
   spawn = (s: HoldSpec): Hold => this.keep(s.id, this.api.spawn(s));
 
-  /** Процесс, оставшийся от прежнего Host: файла уже нет — отказ словом держателя. */
-  attach(id: string): Hold {
-    const file = this.files().find((f) => f.id === id);
-    return this.keep(id, file ? Promise.resolve(file) : Promise.reject(new Error("unknown_id")));
+  /** Процесс, оставшийся от прежнего Host: записи уже нет или к ней нельзя подключаться — отказ словом. cursor — курсор хозяина, если он его хранит. */
+  attach(id: string, cursor?: HoldCursor): Hold {
+    const r = this.records().find((x) => x.id === id);
+    return this.keep(id, r?.file ? Promise.resolve(r.file) : Promise.reject(new Error(r?.off ? `${r.off.word} — ${r.off.why}` : "unknown_id")), cursor);
   }
 
   connect = (file: HoldFile): Hold => this.keep(file.id, Promise.resolve(file));
@@ -163,18 +265,18 @@ export class Holders {
   }
 }
 
-/** Настоящие держатели: файл keeper с командой hold, файлы — procs/ папки данных; предел запуска — по часам ядра. */
-export function realHolders(home: string, bin: string | undefined, clock: Clock): HolderApi {
+/** Настоящие держатели: файл keeper с командой hold, записи — procs/ папки флота; boot — метка загрузки ОС от Keeper; предел запуска — по часам ядра. */
+export function realHolders(home: string, bin: string | undefined, boot: string | undefined, clock: Clock): HolderApi {
   return {
-    files() {
+    records() {
       const dir = join(home, "procs");
       if (!existsSync(dir)) return [];
       return readdirSync(dir).flatMap((name) => {
+        if (!name.endsWith(".json")) return [];
         try {
-          const f = name.endsWith(".json") ? (JSON.parse(readFileSync(join(dir, name), "utf8")) as HoldFile) : null;
-          return f?.owner === "host" ? [f] : [];
+          return seen(JSON.parse(readFileSync(join(dir, name), "utf8")), boot) ?? [];
         } catch {
-          return []; // файл дописывают или он битый: о нём скажет держатель
+          return []; // файл дописывают: запись появится целой
         }
       });
     },
@@ -182,7 +284,7 @@ export function realHolders(home: string, bin: string | undefined, clock: Clock)
       if (!bin) return Promise.reject(new Error("нет SB_HOLDER — файла держателя"));
       return new Promise((resolve, reject) => {
         const args = ["hold", "--id", s.id, "--owner", "host", "--cwd", s.cwd ?? home, "--", s.command, ...s.args];
-        const child = spawn(bin, args, { env: { ...s.env, SB_HOME: home, SWITCHBOARD_HOME: home }, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true });
+        const child = spawn(bin, args, { env: { ...s.env, SB_HOME: home }, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true });
         let out = "";
         let err = "";
         const timer = clock.setTimeout(() => {
@@ -207,8 +309,10 @@ export function realHolders(home: string, bin: string | undefined, clock: Clock)
           child.stderr.destroy();
           child.unref();
           try {
-            const { port, key, pid } = JSON.parse(out) as HoldFile;
-            resolve({ id: s.id, owner: "host", pid, port, key });
+            // запись своего, только что запущенного держателя: загрузка нынешняя — сверяется только договор
+            const raw = JSON.parse(out) as { proto?: unknown };
+            if (raw.proto !== HOLD.proto) throw new Error(`держатель протокола ${raw.proto ?? "без номера"}, а Host говорит ${HOLD.proto}`);
+            resolve(ProcRecord.parse(raw));
           } catch (e) {
             reject(new Error(`строка держателя: ${(e as Error).message}`));
           }

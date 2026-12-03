@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"time"
+
+	"switchboard/keeper/hold"
 )
 
 // tuning — пределы стенда; ноль — как в работе. tap — строки журнала keeper стенду, в порядке записи: стенд ждёт строку, а не читает файл.
@@ -37,7 +39,7 @@ func bootKeeper(home string, t tuning) (keeperHandle, error) {
 }
 
 // setOwnerWait — предел ожидания хозяина в процессе держателя.
-func setOwnerWait(d time.Duration) { ownerWait = d }
+func setOwnerWait(d time.Duration) { hold.ExitWait = d }
 
 // setFleet — флот без аргументов командной строки.
 func setFleet(name string) { fleetName = name }

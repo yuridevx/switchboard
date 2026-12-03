@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"switchboard/keeper/hold"
 )
 
 // selfUpdate — файл Keeper из плана; true — файл подменён, keeper выходит.
@@ -46,7 +48,7 @@ func (k *Keeper) selfUpdate(p plan) bool {
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.Stop)
 	check := exec.CommandContext(ctx, bin, "version")
 	check.WaitDelay = waitDelay
-	detached(check) // своя группа, без окна: у службы консоли нет
+	hold.Detached(check) // своя группа, без окна: у службы консоли нет
 	out, err := check.Output()
 	late := ctx.Err() == context.DeadlineExceeded
 	cancel()

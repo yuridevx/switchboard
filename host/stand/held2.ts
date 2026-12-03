@@ -30,8 +30,8 @@ export class Held2 implements HeldWire {
 
   constructor(p: FakeHeld, k: HeldBy) {
     this.p = p;
-    this.boot = k.boot ?? "boot-1";
-    this.start = k.start?.() ?? Date.now();
+    this.boot = k.boot;
+    this.start = k.start();
   }
 
   get buffered(): number {
@@ -41,7 +41,7 @@ export class Held2 implements HeldWire {
   /** Запись о процессе по договору. */
   get file(): ProcRecord {
     const p = this.p;
-    return { id: p.id, owner: "host", proto: HOLD.proto, holder: p.pid + 100_000, pid: p.pid, start: this.start, boot: this.boot, port: p.port, key: p.key, programs: [] };
+    return { id: p.serial, owner: "host", proto: HOLD.proto, holder: p.pid + 100_000, pid: p.pid, start: this.start, boot: this.boot, port: p.port, key: p.key, programs: [] };
   }
 
   private refuse(sock: net.Socket, word: keyof typeof HOLD_WORDS): void {

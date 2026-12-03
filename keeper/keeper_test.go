@@ -46,8 +46,15 @@ func TestConnectAsksPlanAndRunsHost(t *testing.T) {
 	if env["main"] != filepath.Join(s.home, "host", "1", "src", "main.ts") {
 		t.Fatalf("Host запущен не из папки сборки: %v", env["main"])
 	}
-	if h, ok := heldOf(s.home, "host"); !ok || h.Owner != "keeper" || h.Tag != "1" {
+	h, ok := heldOf(s.home, "host")
+	if !ok || h.Owner != "keeper" || h.Proto != 2 || h.Boot == "" || h.Start == 0 || len(h.Programs) != 1 || h.Programs[0].Name != "holder" {
 		t.Fatalf("держатель Host: %+v", h)
+	}
+	if env["SB_BOOT"] != h.Boot {
+		t.Fatalf("метка загрузки: Host получил %q, в записи держателя %q", env["SB_BOOT"], h.Boot)
+	}
+	if p := partsOf(s.home)["host"]; p.Build != 1 || p.Pid != h.Pid || p.Start != h.Start || p.Boot != h.Boot {
+		t.Fatalf("parts.json: %+v, запись держателя %+v", p, h)
 	}
 }
 
@@ -205,7 +212,7 @@ func TestHostSwapKeepsSessionHolders(t *testing.T) {
 	k := s.start()
 	s.until("Host сборки 1 работает", running(k, 1))
 	s.until("держатель сессии", func() bool { return s.f.saidHas("session") })
-	sess, _ := heldOf(s.home, "site@win")
+	sess, _ := heldOf(s.home, sessID)
 	old, _ := heldOf(s.home, "host")
 	s.f.setPlan(s.f.hostPlan(2, "session", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
@@ -213,14 +220,14 @@ func TestHostSwapKeepsSessionHolders(t *testing.T) {
 	if alive(old.Pid) {
 		t.Fatal("прежний Host не вышел")
 	}
-	now, ok := heldOf(s.home, "site@win")
+	now, ok := heldOf(s.home, sessID)
 	if !ok || now.Pid != sess.Pid || now.Holder != sess.Holder || !alive(sess.Pid) || !alive(sess.Holder) {
 		t.Fatalf("держатель сессии: был %+v, стал %+v", sess, now)
 	}
 	// сессия отвечает новому хозяину
 	o, _ := attachHeld(t, now)
 	defer o.c.Close()
-	putFrame(o.c, 'i', []byte("ping\n"))
+	o.input("ping\n")
 	if out, _ := o.read("echo ping"); !strings.Contains(out, "echo ping") {
 		t.Fatalf("сессия не ответила: %q", out)
 	}
@@ -538,7 +545,9 @@ func TestInstallRefusals(t *testing.T) {
 		return err
 	}
 	base := []string{"--base", f.srv.URL}
-	f.redeem = func(map[string]any) map[string]any { return map[string]any{"ok": false, "error": "bad_key", "why": "приглашение истекло"} }
+	f.redeem = func(map[string]any) map[string]any {
+		return map[string]any{"ok": false, "error": "bad_key", "why": "приглашение истекло"}
+	}
 	if err := run(base, "home:i7x2q9:abcdefabcdefabcdefab\n"); err == nil || !strings.Contains(err.Error(), "bad_key") {
 		t.Fatalf("отказ флота: %v", err)
 	}
@@ -570,12 +579,12 @@ func TestHolderProtocol(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
 	f := newFleet(t)
-	h, exited := holdApp(t, home, "site@win", "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=flood", "KEEPER_TEST_FLOOD=1048576")
+	h, exited := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=flood", "KEEPER_TEST_FLOOD=1048576")
 	// вывод до первого хозяина: процесс записал больше трубы — держатель прочитал его без хозяина
 	f.b.until(t, "процесс напечатал", func() bool { return f.saidHas("flooded") })
 	o, hello := attachHeld(t, h)
-	if hello.Pid != h.Pid || hello.Buffered == 0 {
-		t.Fatalf("hello: %+v, файл: %+v", hello, h)
+	if hello.Pid != h.Pid || hello.Proto != 2 || hello.Start != h.Start || hello.Acked != 0 || hello.In != 0 {
+		t.Fatalf("приветствие: %+v, запись: %+v", hello, h)
 	}
 	// накопленный вывод цел: строка о старте и все строки потока по порядку номеров
 	last := fmt.Sprintf("flood %08d ", 1048576/floodLine-1)
@@ -589,7 +598,7 @@ func TestHolderProtocol(t *testing.T) {
 			t.Fatalf("строка %d потока: %q", i, l[:20])
 		}
 	}
-	putFrame(o.c, 'i', []byte("раз\n"))
+	o.input("раз\n")
 	if out, _ := o.read("echo раз"); !strings.Contains(out, "echo раз") {
 		t.Fatalf("эхо: %q", out)
 	}
@@ -598,8 +607,12 @@ func TestHolderProtocol(t *testing.T) {
 	if exit == nil || exit.Code == nil || *exit.Code != 0 || !strings.Contains(out, "bye") {
 		t.Fatalf("выход: %+v, вывод %q", exit, out)
 	}
-	o.c.Close()
+	// выход подтверждён — держатель вышел сам, закрытия соединения не ждёт
 	waitChan(t, "держатель вышел", exited)
+	o.c.Close()
+	if _, ok := heldOf(home, sessID); ok {
+		t.Fatal("запись о процессе осталась после выхода держателя")
+	}
 	// строка запуска в журнал не идёт — в ней пропуск; идёт имя программы
 	if j := journalText(home); strings.Contains(j, testKey) || !strings.Contains(j, `"program":"`+filepath.Base(self())+`"`) {
 		t.Fatalf("журнал держателя: %s", j)
@@ -610,7 +623,7 @@ func TestHolderProtocol(t *testing.T) {
 func TestHolderOwnerReplacedAndKill(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
-	h, _ := holdApp(t, home, "site@win", "host")
+	h, _ := holdApp(t, home, sessID, "host")
 	first, _ := attachHeld(t, h)
 	first.read("app start")
 	second, _ := attachHeld(t, h)
@@ -632,19 +645,13 @@ func TestHolderOwnerReplacedAndKill(t *testing.T) {
 func TestHolderRefusesBadKey(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
-	h, _ := holdApp(t, home, "site@win", "host")
+	h, _ := holdApp(t, home, sessID, "host")
 	bad := h
 	bad.Key = "00"
-	c, err := dialHolder(bad)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := knock(t, bad, 2)
 	defer c.Close()
-	c.SetDeadline(testDeadline(t))
-	putFrame(c, 'a', []byte(bad.Key))
-	typ, b, _ := getFrame(c)
-	if typ != 'e' || string(b) != "bad_key" {
-		t.Fatalf("ответ на чужой ключ: %c %s", typ, b)
+	if word := refused(t, c); word != "bad_key" {
+		t.Fatalf("ответ на чужой ключ: %s", word)
 	}
 }
 
@@ -689,7 +696,7 @@ func TestHostRestartKeepsSessionHolders(t *testing.T) {
 	k := s.start()
 	s.until("Host работает", running(k, 1))
 	s.until("держатель сессии", func() bool { return s.f.saidHas("session") })
-	sess, _ := heldOf(s.home, "site@win")
+	sess, _ := heldOf(s.home, sessID)
 	old, _ := heldOf(s.home, "host")
 	if r := s.f.ask(map[string]any{"type": "host.restart", "id": "q1"}); r["ok"] != true {
 		t.Fatalf("ответ: %v", r)
@@ -699,7 +706,7 @@ func TestHostRestartKeepsSessionHolders(t *testing.T) {
 	if !running(k, 1)() || s.n("host_start") != 2 || alive(old.Pid) {
 		t.Fatalf("перезапуск: запусков %d, прежний pid %d жив: %v", s.n("host_start"), old.Pid, alive(old.Pid))
 	}
-	now, ok := heldOf(s.home, "site@win")
+	now, ok := heldOf(s.home, sessID)
 	if !ok || now.Pid != sess.Pid || now.Holder != sess.Holder || !alive(sess.Pid) || !alive(sess.Holder) {
 		t.Fatalf("держатель сессии: был %+v, стал %+v", sess, now)
 	}

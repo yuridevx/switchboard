@@ -11,7 +11,7 @@ import type { Session } from "../src/core/session.ts";
 import { Disk, type CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
-import { FakeAgy, FakeHolders, type FakeProc, type PointAnswer } from "./holders.ts";
+import { FakeAgy, FakeHolders, serialOf, type FakeProc, type PointAnswer } from "./holders.ts";
 import { PINNED } from "./pinned.ts";
 import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
@@ -140,7 +140,7 @@ export class FakeServices implements Transport {
 }
 
 /** Номер сессии, которую стенд кладёт в базу до старта. */
-export const serialOf = (callsign: string): string => `s-${callsign}`;
+export { serialOf };
 
 /** Раздел модуля в базе до старта Host: машины и сессий по позывным (сессии — те, что стенд кладёт опцией sessions). */
 export function seed(home: string, owner: string, v: { machine?: unknown; sessions?: Record<string, unknown> }): void {
@@ -273,6 +273,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: () => AGY_BIN, holders: api, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
+  sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;
   // момент «сразу после записи разговора» — для обрыва посреди обработки единицы вывода
   const append = kernel.talk.append.bind(kernel.talk);
   kernel.talk.append = (...a) => {

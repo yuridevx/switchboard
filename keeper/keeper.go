@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"switchboard/keeper/files"
+	"switchboard/keeper/hold"
 	"switchboard/keeper/journal"
+	"switchboard/keeper/wire"
 )
 
 // Options — пределы; ноль — как в работе.
@@ -94,8 +96,10 @@ type Keeper struct {
 	host    host
 	stopped bool
 	restart bool // запрошен перезапуск Host той же сборки
-	asking  bool // вопрос о плане в пути
-	again   bool // пока он в пути, пришла весть об изменении: ответ устарел, спросить ещё раз
+
+	partsMu sync.Mutex // parts.json
+	asking  bool       // вопрос о плане в пути
+	again   bool       // пока он в пути, пришла весть об изменении: ответ устарел, спросить ещё раз
 }
 
 func newKeeper(home string, o Options) (*Keeper, error) {
@@ -238,7 +242,7 @@ func (k *Keeper) applyHost(p plan) {
 	_, onDisk := k.installed(p.Build)
 	// вышел сам или failed со сборкой, готовой на диске, — решают перезапуск и новый план
 	same := h.state != "stopped" && h.want == p.Build && onDisk == nil
-	if h.state == "running" {                        // сверка — с работающим процессом: сборка, которая не встала, пробуется снова
+	if h.state == "running" { // сверка — с работающим процессом: сборка, которая не встала, пробуется снова
 		if same = h.build == p.Build; same {
 			h.why = ""
 		}
@@ -345,18 +349,27 @@ func (k *Keeper) stopHost() error {
 func (k *Keeper) startHost(build int, dir string, restart bool) error {
 	data := filepath.Join(k.hostDir(), "data")
 	os.MkdirAll(data, 0o700)
+	if err := k.clearHost(); err != nil {
+		return err
+	}
 	me, _ := os.Executable()
+	// SB_BOOT — метка загрузки ОС: по ней Host сверяет записи о процессах своих сессий
 	env := append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
-		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+data, "SB_HOLDER="+me)
-	args := []string{"--id", "host", "--owner", "keeper", "--tag", strconv.Itoa(build), "--cwd", data, "--detach-children", "--",
+		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+data, "SB_HOLDER="+me, "SB_BOOT="+hold.Boot())
+	args := []string{"--id", "host", "--owner", "keeper", "--cwd", data, "--detach-children", "--",
 		k.node(), filepath.Join(dir, "src", "main.ts")}
-	about, err := spawnHolder(args, env, k.o.HolderWait)
+	rec, err := spawnHolder(args, env, k.o.HolderWait)
 	if err != nil {
 		return fmt.Errorf("запуск: %w", err)
 	}
-	h, err := attach(about.Port, about.Key)
+	h, err := attach(rec)
 	if err != nil {
 		return fmt.Errorf("запуск: %w", err)
+	}
+	part := partState{Build: build, Pid: rec.Pid, Start: rec.Start, Boot: rec.Boot}
+	if err := k.savePart("host", part); err != nil {
+		h.c.Close()
+		return fmt.Errorf("запуск: parts.json не записан: %w", err)
 	}
 	k.locked(func() {
 		x := &k.host
@@ -367,7 +380,7 @@ func (k *Keeper) startHost(build int, dir string, restart bool) error {
 			x.restarts = 0
 		}
 	})
-	h.watch(func(h *held) { k.exited(h) })
+	k.watch(h, part)
 	k.note("host_start", "build", build, "pid", h.pid)
 	return nil
 }
@@ -383,7 +396,7 @@ func (k *Keeper) exited(h *held) {
 	x.h, x.pid, x.since = nil, 0, time.Now()
 	why := h.why()
 	switch {
-	case x.stopping, h.exit != nil && h.exit.OSStop:
+	case x.stopping, h.exit != nil && h.exit.OsStop:
 		x.state = "stopped"
 		k.note("host_exit", "build", x.build, "why", why)
 	default:
@@ -451,28 +464,48 @@ func (k *Keeper) restartAsked() {
 	k.ledger("host.restarted", fmt.Sprintf("Host %d перезапущен по запросу", build), map[string]any{"build": build})
 }
 
-// adopt — держатель Host на старте: подключиться; держатели сессий (owner host) Keeper не трогает.
+// watch — вести вывод Host: курсор — в parts.json до подтверждения.
+func (k *Keeper) watch(h *held, part partState) {
+	h.watch(part.Seen, func(seen int64) error {
+		part.Seen = seen
+		return k.savePart("host", part)
+	}, func(h *held) { k.exited(h) })
+}
+
+// adopt — держатель Host на старте: подключиться и продолжить с курсора из parts.json; держатели сессий (owner host) Keeper не трогает.
+// Сначала уборка: запись по договору, пережившая её, — запись живого держателя.
+// Запись, с которой подключиться нельзя, остаётся как есть со строкой журнала: её разбирает запуск Host (clearHost).
 func (k *Keeper) adopt() {
-	file := filepath.Join(k.home, "procs", "host.json")
-	var f struct {
-		Owner, Key, Tag string
-		Port            int
-	}
-	if b, err := os.ReadFile(file); err != nil || json.Unmarshal(b, &f) != nil || f.Owner != "keeper" {
+	k.sweep()
+	r, ok := k.hostRecord()
+	if !ok {
 		return
 	}
-	h, err := attach(f.Port, f.Key)
+	skip := func(why string) { k.fault("adopt", "pid", r.Pid, "holder", r.Holder, "why", why) }
+	if r.Proto != wire.WireHoldProto {
+		skip(fmt.Sprintf("запись держателя Host — протокола %d, а не %d: с ним не говорю, Host будет запущен заново", r.Proto, wire.WireHoldProto))
+		return
+	}
+	h, err := attach(r)
 	if err != nil {
-		os.Remove(file)
-		k.fault("adopt", "why", "держатель Host не отвечает — файл убран: "+err.Error())
+		skip("держатель Host не принял хозяина: " + err.Error())
 		return
 	}
-	build, _ := strconv.Atoi(f.Tag)
+	// курсор этого запуска держателя; его нет, а держатель уже подтверждал — parts.json потерял обработанное
+	part := k.parts()["host"]
+	if part.Start != r.Start || part.Boot != r.Boot {
+		part = partState{Pid: r.Pid, Start: r.Start, Boot: r.Boot}
+	}
+	if h.greet.Acked > part.Seen {
+		h.c.Close()
+		skip(fmt.Sprintf("держатель Host подтвердил вывод по кусок %d, а в parts.json курсор %d: обработанное потеряно, Host будет запущен заново", h.greet.Acked, part.Seen))
+		return
+	}
 	k.locked(func() {
-		k.host = host{build: build, want: build, state: "running", h: h, pid: h.pid, since: time.Now()}
+		k.host = host{build: part.Build, want: part.Build, state: "running", h: h, pid: h.pid, since: time.Now()}
 	})
-	h.watch(func(h *held) { k.exited(h) })
-	k.note("adopt", "pid", h.pid, "build", build, "buffered", h.buffered)
+	k.watch(h, part)
+	k.note("adopt", "pid", h.pid, "build", part.Build, "acked", h.greet.Acked, "seen", part.Seen)
 }
 
 // State — ответ keeper.state: сборка Keeper, сборка и состояние Host, ОС.

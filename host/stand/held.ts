@@ -1,20 +1,21 @@
 // Транспорт поддельного процесса у держателя: свой TCP на 127.0.0.1 с протоколом держателя (кадры), ввод строками, вывод, выход.
 // Процесс живёт, пока его не убили: без Host копит вывод и выход и отдаёт их следующему подключению. Что процесс говорит —
-// у наследника: поддельный claude (holders.ts) или поддельный agy (agy.ts). Каким протоколом говорит держатель — его провод: прежним
-// (Held1, здесь) или по договору v2 (held2.ts); процессу всё равно.
+// у наследника: поддельный claude (holders.ts) или поддельный agy (agy.ts). Каким протоколом говорит держатель — его провод: по договору
+// (held2.ts) или прежним (Held1, здесь) — тот остался рычагом эталона «запись старого держателя»: Host к такому не подключается.
 // Рычаг «обрыв Host» (cut, cutAfter): держатель перестаёт слышать нынешнего хозяина — как при смерти Host. Вывод тому по-прежнему идёт:
 // прежнее ядро стенда доделывает начатое на своей папке, а его подтверждения, ввод, «закрой» и «убей» до держателя не доходят.
 import { randomBytes } from "node:crypto";
 import net from "node:net";
-import { frame, frames } from "../src/core/holders.ts";
-import type { HoldFile } from "../src/core/holders.ts";
+import { holdFrame, holdFrames } from "@sb/protocol";
 import { Held2 } from "./held2.ts";
 import { signal } from "./signal.ts";
 import { lineReader } from "./wire.ts";
 
-/** Держатели глазами процесса: журнал кадров Host и уход процесса из списка; v2 — новые держатели говорят по договору v2; boot и start —
- *  метка загрузки и время старта держателя для его записи о процессе. */
-export type HeldBy = { ops: Array<Record<string, unknown>>; gone(p: FakeHeld): void; v2?: boolean; boot?: string; start?(): number };
+/** Держатели глазами процесса: журнал кадров Host и уход процесса из списка; boot и start — метка загрузки и время старта держателя (по
+ *  часам стенда, у каждого своё) для его записи о процессе. */
+export type HeldBy = { ops: Array<Record<string, unknown>>; gone(p: FakeHeld): void; boot: string; start(): number };
+// прежний протокол: те же кадры [тип][длина][данные], данные — строкой
+const frame = (type: string, data: string | Uint8Array = ""): Uint8Array => holdFrame(type, typeof data === "string" ? new TextEncoder().encode(data) : data);
 export type ExitInfo = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean };
 /** Провод держателя: протокол между хозяином и процессом. */
 export interface HeldWire {
@@ -26,12 +27,15 @@ export interface HeldWire {
   exit(x: ExitInfo): void;
   /** байт вывода, которые держатель ещё хранит */
   readonly buffered: number;
-  /** запись держателя о процессе */
-  readonly file: HoldFile;
+  /** запись держателя о процессе, как она лежит в procs/ */
+  readonly file: Record<string, unknown>;
 }
 
 export abstract class FakeHeld {
+  /** позывной сессии: по нему процесс находит тест */
   readonly id: string;
+  /** id записи о процессе: постоянный номер сессии */
+  readonly serial: string;
   readonly pid: number;
   readonly command: string;
   readonly args: string[];
@@ -58,16 +62,17 @@ export abstract class FakeHeld {
   private server: net.Server | null = null;
   private lines = lineReader((x) => this.line(x));
 
-  constructor(k: HeldBy, id: string, pid: number, o: { command?: string; args?: string[]; cwd?: string; env?: Record<string, string | undefined>; key?: string; v2?: boolean } = {}) {
+  constructor(k: HeldBy, id: string, pid: number, o: { command?: string; args?: string[]; cwd?: string; env?: Record<string, string | undefined>; key?: string; serial?: string; old?: boolean } = {}) {
     this.holders = k;
     this.id = id;
+    this.serial = o.serial ?? id;
     this.pid = pid;
     this.command = o.command ?? "claude";
     this.args = o.args ?? [];
     this.cwd = o.cwd;
     this.env = o.env ?? {};
     this.key = o.key ?? randomBytes(16).toString("hex");
-    this.wire = (o.v2 ?? k.v2) ? new Held2(this, k) : new Held1(this);
+    this.wire = o.old ? new Held1(this) : new Held2(this, k);
   }
 
   /** Строка ввода процесса — JSON. */
@@ -85,7 +90,7 @@ export abstract class FakeHeld {
     return this;
   }
 
-  get file(): HoldFile {
+  get file(): Record<string, unknown> {
     return this.wire.file;
   }
 
@@ -191,7 +196,8 @@ class Held1 implements HeldWire {
     return this.out.reduce((n, b) => n + b.length, 0);
   }
 
-  get file(): HoldFile {
+  /** Запись прежнего держателя: под позывным, без номера протокола. */
+  get file(): Record<string, unknown> {
     return { id: this.p.id, owner: "host", pid: this.p.pid, port: this.p.port, key: this.p.key };
   }
 
@@ -202,9 +208,9 @@ class Held1 implements HeldWire {
     let authed = false;
     sock.on(
       "data",
-      frames((t, data) => {
+      holdFrames((t, data) => {
         if (!authed) {
-          if (t !== "a" || data.toString("utf8") !== p.key) {
+          if (t !== "a" || Buffer.from(data).toString("utf8") !== p.key) {
             sock.end(frame("e", "bad_key"));
             return;
           }

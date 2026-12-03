@@ -19,7 +19,7 @@ func treeStand(t *testing.T, mode string) (heldFile, *fleet, []int) {
 			}
 		}
 	})
-	h, _ := holdApp(t, home, "site@win", "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP="+mode)
+	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP="+mode)
 	f.b.until(t, "потомок и внук назвали себя", func() bool { return len(f.kids()) == 2 })
 	return h, f, f.kids()
 }
@@ -65,7 +65,7 @@ func TestDeafAppNeedsKill(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
 	f := newFleet(t)
-	h, _ := holdApp(t, home, "site@win", "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=deaf")
+	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=deaf")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
 	putFrame(o.c, 'c', nil)
