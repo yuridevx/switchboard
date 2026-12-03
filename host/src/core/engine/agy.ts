@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { HISTORY_HEAD, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
 import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
@@ -253,7 +253,7 @@ export function agyEngine(a: AgyOpts): Engine {
         const said = promptOf(m.content);
         // пустой ввод — не ход
         if (!said.length) return void (emit({ taken: [m.id] }), pump());
-        const prompt = history ? [{ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain", text: `${HISTORY_HEAD}\n\n${history}` } }, ...said] : said;
+        const prompt = history ? [{ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain", text: attached(history) } }, ...said] : said;
         history = undefined;
         busy = true;
         emit({ taken: [m.id], state: "busy", moved: true });

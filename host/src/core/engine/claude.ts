@@ -3,7 +3,7 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит общий переводчик Claude Code из договора;
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { claudeCall, claudeTranslator as translate, HISTORY_HEAD, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
+import { attached, claudeCall, claudeTranslator as translate, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
@@ -146,7 +146,7 @@ export function claudeEngine(sdk: ClaudeSdk): Engine {
       let history = o.history;
       const said = async function* (input: AsyncIterable<Input>) {
         for await (const { id, content: given, ...rest } of input) {
-          const content = history ? [{ type: "text", text: `${HISTORY_HEAD}\n\n${history}` }, ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
+          const content = history ? [{ type: "text", text: attached(history) }, ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
           history = undefined;
           yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
         }
