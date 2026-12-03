@@ -465,10 +465,12 @@ func TestDeafHostKilledOnSwap(t *testing.T) {
 // Журнал — строки одной формы с остальными частями: t в мс, level, part keeper, module, msg, флот и машина.
 func TestJournalLineForm(t *testing.T) {
 	s := newStand(t)
-	// Host печатает строку и падает: держатель пишет его вывод в журнал раньше, чем отдаёт выход, — строка host_exit идёт после
-	s.f.setPlan(s.f.hostPlan(1, "crashonce", nil))
-	s.start()
-	s.until("Host вышел", func() bool { return s.n("host_exit") > 0 })
+	// Host печатает строку и падает дважды: держатель пишет его вывод в журнал раньше, чем отдаёт выход. После failed и остановки Keeper в
+	// журнал никто не пишет: каждая его строка дописана, и строка, которая не разбирается, — дефект журнала, а не чтение посреди записи
+	s.f.setPlan(s.f.hostPlan(1, "crash", nil))
+	k := s.start()
+	s.until("Host failed", func() bool { return stateOf(k).Host.State == "failed" })
+	k.Stop()
 	mods, out := map[string]bool{}, false
 	for _, r := range records(s.home) {
 		ts, _ := r["t"].(float64)
