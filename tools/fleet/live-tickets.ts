@@ -82,8 +82,9 @@ await check(async (t) => {
       const sent = await post("_sb/submit", {});
       if (!sent.ticket || sent.comments !== 3) throw new Error(`отправка комментариев: ${JSON.stringify(sent)}`);
       const made = await one(sent.ticket);
-      // тикет снимается сразу: работа по нему в проверку не входит
-      await t.must("ticket.set", { ticket: sent.ticket, drop: true, note: "живая проверка кончена" });
+      // тикет снимается сразу: работа по нему в проверку не входит; настоящая модель успевает сдать его сама — закрытый тикет снимать незачем
+      const drop = await t.call("ticket.set", { ticket: sent.ticket, drop: true, note: "живая проверка кончена" });
+      if (!drop.ok && drop.error !== "bad_state") throw new Error(`тикет не снят: ${drop.error} ${drop.why ?? ""}`);
       if (made.by !== ".sites" || made.to !== s.callsign || !made.text.includes("первый " + t.tag) || !made.title.endsWith("· 3")) throw new Error(`тикет с комментариями не тот: ${JSON.stringify(made)}`);
       const again = await post("_sb/submit", {});
       if (again.ticket !== null) throw new Error(`повторная отправка завела тикет: ${JSON.stringify(again)}`);

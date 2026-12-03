@@ -4,7 +4,7 @@
 // Части (SB2_PART): rewind — откат и очистка одной сессии; pair — ведущая и ведомый.
 import type { InRecord, TalkRecord } from "@sb/protocol";
 import { check } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { said, say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t: any) => {
   const stepRewind = t.only("rewind"), stepPair = t.only("pair");
@@ -129,7 +129,7 @@ await check(async (t: any) => {
     await lead.turn(script(tool("mcp__fleet__message", { to: wing.callsign, text: script(say(word)) }), say("жду итога"), ...then));
     await t.wait(`ведущая приняла итог ведомого «${word}»`, async () => {
       const rs = await records(lead);
-      const at = rs.findIndex((r) => r.kind === "in" && r.from === wing.callsign && r.tag?.kind === "result" && r.text.toLowerCase().includes(word.toLowerCase()));
+      const at = rs.findIndex((r) => r.kind === "in" && r.from === wing.callsign && r.tag?.kind === "result" && said(r.text, word));
       return at >= 0 && rs.slice(at + 1).some((r) => r.kind === "end");
     });
   };

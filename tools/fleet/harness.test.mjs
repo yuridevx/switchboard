@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FakeClock } from "../../host/stand/clock.ts";
 import { ALONE, kit } from "./harness.mjs";
-import { parse } from "./turn.mjs";
+import { parse, said } from "./turn.mjs";
 
 const turnOf = () => new Promise((r) => setImmediate(r));
 
@@ -267,4 +267,10 @@ test("дело красного шага: шаг и причина, запрос
   const green = stand();
   await green.finish(green.t.run(async (t) => { await t.step("шаг", async () => {}); }));
   assert.equal(green.cases.length, 0);
+});
+
+// чьё: факт — полный живой список 3 дек. 2026 на флоте test: на просьбу «серверe1b268» модель ответила «Серверe1b268», шаг «своя сессия ответила своим словом» красный
+test("слово проверки в ответе модели узнаётся без учёта регистра; другого слова — нет", () => {
+  assert.equal(said("Серверe1b268", "серверe1b268"), true);
+  assert.equal(said("Готово.", "серверe1b268"), false);
 });

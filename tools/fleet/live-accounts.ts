@@ -9,7 +9,7 @@
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 import { CLAUDE, GEMINI, isAccount } from "@sb/protocol";
 import { check, TOOLS } from "./harness.mjs";
-import { say, turn } from "./turn.mjs";
+import { said, say, turn } from "./turn.mjs";
 
 const PROMPT = "Ответь одним словом: ok";
 /** Вид аккаунтов проверки. */
@@ -136,7 +136,7 @@ await check(async (t: any) => {
     await t.must("account.list", { to: machine });
     const word = `first-${t.tag}`;
     await guest.turn(turn(say(word)));
-    const row = await settled(guest, `ответ «${word}» на аккаунте «первым»`, (r) => String(r.result).includes(word));
+    const row = await settled(guest, `ответ «${word}» на аккаунте «первым»`, (r) => said(r.result, word));
     if (row.account !== firstAt) throw new Error(`тёплая сессия осталась на ${row.account}, «первым» стоит у ${firstAt}`);
     const why = await movedTo(guest, firstAt);
     if (!why.includes("контроллер") || !why.includes("первым")) throw new Error("причины перехода «контроллер: режим „первым“» нет: " + why);
@@ -154,7 +154,7 @@ await check(async (t: any) => {
     await t.must("account.list", { to: machine });
     const word = `off-${t.tag}`;
     await guest.turn(turn(say(word)));
-    const row = await settled(guest, `ответ «${word}» на другом аккаунте`, (r) => String(r.result).includes(word));
+    const row = await settled(guest, `ответ «${word}» на другом аккаунте`, (r) => said(r.result, word));
     if (row.account === firstAt || !real.includes(row.account)) throw new Error(`ход кончился на ${row.account}, канал выключен у ${firstAt}`);
     const calls = (await journal("call", guest.callsign)).filter((l) => l.account === firstAt).length;
     if (calls !== spent) throw new Error(`аккаунтом с выключенным каналом сделано вызовов: ${calls - spent}`);
@@ -183,7 +183,7 @@ await check(async (t: any) => {
     if (!why.includes("все сюда")) throw new Error("причины перехода «все сюда» нет: " + why);
     const word = `pull-${t.tag}`;
     await guest.turn(turn(say(word)));
-    const after = await settled(guest, `ответ «${word}»`, (r) => String(r.result).includes(word));
+    const after = await settled(guest, `ответ «${word}»`, (r) => said(r.result, word));
     if (after.account !== to) throw new Error(`после «все сюда» ход кончился на ${after.account}, а не на ${to}`);
     return `${from} → ${row.account}: все сюда`;
   });
@@ -242,7 +242,7 @@ await check(async (t: any) => {
     await t.must("account.list", { to: machine, fresh: true });
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
-    if (next.end.stop !== "done" || !next.text.includes(word)) throw new Error(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    if (next.end.stop !== "done" || !said(next.text, word)) throw new Error(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
     return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · после возврата: ${next.text.slice(0, 30)}`;
   });
 
@@ -261,7 +261,7 @@ await check(async (t: any) => {
       // слово хода своё у каждой модели: строка, в которой оно есть, догнала именно этот ход
       const word = `model${i}-${t.tag}`;
       await first.turn(turn(say(word)));
-      const after = await settled(first, `ответ «${word}»`, (r) => String(r.result).includes(word));
+      const after = await settled(first, `ответ «${word}»`, (r) => said(r.result, word));
       if (after.answers) drift.push(`${after.spec.model} → ${after.answers}`);
     }
     if (drift.length) throw new Error("ответила не названная модель: " + drift.join("; "));
