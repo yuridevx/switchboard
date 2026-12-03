@@ -33,14 +33,12 @@ describe("заголовок сессии", () => {
     expect(s.row().title).toBe("sbdev · дизайн: шапка");
   });
 
-  // чьё: код — имя, данное человеком, харнес отдаёт как customTitle: следующий ход его не затирает сводкой
-  it("ход после переименования оставляет имя человека: харнес называет его customTitle", async () => {
+  // чьё: код — у сессии, названной в её документе, заголовок один: сводка харнеса его не затирает
+  it("ход после переименования оставляет имя из документа сессии: сводка харнеса его не меняет", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
-    let info: unknown = { summary: "Чинит шапку сайта" };
-    named(st, () => info);
+    named(st, () => ({ summary: "Чинит шапку сайта" }));
     expect((await st.request("session.update", { to: CS, patch: { title: "sbdev · дизайн: шапка" } })).ok).toBe(true);
-    info = { customTitle: "sbdev · дизайн: шапка", summary: "Чинит шапку сайта" };
     await st.request("message", { to: CS, text: "почини шапку" });
     await st.turn(CS, [], "сделано");
     await st.proc(CS).settle();

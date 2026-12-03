@@ -201,7 +201,8 @@ export function make(): Module {
     report(s, whole);
     merge(s, { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])], ...(result ? { result } : {}) });
     reach(s, "done", result);
-    // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро
+    // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает
+    if (s.spec.title) return;
     void s.sdk("getSessionInfo").then(
       (info) => {
         const title = (info as { customTitle?: string; summary?: string } | undefined)?.customTitle ?? (info as { summary?: string } | undefined)?.summary;

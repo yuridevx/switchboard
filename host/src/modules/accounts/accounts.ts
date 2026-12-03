@@ -654,12 +654,10 @@ export function make(): Module {
       const fresh = read(r.headers, t);
       if (Object.keys(fresh).length) seen.set(name, t);
       const was = book()[name];
-      // аккаунт ответил, а не отказал: пять часов или неделя, записанные выбранными, но в ответе не названные, уже не выбраны — снимок окон в ответе
-      // не полный (замер 3 дек.: пяти часов нет в 87 % ответов с окнами), и без этого выбранное окно держало бы отвечающий аккаунт закрытым до срока сброса
-      if (r.status < 400 && Object.keys(fresh).length) for (const n of [FIVE, WEEK]) {
-        const w = was?.limits[n];
-        if (!fresh[n] && w && w.used >= 1 && (w.resets === 0 || w.resets > t)) fresh[n] = { used: 0, resets: w.resets, at: t };
-      }
+      // аккаунт ответил, а не отказал: пять часов, записанные выбранными, но в ответе не названные, уже не выбраны. Claude называет это окно не в каждом
+      // ответе (живой случай 3 дек.: пробы обновляли неделю, пяти часов не называли), и запись «выбрано» держала отвечающий аккаунт закрытым до срока сброса
+      const five = was?.limits[FIVE];
+      if (r.status < 400 && Object.keys(fresh).length && !fresh[FIVE] && five && five.used >= 1) fresh[FIVE] = { used: 0, resets: five.resets, at: t };
       // на диск — только когда числа изменились: вызовов много, окна меняются редко
       const changed = !!was && Object.entries(fresh).some(([n, w]) => was.limits[n]?.used !== w.used || was.limits[n]?.resets !== w.resets);
       if (changed) mark(name, (a) => void Object.assign(a.limits, fresh));
