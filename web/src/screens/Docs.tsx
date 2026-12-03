@@ -18,7 +18,7 @@ import {
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
 const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
 import { Menu } from "@mantine/core";
-import { IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMap2, IconMarkdown, IconPhoto, IconRobot, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMap2, IconMarkdown, IconPhoto, IconRobot, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -28,6 +28,7 @@ import { api } from "../api.ts";
 import { Failed, Lamp, useCall, useLabels, useWide } from "../common.tsx";
 import { STATE_LAMP } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
+import { AddrOpen, docsPath, type FromFeed } from "../session/addr.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
 import { Chat } from "../session/Conversation.tsx";
@@ -215,10 +216,11 @@ function Tree({ at, sel, name, find, pick }: { at: string; /** выбранна�
 }
 
 /** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. */
-function PageHead({ up, title, children }: { up: string[]; title: string; children?: React.ReactNode }) {
+function PageHead({ up, title, lead, children }: { up: string[]; title: string; /** стоит первым: возврат в работу */ lead?: React.ReactNode; children?: React.ReactNode }) {
   const t = useDocs();
   return (
     <header className="tphead">
+      {lead}
       <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>
       <h2>{title}</h2>
       {children}
@@ -412,7 +414,7 @@ function InfoView({ row }: { row: Entity }) {
   const shows = t.refs.filter((r) => r.from === row.id && r.part).flatMap((r) => { const p = t.said.find((s) => s.id === r.part); return p ? [p] : []; });
   const shownIn = t.refs.flatMap((r) => { const p = r.part ? mine.find((s) => s.id === r.part) : undefined; return p ? [{ from: r.from, p }] : []; });
   const to = t.refs.flatMap((r) => (r.from === row.id && r.to ? [r.to] : [])), back = t.refs.filter((r) => r.to === `page/${row.id}`).map((r) => r.from);
-  const jump = (addr: string) => (addr.startsWith("page/") ? t.toPage(addr.slice(5)) : t.toPlace(addr.replace(/^at\/?/, "")));
+  const jump = t.toAddr;
   const name = (addr: string) => (addr.startsWith("page/") ? title(addr.slice(5)) : t.pathOf(addr.replace(/^at\/?/, "")));
   const group = (word: string, key: string, rows: React.ReactNode[]) => rows.length > 0 && <div className="tlink-g" data-links={key}><b>{word}</b>{rows}</div>;
   return (
@@ -442,7 +444,7 @@ function InfoView({ row }: { row: Entity }) {
  *  странице; они копятся, а отправляет их экран — сессии, которую он выбрал. В шапке — теги, замок «целиком» и ещё два вида
  *  документа: версия для агента и связи с журналом. Прежняя версия открывается из журнала.
  *  bind — страница отдаёт экрану свой вход; onNotes — комментарии изменились. */
-function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void }) {
+function DocView({ row, bind, onNotes, back }: { row: Entity; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -493,7 +495,7 @@ function DocView({ row, bind, onNotes }: { row: Entity; bind: (tell: ((m: object
   const lock = () => t.say([{ doc: row.id, word: locked ? "drop" : "yes" }]);
   return (
     <>
-      <PageHead up={[row.place]} title={row.title}>
+      <PageHead up={[row.place]} title={row.title} lead={back}>
         {mine.some(fixed) && <span className="tlock" role="img" aria-label="Есть закреплённое" title="В документе есть закреплённое" />}
         <span className="tkindw">{t.kindOf(row)}</span>
         {k?.states && <span className={`tstate ${row.state}`}>{stateWord(k, row.state)}</span>}
@@ -575,6 +577,9 @@ export function Docs() {
   // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт фабрики. Ей идут сообщения, комментарии и весть о закреплённом
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
+  // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
+  const from = (useLocation().state as FromFeed | null)?.chat;
+  useEffect(() => { if (from && from !== picked) setPicked(from); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
   const chat = picked && sessions[picked] ? picked : site.data?.by;
   const busy = chat ? sessions[chat]?.state === "busy" : false;
   const journal = useCall(docLog, pick && def ? { project: pick } : null);
@@ -642,6 +647,7 @@ export function Docs() {
         page.current?.({ sb: "fresh" });
       })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
+      toAddr: (addr) => go(docsPath(pick ?? "", addr)),
       toPage: (id, among, sel, rev) => go(`${base}/page/${id}`, among || sel || rev ? { state: { among, sel, rev } } : undefined),
       toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
       toTalk: (session) => { if (session !== chat) setPicked(session); },
@@ -701,11 +707,13 @@ export function Docs() {
     : docs.error ? <Failed error={docs.error} retry={() => void docs.refetch()} />
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} bind={bind} onNotes={fresh} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} onNotes={fresh} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} onNotes={fresh} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat]!.spec.name}</span></Link> : undefined} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
     : <Place key={at} at={at} tickets={list.data?.tickets ?? []} posts={def.posts} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
+      {/* адрес документа или места в тексте экрана открывает сам экран; лента справа открывает его своим входом */}
+      <AddrOpen value={ctx.toAddr}>
       <div ref={space} className={`tspace${tree ? "" : " notree"}${!wide && tree ? " menu" : ""}${left.pulling || right.pulling ? " pulling" : ""}`} style={{ ...left.style, ...right.style }}>
         {left.edge}
         {right.edge}
@@ -761,6 +769,7 @@ export function Docs() {
           )}
         </aside>}
       </div>
+      </AddrOpen>
     </DocsProvider>
   );
 }

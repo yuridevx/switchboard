@@ -306,7 +306,7 @@ describe("эталоны «Скилы из документов» — экран
   });
 
   it("эталон 41 · адрес в тексте — ссылка в пульте: клик по page/… открывает документ, по at/… — место, новая вкладка не открывается", async () => {
-    // чьё: код — forShow делает адрес ссылкой, MdText ведёт по ней пульт
+    // чьё: код — адрес делает ссылкой общий показ текста (эталоны — session/addr.test.tsx), MdText ведёт по ней пульт
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     docs("/docs/bot/page/deps-fight");
     fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
@@ -402,15 +402,9 @@ describe("forShow — текст службы для отрисовки", () => 
     // чьё: код — перенос строки в тексте службы значим
     expect(forShow("первая\nвторая\n\nабзац")).toBe("первая  \nвторая\n\nабзац");
   });
-  it("адрес документа или места — ссылкой, готовая ссылка — как есть", () => {
-    // чьё: код — адрес page/имя и at/путь становится ссылкой Markdown с тем же текстом
-    expect(forShow("см. page/deps-fight и at/fight/dodge")).toBe("см. [page/deps-fight](page/deps-fight) и [at/fight/dodge](at/fight/dodge)");
-    expect(forShow("в дизайне [Бой: уклонение](page/d-dodge).")).toBe("в дизайне [Бой: уклонение](page/d-dodge).");
-  });
   it("внутри блока кода текст не меняется", () => {
     // чьё: код — блок кода между ``` не трогается
     const code = "```\npage/charter\nстрока\n```";
     expect(forShow(`до\n${code}\nпосле`)).toBe(`до\n${code}\nпосле`);
-    expect(forShow(`текст page/a\n${code}`)).toBe(`текст [page/a](page/a)\n${code}`);
   });
 });

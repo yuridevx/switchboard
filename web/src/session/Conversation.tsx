@@ -22,6 +22,7 @@ import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx"
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { ModelPicker, useModelWord, useOffers } from "./ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
+import { AddrOpen, docsPath, type FromFeed, leftAt } from "./addr.ts";
 import { type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 const isLive = (s: SessionRow) => s.state !== "stopped" && s.state !== "failed";
@@ -375,6 +376,14 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   const [drop, setDrop] = useState(false);
   const [modelAsk, setModelAsk] = useState<{ n: number; q: string }>();
   const stick = useRef(true);
+  // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
+  const go = useNavigate();
+  const project = s.spec.project;
+  const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
+    const el = box.current, row = link.closest<HTMLElement>("[data-row]");
+    if (!slot && el && row) leftAt.set(s.callsign, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
+    go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
+  } : null), [project, s.callsign, slot, go]);
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
   const toLast = () => {
     const el = box.current;
@@ -386,14 +395,21 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     const el = box.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [talk.events, talk.loading, talk.asides]);
-  // вопрос сессии стоит карточками в конце ленты: лента встаёт на первый неотвеченный и больше сама вниз не едет
+  // куда встаёт открытая лента, по порядку: на первый неотвеченный вопрос сессии (он карточками в конце ленты); иначе на место,
+  // откуда человек ушёл к документу; иначе остаётся в конце. Встав на место, сама вниз больше не едет
   useEffect(() => {
-    const el = box.current, card = el?.querySelector<HTMLElement>("[data-ask][data-open]");
-    if (!el || !card || talk.loading) return;
+    const el = box.current;
+    if (!el || talk.loading) return;
+    const left = slot ? undefined : leftAt.get(s.callsign);
+    if (left) leftAt.delete(s.callsign);
+    const card = el.querySelector<HTMLElement>("[data-ask][data-open]");
+    const back = left && el.querySelector<HTMLElement>(`[data-row="${CSS.escape(left.row)}"]`);
+    const at = card ? { on: card, off: 12 } : back ? { on: back, off: left.off } : null;
+    if (!at) return;
     stick.current = false;
-    el.scrollTop = Math.max(0, card.offsetTop - 12);
+    el.scrollTop = Math.max(0, el.scrollTop + at.on.getBoundingClientRect().top - el.getBoundingClientRect().top - at.off);
     setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
-  }, [s.ask?.id, talk.loading]);
+  }, [s.ask?.id, talk.loading]); // eslint-disable-line react-hooks/exhaustive-deps
   const todos = talk.view.todos?.some((t) => t.status !== "completed") ? talk.view.todos : undefined;
   const live = isLive(s) && !offline;
   const env = useMemo<FeedEnv>(() => ({
@@ -426,7 +442,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
               {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} /> : !items.length && live && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
-              {!talk.loading && <Rows rows={items} view={talk.view} />}
+              {!talk.loading && <AddrOpen value={openAddr}><Rows rows={items} view={talk.view} /></AddrOpen>}
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
             <StateCards s={s} onWhy={onWhy} />

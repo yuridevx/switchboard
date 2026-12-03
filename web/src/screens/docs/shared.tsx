@@ -84,6 +84,8 @@ export type DocsCtx = {
   /** слово человека о секции или о документе целиком — применяется сразу */
   say: (says: Array<{ part?: string; doc?: string; word: Say }>) => void;
   toPlace: (place: string) => void;
+  /** открыть адрес документа («page/имя») или места («at/путь») */
+  toAddr: (addr: string) => void;
   /** among — список, из которого открыт документ: по нему его листают; sel — часть, которую показать на его странице;
    *  rev — прежняя версия документа */
   toPage: (id: string, among?: string[], sel?: string, rev?: number) => void;
@@ -110,7 +112,7 @@ const samePage = (a: URL, b: URL) => a.pathname === b.pathname && (a.searchParam
  *  она открывается документом реестра, незнакомая — в новой вкладке. */
 export function follow(t: DocsCtx, m: NonNullable<FromPage>) {
   if (m.to?.startsWith("talk/")) t.toTalk(m.to.slice(5));
-  else if (m.to) (m.to.startsWith("page/") ? t.toPage(m.to.slice(5)) : t.toPlace(m.to.replace(/^at\/?/, "")));
+  else if (m.to) t.toAddr(m.to);
   else if (m.href) {
     const to = new URL(m.href), hit = t.rows.find((r) => { const u = r.page ? t.urlOf(r.page) : undefined; return !!u && samePage(new URL(u), to); });
     if (hit) t.toPage(hit.id); else window.open(m.href, "_blank", "noopener");
