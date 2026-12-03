@@ -151,9 +151,9 @@ describe("движок agy", () => {
 
     // вопрос о разрешении в ходе: ответ человека — выбор варианта agy
     await say("удали x", 1);
-    const decided = async (id: string, answer: unknown) => {
+    const decided = async (id: string, answer: unknown, options = OPTIONS) => {
       const early: { v?: unknown } = {};
-      const asked = second.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
+      const asked = second.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, options);
       void asked.then((v) => ((early.v = v), signal()));
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл agy раньше, чем человек его увидел, — его решил не человек
@@ -164,6 +164,15 @@ describe("движок agy", () => {
     };
     expect(await decided("p-1", "allow")).toEqual({ outcome: { outcome: "selected", optionId: "once" } });
     expect(await decided("p-2", { action: "deny", message: "не надо" })).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
+    // чьё: тикет «отказ человека не превращается в разрешение» — совет группы «ядро Host». Варианта своего вида нет — вопрос отменён:
+    // первый вариант списка не уходит ни на отказ, ни на разрешение
+    const ALLOWS = OPTIONS.filter((x) => x.kind !== "reject_once");
+    expect(await decided("p-3", { action: "deny", message: "не надо" }, ALLOWS)).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(await decided("p-4", "allow", OPTIONS.filter((x) => x.kind !== "allow_once"))).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(st!.journal().filter((l) => l.msg === "agy.permission_no_option").map((l) => l.why)).toEqual([
+      "у вопроса agy о разрешении нет варианта reject_once: вопрос отменён, варианты — allow_always, allow_once",
+      "у вопроса agy о разрешении нет варианта allow_once: вопрос отменён, варианты — allow_always, reject_once",
+    ]);
     second.end();
     await until(() => s.state === "idle", "ход кончился");
   });
