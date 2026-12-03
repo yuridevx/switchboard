@@ -420,6 +420,20 @@ describe("документ — один файл на диске сессии", 
     expect(m.blobs.size).toBe(0);
   });
 
+  // эталон 39 — чьё: слово пользователя 3 дек. («надо убрать это ограничение с да»: слово, сказанное другой сессии, — по ссылке на его сообщение)
+  it("эталон 39 · по ссылке: doc.put {word: {session, id}} в ходе, начатом не человеком, — службе уходит word как есть, без said: сверяет служба", async () => {
+    const m = await machine();
+    const AT = { session: "lead@server", id: "4ab70d73-4605-49ee-920f-00b73f6c8edc" };
+    write(m.st.dir, "docs/d-grace.html", HTML);
+    expect((await m.st.request("message", { to: CS, text: "владелец дал «да»: закрепи" }, "lead@server")).ok).toBe(true);
+    await taken(m, 0);
+    const r = await m.st.request("doc.put", { to: CS, path: "docs/d-grace.html", why: "закреплено по слову", word: AT, yes: ["tail"] }, CS);
+    expect(r).toMatchObject({ ok: true, result: { doc: "d-grace" } });
+    const sent = m.st.services.of("doc.store")[0] as Record<string, unknown>;
+    expect(sent).toMatchObject({ word: AT, yes: ["tail"] });
+    expect(sent.said).toBeUndefined();
+  });
+
   // чьё: код
   it("отказы: чужой позывной — not_self; файла нет — no_file; не страница .html — bad_page; службе и хранилищу ничего", async () => {
     const m = await machine();

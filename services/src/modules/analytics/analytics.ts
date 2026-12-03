@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { canReach, hiddenBy, machineOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { canReach, hiddenBy, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { fleetPref } from "../prefs/contract.ts";
 
@@ -85,6 +85,19 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
   const rows = await data(`SELECT data FROM ${TALK} FINAL WHERE ${where.join(" AND ")} ORDER BY seq ${order} LIMIT {limit:UInt32} FORMAT JSON`, { ...params, limit: String(limit + 1) });
   const records = rows.slice(0, limit).map((r) => JSON.parse(r.data!) as TalkRecord);
   return { talk, machine, session, records: order === "ASC" ? records : records.reverse(), more: rows.length > limit };
+}
+
+/** Сообщение человека в разговоре сессии по его номеру: кто и что сказал — из самой записи истории, её пишет ядро Host, когда ход берёт сообщение.
+ *  Записи нет или отправитель не человек — null. */
+export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; id: string }): Promise<{ who: string; words: string } | null> {
+  if (!env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
+  await ensure(env, f, TALK, CREATE_TALK);
+  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND kind = 'in' AND JSONExtractString(data, 'id') = {id:String} LIMIT 1 FORMAT JSON`;
+  const row = (JSON.parse(await ch(env, f, query, undefined, { fleet, ...i })) as { data: { data: string }[] }).data[0];
+  if (!row) return null;
+  const r = JSON.parse(row.data) as { from?: string; text: string };
+  const who = personOf(r.from ?? "");
+  return who ? { who, words: r.text } : null;
 }
 
 /** Беды сессии за время отрезка: строки журнала машины о ней уровня warn и error. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.

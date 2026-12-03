@@ -10,11 +10,11 @@
 // заводит эта служба, устав его не называет.
 import {
   ANSWER_MAX, CALL_MS, docsChanged, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
-  type PlaceDef, type Ref, Refusal, type Say, under, within,
+  type PlaceDef, type Ref, Refusal, type Say, under, type WordAt, within,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
-import { line as history } from "../analytics/contract.ts";
+import { line as history, spoken } from "../analytics/contract.ts";
 import { definition, event, projectFor, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
@@ -181,7 +181,7 @@ async function pageAt(env: Env, fleet: string, hash: string): Promise<Page | nul
   return got ? readPage(await got.text()) : null;
 }
 
-type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string }; yes?: string[] };
+type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string }; word?: WordAt; yes?: string[] };
 
 export const docs: Module = {
   name: NAME,
@@ -287,7 +287,7 @@ export const docs: Module = {
     },
 
     async "doc.store"(i: Store, ctx) {
-      const project = (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === i.callsign)?.spec.project;
+      const sessions = await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), project = sessions.find((s) => s.callsign === i.callsign)?.spec.project;
       if (!project) throw new Refusal("no_project", `сессия ${i.callsign} без проекта: документ кладёт сессия проекта`);
       const def = await definition(ctx.env, ctx.fleet, project), kinds = def?.kinds ?? [], places = def?.places ?? [];
       const d = db(ctx.env, ctx.fleet, project);
@@ -309,7 +309,12 @@ export const docs: Module = {
       // слово в журнал — цитата, которую назвала сессия, если она дословно стоит в сообщении человека; иначе сообщение целиком:
       // сообщение хода — доказательство слова, а рядом с цитатой в нём бывают указания, которые к слову не относятся
       const one = (s: string) => s.replace(/\s+/g, " ").trim(), quote = one(i.words ?? "").replace(/^[«"“„]+|[»"”]+$/g, "");
-      const said = i.said ? { who: i.said.who, words: quote && one(i.said.words).includes(quote) ? quote : i.said.words } : undefined;
+      // слово сказано другой сессии: доказательство — запись её разговора в истории флота; кто и что сказал — из записи, а не из вызова
+      if (i.word && sessions.find((s) => s.callsign === i.word!.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${i.word.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. Предложи замену — она будет ждать слова`);
+      const cited = i.word ? await spoken(ctx.env, ctx.fetch, ctx.fleet, i.word) : null;
+      if (i.word && !cited) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${i.word.id} в разговоре сессии ${i.word.session}: закреплённое меняет его слово. Предложи замену — она будет ждать слова`);
+      const spoke = cited ?? i.said;
+      const said = spoke ? { who: spoke.who, words: quote && one(spoke.words).includes(quote) ? quote : spoke.words } : undefined;
       const by = i.callsign, now = Date.now(), rev = (was?.rev ?? 0) + 1;
       if (i.yes?.length && !said) throw new Refusal("no_word", "поле yes закрепляет предложения словом человека: нужна пометка word и его сообщение в идущем ходе");
       const lost = held.filter((x) => !onPage.has(x.id)), changed = held.filter((x) => onPage.has(x.id) && !same(onPage.get(x.id)!.words, x.text));
@@ -325,7 +330,8 @@ export const docs: Module = {
       for (const x of own) if (x.instead && !held.some((h) => h.id === x.instead)) throw new Refusal("bad_page", `закреплённой части ${x.instead} в документе ${i.doc} нет: data-instead называет часть, которую предложение заменит`);
       for (const x of own) if (!x.words) throw new Refusal("bad_page", `у части ${x.id} нет текста: секции с data-part нужны заголовок и содержимое`);
 
-      const session = kindOf(by) === "session" ? by : null;
+      // разговор, где сказано слово: у слова, сказанного другой сессии, — её позывной
+      const session = i.word ? i.word.session : kindOf(by) === "session" ? by : null;
       const born = own.filter((x) => !mine.some((m) => m.id === x.id)), again = own.filter((x) => mine.some((m) => m.id === x.id && m.state === "ask"));
       // часть — секция страницы: новая часть на простом элементе не принимается; прежние такие части живут, пока их не перенесут
       const loose = born.filter((x) => !x.block);
