@@ -8,7 +8,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { digest, hostBundle } from "./digest.mjs";
-import { dev, fleetEnv } from "../dev.mjs";
+import { dev, fleetEnv, pass } from "../dev.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(path.join(root, "package.json"));
@@ -51,7 +51,7 @@ if (up > 0) {
   const fleet = process.argv[up + 1], device = process.argv[up + 2] ?? "cli";
   const dir = dev;
   const env = fleetEnv;
-  const key = fs.readFileSync(path.join(dir, `v2-${fleet}-${device}.pass`), "utf8").trim();
+  const key = pass(fleet, device);
   let commit;
   try {
     commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root }).toString().trim();

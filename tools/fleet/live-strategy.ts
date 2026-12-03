@@ -26,10 +26,9 @@ function invoice(o: { number: string; account: string; from: number; to: number 
 await check(async (t) => {
   /** Вызов инструмента сервера MCP флота: ответ — объект из текста ответа; отказ — исключение с его текстом. */
   const tool = async (name: string, args: unknown): Promise<any> => {
-    const res = await t.fetch(t.base + "/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + t.key }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
-    const j = (await res.json()) as { result?: { content: { text: string }[]; isError?: boolean } };
-    if (!j.result || j.result.isError) throw new Error(`${name}: ${JSON.stringify(j).slice(0, 300)}`);
-    return JSON.parse(j.result.content[0]!.text);
+    const r = await t.mcp("tools/call", { name, arguments: args });
+    if (r.isError) throw new Error(`${name}: ${JSON.stringify(r).slice(0, 300)}`);
+    return JSON.parse(r.content[0]!.text);
   };
   const keyOf = async (name: string) => (await t.must("keys.list", {})).keys.find((k: any) => k.name === name);
   const planOf = async (name: string) => (await tool("strategy_get", {})).accounts.find((a: any) => a.account === name);

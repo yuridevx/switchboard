@@ -6,10 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createApi, httpTransport, keysSet } from "@sb/protocol";
-import { dev, fleetEnv } from "../dev.mjs";
+import { dev, fleetEnv, pass } from "../dev.mjs";
 
 const [fleet = "test", device = "cli", name = "chatgpt"] = process.argv.slice(2);
-const key = fs.readFileSync(path.join(dev, `v2-${fleet}-${device}.pass`), "utf8").trim();
+const key = pass(fleet, device);
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "sb2-chatgpt-"));
 try {
   // вход — в файл папки, а не в хранилище паролей системы: оттуда его не взять

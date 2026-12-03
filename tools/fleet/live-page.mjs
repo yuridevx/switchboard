@@ -46,9 +46,8 @@ await check(async (t) => {
     await shot("4-folded");
   });
   await t.step("дочерняя сняла родителя инструментом session_update — в списке она встала в корень, у бывшего родителя сворачивать нечего", async () => {
-    const res = await t.fetch(t.base + "/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + t.key }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "session_update", arguments: { to: kid.callsign, patch: { parent: null } } } }) });
-    const j = await res.json();
-    if (j.error || j.result?.isError) throw new Error("session_update отказал: " + JSON.stringify(j.error ?? j.result).slice(0, 300));
+    const r = await t.mcp("tools/call", { name: "session_update", arguments: { to: kid.callsign, patch: { parent: null } } });
+    if (r.isError) throw new Error("session_update отказал: " + JSON.stringify(r).slice(0, 300));
     const list = page.locator('section[aria-label="Работа"]');
     // свёрнутая дочерняя вышла из-под родителя: её строка снова в списке, а кнопки «Показать дочерние» у родителя больше нет
     await list.locator(`.row[data-call="${kid.callsign}"]`).waitFor();

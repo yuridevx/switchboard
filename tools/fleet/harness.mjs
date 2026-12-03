@@ -20,9 +20,13 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } from "@sb/protocol";
-import { dev, fleetEnv } from "../dev.mjs";
+import { dev, fleetEnv, pass } from "../dev.mjs";
+import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps } from "./steps.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
+
+/** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
+export const MACHINES = ["dev-win", "dev-lin"];
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { chromium } = createRequire(path.join(root, "package.json"))("playwright-core");
@@ -533,6 +537,8 @@ export function kit(o) {
   const t = {
     title: o.title, tag, lane, fleet: o.fleet, device: o.device, machine: o.machine, second: o.second,
     base: o.base, key: o.key,
+    /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
+    mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
     call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
@@ -558,8 +564,8 @@ export function kit(o) {
 /** Вход проверки: node tools/fleet/live-x.mjs <флот> <устройство> <машина> [вторая машина].
  *  Название, дорожку, метку и файл журнала шагов называет список (live.mjs): SB2_CHECK, SB2_LANE, SB2_TAG, SB2_STEPS. */
 export async function check(body, more = {}) {
-  const [fleet = "test", device = "cli", machine = "dev-win", second = ""] = process.argv.slice(2);
-  const key = fs.readFileSync(path.join(dev, `v2-${fleet}-${device}.pass`), "utf8").trim();
+  const [fleet = "test", device = "cli", machine = MACHINES[0], second = ""] = process.argv.slice(2);
+  const key = pass(fleet, device);
   const file = path.basename(process.argv[1] ?? "check").replace(/^live-|\.(mjs|ts)$/g, "");
   const steps = process.env.SB2_STEPS;
   const t = kit({

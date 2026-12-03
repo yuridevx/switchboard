@@ -9,12 +9,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createApi, httpTransport, keysSet } from "@sb/protocol";
-import { dev, fleetEnv } from "../dev.mjs";
+import { dev, fleetEnv, pass } from "../dev.mjs";
 
 const [fleet = "test", device = "cli", name] = process.argv.slice(2);
 if (!name) throw new Error("назовите имя ключа — почту аккаунта: node tools/fleet/key-gemini.ts <флот> <устройство> <почта>");
 if (process.platform === "win32") throw new Error("на Windows вход agy лежит в хранилище ОС — запустите инструмент в WSL или на Linux");
-const key = fs.readFileSync(path.join(dev, `v2-${fleet}-${device}.pass`), "utf8").trim();
+const key = pass(fleet, device);
 /** Файл agy: SB_AGY или команда из PATH. */
 const agy = process.env.SB_AGY ?? spawnSync("which", ["agy"], { encoding: "utf8" }).stdout.trim();
 if (!agy) throw new Error("agy не найден: поставьте его (https://antigravity.google/cli/install.sh) или назовите файл в SB_AGY");

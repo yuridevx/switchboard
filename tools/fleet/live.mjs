@@ -12,14 +12,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
-import { lacks, local, newTag } from "./harness.mjs";
+import { lacks, local, MACHINES, newTag } from "./harness.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, readSteps, stamp } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
-const [fleet = "test", device = "cli", machine = "dev-win", second = "dev-lin"] = process.argv.slice(2);
+const [fleet = "test", device = "cli", machine = MACHINES[0], second = MACHINES[1]] = process.argv.slice(2);
 // одна проверка списка — по названию: SB2_ONLY="смена модели"
 const only = process.env.SB2_ONLY ?? "";
 const prod = process.env.SB2_ENV === "prod";

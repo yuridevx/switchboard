@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { httpTransport, newId } from "@sb/protocol";
-import { dev, fleetEnv } from "../dev.mjs";
+import { dev, fleetEnv, pass } from "../dev.mjs";
 import { nextBuild } from "./plan.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -26,7 +26,7 @@ export const exec = (cmd, args, opts = {}) => new Promise((done) => {
 
 /** Запрос флоту пропуском устройства из настроек разработки: результат или отказ словом. */
 export function fleetMust(fleet, device) {
-  const key = fs.readFileSync(path.join(dev, `v2-${fleet}-${device}.pass`), "utf8").trim();
+  const key = pass(fleet, device);
   const transport = httpTransport({ base: fleetEnv.SB2_BASE, key });
   return async (type, fields = {}) => {
     const r = await transport.call({ ...fields, type, id: newId("r"), trace: newId("t") });
