@@ -1,6 +1,7 @@
 // Эталоны службы сайтов (дизайн «Сайты флота», слово пользователя 27 нояб.): номер эталона — номер в дизайне.
 import { describe, expect, it } from "vitest";
 import { ok, type SessionRow, type Ticket } from "@sb/protocol";
+import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 import { placePage } from "./sites/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
@@ -270,6 +271,27 @@ describe("сайты: база и панель", () => {
   });
 
   // чьё: код — сайт по имени нужен пульту: адрес страниц документов и сессия, которая их ведёт
+  // чьё: слово пользователя 3 дек. («инструменты документации могут запускать задания сверочной сессии»)
+  it("выкладка — событие работы: правило с when: site даёт сайт посту-проверяющему от имени автора; повторная выкладка при открытой проверке — заметкой в неё; проекту без правила — без тикета", async () => {
+    const { s } = await appliedFleet({ project: "site", posts: { check: { at: "@laptop", cwd: "~/work/check", key: "claude", model: "claude-opus-5-5", for: "20m" } }, on: [{ name: "site", when: "site", to: "check", title: "Сверка сайта", text: "У каждого узла есть пояснение?" }] });
+    s.state.sessions = [session(CS, "site")];
+    for (const [hash, body] of [[A, "<h1>Отчёт</h1>"], [B, "h1 { color: teal }"], [C, "console.log(1)"]] as const) await stored(s, hash, body);
+    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
+    const { url } = (await put(s, { commit: "a1b2c3d" })).result!;
+    await put(s, { commit: "b2c3d4e" });
+    const got = await tickets();
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ on: "site", to: "check", by: CS, key: "inbox" });
+    const full = ((await s.ask("ticket.list", { ticket: got[0]!.id })).result as { tickets: Ticket[] }).tickets[0]!;
+    expect(full.text).toContain("У каждого узла есть пояснение?");
+    expect(full.text).toContain(`Сайт inbox: ${url} (коммит a1b2c3d)`);
+    expect(full.notes!.some((n) => n.text.includes("коммит b2c3d4e"))).toBe(true);
+
+    const bare = await fleet();
+    await put(bare);
+    expect(((await bare.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets).toEqual([]);
+  });
+
   it("site.get: адрес, кто выложил, коммит и кому идут комментарии; сайта нет — no_site", async () => {
     const s = await fleet();
     const { url } = (await put(s, { commit: "a1b2c3d", feedback: "review" })).result!;
