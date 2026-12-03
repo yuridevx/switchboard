@@ -352,14 +352,15 @@ describe("панель сайта: карточка разбора", () => {
     expect(s.told("size")).toHaveLength(before + 1);
   });
 
-  // чьё: слово пользователя 2 дек. — «что форсит жёлтый свет блоков — убрать»
-  it("эталон 16 · жёлтого на странице документа нет: секция, что ждёт слова, без заливки — и в карточке одной секции, и на странице целиком; в карточке у неё нет и полосы состояния, на странице целиком полоса есть", async () => {
+  // чьё: слово пользователя 2 дек. — «что форсит жёлтый свет блоков — убрать»; 3 дек. — «Да» секции «Жёлтого на страницах нет»
+  it("эталон 16 · жёлтого на странице документа нет: секция, что ждёт слова, без заливки и без полосы состояния — и в карточке одной секции, и на странице целиком; состояние показывает номер-выноска", async () => {
     const card = await site({ comments: true, marks: false }, DOC, {}, { at: "?part=order-rule", frame: "sb-card", parts: PARTS });
     const look = (s: typeof card) => { const c = s.win.getComputedStyle(s.$("#order")); return [c.backgroundColor, c.boxShadow]; };
     expect(card.$<any>("#order").dataset.partState).toBe("ask");
-    expect(look(card)).toEqual(["", "none"]);
+    expect(look(card)).toEqual(["", ""]);
 
     const whole = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc", parts: PARTS });
-    expect(look(whole)).toEqual(["", "inset 4px 0 0 #f2b705"]);
+    expect(look(whole)).toEqual(["", ""]);
+    expect(whole.all(".sb-st").map((b: any) => b.dataset.partState)).toContain("ask");
   });
 });
