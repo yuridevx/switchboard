@@ -119,7 +119,7 @@ func prepareConf(f installFlags, invite string) error {
 		return fmt.Errorf("приглашение не принято: ответ не разобран: %w", err)
 	}
 	machine, ok := strings.CutPrefix(res.Addr, "@")
-	if !ok || !simpleName(machine) || strings.Contains(machine, "~") {
+	if !ok || !files.Name(machine) || strings.Contains(machine, "~") {
 		return fmt.Errorf("приглашение не машины: пропуск выдан адресу %s", res.Addr)
 	}
 	if passFleet(res.Key) != fleetName {

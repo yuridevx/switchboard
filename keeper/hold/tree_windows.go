@@ -1,4 +1,4 @@
-package main
+package hold
 
 import (
 	"os"
@@ -10,17 +10,18 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// tree — процесс держателя и его потомки: задание Windows; держатель умер — задание закрыто, процесс снят. С --detach-children потомки
+// Tree — процесс держателя и его потомки: задание Windows; держатель умер — задание закрыто, процесс снят. С --detach-children потомки
 // выходят из задания сами (так Host отпускает держатели своих сессий).
-type tree struct {
+type Tree struct {
 	mu     sync.Mutex // снятие по пределу идёт своей горутиной рядом с reap
 	job    windows.Handle
 	detach bool
 }
 
-func newTree(cmd *exec.Cmd, detach bool) *tree {
+// NewTree — дерево для ещё не запущенной команды.
+func NewTree(cmd *exec.Cmd, detach bool) *Tree {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
-	t := &tree{detach: detach}
+	t := &Tree{detach: detach}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return t
@@ -35,7 +36,7 @@ func newTree(cmd *exec.Cmd, detach bool) *tree {
 	return t
 }
 
-func (t *tree) adopt(p *os.Process) {
+func (t *Tree) Adopt(p *os.Process) {
 	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(p.Pid))
 	if err != nil {
 		return
@@ -44,7 +45,7 @@ func (t *tree) adopt(p *os.Process) {
 	windows.CloseHandle(h)
 }
 
-func (t *tree) kill() {
+func (t *Tree) Kill() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.job != 0 {
@@ -52,10 +53,10 @@ func (t *tree) kill() {
 	}
 }
 
-// reap — процесс вышел: потомки в задании тоже; отпущенные (--detach-children) живут. Задание закрыто.
-func (t *tree) reap() {
+// Reap — процесс вышел: потомки в задании тоже; отпущенные (--detach-children) живут. Задание закрыто.
+func (t *Tree) Reap() {
 	if !t.detach {
-		t.kill()
+		t.Kill()
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -67,7 +68,7 @@ func (t *tree) reap() {
 
 func signalOf(*os.ProcessState) string { return "" }
 
-// detached — держатель живёт без того, кто его запустил: своя группа, без окна.
-func detached(cmd *exec.Cmd) {
+// Detached — держатель живёт без того, кто его запустил: своя группа, без окна.
+func Detached(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }

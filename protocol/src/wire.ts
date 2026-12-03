@@ -1,6 +1,6 @@
 // Договор машины — одно описание для Go и TypeScript: рукопожатие соединения, слова, такт, план, состояние Keeper, строка «готов»,
 // запись о процессе, кадры держателя и постоянный номер сессии. Go-код Keeper и держателя порождает из него tools/build/contract.mjs
-// (keeper/wire_gen.go); эталонные байты и сценарии для тестов обеих сторон — protocol/golden/wire.json.
+// (пакет keeper/wire); эталонные байты и сценарии для тестов обеих сторон — protocol/golden/wire.json.
 import { z } from "zod";
 import { PING_MS } from "./client.ts";
 import { MAX_FRAME, PROTO, READ_MS, STOP_WORDS, WORDS } from "./frame.ts";

@@ -1,6 +1,7 @@
 package main
 
-// Держатель глазами keeper: запустить командой hold, подключиться хозяином, закрыть ввод, убить дерево, получить выход.
+// Держатель глазами Keeper: запустить командой hold, подключиться хозяином по договору, вести курсор вывода и подтверждать его, закрыть ввод,
+// убить дерево, получить выход. Вывод части Keeper не толкует: в журнал его пишет держатель.
 import (
 	"bufio"
 	"bytes"
@@ -9,23 +10,51 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"switchboard/keeper/files"
+	"switchboard/keeper/hold"
+	"switchboard/keeper/wire"
 )
 
-// attachWait — подключение к живому держателю и его hello.
-const attachWait = 5 * time.Second
+const (
+	greetWait = wire.WireHoldGreetMs * time.Millisecond // подключение к держателю и его приветствие
+	holdWrite = wire.WireHoldWriteMs * time.Millisecond // запись держателю
+)
 
-// holdAbout — строка держателя о себе.
-type holdAbout struct {
-	Port int    `json:"port"`
-	Key  string `json:"key"`
-	Pid  int    `json:"pid"`
+// partState — что Keeper помнит о запущенной части в parts.json: сборка, процесс и его держатель по ОС, курсор — последний обработанный
+// кусок вывода. Курсор пишется до подтверждения: после своего перезапуска Keeper знает, что уже обработал.
+type partState struct {
+	Build int    `json:"build"`
+	Pid   int64  `json:"pid"`
+	Start int64  `json:"start"`
+	Boot  string `json:"boot"`
+	Seen  int64  `json:"seen"`
+}
+
+func (k *Keeper) parts() map[string]partState {
+	m := map[string]partState{}
+	if b, err := os.ReadFile(filepath.Join(k.home, "parts.json")); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// savePart — запись части в parts.json.
+func (k *Keeper) savePart(name string, p partState) error {
+	k.partsMu.Lock()
+	defer k.partsMu.Unlock()
+	m := k.parts()
+	m[name] = p
+	b, _ := json.Marshal(m)
+	return files.Write(filepath.Join(k.home, "parts.json"), b)
 }
 
 // spawnHolder — keeper hold args с окружением env; строка о себе — за предел wait, иначе держатель убит.
-func spawnHolder(args, env []string, wait time.Duration) (holdAbout, error) {
-	var a holdAbout
+func spawnHolder(args, env []string, wait time.Duration) (wire.WireProcRecord, error) {
+	var a wire.WireProcRecord
 	me, err := os.Executable()
 	if err != nil {
 		return a, err
@@ -38,7 +67,7 @@ func spawnHolder(args, env []string, wait time.Duration) (holdAbout, error) {
 	if err != nil {
 		return a, err
 	}
-	detached(cmd)
+	hold.Detached(cmd)
 	if err := cmd.Start(); err != nil {
 		return a, err
 	}
@@ -61,66 +90,106 @@ func spawnHolder(args, env []string, wait time.Duration) (holdAbout, error) {
 
 // held — соединение хозяина с держателем.
 type held struct {
-	c        net.Conn
-	pid      int
-	buffered int
-	done     chan struct{} // закрыт: выход получен или связь оборвалась
-	exit     *exitInfo     // nil — связь оборвалась без кадра выхода
+	c     net.Conn
+	pid   int
+	greet wire.WireHoldGreet
+	done  chan struct{}      // закрыт: выход получен или связь оборвалась
+	exit  *wire.WireHoldExit // nil — связь оборвалась без кадра выхода
+	lost  string             // почему оборвалась
 }
 
-// attach — подключиться хозяином по ключу: hello за attachWait. Кадры держателя читает watch.
-func attach(port int, key string) (*held, error) {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), attachWait)
+// attach — подключиться хозяином по записи о процессе: ключ с номером протокола, приветствие за срок; приветствие называет тот же процесс и
+// тот же запуск держателя, что и запись. Кадры держателя читает watch.
+func attach(rec wire.WireProcRecord) (*held, error) {
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", rec.Port), greetWait)
 	if err != nil {
 		return nil, err
 	}
-	c.SetDeadline(time.Now().Add(attachWait))
-	writeFrame(c, 'a', []byte(key))
-	t, b, err := readFrame(c)
-	if err == nil && t != 'h' {
+	c.SetDeadline(time.Now().Add(greetWait))
+	key, _ := json.Marshal(wire.WireHoldKey{Proto: wire.WireHoldProto, Key: rec.Key})
+	hold.WriteFrame(c, wire.WireHoldFrameKey, key)
+	t, b, err := hold.ReadFrame(c)
+	var g wire.WireHoldGreet
+	switch {
+	case err != nil && os.IsTimeout(err):
+		err = fmt.Errorf("держатель не ответил за %v", greetWait)
+	case err != nil:
+	case t != wire.WireHoldFrameGreet:
 		err = fmt.Errorf("держатель отказал: %s", b)
+	case json.Unmarshal(b, &g) != nil || g.Proto != wire.WireHoldProto || g.Pid != rec.Pid || g.Start != rec.Start:
+		err = fmt.Errorf("приветствие держателя не сходится с записью о процессе: %s", b)
 	}
 	if err != nil {
 		c.Close()
-		if os.IsTimeout(err) {
-			err = fmt.Errorf("держатель не ответил за %v", attachWait)
-		}
 		return nil, err
 	}
 	c.SetDeadline(time.Time{})
-	var hello struct{ Pid, Buffered int }
-	json.Unmarshal(b, &hello)
-	return &held{c: c, pid: hello.Pid, buffered: hello.Buffered, done: make(chan struct{})}, nil
+	return &held{c: c, pid: int(g.Pid), greet: g, done: make(chan struct{})}, nil
 }
 
-// watch — кадры держателя до выхода или обрыва: вывод части keeper не читает (его пишет в журнал держатель); onDone — раньше, чем done.
-func (h *held) watch(onDone func(*held)) {
+// watch — кадры держателя до выхода или обрыва. seen — курсор: кусок с номером не больше него уже обработан прежним Keeper. Прочитанное подряд
+// сохраняется (save) и только потом подтверждается; курсор, который больше подтверждённого держателем, подтверждается, как только пришёл кусок
+// с его номером. Номер не следующий по порядку — связь закрыта. onDone — раньше, чем done.
+func (h *held) watch(seen int64, save func(seen int64) error, onDone func(*held)) {
 	go func() {
-		for {
-			t, b, err := readFrame(h.c)
+		r := bufio.NewReaderSize(h.c, 64<<10)
+		got, sent := h.greet.Acked, h.greet.Acked
+		for h.exit == nil && h.lost == "" {
+			t, b, err := hold.ReadFrame(r)
 			if err != nil {
+				h.lost = "связь с держателем оборвалась: " + err.Error()
 				break
 			}
-			if t == 'x' {
-				h.exit = &exitInfo{}
-				json.Unmarshal(b, h.exit)
+			seq := got
+			switch t {
+			case wire.WireHoldFrameOutput:
+				seq, _, _ = hold.Unit(b)
+			case wire.WireHoldFrameExit:
+				var x wire.WireHoldExit
+				json.Unmarshal(b, &x)
+				h.exit, seq = &x, x.Seq
+			case wire.WireHoldFrameRefuse:
+				h.lost = "держатель отказал: " + string(b)
+				continue
+			default:
+				continue
+			}
+			if seq != got+1 {
+				h.exit, h.lost = nil, fmt.Sprintf("%s: кусок %d после %d", wire.WireHoldWordBadSeq, seq, got)
 				break
+			}
+			got = seq
+			if got > seen && (r.Buffered() == 0 || h.exit != nil) {
+				if err := save(got); err != nil {
+					h.exit, h.lost = nil, "курсор вывода не записан: "+err.Error()
+					break
+				}
+				seen = got
+			}
+			if got == seen && seen > sent {
+				h.send(hold.AppendFrame(nil, wire.WireHoldFrameAck, seen, nil))
+				sent = seen
 			}
 		}
-		h.c.Close() // выход забран: держатель убирает свой файл и выходит
+		h.c.Close() // выход подтверждён: держатель убирает свою запись и выходит
 		onDone(h)
 		close(h.done)
 	}()
 }
 
-func (h *held) closeInput() { writeFrame(h.c, 'c', nil) }
-func (h *held) kill()       { writeFrame(h.c, 'k', nil) }
+func (h *held) send(frame []byte) {
+	h.c.SetWriteDeadline(time.Now().Add(holdWrite))
+	h.c.Write(frame)
+}
 
-// why — выход словами: код, сигнал, остановка ОС, последняя строка stderr.
+func (h *held) closeInput() { h.send(hold.AppendFrame(nil, wire.WireHoldFrameClose, -1, nil)) }
+func (h *held) kill()       { h.send(hold.AppendFrame(nil, wire.WireHoldFrameKill, -1, nil)) }
+
+// why — выход словами: код, сигнал, остановка ОС, слово держателя, последняя строка stderr.
 func (h *held) why() string {
 	x := h.exit
 	if x == nil {
-		return "связь с держателем оборвалась"
+		return h.lost
 	}
 	s := "код ?"
 	if x.Signal != nil {
@@ -128,11 +197,69 @@ func (h *held) why() string {
 	} else if x.Code != nil {
 		s = fmt.Sprintf("код %d", *x.Code)
 	}
-	if x.OSStop {
+	if x.OsStop {
 		s = "остановка ОС: " + s
+	}
+	if x.Word != "" {
+		s += " (" + x.Word + ")"
 	}
 	if x.Stderr != "" {
 		s += ": " + x.Stderr
 	}
 	return s
+}
+
+// hostRecord — запись procs/host.json; false — её нет или она не о держателе Keeper.
+func (k *Keeper) hostRecord() (wire.WireProcRecord, bool) {
+	var r wire.WireProcRecord
+	b, err := os.ReadFile(filepath.Join(k.home, "procs", "host.json"))
+	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper"
+}
+
+// holderAlive — держатель записи жив: у ОС есть процесс с его номером и временем создания в нынешней загрузке. У записи прежнего протокола
+// ни времени создания, ни метки загрузки нет: её держатель узнаётся по самому процессу.
+func holderAlive(r wire.WireProcRecord) bool {
+	if r.Proto != wire.WireHoldProto {
+		return oldHolder(int(r.Holder))
+	}
+	start, ok := hold.StartOf(int(r.Holder))
+	return ok && start == r.Start && r.Boot == hold.Boot()
+}
+
+// gone — процесс вышел за предел остановки; false — не вышел или Keeper останавливается.
+func (k *Keeper) gone(pid int) bool {
+	done := make(chan bool, 1)
+	go func() { done <- hold.WaitGone(pid, k.o.Stop) }()
+	select {
+	case ok := <-done:
+		return ok
+	case <-k.ctx.Done():
+		return false
+	}
+}
+
+// clearHost — место для нового Host: запись о держателе, которого этот Keeper не ведёт (прежний протокол, приветствие не сошлось, курсор
+// потерян, связь оборвалась), не даёт поднять второй Host рядом с живым. Живой держатель снимается средствами ОС: по сигналу остановки он
+// закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host вышел — держатель снят, запись убрана. Запись о
+// мёртвом держателе просто убирается.
+func (k *Keeper) clearHost() error {
+	r, ok := k.hostRecord()
+	if !ok {
+		return nil
+	}
+	if holderAlive(r) {
+		if _, running := hold.StartOf(int(r.Pid)); running {
+			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем, которого этот Keeper не ведёт, — держатель снимается средствами ОС")
+			hold.Terminate(int(r.Holder))
+			if !k.gone(int(r.Pid)) {
+				return fmt.Errorf("прежний Host (pid %d) не вышел за %v после остановки его держателя (pid %d) средствами ОС", r.Pid, k.o.Stop, r.Holder)
+			}
+		}
+		hold.Kill(int(r.Holder))
+		if !k.gone(int(r.Holder)) {
+			return fmt.Errorf("прежний держатель Host (pid %d) не вышел за %v", r.Holder, k.o.Stop)
+		}
+	}
+	os.Remove(filepath.Join(k.home, "procs", "host.json"))
+	return nil
 }

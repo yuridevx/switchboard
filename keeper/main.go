@@ -10,8 +10,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"syscall"
+
+	"switchboard/keeper/files"
+	"switchboard/keeper/hold"
 )
 
 const usage = "keeper: run | install --base <https://адрес флота> | uninstall | hold … | version; у run и uninstall — --name <флот>"
@@ -34,18 +36,13 @@ func useName(args []string) ([]string, error) {
 			rest = append(rest, args[i])
 			continue
 		}
-		if i+1 >= len(args) || !simpleName(args[i+1]) {
+		if i+1 >= len(args) || !files.Name(args[i+1]) {
 			return nil, errors.New("--name <флот> — без путей")
 		}
 		fleetName = args[i+1]
 		i++
 	}
 	return rest, nil
-}
-
-// simpleName — имя годится в имя файла или папки: не пусто, без разделителей пути и без точки в начале.
-func simpleName(s string) bool {
-	return s != "" && !strings.ContainsAny(s, `/\:`) && !strings.HasPrefix(s, ".")
 }
 
 func serviceName() string { return "switchboard2-keeper-" + fleetName }
@@ -83,7 +80,8 @@ func main() {
 	case "version":
 		fmt.Println(build)
 	case "hold":
-		os.Exit(runHold(args))
+		hold.Version = build
+		os.Exit(hold.Run(args))
 	case "run":
 		os.Exit(runFleet(args))
 	case "install":
