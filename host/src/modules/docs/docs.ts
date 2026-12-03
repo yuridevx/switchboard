@@ -30,18 +30,22 @@ export const BRIEF_SLOTS = 6;
 export type Want = { prompt: DocsFixed[]; skills: DocsSkill[]; index: DocsLine[]; unknown: string[] };
 /** Раздел сессии — что ей уже дано: её теги на момент сверки, закреплённые секции (когда закреплена и имя), версии скилов
  *  и версии документов индекса. Живёт, пока жива сессия, и переживает перезапуск машины. */
-export type Has = { tags: string[]; parts: Record<string, { at: number; title: string }>; skills: Record<string, number>; docs: Record<string, number> };
+export type Has = { tags: string[]; parts: Record<string, { at: number; title: string; /** заметка нарушения, с которой секция дана сессии */ broken?: string }>; skills: Record<string, number>; docs: Record<string, number> };
 export const NOTHING = (tags: string[]): Has => ({ tags: [...tags], parts: {}, skills: {}, docs: {} });
 
 const same = (a: string[], b: string[]) => [...a].sort().join("\n") === [...b].sort().join("\n");
 
 /** Закреплённое проекта для системного промпта: дословно, у каждой секции — её документ и тег, по которому она пришла. */
+/** Заметка нарушения секции: есть — проверка или сессия сообщила, что секция расходится с жизнью. */
+const brokenOf = (p: DocsFixed): string | undefined => (p.state === "bad" ? p.note ?? "" : undefined);
+
 export function fixedText(prompt: DocsFixed[]): string {
   if (!prompt.length) return "";
   return [
     "## Закреплено в проекте",
-    "Эти секции закреплены словом человека и действуют дословно. В скобках — документ секции: остальное в нём читай через doc_get.",
-    ...prompt.map((p) => [`### ${p.title} (документ ${p.doc}${p.tag ? `, тег «${p.tag}»` : ""})`, ...(p.text ? [p.text] : [])].join("\n")),
+    "Эти секции закреплены словом человека и действуют дословно. В скобках — документ секции и имя её части: остальное в документе читай через doc_get.",
+    "Видишь в работе, что секция расходится с кодом или свежим документом, — сообщи к ней: doc_check {part, state: \"bad\", note: что и где}. Секцию меняет слово человека, и о разрыве он узнаёт отсюда.",
+    ...prompt.map((p) => [`### ${p.title} (документ ${p.doc}, часть ${p.part}${p.tag ? `, тег «${p.tag}»` : ""})`, ...(brokenOf(p) !== undefined ? [`Сообщено, что секция нарушена${brokenOf(p) ? `: ${brokenOf(p)}` : ""}.`] : []), ...(p.text ? [p.text] : [])].join("\n")),
   ].join("\n\n");
 }
 
@@ -72,8 +76,11 @@ export function diffOf(has: Has, want: Want, tags: string[], self: string, index
   const parts: Has["parts"] = {}, docs: Has["docs"] = {};
   let fixed = 0, gone = 0, index = 0;
   for (const p of want.prompt) {
-    parts[p.part] = { at: p.at, title: p.title };
+    const broken = brokenOf(p);
+    parts[p.part] = { at: p.at, title: p.title, ...(broken !== undefined ? { broken } : {}) };
     const was = has.parts[p.part];
+    // исход проверки секции, которая у сессии уже есть: нарушена — с заметкой, что и где; снова держится — одной строкой
+    if (was && was.broken !== broken) lines.push(broken !== undefined ? `- Закреплённое нарушено (документ ${p.doc}, часть ${p.part}): ${p.title}${broken ? ` — ${broken}` : ""}` : `- Закреплённое снова держится (документ ${p.doc}): ${p.title}`);
     if (was?.at === p.at) continue;
     fixed++;
     lines.push([`- ${was ? "Закреплённое изменено" : "Теперь действует"} (${p.tag ? `тег «${p.tag}», ` : ""}документ ${p.doc}): ${p.title}`, ...(p.text ? p.text.split("\n").map((l) => `  ${l}`) : [])].join("\n"));
@@ -173,15 +180,17 @@ export function make(): Module {
       },
 
       // Источник документа — система: файл последней версии встаёт в папку сессии байт в байт
-      async "doc.take"({ to, doc, dir }: { to: string; doc: string; dir: string }, ctx: Ctx) {
+      async "doc.take"({ to, doc, dir, rev }: { to: string; doc: string; dir: string; rev?: number }, ctx: Ctx) {
         const s = own(to, ctx);
         const project = s.spec.project;
         if (!project) throw new Refusal("no_project", "сессия без проекта: документы есть у проекта");
-        const got = await host.call(docGet, { project, doc });
+        // прежняя версия нужна только её файлом: текст для агента не читаем дальше первой строки
+        const got = await host.call(docGet, { project, doc, ...(rev !== undefined ? { rev, lines: 1 } : {}) });
         if (!got.doc.hash) throw new Refusal("no_doc", `у документа ${doc} нет файла`);
         const root = pathOf(s, dir);
         mkdirSync(root, { recursive: true });
-        const file = join(root, `${doc}.html`);
+        // прежняя версия встаёт рядом под своим номером: файл <doc>.html — тот, что кладут обратно
+        const file = join(root, rev !== undefined ? `${doc}.${rev}.html` : `${doc}.html`);
         await files().take(got.doc.hash, file, ctx.signal);
         ctx.log.info("doc_take", { callsign: to, doc, rev: got.doc.rev ?? 0 });
         return { path: relative(s.info.cwd, file).split(sep).join("/"), rev: got.doc.rev ?? 0 };

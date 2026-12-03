@@ -117,7 +117,7 @@ await check(async (t) => {
   await t.step("новая сессия с тегом документа: закреплённая секция — в её системном промпте дословно, строка документа — в индексе; у сессии без тега секции нет", async () => {
     const fresh = await t.session({ name: "docs-reader", project: PROJECT, tags: [TAG] });
     const reply = await fresh.turn(script(say(`{в контексте ### ${head}} · {в контексте ${rule}} · {в контексте (page/${doc})}`)));
-    if (!reply.text.includes(`### ${head} (документ ${doc}, тег «${TAG}»)`) || !reply.text.includes(rule) || !reply.text.includes(`](page/${doc}) — `)) throw new Error(`закреплённого или строки индекса нет в контексте сессии с тегом: ${reply.text.slice(0, 400)}`);
+    if (!reply.text.includes(`### ${head} (документ ${doc}, часть ${part}, тег «${TAG}»)`) || !reply.text.includes(rule) || !reply.text.includes(`](page/${doc}) — `)) throw new Error(`закреплённого или строки индекса нет в контексте сессии с тегом: ${reply.text.slice(0, 400)}`);
     const bare = await t.session({ name: "docs-bare", project: PROJECT });
     const none = await bare.turn(script(say(`{в контексте ### ${head}}`)));
     if (none.text.includes(head)) throw new Error(`секция тега пришла сессии без тега: ${none.text.slice(0, 300)}`);
