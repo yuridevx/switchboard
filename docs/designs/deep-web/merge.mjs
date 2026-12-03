@@ -43,7 +43,7 @@ for (const k in SEV) for (const id of SEV[k]) if (!known.has(id)) throw new Erro
 for (const f of fs.readdirSync(".").filter((x) => /^round\d+\.json$/.test(x)).sort()) {
   const r = JSON.parse(fs.readFileSync(f, "utf8"));
   const mod = (n) => { const m = all.find((x) => x.name === n); if (!m) throw new Error(`${f}: нет модуля ${n}`); return m; };
-  for (const a of r.axes ?? []) { const x = mod(a.mod).axes[a.axis]; x.score = a.score; if (a.add) { x.why = `${a.add}. ${x.why}`; x.where = `${a.where}; ${x.where}`; } }
+  for (const a of r.axes ?? []) { const x = mod(a.mod).axes[a.axis]; x.score = a.score ?? x.score; if (a.why) x.why = a.why; if (a.add) { x.why = `${a.add}. ${x.why}`; x.where = `${a.where}; ${x.where}`; } }
   for (const v of r.viol ?? []) mod(v.mod).violations.push({ what: v.what, where: v.where });
   for (const [id, e] of Object.entries(r.edits ?? {})) { const t = all.flatMap((m) => m.tasks).find((x) => x.id === id); if (!t) throw new Error(`${f}: нет задачи ${id}`); Object.assign(t, e); }
   for (const id of r.drop ?? []) for (const m of all) m.tasks = m.tasks.filter((t) => t.id !== id);
