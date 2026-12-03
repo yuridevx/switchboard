@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Субагент: модель и усилие в строке</title>
+<style>
+:root { --bg:#f6f5f1; --card:#fff; --fg:#1c211f; --muted:#66706b; --line:#d9d8d0; --busy:#2f6fde; --ok:#1f7a63; --wait:#c07a1e; --new:#fff3c4; --newl:#d9a400; --tip:#1c211f; --tipfg:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#151917; --card:#1d2320; --fg:#e8ece9; --muted:#98a39d; --line:#343c38; --busy:#6f9cf0; --ok:#4fb99b; --wait:#e0a04a; --new:#4a3f12; --newl:#d9a400; --tip:#e8ece9; --tipfg:#151917; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin:0; padding:16px 12px 80px; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+main { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0 0 10px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+.cap { color:var(--muted); font-size:12px; margin:10px 0 4px; }
+[data-tip] { cursor:pointer; } [data-tip]:hover { outline:1.5px solid var(--busy); outline-offset:2px; border-radius:4px; }
+#tip { position:absolute; max-width:280px; background:var(--tip); color:var(--tipfg); font-size:12.5px; padding:7px 10px; border-radius:8px; z-index:9; display:none; }
+#tip::after { content:""; position:absolute; left:var(--ax,20px); border:6px solid transparent; }
+#tip.up::after { top:100%; border-top-color:var(--tip); } #tip.down::after { bottom:100%; border-bottom-color:var(--tip); }
+/* рамка экрана: внутри — строки пульта в настоящих размерах, рамка сжимается целиком */
+.fit { overflow:hidden; } .screen { overflow:hidden; transform-origin:0 0; border:1px solid var(--line); border-radius:10px; background:var(--bg); padding:10px; display:flex; flex-direction:column; gap:10px; }
+.feed { display:flex; flex-direction:column; gap:9px; padding:0 4px; }
+.row { display:flex; align-items:center; gap:8px; min-width:0; font-size:14px; }
+.st { width:8px; height:8px; border-radius:50%; flex:none; background:var(--ok); } .st.run { background:var(--busy); } .st.bg { background:var(--wait); }
+.ic { flex:none; width:16px; height:16px; } .w { font-weight:600; flex:none; }
+.t { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font:13px ui-monospace, monospace; }
+.chip { flex:none; font-size:11.5px; padding:0 6px; border:1px solid var(--line); border-radius:999px; color:var(--muted); white-space:nowrap; }
+.m { flex:none; color:var(--muted); font-size:12.5px; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; }
+.m.new { background:var(--new); box-shadow:0 0 0 2px var(--new); border-radius:3px; color:var(--fg); }
+.eff rect { fill:var(--line); } .eff rect.on { fill:currentColor; }
+.n { flex:none; color:var(--muted); font-size:12.5px; white-space:nowrap; }
+.runs { border:1px solid var(--line); border-radius:8px; background:var(--card); font-size:13px; }
+.runs .head { padding:5px 10px; color:var(--muted); font-size:12px; }
+.runs .row { padding:6px 10px; border-top:1px solid var(--line); gap:10px; font-size:13px; }
+.runs .t { color:var(--fg); font:inherit; flex:1; } .lnk { flex:none; text-decoration:underline; font-size:12.5px; }
+.wide .runs .chip { width:90px; text-align:center; } .wide .runs .mc { width:104px; flex:none; display:flex; } .wide .runs .n { width:56px; text-align:right; }
+.wide .feed .t { max-width:360px; } #zoom .row { flex-wrap:nowrap; } #zoom .runs .row:first-child { border-top:0; }
+/* телефон: строка субагента — в две строки: что делает; под ним — кто делает */
+.phone .two { flex-wrap:wrap; row-gap:3px; } .phone .two .t { flex:1 1 0; } .phone .two .brk { flex-basis:100%; height:0; }
+.phone .two .sub { display:flex; align-items:center; gap:8px; padding-left:32px; flex:1; min-width:0; } .phone .runs .two .sub { padding-left:31px; }
+.sp { flex:1; }
+.big { display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:16px; padding:8px 0 2px; } .big .chip { font-size:13.5px; padding:1px 9px; } .big .m { font-size:15px; } .big .eff { width:30px; height:19px; }
+.leg { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin-top:10px; }
+.leg div { border:1px solid var(--line); border-radius:8px; padding:8px; font-size:12.5px; } .leg b { display:block; font-size:13px; }
+.flow { display:grid; grid-template-columns:1fr 1fr; gap:10px; } @media (max-width:520px) { .flow { grid-template-columns:1fr; } }
+.box { border:1.5px solid var(--line); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px; } .box.ok { border-color:var(--ok); } .box.no { border-style:dashed; }
+.box h3 { margin:0; font-size:14px; } .src { display:flex; align-items:center; gap:8px; font-size:12.5px; } .src .a { color:var(--muted); }
+.star { color:var(--ok); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+<section id="top" data-block>
+  <h1>Субагент: модель и усилие в строке</h1>
+  <div class="big" id="anatomy"></div>
+  <div class="leg">
+    <div data-tip="Модель субагента — та, что на деле ответила в его разговоре: её называет каждый его ответ. Пишется коротко, как у сессии: «Opus 5.5», «Haiku 5.5». Сменилась посреди работы — строка показывает последнюю."><b>модель</b>та, что ответила</div>
+    <div data-tip="Усилие — ступеньками, тем же значком, что у сессии под полем ввода: 5 ступенек, закрашено столько, какое усилие. Показывается, только когда сессия назвала усилие в самом вызове субагента."><b>усилие</b>ступеньки, как у сессии</div>
+    <div data-tip="Чего харнес не назвал, того в строке нет: ни прочерка, ни серых ступенек, ни слова «по умолчанию». Модель по названию агента страница не угадывает."><b>нет данных</b>нет и значка</div>
+  </div>
+</section>
+
+<section id="phone" data-block>
+  <h2>Телефон, 390</h2>
+  <div class="fit"><div class="screen phone" data-w="390" id="p390"></div></div>
+</section>
+
+<section id="wide" data-block>
+  <h2>Окно 1280</h2>
+  <div class="fit"><div class="screen wide" data-w="900" id="p1280"></div></div>
+  <div class="cap">крупно: начало строк</div>
+  <div class="screen wide" id="zoom" style="gap:9px"></div>
+</section>
+
+<section id="nodata" data-block>
+  <h2>Когда данных нет</h2>
+  <div class="fit"><div class="screen phone" data-w="390" id="cases" style="gap:9px"></div></div>
+</section>
+
+<section id="harness" data-block>
+  <h2>Два харнеса</h2>
+  <div class="flow">
+    <div class="box ok" data-tip="Claude Code отдаёт шаги субагента в ленту сессии, и у каждого ответа субагента названа модель. Усилие приходит только во входе вызова, если сессия его назвала; усилие из описания агента харнес в ленту не отдаёт — его не показываем.">
+      <h3>Claude Code</h3>
+      <div class="src"><span class="m">Opus 5.5</span><span class="a">← из ответов субагента</span></div>
+      <div class="src"><span class="m" id="e-src"></span><span class="a">← из вызова, если названо</span></div>
+    </div>
+    <div class="box no" data-tip="Antigravity своих субагентов в ленту сессии сейчас не отдаёт: строк субагента и блока «идут» у таких сессий нет, показывать нечего. Появятся — модель встанет тем же путём, без новой правки страницы.">
+      <h3>Antigravity</h3>
+      <div class="src"><span class="a">строк субагента в ленте нет — показывать нечего</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="alt" data-block>
+  <h2>Варианты</h2>
+  <div class="cap"><span class="star">★ А — рекомендую.</span> Модель словом и ступеньки рядом с плашкой типа; на телефоне — второй строкой.</div>
+  <div class="fit"><div class="screen phone" data-w="390" id="alt-a"></div></div>
+  <div class="cap">Б. Всё в одной плашке, одной строкой.</div>
+  <div class="fit"><div class="screen phone" data-w="390" id="alt-b"></div></div>
+</section>
+</main>
+<div id="tip"></div>
+<script>
+const BOT = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="12" height="9" rx="2"/><path d="M12 2v3M9 14v7M15 14v7M7 21h4M13 21h4M3 9h3M18 9h3"/><circle cx="10" cy="9" r=".6"/><circle cx="14" cy="9" r=".6"/></svg>';
+const TOOL = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9l3 3-3 3M13 15h3"/></svg>';
+const EFF = ["", "низкое", "среднее", "высокое", "очень высокое", "предельное"];
+const bars = (n) => `<svg class="eff" width="19" height="12" viewBox="0 0 19 12">${[0,1,2,3,4].map((i) => `<rect x="${i*4}" y="${9-i*2}" width="3" height="${3+i*2}" rx="1"${i<n?' class="on"':''}/>`).join("")}</svg>`;
+const esc = (s) => s.replace(/"/g, "&quot;");
+/** Модель и усилие субагента: чего нет — того нет. */
+function who(a, mark) {
+  if (!a.model && !a.eff) return "";
+  const tip = [a.model ? `Модель субагента: ${a.model} — она ответила в его разговоре.` : "", a.eff ? `Усилие: ${EFF[a.eff]} — названо в вызове субагента.` : (a.model ? "Усилие в вызове не названо — ступенек нет." : "")].filter(Boolean).join(" ");
+  return `<span class="m${mark ? " new" : ""}" data-tip="${esc(tip)}">${a.model ?? ""}${a.eff ? bars(a.eff) : ""}</span>`;
+}
+const TIP = {
+  dot: "Точка состояния: синяя — идёт, зелёная — закончил, жёлтая — работает в фоне.",
+  word: "Строка вызова субагента в ленте. Нажатие раскрывает его задание и шаги.",
+  title: "Что делает субагент — название его задания. На телефоне ему отдана вся первая строка.",
+  chip: "Тип агента: какой агент запущен. Стоит как сейчас.",
+  steps: "Сколько вызовов инструментов сделал субагент.",
+  bg: "Субагент работает в фоне: сессия его не ждёт.",
+  time: "Сколько идёт работа — от её начала на машине.",
+  stop: "Остановить субагента.",
+  cmd: "Обычная строка инструмента — для сравнения: она не меняется.",
+};
+const tip = (k) => `data-tip="${esc(TIP[k])}"`;
+function feedRow(a, two) {
+  const meta = `<span class="chip" ${tip("chip")}>${a.type}</span>${who(a, true)}${a.steps ? `<span class="n" ${tip("steps")}>${a.steps}</span>` : ""}${a.bg ? `<span class="n" ${tip("bg")}>в фоне</span>` : ""}`;
+  const head = `<span class="st ${a.st ?? ""}" ${tip("dot")}></span>${BOT}<span class="w" ${tip("word")}>Субагент</span><span class="t" ${tip("title")}>${a.title}</span>`;
+  return two ? `<div class="row two">${head}<span class="brk"></span><span class="sub">${meta}</span></div>` : `<div class="row">${head}${meta}</div>`;
+}
+function dockRow(a, two) {
+  const acts = `<span class="n" ${tip("time")}>${a.time}</span><span class="n" ${tip("bg")}>в фоне</span><span class="lnk" ${tip("stop")}>стоп</span>`;
+  const chip = `<span class="chip" ${tip("chip")}>${a.type}</span>`;
+  const head = `<span class="st run" ${tip("dot")}></span>${BOT}`;
+  const title = `<span class="t" ${tip("title")}>${a.title}</span>`;
+  if (two) return `<div class="row two">${head}${title}${acts}<span class="brk"></span><span class="sub">${chip}${who(a, true)}</span></div>`;
+  return `<div class="row">${head}${chip}<span class="mc">${who(a, true)}</span>${title}<span class="n" ${tip("steps")}>${a.steps ?? ""}</span>${acts}</div>`;
+}
+const cmd = `<div class="row"><span class="st" ${tip("dot")}></span>${TOOL}<span class="w" ${tip("cmd")}>Команда</span><span class="t" ${tip("cmd")}>cat STATUS.md</span></div>`;
+const A = [
+  { title: "Two-CLI harness architecture", type: "Explore", model: "Opus 5.5", eff: 3, steps: "14 шагов", bg: true, st: "bg", time: "20 с" },
+  { title: "Proxy and accounts facts", type: "Explore", model: "Haiku 5.5", steps: "13 шагов", st: "", time: "12 с" },
+  { title: "Session transfer and history", type: "Explore", steps: "", st: "run", time: "5 с" },
+];
+const screen = (two) => `<div class="feed">${cmd}${A.map((a) => feedRow(a, two)).join("")}</div><div class="runs"><div class="head">идут: 3</div>${A.map((a) => dockRow(a, two)).join("")}</div>`;
+p390.innerHTML = screen(true);
+p1280.innerHTML = screen(false);
+cases.innerHTML = `<div class="feed">${[
+  ["модель и усилие", { ...A[0], title: "усилие названо в вызове" }],
+  ["только модель", { ...A[1], title: "усилие в вызове не названо" }],
+  ["ничего", { ...A[2], title: "ещё не ответил ни разу" }],
+].map(([, a]) => feedRow(a, true)).join("")}</div>`;
+zoom.innerHTML = `<div class="feed">${feedRow(A[0], false)}</div><div class="runs">${dockRow(A[0], false)}</div>`;
+anatomy.innerHTML = `${BOT}<b>Субагент</b><span class="chip" ${tip("chip")}>Explore</span>${who({ model: "Opus 5.5", eff: 3 }, true)}<span class="n" ${tip("steps")}>14 шагов</span>`;
+document.getElementById("e-src").innerHTML = bars(3);
+document.getElementById("alt-a").innerHTML = `<div class="feed">${feedRow(A[0], true)}</div>`;
+document.getElementById("alt-b").innerHTML = `<div class="feed"><div class="row"><span class="st bg"></span>${BOT}<span class="w">Субагент</span><span class="t">Two-CLI harness architecture</span><span class="chip m new" data-tip="Вариант Б: тип, модель и усилие словами в одной плашке. На телефоне плашка занимает полстроки: от названия задания остаётся три-четыре буквы, а усилие словом длиннее ступенек.">Explore · Opus 5.5 · высокое</span><span class="n">14 шагов</span></div></div>`;
+// рамки экранов сжимаются целиком под колонку
+function fit() { for (const s of document.querySelectorAll(".screen[data-w]")) { const w = +s.dataset.w, k = Math.min(1, s.parentElement.clientWidth / w); s.style.width = w + "px"; s.style.transform = `scale(${k})`; s.parentElement.style.height = s.offsetHeight * k + "px"; } }
+fit(); addEventListener("resize", fit);
+// пояснение по клику — плашка над элементом
+const T = document.getElementById("tip");
+addEventListener("click", (e) => {
+  const el = e.target.closest ? e.target.closest("[data-tip]") : null;
+  if (!el) return void (T.style.display = "none");
+  T.textContent = el.dataset.tip; T.style.display = "block";
+  const r = el.getBoundingClientRect(), tw = T.offsetWidth, th = T.offsetHeight;
+  const left = Math.max(6, Math.min(innerWidth - tw - 6, r.left + r.width / 2 - tw / 2));
+  const up = r.top - th - 10 > 0;
+  T.className = up ? "up" : "down";
+  T.style.left = left + scrollX + "px"; T.style.top = (up ? r.top - th - 9 : r.bottom + 9) + scrollY + "px";
+  T.style.setProperty("--ax", Math.max(8, r.left + r.width / 2 - left - 6) + "px");
+});
+addEventListener("scroll", () => (T.style.display = "none"), { passive: true });
+</script>
+</body>
+</html>
