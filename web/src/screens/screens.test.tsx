@@ -181,6 +181,11 @@ describe("вход", () => {
     expect(r).toMatchObject({ addr: "claude~yuri@example.com", client: { name: "claude.ai" } });
     await expect(ask(quiet()).call(consent, { client: a.client, back: "http://evil.example/cb", challenge: a.challenge })).rejects.toMatchObject({ word: "bad_client" });
   });
+  it("согласие: адрес возврата — только https или http этого компьютера; иначе запроса нет", () => {
+    const q = (back: string) => consentOf("?client_id=https://c.example/client.json&code_challenge=abc&redirect_uri=" + encodeURIComponent(back));
+    for (const back of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "http://evil.example/cb", "ftp://c.example/cb", "myapp://cb"]) expect(q(back), back).toHaveProperty("error");
+    for (const back of ["https://client.example/cb", "http://localhost:1234/cb", "http://127.0.0.1:1234/cb"]) expect(q(back), back).toMatchObject({ back });
+  });
   it("полоса «нет связи»: на какое время данные и когда следующая попытка", () => {
     const seen = new Date(2026, 10, 10, 14, 2).getTime();
     expect(offlineLine({ seen, retryAt: seen + 67_000, now: seen + 60_000, connecting: false })).toBe("Нет связи с флотом · данные на 14:02 · снова через 7 с");

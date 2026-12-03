@@ -127,6 +127,7 @@ const SHOTS = [
   ["settings-fleet", "/settings/fleet"],
   ["settings-device", "/settings/device"],
   ["consent", "path:/consent?still&client_id=https://claude.ai/oauth/client.json&redirect_uri=https://claude.ai/api/mcp/auth_callback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&state=s1"],
+  ["consent-refused", "path:/consent?still&client_id=https://claude.ai/oauth/client.json&redirect_uri=javascript:alert(document.domain)&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&state=s1"],
 ].filter(([name]) => name.includes(only));
 
 // на Windows системный Chrome на свежем профиле делает неудачный вход в систему: там — оболочка Chromium без окна, как в живых проверках
