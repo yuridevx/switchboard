@@ -175,7 +175,7 @@ export class Kernel {
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
       throw e instanceof StoreError ? new StartError([e.message]) : e;
     }
-    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"));
+    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"), this.disk);
     this.mods = [coreModule(this), ...o.modules];
     this.api = createApi(o.transport ?? httpTransport({ base: o.base, key: o.key }));
   }
@@ -416,10 +416,11 @@ export class Kernel {
     const recs = this.disk.records();
     // база пуста, а процессы сессий живы: стёртая или неперенесённая база — Host принял бы их за чужие и снял
     if (!recs.length && files.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${files.map((f) => f.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
-    // место записи разговора — из файла разговора: прежний Host мог уйти, не сохранив счёт
-    const places = this.talk.last(new Set(recs.flatMap((r) => (r.talk ? [r.talk] : []))));
+    // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
+    // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
+    this.talk.sync();
     for (const rec of recs) {
-      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, places.get(rec.talk) ?? 0);
+      if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.last(rec.talk));
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
     for (const m of this.mods) {
