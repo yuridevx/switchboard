@@ -392,7 +392,7 @@ export class FleetObject extends DurableObject<Env> {
     return out;
   }
 
-  private emit(machine: string, delta: { machines?: MachineRow[]; sessions?: Array<{ callsign: string; row: Partial<SessionRow> | null }> }): void {
+  private emit(machine: string, delta: { machines?: MachineRow[]; sessions?: Array<{ callsign: string; row: SessionRow | null }> }): void {
     const rev = this.nextRev();
     for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", rev, ...delta });
   }
@@ -416,12 +416,10 @@ export class FleetObject extends DurableObject<Env> {
     }
     if (change.kind === "delta") {
       if (machineOf(change.callsign) !== machine) return;
-      if (change.row === null) this.q("DELETE FROM sessions WHERE callsign = ?", change.callsign);
-      else {
-        const row = { callsign: change.callsign, ...change.row };
-        this.q("INSERT OR REPLACE INTO sessions(callsign, machine, row) VALUES(?, ?, ?)", change.callsign, machine, JSON.stringify(row));
-      }
-      this.emit(machine, { sessions: [{ callsign: change.callsign, row: change.row }] });
+      const row = change.row && { ...change.row, callsign: change.callsign };
+      if (row === null) this.q("DELETE FROM sessions WHERE callsign = ?", change.callsign);
+      else this.q("INSERT OR REPLACE INTO sessions(callsign, machine, row) VALUES(?, ?, ?)", change.callsign, machine, JSON.stringify(row));
+      this.emit(machine, { sessions: [{ callsign: change.callsign, row }] });
       return;
     }
     if (change.kind === "offline") {

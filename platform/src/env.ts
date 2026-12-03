@@ -44,7 +44,7 @@ export const machineStub = (env: Env, fleet: string, machine: string) => env.MAC
 /** Что объект машины сообщает картине флота. */
 export type RowsChange =
   | { kind: "snapshot"; build?: number; sdk?: string; os?: string; sessions: SessionRow[] }
-  | { kind: "delta"; callsign: string; row: Partial<SessionRow> | null }
+  | { kind: "delta"; callsign: string; row: SessionRow | null }
   | { kind: "offline" }
   | { kind: "keeper"; on: boolean };
 
