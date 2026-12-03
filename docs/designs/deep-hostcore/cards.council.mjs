@@ -62,7 +62,7 @@ add("host/core/engine/claude", "Очистка разговора распозн
 
 // Astra 9: слово отказа движка переписывается обёрткой
 violation("host/core/sessions", "Обёртка вызова харнеса переписывает любой отказ в sdk_error: слово not_supported от движка до вызывающего не доходит", C + "sessions.ts:46");
-Object.assign(task("host/core/engine/claude", 3), { what: "Отказ движка словом доходит до вызывающего: обёртка запросов не переписывает слово; метода нет у процесса — not_supported с именем", where: C + "sessions.ts:42", check: "тест через запрос session.call: неподдерживаемый метод у agy и отсутствующий метод у поддельного Claude — error not_supported с именем метода; обычная ошибка SDK остаётся sdk_error (сейчас всё sdk_error)", owner: "поток 5", council: "Astra" });
+Object.assign(task("host/core/engine/claude", 3), { what: "Отказ движка словом доходит до вызывающего: обёртка запросов не переписывает слово; метода нет у процесса — отказ «не умеет» с именем метода", where: C + "sessions.ts:42", check: "тест через запрос session.call: неподдерживаемый метод у agy и отсутствующий метод у поддельного Claude — error not_supported с именем метода; обычная ошибка SDK остаётся sdk_error (сейчас всё sdk_error)", owner: "поток 5", council: "Astra" });
 task("host/core/sessions", 4).after.push("hostcore-engine-claude-3");
 
 // Astra 10: смена модели agy — запоздалый ответ

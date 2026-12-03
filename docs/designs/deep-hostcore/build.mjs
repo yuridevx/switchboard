@@ -43,7 +43,7 @@ const axes = (m) => `<div class="axes">${AXES.map(([k, label]) => { const a = m.
 const jobs = (m) => !m.parts ? "" : `<h3>Дела по отдельности</h3><div class="jobs">${m.parts.map((j) => `<div class="job" data-tip="${esc(`${j.why} Где: ${j.where}.`)}"><span>${esc(j.name)}</span>${dots(j.score)}<b>${j.score}</b></div>`).join("")}</div>`;
 const short = (t) => { const cut = t.split(/[:—]/)[0].trim(); return cut.length > 64 ? cut.slice(0, 61) + "…" : cut; };
 const violations = (m) => !m.violations.length ? "" : `<h3>Нарушения границы</h3><div class="chips">${m.violations.map((v) => `<span class="chip bad" data-tip="${esc(`${v.what}. Где: ${v.where}.`)}">${esc(short(v.what))}</span>`).join("")}</div>`;
-const tasks = (m) => !m.tasks.length ? "" : `<h3>Задачи качества · ${m.tasks.length}</h3><div class="tasks">${m.tasks.map((t) => `<div class="task" data-tip="${esc(`Почему: ${t.why}. Проверка: ${t.check}. Где: ${t.where}.${t.after.length ? ` После задач: ${t.after.map((a) => "№ " + a.split("-").pop()).join(", ")}.` : ""}`)}"><i class="sev ${SEV[t.severity]}"></i><div><p>${esc(t.what)}</p><small>№ ${t.id.split("-").pop()} · ${esc(t.severity)}</small></div><span class="chip">${t.size}</span><span class="chip">${esc(t.owner)}</span></div>`).join("")}</div>`;
+const tasks = (m) => !m.tasks.length ? "" : `<details><summary>Задачи качества · ${m.tasks.length}</summary><div class="tasks">${m.tasks.map((t) => `<div class="task" data-tip="${esc(`Почему: ${t.why}. Проверка: ${t.check}. Где: ${t.where}.${t.after.length ? ` После задач: ${t.after.map((a) => "№ " + a.split("-").pop()).join(", ")}.` : ""}`)}"><i class="sev ${SEV[t.severity]}"></i><div><p>${esc(t.what)}</p><small>№ ${t.id.split("-").pop()} · ${esc(t.severity)}</small></div><span class="chip">${t.size}</span><span class="chip">${esc(t.owner)}</span></div>`).join("")}</div></details>`;
 
 const card = (m) => `<section data-block id="m-${ID(m)}"><h2><span class="num ${tone(m.score)}">${m.score}</span>${esc(TITLE[m.name])}<small>${m.lines} строк</small></h2>
 <p class="lead">${esc(m.job)}</p>${boundary(m)}${axes(m)}${jobs(m)}${violations(m)}${tasks(m)}</section>`;
@@ -73,6 +73,7 @@ const html = `<!doctype html>
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:760px;margin:0 auto;padding:20px 16px 60px}h1{font-size:24px;margin:0 0 4px}
 h2{font-size:18px;margin:0 0 8px;display:flex;align-items:center;gap:10px}h2 small{font-size:12px;font-weight:400;color:var(--mute);margin-left:auto}
+summary{font-size:13px;margin:16px 0 6px;color:var(--mute);font-weight:600;cursor:pointer}
 h3{font-size:13px;margin:16px 0 6px;color:var(--mute);font-weight:600}
 .lead{color:var(--mute);margin:0 0 12px}section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0}
 svg{width:100%;height:auto;display:block}svg text{font-family:inherit;fill:var(--ink)}
