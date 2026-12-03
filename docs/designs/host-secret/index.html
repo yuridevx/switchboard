@@ -141,29 +141,5 @@ a{color:inherit}
 </div>
 </section>
 </main>
-<script>
-// Пояснение по клику: плашка над элементом со стрелкой к нему; нет места сверху — под ним; прокрутка и клик мимо закрывают.
-(() => {
-  let tip = null;
-  const close = () => { if (tip) tip.remove(); tip = null; };
-  document.addEventListener("click", (e) => {
-    const el = e.target.closest("[data-tip]");
-    close();
-    if (!el) return;
-    tip = document.createElement("div");
-    tip.className = "tip";
-    tip.textContent = el.getAttribute("data-tip");
-    document.body.appendChild(tip);
-    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
-    const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
-    const up = r.top > h + 14;
-    tip.classList.add(up ? "up" : "down");
-    tip.style.left = left + window.scrollX + "px";
-    tip.style.top = (up ? r.top - h - 10 : r.bottom + 10) + window.scrollY + "px";
-    tip.style.setProperty("--ax", r.left + r.width / 2 - left + "px");
-  });
-  window.addEventListener("scroll", close, { passive: true });
-})();
-</script>
 </body>
 </html>
