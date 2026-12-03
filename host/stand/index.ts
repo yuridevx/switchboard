@@ -102,6 +102,7 @@ const offSchema: string[] = [];
 const EMPTY_FLEET: Record<string, (f: Frame) => unknown> = {
   "reach.send": () => ({ online: false, devices: [] }),
   "prefs.get": () => ({ values: {} }),
+  "rewrite.get": () => ({ rules: [] }),
 };
 
 /** Поддельные службы: POST /call. Отвечают, как настоящие: имя не из договора — отказ unknown_request, ввод не по схеме — bad_input,

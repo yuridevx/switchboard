@@ -47,7 +47,6 @@ async function fleet(value: (base: string) => Record<string, unknown>) {
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: KEY, protocol: "chatgpt", at: 1, tail: "tail", base }] });
   st.services.handlers["keys.value"] = () => value(base);
   st.services.handlers["keys.models"] = () => ({ models: [{ id: MODEL, window: 272_000, protocol: "chatgpt" }] });
-  st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   await st.kernel.start();
   const { s } = await st.open("site", { key: KEY, model: MODEL, project: "site" });
   return { hits, sid: s.rec.sessionId as string };

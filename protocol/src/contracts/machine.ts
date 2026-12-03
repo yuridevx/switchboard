@@ -45,8 +45,6 @@ export const keyCheck = request("key.check", {
 
 /* ===== Правила прокси модели (host-proxy) ===== */
 
-/** Ключ настроек флота со списком правил. */
-export const PROXY_RULES = "proxy.rules";
 /** Проверка правил на тексте тем же движком, что у прокси: страница движок не повторяет. Без rules — правила флота как есть.
  *  flaws — ошибки правил по имени (негодная регулярка); hits — сколько раз сработало каждое. */
 export const rulesTest = request("rules.test", {

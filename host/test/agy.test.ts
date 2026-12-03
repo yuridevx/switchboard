@@ -37,7 +37,6 @@ async function fleet(...more: Module[]): Promise<Stand> {
 function answering(s: Stand): Stand {
   s.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: NEON, window: 1_000_000 }] });
-  s.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   return s;
 }
 /** Подмена Host: прежний останавливается, процессы у держателей живут; новый Host на той же папке и тех же держателях подключается к ним.

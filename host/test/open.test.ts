@@ -79,7 +79,6 @@ async function geminiStand(): Promise<Stand> {
   const s = await stand({ home, modules: [chat(), accounts(), proxy(), points()] });
   s.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: GEMINI.model, window: 1_000_000 }] });
-  s.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   return s;
 }
 

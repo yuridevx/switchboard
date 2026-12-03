@@ -74,12 +74,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       { repo: "example/sb-research", state: "error", op: "clone", error: "нет доступа у приложения GitHub", at: T - 3 * HOUR },
     ],
   };
-  Object.assign(prefs.fleet, {
-    "proxy.rules": [
+  /** правила замены — запись службы rewrite, список целиком */
+  let rules: ProxyRule[] = [
       { name: "Внутренние адреса", on: true, scopes: ["user", "tool_result"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example.com", replacement: "example.com" },
       { name: "Имена клиентов", on: true, scopes: ["user", "assistant", "tool_result"], kind: "regex", unit: "match", action: "replace", pattern: "ООО «[^»]+»", replacement: "ООО «Клиент»" },
       { name: "Номера карт", on: false, scopes: ["user", "tool_result"], kind: "regex", unit: "line", action: "delete", pattern: "\\b\\d{4} \\d{4} \\d{4} \\d{4}\\b", models: ["glm-*"] },
-    ] satisfies ProxyRule[],
+  ];
+  Object.assign(prefs.fleet, {
     "profiles.repos": ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research"],
     prices: { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } },
     "obs.alerts": { min: 50 },
@@ -298,9 +299,11 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     },
 
     /* правила прокси */
+    "rewrite.get": () => ({ rules }),
+    "rewrite.set": (f) => ((rules = f.rules as ProxyRule[]), {}),
     "rules.test": (f) => {
       c.mach(f);
-      return applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? (prefs.fleet["proxy.rules"] as ProxyRule[]), f.scope ?? "user", f.model ?? "");
+      return applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? rules, f.scope ?? "user", f.model ?? "");
     },
 
     /* связь с людьми */

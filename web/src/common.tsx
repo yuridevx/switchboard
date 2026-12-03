@@ -18,7 +18,7 @@ export const MODELS = [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "O
 export const modelWord = (id?: string) => MODELS.find(([m]) => m === id)?.[1] ?? id ?? "модель";
 export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
-export const PART: Record<string, string> = { services: "службы", platform: "платформа", host: "Host", keeper: "Keeper", archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", fleet: "флот" };
+export const PART: Record<string, string> = { services: "службы", platform: "платформа", host: "Host", keeper: "Keeper", archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
 
 /** Подтверждение опасного действия: страница с тем, что случится, красной кнопкой и «Отменой». */
