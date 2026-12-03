@@ -893,8 +893,8 @@ export function make(): Module {
         late.delete(callsign);
         swapped.delete(callsign);
       },
-      changed(what) {
-        if (what === "keys") reread();
+      changed(c) {
+        if (c.kind === "keys") reread();
       },
       // связь с флотом восстановилась: кадр «ключи изменились» мог пройти мимо — значения ключей и аккаунты читаются заново
       linked: reread,

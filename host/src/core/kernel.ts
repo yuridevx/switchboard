@@ -14,7 +14,7 @@ import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
-import { GEMINI, type Ready } from "@sb/protocol";
+import { GEMINI, type Changed, type Ready } from "@sb/protocol";
 import { AGY, agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
@@ -235,8 +235,8 @@ export class Kernel {
     return out;
   }
 
-  changed(what: string): void {
-    for (const m of this.mods) this.guard(m, "on.changed", undefined, () => m.on?.changed?.(what));
+  changed(c: Changed): void {
+    for (const m of this.mods) this.guard(m, "on.changed", undefined, () => m.on?.changed?.(c));
   }
 
   /** Есть ли на этой машине хозяин запроса. */

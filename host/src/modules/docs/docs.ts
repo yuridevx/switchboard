@@ -15,7 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BRIEF_MAX, DOCS_BRIEF, docGet, docsChanged, docSession, type DocsFixed, type DocsLine, type DocsSkill, docStore, personOf, READ_MS, Refusal, SKILLS_PLUGIN, type WordAt, within } from "@sb/protocol";
+import { BRIEF_MAX, DOCS_BRIEF, docGet, docSession, type DocsFixed, type DocsLine, type DocsSkill, docStore, personOf, READ_MS, Refusal, SKILLS_PLUGIN, type WordAt, within } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import type { ChatApi } from "../chat/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -153,9 +153,10 @@ export function make(): Module {
     spec: { tags() {} },
     fill: { tags: (_doc, parent) => parent?.tags },
     on: {
-      changed(what) {
+      changed(c) {
+        if (c.kind !== "docs") return;
         // сигнал о документах проекта: сессии этого проекта сверятся на своей ближайшей границе хода
-        for (const s of host.sessions()) if (s.spec.project && what === docsChanged(s.spec.project)) signals.set(s.spec.project, (signals.get(s.spec.project) ?? 0) + 1);
+        for (const s of host.sessions()) if (s.spec.project && s.spec.project === c.name) signals.set(s.spec.project, (signals.get(s.spec.project) ?? 0) + 1);
       },
     },
     requests: {

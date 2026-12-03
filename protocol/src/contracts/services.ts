@@ -342,7 +342,7 @@ export const Bill = z.object({ account: z.string(), invoice: z.string(), tier: z
 export type Bill = z.infer<typeof Bill>;
 /** План: по каждому аккаунту Claude флота — в плане ли он и его недели лимита. Считается на каждый запрос из часа сброса недели аккаунта. */
 export const strategyGet = request("strategy.get", {
-  owner: "strategy", target: "service", reads: true, example: {},
+  owner: "strategy", target: "service", reads: true, example: {}, uses: ["keys"],
   tool: "План подписок аккаунтов Claude. По каждому аккаунту: on — в плане ли он; windows — недели его лимита, отрезки между сбросами счётчика недели (from, to — мс). Непотраченное к концу окна сгорает; лимит выжжен — сессии ждут сброса. У аккаунта в плане с записанным платежом: paid — до какого часа оплачена подписка (кенсел нажат сразу после платежа — в этот час она кончается, после него аккаунт не берут), pay — час следующего платежа $200: за 36 часов до сброса недели; между paid и pay окон нет. bill — последний загруженный счёт аккаунта: номер, план, период, сумма.",
   input: Empty, output: z.object({ accounts: z.array(PlanAccount) }),
 });
@@ -393,7 +393,7 @@ export const pricesSet = request("prices.set", { owner: "analytics", target: "se
 /* ===== Аналитика (analytics) — ClickHouse в стороне ===== */
 
 export const analyticsQuery = request("analytics.query", {
-  owner: "analytics", target: "service",
+  owner: "analytics", target: "service", uses: ["prefs"],
   tool: "Расход флота: вызовы модели и токены — из записей ответа модели в истории разговоров. by — разрез (day, model, machine, session, person, project, account — аккаунт, на котором прошёл вызов), since и until — даты.", example: {"by":"day","since":"2026-11-01","until":"2026-11-15"}, reads: true,
   input: z.object({ by: z.enum(["day", "model", "machine", "session", "person", "project", "account"]), since: z.string(), until: z.string(), machine: z.string().optional() }),
   output: z.object({ rows: z.array(z.object({ key: z.string(), calls: z.number(), input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), cost: z.number().optional() })) }),
