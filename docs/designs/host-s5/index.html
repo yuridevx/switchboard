@@ -36,14 +36,4 @@ svg{width:100%;height:auto;display:block;margin:0 0 8px}svg text{font-family:inh
 <section data-block id="gate"><h2>Гейт и что не входит</h2><div class="tiles"><div class="tile" data-tip="Сейчас карточка сообщения — в записи сессии, содержимое — в памяти. Станет одна строка базы."><b style="color:var(--good)">2 → 1</b><span>места у принятого сообщения</span></div><div class="tile" data-tip="Запуск, сбой, остановка, перезапуск, откат, выгрузка, перевод, старт — одна очередь и одна таблица."><b style="color:var(--good)">8 → 1</b><span>путей смены состояния</span></div><div class="tile" data-tip="Удаление после хода уже записано в сессии, а перезапуск и перевод ждут в памяти обещаниями. Станет одно: поля записи."><b style="color:var(--good)">2 → 1</b><span>способа ждать «после хода»</span></div><div class="tile" data-tip="Договор запросов, состояния сессии для страницы и вход хранилища для модулей не меняются."><b style="color:var(--good)">0</b><span>новых запросов и кадров</span></div><div class="tile" data-tip="Замер: дописать строку журнала — 0,002 мс, строк за сутки — 7 тысяч. Перевод журнала на запись пачками пользы не даёт и в поток не входит."><b style="color:var(--mid)">2 мкс</b><span>строка журнала: пачки не нужны</span></div><div class="tile" data-tip="Одиннадцать таблиц модуля разговора и чужие решения по ним — поток модулей: база даёт им дешёвую строку на сессию."><b style="color:var(--mid)">поток 6</b><span>таблицы модулей в памяти</span></div></div><p class="why g" data-tip="Цена отмены: формат хранилища. Победитель явный: встроенная база принята советом в целевой архитектуре, замер 33 мс → 0,07 мс. Возврат — те же прежние файлы, отложенные в сторону при переносе.">Работа: большая — меняет хранилище ядра и ведение сессии. Дубликаты и лишние пути после — 0.</p></section>
 <section data-block id="council"><h2>Совет</h2><div class="tiles" id="council-tiles"><div class="tile" data-tip="Совет ещё не созван."><b>—</b><span>ждёт круга</span></div></div></section>
 </main>
-<div id="tip"></div>
-<script>
-(function(){var tip=document.getElementById("tip");
-function hide(){tip.style.display="none"}
-document.addEventListener("click",function(e){var el=e.target.closest&&e.target.closest("[data-tip]");if(!el||!el.getAttribute("data-tip")){hide();return}
-tip.textContent=el.getAttribute("data-tip");tip.style.display="block";var r=el.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
-var cx=r.left+r.width/2,left=Math.max(8,Math.min(cx-w/2,document.documentElement.clientWidth-w-8));var up=r.top>h+14;
-tip.className=up?"up":"down";tip.style.left=(left+window.scrollX)+"px";tip.style.top=((up?r.top-h-10:r.bottom+10)+window.scrollY)+"px";tip.style.setProperty("--ax",(cx-left)+"px")});
-window.addEventListener("scroll",hide,{passive:true})})();
-</script>
 </body></html>
