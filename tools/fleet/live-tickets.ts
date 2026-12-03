@@ -2,11 +2,12 @@
 // Своя сессия останавливается; тикет ей создаётся и поднимает её сам (письмо остановленной получило бы отказ); сессия сдаёт тикет
 // инструментом ticket_set; история флота отдаёт движения тикета по имени строки. Ключ и модель — SB2_KEY и SB2_MODEL.
 // Проекта проверки на флоте может не быть — тогда она его заводит и в конце убирает: это меняет общее для флота, проверка идёт одна (дорожка «одна»).
-import { answerOf, check } from "./harness.mjs";
+import { answerOf, check, dropTicket } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 /** Проект проверки: один на флот, тикеты в нём копятся — номер своего тикета проверка узнаёт из ответа. */
 const PROJECT = "tk";
+type Go = (type: string, fields: unknown) => Promise<{ ok: boolean; error?: string }>;
 
 await check(async (t) => {
   const one = async (id: string) => (await t.must("ticket.list", { ticket: id })).tickets[0];
@@ -19,11 +20,10 @@ await check(async (t) => {
     if (made) await t.must("project.set", { project: PROJECT, name: "Проверка тикетов", members: [me.person] });
     // общее флота возвращается как было — по порядку: свой тикет, не доведённый до вердикта, снимается (открытым он остался бы на исполнителе,
     // которого уже нет; снимает его участник проекта), потом проект, который завела проверка, убирается
-    t.defer(`тикет проверки${made ? " и проект " + PROJECT : ""}`, async (go: (type: string, fields: unknown) => Promise<{ ok: boolean; error?: string }>) => {
+    t.defer(`тикет проверки${made ? " и проект " + PROJECT : ""}`, async (go: Go) => {
       if (id) {
-        const r = await go("ticket.set", { ticket: id, drop: true, note: "живая проверка кончена" });
-        // закрытый снимать нечего
-        if (!r.ok && r.error !== "bad_state") return r;
+        const r = await dropTicket(go, id);
+        if (r) return r;
       }
       if (made) return go("project.remove", { project: PROJECT });
     });
@@ -61,7 +61,7 @@ await check(async (t) => {
   if (!t.lacks("sites"))
     await t.step("комментарии сайта уходят одним тикетом сессии, которая его выложила", async () => {
       const name = "tk-" + t.tag;
-      t.defer("сайт " + name, async (go: (type: string, fields: unknown) => Promise<{ ok: boolean; error?: string }>) => {
+      t.defer("сайт " + name, async (go: Go) => {
         const r = await go("site.remove", { name });
         if (!r.ok && r.error !== "no_site") return r;
       });
@@ -81,10 +81,9 @@ await check(async (t) => {
       }
       const sent = await post("_sb/submit", {});
       if (!sent.ticket || sent.comments !== 3) throw new Error(`отправка комментариев: ${JSON.stringify(sent)}`);
+      // тикет отдан сессии: работа по нему в проверку не входит, снимает его уборка — настоящая модель успевает сдать его сама
+      t.defer(`тикет ${sent.ticket}`, (go: Go) => dropTicket(go, sent.ticket));
       const made = await one(sent.ticket);
-      // тикет снимается сразу: работа по нему в проверку не входит; настоящая модель успевает сдать его сама — закрытый тикет снимать незачем
-      const drop = await t.call("ticket.set", { ticket: sent.ticket, drop: true, note: "живая проверка кончена" });
-      if (!drop.ok && drop.error !== "bad_state") throw new Error(`тикет не снят: ${drop.error} ${drop.why ?? ""}`);
       if (made.by !== ".sites" || made.to !== s.callsign || !made.text.includes("первый " + t.tag) || !made.title.endsWith("· 3")) throw new Error(`тикет с комментариями не тот: ${JSON.stringify(made)}`);
       const again = await post("_sb/submit", {});
       if (again.ticket !== null) throw new Error(`повторная отправка завела тикет: ${JSON.stringify(again)}`);

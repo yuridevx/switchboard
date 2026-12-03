@@ -232,7 +232,7 @@ await check(async (t: any) => {
       await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-not-a-token`) });
       restore(name, bases[name]!, i + 1);
     }
-    const cut = await hold.release();
+    const cut = await hold.release({ fails: true });
     if (cut.end.stop !== "error" || !String(cut.end.why ?? "").includes(`годных аккаунтов ${WHO} нет`)) throw new Error(`конец хода без годных аккаунтов: ${JSON.stringify(cut.end).slice(0, 240)}`);
     const refused = (await journal("call", s.callsign)).filter((l) => l.status === 401).map((l) => l.account);
     // вызов прошёл лестницу: 401 — на аккаунтах, которые ещё не были выбиты пробой

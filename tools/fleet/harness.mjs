@@ -11,6 +11,8 @@
 //   — предел один — бюджет проверки: вышел — обвязка сама печатает красный шаг («ждал», «видел»), убирает своё и выходит;
 //   — сессии, папки и устройства выдаёт обвязка и убирает их при любом исходе; запрос, задевающий общее, проходит только по объявленной дорожке;
 //   — первый красный шаг останавливает проверку: следующие шаги стоят на том, что создал упавший;
+//   — красный шаг несёт слово причины обвязки: «модель отказала» (так кончился ход), «провайдер» (в журнале машины — ответы 5xx на вызовы модели
+//     за время шага), «утверждение» (упало утверждение проверки), «причина не установлена». «Проверка» или «продукт» — вердикт разбора;
 //   — красный шаг оставляет дело — файл рядом со снимками: запросы шага с их trace, свои сессии с хвостом разговора, где стояли страницы.
 //     По trace и метке след шага в журналах частей собирает tools/fleet/trace.mjs.
 // Название, дорожку и метку проверке даёт список (live.mjs) при запуске; одна своя проверка запускается через него же, по названию.
@@ -22,8 +24,8 @@ import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } from "@sb/protocol";
 import { dev, fleetEnv, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
-import { appendSteps } from "./steps.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { appendSteps, UNKNOWN } from "./steps.mjs";
+import { said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
 export const MACHINES = ["dev-win", "dev-lin"];
@@ -113,6 +115,16 @@ export class Waited extends Error {
     this.seen = seen;
   }
 }
+/** Ход кончился не ответом: модель отказалась (refused) или ход оборвала ошибка (error) — причина словами записи конца хода. */
+export class Ended extends Error {
+  constructor(callsign, end) {
+    super(`${end.stop === "refused" ? "ход" : "ошибка хода"} ${callsign}: ${end.why ?? "причины в записи конца хода нет"}`);
+    this.stop = end.stop;
+  }
+}
+/** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
+ *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
+export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
@@ -126,9 +138,34 @@ export const resultOf = (records, id) => records.find((r) => r.kind === "tool" &
 /** Что вернул последний вызов инструмента, чьё имя кончается на tool и чей вход подошёл: сам вызов, текст результата и был ли это отказ. Вызова нет — ошибка. */
 export function answerOf(records, tool, fits = () => true) {
   const call = callsOf(records).findLast((c) => c.tool.endsWith(tool) && fits(c.input));
-  if (!call) throw new Error(`вызова ${tool} в разговоре нет`);
+  if (!call) {
+    // вызова нет, потому что ход встал на отказе раньше: красный называет шаг сценария и слово отказа
+    const no = refusedStep(records);
+    throw new Error(no ? `шаг ${no.k} отказан: ${no.text.split("\n")[0].slice(0, 160)} — вызова ${tool} после него нет` : `вызова ${tool} в разговоре нет`);
+  }
   const res = resultOf(records, call.id);
   return { call, text: res?.text ?? "", refused: !!res?.error };
+}
+
+/** Последний отказанный вызов разговора: k — какой он по счёту вызов своего хода (шаг сценария), text — слова отказа. */
+function refusedStep(records) {
+  let k = 0, found = null;
+  for (const r of records) {
+    if (r.under) continue;
+    if (r.kind === "in") k = 0;
+    else if (r.kind === "out") for (const p of r.parts) if (p.t === "call") {
+      k++;
+      const res = resultOf(records, p.id);
+      if (res?.error) found = { k, text: String(res.text ?? "") };
+    }
+  }
+  return found;
+}
+/** Снять тикет в уборке: закрытый (bad_state) снимать нечего — настоящая модель успевает сдать его сама. Только для уборки (t.defer):
+ *  в теле шага отказ остаётся отказом. */
+export async function dropTicket(go, ticket) {
+  const r = await go("ticket.set", { ticket, drop: true, note: "живая проверка кончена" });
+  return r.ok || r.error === "bad_state" ? undefined : r;
 }
 
 /** Обвязка одной проверки. o: title — название; transport — провод общего клиента; clock — часы; budgetMs; lane — дорожка; part — часть (SB2_PART);
@@ -252,10 +289,16 @@ export function kit(o) {
     if (stopped) return;
     stopped = true;
     bad++;
-    const why = words(e);
-    fallen = { step: label, why, from: stepAt, to: clock.now(), calls: calls.slice(-40) };
-    out(`✗ ${label} · ${why}`);
-    journal({ t: clock.now(), level: "error", part: "check", module: o.title, msg: label, ok: false, why: why.slice(0, 300) });
+    // слово причины: отказ модели назван концом хода; упавшее утверждение — оно само; ожидание вышло за бюджет или ход оборвала ошибка —
+    // слово ставит сбор дела по журналу машины
+    const cause = e instanceof Ended ? (e.stop === "refused" ? REFUSED : null) : e instanceof Waited ? null : ASSERTED;
+    fallen = { step: label, why: words(e), cause, from: stepAt, to: clock.now(), calls: calls.slice(-40) };
+  };
+  /** Строка красного шага — в вывод и в журнал шагов: после сбора дела, со словом причины. */
+  const tell = () => {
+    const { step: label, why, cause } = fallen;
+    out(`✗ ${label} · ${cause} · ${why}`);
+    journal({ t: fallen.to, level: "error", part: "check", module: o.title, msg: label, ok: false, cause, why: why.slice(0, 300) });
   };
   /** Шаг: зелёный — строка ✓ с заметкой и временем; красный — строка ✗ с причиной, и проверка дальше не идёт. */
   async function step(label, fn) {
@@ -334,6 +377,22 @@ export function kit(o) {
     return (await must("fleet.list", { machine: cs.slice(cs.indexOf("@") + 1), full: true })).sessions.find((s) => s.callsign === cs);
   };
 
+  /** Итог хода: records — записи хода, end — запись конца хода. has(mark) — есть ли в ответе модели метка: своя случайная метка проверки
+   *  (без mark — метка проверки t.tag), без учёта регистра и окружающих слов; искать слово целиком («сервер» + метка) незачем — метка уникальна.
+   *  scripted — текст ответа как есть: только за двойником модели, он исполняет сценарий буквально; на настоящей модели — ошибка.
+   *  text — тот же текст для проверок, ещё не переведённых на has и scripted: уходит вместе с правилом сборки о сравнении текста ответа. */
+  function reply(records) {
+    const text = textOf(records.slice(0, -1));
+    return {
+      records, end: records.at(-1), text,
+      has: (mark = tag) => said(text, mark),
+      get scripted() {
+        if (!(o.lacks ?? lacks)("mind")) throw new Error("текст ответа настоящей модели проверка не читает: метка — has(), итог инструмента — запись результата в ленте");
+        return text;
+      },
+    };
+  }
+
   /** Своя сессия: имя с меткой проверки, папка — своя; уборка — обвязки. spec — поля документа сессии и:
    *  machine; prompt — первая задача; pair — открыть пару: ведомый — в поле wing; source — открыть с прошлым другого разговора (копия, перенос, точка архива). */
   async function session(spec = {}) {
@@ -373,8 +432,9 @@ export function kit(o) {
       await must("session.unwatch", { to: cs });
       return visible(r.gap ? (await must("session.history", { to: cs, limit: 200 })).records : (r.events ?? []).filter(isRecord));
     };
-    /** Итог хода за своим сообщением: записи хода, запись конца хода и текст ответа. find — где среди записей это сообщение; нет find — первый итог в разговоре. */
-    const endOf = (find) => wait(`итог хода ${cs}`, async () => {
+    /** Итог хода за своим сообщением: записи хода, запись конца хода и ответ. find — где среди записей это сообщение; нет find — первый итог в разговоре.
+     *  Ход кончился отказом модели или ошибкой — шаг красный сразу, со словами записи конца хода; fails: true — проверка сама ждёт такой конец и читает его. */
+    const endOf = (find, { fails = false } = {}) => wait(`итог хода ${cs}`, async () => {
       const x = await row();
       seen = `строка сессии — ${x?.state ?? "нет"}${x?.wait ? `, годных аккаунтов Claude нет до ${new Date(x.wait).toISOString()}` : ""}`;
       // ход идёт: конца хода среди записей ещё нет — разговор не читаем
@@ -385,12 +445,13 @@ export function kit(o) {
       const after = all.slice(at + 1);
       const end = after.findIndex((r) => r.kind === "end");
       if (end < 0) return void (seen += `, последняя запись — ${after.at(-1)?.kind ?? "своё сообщение"}`);
-      return { records: after.slice(0, end + 1), end: after[end], text: textOf(after.slice(0, end)) };
+      if (!fails && (after[end].stop === "refused" || after[end].stop === "error")) throw new Ended(cs, after[end]);
+      return reply(after.slice(0, end + 1));
     }, () => seen);
     /** Итог хода за сообщением с номером uuid (без uuid — первый итог в разговоре). */
-    const ended = (uuid) => endOf(uuid ? (all) => all.findIndex((r) => r.kind === "in" && r.id === uuid) : undefined);
+    const ended = (uuid, how) => endOf(uuid ? (all) => all.findIndex((r) => r.kind === "in" && r.id === uuid) : undefined, how);
     /** Итог хода за сообщением, которое ушло не через обвязку (его отправила страница): последнее входящее с этим текстом. */
-    const after = (text) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.text.includes(text)));
+    const after = (text, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.text.includes(text)), how);
     const send = async (text, more) => {
       const sent = await must("message", { to: cs, text, ...more });
       if (!sent.uuid) throw new Error(`message: номера сообщения нет — ${JSON.stringify(sent).slice(0, 120)}`);
@@ -416,8 +477,15 @@ export function kit(o) {
       file: (name) => node(machine, `const p=${JSON.stringify(cwd + "/" + name)};process.stdout.write(fs.existsSync(p)?fs.readFileSync(p,"utf8"):"")`),
       /** Сообщение без ожидания: номер сообщения. */
       send,
-      /** Ход: сообщение и итог именно этого хода. */
-      turn: async (text, more) => ended(await send(text, more)),
+      /** Ход: сообщение и итог именно этого хода. more — поля сообщения; how — { fails: true }: ход может кончиться отказом или ошибкой. */
+      turn: async (text, more, how) => ended(await send(text, more), how),
+      /** Ход с одним вызовом, от которого проверка ждёт отказ: слова отказа из записи результата. Вызов прошёл — красный.
+       *  Ожидаемый отказ — последний вызов в ходе: после отказа настоящая модель следующий вызов не делает. */
+      async refusal(step) {
+        const a = answerOf((await s.turn(script(step, say("отказано")))).records, step.tool);
+        if (!a.refused) throw new Error(`${step.tool} не отказан: ${a.text.slice(0, 200)}`);
+        return a.text;
+      },
       ended, after,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
        *  Ответ — release(): отпустить и дождаться итога хода. */
@@ -431,7 +499,7 @@ export function kit(o) {
           const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
           return at >= 0 && JSON.stringify(all.slice(at + 1).filter((r) => r.kind === "out")).includes(g.id);
         }, () => seen);
-        return { uuid, release: async () => (await g.open(), ended(uuid)) };
+        return { uuid, release: async (how) => (await g.open(), ended(uuid, how)) };
       },
     };
     return s;
@@ -498,6 +566,12 @@ export function kit(o) {
    *  (строка и хвост разговора), где стояли страницы. Собирается до уборки: сессии ещё есть. Чтения флота — за один предел. */
   async function leaveCase() {
     const tail = (all) => all.filter(isRecord).slice(-8).map((r) => ({ seq: r.seq, kind: r.kind, ...(r.id ? { id: r.id } : {}), text: String(r.text ?? r.why ?? textOf([r])).slice(0, 160) }));
+    // слово причины ещё не названо (ожидание вышло за бюджет, ход оборвала ошибка): одно чтение журнала машины на свою сессию —
+    // строки вызовов модели с ответом 5xx за время шага. Текст ответа ради причины не разбирается
+    const codes = fallen.cause ? [] : Promise.all(mine.map(async (cs) => {
+      const j = await raw("machine.journal", { to: cs.slice(cs.indexOf("@")), session: cs, level: "warn", since: fallen.from, limit: 200 });
+      return j.ok ? j.result.lines.filter((l) => l.msg === "call" && l.status >= 500).map((l) => l.status) : [];
+    }));
     const read = Promise.all([
       Promise.all(mine.map(async (cs) => {
         const h = await raw("session.watch", { to: cs, after: 0 });
@@ -505,12 +579,15 @@ export function kit(o) {
         return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events ?? []) } : { records: `${h.error} ${h.why ?? ""}`.trim() }) };
       })),
       whereOnPages(),
+      codes,
     ]);
     let limit;
     const late = new Promise((res) => (limit = clock.setTimeout(() => res(null), CASE_MS)));
     const got = await Promise.race([read, late]).catch((e) => [[{ error: String(e?.message ?? e).split("\n")[0] }], ""]);
     clock.clearTimeout(limit);
-    const [sessions, pagesAt] = got ?? [[{ error: `чтения дела не ответили за ${CASE_MS / 1000} с` }], ""];
+    const [sessions, pagesAt, failed = []] = got ?? [[{ error: `чтения дела не ответили за ${CASE_MS / 1000} с` }], ""];
+    const status = [...new Set(failed.flat())].sort();
+    fallen.cause ??= status.length ? `${PROVIDER} (${status.join(", ")})` : UNKNOWN;
     leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });
   }
 
@@ -554,7 +631,11 @@ export function kit(o) {
     // страница, которая бросила ошибку, — красный, даже когда все шаги зелёные
     if (pageErrors.length) red("страница без ошибок", new Error([...new Set(pageErrors)].slice(0, 2).join(" | ").slice(0, 1200)));
     stopped = true;
-    if (fallen) await leaveCase().catch((e) => out(`  дело не записано: ${String(e?.message ?? e).split("\n")[0]}`));
+    if (fallen) {
+      await leaveCase().catch((e) => out(`  дело не записано: ${String(e?.message ?? e).split("\n")[0]}`));
+      fallen.cause ??= UNKNOWN;
+      tell();
+    }
     await cleanup();
     return bad ? 1 : 0;
   };

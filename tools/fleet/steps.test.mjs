@@ -1,7 +1,7 @@
 // Эталоны журнала шагов: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readSteps, stamp } from "./steps.mjs";
+import { causes, readSteps, stamp } from "./steps.mjs";
 
 const ctx = { t: 1795262131000, place: "коробка linux", commit: "cd023190", run: 44585875108 };
 /** Строка шага, какой её пишет проверка (вход check обвязки). */
@@ -41,4 +41,13 @@ test("прод: причина отказа в строку не идёт", () =
   const [line] = stamp("страница в браузере", [step("вход по приглашению", false, { why: "пропуск sb2:…" })], 1, "", { ...ctx, place: "флот prod", bare: true });
   assert.equal(line.ok, false);
   assert.equal("why" in line, false);
+});
+
+// чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), правило 6 — в итоге прогона у красного шага слово причины обвязки
+test("счёт красных по словам причины: код провайдера в счёт не идёт; красная строка о самой проверке — «причина не установлена»", () => {
+  const red = (cause) => step("шаг", false, cause ? { cause } : {});
+  const killed = stamp("файлы сессии", [], null, "", ctx);
+  assert.equal(killed[0].cause, "причина не установлена");
+  assert.equal(causes([red("провайдер (503)"), red("утверждение"), red("провайдер (503, 529)"), step("зелёный", true), ...killed]), "провайдер 2 · утверждение 1 · причина не установлена 1");
+  assert.equal(causes([step("зелёный", true)]), "");
 });
