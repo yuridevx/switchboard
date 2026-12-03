@@ -200,4 +200,4 @@ await check(async (t) => {
     if (between.length) throw new Error("вопрос ушёл в чат при открытой странице");
     return "до сообщения-барьера сообщений с кнопками в чате нет";
   });
-}, { title: "Telegram", slug: "tg", away: true, lane: ALONE, machine: process.argv[4] ?? "wsl" });
+}, { title: "Telegram", slug: "tg", away: true, lane: ALONE, machine: process.argv[4] ?? "dev-lin" });

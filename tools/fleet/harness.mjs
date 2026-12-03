@@ -558,7 +558,7 @@ export function kit(o) {
 /** Вход проверки: node tools/fleet/live-x.mjs <флот> <устройство> <машина> [вторая машина].
  *  Название, дорожку, метку и файл журнала шагов называет список (live.mjs): SB2_CHECK, SB2_LANE, SB2_TAG, SB2_STEPS. */
 export async function check(body, more = {}) {
-  const [fleet = "test", device = "cli", machine = "devbox", second = ""] = process.argv.slice(2);
+  const [fleet = "test", device = "cli", machine = "dev-win", second = ""] = process.argv.slice(2);
   const key = fs.readFileSync(path.join(dev, `v2-${fleet}-${device}.pass`), "utf8").trim();
   const file = path.basename(process.argv[1] ?? "check").replace(/^live-|\.(mjs|ts)$/g, "");
   const steps = process.env.SB2_STEPS;
