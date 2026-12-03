@@ -563,6 +563,26 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     expect(s.seen.broadcasts).toHaveLength(1);
   });
 
+  // чьё: карточка svca-keys-1 совета 3 дек. — все машины приходят за значением в один час
+  it("два запроса значения разом у срока — в записи вход первого обмена: опоздавший обмен его не затирает и отдаёт записанный токен", async () => {
+    const { s } = await logged(12);
+    const far = expOf(Date.now() + 240 * HOUR);
+    // сервер входа держит оба обмена, пока стенд не отпустит: оба запроса прочли прежний вход
+    const held: Array<(r: Response) => void> = [];
+    let both!: () => void;
+    const arrived = new Promise<void>((ok) => (both = ok));
+    s.state.net = (url) => (url === AUTH ? new Promise<Response>((ok) => { held.push(ok); if (held.length === 2) both(); }) : new Response("нет", { status: 404 }));
+    const first = value(s), second = value(s);
+    await arrived;
+    held[0]!(Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
+    expect((await first).result).toMatchObject({ value: access(far, "a2") });
+    held[1]!(Response.json({ access_token: access(far, "a3"), refresh_token: "rt-3" }));
+    expect((await second).result).toMatchObject({ value: access(far, "a2"), until: far - 24 * HOUR });
+    // в записи — вход первого обмена: следующий запрос отдаёт его без похода в OpenAI
+    expect((await value(s)).result).toMatchObject({ value: access(far, "a2") });
+    expect(asked(s).map((x) => x.refresh_token)).toEqual(["rt-0", "rt-1", "rt-1"]);
+  });
+
   // эталон 3 — чьё: устав — «ошибки — словами»; правка архитектора: сбой сети — не смерть входа
   it("3 · OpenAI отказал в обновлении — bad_token его словами; сервер входа не ответил или упал — upstream; вход в записях прежний", async () => {
     const { s } = await logged(12);

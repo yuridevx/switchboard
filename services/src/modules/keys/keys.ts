@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol } from "@sb/protocol";
 import type { Ctx, Env, Module, Outside } from "../../env.ts";
-import { records, type Op } from "../../records.ts";
+import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 
 const NAME = "keys";
@@ -97,13 +97,23 @@ async function exchangeGoogle(ctx: Ctx, name: string, login: { refresh: string; 
   return { access: j.access_token, refresh: j.refresh_token ?? login.refresh, until: Date.now() + j.expires_in * 1000, ...(login.client ? { client: login.client } : {}), ...(login.secret !== undefined ? { secret: login.secret } : {}) };
 }
 
+/** Новый вход — в запись сравнением с прочитанным значением: обмены одного срока идут разом, и запись уже мог сменить другой.
+ *  Тогда его вход остаётся, а опоздавший берёт записанный: в записи вход первого обмена, он же у всех машин. */
+async function saveLogin(d: Db, s: Stored, login: Login): Promise<Login> {
+  const [, now] = await d.batch([
+    ["UPDATE keys SET value = ? WHERE name = ? AND value = ?", JSON.stringify(login), s.name, s.value],
+    ["SELECT value FROM keys WHERE name = ?", s.name],
+  ]);
+  if (!now![0]) throw new Refusal("not_found", `ключа ${s.name} нет`);
+  return JSON.parse(now![0].value as string) as Login;
+}
+
 /** Токен доступа аккаунта Antigravity: прежний, пока до его срока больше пяти минут; иначе обмен — и новый вход в запись.
  *  Машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until. */
 async function googleToken(ctx: Ctx, s: Stored): Promise<Login> {
   let login = loginOf(s);
   if (Date.now() >= (login.until ?? 0) - GOOGLE_AHEAD_MS) {
-    login = await exchangeGoogle(ctx, s.name, login, s.base);
-    await db(ctx.env, ctx.fleet).run("UPDATE keys SET value = ? WHERE name = ?", JSON.stringify(login), s.name);
+    login = await saveLogin(db(ctx.env, ctx.fleet), s, await exchangeGoogle(ctx, s.name, login, s.base));
   }
   return login;
 }
@@ -436,8 +446,7 @@ export const keys: Module = {
         let login = loginOf(s);
         // машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until
         if (Date.now() >= (expiryOf(login.access) ?? 0) - AHEAD_MS) {
-          login = await exchange(ctx, s.name, login.refresh);
-          await d.run("UPDATE keys SET value = ? WHERE name = ?", JSON.stringify(login), s.name);
+          login = await saveLogin(d, s, await exchange(ctx, s.name, login.refresh));
         }
         return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s) };
       }
