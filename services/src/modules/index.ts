@@ -14,5 +14,6 @@ export { mcp } from "./mcp/mcp.ts";
 export { obs } from "./obs/obs.ts";
 export { prefs } from "./prefs/prefs.ts";
 export { reach, telegram } from "./reach/reach.ts";
+export { rewrite } from "./rewrite/rewrite.ts";
 export { site, sites } from "./sites/sites.ts";
 export { strategy } from "./strategy/strategy.ts";

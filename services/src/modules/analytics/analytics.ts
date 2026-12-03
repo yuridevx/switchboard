@@ -3,8 +3,11 @@
 import { canReach, hiddenBy, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { fleetPref } from "../prefs/contract.ts";
+import { records } from "../../records.ts";
 
 const NAME = "analytics";
+/** Записи модуля: цены моделей флота одной записью. История — в ClickHouse, ей эти записи не нужны. */
+const db = (env: Env, fleet: string) => records(env, fleet, NAME, ["CREATE TABLE IF NOT EXISTS prices (one INTEGER PRIMARY KEY CHECK (one = 1), value TEXT NOT NULL)"]);
 
 /** Таблица цен флота — общая настройка `prices`: модель (или начало её имени) → доллары за миллион токенов. */
 const prices = (env: Env, fleet: string) => fleetPref<Prices>(env, fleet, "prices");
@@ -196,6 +199,17 @@ const tokens = (field: string) => `sum(JSONExtractUInt(data, 'usage', '${field}'
 export const analytics: Module = {
   name: NAME,
   handlers: {
+    async "prices.get"(_i: unknown, ctx: Ctx) {
+      const r = await db(ctx.env, ctx.fleet).first<{ value: string }>("SELECT value FROM prices WHERE one = 1");
+      return { prices: r ? (JSON.parse(r.value) as Prices) : {} };
+    },
+
+    /** Запись заменяет цены целиком. */
+    async "prices.set"(i: { prices: Prices }, ctx: Ctx) {
+      await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO prices (one, value) VALUES (1, ?)", JSON.stringify(i.prices));
+      return {};
+    },
+
     async "analytics.query"(i: { by: string; since: string; until: string; machine?: string }, ctx: Ctx) {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
