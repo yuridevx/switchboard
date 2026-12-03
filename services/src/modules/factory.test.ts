@@ -78,6 +78,23 @@ describe("фабрика: тикет сессии", () => {
     expect(await list({ session: "ops@server" })).toEqual(["site-3"]);
   });
 
+  // чьё: тикет pmx6r0757-102 программы «качество по модулям» (усечение без признака)
+  it("список длиннее предела называет, сколько не вошло: 600 тикетов → 500 новых строк и more: 100; отбор, который уместился, — без more", async () => {
+    const s = fleet();
+    for (let n = 1; n <= 600; n++) await s.ask("ticket.new", { project: "site", title: `Тикет ${n}` });
+    await s.ask("ticket.set", { ticket: "site-1", drop: true });
+    const all = (await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[]; more?: number };
+    expect(all.tickets).toHaveLength(500);
+    expect(all.tickets[0]!.id).toBe("site-600");
+    expect(all.more).toBe(100);
+    // старый тикет, которого в общем списке нет, находит отбор по состоянию
+    const done = (await s.ask("ticket.list", { project: "site", state: "done" })).result as { tickets: Ticket[]; more?: number };
+    expect(done.tickets.map((t) => t.id)).toEqual(["site-1"]);
+    expect(done.more).toBeUndefined();
+    const ready = (await s.ask("ticket.list", { project: "site", state: "ready" })).result as { tickets: Ticket[]; more?: number };
+    expect([ready.tickets.length, ready.more]).toEqual([500, 99]);
+  }, 60_000);
+
   // эталон 4 дизайна проверяется у тикета поста; здесь — то же правило у тикета сессии
   it("второй возврат на одном шаге ставит тикет в «стоп»; человек возвращает его в очередь — счёт возвратов с нуля", async () => {
     const s = fleet();

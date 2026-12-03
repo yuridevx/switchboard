@@ -86,7 +86,7 @@ type Got = { doc: Entity; md: string; total: number; next?: number };
 const get = async (s: Stand, doc: string, rev?: number, cut: { from?: number; lines?: number } = {}) => result<Got>(await s.ask("doc.get", { project: "site", doc, ...(rev !== undefined ? { rev } : {}), ...cut }));
 type Grep = { found: Found[]; more?: { docs: number; hits: number } };
 const grep = async (s: Stand, pattern: string, fields: { place?: string; mode?: "lines" | "docs"; around?: number } = {}) => result<Grep>(await s.ask("doc.grep", { project: "site", pattern, ...fields }));
-const journal = async (s: Stand, fields: Record<string, unknown> = {}) => result<{ log: LogEntry[]; line: number }>(await s.ask("doc.log", { project: "site", ...fields }));
+const journal = async (s: Stand, fields: Record<string, unknown> = {}) => result<{ log: LogEntry[]; line: number; more?: number }>(await s.ask("doc.log", { project: "site", ...fields }));
 const logOf = async (s: Stand, fields: Record<string, unknown> = {}) => (await journal(s, fields)).log;
 const partOf = async (s: Stand, id: string) => (await list(s)).parts.find((p) => p.id === id);
 type Brief = { prompt: DocsFixed[]; skills: DocsSkill[]; index: DocsLine[]; unknown: string[] };
@@ -751,6 +751,27 @@ describe("документы: список — текст, реестр — от
     const { line, log } = await journal(s);
     expect(line).toBe(log.length);
     expect(await journal(s, { after: line })).toEqual({ log: [], line });
+  });
+
+  // чьё: тикет pmx6r0757-102 программы «качество по модулям» (усечение без признака)
+  it("журнал длиннее предела ответа называет, сколько не вошло: 600 строк → новые строки в пределе и more — остаток; короткий журнал — без more", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const short = await journal(s);
+    expect(short.more).toBeUndefined();
+    const d = records(s.env, s.fleet, "docs", [], "site");
+    await d.batch(Array.from({ length: 600 - short.log.length }, (_, n): Op => ["INSERT INTO log (at, doc, who, what, text, rev) VALUES (?, 'plan', ?, 'drew', ?, ?)", 10_000_000_000_000 + n, CS, `Правка ${n}: ${"уворот ".repeat(20)}`, n + 2]));
+    const got = await journal(s);
+    expect(got.line).toBe(600);
+    expect(got.log.length).toBeGreaterThan(0);
+    expect(got.log.length + got.more!).toBe(600);
+    expect(got.more).toBeGreaterThan(0);
+    expect(JSON.stringify(got.log).length).toBeLessThanOrEqual(ANSWER_MAX + got.log.length + 1);
+    // в ответе — новые строки подряд, от самой свежей
+    expect(got.log[0]!.id).toBe("log-600");
+    expect(got.log.at(-1)!.id).toBe(`log-${600 - got.log.length + 1}`);
+    // журнал одного документа режется тем же пределом
+    expect((await journal(s, { doc: "plan" })).more).toBeGreaterThan(0);
   });
 
   // эталон 8 — факт: номер строки журнала растёт с каждой строкой (AUTOINCREMENT)

@@ -5,7 +5,7 @@
 // проекта вглубь; карточка называется именем документа.
 // Страницы в рамке у happy-dom нет (окно рамки пустое): эталон ставит рамке подставное окно — так видно, что экран шлёт
 // странице, и сообщения «от страницы» идут от её окна.
-import { docBook, docSay, message, type Part } from "@sb/protocol";
+import { docBook, docSay, message, type Part, ticketList } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -109,6 +109,15 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
 
 describe("эталоны «Разбор карточками» — слово о карточке", () => {
+  // чьё: тикет pmx6r0757-102 программы «качество по модулям»
+  it("тикеты проекта экран документов спрашивает по состоянию, а не весь проект", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    await open("charter");
+    const asked = called(spy, ticketList);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((i) => i.project === "bot" && i.state !== undefined)).toBe(true);
+  });
+
   it("эталон 43 · «Да» кнопкой: один doc.say «да» всем ждущим секциям документа, на виду другая карточка, плитки документа в колоде больше нет; сообщения сессии нет", async () => {
     // чьё: дизайн «Карточка на слово человека», слово пользователя 3 дек.
     const asks = await asksOf("charter");
