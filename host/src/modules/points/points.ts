@@ -86,7 +86,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     if (git?.bundle) files.push(toBlocks(BUNDLE, git.bundle, blocks));
     const point = `p${Date.now().toString(36)}`;
     const frame = {
-      sid: s.info.sessionId, callsign: s.callsign, point, spec: s.spec,
+      sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, point, spec: s.spec,
       // место точки в разговоре флота: по нему её находят при открытии и по нему откат скрывает записи после неё
       ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq } : {}),
       // ветка линии: от прошлой точки этой сессии; первая точка поднятой копии — от точки, с которой подняли

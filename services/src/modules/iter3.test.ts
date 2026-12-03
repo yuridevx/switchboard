@@ -15,7 +15,7 @@ async function save(s: Stand, sid: string, point: string, text: { uuid: string; 
   const body = text.map((t) => JSON.stringify({ type: "user", uuid: t.uuid, message: { role: "user", content: t.text } })).join("\n") + "\n" + point;
   const hash = await sha256hex(body);
   const put = {
-    sid, callsign: o.callsign ?? `site@${machine}`, point, cwd: "~/site",
+    sid, callsign: o.callsign ?? `site@${machine}`, serial: "s-00000000-0000-4000-8000-000000000001", point, cwd: "~/site",
     files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: body.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };

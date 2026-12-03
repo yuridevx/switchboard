@@ -19,6 +19,8 @@ const SCHEMA = [
   // место точки в разговоре флота: разговор и его последняя запись на момент точки
   "CREATE TABLE IF NOT EXISTS places (sid TEXT, point TEXT, talk TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (sid, point))",
   "CREATE INDEX IF NOT EXISTS places_talk ON places (talk)",
+  // постоянный номер сессии Host, с которым клали последнюю точку: по нему пометка «идёт сейчас»
+  "CREATE TABLE IF NOT EXISTS serials (sid TEXT PRIMARY KEY, serial TEXT NOT NULL)",
   // последняя уборка линии точек: когда и сколько убрано
   "CREATE TABLE IF NOT EXISTS sweeps (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER, points INTEGER, blocks INTEGER)",
 ];
@@ -94,6 +96,7 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
       ["DELETE FROM refs WHERE sid = ?", sid],
       ["DELETE FROM points WHERE sid = ?", sid],
       ["DELETE FROM places WHERE sid = ?", sid],
+      ["DELETE FROM serials WHERE sid = ?", sid],
       ["DELETE FROM sessions WHERE sid = ?", sid],
     ]);
     for (const r of got[0]!) orphans.add(r.hash as string);
@@ -158,11 +161,11 @@ async function pointOf(env: Env, fleet: string, machine: string, sid: string, na
   return p;
 }
 
-/** Сессии, которые сейчас есть на машинах и не остановлены, и владельцы машин — пометки каталога. */
+/** Постоянные номера сессий, которые сейчас есть на машинах и не остановлены, и владельцы машин — пометки каталога. */
 async function marks(ctx: Ctx): Promise<{ live: Set<string>; owner: Map<string, string> }> {
   const [sessions, machines] = await Promise.all([ctx.platform.sessions(ctx.fleet), ctx.platform.machines(ctx.fleet)]);
   return {
-    live: new Set(sessions.filter((s) => s.state !== "stopped" && s.state !== "failed").map((s) => s.callsign)),
+    live: new Set(sessions.filter((s) => s.state !== "stopped" && s.state !== "failed").flatMap((s) => (s.serial ? [s.serial] : []))),
     owner: new Map(machines.map((m) => [m.name, m.owner])),
   };
 }
@@ -171,7 +174,7 @@ export const archive: Module = {
   name: NAME,
   handlers: {
     async "points.put"(i: {
-      sid: string; callsign: string; point: string; base?: string; spec?: unknown; label?: string; cwd?: string; project?: string; git?: string;
+      sid: string; callsign: string; serial: string; point: string; base?: string; spec?: unknown; label?: string; cwd?: string; project?: string; git?: string;
       talk?: string; seq?: number;
       files: FileIn[]; commit?: boolean;
     }, ctx) {
@@ -194,6 +197,7 @@ export const archive: Module = {
           i.sid, i.callsign, i.cwd ?? null, i.project ?? null, now, bytes,
         ],
         ["INSERT OR REPLACE INTO points (sid, point, at, label, bytes, git, files) VALUES (?, ?, ?, ?, ?, ?, ?)", i.sid, i.point, now, i.label ?? null, bytes, i.git ?? null, JSON.stringify(i.files)],
+        ["INSERT OR REPLACE INTO serials (sid, serial) VALUES (?, ?)", i.sid, i.serial],
         ...(i.spec ? [["INSERT OR REPLACE INTO specs (sid, spec) VALUES (?, ?)", i.sid, JSON.stringify(i.spec)] as Op] : []),
         ...(i.base ? [["INSERT OR REPLACE INTO bases (sid, point, base) VALUES (?, ?, ?)", i.sid, i.point, i.base] as Op] : []),
         ...(i.talk ? [["INSERT OR REPLACE INTO places (sid, point, talk, seq) VALUES (?, ?, ?, ?)", i.sid, i.point, i.talk, i.seq ?? 0] as Op] : []),
@@ -221,7 +225,7 @@ export const archive: Module = {
       const limit = Math.min(i.limit ?? 50, 200);
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
-      const seen = (s: SessionRow, m: string) => session(s, m, { live: mark.live.has(s.callsign), owner: mark.owner.get(m) });
+      const seen = (s: SessionRow & { serial: string | null }, m: string) => session(s, m, { live: !!s.serial && mark.live.has(s.serial), owner: mark.owner.get(m) });
       if (i.sid || i.talk) {
         const hit = await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).catch((e: unknown) => {
           if (!i.sid && e instanceof Refusal && e.word === "not_found") return null;
@@ -236,14 +240,15 @@ export const archive: Module = {
         const places = await placesOf(ctx.env, ctx.fleet, machine, row.sid);
         // разговор сессии — тот, что она вела на последней точке
         const talk = places.get(pts[0]?.point ?? "")?.talk;
+        const serial = (await db(ctx.env, ctx.fleet, machine).first<{ serial: string }>("SELECT serial FROM serials WHERE sid = ?", row.sid))?.serial ?? null;
         return {
-          sessions: (await withDoc(ctx, [seen(row, machine)])).map((x) => ({ ...x, ...(talk ? { talk } : {}) })),
+          sessions: (await withDoc(ctx, [seen({ ...row, serial }, machine)])).map((x) => ({ ...x, ...(talk ? { talk } : {}) })),
           points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })), more: false,
         };
       }
       const per = await Promise.all(machinesOf(ctx, i.machine).map(async (m) => {
         const d = db(ctx.env, ctx.fleet, m);
-        const rows = await d.all<SessionRow>("SELECT * FROM sessions WHERE last < ? AND last >= ? ORDER BY last DESC LIMIT ?", before, since, limit + 1);
+        const rows = await d.all<SessionRow & { serial: string | null }>("SELECT s.*, n.serial FROM sessions s LEFT JOIN serials n ON n.sid = s.sid WHERE s.last < ? AND s.last >= ? ORDER BY s.last DESC LIMIT ?", before, since, limit + 1);
         // разговор флота каждой сессии — по её последней точке
         const talks = new Map((await d.all<{ sid: string; talk: string }>(
           "SELECT p.sid, p.talk FROM places p JOIN points pt ON pt.sid = p.sid AND pt.point = p.point WHERE pt.at = (SELECT max(at) FROM points WHERE sid = p.sid) AND p.sid IN (SELECT value FROM json_each(?))",

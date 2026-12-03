@@ -4,7 +4,7 @@ import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule } from "./rewrite.ts";
-import { Plan } from "../wire.ts";
+import { Plan, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
 
@@ -68,7 +68,7 @@ export const ArchSession = z.object({
   spec: Spec.optional(),
   /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, source.talk) и по нему читают её историю */
   talk: z.string().optional(),
-  /** сессия с этим позывным сейчас есть на машине и не остановлена */
+  /** сессия, которая клала последнюю точку, сейчас есть на машине и не остановлена: сверка по её постоянному номеру */
   live: z.boolean().optional(),
   /** владелец машины: удалить сессию архива может он и админ */
   owner: z.string().optional(),
@@ -89,7 +89,8 @@ export type ArchPoint = z.infer<typeof ArchPoint>;
 export const pointsPut = request("points.put", {
   owner: "archive", target: "service", machineOnly: true,
   input: z.object({
-    sid: z.string(), callsign: Callsign, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
+    /** serial — постоянный номер сессии Host: по нему архив узнаёт, что сессия идёт сейчас; позывной — имя, его может занять другая сессия */
+    sid: z.string(), callsign: Callsign, serial: Serial, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
     cwd: z.string().optional(), project: z.string().optional(), git: z.string().optional(),
     /** место точки в разговоре флота */
     talk: z.string().optional(), seq: z.number().optional(),

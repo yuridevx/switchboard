@@ -64,6 +64,8 @@ export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked" | 
 /** Сессия глазами модуля. */
 export interface SessionApi {
   readonly callsign: string;
+  /** постоянный номер сессии: позывной — имя, номер — ключ */
+  readonly serial: string;
   readonly spec: Spec;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */

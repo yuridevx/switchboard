@@ -95,6 +95,9 @@ describe("точки: предел повторов, остановленная 
     state.fail = false;
     await retry();
     await until(() => state.puts.some((p) => p.commit), "точка записана");
+    // точка несёт постоянный номер сессии — тот же, что в строке картины: по нему архив ставит «идёт сейчас»
+    expect(lastRow("site@laptop").serial).toMatch(/^s-/);
+    expect(state.puts.at(-1).serial).toBe(lastRow("site@laptop").serial);
     await until(() => !lastRow("site@laptop").archiveError, "причина снята");
     expect(lastRow("site@laptop").archiveUntil).toBeUndefined();
     expect(lastRow("site@laptop").archiveRetryAt).toBeUndefined();
