@@ -238,10 +238,6 @@ func (h *holder) serve() error {
 		h.lock = l
 		defer h.unlock()
 	}
-	start, ok := StartOf(os.Getpid())
-	if !ok {
-		return errors.New("время создания своего процесса у ОС не прочитано")
-	}
 	me, err := os.Executable()
 	if err != nil {
 		return err
@@ -271,7 +267,7 @@ func (h *holder) serve() error {
 	}
 	h.tree.Adopt(cmd.Process)
 	h.rec = wire.WireProcRecord{Id: h.spec.id, Owner: h.spec.owner, Proto: wire.WireHoldProto, Holder: int64(os.Getpid()), Pid: int64(cmd.Process.Pid),
-		Start: start, Boot: Boot(), Port: int64(ln.Addr().(*net.TCPAddr).Port), Key: hex.EncodeToString(key),
+		Start: time.Now().UnixMilli(), Boot: Boot(), Port: int64(ln.Addr().(*net.TCPAddr).Port), Key: hex.EncodeToString(key),
 		Programs: append(programs{{Name: wire.WireProgramNameHolder, Version: Version, Path: me}}, h.spec.programs...)}
 	// сигнал слушается до строки о себе: кто её прочитал, может его прислать
 	sig := make(chan os.Signal, 1)

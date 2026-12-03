@@ -28,21 +28,15 @@ func Boot() string {
 	return strconv.FormatInt(t.BootTime-int64(t.BootTimeBias), 10)
 }
 
-// StartOf — время создания процесса по ОС, мс; false — процесса нет или он уже вышел.
-func StartOf(pid int) (int64, bool) {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
+// Alive — у ОС есть процесс с этим номером, и он не вышел.
+func Alive(pid int) bool {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
-		return 0, false
+		return false
 	}
 	defer windows.CloseHandle(h)
-	if ev, _ := windows.WaitForSingleObject(h, 0); ev != uint32(windows.WAIT_TIMEOUT) {
-		return 0, false // вышел: номер держит чей-то открытый описатель
-	}
-	var created, exited, kernel, user windows.Filetime
-	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-		return 0, false
-	}
-	return created.Nanoseconds() / 1e6, true
+	ev, _ := windows.WaitForSingleObject(h, 0)
+	return ev == uint32(windows.WAIT_TIMEOUT) // иначе вышел: номер держит чей-то открытый описатель
 }
 
 // WaitGone — процесс вышел за срок d.

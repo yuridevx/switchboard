@@ -1,11 +1,9 @@
 package hold
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,21 +17,8 @@ func Boot() string {
 	return strings.TrimSpace(string(b))
 }
 
-// StartOf — время создания процесса по ОС, мс; false — процесса нет. На Linux — от загрузки системы: такое время не сдвигается, когда
-// системе переводят часы, и у процесса оно одно, кто бы его ни читал; между загрузками его различает метка загрузки.
-func StartOf(pid int) (int64, bool) {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0, false
-	}
-	// имя процесса в скобках бывает с пробелами: поля считаются после последней скобки, время создания — двадцатое из них
-	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
-	if len(f) < 20 {
-		return 0, false
-	}
-	ticks, err := strconv.ParseInt(f[19], 10, 64)
-	return ticks * 10, err == nil // такт счёта процессов в Linux — 10 мс
-}
+// Alive — у ОС есть процесс с этим номером.
+func Alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) != syscall.ESRCH }
 
 // WaitGone — процесс вышел за срок d.
 func WaitGone(pid int, d time.Duration) bool {

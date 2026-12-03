@@ -216,14 +216,10 @@ func (k *Keeper) hostRecord() (wire.WireProcRecord, bool) {
 	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper"
 }
 
-// holderAlive — держатель записи жив: у ОС есть процесс с его номером и временем создания в нынешней загрузке. У записи прежнего протокола
-// ни времени создания, ни метки загрузки нет: её держатель узнаётся по самому процессу.
+// holderAlive — держатель записи жив: запись нынешней загрузки (у записи прежнего протокола метки загрузки нет), и процесс с его номером —
+// держатель Host: номер из записи мог занять чужой процесс.
 func holderAlive(r wire.WireProcRecord) bool {
-	if r.Proto != wire.WireHoldProto {
-		return oldHolder(int(r.Holder))
-	}
-	start, ok := hold.StartOf(int(r.Holder))
-	return ok && start == r.Start && r.Boot == hold.Boot()
+	return (r.Proto != wire.WireHoldProto || r.Boot == hold.Boot()) && hostHolder(int(r.Holder))
 }
 
 // gone — процесс вышел за предел остановки; false — не вышел или Keeper останавливается.
@@ -248,7 +244,7 @@ func (k *Keeper) clearHost() error {
 		return nil
 	}
 	if holderAlive(r) {
-		if _, running := hold.StartOf(int(r.Pid)); running {
+		if hold.Alive(int(r.Pid)) {
 			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем, которого этот Keeper не ведёт, — держатель снимается средствами ОС")
 			hold.Terminate(int(r.Holder))
 			if !k.gone(int(r.Pid)) {
