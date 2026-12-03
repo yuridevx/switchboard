@@ -325,6 +325,23 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(existsSync(script)).toBe(true);
   });
 
+  // чьё: условие code-host-disk к находке совета — адрес двери движок берёт только из файла и не выдумывает
+  it.each([
+    ["не разбирается", "{ не json"],
+    ["без адреса двери", JSON.stringify({ fleet: { Stop: [{ type: "command", command: "node" }] } })],
+  ])("старт Host, файл хуков %s: файл не тронут, скрипт хука не записан, в журнале строка agy_hooks с причиной; Host стартовал", async (_name, body) => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    const file = join(home, "agy", "config", "hooks.json");
+    mkdirSync(join(home, "agy", "config"), { recursive: true });
+    writeFileSync(file, body);
+    st = await stand({ home, modules: [], start: false });
+    expect(readFileSync(file, "utf8")).toBe(body);
+    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(false);
+    const lines = st.journal().filter((l) => l.msg === "agy_hooks");
+    expect(lines).toHaveLength(1);
+    expect(String((lines[0] as any).why)).toContain(file);
+  });
+
   it("старт Host без файла хуков: файл хуков и скрипт хука не появились", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     st = await stand({ home, modules: [], start: false });

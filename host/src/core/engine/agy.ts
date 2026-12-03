@@ -20,7 +20,7 @@ export const AGY = "agy";
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string };
+export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string; /** строка журнала Host с причиной */ warn: (why: string) => void };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -141,7 +141,15 @@ export function agyEngine(a: AgyOpts): Engine {
   // хуки живых сессий agy остались от прежнего Host и называют его Node, а его версия уходит с диска: файл переписывается на Node нынешнего.
   // Дверь — та же, что в файле: прокси машины держит свой адрес между запусками Host, и у живых процессов agy он же стоит в строке запуска
   const hooks = join(a.dir, "config", "hooks.json");
-  if (existsSync(hooks)) writeHooks(a.dir, String(JSON.parse(readFileSync(hooks, "utf8")).fleet.Stop[0].command).split(" ").at(-1)!);
+  // Файл не разбирается или двери в нём нет — файл остаётся как лежит, причина — в журнале: адрес движок не выдумывает
+  if (existsSync(hooks)) {
+    let door: string | undefined;
+    try {
+      door = String(JSON.parse(readFileSync(hooks, "utf8")).fleet.Stop[0].command).split(" ").at(-1);
+    } catch {}
+    if (door && /^https?:\/\//.test(door)) writeHooks(a.dir, door);
+    else a.warn(`файл хуков agy ${hooks} не переписан: адреса двери прокси в нём нет`);
+  }
   return {
     harness: AGY,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
