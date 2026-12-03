@@ -15,16 +15,13 @@
 // О предмете проекта договор ничего не знает.
 import { Callsign, Name, request, z } from "../define.ts";
 import { EntityState } from "./factory.ts";
+import { Note } from "./note.ts";
 
 /** Из чего и чем построено: источник (история, данные, коммит кода) и код или роль, которые из него строят. Перестраивается при смене любого. */
 export const Made = z.object({ from: z.string(), by: z.string(), commit: z.string().optional() });
 export type Made = z.infer<typeof Made>;
 
-/** Замечание службы к версии документа: что видно по разметке файла без модели. sign — признак одним словом (шапка, блок, имя,
- *  ссылка, ширина, высота, рисунок, подпись, пояснение, скрипт, нажим, запреты, подпорка, повтор, копия, текст, причина, длинно, служебное, очередь, описание, тег); part — часть, к которой оно относится;
- *  block — обязательный блок вида, которого на странице нет. */
-export const Note = z.object({ sign: z.string(), text: z.string(), part: z.string().optional(), block: z.string().optional() });
-export type Note = z.infer<typeof Note>;
+export { Note } from "./note.ts";
 
 /** Документ. id постоянный — имя файла страницы без расширения; place — место в дереве проекта (путь из устава, "" — корень).
  *  about — одна строка, что это за документ: из имён и описаний складывается оглавление для агента. page — адрес страницы

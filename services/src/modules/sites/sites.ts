@@ -3,11 +3,12 @@
 // по ней Worker отдаёт сайт, не зная флота) и своя база SQLite (таблицы страницы, комментарии и метки панели). Содержимое файлов держит служба файлов.
 // У сайта бывает много страниц: комментарий и метка «просмотрено» помнят свою страницу — путь файла на сайте.
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
-import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, Refusal, within } from "@sb/protocol";
+import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, type Note, Refusal, within } from "@sb/protocol";
 import { log, outbound, type Ctx, type Deps, type Env, type Module, type Outside } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
 import { raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
+import { siteNotes } from "../page/contract.ts";
 
 const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
@@ -228,6 +229,9 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   return new Response(req.method === "HEAD" ? null : whole, { headers: { ...headers, "content-length": String(whole.length) } });
 }
 
+/** Сколько страниц сайта читает проверка при выкладке и какой длины: у операции есть предел, сайт из сотен страниц она не обходит. */
+const PAGES_MAX = 10, PAGE_BYTES = 512 * 1024;
+
 export const sites: Module = {
   name: NAME,
   handlers: {
@@ -252,8 +256,15 @@ export const sites: Module = {
       // «сайт выложен» — событие работы автора: правила-проверки проекта дают сайт своим проверяющим
       const url = `https://${label}${host}/`;
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
-      ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, ...(was ? {} : { why: "новый" }) });
-      return { url };
+      // страницы сайта — глазами человека: замечания автору, выкладку они не останавливают. Читаются первые страницы и не длиннее
+      // предела: мера — подсказка, а не ревизия всего сайта
+      const notes: Note[] = [];
+      for (const f of i.files.filter((x) => x.path.endsWith(".html") && x.size <= PAGE_BYTES).slice(0, PAGES_MAX)) {
+        const body = await read(ctx.env, ctx.fleet, f.hash);
+        if (body) notes.push(...(await siteNotes(await body.text(), f.path)));
+      }
+      ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, ...(was ? {} : { why: "новый" }) });
+      return { url, notes };
     },
 
     async "site.remove"(i: { name: string }, ctx) {

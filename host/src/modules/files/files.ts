@@ -167,10 +167,10 @@ export function make(o: { limitMs?: number } = {}): Module {
         });
         const sent = await upload([...byHash.keys()].map((hash) => ({ hash, size: files.find((f) => f.hash === hash)!.size })), (hash) => readFileSync(byHash.get(hash)!), limit(ctx.signal));
         const at = commitOf(root);
-        const { url } = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
+        const { url, notes } = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
         const size = files.reduce((n, f) => n + f.size, 0);
         ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
-        return { url, files: files.length, size, ...at };
+        return { url, files: files.length, size, ...at, notes };
       },
     },
   };

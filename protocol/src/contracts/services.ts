@@ -2,6 +2,7 @@
 import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../define.ts";
 import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
+import { Note } from "./note.ts";
 
 /* ===== Выпуски (builds) ===== */
 
@@ -476,7 +477,8 @@ export const sitesPut = request("sites.put", {
     files: z.array(z.object({ path: z.string(), hash: Hash, size: z.number() })),
     commit: z.string().optional(), dirty: z.boolean().optional(), comments: z.boolean().optional(), marks: z.boolean().optional(), feedback: z.string().optional(),
   }),
-  output: z.object({ url: z.string() }),
+  /** notes — замечания к страницам сайта глазами человека; выкладка прошла */
+  output: z.object({ url: z.string(), notes: z.array(Note) }),
 });
 export const siteRemove = request("site.remove", {
   owner: "sites", target: "service",
