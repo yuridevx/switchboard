@@ -77,8 +77,10 @@ describe("молчание машины", () => {
 
   it("будильник: соединение пережило перезапуск объекта без будильника — пробуждение взводит его", async () => {
     // находка дев-флота: после выкладки платформы соединения те же, входа нет — будильника у машины не было
-    const { fleet, h } = await stand();
-    expect(await h.sync()).toBe("pong");
+    // предел входа — на часах теста: настоящий таймер держит объект от усыпления до своего срока
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
+    await host(fleet, "laptop", laptop);
     await runInDurableObject(machineStub(E, fleet, "laptop"), (_o, state) => state.storage.deleteAlarm());
     await evictDurableObject(machineStub(E, fleet, "laptop"));
     expect(await api.deliver(fleet, { type: "message", id: "m-1", to: "site@laptop", text: "x" })).toMatchObject({ ok: true });
