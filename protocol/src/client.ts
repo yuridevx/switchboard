@@ -92,6 +92,8 @@ export function socketLink(o: {
       heard = true;
       stopPing();
       ping = setInterval(() => {
+        // соединение уже закрывается: слать некуда — дальше работает событие close
+        if (s.readyState !== 1) return;
         if (heard) return void ((heard = false), s.send("ping"));
         // за PING_MS не пришёл pong: до relay наши пакеты не доходят — закрытия от сети не будет
         ws = null;

@@ -163,6 +163,28 @@ describe("инструменты: одна таблица для страниц�
       vi.useRealTimers();
     }
   });
+  // чьё: факт — красный полного списка 3 дек.: строка консоли страницы «WebSocket is already in CLOSING or CLOSED state» от такта живости
+  it("такт живости в закрывающееся соединение ping не шлёт: дальше работает событие close — «нет связи» и новое соединение", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      made[0]!.on.open!({});
+      // закрытие началось, события close ещё нет
+      made[0]!.readyState = 2;
+      vi.advanceTimersByTime(PING_MS);
+      expect(made[0]!.sent.filter((t) => t === "ping")).toEqual([]);
+      expect(states).toEqual(["connecting", "open"]);
+      made[0]!.on.close!({});
+      expect(states).toEqual(["connecting", "open", "closed"]);
+      vi.advanceTimersByTime(pauses[0]! + 1);
+      expect(made.length).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   // устав: закрытый список ожидаемых веток — «соединение оборвалось → клиенты переподключаются»
   it("соединение оборвалось: «нет связи», после паузы — новое соединение и hello тем же пропуском; слово revoked переподключение останавливает", () => {
     vi.useFakeTimers();
