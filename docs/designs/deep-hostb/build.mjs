@@ -39,16 +39,13 @@ function card(m) {
 <header><h2>${esc(short(m.name))}</h2>${dots(m.score)}<span class="num">${m.score} из 5</span><span class="meta">${m.lines} строк · задач ${m.tasks.length}</span></header>
 <p class="job">${esc(m.job)}</p>
 ${boundary(m)}
-<div class="chips">${m.gives.map((g) => `<span class="chip" data-tip="${esc(g)}">${esc(cut(g, 58))}</span>`).join("")}</div>
+<details><summary>Что отдаёт наружу: ${m.gives.length}</summary><div class="chips">${m.gives.map((g) => `<span class="chip" data-tip="${esc(g)}">${esc(cut(g, 58))}</span>`).join("")}</div></details>
 <h3>Оси качества</h3>
-<div class="axes">${Object.entries(m.axes).map(([k, a]) => `<div class="axis" data-tip="${esc(`${a.why} — ${a.where}`)}"><span class="an">${AXES[k]}</span>${dots(a.score)}<span class="aw">${esc(cut(a.why, 96))}</span></div>`).join("")}</div>
-${m.jobs ? `<h3>Дела по отдельности</h3><div class="axes">${m.jobs.map((j) => `<div class="axis" data-tip="${esc(`${j.why} — ${j.where}`)}"><span class="an">${esc(j.name)}</span>${dots(j.score)}<span class="aw">${esc(cut(j.why, 96))}</span></div>`).join("")}</div>` : ""}
-<h3>Причины оценки</h3>
-<ol class="why">${m.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>
-<h3>Нарушения границы</h3>
-<ul class="viol">${m.violations.map((v) => `<li data-tip="${esc(v.where)}">${esc(v.what)}<code>${esc(cut(v.where, 86))}</code></li>`).join("")}</ul>
-<h3>Задачи</h3>
-<div class="tasks">${m.tasks.map((t, i) => `<div class="task" data-task="${esc(t.id)}" data-tip="${esc(`Почему: ${t.why}. Проверка: ${t.check}. Где: ${t.where}`)}"><span class="size">${t.size}</span><span class="sev ${SEV[t.severity] ?? "sev-d"}">${esc(t.severity ?? "")}</span><span class="own">${esc(t.owner)}</span><p><b>${i + 1}.</b> ${esc(t.what)}</p><code>${esc(cut(t.where, 92))}</code><p class="chk">${esc(t.check)}</p></div>`).join("")}</div>
+<div class="axes">${Object.entries(m.axes).map(([k, a]) => `<div class="axis" data-tip="${esc(`${a.why} — ${a.where}`)}"><span class="an">${AXES[k]}</span>${dots(a.score)}</div>`).join("")}</div>
+${m.jobs ? `<h3>Дела по отдельности</h3><div class="axes">${m.jobs.map((j) => `<div class="axis" data-tip="${esc(`${j.why} — ${j.where}`)}"><span class="an">${esc(j.name)}</span>${dots(j.score)}</div>`).join("")}</div>` : ""}
+<details><summary>Причины оценки: ${m.reasons.length}</summary><ol class="why">${m.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ol></details>
+<details><summary>Нарушения границы: ${m.violations.length}</summary><ul class="viol">${m.violations.map((v) => `<li data-tip="${esc(v.where)}">${esc(v.what)}</li>`).join("")}</ul></details>
+<details><summary>Задачи: ${m.tasks.length}</summary><div class="tasks">${m.tasks.map((t, i) => `<div class="task" data-task="${esc(t.id)}" data-tip="${esc(`Почему: ${t.why}. Проверка: ${t.check}. Где: ${t.where}`)}"><span class="size">${t.size}</span><span class="sev ${SEV[t.severity] ?? "sev-d"}">${esc(t.severity ?? "")}</span><span class="own">${esc(t.owner)}</span><p><b>${i + 1}.</b> ${esc(t.what)}</p><p class="chk">${esc(t.check)}</p></div>`).join("")}</div></details>
 </section>`;
 }
 
@@ -83,7 +80,7 @@ const C = d.council, names = { neon: "Gemini Neon", astra: "GPT Astra", fable: "
 const council = C.rounds
   ? `<section class="card" data-block id="council"><header><h2>Совет</h2><span class="meta">кругов: ${C.rounds}</span></header>
 <div class="axes">${Object.entries(names).map(([k, n]) => `<div class="crow"><span class="an">${n}</span><span class="aw">${C.scores[k].every((s) => s === null) ? esc(C.neonPath ?? "нет оценки") : C.scores[k].map((s, i) => `круг ${i + 1}: ${s === null ? "нет оценки" : `${s} из 10`}`).join(" · ")}</span></div>`).join("")}</div>
-${C.dissent ? `<p class="job">Несогласие: ${esc(C.dissent)}</p>` : ""}${C.taken ? `<h3>Принято от совета</h3><ul class="viol">${C.taken.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}${C.declined ? `<h3>Не принято</h3><ul class="viol">${C.declined.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</section>`
+${C.dissent ? `<p class="job">Несогласие: ${esc(C.dissent)}</p>` : ""}${C.taken ? `<details><summary>Принято от совета</summary><ul class="viol">${C.taken.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : ""}${C.declined ? `<details><summary>Не принято</summary><ul class="viol">${C.declined.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></details>` : ""}</section>`
   : "";
 
 const html = `<!doctype html>
@@ -107,9 +104,10 @@ svg{width:100%;height:auto;display:block}
 .dots{display:inline-flex;gap:3px}.dots i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--line)}
 .dots.good i.on{background:var(--good);border-color:var(--good)}.dots.mid i.on{background:var(--mid);border-color:var(--mid)}.dots.bad i.on{background:var(--bad);border-color:var(--bad)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.chip{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:2px 9px;background:var(--bg)}
-.axes{display:grid;gap:4px}.axis{display:grid;grid-template-columns:150px 74px 1fr;gap:8px;align-items:center;padding:4px 6px;border-radius:6px;cursor:pointer}
+.axes{display:grid;grid-template-columns:1fr 1fr;gap:2px 16px}.axis{display:grid;grid-template-columns:1fr 74px;gap:8px;align-items:center;padding:4px 6px;border-radius:6px;cursor:pointer}
 .an{font-size:13px}.aw{font-size:12px;color:var(--mut)}
 .crow{display:grid;grid-template-columns:150px 1fr;gap:8px;padding:4px 6px}
+details{margin:10px 0 0}summary{cursor:pointer;font-size:13px;color:var(--mut)}details[open]>summary{margin-bottom:8px}
 .why{margin:0;padding-left:20px}.why li{margin:3px 0}
 .viol{margin:0;padding-left:18px}.viol li{margin:6px 0}
 code{display:block;font:11px/1.4 ui-monospace,monospace;color:var(--mut);overflow-wrap:anywhere}
@@ -119,18 +117,18 @@ code{display:block;font:11px/1.4 ui-monospace,monospace;color:var(--mut);overflo
 .size{font-weight:700}.sev-a{color:var(--bad);border-color:var(--bad)}.sev-b{color:var(--mid);border-color:var(--mid)}.sev-c{color:var(--acc);border-color:var(--acc)}
 .rows{display:grid;gap:4px}.row{display:grid;grid-template-columns:150px 74px 1fr;gap:8px;align-items:center;text-decoration:none;color:inherit;padding:3px 6px;border-radius:6px}.row:hover{background:var(--bg)}
 .top li{margin:8px 0}
-@media (max-width:560px){.axis,.row{grid-template-columns:112px 70px 1fr}}
+@media (max-width:560px){.axes{grid-template-columns:1fr}.row{grid-template-columns:112px 70px 1fr}}
 </style></head><body><main>
 <h1>Разбор вглубь: модули Host, группа вторая</h1>
-<p class="lead">Разговор, вопросы человеку, тикеты, документы, точки архива, кусочки профиля и список модулей. Прочитано целиком 2 359 строк на коммите ${esc(d.commit.slice(0, 8))}; числа — журнал машины за 14 дней. Нажатие на узел, ось или задачу показывает основание.</p>
+<p class="lead">Разговор, вопросы человеку, тикеты, документы, точки архива, кусочки профиля и список модулей. Прочитано целиком 2 359 строк на коммите ${esc(d.commit.slice(0, 8))}; числа — журнал машины за 14 дней. Нажатие на узел, ось или задачу показывает основание с местом в коде.</p>
 
 <section class="card" data-block id="map"><header><h2>Карта группы</h2><span class="meta">модулей ${d.modules.length} · задач ${total}</span></header>
 ${map()}
-<div class="rows">${d.modules.map((m) => `<a class="row" href="#m-${slug(m.name)}"><span class="an">${esc(short(m.name))}</span>${dots(m.score)}<span class="aw">задач ${m.tasks.length} · ${esc(cut(m.reasons[0], 80))}</span></a>`).join("")}</div>
+<div class="rows">${d.modules.map((m) => `<a class="row" href="#m-${slug(m.name)}"><span class="an">${esc(short(m.name))}</span>${dots(m.score)}<span class="aw">задач ${m.tasks.length}</span></a>`).join("")}</div>
 </section>
 
 <section class="card" data-block id="top"><header><h2>Три самые тяжёлые находки</h2></header>
-<ol class="top">${d.top.map((t) => `<li data-tip="${esc(t.where)}"><b>${esc(t.title)}</b> — ${esc(t.text)}<code>${esc(t.where)}</code></li>`).join("")}</ol>
+<ol class="top">${d.top.map((t) => `<li data-tip="${esc(`${t.text}. Где: ${t.where}`)}"><details><summary><b>${esc(t.title)}</b></summary>${esc(t.text)}</details></li>`).join("")}</ol>
 </section>
 ${council}
 ${d.modules.map(card).join("\n")}
