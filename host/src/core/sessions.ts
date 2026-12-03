@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
+import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import { FLAGS } from "./flags.ts";
@@ -403,7 +403,9 @@ export function coreModule(k: Kernel): Module {
   /** «Изменилось» от служб — всем модулям: каждый перечитывает своё. */
   self.frames = {
     changed(f) {
-      k.changed(String(f.what));
+      const c = changedKind(f.what);
+      if (!c) return void k.log.warn("frame", { type: f.type, from: f.from, word: "bad_input", why: `кадр changed: what «${String(f.what)}» вне объявленных видов` });
+      k.changed(c);
     },
   };
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { accountList, applyFrame, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -20,6 +20,38 @@ describe("protocol", () => {
     for (const t of ["null", "[]", '{"id":"1"}', '{"type":"a","id":5}']) expect(parseFrame(t)).toBeNull();
     expect(ok("1", { a: 1 })).toEqual({ type: "reply", id: "1", ok: true, result: { a: 1 } });
     expect(fail("1", "offline")).toEqual({ type: "reply", id: "1", ok: false, error: "offline" });
+  });
+  it("служба по адресу — хозяин её запросов; не служба — null", () => {
+    expect(serviceOf(".prefs")).toBe("prefs");
+    expect(serviceOf(".fleet")).toBe("fleet");
+    for (const a of ["site@laptop", "@laptop", "~a@b.c", "pult~a@b.c", ".keeper@laptop", "prefs", 5]) expect(serviceOf(a)).toBeNull();
+  });
+  it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
+    expect(changed.owner).toBe("platform");
+    expect(changed.payload.safeParse({}).success).toBe(true);
+    // всё, что шлют службы: настройка по ключу, документы проекта, ключи, репозитории профилей, правила переписывания
+    const sent = { "pref/proxy.rules": { kind: "pref", name: "proxy.rules" }, "pref/labels": { kind: "pref", name: "labels" }, "docs/site": { kind: "docs", name: "site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
+    expect([changedWhat("pref", "proxy.rules"), changedWhat("pref", "labels"), changedWhat("docs", "site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    for (const [what, kind] of Object.entries(sent)) {
+      expect(changedKind(what)).toEqual(kind);
+      expect(changed.payload.safeParse({ what }).success).toBe(true);
+    }
+    // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
+    for (const bad of ["names", "proxy.rules", "plan", "pref", "pref/", "docs", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
+    for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
+    // хозяин каждого вида — хозяин запросов договора
+    const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
+    for (const k of Object.values(CHANGED)) expect(owners).toContain(k.owner);
+  });
+  it("uses запроса называет существующих хозяев запросов, не себя", () => {
+    const requests = contract.all().filter((d) => d.kind === "request");
+    const owners = new Set(requests.map((d) => d.owner));
+    const using = requests.filter((d) => d.uses);
+    expect(using.map((d) => d.name).sort()).toEqual(["analytics.query", "doc.book", "doc.get", "doc.list", "doc.session", "strategy.get"]);
+    for (const d of using) for (const u of d.uses!) {
+      expect(owners, `${d.name}: uses ${u}`).toContain(u);
+      expect(u).not.toBe(d.owner);
+    }
   });
   it("у имени один хозяин: второе объявление падает", () => {
     expect(() => request("session.open", { owner: "x", target: "machine", input: z.object({}), output: z.object({}) })).toThrow(/session.open уже у host/);

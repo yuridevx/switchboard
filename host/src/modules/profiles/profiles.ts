@@ -329,8 +329,8 @@ export function make(o: { git?: Git } = {}): Module {
       linked() {
         void tick(true);
       },
-      changed(what) {
-        if (what === PROFILE_REPOS) void tick(true);
+      changed(c) {
+        if (c.kind === "pref" && c.name === PROFILE_REPOS) void tick(true);
       },
     },
     async stop() {

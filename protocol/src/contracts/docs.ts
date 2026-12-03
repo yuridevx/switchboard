@@ -112,8 +112,6 @@ export const SKILLS_PLUGIN = "docs";
 /** Предел текста в одном ответе поиска и чтения, знаков. Ответ инструмента длиннее 25 000 токенов Claude Code модели не отдаёт,
  *  с 10 000 предупреждает; на текстах документов токен — 2,12 знака (замер 1 дек.), 20 000 знаков — под порогом предупреждения. */
 export const ANSWER_MAX = 20_000;
-/** Сигнал «изменилось» о документах проекта: что именно — компьютер сессии узнаёт сверкой (doc.session). */
-export const docsChanged = (project: string) => `docs/${project}`;
 
 /** Описание системы документов для сессии: стоит в её системном промпте. Что это, что в документе, чем читать и править,
  *  как устроены оглавление и заметки. Текст один — здесь; компьютер сессии только ставит его. */
@@ -131,7 +129,7 @@ export const DOCS_BRIEF = [
 ].join("\n");
 
 export const docList = request("doc.list", {
-  owner: "docs", target: "service",
+  owner: "docs", target: "service", uses: ["factory", "fleet"],
   tool: "Оглавление места проекта — текст. Бери перед работой над местом: в нём — что здесь закреплено. place — место в дереве проекта (fight/dodge): что здесь действует (своё и сверху) — дословно, что ждёт слова человека, документы места по строке — имя, адрес page/имя и описание, и места внутри с закреплённым в них. Без place — оглавление корня проекта. В оглавлении не каждый документ: вид, которого сотни, — числом; одноразовый (срез, разбор) — только пока в нём есть закреплённое или предложение; остальное находит doc_grep. code — вместо оглавления документы, которые говорят о куске кода, по местам: ссылка вида repo/хозяин/репозиторий/путь; находятся документы со ссылкой на этот путь, папку выше или папку ниже. Текст документа — doc_get, строки по шаблону — doc_grep. Отказ: no_project.",
   example: { place: "fight/dodge" }, reads: true,
   input: z.object({ project: z.string().optional(), place: z.string().optional(), code: z.string().optional() }),
@@ -144,13 +142,13 @@ export const docList = request("doc.list", {
  *  doc — её документ, title — заголовок её секции, text — текст секции, state, held — чем держится, src — чьим словом и в каком
  *  разговоре закреплена, whole — документ закреплён целиком. refs — что показывают и на что ссылаются страницы документов. */
 export const docBook = request("doc.book", {
-  owner: "docs", target: "service", reads: true,
+  owner: "docs", target: "service", reads: true, uses: ["factory", "fleet"],
   input: z.object({ project: z.string().optional() }),
   output: z.object({ docs: z.array(Entity), parts: z.array(Part), refs: z.array(Ref) }),
 });
 
 export const docGet = request("doc.get", {
-  owner: "docs", target: "service",
+  owner: "docs", target: "service", uses: ["factory", "fleet"],
   tool: "Документ в версии для агента: целиком или с нужной строки. Страницу смотрит человек, тебе — текст, который система сложила из того же файла. md — строки текста: первые — имя, вид и описание, место и теги; дальше блоки страницы по порядку, части на своих местах с пометкой: 🔒 закреплено (чем держится, чьим словом и когда), 🟡 предложено и ждёт слова; рабочий текст — дословно; связи. from — с какой строки читать (номер строки даёт doc_grep), lines — сколько строк; без них — с первой и до конца. total — сколько строк в документе. Текст длиннее предела ответа приходит частью: next — с какой строки читать дальше. rev — прежняя версия документа: её текст. Править документ — doc_take. Отказ: no_project, no_doc.",
   example: { doc: "deps-fight", from: 120, lines: 40 }, reads: true,
   input: z.object({ project: z.string().optional(), doc: z.string(), rev: z.number().optional(), from: z.number().int().min(1).optional(), lines: z.number().int().min(1).optional() }),
@@ -257,7 +255,7 @@ export type DocsLine = z.infer<typeof DocsLine>;
  *  в словаре устава. Спрашивают компьютер сессии — он сверяет ответ с тем, что сессии уже дано, и отдаёт разницу — и экран:
  *  обзор «Сессия» показывает тот же ответ. */
 export const docSession = request("doc.session", {
-  owner: "docs", target: "service", reads: true,
+  owner: "docs", target: "service", reads: true, uses: ["factory", "fleet"],
   input: z.object({ project: z.string().optional(), tags: z.array(z.string()).optional() }),
   output: z.object({ prompt: z.array(DocsFixed), skills: z.array(DocsSkill), index: z.array(DocsLine), unknown: z.array(z.string()) }),
 });

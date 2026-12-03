@@ -1,6 +1,6 @@
 // Правила переписывания запросов к модели: список флота одной записью, в порядке применения. Запись — машины получают кадр «изменилось».
 // Форму правила сверяет договор на входе; регулярку исполняет прокси машины — служба её не компилирует.
-import type { ProxyRule } from "@sb/protocol";
+import { changedWhat, type ProxyRule } from "@sb/protocol";
 import type { Env, Module } from "../../env.ts";
 import { records } from "../../records.ts";
 
@@ -19,7 +19,7 @@ export const rewrite: Module = {
     /** Запись заменяет список целиком. */
     async "rewrite.set"(i: { rules: ProxyRule[] }, ctx) {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO rules (one, list) VALUES (1, ?)", JSON.stringify(i.rules));
-      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: "rewrite", trace: ctx.trace }, "host");
+      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("rewrite"), trace: ctx.trace }, "host");
       return {};
     },
   },

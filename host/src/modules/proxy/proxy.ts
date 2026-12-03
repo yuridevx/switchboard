@@ -345,8 +345,8 @@ export function make(): Module {
       },
     },
     on: {
-      changed(what) {
-        if (what !== RULES) return;
+      changed(c) {
+        if (c.kind !== "pref" || c.name !== RULES) return;
         void loadRules().catch((e) => host.log.warn("rule", { word: (e as { word?: string }).word ?? "rules_unavailable", why: `${(e as { why?: string }).why ?? e}: правила прежние` }));
       },
     },

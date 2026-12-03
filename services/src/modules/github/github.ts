@@ -2,7 +2,7 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, Refusal } from "@sb/protocol";
+import { CALL_MS, changedWhat, Refusal } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -143,7 +143,7 @@ export const github: Module = {
     /** Запись заменяет список целиком; машины узнают кадром «изменилось». */
     async "repos.set"(i: { repos: string[] }, ctx) {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
-      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: "repos", trace: ctx.trace }, "host");
+      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("repos"), trace: ctx.trace }, "host");
       return {};
     },
 

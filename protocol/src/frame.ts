@@ -147,6 +147,10 @@ export function kindOf(a: unknown): AddrKind | null {
   return NAME.test(name) ? "session" : null;
 }
 
+/** Модуль-хозяин запросов службы по её адресу: `.prefs` → prefs, объект флота `.fleet` → fleet; не служба — null.
+ *  Имя службы и есть owner её запросов: по нему страница узнаёт, чьи ответы устарели после кадра changed. */
+export const serviceOf = (a: unknown): string | null => (kindOf(a) === "service" ? (a as string).slice(1) : null);
+
 /** Машина адреса: у сессии, машины и keeper; иначе null. */
 export function machineOf(a: string): string | null {
   const k = kindOf(a);

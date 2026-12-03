@@ -2,7 +2,7 @@
 // Значение получает только машина. Настройки аккаунта — режимы каналов его вида — называет только список ключей; там же ручной порядок траты аккаунтов
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol } from "@sb/protocol";
+import { ANTIGRAVITY, changedWhat, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol } from "@sb/protocol";
 import type { Ctx, Env, Module, Outside } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -216,7 +216,7 @@ const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.f
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
 /** Настройки аккаунта — только в список ключей. */
 const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true, ...(optsOf(s).paid ? { paid: optsOf(s).paid } : {}) } : {}) } : {});
-const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: "keys", ...(c.trace ? { trace: c.trace } : {}) }, "host");
+const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: changedWhat("keys"), ...(c.trace ? { trace: c.trace } : {}) }, "host");
 
 /* ===== Вход для соседа: план подписок ===== */
 

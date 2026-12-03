@@ -26,6 +26,8 @@ export interface RequestDef<I = unknown, O = unknown> {
   example?: unknown;
   /** запрос только читает: сервер MCP ставит инструменту пометку «только чтение». Пишет хозяин запроса, из имени не выводится */
   reads?: boolean;
+  /** ответ собран ещё из записей этих модулей: их изменение делает его устаревшим так же, как изменение у хозяина */
+  uses?: string[];
   input: z.ZodType<I>;
   output: z.ZodType<O>;
 }
@@ -50,7 +52,7 @@ function add<D extends AnyDef>(d: D): D {
 
 export function request<I, O>(
   name: string,
-  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; input: z.ZodType<I>; output: z.ZodType<O> },
+  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
 ): RequestDef<I, O> {
   return add({ kind: "request", name, ...d });
 }

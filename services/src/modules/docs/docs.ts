@@ -9,7 +9,7 @@
 // Записи — объект на проект: документы с текстом последней версии, части, связи, журнал и версии (номер и хэш файла). Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
-  ANSWER_MAX, CALL_MS, docsChanged, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
+  ANSWER_MAX, CALL_MS, changedWhat, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
   type PlaceDef, type Ref, Refusal, type Say, under, type WordAt, within,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
@@ -157,7 +157,7 @@ async function open(ctx: Ctx, named?: string) {
 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 /** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они узнают сверкой (doc.session). */
-const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: docsChanged(project), trace: ctx.trace }, "host");
+const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("docs", project), trace: ctx.trace }, "host");
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
