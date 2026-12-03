@@ -76,7 +76,7 @@ func TestProgramOfLiveProcessStaysUntilItExits(t *testing.T) {
 func TestLiveRecordWithoutProgramsKeepsAllProgramFolders(t *testing.T) {
 	s, _ := programStand(t)
 	h, _ := holdApp(t, s.home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
-	file := filepath.Join(s.home, "procs", wire.WireProcFileRecord(wire.WireProcRecord{Id: h.ID}))
+	file := filepath.Join(s.home, "procs", wire.WireProcFileRecord(wire.WireProcRecord{Id: h.Id}))
 	var rec map[string]any
 	b, _ := os.ReadFile(file)
 	json.Unmarshal(b, &rec)

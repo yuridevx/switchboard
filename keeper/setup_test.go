@@ -264,8 +264,8 @@ func TestUninstallRemovesMachine(t *testing.T) {
 		t.Fatalf("записей до снятия %d, вывод: %s", len(held), out.String())
 	}
 	for _, h := range held {
-		if h.ID != "stale" && (hold.Alive(h.Pid) || hold.Alive(h.Holder)) {
-			t.Fatalf("процесс флота %s жив после снятия: pid %d, держатель %d", h.ID, h.Pid, h.Holder)
+		if h.Id != "stale" && (alive(h.Pid) || alive(h.Holder)) {
+			t.Fatalf("процесс флота %s жив после снятия: pid %d, держатель %d", h.Id, h.Pid, h.Holder)
 		}
 	}
 	if fileExists(s.home) {

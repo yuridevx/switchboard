@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"switchboard/keeper/hold"
+)
 
 // Перезагрузка машины (чьё: код): запись о Host осталась от прежней загрузки, на её порту слушает чужой процесс. Новый Keeper не принимает
 // его за Host: запускает Host заново, чужой слушатель цел.
@@ -10,6 +14,9 @@ func TestRebootStartsHostAnewNextToStranger(t *testing.T) {
 	before := s.run()
 	old, _ := heldOf(s.home, "host")
 	alien := s.reboot(before)
+	if rec, _ := heldOf(s.home, "host"); rec.Boot != prevBoot || rec.Boot == hold.Boot() || rec.Pid != old.Pid {
+		t.Fatalf("запись Host после перезагрузки — не с меткой прежней загрузки: %+v", rec)
+	}
 	asks := s.f.asksN()
 	k := s.start()
 	s.until("Host запущен заново", func() bool { h, ok := heldOf(s.home, "host"); return ok && h.Pid != old.Pid && running(k, 1)() })

@@ -55,7 +55,7 @@ func TestTreeExitTakesKin(t *testing.T) {
 // Держатель умер — его процесс снят системой. чьё: код.
 func TestHolderDeathTakesProcess(t *testing.T) {
 	h, _, _ := treeStand(t, "kin")
-	p, _ := os.FindProcess(h.Holder)
+	p, _ := os.FindProcess(int(h.Holder))
 	p.Kill()
 	gone(t, "процесс держателя", h.Pid)
 }
