@@ -1,8 +1,5 @@
 // Эталоны машины дизайна «Ошибки на виду»: беда сессии — строка журнала машины с причиной, и она уходит в ленту сессии.
 // Источник свойства — над каждым эталоном.
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import { TROUBLE_SAMPLES } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
@@ -11,6 +8,7 @@ import { make as machine } from "../src/modules/machine/machine.ts";
 import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
 import { toMetaRequest } from "../src/modules/proxy/muse/request.ts";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
+import { sdkKinds } from "../stand/pinned.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -79,18 +77,7 @@ describe("беда сессии — в её ленту", () => {
 describe("беды Claude — одна таблица на машине", () => {
   // чьё: факт — опыт 16 нояб. на SDK 0.3.321: сбой проверки цели приходит уведомлением без причины, страница его не знала
   it("каждое сообщение Claude названо: у каждого вида сообщения закреплённой версии SDK есть место — беда с уровнем или «не беда»; неназванных 0", () => {
-    const types = readFileSync(join(dirname(createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk")), "sdk.d.ts"), "utf8");
-    const union = /export declare type SDKMessage = ([^;]+);/.exec(types)![1]!.split("|").map((x) => x.trim());
-    /** Тело объявления типа и типов, из которых он собран объединением. */
-    const kinds = (name: string): string[] => {
-      const alias = new RegExp(`export declare type ${name} = ((?:SDK\\w+\\s*\\|\\s*)+SDK\\w+);`).exec(types);
-      if (alias) return alias[1]!.split("|").flatMap((x) => kinds(x.trim()));
-      const body = new RegExp(`export declare type ${name} = \\{([\\s\\S]*?)\\n\\};`).exec(types)?.[1] ?? "";
-      const type = /\n {4}type: '([a-z_]+)'/.exec(body)?.[1];
-      const subtype = /\n {4}subtype: '([a-z_]+)'/.exec(body)?.[1];
-      return type ? [type === "system" ? `system:${subtype}` : type] : [];
-    };
-    const all = [...new Set(union.flatMap(kinds))];
+    const { union, kinds: all } = sdkKinds();
     // сам разбор объявлений не пуст: в объединении 40 типов сообщений
     expect(union.length).toBeGreaterThanOrEqual(40);
     expect(all.length).toBeGreaterThanOrEqual(35);

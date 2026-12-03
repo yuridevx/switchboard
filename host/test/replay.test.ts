@@ -1,0 +1,106 @@
+// Узкий прогон: настоящий движок Claude на настоящем SDK закреплённой версии поверх проигрывателя записи (host/stand/replay.ts) — без процесса claude.
+// Источник свойств — запись настоящего движка (host/stand/recorded/<версия>/): SDK отдаёт движку ровно записанные сообщения в записанном порядке,
+// вопрос разрешения приходит тому query(), которому пришёл в записи. Тест и проигрыватель идут по одной записи: тест делает то, что в записи
+// делал хозяин (ввод, прерывание, подключение, ответ на вопрос), и ждёт то, что хозяин получил.
+import * as sdk from "@anthropic-ai/claude-agent-sdk";
+import { describe, expect, it } from "vitest";
+import { claudeEngine } from "../src/core/engine/claude.ts";
+import type { Input, Step, Wire } from "../src/core/engine/engine.ts";
+import { recorded, SCENARIOS, type Scenario } from "../stand/recorded.ts";
+import { Replay } from "../stand/replay.ts";
+
+/** Очередь без часов: взять следующее — ждать, пока положат. */
+function queue<T>() {
+  const items: T[] = [];
+  let wake: (() => void) | null = null;
+  return {
+    push: (x: T) => (items.push(x), wake?.()),
+    async next(): Promise<T> {
+      while (!items.length) await new Promise<void>((r) => (wake = r));
+      wake = null;
+      return items.shift()!;
+    },
+    stream: async function* () {
+      for (;;) yield await this.next();
+    },
+  };
+}
+
+const STATES: Record<string, string> = { idle: "idle", running: "busy", requires_action: "waiting" };
+
+async function replay(name: Scenario): Promise<void> {
+  const { events } = recorded(name);
+  const player = new Replay(events);
+  /** хозяева процесса по порядку: query() движка, сообщения SDK, шаги движка, вопросы разрешения */
+  const owners: Array<{ wire: Wire; input: ReturnType<typeof queue<Input>>; msgs: ReturnType<typeof queue<any>>; steps: Step[]; asks: ReturnType<typeof queue<{ ask: Record<string, unknown>; answer: (r: any) => void }>>; over: Promise<void> }> = [];
+  const pending: Array<Promise<unknown>> = [];
+  const start = (): void => {
+    const q = owners.length + 1;
+    const msgs = queue<any>(), asks = queue<{ ask: Record<string, unknown>; answer: (r: any) => void }>(), input = queue<Input>();
+    const steps: Step[] = [];
+    // настоящий query(); сообщения, которые он отдаёт движку, видит тест
+    const engine = claudeEngine({
+      query: (p) => {
+        const real = sdk.query(p as never);
+        return new Proxy(real, {
+          get: (t, k) =>
+            k === Symbol.asyncIterator
+              ? async function* () {
+                  for await (const m of t) (msgs.push(m), yield m);
+                }
+              : typeof (t as any)[k] === "function" ? (t as any)[k].bind(t) : (t as any)[k],
+        });
+      },
+      functions: {},
+    });
+    const wire = engine.start({
+      callsign: "site@laptop", id: "00000000-0000-4000-8000-000000000002", cwd: process.cwd(), start: q === 1 ? "spawn" : "attach",
+      env: {}, servers: {}, free: false, options: { permissionMode: "default" }, points: {}, input: input.stream(), hold: player.hold as never, sent: () => false, now: () => 0,
+      decide: (tool, given, opts) => new Promise((answer) => asks.push({ ask: { at: "ask", q, tool, input: given, toolUseID: opts.toolUseID }, answer })),
+      elicit: async () => ({}),
+    });
+    const over = (async () => {
+      for await (const s of wire.steps) steps.push(s);
+    })();
+    owners.push({ wire, input, msgs, steps, asks, over });
+  };
+  const said = { ok: false };
+  const check = (async () => {
+    let answer: ((r: any) => void) | null = null;
+    start();
+    for (const e of events) {
+      const now = owners.at(-1)!;
+      if (e.at === "attach") start();
+      else if (e.at === "in" && e.line.type === "user") now.input.push({ id: `u${owners.length}`, content: e.line.message.content });
+      else if (e.at === "in" && e.line.request?.subtype === "interrupt") pending.push(now.wire.interrupt());
+      else if (e.at === "msg") {
+        const m = await owners[e.q - 1]!.msgs.next();
+        expect({ q: e.q, uuid: m.uuid, type: m.type }).toEqual({ q: e.q, uuid: events[e.of]!.at === "out" ? (events[e.of] as any).line.uuid : undefined, type: e.type });
+        expect(m).toEqual((events[e.of] as any).line);
+      } else if (e.at === "ask") {
+        const a = await owners[e.q - 1]!.asks.next();
+        expect(a.ask).toEqual(e);
+        answer = a.answer;
+      } else if (e.at === "answer") answer!(e.result);
+    }
+    said.ok = true;
+  })();
+  // расхождение ввода SDK с записью роняет тест словами проигрывателя, а не пределом теста
+  await Promise.race([check, player.done.then(() => check)]);
+  await player.done;
+  await Promise.all(pending);
+  // движок перевёл записанное: состояния сессии и концы ходов — те же, что в записи, у того же хозяина
+  for (const [i, o] of owners.entries()) {
+    const mine = events.filter((e) => e.at === "msg" && e.q === i + 1) as Array<Extract<(typeof events)[number], { at: "msg" }>>;
+    expect(o.steps.flatMap((s) => s.state ?? [])).toEqual(mine.flatMap((e) => (e.state ? STATES[e.state]! : [])));
+    expect(o.steps.filter((s) => s.ended)).toHaveLength(mine.filter((e) => e.type === "result").length);
+  }
+  for (const o of owners) o.wire.close();
+  player.exit();
+  await Promise.all(owners.map((o) => o.over));
+  expect(said.ok).toBe(true);
+}
+
+describe("узкий прогон: настоящий SDK играет запись", () => {
+  for (const name of SCENARIOS) it(`${name}: SDK отдаёт движку записанные сообщения в записанном порядке, вопрос разрешения — записанному query()`, () => replay(name));
+});
