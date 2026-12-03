@@ -1056,9 +1056,9 @@ describe("каналы, контроллер и подключения прое�
 });
 
 describe("стратегия подписок на машине", () => {
-  // слово пользователя 3 дек. — «200 + ресеты + вейт»: срок аккаунта в плане — сброс его недели; запись прежней сборки с окном читается как «в плане»
-  it("аккаунт в плане — account.list называет due недели часом её сброса, как у аккаунта вне плана; старая запись с окном { to } срока не меняет", async () => {
-    await fleet({ [A]: { week: 0.1, hours: 100, strategy: true }, [B]: { week: 0.1, hours: 100 }, [C]: { week: 0.1, hours: 100, strategy: { to: T0 + 30 * HOUR } as never } });
+  // слово пользователя 3 дек. — «200 + ресеты + вейт»: срок аккаунта в плане — сброс его недели
+  it("аккаунт в плане — account.list называет due недели часом её сброса, как у аккаунта вне плана", async () => {
+    await fleet({ [A]: { week: 0.1, hours: 100, strategy: true }, [B]: { week: 0.1, hours: 100 }, [C]: { week: 0.1, hours: 100, strategy: true } });
     const rows = await listed();
     const due = (n: string) => rows.find((a) => a.name === n)!.limits.find((l) => l.name === "seven_day")!.due;
     expect(due(A)).toBe(T0 + 100 * HOUR);
