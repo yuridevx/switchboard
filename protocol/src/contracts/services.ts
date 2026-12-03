@@ -161,9 +161,15 @@ export const prefsGet = request("prefs.get", {
   owner: "prefs", target: "service", tool: "Настройки: scope fleet — общие записи флота, me — свои; prefix — только ключи с этим началом.", example: {"scope":"fleet","prefix":"labels"}, reads: true,
   input: z.object({ scope: Scope, prefix: z.string().optional() }), output: z.object({ values: z.record(z.string(), z.unknown()) }),
 });
+/** Общие записи, которые пишет любой участник флота и его сессии: имена сессий и машин. Остальное в области fleet читают и исполняют машины и службы
+ *  (репозитории профилей встают плагинами в сессии, правила прокси меняют запросы к моделям, цены, оповещения) — их пишет только админ со своего устройства.
+ *  Список один: по нему служба настроек даёт право записи, по нему же клиент знает, что запись откажут. Новое имя вне списка — админское само. */
+export const MEMBER_PREFS: readonly string[] = ["labels"];
+/** Общую запись с этим именем пишет участник; нет — только админ со своего устройства. */
+export const memberPref = (name: string): boolean => MEMBER_PREFS.includes(name);
 /** Запись одной настройки; patch — заплатка поверх прежнего значения-объекта (ключ со значением null убирается). */
 export const prefsSet = request("prefs.set", {
-  owner: "prefs", target: "service", tool: "Записать настройку: name — ключ, value — значение целиком или patch — заплатка объекта. Имена сессий и машин для людей — scope fleet, name labels, patch { \"site@laptop\": \"Сайт\", \"@laptop\": \"Ноутбук\" } (null убирает имя).", example: {"scope":"fleet","name":"labels","patch":{"site@laptop":"Сайт"}},
+  owner: "prefs", target: "service", tool: "Записать настройку: name — ключ, value — значение целиком или patch — заплатка объекта. Имена сессий и машин для людей — scope fleet, name labels, patch { \"site@laptop\": \"Сайт\", \"@laptop\": \"Ноутбук\" } (null убирает имя). Остальные записи scope fleet пишет только админ со своего устройства.", example: {"scope":"fleet","name":"labels","patch":{"site@laptop":"Сайт"}},
   input: z.object({ scope: Scope, name: z.string(), value: z.unknown().optional(), patch: z.record(z.string(), z.unknown()).optional() }), output: Done,
 });
 

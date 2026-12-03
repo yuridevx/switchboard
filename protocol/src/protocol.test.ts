@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PING_MS, socketLink } from "./client.ts";
-import { accountList, CLAUDE, contract, createApi, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { accountList, CLAUDE, contract, createApi, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -205,6 +205,12 @@ describe("инструменты: одна таблица для страниц�
     // пометку «читает» пишет хозяин запроса: меняющий запрос её не несёт
     for (const name of ["fleet.list", "session.history", "keys.models", "people.list"]) expect(contract.request(name)!.reads, name).toBe(true);
     for (const name of ["message", "session.open", "session.remove", "shell.run", "keys.set"]) expect(contract.request(name)!.reads, name).toBeUndefined();
+  });
+  // чьё: слово ведущего программы «качество по модулям» (задача svcb-prefs-1): кто пишет общую запись флота, говорит договор —
+  // участнику один список имён, всё остальное, включая незнакомое имя, — админу
+  it("общие настройки: участник пишет только имена сессий; репозитории профилей, правила прокси, цены, оповещения и незнакомое имя — админу", () => {
+    expect(memberPref("labels")).toBe(true);
+    for (const name of ["profiles.repos", "obs.alerts", "prices", "proxy.rules", "proxy.что-то", "labels.x", "новое"]) expect(memberPref(name), name).toBe(false);
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера
