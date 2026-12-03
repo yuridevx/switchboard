@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Reply, type Transport } from "@sb/protocol";
+import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Ready, type Reply, type Transport } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
@@ -175,6 +175,8 @@ export type Stand = {
   /** рабочая папка для сессий стенда */
   dir: string;
   exits: number[];
+  /** строки «готов», которые Host сказал в свой stdout; linked и procs — было ли к этой минуте соединение с флотом и какие процессы сессий запущены */
+  said: Array<{ line: Ready; linked: boolean; procs: string[] }>;
   error?: StartError;
   /** раздел модуля в базе идущего Host: машины и сессий по позывным */
   stored(owner: string): { machine?: any; sessions: Record<string, any> };
@@ -216,16 +218,19 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
   const exits: number[] = [];
+  const said: Stand["said"] = [];
+  let linked = false;
   // у ключей документа «провайдер» и «модель» хозяин один — модуль аккаунтов; стенд без него ставит подделку: ключи приняты, модель уходит процессу как есть
   const given = o.modules ?? [];
   const free = ["key", "model"].filter((k) => !given.some((m) => m.spec?.[k]));
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: () => AGY_BIN, holders, config: o.config, connect: link.connect, transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: () => AGY_BIN, holders, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   const st: Stand = {
-    kernel, sdk, holders, link, services, clock, home, dir, exits,
+    kernel, sdk, holders, link, services, clock, home, dir, exits, said,
     stored(owner) {
       const sessions = Object.fromEntries([...kernel.sessions.values()].flatMap((s) => {
         const v = kernel.disk.section(owner, s.rec.serial).get();
