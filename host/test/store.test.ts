@@ -1,7 +1,8 @@
 // Хранилище Host: встроенная база, строка на «хозяин × сессия», один писатель.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,10 +15,52 @@ const rec = (serial: string, callsign: string): CoreRecord => ({ serial, callsig
 const other = (d: string) =>
   spawnSync(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(process.argv[1]);try{db.exec("pragma busy_timeout=0;pragma locking_mode=exclusive;begin immediate;commit");db.prepare("select count(*) n from session").get();console.log("opened")}catch(e){console.log("refused")}`, join(d, "host.db")], { encoding: "utf8" }).stdout.trim();
 
+const WAITING = { "m-1": { at: 5, rec: { kind: "in", id: "m-1", text: "привет" } } };
+/** Папка флота с хранилищем на прежних файлах: две сессии, раздел модуля, одно ожидающее сообщение. */
+const fleetHome = () => {
+  const home = dir();
+  const store = join(home, "host", "data", "store");
+  mkdirSync(store, { recursive: true });
+  writeFileSync(join(store, "core.json"), JSON.stringify({ sessions: [{ callsign: "a@m", spec: { name: "a", cwd: "~" }, cwd: "/", sessionId: "c-a", sdk: "1", stopped: false, by: "t", since: 1, waiting: WAITING }, { callsign: "b@m", spec: { name: "b", cwd: "~" }, cwd: "/", sessionId: "c-b", sdk: "1", stopped: true, by: "t", since: 2 }] }));
+  writeFileSync(join(store, "host-chat.json"), JSON.stringify({ machine: { port: 7 }, sessions: { "a@m": { unread: 2 }, "gone@m": { unread: 9 } } }));
+  return home;
+};
+/** Сборка Host в папке флота: с базой или на файлах. */
+const build = (home: string, n: number, db: boolean) => {
+  mkdirSync(join(home, "host", String(n), "src"), { recursive: true });
+  writeFileSync(join(home, "host", String(n), "src", "main.ts"), db ? 'join(dir, "host.db")' : "// сборка на файлах");
+};
+/** Процесс на месте Host с записью держателя procs/host.json. */
+const fakeHost = (home: string, tag: number) => {
+  const p = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  spawned.push(p);
+  mkdirSync(join(home, "procs"), { recursive: true });
+  writeFileSync(join(home, "procs", "host.json"), JSON.stringify({ id: "host", owner: "keeper", pid: p.pid, tag: String(tag) }));
+  return p;
+};
+/** Сторож переноса на папке флота: его строки вывода — сигналы; line — следующая строка, exit — код выхода. */
+const watch = (home: string) => {
+  const p = spawn(process.execPath, [join(import.meta.dirname, "../../tools/host-db/move.mjs"), "--watch", "--home", home, "--pause", "10"], { stdio: ["ignore", "pipe", "inherit"] });
+  spawned.push(p);
+  const lines: Array<Record<string, unknown>> = [];
+  let taken = 0;
+  let wake = () => {};
+  createInterface({ input: p.stdout }).on("line", (l) => (lines.push(JSON.parse(l)), wake()));
+  const exit = new Promise<number | null>((done) => p.once("close", (code) => (done(code), wake())));
+  const line = async (): Promise<Record<string, unknown> | undefined> => {
+    while (taken === lines.length && p.exitCode === null) await new Promise<void>((r) => (wake = r));
+    return lines[taken++];
+  };
+  return { lines, line, exit };
+};
+const journal = (home: string) => readdirSync(join(home, "journal")).flatMap((f) => readFileSync(join(home, "journal", f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>));
+
+const spawned: ChildProcess[] = [];
 let st: Stand | undefined;
 afterEach(async () => {
   await st?.stop();
   st = undefined;
+  for (const p of spawned.splice(0)) p.kill();
 });
 
 describe("хранилище Host", () => {
@@ -85,33 +128,24 @@ describe("хранилище Host", () => {
     expect(st.error?.message).toMatch(/в базе нет ни одной сессии/);
     expect(proc.alive).toBe(true);
   });
-  // чьё: решение совета потока 5 — перенос разовым скриптом агента, сверка содержимого, схема одна
-  it("5 · скрипт переноса: файлы → база, которую открывает Host; сессии получают номера, разделы и ожидающие сообщения на месте", () => {
-    const data = dir();
-    const store = join(data, "store");
-    mkdirSync(store);
-    const waiting = { "m-1": { at: 5, rec: { kind: "in", id: "m-1", text: "привет" } } };
-    writeFileSync(join(store, "core.json"), JSON.stringify({ sessions: [{ callsign: "a@m", spec: { name: "a", cwd: "~" }, cwd: "/", sessionId: "c-a", sdk: "1", stopped: false, by: "t", since: 1, waiting }, { callsign: "b@m", spec: { name: "b", cwd: "~" }, cwd: "/", sessionId: "c-b", sdk: "1", stopped: true, by: "t", since: 2 }] }));
-    writeFileSync(join(store, "host-chat.json"), JSON.stringify({ machine: { port: 7 }, sessions: { "a@m": { unread: 2 }, "gone@m": { unread: 9 } } }));
-    const move = join(import.meta.dirname, "../../tools/host-db/move.mjs");
-    // новая сборка базы не знает (прежний Host ушёл из-за чужой выкладки) — перенос не делается, файлы на месте
-    const builds = join(data, "builds");
-    mkdirSync(join(builds, "7", "src"), { recursive: true });
-    writeFileSync(join(builds, "7", "src", "main.ts"), "// сборка на файлах");
-    const early = spawnSync(process.execPath, [move, data, "--builds", builds], { encoding: "utf8" });
-    expect(JSON.parse(early.stdout)).toMatchObject({ ok: false });
-    expect(readdirSync(store).sort()).toEqual(["core.json", "host-chat.json"]);
-    mkdirSync(join(builds, "8", "src"), { recursive: true });
-    writeFileSync(join(builds, "8", "src", "main.ts"), 'join(dir, "host.db")');
-    const run = spawnSync(process.execPath, [move, data, "--builds", builds], { encoding: "utf8" });
-    expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, sessions: 2, sections: 2, inputs: 1, unconfirmed: ["a@m m-1"], skipped: ["host-chat/gone@m"] });
-    expect(readdirSync(store).sort()).toEqual(["host.db", "moved"]);
+  // чьё: решение совета потока 5 — перенос скриптом агента, сверка содержимого, схема одна
+  it("5 · сторож переноса: файлы → база, которую открывает Host; сессии получают номера, разделы и ожидающие сообщения на месте", async () => {
+    const home = fleetHome();
+    build(home, 8, true);
+    const run = watch(home);
+    expect(await run.exit).toBe(0);
+    expect(run.lines.at(-1)).toMatchObject({ ok: true, sessions: 2, sections: 2, inputs: 1, unconfirmed: ["a@m m-1"], skipped: ["host-chat/gone@m"] });
+    const store = join(home, "host", "data", "store");
+    expect(readdirSync(store).sort()).toEqual(["core.json", "host.db", "moved"]);
+    expect(readdirSync(join(store, "moved")).sort()).toEqual(["core.json", "host-chat.json"]);
+    // итог — строкой store_move уровня info в журнале машины
+    expect(journal(home).filter((l) => l.msg === "store_move")).toMatchObject([{ level: "info", part: "host", sessions: 2 }]);
     const d = new Disk(store);
     const recs = d.records();
     expect(recs.map((r) => r.callsign)).toEqual(["a@m", "b@m"]);
     expect(recs.every((r) => /^s-[0-9a-f-]{36}$/.test(r.serial))).toBe(true);
     expect("waiting" in recs[0]!).toBe(false);
-    expect(d.inputs(recs[0]!.serial)).toEqual([["m-1", waiting["m-1"]]]);
+    expect(d.inputs(recs[0]!.serial)).toEqual([["m-1", WAITING["m-1"]]]);
     expect(d.section("host-chat", recs[0]!.serial).get()).toEqual({ unread: 2 });
     expect(d.section("host-chat").get()).toEqual({ port: 7 });
     d.close();
@@ -125,7 +159,64 @@ describe("хранилище Host", () => {
     const fresh = dir();
     new Disk(fresh).close();
     expect(schema(join(store, "host.db"))).toEqual(schema(join(fresh, "host.db")));
-    // повтор поверх базы — отказ; прежние файлы без переноса — Host не стартует (эталон 3)
-    expect(existsSync(join(store, "moved", "core.json"))).toBe(true);
+    // переносить больше нечего: повторный сторож выходит с кодом 0, ничего не трогая
+    const again = watch(home);
+    expect(await again.exit).toBe(0);
+    expect(again.lines).toMatchObject([{ ok: true, why: expect.stringContaining("переносить нечего") }]);
+    expect(readdirSync(store).sort()).toEqual(["core.json", "host.db", "moved"]);
+  });
+
+  // чьё: слово ведущей потока 5 — откат на сборку без базы после переноса не губит сессии
+  it("5а · метка на месте core.json: прежний Host на ней падает при чтении, новый её пропускает; настоящий core.json — по-прежнему отказ", async () => {
+    const home = fleetHome();
+    build(home, 8, true);
+    expect(await watch(home).exit).toBe(0);
+    const store = join(home, "host", "data", "store");
+    // так читает прежний Host — до снятия процессов сессий; исключение останавливает его старт
+    expect(() => JSON.parse(readFileSync(join(store, "core.json"), "utf8")).sessions).toThrow(SyntaxError);
+    new Disk(store).close();
+    writeFileSync(join(store, "core.json"), JSON.stringify({ sessions: [] }));
+    expect(() => new Disk(store)).toThrow(/не перенесено/);
+  });
+
+  // чьё: слово ведущей потока 5 — сторож ждёт без предела и переносит один раз
+  it("5б · сторож ждёт, пока новая сборка базы не знает и пока жив Host сборки без базы; Host вышел — переносит", async () => {
+    const home = fleetHome();
+    build(home, 7, false);
+    const host = fakeHost(home, 7);
+    const run = watch(home);
+    expect(await run.line()).toMatchObject({ wait: expect.stringContaining("(7) базы не знает") });
+    build(home, 8, true);
+    expect(await run.line()).toMatchObject({ wait: "жив Host сборки 7 без базы" });
+    expect(readdirSync(join(home, "host", "data", "store")).sort()).toEqual(["core.json", "host-chat.json"]);
+    host.kill();
+    expect(await run.exit).toBe(0);
+    expect(run.lines.at(-1)).toMatchObject({ ok: true, sessions: 2 });
+    expect(journal(home).map((l) => l.msg)).toEqual(["store_watch", "store_watch", "store_move"]);
+  });
+
+  // чьё: слово ведущей потока 5 — запись о процессе Host, оставшаяся от мёртвого процесса, сторожа не держит
+  it("5в · запись procs/host.json осталась от мёртвого процесса — сторож Host живым не считает и переносит", async () => {
+    const home = fleetHome();
+    build(home, 7, false);
+    build(home, 8, true);
+    const host = fakeHost(home, 7);
+    const gone = new Promise((done) => host.once("exit", done));
+    host.kill();
+    await gone;
+    const run = watch(home);
+    expect(await run.exit).toBe(0);
+    expect(run.lines).toMatchObject([{ ok: true, sessions: 2 }]);
+  });
+
+  // чьё: код — служба машины стартует новую сборку сразу за остановкой прежней: перенос не ждёт её выхода
+  it("5г · жив Host сборки с базой — сторож переносит, не дожидаясь его выхода", async () => {
+    const home = fleetHome();
+    build(home, 8, true);
+    const host = fakeHost(home, 8);
+    const run = watch(home);
+    expect(await run.exit).toBe(0);
+    expect(run.lines).toMatchObject([{ ok: true, sessions: 2 }]);
+    host.kill();
   });
 });
