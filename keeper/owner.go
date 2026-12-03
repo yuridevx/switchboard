@@ -238,7 +238,8 @@ func (k *Keeper) gone(pid int) bool {
 
 // clearHost — место для нового Host: запись о держателе, которого этот Keeper не ведёт (прежний протокол, приветствие не сошлось, курсор
 // потерян, связь оборвалась), не даёт поднять второй Host рядом с живым. Живой держатель снимается средствами ОС: по сигналу остановки он
-// закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host вышел — держатель снят, запись убрана. Запись о
+// закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host не вышел за предел остановки — держатель снимается
+// жёстко, Host не вышел и тогда — отказ словом; Host вышел — держатель снят, запись убрана. Запись о
 // мёртвом держателе по договору убирает уборка (sweep), прежнего протокола — этот код.
 func (k *Keeper) clearHost() error {
 	k.sweep()
@@ -253,7 +254,15 @@ func (k *Keeper) clearHost() error {
 			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем, которого этот Keeper не ведёт, — держатель снимается средствами ОС")
 			hold.Terminate(int(r.Holder))
 			if !k.gone(int(r.Pid)) {
-				return fmt.Errorf("прежний Host (pid %d) не вышел за %v после остановки его держателя (pid %d) средствами ОС", r.Pid, k.o.Stop, r.Holder)
+				if k.ctx.Err() != nil {
+					return k.ctx.Err()
+				}
+				// предел остановки вышел: держатель снимается жёстко — его процесс ОС снимает вместе с ним; не вышел и тогда — failed
+				k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "why", fmt.Sprintf("прежний Host не вышел за %v после остановки его держателя — держатель снимается жёстко", k.o.Stop))
+				hold.Kill(int(r.Holder))
+				if !k.gone(int(r.Pid)) {
+					return fmt.Errorf("прежний Host (pid %d) не вышел за %v и после жёсткого снятия его держателя (pid %d)", r.Pid, k.o.Stop, r.Holder)
+				}
 			}
 		}
 		hold.Kill(int(r.Holder))
