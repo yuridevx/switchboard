@@ -61,7 +61,7 @@ violation("host/core/engine/claude", "Отметка «разговор очищ
 add("host/core/engine/claude", "Очистка разговора распознаётся одинаково при любом порядке двух извещений харнеса", C + "engine/claude.ts:161", "ошибки: эталон закрепляет один порядок (rewind.test.ts:142)", "тест: событие сброса раньше начала процесса — в разговоре ровно одна отметка очистки (сейчас ни одной)", "S", "свободна", "прочее", [], "Astra");
 
 // Astra 9: слово отказа движка переписывается обёрткой
-violation("host/core/sessions", "Обёртка вызова харнеса переписывает любой отказ в sdk_error: слово not_supported от движка до вызывающего не доходит", C + "sessions.ts:46");
+violation("host/core/sessions", "Обёртка вызова харнеса переписывает слово любого отказа: вместо «не умеет» (not_supported) от движка вызывающий получает общую ошибку харнеса (sdk_error)", C + "sessions.ts:46");
 Object.assign(task("host/core/engine/claude", 3), { what: "Отказ движка словом доходит до вызывающего: обёртка запросов не переписывает слово; метода нет у процесса — отказ «не умеет» с именем метода", where: C + "sessions.ts:42", check: "тест через запрос session.call: неподдерживаемый метод у agy и отсутствующий метод у поддельного Claude — error not_supported с именем метода; обычная ошибка SDK остаётся sdk_error (сейчас всё sdk_error)", owner: "поток 5", council: "Astra" });
 task("host/core/sessions", 4).after.push("hostcore-engine-claude-3");
 
