@@ -31,10 +31,10 @@ const ok = async (r: Promise<{ ok: boolean }>) => expect((await r).ok).toBe(true
 
 describe("план подписок: недели лимита", () => {
   // чьё: код — сбросы идут от названного часа шагом в неделю
-  it("1 · weeks: прошлая, идущая и три следующие недели подряд; идущая покрывает «сейчас»; час сброса в прошлом — та же сетка; час не назван — окон нет", () => {
+  it("1 · weeks: прошлая, идущая и пять следующих недель подряд; идущая покрывает «сейчас»; час сброса в прошлом — та же сетка; час не назван — окон нет", () => {
     const R = D0 + 36 * HOUR;
     const w = weeks(R, D0);
-    expect(w).toHaveLength(5);
+    expect(w).toHaveLength(7);
     expect(w[1]).toEqual({ from: R - WEEK, to: R });
     for (let i = 1; i < w.length; i++) expect(w[i]!.from).toBe(w[i - 1]!.to);
     for (const x of w) expect(x.to - x.from).toBe(WEEK);
