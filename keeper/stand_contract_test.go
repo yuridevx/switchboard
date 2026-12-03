@@ -68,13 +68,13 @@ func TestStandPlanIsContractPlan(t *testing.T) {
 	}
 }
 
-// proxyRun — поддельный посредник отдельным процессом: сборка с ролью «proxy <порт>» запущена, как запускается часть машины.
-func proxyRun(t *testing.T, port int) (cmd *exec.Cmd, closeInput func(), out *bufio.Reader, stderr *bytes.Buffer) {
+// proxyRun — поддельный посредник отдельным процессом: сборка с этой ролью запущена, как запускается часть машины.
+func proxyRun(t *testing.T, role string) (cmd *exec.Cmd, closeInput func(), out *bufio.Reader, stderr *bytes.Buffer) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "src")
 	os.MkdirAll(dir, 0o700)
 	main := filepath.Join(dir, "main.ts")
-	os.WriteFile(main, fmt.Appendf(nil, "proxy %d\n", port), 0o600)
+	os.WriteFile(main, []byte(role+"\n"), 0o600)
 	cmd = exec.Command(self(), main)
 	cmd.Env = append(os.Environ(), "SB_BUILD=5")
 	stderr = &bytes.Buffer{}
@@ -97,7 +97,8 @@ func TestStandProxyRole(t *testing.T) {
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	cmd, closeInput, out, _ := proxyRun(t, port)
+	f := newFleet(t)
+	cmd, closeInput, out, _ := proxyRun(t, f.proxyRole(port))
 	line, _ := out.ReadString('\n')
 	var ready wire.WireReady
 	if json.Unmarshal([]byte(line), &ready) != nil || ready != (wire.WireReady{Type: wire.WireReadyType, Part: wire.WireMachinePartProxy, Build: 5, Pid: int64(cmd.Process.Pid)}) {
@@ -113,7 +114,10 @@ func TestStandProxyRole(t *testing.T) {
 	if l, _ := r.ReadString('\n'); l != fmt.Sprintf("proxy %d\n", cmd.Process.Pid) {
 		t.Fatalf("ответ посредника на соединение: %q", l)
 	}
-	second, _, secondOut, secondErr := proxyRun(t, port)
+	if !f.saidHas(fmt.Sprintf("proxy %d", cmd.Process.Pid)) {
+		t.Fatal("посредник сказал «готов» раньше своего слова стенду")
+	}
+	second, _, secondOut, secondErr := proxyRun(t, fmt.Sprintf("proxy %d", port))
 	if l, _ := secondOut.ReadString('\n'); l != "" {
 		t.Fatalf("второй посредник на занятом порту сказал: %q", l)
 	}
