@@ -1,0 +1,605 @@
+{
+ "structs": {
+  "Hello": [
+   {
+    "type": "hello",
+    "proto": 2,
+    "key": "home:k8f3a2:0123456789abcdef0123",
+    "role": "keeper"
+   },
+   {
+    "type": "hello",
+    "proto": 2,
+    "key": "home:k8f3a2:0123456789abcdef0123",
+    "role": "page",
+    "as": "pult"
+   }
+  ],
+  "HelloOk": [
+   {
+    "type": "hello.ok",
+    "addr": "@laptop"
+   }
+  ],
+  "PlanFile": [
+   {
+    "url": "https://files.example/host.tgz",
+    "sha256": "ab12"
+   }
+  ],
+  "PlanPart": [
+   {
+    "name": "host",
+    "print": "p1",
+    "build": 104,
+    "file": "host.tgz",
+    "sha256": "ab12",
+    "size": 5120000,
+    "needs": [
+     {
+      "name": "node",
+      "version": "24.23.0"
+     },
+     {
+      "name": "claude",
+      "version": "2.3.332"
+     }
+    ]
+   }
+  ],
+  "PlanProgram": [
+   {
+    "name": "holder",
+    "version": "2",
+    "file": "holder-linux-amd64",
+    "sha256": "cd34",
+    "size": 2400000
+   }
+  ],
+  "Plan": [
+   {
+    "build": 103,
+    "host": {
+     "url": "https://files.example/host.tgz",
+     "sha256": "ab12"
+    },
+    "keeper": {
+     "url": "https://files.example/keeper",
+     "sha256": "ef56"
+    }
+   },
+   {
+    "build": 104,
+    "host": {
+     "url": "https://files.example/host.tgz",
+     "sha256": "ab12"
+    },
+    "keeper": {
+     "url": "https://files.example/keeper",
+     "sha256": "ef56"
+    },
+    "rev": 7,
+    "parts": [
+     {
+      "name": "keeper",
+      "print": "p0",
+      "build": 101,
+      "file": "keeper-linux-amd64",
+      "sha256": "ef56",
+      "size": 9000000,
+      "needs": []
+     },
+     {
+      "name": "host",
+      "print": "p1",
+      "build": 104,
+      "file": "host.tgz",
+      "sha256": "ab12",
+      "size": 5120000,
+      "needs": [
+       {
+        "name": "node",
+        "version": "24.23.0"
+       }
+      ]
+     }
+    ],
+    "programs": [
+     {
+      "name": "node",
+      "version": "24.23.0",
+      "file": "node-linux-amd64.tgz",
+      "sha256": "0a0b",
+      "size": 52000000
+     }
+    ]
+   },
+   {
+    "build": 105,
+    "host": {
+     "url": "https://files.example/host.tgz",
+     "sha256": "ab12"
+    },
+    "keeper": {
+     "url": "https://files.example/keeper",
+     "sha256": "ef56"
+    },
+    "rev": 1,
+    "parts": [],
+    "programs": []
+   }
+  ],
+  "MachinePartStatus": [
+   {
+    "name": "host",
+    "state": "ready",
+    "build": 104,
+    "since": 1796300000000,
+    "pid": 4101
+   },
+   {
+    "name": "proxy",
+    "state": "failed",
+    "build": 104,
+    "why": "порт занят",
+    "since": 1796300000000
+   }
+  ],
+  "KeeperState": [
+   {
+    "build": 103,
+    "host": {
+     "build": 103,
+     "state": "running",
+     "since": 1796300000000,
+     "pid": 4101
+    },
+    "os": "linux",
+    "plan": 103,
+    "pid": 900
+   },
+   {
+    "build": 104,
+    "host": {
+     "build": 104,
+     "state": "failed",
+     "why": "не «готов» за предел"
+    },
+    "os": "windows",
+    "parts": [
+     {
+      "name": "host",
+      "state": "failed",
+      "build": 104,
+      "why": "не «готов» за предел",
+      "since": 1796300000000
+     }
+    ]
+   },
+   {
+    "build": 104,
+    "host": {
+     "build": 104,
+     "state": "stopped"
+    },
+    "os": "linux",
+    "parts": []
+   }
+  ],
+  "Ready": [
+   {
+    "type": "ready",
+    "part": "host",
+    "build": 104,
+    "pid": 4101
+   }
+  ],
+  "ProcRecord": [
+   {
+    "id": "s-6f1c2a9e-0b7d-4c3a-9e2f-5d8a1b4c7e90",
+    "owner": "host",
+    "proto": 2,
+    "holder": 4100,
+    "pid": 4101,
+    "start": 1796300000000,
+    "boot": "3e1f0c5a-boot",
+    "port": 40123,
+    "key": "6b6579",
+    "programs": [
+     {
+      "name": "holder",
+      "version": "2",
+      "path": "/home/fleet/programs/holder/2/holder"
+     },
+     {
+      "name": "claude",
+      "version": "2.3.332",
+      "path": "/home/fleet/programs/claude/2.3.332/claude"
+     }
+    ]
+   },
+   {
+    "id": "host",
+    "owner": "keeper",
+    "proto": 2,
+    "holder": 800,
+    "pid": 801,
+    "start": 1796300000000,
+    "boot": "3e1f0c5a-boot",
+    "port": 40001,
+    "key": "6b6579",
+    "build": 104,
+    "programs": [
+     {
+      "name": "holder",
+      "version": "2",
+      "path": "/home/fleet/programs/holder/2/holder"
+     },
+     {
+      "name": "node",
+      "version": "24.23.0",
+      "path": "/home/fleet/programs/node/24.23.0/bin/node"
+     }
+    ]
+   }
+  ],
+  "HoldKey": [
+   {
+    "proto": 2,
+    "key": "6b6579"
+   }
+  ],
+  "HoldGreet": [
+   {
+    "proto": 2,
+    "pid": 4101,
+    "start": 1796300000000,
+    "acked": 0,
+    "in": 0
+   }
+  ],
+  "HoldExit": [
+   {
+    "seq": 5,
+    "code": 0,
+    "signal": null,
+    "stderr": "",
+    "left": 0
+   },
+   {
+    "seq": 10,
+    "code": null,
+    "signal": "SIGKILL",
+    "stderr": "",
+    "os_stop": true,
+    "word": "too_large",
+    "left": 2
+   }
+  ]
+ },
+ "frames": [
+  {
+   "name": "key",
+   "kind": "key",
+   "from": "owner",
+   "json": {
+    "proto": 2,
+    "key": "6b6579"
+   },
+   "hex": "610000001a7b2270726f746f223a322c226b6579223a22366236353739227d"
+  },
+  {
+   "name": "greet",
+   "kind": "greet",
+   "from": "holder",
+   "json": {
+    "proto": 2,
+    "pid": 4101,
+    "start": 1796300000000,
+    "acked": 0,
+    "in": 0
+   },
+   "hex": "680000003d7b2270726f746f223a322c22706964223a343130312c227374617274223a313739363330303030303030302c2261636b6564223a302c22696e223a307d"
+  },
+  {
+   "name": "output",
+   "kind": "output",
+   "from": "holder",
+   "seq": 1,
+   "text": "{\"n\":1}\n",
+   "hex": "6f0000001000000000000000017b226e223a317d0a"
+  },
+  {
+   "name": "output-tail",
+   "kind": "output",
+   "from": "holder",
+   "seq": 258,
+   "text": "хвост без перевода строки",
+   "hex": "6f000000370000000000000102d185d0b2d0bed181d18220d0b1d0b5d0b720d0bfd0b5d180d0b5d0b2d0bed0b4d0b020d181d182d180d0bed0bad0b8"
+  },
+  {
+   "name": "ack",
+   "kind": "ack",
+   "from": "owner",
+   "seq": 3,
+   "hex": "72000000080000000000000003"
+  },
+  {
+   "name": "input",
+   "kind": "input",
+   "from": "owner",
+   "seq": 1,
+   "text": "{\"type\":\"user\"}\n",
+   "hex": "690000001800000000000000017b2274797065223a2275736572227d0a"
+  },
+  {
+   "name": "close",
+   "kind": "close",
+   "from": "owner",
+   "hex": "6300000000"
+  },
+  {
+   "name": "kill",
+   "kind": "kill",
+   "from": "owner",
+   "hex": "6b00000000"
+  },
+  {
+   "name": "exit",
+   "kind": "exit",
+   "from": "holder",
+   "json": {
+    "seq": 5,
+    "code": 0,
+    "signal": null,
+    "stderr": "",
+    "left": 0
+   },
+   "hex": "78000000357b22736571223a352c22636f6465223a302c227369676e616c223a6e756c6c2c22737464657272223a22222c226c656674223a307d"
+  },
+  {
+   "name": "refuse",
+   "kind": "refuse",
+   "from": "holder",
+   "text": "bad_seq",
+   "hex": "65000000076261645f736571"
+  }
+ ],
+ "crash": {
+  "units": [
+   {
+    "seq": 1,
+    "text": "{\"n\":1}\n",
+    "records": 1
+   },
+   {
+    "seq": 2,
+    "text": "{\"service\":true}\n",
+    "records": 0
+   },
+   {
+    "seq": 3,
+    "text": "{\"n\":3}\n",
+    "records": 3
+   },
+   {
+    "seq": 4,
+    "text": "{\"n\":4}\n",
+    "records": 1
+   }
+  ],
+  "afterSave": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "stop": {
+     "after": 3
+    },
+    "ackSent": 1
+   },
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 1
+    },
+    "ackFirst": 3,
+    "sent": [
+     2,
+     3,
+     4
+    ],
+    "takes": [
+     "skip",
+     "skip",
+     "take"
+    ],
+    "ack": 4
+   },
+   "records": 5
+  },
+  "afterSaveIdle": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "stop": {
+     "after": 3
+    },
+    "ackSent": 1
+   },
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 1
+    },
+    "ackFirst": 3,
+    "sent": [
+     2,
+     3
+    ],
+    "takes": [
+     "skip",
+     "skip"
+    ],
+    "exit": 4,
+    "exitTake": "take",
+    "ack": 4
+   },
+   "records": 4
+  },
+  "midUnit": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "stop": {
+     "at": 3,
+     "written": 2
+    },
+    "ackSent": 1
+   },
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 1
+    },
+    "ackFirst": 2,
+    "sent": [
+     2,
+     3,
+     4
+    ],
+    "takes": [
+     "skip",
+     "take",
+     "take"
+    ],
+    "ack": 4
+   },
+   "records": 5
+  },
+  "exitSaved": {
+   "first": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 0
+    },
+    "sent": [
+     1,
+     2,
+     3
+    ],
+    "exit": 4,
+    "stop": {
+     "afterExit": true
+    },
+    "ackSent": 3
+   },
+   "second": {
+    "greet": {
+     "start": 1796300000000,
+     "acked": 3
+    },
+    "sent": [],
+    "takes": [],
+    "exit": 4,
+    "exitTake": "skip",
+    "ack": 4
+   },
+   "records": 4,
+   "exits": 1
+  }
+ },
+ "inputCut": {
+  "lines": [
+   "{\"type\":\"user\",\"n\":1}\n",
+   "{\"type\":\"user\",\"n\":2}\n"
+  ],
+  "first": {
+   "greet": {
+    "in": 0
+   },
+   "sentHex": "690000001e00000000000000017b2274797065223a2275736572222c226e223a317d0a690000001e00000000000000027b227479"
+  },
+  "holder": {
+   "in": 1,
+   "pipe": "{\"type\":\"user\",\"n\":1}\n"
+  },
+  "second": {
+   "greet": {
+    "in": 1
+   },
+   "sentHex": "690000001e00000000000000027b2274797065223a2275736572222c226e223a327d0a"
+  },
+  "pipe": "{\"type\":\"user\",\"n\":1}\n{\"type\":\"user\",\"n\":2}\n"
+ },
+ "inputOnce": [
+  {
+   "about": "упал до отправки второй строки",
+   "mark": {
+    "start": 1796300000000,
+    "seq": 2
+   },
+   "greet": {
+    "start": 1796300000000,
+    "in": 1
+   },
+   "is": "send"
+  },
+  {
+   "about": "вторая строка принята держателем",
+   "mark": {
+    "start": 1796300000000,
+    "seq": 2
+   },
+   "greet": {
+    "start": 1796300000000,
+    "in": 2
+   },
+   "is": "sent"
+  },
+  {
+   "about": "после неё приняты и другие строки",
+   "mark": {
+    "start": 1796300000000,
+    "seq": 2
+   },
+   "greet": {
+    "start": 1796300000000,
+    "in": 5
+   },
+   "is": "sent"
+  },
+  {
+   "about": "держатель другой",
+   "mark": {
+    "start": 1796300000000,
+    "seq": 2
+   },
+   "greet": {
+    "start": 1796300000001,
+    "in": 0
+   },
+   "is": "unknown"
+  }
+ ]
+}

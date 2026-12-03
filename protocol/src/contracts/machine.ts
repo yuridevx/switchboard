@@ -1,5 +1,6 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
+import { KeeperState } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -218,9 +219,7 @@ export const machineMetrics = request("machine.metrics", {
 export const keeperState = request("keeper.state", {
   owner: "keeper", target: "keeper", tool: "Состояние Keeper машины: какая сборка Host стоит, работает ли он.", example: {"to":".keeper@laptop"}, reads: true,
   input: z.object({ to: KeeperAddr }),
-  output: z.object({ build: z.number(), host: z.object({ build: z.number(), state: z.enum(["running", "stopped", "failed", "updating"]), why: z.string().optional(), since: z.number().optional(), pid: z.number().optional() }), os: z.string(),
-    /** сборка последнего исполненного плана и pid самого Keeper */
-    plan: z.number().optional(), pid: z.number().optional() }),
+  output: KeeperState,
 });
 
 /** Перезапустить Host той же сборки: остановить и запустить; упавший — поднять. Сессии живут в держателях. Только владелец машины или админ. */

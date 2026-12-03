@@ -50,6 +50,8 @@ export const WORDS = {
   not_found: "не найдено",
 } as const;
 export type Word = keyof typeof WORDS;
+/** Слова, которыми флот закрывает соединение навсегда: пропуск не принят или отозван, конверт не тот, пришёл второй с тем же именем. После них не переподключаются. */
+export const STOP_WORDS = ["bad_key", "revoked", "forbidden", "proto", "replaced"] as const;
 
 /** Отказ словом: бросается в обработчике, вход превращает его в reply. */
 export class Refusal extends Error {

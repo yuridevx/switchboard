@@ -3,6 +3,7 @@ import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../de
 import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
+import { Plan } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
 
@@ -26,12 +27,11 @@ export const buildsDeploy = request("builds.deploy", {
   // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами
   output: z.object({ told: z.array(Name) }),
 });
-const PlanFile = z.object({ url: z.string(), sha256: z.string() });
-/** План машины: спрашивает Keeper своим пропуском. Ссылки живут час. */
+/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма — в договоре машины (wire.ts). */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
   input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional() }),
-  output: z.object({ build: z.number(), host: PlanFile, keeper: PlanFile }).nullable(),
+  output: Plan.nullable(),
 });
 
 /** Файл Keeper стоящей сборки для человека, который ставит машину: ссылка на час. Команду установки собирает страница. */
