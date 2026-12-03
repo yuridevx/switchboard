@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Refusal } from "@sb/protocol";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { signal, stand, until, type Stand } from "../stand/index.ts";
+import { secretOf, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -58,7 +58,7 @@ const taken = () => st!.services.of("keys.value").length;
 const call = (sid: string) => {
   const base = (st!.sdk.queries.at(-1)!.options as any).env.ANTHROPIC_BASE_URL as string;
   return fetch(`${base}/v1/messages`, {
-    method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fleet", "x-claude-code-session-id": sid },
+    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secretOf(st!, sid)}`, "x-claude-code-session-id": sid },
     body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }], metadata: { user_id: JSON.stringify({ session_id: sid }) } }),
   });
 };

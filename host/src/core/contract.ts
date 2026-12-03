@@ -187,6 +187,9 @@ export interface HostApi {
   readonly key: string;
   readonly log: Logger;
   readonly signal: AbortSignal;
+  /** Секрет, с которым прокси машины пускает названного: сессию — по позывному, разовый запуск — по его номеру, харнес с общим входом — по имени харнеса.
+   *  Вне машины он ничего не открывает; от пропуска машины не зависит. */
+  secret(name: string): string;
   session(callsign: string): SessionApi | undefined;
   sessions(): SessionApi[];
   open(spec: Spec, opts: OpenOpts): Promise<SessionApi>;

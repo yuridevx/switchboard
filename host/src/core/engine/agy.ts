@@ -7,7 +7,7 @@
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -20,7 +20,7 @@ export const AGY = "agy";
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; dir: string };
+export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -40,12 +40,15 @@ const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { en
  *  agy 1.5.21–1.5.22). Для флота это конец хода «ошибка» со словами отказа. */
 const REFUSED = /(?:^|\n)⚠ (.+ \(code \d{3}\).*)$/s;
 
-/** Хук-команда agy: событие из stdin — в дверь прокси машины, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет. */
-const HOOK_SCRIPT = `let s = "";
+/** Хук-команда agy: событие из stdin — в дверь прокси машины, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет.
+ *  Секрет двери команда читает из файла входа рядом с собой: в её строке запуска секрета нет. */
+const HOOK_SCRIPT = `import { readFileSync } from "node:fs";
+let s = "";
 process.stdin.on("data", (d) => (s += d)).on("end", async () => {
   let out = "{}";
   try {
-    const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json" }, body: s || "{}" });
+    const secret = JSON.parse(readFileSync(new URL("./antigravity-cli/antigravity-oauth-token", import.meta.url), "utf8")).token.access_token;
+    const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + secret }, body: s || "{}" });
     if (r.ok) out = await r.text();
   } catch {}
   process.stdout.write(out);
@@ -54,9 +57,10 @@ process.stdin.on("data", (d) => (s += d)).on("end", async () => {
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
 const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
 
-/** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. В ней нет refresh-токена —
- *  обновлять agy нечего (с ним он идёт обновлять вход сам и перестаёт работать: опыт 2 дек.); настоящий токен ставит прокси машины. */
-const STUB = { token: { access_token: "fleet", token_type: "Bearer", expiry: "2099-01-01T00:00:00Z", expires_in: 0 }, auth_method: "consumer", id_token_email: "fleet@stub" };
+/** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. Вместо токена в ней секрет,
+ *  с которым прокси машины пускает agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит прокси. В ней нет refresh-токена —
+ *  обновлять agy нечего (с ним он идёт обновлять вход сам и перестаёт работать: опыт 2 дек.). */
+const loginOf = (secret: string) => ({ token: { access_token: secret, token_type: "Bearer", expiry: "2099-01-01T00:00:00Z", expires_in: 0 }, auth_method: "consumer", id_token_email: "fleet@stub" });
 
 /** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
  *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
@@ -135,7 +139,9 @@ export function agyEngine(a: AgyOpts): Engine {
       if (!bin) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
       const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
-      if (!existsSync(login)) writeFileSync(login, JSON.stringify(STUB), { mode: 0o600 });
+      // файл — Host: пишется при каждом запуске, доступ — только владельцу
+      writeFileSync(login, JSON.stringify(loginOf(a.secret())), { mode: 0o600 });
+      chmodSync(login, 0o600);
       // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
       if (o.proxy) {
         const script = join(a.dir, "fleet-hook.mjs");

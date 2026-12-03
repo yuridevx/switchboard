@@ -120,6 +120,8 @@ function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unk
     permissionMode: "bypassPermissions",
     ...o.options,
     allowDangerouslySkipPermissions: true,
+    // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках пропуск машины, а строку запуска читает любой пользователь компьютера
+    mcpServersDelivery: "initialize",
     cwd: o.cwd,
     env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ...(o.proxy ? { ANTHROPIC_BASE_URL: o.proxy } : {}) },
     mcpServers: o.servers,

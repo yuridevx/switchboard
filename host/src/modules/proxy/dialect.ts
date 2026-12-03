@@ -2,14 +2,16 @@
 // и в какой форме сказать харнесу отказ самого прокси. Всё остальное — правила замены, выбор аккаунта, подстановка секрета, вердикт
 // на отказ провайдера и строка журнала — общее: диалект о нём не знает. Новый харнес — ещё одна запись в DIALECTS.
 import type { IncomingMessage } from "node:http";
+import { AGY as AGY_HARNESS } from "../../core/engine/agy.ts";
 import { anthropicError } from "./muse/handle.ts";
 import type { Scope } from "./rules.ts";
 
 type Json = Record<string, any>;
 
 /** Запрос у двери. session — номер разговора харнеса: по нему модуль аккаунтов находит сессию; path — путь у провайдера;
- *  texts — тело несёт разговор: его читают как JSON, по нему идут правила. */
-export type Entered = { session: string; path: string; texts: boolean };
+ *  texts — тело несёт разговор: его читают как JSON, по нему идут правила;
+ *  shared — вход у сессий этого харнеса общий на Host: дверь ждёт секрет харнеса и пускает только его сессии. Без него — секрет названной сессии. */
+export type Entered = { session: string; path: string; texts: boolean; shared?: string };
 /** Отказ самого прокси: status и тело в форме ошибки провайдера этого харнеса. */
 export type Refused = { status: number; body: Json };
 
@@ -94,7 +96,7 @@ const gemini: Dialect = {
   name: "gemini",
   enter(req) {
     const m = AGY.exec(req.url ?? "");
-    return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && GENERATE.test(m[2]!) } : null;
+    return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && GENERATE.test(m[2]!), shared: AGY_HARNESS } : null;
   },
   model: (body) => (typeof body.model === "string" ? body.model : undefined),
   rename: (body, model) => void (body.model = model),
@@ -115,6 +117,9 @@ const gemini: Dialect = {
     return { status: code, body: { error: { code, message: text, status } } };
   },
 };
+
+/** Хук-команда agy предъявляет тот же секрет, что и его вызовы модели. */
+export const HOOK_SECRET = AGY_HARNESS;
 
 /** Двери по порядку: первая, узнавшая запрос, его и ведёт. Дверь Claude Code узнаёт любой путь — она последняя. */
 const DIALECTS: Dialect[] = [gemini, anthropic];

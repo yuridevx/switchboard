@@ -59,8 +59,6 @@ export type AccountsApi = {
 const ANTHROPIC = "https://api.anthropic.com";
 /** Провайдер вида словами — для причин в журнале. */
 const WHO: Record<AccountKind, string> = { claude: "Claude", gemini: "Antigravity" };
-/** Слово вместо секрета в окружении сессии: настоящий токен или ключ ставит прокси. */
-const FLEET_WORD = "fleet";
 const CONTINUE = "Продолжай";
 /** Кэш разговора живёт час: столько же держится привязка сессии без ответов. */
 const HOUR_MS = 3_600_000;
@@ -492,7 +490,7 @@ export function make(): Module {
       probes.set(sid, name);
       try {
         const args = ["-p", "ok", "--output-format", "json", "--no-session-persistence", "--session-id", sid, "--model", model, "--system-prompt", "Ответь одним словом: ok", "--tools", "", "--strict-mcp-config", "--setting-sources", ""];
-        await host.cli(args, { env: { ANTHROPIC_BASE_URL: proxyUrl, CLAUDE_CODE_OAUTH_TOKEN: FLEET_WORD, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_MAX_RETRIES: "0" } });
+        await host.cli(args, { env: { ANTHROPIC_BASE_URL: proxyUrl, CLAUDE_CODE_OAUTH_TOKEN: host.secret(sid), CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_MAX_RETRIES: "0" } });
       } finally {
         probes.delete(sid);
         rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -717,8 +715,8 @@ export function make(): Module {
     async keyRoute(name) {
       const [config, models] = await Promise.all([takeKey(name), catalog(name)]);
       const m = models[0];
-      // разовый запуск идёт тем же одним способом, что процесс сессии: вместо секрета — слово, настоящий ставит прокси
-      return { callsign: `key.check ${name}`, to: config.base ?? ANTHROPIC, protocol: m?.protocol ?? (config.protocol as Protocol), key: values.get(name)!, name, ...(m ? { model: m.id } : {}), ...(m?.window ? { window: m.window } : {}), env: { ...config.env, CLAUDE_CODE_OAUTH_TOKEN: FLEET_WORD } };
+      // разовый запуск идёт тем же одним способом, что процесс сессии: настоящий ключ ставит прокси; секрет запуска — у того, кто запускает
+      return { callsign: `key.check ${name}`, to: config.base ?? ANTHROPIC, protocol: m?.protocol ?? (config.protocol as Protocol), key: values.get(name)!, name, ...(m ? { model: m.id } : {}), ...(m?.window ? { window: m.window } : {}), env: { ...config.env } };
     },
 
     async offers() {
@@ -797,7 +795,7 @@ export function make(): Module {
         // имя модели Antigravity процессу идёт как есть: суффикс окна — правило Claude Code
         model: pair.protocol === GEMINI ? pair.model : procModel(pair),
         ...(pair.window ? { window: pair.window } : {}),
-        env: { ...launchEnv(pair), CLAUDE_CODE_OAUTH_TOKEN: FLEET_WORD },
+        env: { ...launchEnv(pair), CLAUDE_CODE_OAUTH_TOKEN: host.secret(s.callsign) },
         ...(pair.settings ? { defaults: { settings: pair.settings } } : {}),
       };
     },

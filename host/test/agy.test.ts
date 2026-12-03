@@ -1,5 +1,6 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модули аккаунтов, прокси и чата, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,17 +171,23 @@ describe("движок agy", () => {
 
   // чьё: факт 2 дек. — с refresh-токеном agy обновляет вход мимо прокси и ломается; устав — вход человека не трогаем. Дизайн «Gemini во флоте», эталон 16
   // чьё: факт 3 дек. — на Windows-машине дев-флота без файла session/new отвечает «Authentication required», с файлом открывает разговор: файл кладётся на любой ОС
-  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; лежащий файл не переписывается", async () => {
+  // чьё: решение совета 3 дек. (дизайн «Пропуск машины не виден соседям») — в записи входа секрет Host для agy; файл — Host: пишется при каждом запуске
+  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; вместо токена — секрет Host, файл пишется при каждом запуске", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const login = join(st!.home, "agy", "antigravity-cli", "antigravity-oauth-token");
     const text = readFileSync(login, "utf8");
     expect(JSON.parse(text)).toMatchObject({ auth_method: "consumer" });
     expect(text).not.toContain("refresh_token");
-    writeFileSync(login, JSON.stringify({ own: true }));
+    expect(JSON.parse(text).token.access_token).toBe(st!.kernel.secret("agy"));
+    // прежнее слово-заглушка в лежащем файле не остаётся
+    writeFileSync(login, JSON.stringify({ token: { access_token: "fleet" } }));
     await st!.open("other", GEMINI);
     expect(st!.agy("other@laptop").requests.map((x) => x.method)).toContain("session/new");
-    expect(JSON.parse(readFileSync(login, "utf8"))).toEqual({ own: true });
+    expect(JSON.parse(readFileSync(login, "utf8")).token.access_token).toBe(st!.kernel.secret("agy"));
+    // секрета нет ни в строке запуска agy, ни в строке запуска хука
+    const hooks = readFileSync(join(st!.home, "agy", "config", "hooks.json"), "utf8");
+    for (const line of [JSON.stringify(st!.agy(CS).args), JSON.stringify(st!.agy("other@laptop").args), hooks]) expect(line).not.toContain(st!.kernel.secret("agy"));
   });
 
   // чьё: устав — «процесс claude умер — один resume»
@@ -275,7 +282,7 @@ async function pointed(says: Says) {
   await until(() => s.rec.sessionId === agy.sid, "номер разговора agy у сессии");
   const door = `${(await st!.kernel.parts(s)).launch.proxy}/agy/hook`;
   const hook = async (event: Record<string, unknown>) => {
-    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId: agy.sid, ...event }) });
+    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${st!.kernel.secret("agy")}` }, body: JSON.stringify({ conversationId: agy.sid, ...event }) });
     expect(r.status).toBe(200);
     return r.json();
   };
@@ -351,5 +358,26 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall, conversationId: "нет-такого" })).toEqual({});
     expect(await hook({ hookEventName: "Stop", conversationId: "нет-такого" })).toEqual({});
     expect(seen).toEqual([]);
+  });
+
+  // чьё: условие совета программы «Switchboard на машине» — у хуков секрет файлом, не в строке запуска; дизайн «Пропуск машины не виден соседям»
+  it("хук без секрета: событие своего разговора без секрета и со словом-заглушкой — 403, точки не позваны, строка журнала; хук-команда берёт секрет из файла входа рядом с собой", async () => {
+    const { seen, agy, door } = await pointed({ fresh: ["оглавление"], before: "запрет" });
+    const event = JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: writeCall });
+    for (const headers of [{}, { authorization: "Bearer fleet" }]) {
+      const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: event });
+      expect(r.status).toBe(403);
+    }
+    expect(seen).toEqual([]);
+    expect(st!.journal().filter((l) => l.msg === "proxy" && (l as any).word === "unknown_session")).toHaveLength(2);
+    // настоящая хук-команда: событие — в stdin, секрет — из файла входа, в строке запуска его нет
+    const [, script, url] = /^"[^"]+" "([^"]+)" (\S+)$/.exec(JSON.parse(readFileSync(join(st!.home, "agy", "config", "hooks.json"), "utf8")).fleet.PreToolUse[0].hooks[0].command)!;
+    const hook = spawn(process.execPath, [script!, url!]);
+    let out = "";
+    hook.stdout.on("data", (d) => (out += d));
+    hook.stdin.end(event);
+    await new Promise((done) => hook.on("close", done));
+    expect(JSON.parse(out)).toMatchObject({ decision: "deny" });
+    expect(JSON.stringify(st!.journal())).not.toContain(st!.kernel.secret("agy"));
   });
 });
