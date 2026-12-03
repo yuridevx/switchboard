@@ -3,7 +3,7 @@ package main
 // Связь Keeper с флотом — один адрес. Соединение: wss <адрес>/m/<флот>/<машина>, первым — hello { proto, key, role: "keeper" }; ping —
 // текстом "ping" раз в 10 с, relay отвечает "pong"; pong не пришёл до следующего ping — соединение мёртвое; обрыв — новое подключение с паузой от первой вдвое до предела,
 // после живого соединения — снова с первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием. Запросы: POST <адрес>/call
-// с пропуском машины — builds.plan при каждом подключении и по plan.changed, ledger.add — записи журнала флота.
+// с пропуском машины — builds.plan при каждом подключении и по plan.changed, один вопрос за раз; ledger.add — записи журнала флота.
 // Пропуск не принят (bad_key, revoked, forbidden, proto) — связь останавливается: Keeper исполняет сохранённый план и не стучится.
 import (
 	"bytes"
@@ -98,8 +98,7 @@ func (k *Keeper) session(url string) (alive bool, why string) {
 		return false, "hello: " + err.Error()
 	}
 	k.note("link_open", "url", url)
-	k.links.Add(1)
-	go func() { defer k.links.Done(); k.askPlan(ctx) }()
+	k.wantPlan()
 	// чтение — не на контексте остановки: отмена рвёт соединение, а штатная остановка закрывает его кадром с причиной
 	rctx, rcancel := context.WithCancel(context.Background())
 	defer rcancel()
@@ -190,8 +189,7 @@ func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 	}
 	switch f.Type {
 	case "plan.changed":
-		k.links.Add(1)
-		go func() { defer k.links.Done(); k.askPlan(ctx) }()
+		k.wantPlan()
 	case "keeper.state":
 		if f.ID != "" {
 			reply(map[string]any{"ok": true, "result": k.State()})
@@ -212,8 +210,46 @@ func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 // planOS — ОС для builds.plan.
 func planOS() string { return runtime.GOOS }
 
+// wantPlan — нужен план флота: вопрос о плане — один за раз, порядок ответов тогда равен порядку вопросов. Вопрос уже в пути — его ответ
+// устарел: после него спросить ещё раз. Исполняется ответ на последний вопрос; номера сборок не сравниваются — флот вправе назначить младшую.
+func (k *Keeper) wantPlan() {
+	k.mu.Lock()
+	if k.asking {
+		k.again = true
+		k.mu.Unlock()
+		return
+	}
+	k.asking = true
+	k.mu.Unlock()
+	k.links.Add(1)
+	go func() {
+		defer k.links.Done()
+		for {
+			p, trace := k.askPlan(k.ctx)
+			k.mu.Lock()
+			again := k.again
+			k.again = false
+			if !again {
+				k.asking = false
+				if p != nil {
+					k.next = p // план встаёт в очередь; ожидавший заменяется — исполняется последний
+				}
+			}
+			k.mu.Unlock()
+			if !again {
+				k.poke()
+				return
+			}
+			if p != nil {
+				k.note("plan_stale", "build", p.Build, "trace", trace, "why", "за ответом уже ждёт новый вопрос о плане — ответ отброшен")
+			}
+		}
+	}()
+}
+
 // askPlan — вопрос флоту о плане: ответ — план, null (сборка не назначена), отказ словом или молчание за предел; соединение не трогается.
-func (k *Keeper) askPlan(ctx context.Context) {
+// Возврат — план (nil — исполнять нечего) и trace вопроса.
+func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	pctx, cancel := context.WithTimeout(ctx, k.o.PlanWait)
 	defer cancel()
 	var r reply
@@ -239,8 +275,9 @@ func (k *Keeper) askPlan(ctx context.Context) {
 		k.warn("plan_refused", "word", "bad_frame", "why", "план без номера сборки", "trace", trace)
 	default:
 		p.trace = trace
-		k.offer(*p)
+		return p, trace
 	}
+	return nil, trace
 }
 
 // ledger — запись журнала флота своей горутиной: актор её не ждёт; не дошла — строкой в журнале машины. Остановка ждёт её до предела

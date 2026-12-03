@@ -582,7 +582,7 @@ func (f *fleet) hostPlan(build int, mode string, extra map[string]string) map[st
 	b := tgz(files)
 	name := fmt.Sprintf("host-%d.tgz", build)
 	p := map[string]any{"build": build, "host": map[string]any{"url": f.srv.URL + "/files/" + name, "sha256": sha(b)},
-		"keeper": map[string]any{"url": "", "sha256": ""}}
+		"keeper": map[string]any{"url": f.srv.URL + "/files/keeper", "sha256": selfSha()}}
 	f.locked(func() { f.files[name] = b })
 	return p
 }
@@ -600,6 +600,9 @@ type stand struct {
 }
 
 func self() string { p, _ := os.Executable(); return p }
+
+// selfSha — sha256 файла, которым работает Keeper стенда: файл Keeper в плане тот же — подмены нет.
+func selfSha() string { s, _ := fileSha(self()); return s }
 
 // newStand — папка флота на машине win: пропуск, keeper.json с адресом поддельного флота; Node — тестовый файл.
 func newStand(t *testing.T) *stand {
