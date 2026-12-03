@@ -2,16 +2,17 @@
 //   SB_HOME — папка флота (~/.switchboard2/<флот>): в ней machine.key и procs/ держателей; SB_DATA — папка данных Host (по умолчанию <SB_HOME>/host/data);
 //   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл keeper для `keeper hold`;
 //   SB_AGY — готовый файл agy: без него Host сам качает закреплённый выпуск в папку данных.
-// Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора: одна строка JSON, код 0 или 1.
+// Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора: одна строка JSON, код 0 или 1; на диск не пишет.
+// stdout Host читает Keeper: в него идёт одна строка «готов». Остальное Host пишет в журнал машины сам; причина отказа старта — ещё и в stderr.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
-import { parsePass, PROTO } from "@sb/protocol";
+import { parsePass, PROTO, type Ready } from "@sb/protocol";
 import { agyProgram } from "./agy.ts";
 import { claudeCli, claudePath, sdkVersion } from "./core/claude.ts";
 import { realClock } from "./core/clock.ts";
 import { realHolders } from "./core/holders.ts";
-import { Kernel, StartError } from "./core/kernel.ts";
+import { checkModules, Kernel, StartError } from "./core/kernel.ts";
 import { modules } from "./modules/index.ts";
 
 let kernel: Kernel | undefined;
@@ -36,8 +37,9 @@ function options() {
   if (!home || !machine || !base) throw new Error("нет SB_HOME, SB_MACHINE или SB_BASE — Host запускает Keeper");
   const keyFile = join(home, "machine.key");
   const key = existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "";
-  const fleet = env.SB_FLEET ?? parsePass(key)?.fleet;
-  if (!fleet) throw new Error(`нет SB_FLEET и пропуска машины в ${keyFile}`);
+  // без пропуска флот соединение не примет: отказ до ядра — сессии и держатели не тронуты
+  if (!parsePass(key)) throw new Error(`нет пропуска машины в ${keyFile}`);
+  const fleet = env.SB_FLEET ?? parsePass(key)!.fleet;
   const data = env.SB_DATA ?? join(home, "host", "data");
   const config = existsSync(join(data, "host.json")) ? (JSON.parse(readFileSync(join(data, "host.json"), "utf8")) as Record<string, unknown>) : {};
   const bin = claudePath();
@@ -52,11 +54,15 @@ function options() {
     // часы одни на Host: ядро, команда claude и держатели
     clock: realClock,
     exit: (code: number) => process.exit(code),
+    ready: (line: Ready) => void process.stdout.write(JSON.stringify(line) + "\n"),
   };
 }
 
 async function main(): Promise<void> {
   kernel = new Kernel(options());
+  // предупреждения Node и SDK — строками журнала машины, а не в stderr: вывод процесса держит держатель
+  process.removeAllListeners("warning");
+  process.on("warning", (w) => kernel!.log.info("warning", { why: `${w.name}: ${w.message}` }));
   const stop = (why: string) => (agy?.stop(), void kernel!.shutdown(why));
   process.on("SIGTERM", () => stop("SIGTERM"));
   process.on("SIGINT", () => stop("SIGINT"));
@@ -71,7 +77,7 @@ async function main(): Promise<void> {
 if (process.argv.includes("--check")) {
   // набор модулей годен: у имён по одному хозяину, запросы есть в договоре
   try {
-    const why = new Kernel({ home: join(process.env.SB_DATA ?? process.cwd(), ".check"), machine: "check", fleet: "check", base: "https://check", key: "", build: 0, sdkVersion: sdkVersion(), modules: modules(), sdk: { query: () => ({}), functions: {}, cli: async () => ({ code: 0, out: "" }) }, holders: { spawn: () => Promise.reject(new Error("check")), files: () => [] } }).check();
+    const why = checkModules(modules());
     console.log(JSON.stringify(why.length ? { ok: false, why: why.join("; ") } : { ok: true, sdk: sdkVersion(), proto: PROTO }));
     process.exit(why.length ? 1 : 0);
   } catch (e) {

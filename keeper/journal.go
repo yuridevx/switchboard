@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"switchboard/keeper/files"
 )
 
 // conf — keeper.json.
@@ -32,7 +34,7 @@ func readConf(home string) (conf, error) {
 
 func (c conf) write(home string) error {
 	b, _ := json.MarshalIndent(c, "", "  ")
-	return writeFile(filepath.Join(home, "keeper.json"), append(b, '\n'))
+	return files.Write(filepath.Join(home, "keeper.json"), append(b, '\n'))
 }
 
 // passFleet — флот пропуска или приглашения флот:номер:секрет; не той формы — пусто.
@@ -49,14 +51,4 @@ func machineKey(home string) (key, fleet string) {
 	b, _ := os.ReadFile(filepath.Join(home, "machine.key"))
 	key = strings.TrimSpace(string(b))
 	return key, passFleet(key)
-}
-
-// writeFile — файл целиком через временный рядом: читатель не видит половины.
-func writeFile(path string, b []byte) error {
-	os.MkdirAll(filepath.Dir(path), 0o700)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

@@ -488,7 +488,13 @@ export function kit(o) {
   async function ready() {
     if (o.away) return;
     const wake = () => (frames++, [...waiters].forEach((w) => w.res()));
-    link = o.transport.open("page", { onFrame: (f) => ((picture = applyFrame(picture, f)), wake()), onState: (s, why) => s === "stopped" && ((linkWhy = why ?? "stopped"), wake()) });
+    link = o.transport.open("page", { onFrame: (f) => {
+      const r = applyFrame(picture, f);
+      // негодный кадр картины: картина прежняя, отказ — в журнал проверки
+      if (r.error) journal({ t: clock.now(), level: "error", part: "check", module: o.title, msg: "кадр картины", ok: false, why: `${r.error}: ${r.why}`.slice(0, 300) });
+      picture = r.picture;
+      wake();
+    }, onState: (s, why) => s === "stopped" && ((linkWhy = why ?? "stopped"), wake()) });
     await wait("картина флота", () => {
       if (linkWhy) throw new Error(`соединение картины закрыто: ${linkWhy}`);
       return picture.you !== null;

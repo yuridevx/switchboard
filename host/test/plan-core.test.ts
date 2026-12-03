@@ -2,7 +2,7 @@
 // Источник свойств — закрытый список веток восстановления и «система ловит» из устава; «чьё: код» помечено у теста.
 import { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Refusal, sessionStop } from "@sb/protocol";
+import { Ready, Refusal, sessionStop } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
@@ -76,6 +76,23 @@ describe("план v2: запуск Host", () => {
     expect(st.error).toBeDefined();
     expect(st.journal().filter((l) => l.word === "check_failed").some((l) => String(l.why).includes("bad") && String(l.why).includes("порт занят"))).toBe(true);
     expect(st.link.state).toBe("closed");
+    expect(st.said).toEqual([]);
+  });
+
+  // чьё: дизайн «Host и Keeper», блок «„Готов“ говорит сама часть» (совет согласен) — «готов» о самой машине, без связи с облаком
+  it("«готов»: одна строка договора с номером сборки и pid — после старта модулей, до соединения с флотом и запуска сессий", async () => {
+    let started = false;
+    const slow: Module = { name: "slow", async start() { await Promise.resolve(); started = true; } };
+    const seen: boolean[] = [];
+    const watch: Module = { name: "watch", start() { seen.push(started); } };
+    st = await stand({ modules: [slow, watch], sessions: [{ callsign: CS }] });
+    expect(seen).toEqual([true]);
+    expect(st.said).toEqual([{ line: { type: "ready", part: "host", build: 1, pid: process.pid }, linked: false, procs: [] }]);
+    expect(Ready.parse(st.said[0]!.line)).toEqual(st.said[0]!.line);
+    // сессия и соединение — после строки
+    await until(() => st!.kernel.sessions.get(CS)!.state === "idle", "site idle");
+    expect([...st.holders.procs.keys()]).toEqual([CS]);
+    expect(st.link.state).toBe("open");
   });
 
   it("вклад модуля в запуск одной сессии бросил — она failed с именем модуля в строке, вторая поднята", async () => {

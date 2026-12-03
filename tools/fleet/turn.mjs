@@ -18,6 +18,9 @@ export const tool = (name, fields = {}) => ({ tool: name, fields });
 /** Шаг: ответить текстом. after — чего дождаться перед ответом: «придёт уведомление о конце фоновой команды». Ответ заканчивает ход. */
 export const say = (text, after) => ({ say: text, ...(after ? { after } : {}) });
 
+/** Есть ли слово проверки в тексте модели. Регистр не в счёт: настоящая модель начинает ответ с заглавной — «Сервер…» на просьбу «сервер…». */
+export const said = (text, word) => String(text).toLowerCase().includes(word.toLowerCase());
+
 /** Текст просьбы по шагам. */
 export function turn(...steps) {
   if (steps.some((s) => /[\r\n]/.test(s.say ?? ""))) throw new Error("ответ шага — одной строкой");

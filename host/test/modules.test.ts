@@ -11,6 +11,7 @@ import { make as points, toBlocks } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
+import { checkModules } from "../src/core/kernel.ts";
 import { modules } from "../src/modules/index.ts";
 import { memoryDir, secretOf, seed, stand, type Stand } from "../stand/index.ts";
 import { signal, until } from "../stand/signal.ts";
@@ -47,8 +48,7 @@ async function server(answer: (r: Seen) => { status?: number; body?: Buffer | st
 
 describe("набор модулей", () => {
   it("настоящий набор Host проходит гейт: у имён по одному хозяину, запросы есть в договоре", async () => {
-    st = await stand({ modules: modules(), start: false });
-    expect(st.kernel.check()).toEqual([]);
+    expect(checkModules(modules())).toEqual([]);
   });
 });
 

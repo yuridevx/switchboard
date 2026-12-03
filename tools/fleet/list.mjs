@@ -15,7 +15,7 @@ export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
 export const BOX = "коробка", FLEET = "флот", PROD = "прод", HAND = "руками";
 export const PLACES = [BOX, FLEET, PROD, HAND];
 /** Пробные сессии сьюта движка на харнесе agy: аккаунты Antigravity и модель из их каталога (в коробке её называет SB2_AGY_MODEL). */
-const AGY = { SB2_HARNESS: "agy", SB2_KEY: "gemini", SB2_MODEL: process.env.SB2_AGY_MODEL ?? "gemini-4-neon-high" };
+const AGY = { SB2_HARNESS: "agy", SB2_KEY: "gemini", SB2_MODEL: process.env.SB2_AGY_MODEL || "gemini-4-hydrogen-high" };
 
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  bigMb — размер большого файла «файлов сессии». */

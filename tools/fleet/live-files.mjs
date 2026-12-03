@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { answerOf, callsOf, check } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { said as has, say, tool, turn as script } from "./turn.mjs";
 
 const BIG_MB = Number(process.env.SB2_BIG_MB ?? 100);
 const sha = (file) => new Promise((done, fail) => {
@@ -91,7 +91,7 @@ await check(async (t) => {
     fs.writeFileSync(file, word + "\n");
     const up = await uploadFromPage(file, script(tool("Read", { file_path: `${s.cwd}/uploads/secret.txt` }), say("в файле: {итог 1}")));
     const reply = await s.ended(up.uuid);
-    if (!reply.text.includes(word)) throw new Error(`в ответе нет содержимого файла: ${reply.text.slice(0, 120)}`);
+    if (!has(reply.text, word)) throw new Error(`в ответе нет содержимого файла: ${reply.text.slice(0, 120)}`);
     return word;
   });
 
@@ -169,16 +169,12 @@ await check(async (t) => {
     ));
     const read = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
     if (read.rows?.[0]?.tag !== t.tag) throw new Error(`страница не видит строку сессии: ${JSON.stringify(read)}`);
-    // чужая сессия — не автор сайта и не из его проекта: удаление и запрос к базе ей отказаны, сайт цел
-    const stranger = await t.session({ name: "stranger" });
-    await stranger.turn(script(
-      tool("mcp__fleet__site_remove", { name: siteName }),
-      tool("mcp__fleet__site_db", { name: siteName, sql: "DELETE FROM live" }),
-      say("отказано"),
-    ));
-    const theirs = await stranger.records();
-    for (const name of ["site_remove", "site_db"]) {
-      const a = answerOf(theirs, name, (i) => i.name === siteName);
+    // чужие сессии — не автор сайта и не из его проекта: удаление и запрос к базе им отказаны, сайт цел.
+    // У каждого вызова своя чужая сессия: вызов — первый и единственный в её разговоре, отказа до него в разговоре нет
+    for (const [name, input] of [["site_remove", { name: siteName }], ["site_db", { name: siteName, sql: "SELECT tag FROM live" }]]) {
+      const stranger = await t.session({ name: "stranger-" + name.replace("_", "-") });
+      await stranger.turn(script(tool("mcp__fleet__" + name, input), say("отказано")));
+      const a = answerOf(await stranger.records(), name, (i) => i.name === siteName);
       if (!a.refused || !a.text.includes("not_owner")) throw new Error(`${name} чужой сессии не отказан словом not_owner: ${a.text.slice(0, 200)}`);
     }
     const kept = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();

@@ -68,3 +68,16 @@ test("доли: каждая выбранная строка попадает р
     }
   }
 });
+
+// чьё: решение ведущей 3 дек. — модель проверок движка agy меняется одной настройкой; незаданная переменная CI приходит пустой строкой
+test("модель движка agy: из SB2_AGY_MODEL; пустая строка — умолчание, а не имя модели", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const models = (value) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
+    `import { rows } from ${JSON.stringify(new URL("./list.mjs", import.meta.url).href)};
+     const agy = rows({ fleet: "f", device: "d", machine: "m", second: "s" }).filter((r) => r[3].SB2_HARNESS === "agy" || r[3].SB2_MOVE_MODEL);
+     console.log(JSON.stringify([...new Set(agy.map((r) => r[3].SB2_MODEL ?? r[3].SB2_MOVE_MODEL))]));`], { env: { ...process.env, SB2_AGY_MODEL: value }, encoding: "utf8" }));
+  assert.deepEqual(models("gemini-4-hydrogen-high"), ["gemini-4-hydrogen-high"]);
+  const byDefault = models("");
+  assert.equal(byDefault.length, 1);
+  assert.ok(byDefault[0].length > 0, "пустая строка стала именем модели");
+});

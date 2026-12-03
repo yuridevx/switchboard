@@ -1,5 +1,5 @@
 // Настройки: свои (область me) и общие записи флота (область fleet). Запись в общие — машины получают кадр «изменилось».
-import { kindOf, Refusal } from "@sb/protocol";
+import { kindOf, memberPref, Refusal } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { records } from "../../records.ts";
 
@@ -12,10 +12,6 @@ export async function fleetPref<T>(env: Env, fleet: string, name: string): Promi
   const r = await db(env, fleet).first<{ value: string }>("SELECT value FROM prefs WHERE scope = 'fleet' AND name = ?", name);
   return r ? (JSON.parse(r.value) as T) : null;
 }
-
-/** Общие записи, которые пишет любой участник флота и его сессии: имена сессий. Остальное в области fleet читают и исполняют машины и службы
- *  (репозитории профилей встают плагинами в сессии, правила прокси меняют запросы к моделям, цены, оповещения) — их пишет админ. */
-const MEMBER_WRITES = new Set(["labels"]);
 
 /** Область записи: общая или человека. */
 const scopeOf = (scope: "me" | "fleet", ctx: Ctx) => (scope === "fleet" ? "fleet" : ctx.who.person);
@@ -34,8 +30,9 @@ export const prefs: Module = {
 
     async "prefs.set"(i: { scope: "me" | "fleet"; name: string; value?: unknown; patch?: Record<string, unknown> }, ctx) {
       if ((i.value === undefined) === (i.patch === undefined)) throw new Refusal("bad_input", "нужно одно из двух: value или patch");
+      // кто пишет общую запись, говорит договор (memberPref): участнику — имена из его списка, остальное — админу;
       // админ — человек со своего устройства: сессия идёт с пропуском машины и несёт признак админа её владельца, права записи он ей не даёт
-      if (i.scope === "fleet" && !MEMBER_WRITES.has(i.name) && !(ctx.who.admin && kindOf(ctx.who.addr) === "device")) {
+      if (i.scope === "fleet" && !memberPref(i.name) && !(ctx.who.admin && kindOf(ctx.who.addr) === "device")) {
         throw new Refusal("forbidden", `общую настройку ${i.name} меняет админ флота со своего устройства`);
       }
       const scope = scopeOf(i.scope, ctx);
