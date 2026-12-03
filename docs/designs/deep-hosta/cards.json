@@ -1,0 +1,1186 @@
+{
+  "group": "hosta",
+  "commit": "d49dd263d63a4d4ac63834a907e0c64aff76ebee",
+  "journal": {
+    "source": "журнал рабочей машины, файлы Host и Keeper, 10 нояб. – 3 дек. 2026",
+    "files": 48,
+    "lines": 366408,
+    "megabytes": 109,
+    "fullScanMs": 556,
+    "calls": 240980,
+    "callsOnProviderKeys": 8113,
+    "callsWithRules": 2976,
+    "callKinds": {
+      "week": 146,
+      "fable": 58,
+      "five_hour": 11,
+      "overloaded": 17,
+      "throttle": 0,
+      "concurrents": 0
+    },
+    "refusedNoSessionId": 3226,
+    "noAccountRefusals": 329,
+    "modelDrift": 19,
+    "eventsWithoutRule": 14,
+    "idleCompact": 212,
+    "idleCompactLate": 72,
+    "accountMoved": 343,
+    "hostStarts": 45,
+    "runs": 9376,
+    "runMaxOutputBytes": 240179,
+    "runTimeouts": 24,
+    "sitePublish": {
+      "n": 102,
+      "maxFiles": 591,
+      "maxBytes": 376860018,
+      "maxMs": 37328
+    },
+    "fileSend": {
+      "n": 45,
+      "maxBytes": 5790926
+    },
+    "shipRefusals": 29,
+    "metricsRefusals": 13
+  },
+  "modules": [
+    {
+      "name": "host/accounts",
+      "path": "host/src/modules/accounts",
+      "lines": 1178,
+      "job": "Десять дел в одном замыкании: секреты ключей, окна лимитов, выбор аккаунта, вердикт на ответ, вызовы в полёте, пробы, побудка ждущих сессий, пара «провайдер · модель» и смена модели, кэш разговора и сжатие, сверка модели с событием проекту",
+      "gives": [
+        "запрос account.list",
+        "AccountsApi: route, answer, done, proxied, keyRoute, offers, squeeze",
+        "типы Route, Verdict, Answered",
+        "ключи документа сессии key и model: spec, fill, doc, applied",
+        "вклад в запуск: model, window, env, CLAUDE_CODE_OAUTH_TOKEN, defaults.settings",
+        "поля строки сессии: account, wait, cache, answers",
+        "раздел хранилища машины Book и раздел сессии Seat",
+        "строки журнала call, route, account.*, model_drift, model_switch, idle_compact, edge_compact, key"
+      ],
+      "calledBy": [
+        "host/proxy",
+        "host/chat",
+        "host/work",
+        "host/core/kernel.ts",
+        "host/core/sessions.ts",
+        "web/screens/fleet/Accounts"
+      ],
+      "calls": [
+        "services/keys",
+        "services/analytics",
+        "services/factory",
+        "host/core/contract.ts",
+        "host/core/clock.ts",
+        "host/proxy",
+        "protocol/contracts/services.ts"
+      ],
+      "violations": [
+        {
+          "what": "Круг с прокси: прокси зовёт route, answer, done; аккаунтам для проб нужен адрес прокси — его вкладывает сам прокси методом proxied, а вызов пробы возвращается в route и узнаётся по таблице probes",
+          "where": "host/src/modules/accounts/accounts.ts:49"
+        },
+        {
+          "what": "Мимо прокси к провайдеру: запрос квоты Antigravity идёт своим fetch с токеном аккаунта, хотя «токен ставит только прокси»",
+          "where": "host/src/modules/accounts/accounts.ts:511"
+        },
+        {
+          "what": "Пишет во ввод сессии сам: «Продолжай» и «/compact» — управление разговором из модуля аккаунтов",
+          "where": "host/src/modules/accounts/accounts.ts:260"
+        },
+        {
+          "what": "Импорт из ядра мимо договора: limited из core/clock.ts",
+          "where": "host/src/modules/accounts/accounts.ts:20"
+        },
+        {
+          "what": "Договор модуля — реэкспорт типов из файла реализации; тип Route описывает нужды прокси (signal, env, window), а объявлен у аккаунтов",
+          "where": "host/src/modules/accounts/contract.ts:2"
+        }
+      ],
+      "jobs": [
+        {
+          "name": "Секреты в памяти: токены аккаунтов и значения ключей",
+          "where": "accounts.ts:96-105, 176-212, 299-331",
+          "score": 3,
+          "why": "Один запрос на всех ждущих и память об умершем входе — хорошо. Перечитываются только по кадру «ключи изменились»: смена во время обрыва связи не замечается; таблица сроков untils одна на аккаунты и на ключи провайдеров",
+          "boundary": "Отдаёт только token и key в маршруте; остальным делам — «есть ли токен»"
+        },
+        {
+          "name": "Окна лимитов аккаунтов",
+          "where": "accounts.ts:25-26, 192-205, 506-527, 592-602, 651-663; limits.ts:43-63",
+          "score": 2,
+          "why": "Окно принимается в трёх местах тремя правилами: из списка флота — «позже видели, то и верно», из ответа — безусловно, из квоты — безусловно; рядом таблицы seen и reported",
+          "boundary": "Одна функция «принять окна от источника»; выбору — только чтение записи"
+        },
+        {
+          "name": "Выбор аккаунта: лестница и контроллер",
+          "where": "limits.ts:66-197; accounts.ts:148-169, 540-590",
+          "score": 4,
+          "why": "limits.ts — чистые функции с моделью на сорока сессиях в тестах; обвязка claudeRoute — 50 строк с лестницей причин из шести тернарных",
+          "boundary": "Вход — запись окон, вопрос сессии, тёплые сессии; выход — аккаунт и причина"
+        },
+        {
+          "name": "Вердикт на ответ провайдера и строка вызова",
+          "where": "accounts.ts:639-701",
+          "score": 3,
+          "why": "62 строки: обновление окон, вердикт, строка журнала и итог сессии вместе; поля прокси (path, hops, rules) проходят сквозь модуль только ради строки журнала",
+          "boundary": "Вердикт — аккаунтам; строка вызова — тому, кто везёт вызов"
+        },
+        {
+          "name": "Вызовы в полёте и их обрыв",
+          "where": "accounts.ts:106-110, 439-452, 703-709",
+          "score": 3,
+          "why": "Обрыв по сигналу маршрута прост; учёт «аккаунт полон» за 19 дней не сработал ни разу (0 из 240 980 вызовов)",
+          "boundary": "Маршрут несёт сигнал; done закрывает"
+        },
+        {
+          "name": "Пробы окон и обход аккаунтов",
+          "where": "accounts.ts:229-249, 481-527",
+          "score": 2,
+          "why": "Два механизма одного дела: Claude — разовый запуск через прокси, Antigravity — свой запрос мимо прокси; запуск повторяет проверку ключа у прокси; запрос квоты не обрывается остановкой",
+          "boundary": "Разовый запуск через прокси — у прокси; аккаунтам — «спроси окна»"
+        },
+        {
+          "name": "Побудка сессий, ждущих сброса",
+          "where": "accounts.ts:215-227, 252-262",
+          "score": 3,
+          "why": "Одна побудка на машину — просто. Поле cut значит и «годных аккаунтов нет», и «вызовы оборваны нами»",
+          "boundary": "Аккаунты называют час сброса; ввод в сессию — тому, кто ведёт ход"
+        },
+        {
+          "name": "Пара «провайдер · модель» и смена модели",
+          "where": "pair.ts:1-50; accounts.ts:274-346, 431-436, 715-801",
+          "score": 3,
+          "why": "pair.ts чистый. Запись пары в сессии не перечитывается, пока провайдер и модель те же: смена адреса, окружения или окна ключа до сессии не доходит; таблица fresh без срока",
+          "boundary": "Своё дело и свой хозяин ключей key и model; аккаунтам — только вид провайдера"
+        },
+        {
+          "name": "Кэш разговора и сжатие",
+          "where": "pair.ts:52-73; accounts.ts:120-128, 348-428, 605-611, 813-822",
+          "score": 3,
+          "why": "Правила кэша чистые и покрыты 15 тестами; к аккаунтам дело относится одним полем — «тёплая сессия держится аккаунта»",
+          "boundary": "Своё дело; аккаунтам отдаёт «тёплая до»"
+        },
+        {
+          "name": "Сверка модели ответа и события проекту",
+          "where": "accounts.ts:279-282, 385-400",
+          "score": 3,
+          "why": "По уставу: строка журнала и событие правилу, сама не чинит. 14 из 19 событий за 24 дня правила не нашли — остались только строкой",
+          "boundary": "Вместе с парой"
+        }
+      ],
+      "axes": {
+        "cohesion": {
+          "score": 1,
+          "why": "Десять дел и 18 таблиц состояния в одном замыкании make()",
+          "where": "host/src/modules/accounts/accounts.ts:90-130"
+        },
+        "clarity": {
+          "score": 2,
+          "why": "29 строк длиннее 200 знаков (до 395); cut — два смысла; untils — одна таблица на две совокупности имён; причина перевода — цепочка из шести тернарных",
+          "where": "host/src/modules/accounts/accounts.ts:580-584"
+        },
+        "dups": {
+          "score": 2,
+          "why": "Разовый запуск claude через прокси написан дважды (здесь и в проверке ключа); окно сливается в трёх местах; seen повторяет время окна из записи",
+          "where": "host/src/modules/accounts/accounts.ts:488-497"
+        },
+        "dead": {
+          "score": 3,
+          "why": "Учёт «аккаунт полон» и вердикт «пауза»: 0 срабатываний на 240 980 вызовов; комментарий без константы; экспорты capOf и usableAt нужны только тесту",
+          "where": "host/src/modules/accounts/accounts.ts:692-696"
+        },
+        "errors": {
+          "score": 3,
+          "why": "Отказ токена и чужая модель — по уставу: журнал и событие. Ожидание проб глотает отказ пустым catch",
+          "where": "host/src/modules/accounts/accounts.ts:235"
+        },
+        "concurrency": {
+          "score": 3,
+          "why": "Таймеры сняты на остановке, у смены модели предел 30 с, у разового запуска — предел ядра. Запрос квоты: предел не обрывает fetch и не слушает остановку Host",
+          "where": "host/src/modules/accounts/accounts.ts:511"
+        },
+        "nosnapshot": {
+          "score": 2,
+          "why": "Запись пары в сессии — копия ключа и каталога без признака устаревания; токены и значения ключей не перечитываются после обрыва связи (on.linked не подписан), сменившийся хвост токена перечтения не вызывает",
+          "where": "host/src/modules/accounts/accounts.ts:338-339"
+        },
+        "tests": {
+          "score": 4,
+          "why": "Покрыто 139 тестами (accounts 72, controller 33, cache 15, switch 19). Не покрыто: устаревшая пара после смены ключа; смена ключей во время обрыва связи; offers при молчащем каталоге; квота с ответом не 200; остаток в fresh после отказа записи документа",
+          "where": "host/test/accounts.test.ts:1"
+        }
+      },
+      "score": 2,
+      "reasons": [
+        "Десять дел в одном замыкании: правка любого задевает 18 общих таблиц",
+        "Копии без признака устаревания: пара сессии и ключи после обрыва связи",
+        "Круг с прокси и второй путь к провайдеру мимо него"
+      ],
+      "tasks": [
+        {
+          "id": "hosta-accounts-1",
+          "what": "Запись пары в сессии узнаёт, что ключ изменился: после кадра «ключи изменились» и после восстановления связи пара сверяется с ключом и каталогом заново",
+          "where": "host/src/modules/accounts/accounts.ts:334",
+          "why": "без слепков: пара (адрес, окружение, настройки, окно, протокол) читается из записи, пока провайдер и модель те же — accounts.ts:338-339; кадр keys её не трогает — accounts.ts:844-853",
+          "check": "тест на стенде: сессия на ключе с адресом A; ключу ставят адрес B и шлют «ключи изменились»; следующий вызов уходит на B. До правки — на A",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-2",
+          "what": "Ключи перечитываются при восстановлении связи (on.linked); токен аккаунта берётся заново, когда сменился его хвост",
+          "where": "host/src/modules/accounts/accounts.ts:185",
+          "why": "без слепков: договор ядра требует перечитать своё в linked — contract.ts:144-146; load берёт токен, только если его нет или вышел срок — accounts.ts:185",
+          "check": "тест: связь оборвана, токен аккаунта заменён без кадра, связь принята — следующий вызов идёт новым токеном. До правки — старым, 401 и ложное «токен не принят»",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-3",
+          "what": "Разовый запуск claude через прокси — одна функция у прокси; проба аккаунта зовёт её; AccountsApi.proxied и таблица probes уходят",
+          "where": "host/src/modules/accounts/accounts.ts:481",
+          "why": "дубли и круг: те же шаги в accounts.ts:488-497 и proxy.ts:319-330; адрес прокси вкладывается обратно — proxy.ts:368",
+          "check": "тест устройства: в AccountsApi нет proxied; тесты проб (accounts.test) и key.check (plan-modules.test) зелёные",
+          "size": "M",
+          "owner": "поток 4",
+          "severity": "граница",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-4",
+          "what": "Окна принимаются одной функцией с одним правилом для трёх источников (ответ, квота, список флота); seen выводится из времени окон",
+          "where": "host/src/modules/accounts/accounts.ts:651",
+          "why": "дубли состояния и логики: accounts.ts:198-202, 521-525, 658-663, таблица seen — accounts.ts:113",
+          "check": "тест: одно и то же окно, пришедшее тремя путями в разном порядке, даёт одну запись; более старое по времени окно флота не затирает свежее из ответа",
+          "size": "M",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-5",
+          "what": "Запрос квоты Antigravity обрывается пределом и остановкой Host (сигнал в fetch)",
+          "where": "host/src/modules/accounts/accounts.ts:511",
+          "why": "конкурентность: limited только перестаёт ждать, запрос и чтение тела живут дальше",
+          "check": "тест: остановка Host во время запроса квоты — сигнал запроса оборван; до правки запрос висит до ответа",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "гонка",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-6",
+          "what": "Кэш разговора и сжатие — в свой файл со своим состоянием (caches, compacts, late, carrying; arm, disarm, squeeze, carry, used, flush); поведение прежнее",
+          "where": "host/src/modules/accounts/accounts.ts:348",
+          "why": "связность: дело о разговоре, к аккаунтам относится одним полем «тёплая до» — accounts.ts:155-159",
+          "check": "cache.test.ts зелёный без правок; таблиц в замыкании accounts.ts 18 → 13",
+          "size": "M",
+          "owner": "поток 4",
+          "severity": "граница",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-7",
+          "what": "Пара и смена модели — в свой файл: learn, pairOf, fresh, spec, fill, doc, applied, compose, swap, offers, keyRoute, сверка модели",
+          "where": "host/src/modules/accounts/accounts.ts:274",
+          "why": "связность: хозяин ключей документа key и model — не выбор аккаунта",
+          "check": "switch.test.ts зелёный без правок; accounts.ts не длиннее 500 строк",
+          "size": "M",
+          "owner": "поток 4",
+          "severity": "граница",
+          "after": [
+            "hosta-accounts-1",
+            "hosta-accounts-10"
+          ]
+        },
+        {
+          "id": "hosta-accounts-8",
+          "what": "Поле cut развести на два: «годных аккаунтов нет, ждём сброса» и «вызовы оборваны, ход должен возобновиться»",
+          "where": "host/src/modules/accounts/accounts.ts:450",
+          "why": "дубль смысла: одно имя, два значения — accounts.ts:31, 450, 564",
+          "check": "тест: канал выключили посреди ответа — в строке сессии нет часа ожидания и побудка по сбросу её не трогает; тест «после обрыва сессия вызов не возобновила» зелёный",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-9",
+          "what": "Снять учёт «аккаунт полон» (full, isFull, ветка «привязка прежняя»): отказ без окна — просто следующий аккаунт",
+          "where": "host/src/modules/accounts/accounts.ts:692",
+          "why": "мёртвое с метрикой: вид concurrents — 0 строк на 240 980 вызовов за 19 дней с появления",
+          "check": "замер в журнале kind=concurrents за 30 дней = 0; тесты «аккаунт полон» сведены к одному: вызов ушёл на следующий",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-accounts-10",
+          "what": "Сверенная пара идёт из doc в applied вместе с правкой документа, без общей таблицы fresh",
+          "where": "host/src/modules/accounts/accounts.ts:753",
+          "why": "без слепков: запись в fresh без срока; правку отклонил другой хозяин — запись остаётся и достанется следующей сессии с той же парой",
+          "check": "тест: doc прошёл, запись документа отклонена другим модулем, каталог сменил окно — новая сессия получает новое окно",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        }
+      ]
+    },
+    {
+      "name": "host/proxy",
+      "path": "host/src/modules/proxy",
+      "lines": 753,
+      "job": "Везёт каждый вызов модели от харнеса к провайдеру с настоящим секретом — и ещё держит правила замены текста, проверку ключа и дверь хуков agy",
+      "gives": [
+        "местный адрес http://127.0.0.1:порт — вклад proxy в запуск сессии",
+        "запросы key.check и rules.test",
+        "дверь хуков /agy/hook",
+        "раздел хранилища машины: порт",
+        "счётчики provider и provider.failed",
+        "строки журнала proxy, rule, gap, proxy_stop"
+      ],
+      "calledBy": [
+        "host/core/kernel.ts",
+        "host/core/engine/agy.ts",
+        "host/accounts",
+        "web/screens/settings/Proxy",
+        "web/shell/NewSession"
+      ],
+      "calls": [
+        "host/accounts",
+        "host/proxy-muse",
+        "services/prefs",
+        "host/core/contract.ts",
+        "host/core/clock.ts",
+        "host/core/engine/agy.ts"
+      ],
+      "violations": [
+        {
+          "what": "Импорт устройства ядра мимо договора: имя харнеса agy берётся из core/engine/agy.ts; гейт импортов это правило не проверяет",
+          "where": "host/src/modules/proxy/dialect.ts:5"
+        },
+        {
+          "what": "Круг с аккаунтами: прокси зовёт их маршрут и сам вкладывает им свой адрес",
+          "where": "host/src/modules/proxy/proxy.ts:368"
+        },
+        {
+          "what": "Основа зависит от перевода: общие помощники ответа (sendJson, конверт ошибки Anthropic) лежат в muse/handle.ts",
+          "where": "host/src/modules/proxy/dialect.ts:6"
+        },
+        {
+          "what": "Дверь хуков харнеса живёт в прокси модели: «второго местного адреса у Host нет»",
+          "where": "host/src/modules/proxy/proxy.ts:177"
+        }
+      ],
+      "jobs": [
+        {
+          "name": "Дверь и допуск: чей запрос и предъявлен ли секрет",
+          "where": "proxy.ts:84-105; dialect.ts:43-46, 96-100, 125-133",
+          "score": 4,
+          "why": "Секрет сверяется первым, одним сравнением на все двери; покрыто тестом входа",
+          "boundary": "Диалект называет сессию и путь; допуск — основа"
+        },
+        {
+          "name": "Правила замены текста",
+          "where": "rules.ts:1-170; proxy.ts:125-145, 253-257, 340-352",
+          "score": 3,
+          "why": "Движок чистый, на RE2. В тестах только единица «совпадение» (4 случая): строка, абзац, блок и удаление не закреплены; после обрыва связи правила не перечитываются",
+          "boundary": "Движку — тексты по областям; где тексты в теле — диалект"
+        },
+        {
+          "name": "Перевозка вызова и цикл вердикта",
+          "where": "proxy.ts:193-313; upstream.ts:1-68",
+          "score": 3,
+          "why": "Одна функция на 120 строк: допуск, тело, маршрут, правила, подсчёт токенов, перевод, отправка, вердикт, отказы",
+          "boundary": "Один проход к провайдеру — функция; цикл «следующий аккаунт» — над ней"
+        },
+        {
+          "name": "Проверка ключа разовым запуском",
+          "where": "proxy.ts:41-51, 315-331",
+          "score": 3,
+          "why": "Повторяет пробу аккаунта у соседа; вызов проверки идёт мимо аккаунтов и строки журнала вызова не оставляет",
+          "boundary": "Один хозяин разового запуска — здесь"
+        },
+        {
+          "name": "Дверь хуков agy",
+          "where": "proxy.ts:177-191",
+          "score": 2,
+          "why": "К вызовам модели не относится; тело и ответ движка — без предела; общий секрет харнеса пускает событие любой его сессии",
+          "boundary": "Местный вход Host — дело ядра или движка; прокси — только вызовы модели"
+        },
+        {
+          "name": "Отправка в перевод протокола",
+          "where": "proxy.ts:35-39, 147-156, 268-278",
+          "score": 3,
+          "why": "Вызовы через перевод не попадают в числа машины (счётчики стоят после ветки), сбой посреди потока идёт в журнал статусом 200 без причины",
+          "boundary": "Перевод возвращает итог; числа и строку пишет основа — для обоих путей"
+        },
+        {
+          "name": "Отказ в форме харнеса",
+          "where": "dialect.ts:37-42, 71-74, 83-87, 115-118",
+          "score": 3,
+          "why": "Неизвестное слово отказа — «перегружено»: постоянные отказы (ключа нет, модели нет, провайдер не назван) claude повторяет минутами",
+          "boundary": "Таблица слов — у диалекта; постоянное и временное различает слово"
+        }
+      ],
+      "axes": {
+        "cohesion": {
+          "score": 3,
+          "why": "Четыре дела вокруг одного местного адреса: вызовы модели, правила, проверка ключа, хуки agy",
+          "where": "host/src/modules/proxy/proxy.ts:333-352"
+        },
+        "clarity": {
+          "score": 3,
+          "why": "serve — 120 строк; время меряется Date.now рядом с часами ядра; имя Dialect значит дверь харнеса здесь и вариант перевода в muse; два комментария подряд, первый устарел",
+          "where": "host/src/modules/proxy/proxy.ts:193"
+        },
+        "dups": {
+          "score": 3,
+          "why": "Разовый запуск claude повторён у аккаунтов; разбор текста отказа провайдера — в upstream.ts и в muse/handle.ts",
+          "where": "host/src/modules/proxy/proxy.ts:319-330"
+        },
+        "dead": {
+          "score": 3,
+          "why": "Экспорты без читателей: flawOf, applyRules, SCOPES, headersOf; устаревший комментарий",
+          "where": "host/src/modules/proxy/rules.ts:50"
+        },
+        "errors": {
+          "score": 3,
+          "why": "Постоянные отказы уходят claude как 529; 3 226 отказов «без номера сессии» за 24 дня (≈140 в день) — отправитель в строке не назван; сбой перевода посреди потока — статус 200",
+          "where": "host/src/modules/proxy/dialect.ts:72"
+        },
+        "concurrency": {
+          "score": 4,
+          "why": "Остановка штатная: 5 с на идущие вызовы, затем обрыв; тишина провайдера — 600 с; пауза обрывается сигналом. Без предела — тело и ответ хука",
+          "where": "host/src/modules/proxy/proxy.ts:371-380"
+        },
+        "nosnapshot": {
+          "score": 3,
+          "why": "Правила флота — копия без перечтения после обрыва связи; версия Muse спрашивается один раз на жизнь Host",
+          "where": "host/src/modules/proxy/proxy.ts:347-352"
+        },
+        "tests": {
+          "score": 3,
+          "why": "Покрыто: вход с секретом, маршруты, перевод, проверка ключа, остановка. Не покрыто: единицы правил «строка», «абзац», «блок» и удаление; обход тела Gemini; счётчики provider; отказ хука без секрета; обрыв тела ответа провайдера",
+          "where": "host/test/modules.test.ts:107"
+        }
+      },
+      "score": 3,
+      "reasons": [
+        "serve на 120 строк несёт девять шагов; путь с переводом выпал из чисел и из журнала отказов",
+        "Постоянный отказ притворяется перегрузкой: claude повторяет вместо причины",
+        "Круг с аккаунтами и импорт устройства ядра мимо договора"
+      ],
+      "tasks": [
+        {
+          "id": "hosta-proxy-1",
+          "what": "Постоянные отказы — своим статусом: key_required, model_required, no_model, no_key в таблицах обоих диалектов, не «перегружено»",
+          "where": "host/src/modules/proxy/dialect.ts:37",
+          "why": "ошибки: слово вне таблицы — 529 (dialect.ts:72), claude делает 11 вызовов за 185 с (замер в комментарии dialect.ts:38)",
+          "check": "тест: сессия на ключе, которого во флоте нет, — один вызов и причина словом; до правки статус 529",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-2",
+          "what": "Правила флота перечитываются при восстановлении связи (on.linked)",
+          "where": "host/src/modules/proxy/proxy.ts:347",
+          "why": "без слепков: кадры «изменилось» за время обрыва не догоняются — contract.ts:144-146",
+          "check": "тест: правило сменили при оборванной связи, связь принята — следующий вызов идёт по новому правилу; до правки — по старому",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-3",
+          "what": "Путь с переводом считается в числах машины и пишет сбой сбоем: время и отказ провайдера — счётчикам, сбой посреди потока — строка вызова уровня warn с причиной",
+          "where": "host/src/modules/proxy/proxy.ts:269",
+          "why": "ошибки: ветка перевода выходит до счётчиков (proxy.ts:277 против 284-285); строка вызова берёт причину только при статусе от 400 — accounts.ts:642",
+          "check": "тест: вызов через перевод — в окне счётчиков provider.n = 1; провайдер оборвал поток — строка call уровня warn с причиной. До правки 0 и info без причины",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-4",
+          "what": "serve разрезать на шаги: допуск, тело и правила, один проход к провайдеру, цикл вердикта",
+          "where": "host/src/modules/proxy/proxy.ts:193",
+          "why": "понятность: 120 строк и девять шагов в одной функции",
+          "check": "каждая функция файла не длиннее 40 строк; тесты accounts, switch, chatgpt, agy зелёные без правок",
+          "size": "M",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": [
+            "hosta-proxy-3",
+            "hosta-proxy-8"
+          ]
+        },
+        {
+          "id": "hosta-proxy-5",
+          "what": "sendJson и конверт ошибки Anthropic — в основу прокси; основа берёт из перевода только messages, countTokens и версию",
+          "where": "host/src/modules/proxy/muse/handle.ts:21",
+          "why": "граница: стрелка к стабильному — основа не зависит от переводчика (dialect.ts:6, proxy.ts:18)",
+          "check": "проверка устройства: в dialect.ts нет импорта из muse; в proxy.ts — только messages, countTokens, museVersion",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "граница",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-6",
+          "what": "Имя харнеса agy — из договора, а не из core/engine/agy.ts; гейт: модуль берёт из ядра только договор, часы и пути",
+          "where": "host/src/modules/proxy/dialect.ts:5",
+          "why": "граница: импорт устройства ядра мимо договора; гейт проверяет только «модуль → модуль»",
+          "check": "гейт импортов с новым правилом падает на dialect.ts:5 до правки и проходит после",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "граница",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-7",
+          "what": "Тесты правил: единицы «строка», «абзац», «блок», удаление, подстановка групп; обход тела Gemini",
+          "where": "host/src/modules/proxy/rules.ts:101",
+          "why": "тесты: в host/test единица только match (modules.test.ts:107, 129; iter1.test.ts:416-417); обход Gemini (dialect.ts:103-114) не зовёт ни один тест",
+          "check": "новые тесты падают, если в editUnits убрать забор разделителя или в обходе Gemini пропустить ответ инструмента",
+          "size": "S",
+          "owner": "поток 7",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-8",
+          "what": "Назвать, кто шлёт вызовы без номера сессии: в строку отказа — путь и программа отправителя",
+          "where": "host/src/modules/proxy/proxy.ts:211",
+          "why": "ошибки: 3 226 строк «без id сессии» за 24 дня, ≈140 в день; чей это вызов, из строки не видно",
+          "check": "строка журнала несёт path и agent; замер после: источник назван, число строк в день",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "безопасность",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-9",
+          "what": "Снять экспорты без читателей: flawOf, applyRules, SCOPES, headersOf",
+          "where": "host/src/modules/proxy/rules.ts:167",
+          "why": "мёртвое: у каждого одна ссылка — своё объявление (поиск по host, services, web)",
+          "check": "сборка типов и тесты зелёные; поиск имён вне своего файла — 0",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        }
+      ]
+    },
+    {
+      "name": "host/proxy-muse",
+      "path": "host/src/modules/proxy/muse",
+      "lines": 1029,
+      "job": "Переводит вызов Anthropic Messages в OpenAI Responses и поток ответа обратно — для Meta, OpenAI и ChatGPT; для Meta сам ведёт веб-поиск",
+      "gives": [
+        "messages — вызов с переводом",
+        "countTokens — оценка токенов",
+        "museVersion — версия клиента Meta",
+        "sendJson, anthropicError — общие помощники ответа",
+        "toMetaRequest, encodeSignature — читают тесты"
+      ],
+      "calledBy": [
+        "host/proxy"
+      ],
+      "calls": [
+        "host/proxy",
+        "host/core/clock.ts"
+      ],
+      "violations": [
+        {
+          "what": "Общие помощники ответа живут в переводчике, и основа прокси импортирует их отсюда",
+          "where": "host/src/modules/proxy/muse/handle.ts:61"
+        },
+        {
+          "what": "Одно имя, два смысла: Dialect — вариант перевода здесь и дверь харнеса в основе; у Creds ещё и поле dialect",
+          "where": "host/src/modules/proxy/muse/request.ts:16"
+        },
+        {
+          "what": "Импорт из ядра мимо договора: тип Clock из core/clock.ts",
+          "where": "host/src/modules/proxy/muse/handle.ts:5"
+        }
+      ],
+      "axes": {
+        "cohesion": {
+          "score": 4,
+          "why": "Одно дело — перевод; в нём же исполнение веб-поиска Meta и общие помощники ответа",
+          "where": "host/src/modules/proxy/muse/handle.ts:175-186"
+        },
+        "clarity": {
+          "score": 3,
+          "why": "Папка названа muse, а служит трём провайдерам; messages — 105 строк, разбор событий — switch на 100 строк; тела без типов (Record<string, any>)",
+          "where": "host/src/modules/proxy/muse/handle.ts:99"
+        },
+        "dups": {
+          "score": 4,
+          "why": "Текст результатов поиска собирается дважды; упаковка сниппета — в двух файлах; разбор текста отказа повторяет upstream.ts",
+          "where": "host/src/modules/proxy/muse/search.ts:80"
+        },
+        "dead": {
+          "score": 3,
+          "why": "Поля, которые пишутся и не читаются: requestedModel, metaModel, effort, responseId; экспорты EFFORTS, effortFromBudget, normalizeEffort нужны только внутри файла",
+          "where": "host/src/modules/proxy/muse/request.ts:257"
+        },
+        "errors": {
+          "score": 3,
+          "why": "Сбой после начала потока — HTTP 200 и событие error: в журнале вызов выглядит удачным; битое событие потока пропускается молча",
+          "where": "host/src/modules/proxy/muse/handle.ts:193"
+        },
+        "concurrency": {
+          "score": 4,
+          "why": "Раундов поиска не больше 8, тишина провайдера — 600 с, обрыв клиентом рвёт запрос; запись в ответ без учёта заполненного буфера",
+          "where": "host/src/modules/proxy/muse/handle.ts:127"
+        },
+        "nosnapshot": {
+          "score": 5,
+          "why": "Своих копий нет: каждый вызов переводится с нуля, версию клиента держит основа",
+          "where": "host/src/modules/proxy/muse/request.ts:270"
+        },
+        "tests": {
+          "score": 2,
+          "why": "Тысяча строк чистых функций закреплена только сквозными удачными вызовами (switch 1, 19; chatgpt 5; cache). Не покрыто: стоп-строки, ответ без потока, сбой посреди потока, квота 429 в заголовки лимита, таблица отказов, предел раундов поиска, документы и картинки, строгая схема",
+          "where": "host/test/switch.test.ts:10"
+        }
+      },
+      "score": 4,
+      "reasons": [
+        "Чистые преобразования с одним направлением зависимостей — почти готовая библиотека",
+        "Тесты закрепляют только удачный путь: шесть веток перевода без единого теста",
+        "Сбой посреди потока невидим в журнале и числах"
+      ],
+      "tasks": [
+        {
+          "id": "hosta-proxy-muse-1",
+          "what": "Тесты переводчика на его чистом входе: стоп-строка на стыке кусков, ответ без потока, сбой посреди потока, квота 429 → заголовки лимита, таблица отказов, предел 8 раундов поиска",
+          "where": "host/src/modules/proxy/muse/stream.ts:70",
+          "why": "тесты: StreamTranslator, MessageReducer, mapUpstreamError и quotaHeaders не названы ни в одном тесте",
+          "check": "новые тесты падают, если убрать придержанный хвост в textDelta (stream.ts:96-98) или ветку квоты (handle.ts:53-58)",
+          "size": "M",
+          "owner": "поток 7",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-muse-2",
+          "what": "Снять поля и экспорты без читателей: requestedModel, metaModel, effort в контексте; responseId; экспорт EFFORTS, effortFromBudget, normalizeEffort",
+          "where": "host/src/modules/proxy/muse/request.ts:257",
+          "why": "мёртвое: у каждого поля две ссылки — объявление и запись (request.ts:308-310, stream.ts:28, 119)",
+          "check": "сборка типов и тесты зелёные; поиск имён — только объявление исчезло",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-muse-3",
+          "what": "Один текст результата поиска и одна упаковка сниппета на оба пути (свежий поиск и поиск из истории)",
+          "where": "host/src/modules/proxy/muse/search.ts:80",
+          "why": "дубли: search.ts:80-84 и 104-107; упаковка — search.ts:75 и stream.ts:226",
+          "check": "тест: результат поиска, вернувшийся в истории, даёт модели тот же текст, что и свежий",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-proxy-muse-4",
+          "what": "Текст отказа провайдера разбирает одна функция — refusalText основы",
+          "where": "host/src/modules/proxy/muse/handle.ts:26",
+          "why": "дубли: тот же разбор error.message, detail — upstream.ts:61-66",
+          "check": "тест таблицы отказов из задачи 1 зелёный на общей функции",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "прочее",
+          "after": [
+            "hosta-proxy-muse-1"
+          ]
+        },
+        {
+          "id": "hosta-proxy-muse-5",
+          "what": "Развести имена: вариант перевода — не Dialect; папка названа по делу (Responses), а не по одному из трёх провайдеров",
+          "where": "host/src/modules/proxy/muse/request.ts:16",
+          "why": "дубль смысла: Dialect — dialect.ts:18 и request.ts:16, поле dialect — search.ts:11",
+          "check": "поиск: тип Dialect объявлен один раз",
+          "size": "S",
+          "owner": "поток 4",
+          "severity": "граница",
+          "after": []
+        }
+      ]
+    },
+    {
+      "name": "host/machine",
+      "path": "host/src/modules/machine",
+      "lines": 236,
+      "job": "Пять дел: папки для выбора, чтение журнала машины, числа Host раз в минуту, отправка журнала и разговоров в историю флота с уборкой файлов, ключ окружения claude",
+      "gives": [
+        "запросы machine.dirs, machine.journal, machine.metrics",
+        "вклад в запуск: CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
+        "раздел хранилища машины: места отправки файлов",
+        "удаляет отправленные файлы разговоров и вложений в папке журнала",
+        "строки журнала log_ship, metrics"
+      ],
+      "calledBy": [
+        "host/core/kernel.ts",
+        "web/screens/Machine",
+        "web/screens/Observe",
+        "web/session/Inspector",
+        "web/shell/NewSession"
+      ],
+      "calls": [
+        "services/analytics",
+        "services/obs",
+        "services/files",
+        "host/files",
+        "host/core/contract.ts",
+        "host/core/clock.ts",
+        "host/core/meter.ts",
+        "host/core/paths.ts",
+        "protocol/contracts/talk.ts"
+      ],
+      "violations": [
+        {
+          "what": "Читает и удаляет чужие файлы: файлы разговоров и вложений пишет ядро, а уборку ведёт этот модуль",
+          "where": "host/src/modules/machine/machine.ts:137"
+        },
+        {
+          "what": "Знает чужой словарь: вид строки журнала выводится из списка имён событий ядра и Keeper",
+          "where": "host/src/modules/machine/machine.ts:20"
+        },
+        {
+          "what": "Ключ окружения харнеса у модуля «машина»",
+          "where": "host/src/modules/machine/machine.ts:207"
+        },
+        {
+          "what": "Импорты из ядра мимо договора: clock.ts, meter.ts, paths.ts",
+          "where": "host/src/modules/machine/machine.ts:8"
+        }
+      ],
+      "axes": {
+        "cohesion": {
+          "score": 2,
+          "why": "Пять несвязанных дел; сам заголовок файла — «папки и журнал», отправка в историю описана второй строкой",
+          "where": "host/src/modules/machine/machine.ts:1"
+        },
+        "clarity": {
+          "score": 3,
+          "why": "Отправку ведут четыре флага: stopped, behind, shipping, again",
+          "where": "host/src/modules/machine/machine.ts:123-128"
+        },
+        "dups": {
+          "score": 3,
+          "why": "Загрузка вложений повторяет шаг модуля файлов «спросить, чего нет, и загрузить»",
+          "where": "host/src/modules/machine/machine.ts:152-157"
+        },
+        "dead": {
+          "score": 4,
+          "why": "Экспорты METRICS_MS и lineKind вне файла не читаются",
+          "where": "host/src/modules/machine/machine.ts:61"
+        },
+        "errors": {
+          "score": 3,
+          "why": "Любой свой сбой (чтение файла, разбор строки вложения) называется «история флота не приняла журнал» и держит все файлы; очередь — по имени файла: разговоры уходят после журнала Host и Keeper. Отказов истории за 24 дня — 29",
+          "where": "host/src/modules/machine/machine.ts:187-189"
+        },
+        "concurrency": {
+          "score": 3,
+          "why": "Журнал читается целыми днями и разбирается в потоке Host: полный проход 48 файлов, 109 МБ, 366 408 строк — 556 мс; запрос с редким признаком идёт по всем дням. Такт чисел без защиты от наложения при пределе запроса 120 с",
+          "where": "host/src/modules/machine/machine.ts:40-56"
+        },
+        "nosnapshot": {
+          "score": 4,
+          "why": "Места отправки — своя запись, чистится по живым файлам; числа — окно с отметкой времени. Файлы журнала Host и Keeper не убирает никто: 48 файлов за 24 дня",
+          "where": "host/src/modules/machine/machine.ts:183"
+        },
+        "tests": {
+          "score": 3,
+          "why": "Покрыто: отказ истории на час, остановка посреди отправки, пачки, папки, виды строк, числа. Не покрыто: порядок файлов в очереди, сбой загрузки вложения, строка длиннее пачки, досылка по концу хода во время идущей отправки, признаки of, since и more у журнала",
+          "where": "host/test/journal-ship.test.ts:1"
+        }
+      },
+      "score": 3,
+      "reasons": [
+        "Пять дел в одном модуле; главное по объёму — отправка в историю — в названии не значится",
+        "Разговоры в очереди отправки стоят после журнала, свой сбой выдаётся за отказ истории",
+        "Чтение журнала целыми днями в потоке Host"
+      ],
+      "tasks": [
+        {
+          "id": "hosta-machine-1",
+          "what": "Файлы разговоров в очереди отправки — первыми",
+          "where": "host/src/modules/machine/machine.ts:77",
+          "why": "ошибки: очередь по имени файла — host, keeper, talk; «конец хода — досылка сразу» (machine.ts:227-233) сначала шлёт журнал",
+          "check": "тест: недосланы три пачки журнала Host и запись конца хода — первой в историю приходит запись разговора; до правки — четвёртой",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-machine-2",
+          "what": "Свой сбой — своей строкой журнала и только о своём файле: чтение файла и разбор строки вложения не называются отказом истории",
+          "where": "host/src/modules/machine/machine.ts:187",
+          "why": "ошибки: один catch на всё; JSON.parse строки вложения без защиты — machine.ts:147",
+          "check": "тест: в файле разговора битая строка с вложением — остальные файлы уходят, строка журнала называет файл и место; до правки отправка стоит и пишет «история не приняла»",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "потеря данных",
+          "after": []
+        },
+        {
+          "id": "hosta-machine-3",
+          "what": "Журнал читается с конца файла кусками и останавливается на пределе прочитанного, а не целыми днями",
+          "where": "host/src/modules/machine/machine.ts:25",
+          "why": "конкурентность: readFile целого файла и разбор каждой строки в потоке Host; замер — 556 мс на 109 МБ",
+          "check": "замер: запрос по редкой сессии на журнале 100 МБ держит цикл Host меньше 50 мс подряд (счётчик задержки цикла); до правки — сотни мс",
+          "size": "M",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-machine-4",
+          "what": "Отправка в историю — в свой модуль: очередь, пачки, вложения, уборка; machine остаётся «папки, журнал, числа»",
+          "where": "host/src/modules/machine/machine.ts:60",
+          "why": "связность: 110 из 236 строк — другое дело со своим состоянием и таймером",
+          "check": "journal-ship.test.ts и talk.test.ts зелёные без правок утверждений; machine.ts не длиннее 130 строк",
+          "size": "M",
+          "owner": "поток 6",
+          "severity": "граница",
+          "after": [
+            "hosta-machine-1",
+            "hosta-machine-2"
+          ]
+        },
+        {
+          "id": "hosta-machine-5",
+          "what": "Вложения грузит модуль файлов: одна функция «загрузить недостающее» на оба модуля",
+          "where": "host/src/modules/machine/machine.ts:152",
+          "why": "дубли: тот же шаг — files.ts:58-62",
+          "check": "тест вложений (talk.test.ts) зелёный; filesPut в machine.ts не зовётся",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "граница",
+          "after": []
+        },
+        {
+          "id": "hosta-machine-6",
+          "what": "Ключ окружения CLAUDE_CODE_STARTUP_FAILURE_RESULTS — движку Claude",
+          "where": "host/src/modules/machine/machine.ts:207",
+          "why": "связность: ключ харнеса у модуля, который харнеса не знает; сессии agy он идёт зря",
+          "check": "тест запуска: у сессии Claude ключ есть, у сессии agy — нет",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "граница",
+          "after": []
+        },
+        {
+          "id": "hosta-machine-7",
+          "what": "У старых файлов журнала Host и Keeper появляется хозяин уборки: ушедший в историю целиком файл прошлых дней убирается тем же проходом, что файлы разговоров",
+          "where": "host/src/modules/machine/machine.ts:131",
+          "why": "предел: 48 файлов за 24 дня, ни один не убран; уборка есть только у разговоров",
+          "check": "тест: файл журнала прошлого дня, ушедший целиком, после прохода удалён, а запрос журнала за этот день отвечает из истории флота",
+          "size": "M",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-machine-8",
+          "what": "Вид строки журнала называет тот, кто её пишет (поле в строке), а не список чужих имён событий",
+          "where": "host/src/modules/machine/machine.ts:20",
+          "why": "скрытая договорённость: 12 имён событий ядра и Keeper в регулярке; переименование события молча меняет вид",
+          "check": "тест: новая строка остановки без правки machine.ts попадает в вид stop",
+          "size": "M",
+          "owner": "поток 1",
+          "severity": "граница",
+          "after": []
+        }
+      ]
+    },
+    {
+      "name": "host/shell",
+      "path": "host/src/modules/shell",
+      "lines": 302,
+      "job": "Скрипты на машине: запустить, дождаться, снять, сказать, какие оболочки есть",
+      "gives": [
+        "запросы shell.run, shell.wait, shell.kill, shell.info",
+        "константа RUN_MS — предел жизни запуска",
+        "переменная $SB_OUT скрипту; папка запуска во временной папке ОС",
+        "весть хозяйке о конце запуска",
+        "строки журнала run_start, run_end, run_kill, run_forget"
+      ],
+      "calledBy": [
+        "host/work",
+        "host/core/kernel.ts",
+        "services/mcp",
+        "web/shell/NewSession"
+      ],
+      "calls": [
+        "host/chat",
+        "host/core/contract.ts",
+        "host/core/paths.ts"
+      ],
+      "violations": [
+        {
+          "what": "Импорт из ядра мимо договора: clientPath из core/paths.ts",
+          "where": "host/src/modules/shell/shell.ts:9"
+        },
+        {
+          "what": "Скрипт получает всё окружение процесса Host",
+          "where": "host/src/modules/shell/shell.ts:166"
+        }
+      ],
+      "axes": {
+        "cohesion": {
+          "score": 4,
+          "why": "Одно дело; зависимое от ОС вынесено в os.ts",
+          "where": "host/src/modules/shell/os.ts:1"
+        },
+        "clarity": {
+          "score": 4,
+          "why": "Запись запуска держит три таймера и три признака (waited, waiting, killing) — читается, но на пределе",
+          "where": "host/src/modules/shell/shell.ts:26-35"
+        },
+        "dups": {
+          "score": 4,
+          "why": "Ответ shell.info несёт оболочки дважды: shells и found",
+          "where": "host/src/modules/shell/shell.ts:226"
+        },
+        "dead": {
+          "score": 5,
+          "why": "Лишнего не найдено: каждое имя os.ts читается",
+          "where": "host/src/modules/shell/os.ts:6"
+        },
+        "errors": {
+          "score": 3,
+          "why": "Любая ошибка чтения вывода — пустая строка в ответе («скрипт мог стереть папку»): нет доступа и слишком большой файл неотличимы от пустого вывода",
+          "where": "host/src/modules/shell/shell.ts:44-52"
+        },
+        "concurrency": {
+          "score": 3,
+          "why": "Пределы есть: жизнь запуска 6 ч, срок запроса, снятие дерева 25 с. Запуски — только в памяти: Host вышел без остановки — дерево скрипта живёт без предела, новому Host оно неизвестно, папка остаётся. Вывод пишется двумя синхронными записями на кусок и читается файлом целиком",
+          "where": "host/src/modules/shell/shell.ts:42"
+        },
+        "nosnapshot": {
+          "score": 4,
+          "why": "Снимок запуска читается с диска в момент запроса; копий состояния флота нет",
+          "where": "host/src/modules/shell/shell.ts:72-78"
+        },
+        "tests": {
+          "score": 4,
+          "why": "Покрыто: запуск, ожидание, снятие, срок запроса, $SB_OUT, stdin, весть хозяйке, остановка Host, info. Не покрыто: предел жизни (stopped), уборка через сутки, пороги файлов 256 КБ и 2 МБ, хвост вывода 200 000 знаков",
+          "where": "host/test/iter1.test.ts:389"
+        }
+      },
+      "score": 4,
+      "reasons": [
+        "Одно дело, пределы названы, ОС отделена",
+        "Запуски не переживают Host: после жёсткого выхода дерево скрипта остаётся без хозяина и предела",
+        "Ошибка чтения вывода молча становится пустым выводом"
+      ],
+      "tasks": [
+        {
+          "id": "hosta-shell-1",
+          "what": "Вывод читается хвостом файла (последние 200 000 знаков), а ошибка чтения отвечает словом",
+          "where": "host/src/modules/shell/shell.ts:44",
+          "why": "ошибки: catch без разбора превращает любой сбой в пустой вывод; файл читается целиком ради хвоста",
+          "check": "тест: файл вывода закрыт для чтения — в ответе слово отказа, не пустая строка; вывод 5 МБ — прочитано не больше хвоста",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-shell-2",
+          "what": "Запись о запуске (номер процесса, папка, хозяйка) — в раздел модуля; новый Host на старте снимает оставшиеся деревья, убирает папки и отвечает на ожидание словом killed",
+          "where": "host/src/modules/shell/shell.ts:42",
+          "why": "конкурентность: runs — только память; скрипт запущен своей группой процессов (shell.ts:166) и переживает Host, предел 6 ч умирает вместе с Host",
+          "check": "тест на стенде: Host убит без остановки при идущем запуске; новый Host — дерева нет, shell.wait отвечает killed. До правки: процесс жив, ответ no_run",
+          "size": "M",
+          "owner": "поток 6",
+          "severity": "гонка",
+          "after": []
+        },
+        {
+          "id": "hosta-shell-3",
+          "what": "Тесты пределов: жизнь запуска (stopped), уборка итога через сутки, пороги файлов $SB_OUT",
+          "where": "host/src/modules/shell/shell.ts:200",
+          "why": "тесты: ни один тест не двигает часы на 6 ч и на сутки; пороги 256 КБ и 2 МБ не названы в тестах",
+          "check": "новые тесты на часах стенда падают, если убрать таймер предела (shell.ts:200) или уборки (shell.ts:100)",
+          "size": "S",
+          "owner": "поток 7",
+          "severity": "прочее",
+          "after": []
+        }
+      ]
+    },
+    {
+      "name": "host/files",
+      "path": "host/src/modules/files",
+      "lines": 249,
+      "job": "Три дела: отправить человеку файл, выложить папку сайтом, принять файлы сообщения в папку сессии — и общий обмен с хранилищем флота для соседей",
+      "gives": [
+        "запросы file.send, site.publish",
+        "FilesApi: put, attach, take",
+        "обмен с хранилищем: sha256, storeFetch, storeGet, storePut",
+        "split — разбор строки уведомления",
+        "папка uploads/ в папке сессии и строка уведомления в тексте сообщения",
+        "строки журнала file_send, file_upload, site_publish"
+      ],
+      "calledBy": [
+        "host/chat",
+        "host/work",
+        "host/docs",
+        "host/points",
+        "host/machine",
+        "services/mcp"
+      ],
+      "calls": [
+        "services/files",
+        "services/sites",
+        "host/core/contract.ts"
+      ],
+      "violations": [
+        {
+          "what": "Служебное вместе с пользовательским: транспорт хранилища (им пользуются архив точек и отправка журнала) и выкладка сайта человека — в одном модуле",
+          "where": "host/src/modules/files/files.ts:156"
+        },
+        {
+          "what": "Договор шире нужного: split и storeFetch отданы соседям, читателей нет",
+          "where": "host/src/modules/files/contract.ts:3"
+        }
+      ],
+      "axes": {
+        "cohesion": {
+          "score": 3,
+          "why": "Три дела и общий транспорт; заголовок файла перечисляет их через запятую",
+          "where": "host/src/modules/files/files.ts:1"
+        },
+        "clarity": {
+          "score": 4,
+          "why": "Короткие функции с ясными именами; одна строка на 255 знаков",
+          "where": "host/src/modules/files/files.ts:156"
+        },
+        "dups": {
+          "score": 3,
+          "why": "«Скачать, сверить хэш, поставить на место» написано дважды; путь от клиента — третье правило рядом с двумя в core/paths.ts",
+          "where": "host/src/modules/files/files.ts:70-79"
+        },
+        "dead": {
+          "score": 3,
+          "why": "split и регулярка строки уведомления: вне файла не читаются; storeFetch в договоре без читателей",
+          "where": "host/src/modules/files/files.ts:30-37"
+        },
+        "errors": {
+          "score": 4,
+          "why": "Отказы словами, хэш сверяется до постановки файла, оборванная загрузка докачивается",
+          "where": "host/src/modules/files/store.ts:22-28"
+        },
+        "concurrency": {
+          "score": 2,
+          "why": "27 синхронных вызовов диска: выкладка сайта читает и хэширует все файлы в потоке Host, загружаемые читает второй раз, ищет размер перебором в цикле; git спрашивается spawnSync дважды с пределом 5 с. На живой машине: до 591 файла и 377 МБ за выкладку, до 37 с",
+          "where": "host/src/modules/files/files.ts:162-168"
+        },
+        "nosnapshot": {
+          "score": 5,
+          "why": "Копий нет: коммит и содержимое читаются в момент запроса",
+          "where": "host/src/modules/files/files.ts:131-137"
+        },
+        "tests": {
+          "score": 4,
+          "why": "13 эталонов: отправка, повтор, отказы, приём файлов, сайт, коммит, предел. Не покрыто: take с чужим содержимым, чистка имени файла для Windows, путь от «~», ответ хранилища 416, сайт из сотен файлов",
+          "where": "host/test/files.test.ts:1"
+        }
+      },
+      "score": 3,
+      "reasons": [
+        "Выкладка сайта держит поток Host синхронным чтением, хэшем и git — до сотен мегабайт",
+        "Служебный транспорт и пользовательская выкладка в одном модуле — против правила устава",
+        "Мёртвый разбор строки уведомления и дубль шага скачивания"
+      ],
+      "tasks": [
+        {
+          "id": "hosta-files-1",
+          "what": "Выкладка сайта не держит поток Host: чтение и хэш файлов — потоком, без второго чтения и без перебора в цикле; git — асинхронно",
+          "where": "host/src/modules/files/files.ts:162",
+          "why": "конкурентность: readFileSync и sha256 на каждый файл, второе чтение и find в цикле — files.ts:168; spawnSync — files.ts:132. Живой максимум: 591 файл, 377 МБ",
+          "check": "замер на стенде: выкладка папки 300 МБ — наибольшая задержка цикла Host меньше 50 мс; до правки — секунды",
+          "size": "M",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-files-2",
+          "what": "Одна функция «скачать по хэшу, сверить, поставить на место» для take и attach",
+          "where": "host/src/modules/files/files.ts:99",
+          "why": "дубли: те же шесть шагов — files.ts:70-79 и 99-112",
+          "check": "эталоны 8, 9, 10, 24 зелёные; filesGet зовётся в одном месте файла",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-files-3",
+          "what": "Снять split с регуляркой строки и экспорт storeFetch",
+          "where": "host/src/modules/files/files.ts:30",
+          "why": "мёртвое: импорта split нет ни в host, ни в services, ни в web; storeFetch читается только в store.ts",
+          "check": "сборка типов и тесты зелёные; поиск имён вне своих файлов — 0",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        },
+        {
+          "id": "hosta-files-4",
+          "what": "Выкладка сайта — своим модулем; модуль файлов остаётся транспортом и файлами сообщений",
+          "where": "host/src/modules/files/files.ts:121",
+          "why": "связность и правило устава «служебное отдельно от пользовательского»: транспортом пользуются точки и отправка журнала",
+          "check": "эталоны 11–14 зелёные; в модуле файлов нет запроса site.publish и вызова git",
+          "size": "M",
+          "owner": "поток 6",
+          "severity": "граница",
+          "after": []
+        },
+        {
+          "id": "hosta-files-5",
+          "what": "Путь от клиента — одно правило: files берёт его у ядра, добавляя только «от папки сессии»",
+          "where": "host/src/modules/files/files.ts:55",
+          "why": "дубли: «~», «~/…» и полный путь уже разбирает core/paths.ts:11-15",
+          "check": "тест: путь «~/x» в file.send и в shell.run приводит к одной папке",
+          "size": "S",
+          "owner": "поток 6",
+          "severity": "прочее",
+          "after": []
+        }
+      ]
+    }
+  ],
+  "council": {
+    "rounds": 0,
+    "scores": {
+      "neon": [],
+      "astra": [],
+      "fable": []
+    },
+    "dissent": ""
+  }
+}
