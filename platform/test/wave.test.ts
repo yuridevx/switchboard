@@ -1,7 +1,7 @@
 // Эталоны платформы, вторая волна: предел входа, картина для модели, пропуска и люди, вход внешнего клиента по OAuth.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Frame, type MachineRow, type PassRow, type PersonRow, READ_MS, type SessionRow } from "@sb/protocol";
-import { fleetStub, HELLO_MS, machineStub, s256 } from "../src/env.ts";
+import { fleetStub, HELLO_MS, machineStub, s256, shut } from "../src/env.ts";
 import { clientDoc, platformApi } from "../src/index.ts";
 import { ANYA, api, ask, boot, E, hangUp, host, newFleet, OLEG, page, pass, row, socket, tick, trio, YURI } from "./kit.ts";
 
@@ -31,6 +31,14 @@ describe("предел входа", () => {
     const m = await silent("/m/" + fleet + "/laptop");
     await tick(machineStub(E, fleet, "laptop"), HELLO_MS);
     expect((await m.closed).reason).toBe("hello_timeout");
+  });
+
+  it("платформа закрывает соединение только словом таблицы договора", () => {
+    const ws = { close: vi.fn() } as unknown as WebSocket;
+    shut(ws, "hello_timeout");
+    // @ts-expect-error слова нет в таблице слов закрытия — типы не пускают
+    shut(ws, "gone");
+    expect((ws.close as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual([1008, "hello_timeout"]);
   });
 
   it("вошедшее соединение предел не трогает", async () => {

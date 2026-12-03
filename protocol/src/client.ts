@@ -13,7 +13,8 @@ export interface Transport {
 
 export type LinkState = "connecting" | "open" | "closed" | "stopped";
 export interface Link {
-  send(f: Frame): void;
+  /** кадр в открытое соединение; соединения нет — кадр не уходит, ответ false: что с ним делать, решает вызывающий */
+  send(f: Frame): boolean;
   close(): void;
 }
 
@@ -60,14 +61,10 @@ export function socketLink(o: {
   /** пауза перед следующей попыткой, мс */
   onPause?: (ms: number) => void;
   WebSocket?: new (url: string) => SocketLike;
-  /** слова закрытия, после которых не переподключаемся: пропуск отозван или не принят, конверт не тот */
-  stopOn?: string[];
 }): Link {
   const WS = o.WebSocket ?? ((globalThis as any).WebSocket as new (url: string) => SocketLike);
-  const stopOn: readonly string[] = o.stopOn ?? STOP_WORDS;
   let ws: SocketLike | null = null, closed = false, tries = 0, timer: ReturnType<typeof setTimeout> | null = null;
   let ping: ReturnType<typeof setInterval> | null = null, heard = true;
-  const queue: string[] = [];
   const stopPing = () => {
     if (ping) clearInterval(ping);
     ping = null;
@@ -86,9 +83,7 @@ export function socketLink(o: {
     if (!quiet) o.onState?.("connecting");
     const s = (ws = new WS(o.url));
     s.addEventListener("open", () => {
-      tries = 0;
       s.send(JSON.stringify(o.hello));
-      for (const q of queue.splice(0)) s.send(q);
       heard = true;
       stopPing();
       ping = setInterval(() => {
@@ -106,14 +101,18 @@ export function socketLink(o: {
       // живость — только pong: входящие кадры доходят и тогда, когда наши пакеты до relay уже не доходят
       if (e.data === "pong") return void (heard = true);
       const f = typeof e.data === "string" ? parseFrame(e.data) : null;
-      if (f) o.onFrame(f);
+      if (!f) return;
+      // сервер ответил кадром — соединение принято: отсчёт пауз с начала. Открытие сокета этого не доказывает:
+      // вход, который отклоняет hello сразу за открытием, иначе получал бы клиентов без паузы
+      tries = 0;
+      o.onFrame(f);
     });
     s.addEventListener("close", (e: { reason?: string }) => {
       if (ws !== s) return;
       ws = null;
       stopPing();
       if (closed) return;
-      if (e.reason && stopOn.includes(e.reason)) {
+      if (e.reason && (STOP_WORDS as string[]).includes(e.reason)) {
         closed = true;
         o.onState?.("stopped", e.reason);
         return;
@@ -126,9 +125,9 @@ export function socketLink(o: {
   connect();
   return {
     send(f) {
-      const text = JSON.stringify(f);
-      if (ws && ws.readyState === 1) ws.send(text);
-      else queue.push(text);
+      if (!ws || ws.readyState !== 1) return false;
+      ws.send(JSON.stringify(f));
+      return true;
     },
     close() {
       closed = true;

@@ -1,5 +1,5 @@
 // Окружение Worker'а платформы и общие мелочи двух объектов.
-import { type Frame, logger, type SessionRow } from "@sb/protocol";
+import { type CloseWord, type Frame, logger, type SessionRow } from "@sb/protocol";
 import type { FleetObject } from "./fleet.ts";
 import type { MachineObject } from "./machine.ts";
 
@@ -67,7 +67,7 @@ export function send(ws: WebSocket, f: Frame): void {
 }
 
 /** Закрыть соединение словом; слово читает клиент и решает, переподключаться ли. */
-export function shut(ws: WebSocket, word: string): void {
+export function shut(ws: WebSocket, word: CloseWord): void {
   try {
     ws.close(word === "replaced" || word === "bye" ? 1000 : 1008, word);
   } catch {

@@ -50,8 +50,34 @@ export const WORDS = {
   not_found: "не найдено",
 } as const;
 export type Word = keyof typeof WORDS;
-/** Слова, которыми флот закрывает соединение навсегда: пропуск не принят или отозван, конверт не тот, пришёл второй с тем же именем. После них не переподключаются. */
-export const STOP_WORDS = ["bad_key", "revoked", "forbidden", "proto", "replaced"] as const;
+/** Слова, которыми закрывается соединение: слово читает другая сторона. stop — после него не переподключаются. */
+export const CLOSE_WORDS = {
+  /** пропуск не принят */
+  bad_key: { stop: true },
+  /** пропуск отозван */
+  revoked: { stop: true },
+  /** пропуску сюда нельзя */
+  forbidden: { stop: true },
+  /** конверт не той версии */
+  proto: { stop: true },
+  /** пришёл второй с тем же именем */
+  replaced: { stop: true },
+  /** первый кадр — не hello или кадр не разобран */
+  bad_frame: { stop: false },
+  /** соединение не представилось за отведённое время */
+  hello_timeout: { stop: false },
+  /** соединение молчит дольше двух тактов сигнала */
+  silent: { stop: false },
+  /** доступ изменился: флот отдаст новую картину новому соединению */
+  access: { stop: false },
+  /** клиент закрыл соединение сам */
+  bye: { stop: false },
+  /** клиент не дождался pong и закрыл соединение */
+  ping: { stop: false },
+} as const;
+export type CloseWord = keyof typeof CLOSE_WORDS;
+/** Слова закрытия, после которых не переподключаются. */
+export const STOP_WORDS = (Object.keys(CLOSE_WORDS) as CloseWord[]).filter((w) => CLOSE_WORDS[w].stop);
 
 /** Отказ словом: бросается в обработчике, вход превращает его в reply. */
 export class Refusal extends Error {
