@@ -3,6 +3,7 @@
 // Методы query записываются в calls; close() закрывает ввод процесса, как настоящий SDK.
 import { join } from "node:path";
 import type { Options, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
+import { PINNED } from "./pinned.ts";
 import { marks, signal } from "./signal.ts";
 import { lineReader } from "./wire.ts";
 import type { Wire } from "./wire.ts";
@@ -45,7 +46,8 @@ export class FakeQuery {
       proc.stdout.on("end", () => this.end());
       proc.on("exit", () => this.end());
       proc.on("error", () => this.end());
-      this.write({ $: "initialize", hooks: Object.keys(this.options.hooks ?? {}) });
+      const o = this.options as { sessionId?: string; resume?: string };
+      this.write({ $: "initialize", hooks: Object.keys(this.options.hooks ?? {}), session: o.sessionId ?? o.resume });
     }
     void (async () => {
       for await (const m of p.prompt) {
@@ -85,12 +87,10 @@ export class FakeQuery {
     if (x.$ === "initialized") {
       this.initDone = true;
       this.initOk({ commands: [], models: [], account: {} });
+      // ждущие вопросы разрешения процесс отдаёт в ответе на приветствие: подключившийся query() получает их без новой строки запроса
+      for (const a of x.pending ?? []) void this.ask(a);
     } else if (x.$ === "can_use_tool") {
-      const abort = new AbortController();
-      this.asking.set(x.toolUseID, abort);
-      const r = await o.canUseTool!(x.tool, x.input, { ...x.opts, signal: abort.signal, toolUseID: x.toolUseID } as never);
-      this.asking.delete(x.toolUseID);
-      this.write({ $: "permission", toolUseID: x.toolUseID, result: r });
+      await this.ask(x as never);
     } else if (x.$ === "can_use_tool_abort") {
       this.asking.get(x.toolUseID)?.abort();
     } else if (x.$ === "hook") {
@@ -104,6 +104,14 @@ export class FakeQuery {
       const r = await o.onElicitation!(x.request, { signal: new AbortController().signal, requestId: x.id });
       this.write({ $: "elicit_result", id: x.id, result: r });
     }
+  }
+
+  private async ask(x: { tool: string; input: Record<string, unknown>; toolUseID: string; opts?: Record<string, unknown> }): Promise<void> {
+    const abort = new AbortController();
+    this.asking.set(x.toolUseID, abort);
+    const r = await this.options.canUseTool!(x.tool, x.input, { ...x.opts, signal: abort.signal, toolUseID: x.toolUseID } as never);
+    this.asking.delete(x.toolUseID);
+    this.write({ $: "permission", toolUseID: x.toolUseID, result: r });
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<any, void> {
@@ -182,7 +190,7 @@ export class FakeSdk {
   /** путь к claude, как его находит Host */
   bin = "/opt/sdk/claude";
 
-  constructor(version = "0.3.321") {
+  constructor(version = PINNED) {
     this.version = version;
   }
 

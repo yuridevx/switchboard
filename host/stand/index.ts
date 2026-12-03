@@ -12,6 +12,7 @@ import type { CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
 import { FakeAgy, FakeHolders, type FakeProc, type PointAnswer } from "./holders.ts";
+import { PINNED } from "./pinned.ts";
 import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 export { probe, type Says } from "./probe.ts";
@@ -19,7 +20,7 @@ export { probe, type Says } from "./probe.ts";
 /** Секрет, с которым прокси стенда пускает вызов с таким номером разговора: сессии — секрет её позывного, разовому запуску — секрет его номера. */
 export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([...st.kernel.sessions.values()].find((s) => s.rec.sessionId === sid)?.callsign ?? sid);
 
-export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, StartError, signal, until };
+export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, PINNED, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
@@ -190,10 +191,10 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
     mkdirSync(join(home, "store"), { recursive: true });
-    const recs = o.sessions.map((r) => ({ spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? "0.3.321", stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
+    const recs = o.sessions.map((r) => ({ spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
     writeFileSync(join(home, "store", "core.json"), JSON.stringify({ sessions: recs }));
   }
-  const sdk = new FakeSdk(o.sdkVersion ?? "0.3.321");
+  const sdk = new FakeSdk(o.sdkVersion ?? PINNED);
   const holders = o.holders ?? new FakeHolders();
   const link = new FakeLink();
   const services = new FakeServices();
@@ -239,15 +240,17 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
       const taken = (turns ??= new WeakMap<object, number>());
       const p = holders.procs.get(callsign)!;
       const s = kernel.sessions.get(callsign)!;
-      p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+      // формы сообщений хода — из записи настоящего движка (сценарий tool)
+      const state = (to: string) => p.play("tool", (m) => m.subtype === "session_state_changed" && m.state === to);
+      state("running");
       await until(() => s.state === "busy", `${callsign} busy`);
       for (const e of events) p.send(e);
       // как настоящий SDK: итог хода называет номера сообщений, которые ход взял, — всё принятое процессом с прошлого хода
       const from = taken.get(p) ?? 0;
       taken.set(p, p.inputs.length);
       const uuids = p.inputs.slice(from).map((i) => i.uuid).filter((u): u is string => typeof u === "string");
-      p.send({ type: "result", subtype: "success", result, session_id: "s", ...(uuids.length ? { user_message_uuids: uuids } : {}) });
-      p.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+      p.play("tool", (m) => m.type === "result", { result, ...(uuids.length ? { user_message_uuids: uuids } : {}) });
+      state("idle");
       await until(() => s.state === "idle", `${callsign} idle`);
     },
     async stop() {

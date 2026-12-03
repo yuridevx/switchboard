@@ -1,8 +1,11 @@
 // Поддельные держатели: у каждого поддельного процесса — свой TCP на 127.0.0.1 с протоколом держателя (кадры, held.ts).
 // Команда — файл agy стенда: поднимается поддельный agy (agy.ts); любая другая — поддельный claude.
+import { randomUUID } from "node:crypto";
 import type { HoldFile, HolderApi } from "../src/core/holders.ts";
 import { AGY_BIN, FakeAgy } from "./agy.ts";
 import { FakeHeld } from "./held.ts";
+import { unknownKind } from "./pinned.ts";
+import { shape, type Scenario } from "./recorded.ts";
 import { marks, signal, until } from "./signal.ts";
 import type { Wire } from "./wire.ts";
 
@@ -28,7 +31,9 @@ export class FakeProc extends FakeHeld {
   failInit = false;
   /** состояние хода, как его показал тест: на interrupt процесс сам отдаёт result и idle */
   busy = false;
-  private asks = new Map<string, { tool: string; input: Record<string, unknown>; resolve: (r: any) => void }>();
+  /** свой разговор процесса: его называет SDK при запуске и подключении */
+  session?: string;
+  private asks = new Map<string, { tool: string; input: Record<string, unknown>; opts?: Record<string, unknown>; resolve: (r: any) => void }>();
   private waits = new Map<string, (r: any) => void>();
   private seq = 0;
   private listeners: Array<(w: Wire) => void> = [];
@@ -39,10 +44,10 @@ export class FakeProc extends FakeHeld {
     if (x.$ === "initialize") {
       this.initializes++;
       this.hookEvents = x.hooks;
+      this.session = x.session ?? this.session;
       if (this.failInit) return;
-      this.write({ $: "initialized" });
-      // ждущие разрешения — заново, с тем же toolUseID (опыт 20)
-      for (const [toolUseID, a] of this.asks) this.write({ $: "can_use_tool", tool: a.tool, input: a.input, toolUseID });
+      // ждущие вопросы разрешения — в ответе на приветствие, с тем же toolUseID, без новой строки запроса (запись attach-ask)
+      this.write({ $: "initialized", pending: [...this.asks].map(([toolUseID, a]) => ({ tool: a.tool, input: a.input, toolUseID, ...(a.opts ? { opts: a.opts } : {}) })) });
     } else if (x.$ === "user") {
       this.order.push("user");
       this.inputs.push(x.message as FakeProc["inputs"][number]);
@@ -50,9 +55,9 @@ export class FakeProc extends FakeHeld {
       this.order.push("interrupt");
       this.interrupts++;
       if (this.busy && !this.noInterrupt) {
-        // как настоящий SDK 0.3.321: итог прерванного хода называет прерывание сам
-        this.send({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", num_turns: 1, total_cost_usd: 0, session_id: "s" });
-        this.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+        // итог прерванного хода называет прерывание сам (запись interrupt)
+        this.play("interrupt", (m) => m.type === "result");
+        this.play("interrupt", (m) => m.subtype === "session_state_changed" && m.state === "idle");
       }
     } else if (x.$ === "permission") {
       const a = this.asks.get(x.toolUseID);
@@ -79,8 +84,15 @@ export class FakeProc extends FakeHeld {
     });
   }
 
-  /** Сообщение SDK из процесса (system, assistant, result…). */
+  /** Сообщение процесса в форме записи настоящего движка: поля — как у настоящего, свои — только разговор, номер сообщения и put. */
+  play(name: Scenario, pick: (m: Record<string, any>) => boolean, put: Record<string, unknown> = {}): void {
+    this.send(shape(name, pick, { session_id: this.session, uuid: randomUUID(), ...put }));
+  }
+
+  /** Сообщение SDK из процесса (system, assistant, result…). Вид, которого закреплённая версия SDK не знает, — ошибка стенда. */
   send(msg: Record<string, unknown>): void {
+    const off = unknownKind(msg);
+    if (off) throw new Error(`стенд: вида сообщения «${off}» нет в закреплённой версии SDK`);
     if (msg.type === "system" && msg.subtype === "session_state_changed") this.busy = msg.state !== "idle";
     this.write(msg);
   }
@@ -103,7 +115,7 @@ export class FakeProc extends FakeHeld {
   /** То же с опциями canUseTool от SDK: suggestions, blockedPath, title, decisionReason. */
   askWith(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>, toolUseID = `toolu_${++this.seq}`): Promise<any> {
     return new Promise((resolve) => {
-      this.asks.set(toolUseID, { tool, input, resolve });
+      this.asks.set(toolUseID, { tool, input, opts, resolve });
       this.write({ $: "can_use_tool", tool, input, toolUseID, opts });
     });
   }

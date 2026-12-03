@@ -1,6 +1,8 @@
-// Эталоны самого стенда: поддельные службы отвечают, как настоящие, — по договору. чьё: код служб (services/src/entrance.ts).
+// Эталоны самого стенда: поддельные службы отвечают, как настоящие, — по договору (чьё: код служб, services/src/entrance.ts);
+// поддельный процесс claude говорит видами и формами закреплённой версии SDK.
 import { describe, expect, it } from "vitest";
-import { FakeServices } from "../stand/index.ts";
+import { FakeHolders, FakeServices } from "../stand/index.ts";
+import { recorded } from "../stand/recorded.ts";
 
 const call = (s: FakeServices, type: string, fields: Record<string, unknown> = {}) => s.call({ type, id: "q1", trace: "t1", ...fields });
 
@@ -31,5 +33,33 @@ describe("стенд: поддельные службы по договору", 
     const s = new FakeServices();
     s.handlers["keys.list"] = () => ({ keys: [] });
     expect(await call(s, "keys.list")).toMatchObject({ ok: true, result: { keys: [] } });
+  });
+});
+
+describe("стенд: поддельный процесс говорит видами закреплённой версии SDK", () => {
+  // чьё: слово пользователя (дизайн потока 7) — подделка не шлёт того, чего настоящий движок не шлёт
+  it("сообщение вида вне списка закреплённой версии — ошибка стенда; вид из списка уходит", async () => {
+    const holders = new FakeHolders();
+    const p = await holders.addProcess("site@laptop");
+    expect(() => p.send({ type: "no_such_kind" })).toThrow("no_such_kind");
+    expect(() => p.send({ type: "system", subtype: "no_such" })).toThrow("system:no_such");
+    p.send({ type: "system", subtype: "status", status: "requesting" });
+    expect(p.buffered).toBeGreaterThan(0);
+    await holders.close();
+  });
+
+  // чьё: запись настоящего движка (host/stand/recorded) — формы сообщений хода стенд берёт из неё
+  it("сообщение в форме записи: поля — как у записанного, свои — только разговор, номер и названное тестом", async () => {
+    const holders = new FakeHolders();
+    const p = await holders.addProcess("site@laptop");
+    const sent: Array<Record<string, unknown>> = [];
+    p.send = (m) => void sent.push(m);
+    p.play("tool", (m) => m.type === "result", { result: "своё" });
+    const real = recorded("tool").messages.find((m) => m.msg.type === "result")!.msg;
+    expect(Object.keys(sent[0]!).sort()).toEqual(Object.keys(real).sort());
+    const { session_id: _s, uuid, result, ...same } = sent[0]!;
+    expect([result, uuid === real.uuid]).toEqual(["своё", false]);
+    expect(same).toEqual((({ session_id: _a, uuid: _b, result: _c, ...rest }) => rest)(real));
+    await holders.close();
   });
 });
