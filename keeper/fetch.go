@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"switchboard/keeper/hold"
 )
 
 // installed — папка готовой сборки на диске.
@@ -31,15 +33,21 @@ func (k *Keeper) installed(build int) (string, error) {
 	return dir, nil
 }
 
-// installHost — сборка плана готова на диске.
+// errNoLink — сборки нет на диске, а в плане нет ссылки: план с диска.
+var errNoLink = errors.New("сборки нет на диске и нет ссылки")
+
+// installHost — сборка плана готова на диске. План без sha256 архива не исполняется: метка на диске сверяется только с ним.
 func (k *Keeper) installHost(p plan) (string, error) {
+	if p.Host.Sha256 == "" {
+		return "", fmt.Errorf("download_failed: в плане нет sha256 архива Host %d", p.Build)
+	}
 	dir := filepath.Join(k.hostDir(), strconv.Itoa(p.Build))
 	stamp := filepath.Join(dir, "build.sha256")
-	if b, err := os.ReadFile(stamp); err == nil && (p.Host.Sha256 == "" || strings.TrimSpace(string(b)) == p.Host.Sha256) {
+	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == p.Host.Sha256 {
 		return dir, nil
 	}
 	if p.Host.URL == "" {
-		return "", fmt.Errorf("download_failed: сборки %d нет на диске и нет ссылки", p.Build)
+		return "", errNoLink
 	}
 	os.RemoveAll(dir)
 	b, err := k.fetch(fmt.Sprintf("Host %d", p.Build), p.Host)
@@ -154,15 +162,15 @@ func (k *Keeper) setup(dir string) error {
 	x := exec.Command(c[0], c[1:]...)
 	var out bytes.Buffer
 	x.Dir, x.WaitDelay, x.Stdout, x.Stderr = dir, waitDelay, &out, &out
-	t := newTree(x, false)
+	t := hold.NewTree(x, false)
 	err := x.Start()
 	if err == nil {
-		t.adopt(x.Process)
-		stop := context.AfterFunc(ctx, t.kill) // снятие — только после adopt: дерево уже известно
+		t.Adopt(x.Process)
+		stop := context.AfterFunc(ctx, t.Kill) // снятие — только после adopt: дерево уже известно
 		err = x.Wait()
 		stop()
 	}
-	t.reap()
+	t.Reap()
 	if ctx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("setup_failed: npm ci не завершился за %v", k.o.Stop)
 	}

@@ -88,6 +88,8 @@ jobs:
           SB2_KEY: ${{ vars.SB2_KEY }}
           SB2_MODEL: ${{ vars.SB2_MODEL }}
           SB2_SWITCH: ${{ vars.SB2_SWITCH }}
+          # модель проверок движка agy из каталога аккаунтов Antigravity; не задана — умолчание списка (tools/fleet/list.mjs)
+          SB2_AGY_MODEL: ${{ vars.SB2_AGY_MODEL }}
           MACHINES: ${{ vars.SB2_MACHINES }}
           SB2_STEPS: ${{ runner.temp }}/steps.jsonl
         run: node tools/fleet/live.mjs $FLEET ci $MACHINES

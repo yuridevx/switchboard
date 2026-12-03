@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Ready, Refusal, sessionStop } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
-import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
+import { FakeHolders, serialOf, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -44,13 +44,13 @@ describe("план v2: запуск Host", () => {
   });
 
   // устав: «система ловит» — останавливает и пишет в журнал с причиной
-  it("процесс у держателя без сессии убит, в журнале orphan_kill с позывным", async () => {
+  it("процесс у держателя без сессии убит, в журнале orphan_kill с номером сессии из записи о процессе", async () => {
     const holders = new FakeHolders();
     const ghost = await holders.addProcess("ghost@laptop");
     // в базе есть своя сессия: пустая база при живых процессах — отказ старта, а не снятие (эталон 4 хранилища)
     st = await stand({ holders, sessions: [{ callsign: "own@laptop", stopped: true }] });
     expect(ghost.alive).toBe(false);
-    expect(logged("orphan_kill")[0]).toMatchObject({ callsign: "ghost@laptop" });
+    expect(logged("orphan_kill")[0]).toMatchObject({ serial: serialOf("ghost@laptop") });
     expect(String(logged("orphan_kill")[0]!.why)).toContain(String(ghost.pid));
   });
 
@@ -181,7 +181,7 @@ describe("план v2: стоп и старт сессии", () => {
     const sid = lead.rec.sessionId;
     expect(await st.request("session.stop", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
     expect([lead.state, wing.state, lead.rec.stopped]).toEqual(["stopped", "stopped", true]);
-    expect(st.holders.procs.has("lead@laptop")).toBe(false);
+    expect(st.holders.procs.get("lead@laptop")?.alive ?? false).toBe(false);
     expect(await st.request("session.start", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
     await until(() => lead.state === "idle" && wing.state === "idle", "пара запущена");
     expect((st.sdk.last("lead@laptop")!.options as any).resume).toBe(sid);
@@ -206,6 +206,8 @@ describe("план v2: стоп и старт сессии", () => {
     st = await stand();
     const { s } = await st.open("site");
     await st.request("session.stop", { to: CS }, PULT);
+    // держатель уходит, когда хозяин подтвердил выход
+    await until(() => !st!.holders.procs.has(CS), "держатель остановленного процесса вышел");
     st.holders.failInitNext = 2;
     const starting = st.request("session.start", { to: CS }, PULT);
     await until(() => st!.holders.procs.get(CS)?.initializes === 1, "первый процесс");

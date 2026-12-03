@@ -13,17 +13,22 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"switchboard/keeper/hold"
 )
 
 // selfUpdate — файл Keeper из плана; true — файл подменён, keeper выходит.
 func (k *Keeper) selfUpdate(p plan) bool {
-	if p.Keeper.Sha256 == "" || p.Keeper.Sha256 == k.selfSha {
+	if p.Keeper.Sha256 == k.selfSha || p.Keeper.Sha256 != "" && p.Keeper.URL == "" { // свой файл тот же; план с диска — без ссылки: подмену принесёт план флота
 		return false
 	}
 	failed := func(why string) bool {
 		k.fault("keeper_failed", "build", p.Build, "why", why)
 		k.ledger("keeper.failed", fmt.Sprintf("Keeper %d — %s", p.Build, why), map[string]any{"build": p.Build})
 		return false
+	}
+	if p.Keeper.Sha256 == "" {
+		return failed("download_failed: в плане нет sha256 файла Keeper")
 	}
 	b, err := k.fetch(fmt.Sprintf("Keeper %d", p.Build), p.Keeper)
 	if k.ctx.Err() != nil {
@@ -43,7 +48,7 @@ func (k *Keeper) selfUpdate(p plan) bool {
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.Stop)
 	check := exec.CommandContext(ctx, bin, "version")
 	check.WaitDelay = waitDelay
-	detached(check) // своя группа, без окна: у службы консоли нет
+	hold.Detached(check) // своя группа, без окна: у службы консоли нет
 	out, err := check.Output()
 	late := ctx.Err() == context.DeadlineExceeded
 	cancel()

@@ -1,7 +1,7 @@
 // Ядро Host: реестр модулей, старт и остановка, связь, вход запросов и кадров, сборка опций запуска, Host глазами модуля.
 import { Spec as SessionDoc } from "@sb/protocol";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -72,6 +72,9 @@ export type KernelOptions = {
   /** куда сказать «готов»: строка в stdout процесса, её читает Keeper */
   ready?: (line: Ready) => void;
 };
+
+/** длина корня секретов машины, байт */
+const ROOT_BYTES = 32;
 
 export class StartError extends Error {
   readonly reasons: string[];
@@ -164,7 +167,7 @@ export class Kernel {
     this.sdk = o.sdk;
     // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
     this.version = o.sdkVersion;
-    this.holders = new Holders(o.holders);
+    this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
     this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
@@ -250,16 +253,24 @@ export class Kernel {
   /** корень секретов: случайное число этого Host */
   private root?: Buffer;
 
-  /** Секрет названного — из корня секретов: хранить его не надо, после перезапуска Host он тот же, и процессы, пережившие подмену, с ним узнаются.
-   *  Корень — свой файл с доступом только владельцу: создаётся при первой надобности, от пропуска машины не зависит. */
+  /** Секрет названного — из корня секретов: хранить его не надо, после перезапуска Host он тот же, и процессы, пережившие подмену, с ним узнаются. */
   secret(name: string): string {
-    if (!this.root) {
-      const file = join(this.o.home, "secret");
-      if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString("hex"), { mode: 0o600 });
-      chmodSync(file, 0o600);
-      this.root = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
+    return createHmac("sha256", (this.root ??= this.readRoot())).update(name).digest("base64url");
+  }
+
+  /** Корень — свой файл с доступом только владельцу: создаётся при первом старте, от пропуска машины не зависит. Новый файл встаёт
+   *  переименованием: оборванной записи на его месте не бывает. Короткий корень — пустой или битый файл — дал бы вычислимые секреты
+   *  сессий: Host не стартует, файл не трогает, чинит агент. */
+  private readRoot(): Buffer {
+    const file = join(this.o.home, "secret");
+    if (!existsSync(file)) {
+      writeFileSync(`${file}.tmp`, randomBytes(ROOT_BYTES).toString("hex"), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
     }
-    return createHmac("sha256", this.root).update(name).digest("base64url");
+    chmodSync(file, 0o600);
+    const root = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
+    if (root.length < ROOT_BYTES) this.refuseStart([`корневой секрет машины ${file}: ${root.length} байт вместо ${ROOT_BYTES} — файл пуст или побит; Host его не пересоздаёт, чинит агент`]);
+    return root;
   }
 
   private env(extra?: Record<string, string>): Record<string, string | undefined> {
@@ -412,10 +423,17 @@ export class Kernel {
     this.log.info("host_start", { build: this.o.build, sdk: this.version, modules: this.mods.map((m) => m.name) });
     this.ownEnv();
     this.refuseStart(this.gate());
-    const files = this.holders.files();
+    this.root = this.readRoot();
+    // записи о процессах: к держателю этой загрузки и этого протокола подключаются; запись прежней загрузки — процесс мёртв; запись другого
+    // протокола (прежняя сборка) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего не запускается
+    const seen = this.holders.records();
+    const files = seen.flatMap((r) => r.file ?? []);
+    const foreign = new Map(seen.flatMap((r) => (r.off?.word === "foreign" ? [[r.id, r.off.why] as const] : [])));
+    for (const r of seen) if (r.off) this.log.warn("holder_skipped", { serial: r.id, word: r.off.word, why: `${r.off.why} — к держателю не подключаюсь` });
     const recs = this.disk.records();
     // база пуста, а процессы сессий живы: стёртая или неперенесённая база — Host принял бы их за чужие и снял
-    if (!recs.length && files.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${files.map((f) => f.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
+    const alive = seen.filter((r) => r.off?.word !== "stale");
+    if (!recs.length && alive.length) this.refuseStart([`в базе нет ни одной сессии, а у держателей живые процессы (${alive.map((r) => r.id).join(", ")}): хранилище стёрто или не перенесено — процессы не тронуты, чинит агент`]);
     // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
     // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
     this.talk.sync();
@@ -433,9 +451,13 @@ export class Kernel {
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped);
     this.connect();
     const work = [
-      ...files.filter((f) => !live.some((s) => s.callsign === f.id)).map((f) => this.killOrphan(f)),
+      ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map((f) => this.killOrphan(f)),
       ...live.map(async (s) => {
-        const held = files.find((f) => f.id === s.callsign);
+        // запись по договору главнее чужой: от прежнего держателя мог остаться неубранный файл. Запись прежней сборки лежит под
+        // позывным, нынешней — под постоянным номером сессии
+        const held = files.find((f) => f.id === s.rec.serial);
+        const why = held ? undefined : (foreign.get(s.rec.serial) ?? foreign.get(s.callsign));
+        if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
         quiet(s.launch(held ? "attach" : "resume"));
         await s.settled();
         // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора
@@ -449,10 +471,11 @@ export class Kernel {
 
   /** Процесс без хозяина — его нет в списке сессий или сессия на нём не поднялась: kill, старт ждёт его выхода с пределом. */
   private async killOrphan(f: HoldFile, why = "не в списке сессий"): Promise<void> {
-    this.log.warn("orphan_kill", { callsign: f.id, why: `процесс ${f.id} (pid ${f.pid}): ${why} — kill` });
+    const callsign = [...this.sessions.values()].find((s) => s.rec.serial === f.id)?.callsign;
+    this.log.warn("orphan_kill", { serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
     const h = this.holders.connect(f);
     h.destroy();
-    await within<unknown>(this.clock, h.exited, KILL_MS, () => this.log.warn("orphan_late", { callsign: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }));
+    await within<unknown>(this.clock, h.exited, KILL_MS, () => this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }));
     h.detach();
   }
 
@@ -464,7 +487,7 @@ export class Kernel {
     const onState = (st: LinkState) => this.onLink(st);
     this.link = this.o.connect
       ? this.o.connect({ onFrame, onState })
-      : socketLink({ url: `${base.replace(/^http/, "ws")}/m/${fleet}/${this.machine}`, hello: { type: "hello", proto: PROTO, key, role: "host" }, onFrame, onState, stopOn: ["bad_key", "revoked", "forbidden", "proto", "replaced"] });
+      : socketLink({ url: `${base.replace(/^http/, "ws")}/m/${fleet}/${this.machine}`, hello: { type: "hello", proto: PROTO, key, role: "host" }, onFrame, onState });
   }
 
   private onLink(state: LinkState): void {
@@ -484,8 +507,7 @@ export class Kernel {
   /** Кадр в соединение; нет соединения — не уходит: строки сессий уйдут снимком при открытии. */
   send(f: Frame): boolean {
     if (!this.link || !this.accepted) return false;
-    this.link.send(f);
-    return true;
+    return this.link.send(f);
   }
 
   private onFrame(f: Frame): void {
@@ -498,7 +520,10 @@ export class Kernel {
       return;
     }
     if (f.id) {
-      const work = this.serve(f).then((r) => void this.link?.send({ ...r, to: f.from }));
+      const work = this.serve(f).then((r) => {
+        // соединение оборвалось, пока запрос исполнялся: ответ не уходит — спросивший получит отказ своим пределом
+        if (!this.link?.send({ ...r, to: f.from })) this.log.warn("reply_lost", { why: `ответ на ${f.type} не ушёл: соединения с флотом нет`, trace: f.trace });
+      });
       this.inflight.add(work);
       void work.finally(() => this.inflight.delete(work));
       return;
