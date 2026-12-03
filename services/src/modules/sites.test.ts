@@ -139,6 +139,84 @@ describe("сайты: адрес", () => {
   });
 });
 
+// чьё: слово ведущего программы «качество по модулям» (тикет «удалить сайт может только его хозяин или админ», 3 дек.)
+describe("сайты: хозяин", () => {
+  const ALIEN = "alien@laptop";
+  /** Флот с выложенным сайтом inbox проекта «site» и строкой в его базе; рядом — сессия того же проекта и сессия чужого. */
+  async function owned(): Promise<{ s: Stand; url: string }> {
+    const s = await fleet();
+    s.state.sessions.push(session(CODER, "site"), session(ALIEN, "game"));
+    const { url } = (await put(s)).result!;
+    await sql(s, url, "CREATE TABLE votes (n INTEGER)");
+    await sql(s, url, "INSERT INTO votes VALUES (1)");
+    return { s, url };
+  }
+  const remove = (s: Stand, as: string, name = "inbox") => (as.includes("@") ? s.ask("site.remove", { name }, "klaptop", as) : s.ask("site.remove", { name }, as));
+  /** Сайт цел: файлы, база и имя на месте. */
+  async function intact(s: Stand, url: string): Promise<void> {
+    expect(await (await page(s, url, "/site.css")).text()).toBe("h1 { color: teal }");
+    expect(await sql(s, url, "SELECT n FROM votes")).toEqual({ rows: [{ n: 1 }] });
+    expect(((await s.ask("site.get", { name: "inbox" })).result as { url: string }).url).toBe(url);
+  }
+
+  it("чужой сайт не удалить: сессия другого проекта, сессия без проекта и участник не-админ получают not_owner с именем хозяина — файлы, база и имя на месте", async () => {
+    const { s, url } = await owned();
+    // сессии стоят на машине админа и несут его признак: хозяевами он их не делает
+    for (const as of [ALIEN, "loner@laptop", "kanya1"]) {
+      const r = await remove(s, as);
+      expect([as, r.ok, r.error]).toEqual([as, false, "not_owner"]);
+      expect(r.why).toContain(CS);
+    }
+    await intact(s, url);
+  });
+
+  it("сайт удаляет сессия его проекта", async () => {
+    const { s, url } = await owned();
+    expect((await remove(s, CODER)).result).toEqual({ removed: true });
+    const gone = await page(s, url, "/");
+    expect(gone.status).toBe(404);
+    await gone.text();
+  });
+
+  it("сайт удаляет админ флота со своего устройства", async () => {
+    const { s } = await owned();
+    expect((await remove(s, "kyura1")).result).toEqual({ removed: true });
+    expect(await s.ask("site.get", { name: "inbox" })).toMatchObject({ ok: false, error: "no_site" });
+  });
+
+  it("сайт сессии без проекта удаляет только она сама и админ", async () => {
+    const s = await fleet();
+    s.state.sessions.push(session("stray@laptop"));
+    await put(s, { callsign: "loner@laptop" });
+    expect(await remove(s, "stray@laptop")).toMatchObject({ ok: false, error: "not_owner" });
+    expect((await remove(s, "loner@laptop")).result).toEqual({ removed: true });
+  });
+
+  it("адрес документов проекта удаляет только админ: сессии проекта и автору страницы — not_owner, страница на месте", async () => {
+    const s = await fleet();
+    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
+    const url = ((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url;
+    expect(await remove(s, CS, "docs-site")).toMatchObject({ ok: false, error: "not_owner" });
+    expect((await page(s, url, "/plan.html")).status).toBe(200);
+    expect((await remove(s, "kyura1", "docs-site")).result).toEqual({ removed: true });
+  });
+
+  it("база сайта — хозяевам: чужая сессия и участник не-админ в неё не пишут и не читают; сессия проекта, автор страницы документа и админ — да", async () => {
+    const { s, url } = await owned();
+    const db = (as: string, q: string, name = "inbox") => (as.includes("@") ? s.ask("site.db", { name, sql: q }, "klaptop", as) : s.ask("site.db", { name, sql: q }, as));
+    for (const as of [ALIEN, "loner@laptop", "kanya1"]) {
+      expect([as, (await db(as, "DELETE FROM votes")).error]).toEqual([as, "not_owner"]);
+      expect([as, (await db(as, "SELECT n FROM votes")).error]).toEqual([as, "not_owner"]);
+    }
+    await intact(s, url);
+    for (const as of [CS, CODER, "kyura1"]) expect([as, (await db(as, "SELECT n FROM votes")).result]).toEqual([as, { rows: [{ n: 1 }] }]);
+    // комментарии к странице документа читает и отвечает на них сессия проекта; чужой — отказ
+    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
+    expect((await db(CODER, "SELECT count(*) AS n FROM sb_comments", "docs-site")).result).toEqual({ rows: [{ n: 0 }] });
+    expect(await db(ALIEN, "DELETE FROM sb_comments", "docs-site")).toMatchObject({ ok: false, error: "not_owner" });
+  });
+});
+
 describe("сайты: база и панель", () => {
   it("эталон 5 · одна база: строку сессии читает страница, строку страницы — сессия; ошибка SQL — отказ словом", async () => {
     const s = await fleet();
