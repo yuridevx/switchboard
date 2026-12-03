@@ -1,0 +1,2313 @@
+{
+ "group": "svcb",
+ "commit": "d49dd263d63a4d4ac63834a907e0c64aff76ebee",
+ "modules": [
+  {
+   "name": "services/mcp",
+   "path": "services/src/modules/mcp",
+   "lines": 572,
+   "job": "Сервер MCP флота: инструменты из договора запросов, чистка ответа для модели и тексты справки; вызов идёт общим входом служб",
+   "gives": [
+    "вход HTTP /mcp (mcp)",
+    "tools, toolsWithin, toolName",
+    "lean, toolContent",
+    "unauthorized, CORS",
+    "RULES, RULES_OUT, GUIDES — пять страниц справки fleet://guide/*"
+   ],
+   "calledBy": [
+    "services/core/index",
+    "host/core/kernel",
+    "внешний Claude по пропуску человека"
+   ],
+   "calls": [
+    "services/core/entrance",
+    "services/core/env",
+    "services/analytics",
+    "protocol/define",
+    "protocol/tools",
+    "platform/contract"
+   ],
+   "violations": [
+    {
+     "what": "lean знает устройство чужих записей: списки служебных полей событий SDK и записей разговора заведены в сервере инструментов, а формат принадлежит договору разговора",
+     "where": "services/src/modules/mcp/mcp.ts:54"
+    },
+    {
+     "what": "toolContent знает форму ответа запроса shell — files[].base64 и имена картинок",
+     "where": "services/src/modules/mcp/mcp.ts:84"
+    },
+    {
+     "what": "справка о «Фабрике» и «Документах» (230 строк) живёт в mcp, а не у модулей-хозяев: знание о чужом модуле правится в третьем месте",
+     "where": "services/src/modules/mcp/guide.ts:142"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "три дела в папке: сервер JSON-RPC, чистка ответа для модели (lean, toolContent — 45 строк) и 382 строки справки о других модулях",
+     "where": "services/src/modules/mcp/mcp.ts:65"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "mcp() — 82 строки с вложенной answer() на шесть методов; имя SERVICE здесь — множество полей, в модуле page — регулярное выражение",
+     "where": "services/src/modules/mcp/mcp.ts:108"
+    },
+    "dups": {
+     "score": 4,
+     "why": "свой помощник json()+CORS — один из четырёх в службах (вход, OAuth, сайты, mcp)",
+     "where": "services/src/modules/mcp/mcp.ts:97"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого не найдено: каждый экспорт читают вход или тесты",
+     "where": "services/src/modules/mcp/mcp.ts:17"
+    },
+    "errors": {
+     "score": 3,
+     "why": "schemaOf молча подменяет схему инструмента на {type:\"object\"}, если она не строится: модель получает инструмент без параметров, в журнале — ничего",
+     "where": "services/src/modules/mcp/mcp.ts:23"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "пачка сообщений исполняется разом без предела на число вызовов; каждый вызов держит предел входа 120 с",
+     "where": "services/src/modules/mcp/mcp.ts:183"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "состояния нет, инструменты строятся из договора на каждый запрос; справка — текст о чужих модулях, сверяется тестом только по именам инструментов",
+     "where": "services/src/modules/mcp/guide.ts:376"
+    },
+    "tests": {
+     "score": 4,
+     "why": "22 теста в трёх файлах (mcp, comms, wave). Не покрыто: негодная схема инструмента; отозванный пропуск внутри tools/call → 401; неизвестный метод; пустая пачка",
+     "where": "services/src/modules/mcp.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "своих инструментов и состояния нет: всё из договора и общего входа",
+    "чистка ответа знает чужие форматы — записей разговора и ответа shell",
+    "негодная схема инструмента глотается запасным режимом"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-mcp-1",
+     "what": "Убрать запасную схему {type:\"object\"} в schemaOf: негодная схема инструмента роняет сборку списка, а не уходит модели пустой",
+     "where": "services/src/modules/mcp/mcp.ts:19",
+     "why": "ошибки: запасной режим вместо «система ловит» (mcp.ts:23)",
+     "check": "тест «у каждого инструмента договора схема строится, негодная схема — исключение»: с подменённой негодной схемой tools() сейчас отвечает {type:\"object\"}, после — бросает",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-mcp-2",
+     "what": "Списки служебных полей записи разговора (RECORD_SERVICE, isRecord) отдать владельцу формата — договору разговора: функция «запись для модели» рядом с TalkRecord, сервер инструментов зовёт её",
+     "where": "services/src/modules/mcp/mcp.ts:57",
+     "why": "граница: знание чужого устройства (mcp.ts:59 против protocol/src/contracts/talk.ts)",
+     "check": "тест: новое служебное поле, добавленное в TalkRecord с пометкой, пропадает из ответа инструмента без правки mcp.ts (сейчас остаётся)",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-mcp-3",
+     "what": "Разнести mcp() на разбор запроса HTTP с проверкой пропуска и диспетчер методов JSON-RPC — две функции верхнего уровня",
+     "where": "services/src/modules/mcp/mcp.ts:108",
+     "why": "понятность: функция в 82 строки с вложенной функцией и общим замыканием",
+     "check": "замер: самая длинная функция mcp.ts 82 строки → не больше 45; 22 теста проходят",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "svcb-mcp-1"
+     ]
+    },
+    {
+     "id": "svcb-mcp-4",
+     "what": "Тесты на непокрытые ветки сервера: отозванный пропуск в tools/call → 401, неизвестный метод → −32601, пустая пачка → 400",
+     "where": "services/src/modules/mcp.test.ts:1",
+     "why": "тесты: три ветки отказа без теста (mcp.ts:165, :175, :181)",
+     "check": "три новых теста; мутация каждой ветки (убрать строку) роняет свой тест",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/reach",
+   "path": "services/src/modules/reach",
+   "lines": 467,
+   "job": "Позвать человека на его устройства (веб-пуш и Telegram) и принять его ответ из Telegram в сессию — два дела в одном файле",
+   "gives": [
+    "запросы reach.send, reach.key, reach.subscribe, reach.devices, reach.remove, reach.telegram, reach.bot",
+    "вход HTTP /telegram/<флот>",
+    "sendTo, Sender — соседям",
+    "таблицы devices, threads, codes, bot, tg, sent",
+    "webpush: encrypt, vapid, publicKey, b64u, unb64u, MAX_PLAIN"
+   ],
+   "calledBy": [
+    "services/core/index",
+    "services/core/entrance",
+    "services/obs",
+    "services/factory",
+    "web/screens",
+    "web/shell",
+    "services/mcp"
+   ],
+   "calls": [
+    "services/core/records",
+    "services/core/env",
+    "platform/contract",
+    "Telegram API",
+    "службы веб-пуша"
+   ],
+   "violations": [
+    {
+     "what": "вход без пропуска /telegram/<любое имя> открывает записи <имя>/reach — объект с семью таблицами заводится до проверки секрета",
+     "where": "services/src/modules/reach/reach.ts:208"
+    },
+    {
+     "what": "вызовы платформы на пути вебхука идут без предела (alive, deliver ×2), тогда как общий вход ставит на них предел",
+     "where": "services/src/modules/reach/reach.ts:236"
+    },
+    {
+     "what": "адрес устройства человека собирается строкой `telegram${person}` — форма адреса принадлежит протоколу",
+     "where": "services/src/modules/reach/reach.ts:199"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "исходящие оповещения (пуш, сообщение бота) и входящий мост Telegram → сессия (вебхук, привязка чата, кнопки ответа) в одном файле на 406 строк",
+     "where": "services/src/modules/reach/reach.ts:203"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "telegram() — 100 строк, девять ранних выходов; tell() зовёт сама себя флагом again",
+     "where": "services/src/modules/reach/reach.ts:203"
+    },
+    "dups": {
+     "score": 3,
+     "why": "устройство удаляется в четырёх местах, и чистят они по-разному: при 403 и отозванном пропуске строки tg, threads и sent чата остаются; base64url написан здесь и ещё в двух модулях",
+     "where": "services/src/modules/reach/reach.ts:145"
+    },
+    "dead": {
+     "score": 4,
+     "why": "колонка tg.forum пишется при привязке и никем не читается; запасной адрес отправителя пушей mailto:fleet@example.com",
+     "where": "services/src/modules/reach/reach.ts:269"
+    },
+    "errors": {
+     "score": 3,
+     "why": "тема удалена — модуль сам удаляет запись и повторяет отправку (самопочинка); тело вебхука разбирается вне try: битое тело даёт 500 и повтор доставки, который сам код называет двойным вводом",
+     "where": "services/src/modules/reach/reach.ts:212"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "три вызова платформы без предела на пути вебхука; отметка реакции — таймер 1 с в waitUntil",
+     "where": "services/src/modules/reach/reach.ts:295"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "threads: «позывной → тема» без срока — сессию переименовали или убрали, строка живёт до удаления чата; bot.name — имя бота на момент настройки. Хорошо: пропуск устройства сверяется с платформой при каждой отправке",
+     "where": "services/src/modules/reach/reach.ts:17"
+    },
+    "tests": {
+     "score": 4,
+     "why": "20 тестов. Не покрыто: удалённая тема → новая тема и повтор; укорачивание длинного пуша (fit); битое тело вебхука; чистка tg/threads/sent при 403",
+     "where": "services/src/modules/reach.test.ts:1"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "два дела в одном файле: позвать человека и принять его ответ",
+    "удаление устройства в четырёх местах с разной чисткой — сироты в трёх таблицах",
+    "путь вебхука: разбор тела вне try и вызовы платформы без предела"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-reach-1",
+     "what": "Одно удаление устройства: функция forget(устройство) стирает devices и — у чата — tg, threads, sent; её зовут все четыре места",
+     "where": "services/src/modules/reach/reach.ts:87",
+     "why": "дубли: четыре удаления, полное только одно (reach.ts:87, :145, :316, :369)",
+     "check": "тест: бот заблокирован в чате (403) → строк этого чата в tg, threads и sent — 0 (сейчас остаются)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-reach-2",
+     "what": "Вебхук Telegram: разбор тела — внутрь try; не JSON → 200 и строка журнала",
+     "where": "services/src/modules/reach/reach.ts:212",
+     "why": "ошибки: исключение даёт 500, Telegram повторяет доставку (reach.ts:212–213)",
+     "check": "тест: POST не-JSON с верным секретом → 200 и строка «Telegram: отказ» (сейчас исключение)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-reach-3",
+     "what": "Вызовы платформы на пути вебхука (alive, deliver) — под общим пределом within, как во входе служб",
+     "where": "services/src/modules/reach/reach.ts:198",
+     "why": "конкурентность: операция без предела (reach.ts:198, :236, :295 против entrance.ts:99)",
+     "check": "тест на часах теста: deliver платформы не отвечает → вебхук отвечает 200 и ставит отметку «никого» по пределу (сейчас висит)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "svcb-reach-4",
+     "what": "Убрать колонку tg.forum: пишется, не читается",
+     "where": "services/src/modules/reach/reach.ts:20",
+     "why": "мёртвое: поле без читателя (reach.ts:20, :269)",
+     "check": "typecheck и тест привязки группы проходят; поиск слова forum в reach.ts — только проверка is_forum до приёма кода",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-reach-5",
+     "what": "Вынести входящий Telegram (вебхук, чей чат, чья сессия) в свой файл модуля; отправка остаётся в reach.ts",
+     "where": "services/src/modules/reach/reach.ts:153",
+     "why": "связность и понятность: 406 строк, функция в 100 строк",
+     "check": "замер: reach.ts 406 → не больше 230 строк, самая длинная функция — не больше 50; 20 тестов проходят",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "svcb-reach-1",
+      "svcb-reach-2",
+      "svcb-reach-3",
+      "svcb-reach-4"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "services/analytics",
+   "path": "services/src/modules/analytics",
+   "lines": 373,
+   "job": "История флота в ClickHouse: принять журналы и разговоры машин, отдать их чтением и посчитать расход — три дела под именем «аналитика»",
+   "gives": [
+    "запросы analytics.query, analytics.state, log.write, log.query, session.history, talk.find",
+    "line, toolLine, spoken — соседям",
+    "readTalk, costOf — тестам, мимо договора",
+    "таблицы ClickHouse sb2_log и sb2_talk"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/mcp",
+    "services/hooks",
+    "services/keys",
+    "services/factory",
+    "services/strategy",
+    "services/docs",
+    "host/core/journal",
+    "web/screens"
+   ],
+   "calls": [
+    "services/prefs",
+    "services/core/env",
+    "platform/contract",
+    "protocol/contracts/talk",
+    "ClickHouse"
+   ],
+   "violations": [
+    {
+     "what": "отбор «переписка с людьми» ищет в сырой записи текст 'reach_send' — имя инструмента другого модуля строкой; запись, где слово просто упомянуто в ответе, считается письмом человеку",
+     "where": "services/src/modules/analytics/analytics.ts:59"
+    },
+    {
+     "what": "одно понятие под двумя именами: модуль analytics владеет запросами истории session.history, talk.find, log.*, а шапка называет его «История»",
+     "where": "services/src/modules/analytics/analytics.ts:1"
+    },
+    {
+     "what": "тесты берут readTalk и costOf из файла реализации мимо договора модуля",
+     "where": "services/src/modules/talk.test.ts:6"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "приём (log.write), чтение истории (три запроса), расход и состояние — в одном файле на 370 строк",
+     "where": "services/src/modules/analytics/analytics.ts:196"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "имя модуля не совпадает с делом; запросы SQL — строками внутри обработчиков по 30–40 строк",
+     "where": "services/src/modules/analytics/analytics.ts:296"
+    },
+    "dups": {
+     "score": 2,
+     "why": "обёртка «подключён ли ClickHouse → завести таблицу → запрос → ошибку в analytics_unavailable» повторена пять раз (слово отказа — 11 раз в файле); список машин строкой — три раза; помощник data — дважды",
+     "where": "services/src/modules/analytics/analytics.ts:210"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого не найдено",
+     "where": "services/src/modules/analytics/analytics.ts:13"
+    },
+    "errors": {
+     "score": 3,
+     "why": "log.write молча отбрасывает строки не формы записи: ни счёта в ответе, ни строки журнала — запись разговора с новым полем пропадёт из истории незаметно",
+     "where": "services/src/modules/analytics/analytics.ts:263"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "у запроса к ClickHouse предел 30 с; talk.find и analytics.state читают таблицу флота с FINAL без окна времени — растут вместе с историей",
+     "where": "services/src/modules/analytics/analytics.ts:312"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "created — память экземпляра о заведённых таблицах без признака устаревания; цены и владельцы машин читаются вживую на каждый запрос",
+     "where": "services/src/modules/analytics/analytics.ts:126"
+    },
+    "tests": {
+     "score": 4,
+     "why": "20 тестов (analytics, log, talk, wave). Не покрыто: пачка со строкой не формы записи; log.query по уровню и before; analytics.state при отказе ClickHouse",
+     "where": "services/src/modules/talk.test.ts:1"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "пять копий одной обёртки запроса к ClickHouse",
+    "потерянная при приёме запись нигде не видна",
+    "отбор по тексту имени чужого инструмента"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-analytics-1",
+     "what": "Один помощник запроса к истории: проверка подключения, заведение таблицы, запрос, перевод ошибки в analytics_unavailable; пять обработчиков и spoken зовут его",
+     "where": "services/src/modules/analytics/analytics.ts:200",
+     "why": "дубли: пять копий (analytics.ts:200–216, :259–271, :277–292, :297–320, :334–360)",
+     "check": "замер: слово analytics_unavailable в файле 11 раз → не больше 3; 20 тестов проходят",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-analytics-2",
+     "what": "log.write называет отброшенное: строка журнала служб уровня warn с файлом и числом строк, не ставших записями",
+     "where": "services/src/modules/analytics/analytics.ts:263",
+     "why": "ошибки: потеря без следа (analytics.ts:47, :50, :139, :141)",
+     "check": "тест: пачка из трёх строк, одна не формы записи → в журнале служб строка с n = 1 (сейчас строки нет)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "svcb-analytics-3",
+     "what": "Отбор people: вызов инструмента письма человеку искать по имени вызванного инструмента в частях записи, имя брать из договора, а не текстом по всей записи",
+     "where": "services/src/modules/analytics/analytics.ts:59",
+     "why": "граница: знание имени чужого инструмента строкой; ложные попадания",
+     "check": "тест: ответ модели, где reach_send только упомянут в тексте, в отбор people не попадает (сейчас попадает)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-analytics-4",
+     "what": "Тесты приёма и чтения: log.query по уровню и before; analytics.state при отказе ClickHouse — on:true, ok:false с причиной",
+     "where": "services/src/modules/log.test.ts:1",
+     "why": "тесты: ветки без теста (analytics.ts:245, :348–350)",
+     "check": "два новых теста; мутация ветки роняет свой тест",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/archive",
+   "path": "services/src/modules/archive",
+   "lines": 317,
+   "job": "Архив точек сессий: реестр точек на машину, ссылки на блоки в хранилище и правило хранения",
+   "gives": [
+    "запросы points.put, points.list, points.stats, points.get, points.delete",
+    "blockKey, expiries — тестам",
+    "таблицы sessions, points, refs, specs, bases, places, sweeps — объект на машину",
+    "блоки R2 blocks/<флот>/<машина>/<хэш>.gz",
+    "contract.ts пуст"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "host/points",
+    "host/core/kernel",
+    "web/screens",
+    "web/session",
+    "services/mcp"
+   ],
+   "calls": [
+    "services/core/r2",
+    "services/core/records",
+    "platform/contract"
+   ],
+   "violations": [
+    {
+     "what": "points.get верит полю by — «кто начал перенос» — от любого звонящего, а запрос не помечен «только машине»: человек подставляет адрес владельца и проходит проверку not_owner",
+     "where": "services/src/modules/archive/archive.ts:282"
+    },
+    {
+     "what": "правило «владелец машины или админ» вычисляется в трёх местах и по-разному: вход (ownerOnly), перенос (через список админов платформы) и удаление (через who.admin)",
+     "where": "services/src/modules/archive/archive.ts:302"
+    },
+    {
+     "what": "пометка «идёт сейчас» ставится по совпадению позывного, а не номера сессии: архивная сессия светится живой, если её позывной сейчас носит другая",
+     "where": "services/src/modules/archive/archive.ts:224"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "одно дело; правило хранения — чистая функция expiries",
+     "where": "services/src/modules/archive/archive.ts:72"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "points.list — 37 строк с двумя режимами и разными правилами отказа; тип строки сессии несёт поля, которых никто не пишет",
+     "where": "services/src/modules/archive/archive.ts:220"
+    },
+    "dups": {
+     "score": 3,
+     "why": "правило владельца — трижды; поиск сессии по машинам — find и findBy",
+     "where": "services/src/modules/archive/archive.ts:283"
+    },
+    "dead": {
+     "score": 3,
+     "why": "колонки sessions.title, model, tokens и points.turns есть в схеме и типах, но не пишутся ни одним запросом; пустой contract.ts; два комментария подряд над blockKey",
+     "where": "services/src/modules/archive/archive.ts:10"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказы словами; блоки стираются после записей — сбой хранилища оставит лишний блок, а не битую точку",
+     "where": "services/src/modules/archive/archive.ts:87"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "окно: уборка считает блоки-сироты в пачке, а стирает в R2 позже — точка другой сессии той же машины между ними проверяет «блок есть» и ссылается на него; points.get подписывает ссылки по одной (на проде у одной машины 1 668 блоков на 313 точек)",
+     "where": "services/src/modules/archive/archive.ts:114"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "позывной, папка и проект сессии — копия на момент последней точки; «идёт сейчас» сверяется по этой копии; specs — документ сессии с провайдером и моделью без признака устаревания",
+     "where": "services/src/modules/archive/archive.ts:192"
+    },
+    "tests": {
+     "score": 4,
+     "why": "27 тестов в четырёх файлах, правило хранения закреплено. Не покрыто: подмена by человеком; «идёт сейчас» при занятом заново позывном; точка и уборка одновременно",
+     "where": "services/src/modules/archive2.test.ts:1"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "проверка хозяина при переносе обходится полем ввода",
+    "одно правило владельца в трёх местах",
+    "мёртвые колонки и живая пометка по позывному вместо номера сессии"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-archive-1",
+     "what": "Полю by верить только от машины: человек всегда проверяется как он сам",
+     "where": "services/src/modules/archive/archive.ts:282",
+     "why": "граница: права со слов звонящего (договор protocol/src/contracts/services.ts:118 не «только машине»)",
+     "check": "тест: не владелец зовёт points.get {move:true, by:\"~владелец\"} → not_owner (сейчас ссылки отданы)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "svcb-archive-2",
+     "what": "Одно правило «владелец машины или админ» — функция ядра служб; её зовут вход, перенос и удаление",
+     "where": "services/src/modules/archive/archive.ts:283",
+     "why": "дубли логики: три места (entrance.ts:82–86, archive.ts:283–285, :302–304)",
+     "check": "замер: сравнений с владельцем машины в services/src 3 → 1; тесты «перенос забирает сессию» и «удаляет хозяин» проходят",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-archive-3",
+     "what": "Убрать из схемы и типов колонки, которых никто не пишет: sessions.title, model, tokens и points.turns",
+     "where": "services/src/modules/archive/archive.ts:10",
+     "why": "мёртвое: четыре колонки без записи (archive.ts:10–11, :36–37)",
+     "check": "typecheck; поиск имён колонок в archive.ts — 0 вхождений",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-archive-4",
+     "what": "Ссылки на блоки точки подписывать пачками, одним подписчиком на запрос",
+     "where": "services/src/modules/archive/archive.ts:288",
+     "why": "конкурентность: последовательная подпись на каждый блок (archive.ts:291, r2.ts:12)",
+     "check": "замер на стенде: points.get точки из 1 000 блоков — время до и после; тест «ссылки на блоки точки» проходит",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "svcb-r2-2"
+     ]
+    },
+    {
+     "id": "svcb-archive-5",
+     "what": "Пометку «идёт сейчас» сверять по номеру сессии: в картине платформы нужен номер сессии рядом с позывным",
+     "where": "services/src/modules/archive/archive.ts:165",
+     "why": "без слепков: сверка по копии позывного (archive.ts:165, :224)",
+     "check": "тест: в архиве сессия с позывным x, на машине новая сессия с тем же позывным → архивная не помечена живой (сейчас помечена)",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/sites",
+   "path": "services/src/modules/sites",
+   "lines": 292,
+   "job": "Сайты флота: отдать папку статики на своём адресе, дать сайту базу и довести комментарии человека до тикета",
+   "gives": [
+    "запросы sites.put, site.remove, site.get, site.db",
+    "вход HTTP адреса сайта: файлы, /_sb/kit.js, /_sb/db, /_sb/submit",
+    "published, siteAt, placePage, dropPage, Site — соседям",
+    "таблица sites (имя → адрес), база сайта sb_comments и sb_marks",
+    "запись сайта в R2 sites/<адрес>.json"
+   ],
+   "calledBy": [
+    "services/core/index",
+    "services/core/entrance",
+    "services/docs",
+    "host/files",
+    "web/screens",
+    "web/lib",
+    "services/mcp"
+   ],
+   "calls": [
+    "services/factory",
+    "services/files",
+    "services/page",
+    "services/core/records",
+    "platform/contract"
+   ],
+   "violations": [
+    {
+     "what": "site.remove не проверяет имя: любой участник флота стирает адрес документов проекта docs-… вместе с базой комментариев, хотя sites.put то же имя защищает",
+     "where": "services/src/modules/sites/sites.ts:270"
+    },
+    {
+     "what": "запись сайта — JSON в R2, который три функции читают, меняют и пишут без условия: две одновременные записи страниц документов одного проекта — одна теряется",
+     "where": "services/src/modules/sites/sites.ts:153"
+    },
+    {
+     "what": "поле документов внутри записи сайта: files[путь].by ведёт служба документов через placePage",
+     "where": "services/src/modules/sites/sites.ts:34"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "раздача файлов, база сайта и тикеты с комментариями; у сайта три места хранения — шапка это честно называет",
+     "where": "services/src/modules/sites/sites.ts:1"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "шапка объясняет три хранилища; site() — 55 строк",
+     "where": "services/src/modules/sites/sites.ts:176"
+    },
+    "dups": {
+     "score": 4,
+     "why": "«адрес сайта по имени» читается в четырёх функциях",
+     "where": "services/src/modules/sites/sites.ts:57"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого не найдено",
+     "where": "services/src/modules/sites/sites.ts:83"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказы словами; запись в R2 идёт раньше строки имени — сбой между ними оставит занятый адрес без имени",
+     "where": "services/src/modules/sites/sites.ts:254"
+    },
+    "concurrency": {
+     "score": 2,
+     "why": "чтение-правка-запись записи сайта без условия; отправка комментариев выбирает «без тикета» и помечает двумя разными запросами — двойное нажатие даёт два тикета",
+     "where": "services/src/modules/sites/sites.ts:101"
+    },
+    "nosnapshot": {
+     "score": 2,
+     "why": "в записи сайта застывают позывной автора и проект на момент выкладки: сессию переименовали или убрали — тикет с комментариями уходит на прежний позывной; признака устаревания нет",
+     "where": "services/src/modules/sites/sites.ts:105"
+    },
+    "tests": {
+     "score": 4,
+     "why": "23 теста, 11 эталонов. Не покрыто: site.remove имени docs-…; две записи страницы разом; комментарии сайту, автор которого убран",
+     "where": "services/src/modules/sites.test.ts:1"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "адрес документов проекта стирается одним вызовом любого участника",
+    "запись сайта теряет страницу при двух одновременных записях",
+    "адресат комментариев — слепок позывного на момент выкладки"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-sites-1",
+     "what": "site.remove отказывает имени документов проекта docs-… тем же словом, что sites.put",
+     "where": "services/src/modules/sites/sites.ts:270",
+     "why": "граница: защита имени только в одном из двух запросов (sites.ts:241 против :270)",
+     "check": "тест: site.remove {name:\"docs-<проект>\"} → отказ, адрес отвечает, комментарии на месте (сейчас стёрто)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "svcb-sites-2",
+     "what": "Запись сайта писать с условием «не менялась с чтения» (условная запись R2); конфликт — отказ словом changed",
+     "where": "services/src/modules/sites/sites.ts:153",
+     "why": "конкурентность: потерянная запись (sites.ts:153–162, :167–172, :254)",
+     "check": "тест: две записи страниц одного сайта разом → в записи обе страницы либо одна из записей получила changed (сейчас одна страница молча пропадает)",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "svcb-sites-3",
+     "what": "Отправка комментариев сверяет адресата с живой картиной флота: сессии автора нет — отказ словом с её именем вместо тикета в никуда",
+     "where": "services/src/modules/sites/sites.ts:105",
+     "why": "без слепков: позывной и проект застыли в записи сайта (sites.ts:248–251)",
+     "check": "тест: сайт выложен, сессия убрана, отправка → отказ no_author (сейчас тикет убранной сессии)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "svcb-sites-4",
+     "what": "Отправка комментариев: пометить и выбрать одной пачкой, чтобы повторное нажатие не давало второго тикета",
+     "where": "services/src/modules/sites/sites.ts:101",
+     "why": "конкурентность: выбор и пометка — два запроса вокруг внешнего вызова (sites.ts:101, :113)",
+     "check": "тест: два вызова отправки разом → один тикет (сейчас два)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/obs",
+   "path": "services/src/modules/obs",
+   "lines": 229,
+   "job": "Наблюдение: хранить отказы, ошибки с мест и числа Host, отдавать сводку здоровья, оповещать админов и сверять картину флота — четыре дела",
+   "gives": [
+    "запросы obs.recent, obs.stats, obs.health, obs.metrics, obs.series, obs.report",
+    "note, partFailed, PART_FAILS — соседям",
+    "watchFleet, MIN — тестам",
+    "таблицы refused, reports, fails, alerts, hosts",
+    "правило часов obs.watch"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/ledger",
+    "services/clock",
+    "host/machine",
+    "host/core/sessions",
+    "web/api",
+    "web/screens",
+    "services/mcp"
+   ],
+   "calls": [
+    "services/clock",
+    "services/prefs",
+    "services/reach",
+    "services/core/records",
+    "platform/contract"
+   ],
+   "violations": [
+    {
+     "what": "кодовая миграция в схеме: DROP TABLE IF EXISTS req исполняется при каждом холодном старте объекта — устав запрещает кодовые миграции",
+     "where": "services/src/modules/obs/obs.ts:14"
+    },
+    {
+     "what": "дубликат состояния: сбой части пишется в журнал флота и копией в obs.fails; сводка читает копию",
+     "where": "services/src/modules/obs/obs.ts:93"
+    },
+    {
+     "what": "строка 'watch' в таблице оповещений — отметка времени сверки под именем оповещения: одно имя, два смысла",
+     "where": "services/src/modules/obs/obs.ts:102"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "хранилище отказов, ряд чисел машин, оповещения с настройкой и сверка картины по часам — в одном файле",
+     "where": "services/src/modules/obs/obs.ts:99"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "obs.health — 30 строк с приведением четырёх результатов пачки по номеру; настройка оповещений описана комментарием, а не договором",
+     "where": "services/src/modules/obs/obs.ts:166"
+    },
+    "dups": {
+     "score": 3,
+     "why": "«взять limit+1, отрезать, отфильтровать по видимости» и сама видимость повторены в журнале флота; фильтр после LIMIT отдаёт страницу короче просимой",
+     "where": "services/src/modules/obs/obs.ts:145"
+    },
+    "dead": {
+     "score": 3,
+     "why": "ветка «Аналитика» в partFailed недостижима — зовёт только журнал с host.failed и keeper.failed; экспорт MIN без читателей; DROP TABLE давно убранной таблицы",
+     "where": "services/src/modules/obs/obs.ts:94"
+    },
+    "errors": {
+     "score": 4,
+     "why": "оповещение не ушло — строка журнала, запрос не страдает",
+     "where": "services/src/modules/obs/obs.ts:117"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "каждое число машины раз в минуту зовёт ещё и объект часов (ensure); счёт отказов молча обрезается на 50 000 строк",
+     "where": "services/src/modules/obs/obs.ts:201"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "машины и сессии — вживую с платформы на каждый запрос; у всего хранимого срок 7 дней; fails — копия событий журнала, срок есть",
+     "where": "services/src/modules/obs/obs.ts:29"
+    },
+    "tests": {
+     "score": 4,
+     "why": "около 12 тестов в трёх файлах (records, iter3, wave), имена файлов о модуле не говорят. Не покрыто: обрезка на 50 000; настройка failed:false",
+     "where": "services/src/modules/iter3.test.ts:140"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "четыре дела в одном модуле",
+    "кодовая миграция в схеме вопреки уставу",
+    "сбой части хранится дважды, недостижимая ветка и лишний экспорт"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-obs-1",
+     "what": "Убрать DROP TABLE IF EXISTS req из схемы",
+     "where": "services/src/modules/obs/obs.ts:14",
+     "why": "устав: кодовых миграций нет",
+     "check": "тест-гейт «в схемах записей служб только CREATE»: сейчас падает на obs.ts:14",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-obs-2",
+     "what": "Убрать недостижимую ветку «Аналитика» в partFailed и экспорт MIN",
+     "where": "services/src/modules/obs/obs.ts:94",
+     "why": "мёртвое: ветка без вызывающих (obs.ts:94, :50)",
+     "check": "typecheck; тип what у partFailed — только имена из PART_FAILS",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-obs-3",
+     "what": "Вынести оповещения и сверку картины (alert, watchFleet, partFailed, обработчик часов) в свой файл модуля; obs.ts — хранилище и чтение",
+     "where": "services/src/modules/obs/obs.ts:39",
+     "why": "связность: четыре дела в файле",
+     "check": "замер: obs.ts 227 → не больше 140 строк; 12 тестов проходят",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "svcb-obs-1",
+      "svcb-obs-2"
+     ]
+    },
+    {
+     "id": "svcb-obs-4",
+     "what": "Счёт отказов в сводке и статистике — запросом count в базе с отбором по машинам человека, без чтения до 50 000 строк в Worker",
+     "where": "services/src/modules/obs/obs.ts:150",
+     "why": "понятность: молчаливая обрезка (obs.ts:150, :173)",
+     "check": "тест: 50 001 отказ в окне → сводка называет 50 001 (сейчас 50 000)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/github",
+   "path": "services/src/modules/github",
+   "lines": 183,
+   "job": "Приложение GitHub флота: завести, выдать токен на репозиторий, прочитать файл и сверить подпись события",
+   "gives": [
+    "запросы github.app, github.setup, github.token",
+    "file, received, eventsPath, PrEvent — соседям",
+    "таблицы app и hook"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/hooks",
+    "services/factory",
+    "host/profiles",
+    "keeper/link",
+    "web/screens"
+   ],
+   "calls": [
+    "services/core/records",
+    "API GitHub"
+   ],
+   "violations": [
+    {
+     "what": "событие PR разбирается, но потребителя нет: итог идёт только строкой истории, хотя шапка модуля входов обещает «вердикт тикетам даёт Фабрика». На проде события приходят («#220: merged», «#218: merged») и ничего не двигают",
+     "where": "services/src/modules/github/github.ts:86"
+    },
+    {
+     "what": "received открывает записи <флот>/github для любого имени флота из адреса — до сверки подписи",
+     "where": "services/src/modules/github/github.ts:91"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "одно дело — приложение GitHub; владелец секретов и формата один",
+     "where": "services/src/modules/github/github.ts:1"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "короткие функции, отказы названы; комментарий договора обещает «состояние PR», которого модуль не отдаёт",
+     "where": "services/src/modules/github/contract.ts:2"
+    },
+    "dups": {
+     "score": 3,
+     "why": "шаги «репозиторий → приложение → установка → токен» повторены в file и в github.token",
+     "where": "services/src/modules/github/github.ts:114"
+    },
+    "dead": {
+     "score": 3,
+     "why": "параметр etag и поле ответа etag никто не передаёт и не читает; PrEvent.text и by без читателя",
+     "where": "services/src/modules/github/github.ts:28"
+    },
+    "errors": {
+     "score": 4,
+     "why": "недоступность GitHub — отказ словом github_failed",
+     "where": "services/src/modules/github/github.ts:39"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "у запроса предел; pages листает страницы без своего предела — держит только общий предел входа",
+     "where": "services/src/modules/github/github.ts:49"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "токены не хранятся, список репозиториев читается вживую",
+     "where": "services/src/modules/github/github.ts:131"
+    },
+    "tests": {
+     "score": 3,
+     "why": "4 теста и 2 у входов. Не покрыто: github.app со списком и листанием; file; событие ревью «просит правок»",
+     "where": "services/src/modules/github.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "один владелец секретов и формата GitHub",
+    "разбор события PR без потребителя",
+    "мёртвый параметр etag и повтор шагов выдачи токена"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-github-1",
+     "what": "Одна функция «токен репозитория» для file и github.token",
+     "where": "services/src/modules/github/github.ts:114",
+     "why": "дубли: шесть шагов дважды (github.ts:114–120, :168–175)",
+     "check": "замер: вызовов /installation в файле 2 → 1; 4 теста проходят",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-github-2",
+     "what": "Убрать параметр etag и поле etag ответа",
+     "where": "services/src/modules/github/github.ts:28",
+     "why": "мёртвое: без вызывающих (github.ts:20, :28, :32, :37)",
+     "check": "typecheck; поиск etag в github.ts — 0",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-github-3",
+     "what": "Разбор события PR убрать до появления потребителя: received отвечает только «подпись сошлась»; шапку модуля входов привести к делу",
+     "where": "services/src/modules/github/github.ts:86",
+     "why": "удаление раньше добавления: что сломается без разбора — ничего, кроме текста строки истории",
+     "check": "тест «событие с верной подписью — строка истории» проходит без полей pr и outcome; поиск PrEvent в services/src — 0",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": [
+      "svcb-hooks-1"
+     ]
+    },
+    {
+     "id": "svcb-github-4",
+     "what": "Тест github.app: две установки, 101 репозиторий — две страницы, список отсортирован",
+     "where": "services/src/modules/github.test.ts:1",
+     "why": "тесты: листание без теста (github.ts:49–56, :131–142)",
+     "check": "новый тест; мутация условия «страница короче» роняет его",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/hooks",
+   "path": "services/src/modules/hooks",
+   "lines": 128,
+   "job": "Адрес с секретом для событий снаружи: удостовериться в отправителе и отдать событие «Фабрике» — и ещё вход событий GitHub",
+   "gives": [
+    "запрос hook.url",
+    "входы HTTP /h/<флот>/<секрет> и /github/<флот>",
+    "таблица urls"
+   ],
+   "calledBy": [
+    "services/core/index",
+    "services/core/entrance",
+    "внешние системы",
+    "GitHub",
+    "services/mcp"
+   ],
+   "calls": [
+    "services/factory",
+    "services/files",
+    "services/github",
+    "services/analytics",
+    "services/core/records"
+   ],
+   "violations": [
+    {
+     "what": "адрес /h/<любое имя>/<43 знака> открывает записи <имя>/hooks — объект с таблицей заводится до всякой проверки",
+     "where": "services/src/modules/hooks/hooks.ts:52"
+    },
+    {
+     "what": "вход событий GitHub стоит в модуле входов, а секрет, подпись и формат — в модуле GitHub: у одного понятия два модуля",
+     "where": "services/src/modules/hooks/hooks.ts:89"
+    },
+    {
+     "what": "у модуля нет contract.ts: вход берёт hook и githubHook из файла реализации",
+     "where": "services/src/modules/index.ts:9"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "дело названо одно, а входов два: свой адрес с секретом и чужой — событий GitHub",
+     "where": "services/src/modules/hooks/hooks.ts:89"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "путь запроса читается сверху вниз; коды ответа названы в комментарии",
+     "where": "services/src/modules/hooks/hooks.ts:45"
+    },
+    "dups": {
+     "score": 3,
+     "why": "base64url написан в третий раз в службах (ещё webpush и github); «строка истории hook + catch» дважды",
+     "where": "services/src/modules/hooks/hooks.ts:20"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого не найдено",
+     "where": "services/src/modules/hooks/hooks.ts:19"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказ — код ответа и строка истории; неожиданное — 500 и строка ошибки",
+     "where": "services/src/modules/hooks/hooks.ts:81"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "тело читается целиком до проверки размера — до 32 МБ от любого, кто знает адрес",
+     "where": "services/src/modules/hooks/hooks.ts:65"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "адрес помнит проект и имя правила; правило убрали — событие получает no_rule: признак устаревания есть",
+     "where": "services/src/modules/hooks/hooks.ts:81"
+    },
+    "tests": {
+     "score": 4,
+     "why": "6 тестов. Не покрыто: тело больше предела; тело с типом JSON, но не JSON; файл не base64",
+     "where": "services/src/modules/hooks.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "секрет хранится хэшем, у правила один действующий адрес",
+    "вход GitHub — чужое дело в этом модуле",
+    "объект записей создаётся по адресу без входа"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-hooks-1",
+     "what": "Вход событий GitHub перенести в модуль GitHub: адрес /github/<флот> обслуживает владелец секрета и формата",
+     "where": "services/src/modules/hooks/hooks.ts:89",
+     "why": "связность и граница: одно понятие у двух модулей (hooks.ts:89–110, index.ts:37)",
+     "check": "гейт импортов: hooks.ts не импортирует договор github (сейчас импортирует); тесты подписи события проходят из github.test.ts",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-hooks-2",
+     "what": "Одна функция base64url в ядре служб вместо трёх",
+     "where": "services/src/modules/hooks/hooks.ts:20",
+     "why": "дубли логики: три реализации (hooks.ts:20, reach/webpush.ts:11, github/github.ts:60)",
+     "check": "замер: определений base64url в services/src 3 → 1; тесты пуша по RFC 8291 проходят",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-hooks-3",
+     "what": "Тесты отказов входа: тело больше предела, негодный JSON, файл не base64 — 400 со словом и строка истории",
+     "where": "services/src/modules/hooks.test.ts:1",
+     "why": "тесты: три ветки без теста (hooks.ts:33, :66, :74)",
+     "check": "три новых теста; мутация ветки роняет свой тест",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/page",
+   "path": "services/src/modules/page",
+   "lines": 71,
+   "job": "Меры страницы глазами человека: замечания автору при выкладке",
+   "gives": [
+    "siteNotes, TEXT_MAX, SERVICE — соседям"
+   ],
+   "calledBy": [
+    "services/sites",
+    "services/docs"
+   ],
+   "calls": [
+    "protocol/contracts/note"
+   ],
+   "violations": [
+    {
+     "what": "имя SERVICE здесь — регулярное выражение «служебное в тексте», в сервере инструментов — множество служебных полей: одно имя, два смысла",
+     "where": "services/src/modules/page/site.ts:12"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело, без состояния и без сети",
+     "where": "services/src/modules/page/site.ts:20"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "siteNotes — 50 строк с шестью счётчиками вложенности; SERVICE — выражение в 250 знаков из четырёх правил одной строкой; модуль page, файл site.ts, а у документов свой page.ts",
+     "where": "services/src/modules/page/site.ts:24"
+    },
+    "dups": {
+     "score": 4,
+     "why": "мера «текст» считается здесь для сайта и в службе документов для секции — по одному порогу, двумя обходами HTML",
+     "where": "services/src/modules/docs/page.ts:5"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого не найдено",
+     "where": "services/src/modules/page/contract.ts:2"
+    },
+    "errors": {
+     "score": 4,
+     "why": "try вокруг onEndTag — ожидаемая ветка элементов без закрывающего тега, без пояснения в коде",
+     "where": "services/src/modules/page/site.ts:48"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "чистая функция над текстом; вызывающий ограничивает число и размер страниц",
+     "where": "services/src/modules/sites/sites.ts:233"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "состояния нет",
+     "where": "services/src/modules/page/site.ts:1"
+    },
+    "tests": {
+     "score": 4,
+     "why": "7 тестов, по одному на меру. Не покрыто: блок в блоке; рисунок внутри свёрнутого",
+     "where": "services/src/modules/site-notes.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "одно дело, чистая функция",
+    "выражение «служебное» нечитаемо и не разложено на правила",
+    "имена: page, site.ts и второй SERVICE"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-page-1",
+     "what": "SERVICE собрать из четырёх именованных выражений: путь, файл, имя инструмента, номер тикета",
+     "where": "services/src/modules/page/site.ts:12",
+     "why": "понятность: четыре правила одной строкой в 250 знаков",
+     "check": "по тесту на каждое правило отдельно (сейчас один общий); существующий тест «служебное» проходит",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-page-2",
+     "what": "Тесты вложенности: блок в блоке считает текст обоим; рисунок в свёрнутом в счёт не идёт",
+     "where": "services/src/modules/site-notes.test.ts:1",
+     "why": "тесты: счётчики вложенности без теста (site.ts:24–46)",
+     "check": "два новых теста; мутация счётчика skip роняет второй",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/ledger",
+   "path": "services/src/modules/ledger",
+   "lines": 64,
+   "job": "Журнал флота: записать событие и прочитать события",
+   "gives": [
+    "запросы ledger.add, ledger.read",
+    "record — соседям",
+    "last — вне договора, без вызывающих",
+    "таблица events"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/builds",
+    "keeper/link",
+    "web/screens",
+    "services/mcp"
+   ],
+   "calls": [
+    "services/core/records",
+    "services/obs"
+   ],
+   "violations": [
+    {
+     "what": "журнал решает, что событие — сбой части, и зовёт наблюдение; запрос ledger.add открыт любому участнику флота — человек записью host.failed поднимает оповещение админам",
+     "where": "services/src/modules/ledger/ledger.ts:47"
+    },
+    {
+     "what": "таблица событий — единственная в группе без срока и чистки: только растёт",
+     "where": "services/src/modules/ledger/ledger.ts:9"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "одно дело; побочная ветка — передача сбоя части в наблюдение",
+     "where": "services/src/modules/ledger/ledger.ts:44"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "64 строки, читается разом",
+     "where": "services/src/modules/ledger/ledger.ts:50"
+    },
+    "dups": {
+     "score": 3,
+     "why": "видимость строки по машине и листание «limit+1 → отрезать → отфильтровать» — те же, что в наблюдении",
+     "where": "services/src/modules/ledger/ledger.ts:39"
+    },
+    "dead": {
+     "score": 3,
+     "why": "функция last написана для сводки здоровья и не вызывается никем",
+     "where": "services/src/modules/ledger/ledger.ts:18"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказы — словом записей; сбой оповещения после ответа — строка журнала входа",
+     "where": "services/src/modules/ledger/ledger.ts:47"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "запись одной строкой; фильтр видимости после LIMIT — страница короче просимой при more: true",
+     "where": "services/src/modules/ledger/ledger.ts:59"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "сам источник событий",
+     "where": "services/src/modules/ledger/ledger.ts:9"
+    },
+    "tests": {
+     "score": 3,
+     "why": "2 теста (records, wave). Не покрыто: листание назад с more; событие с data; оповещение от записи человека",
+     "where": "services/src/modules/records.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "маленький и ясный",
+    "мёртвая функция last",
+    "сбой части может объявить любой участник флота"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-ledger-1",
+     "what": "Убрать функцию last",
+     "where": "services/src/modules/ledger/ledger.ts:17",
+     "why": "мёртвое: без вызывающих",
+     "check": "typecheck; поиск вызовов last( в services/src — 0",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-ledger-2",
+     "what": "Событие сбоя части (имена из PART_FAILS) принимать только от машины",
+     "where": "services/src/modules/ledger/ledger.ts:47",
+     "why": "граница: оповещение админам со слов любого участника (договор protocol/src/contracts/services.ts:48)",
+     "check": "тест: человек зовёт ledger.add {what:\"host.failed\"} → forbidden, оповещения нет (сейчас уходит)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "svcb-ledger-3",
+     "what": "Тест листания журнала: before и more на 3 событиях с limit 2; событие с data читается обратно",
+     "where": "services/src/modules/records.test.ts:1",
+     "why": "тесты: листание назад без теста (ledger.ts:55–59)",
+     "check": "новый тест; мутация limit + 1 роняет его",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/prefs",
+   "path": "services/src/modules/prefs",
+   "lines": 51,
+   "job": "Настройки: свои записи человека и общие записи флота; об общей записи машины узнают кадром",
+   "gives": [
+    "запросы prefs.get, prefs.set",
+    "fleetPref — соседям",
+    "кадр changed всем Host",
+    "таблица prefs"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/obs",
+    "services/analytics",
+    "services/factory",
+    "host/proxy",
+    "web/common",
+    "web/screens",
+    "web/session",
+    "services/mcp"
+   ],
+   "calls": [
+    "services/core/records",
+    "platform/contract"
+   ],
+   "violations": [
+    {
+     "what": "служебное вместе с пользовательским: общая область хранит то, чем работает флот (правила посредника proxy.*, кого оповещать obs.alerts, цены prices), в одной таблице и одном модуле с личными настройками людей — расходится с закреплённым «Служебное отдельно от пользовательского»",
+     "where": "services/src/modules/prefs/prefs.ts:7"
+    },
+    {
+     "what": "права записи общей настройки зашиты именем чужого модуля: только proxy.* — админу; obs.alerts и prices пишет любой участник флота",
+     "where": "services/src/modules/prefs/prefs.ts:34"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "личные настройки и служебные записи флота — два понятия в одной таблице",
+     "where": "services/src/modules/prefs/prefs.ts:17"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "51 строка, два обработчика",
+     "where": "services/src/modules/prefs/prefs.ts:22"
+    },
+    "dups": {
+     "score": 5,
+     "why": "дублей нет",
+     "where": "services/src/modules/prefs/prefs.ts:11"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "services/src/modules/prefs/prefs.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "ввод сверяется, отказ словом",
+     "where": "services/src/modules/prefs/prefs.ts:32"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "заплатка — одним запросом базы, без чтения-правки-записи; кадр машинам уходит без предела ожидания",
+     "where": "services/src/modules/prefs/prefs.ts:45"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "источник; об изменении общей записи подписчики узнают кадром",
+     "where": "services/src/modules/prefs/prefs.ts:45"
+    },
+    "tests": {
+     "score": 4,
+     "why": "4 теста. Не покрыто: отбор по началу имени; запись obs.alerts и prices не админом",
+     "where": "services/src/modules/records.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "коротко, заплатка одним запросом, изменения — кадром",
+    "служебное и пользовательское в одном модуле вопреки закреплённому",
+    "права записи — по имени чужого модуля, и только для одного"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-prefs-1",
+     "what": "Права записи общей настройки объявляет договор: список имён «только админу» рядом с запросом prefs.set — proxy.*, obs.alerts, prices; prefs сверяет по списку",
+     "where": "services/src/modules/prefs/prefs.ts:34",
+     "why": "граница: знание чужого имени; дыра в правах двух служебных записей",
+     "check": "тест: не админ пишет obs.alerts и prices → forbidden (сейчас записано)",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "svcb-prefs-2",
+     "what": "Развести служебные записи флота и личные настройки людей по двум владельцам — нужен короткий дизайн: куда уходят proxy.*, obs.alerts, prices и кто шлёт кадр changed",
+     "where": "services/src/modules/prefs/prefs.ts:7",
+     "why": "устав: «Служебное отдельно от пользовательского» (правило 3 нояб.)",
+     "check": "гейт: в таблице настроек людей нет области fleet; три служебные записи читаются через договор их нового владельца",
+     "size": "L",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/files",
+   "path": "services/src/modules/files",
+   "lines": 37,
+   "job": "Содержимое файлов флота по хэшу: ссылки на загрузку и чтение",
+   "gives": [
+    "запросы files.put, files.get",
+    "store, read — соседям",
+    "содержимое R2 files/<флот>/<хэш>"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/hooks",
+    "services/sites",
+    "services/docs",
+    "host/files",
+    "web/lib"
+   ],
+   "calls": [
+    "services/core/r2"
+   ],
+   "violations": [
+    {
+     "what": "байты, загруженные по ссылке, не сверяются с хэшем в имени: кто первым загрузил под хэш, тот определил содержимое, которое потом отдают сайт и документ",
+     "where": "services/src/modules/files/files.ts:25"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело, записей нет",
+     "where": "services/src/modules/files/files.ts:1"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "35 строк",
+     "where": "services/src/modules/files/files.ts:21"
+    },
+    "dups": {
+     "score": 4,
+     "why": "SHA-256 в шестнадцатеричную строку собран руками рядом с sha256hex протокола",
+     "where": "services/src/modules/files/files.ts:12"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "services/src/modules/files/files.ts:19"
+    },
+    "errors": {
+     "score": 4,
+     "why": "нет содержимого — отказ no_file",
+     "where": "services/src/modules/files/files.ts:30"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "«проверить и положить» не атомарно — безвредно: под хэшем одно и то же",
+     "where": "services/src/modules/files/files.ts:14"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "содержимое неизменно по построению",
+     "where": "services/src/modules/files/files.ts:8"
+    },
+    "tests": {
+     "score": 4,
+     "why": "3 теста, store и read покрыты соседями. Не покрыто: чужие байты под хэшем",
+     "where": "services/src/modules/files.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "самый маленький и ясный модуль группы",
+    "имя-хэш не проверяется при загрузке по ссылке",
+    "тестов три, отказ хранилища не закреплён"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-files-1",
+     "what": "Ссылку на загрузку подписывать вместе с хэшем содержимого, чтобы хранилище отвергало другие байты; сначала опыт на R2 по документации",
+     "where": "services/src/r2.ts:10",
+     "why": "граница: имя обещает содержимое, проверки нет (files.ts:25, r2.ts:24–32)",
+     "check": "живая проверка в коробке: PUT других байтов по выданной ссылке → отказ хранилища (сейчас 200)",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "безопасность",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/index",
+   "path": "services/src/modules/index.ts",
+   "lines": 18,
+   "job": "Список модулей служб: откуда вход их собирает",
+   "gives": [
+    "реэкспорт 16 модулей и 7 входов: ticks, docsPage, githubHook, hook, mcp, site, telegram"
+   ],
+   "calledBy": [
+    "services/core/index"
+   ],
+   "calls": [
+    "services/analytics",
+    "services/archive",
+    "services/builds",
+    "services/clock",
+    "services/docs",
+    "services/factory",
+    "services/files",
+    "services/github",
+    "services/hooks",
+    "services/keys",
+    "services/ledger",
+    "services/mcp",
+    "services/obs",
+    "services/prefs",
+    "services/reach",
+    "services/sites",
+    "services/strategy"
+   ],
+   "violations": [
+    {
+     "what": "два списка одного: реэкспорт здесь и массив MODULES во входе Worker'а — модуль добавляют в двух местах; забытый в MODULES молча не обслуживается",
+     "where": "services/src/index.ts:12"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело",
+     "where": "services/src/modules/index.ts:1"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "список по алфавиту; входы HTTP и модули с обработчиками перемешаны в одной строке экспорта",
+     "where": "services/src/modules/index.ts:9"
+    },
+    "dups": {
+     "score": 3,
+     "why": "список модулей ведётся дважды",
+     "where": "services/src/index.ts:12"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "services/src/modules/index.ts:1"
+    },
+    "errors": {
+     "score": 5,
+     "why": "исполняемого кода нет",
+     "where": "services/src/modules/index.ts:1"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполняемого кода нет",
+     "where": "services/src/modules/index.ts:1"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "состояния нет",
+     "where": "services/src/modules/index.ts:1"
+    },
+    "tests": {
+     "score": 3,
+     "why": "нет теста «у каждого запроса службы в договоре есть обработчик»: забытый модуль всплывёт только отказом unknown_request на флоте",
+     "where": "services/src/entrance.ts:89"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "простой список",
+    "второй список того же во входе",
+    "полнота обработчиков не закреплена тестом"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-index-1",
+     "what": "Один список: файл модулей отдаёт массив MODULES, вход Worker'а берёт его; тест «у каждого запроса службы в договоре есть обработчик»",
+     "where": "services/src/modules/index.ts:1",
+     "why": "дубли: два списка (modules/index.ts:2–18, index.ts:12)",
+     "check": "новый тест полноты: с модулем, убранным из списка, падает (сейчас такого теста нет)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/core/entrance",
+   "path": "services/src/entrance.ts",
+   "lines": 140,
+   "job": "Вход служб: кадр → кто пришёл → права → схема → исполнение → ответ и строка журнала",
+   "gives": [
+    "call, callHttp",
+    "handlersOf",
+    "bearer, Caller"
+   ],
+   "calledBy": [
+    "services/core/index",
+    "services/mcp"
+   ],
+   "calls": [
+    "protocol/define",
+    "protocol/frame",
+    "platform/contract",
+    "services/obs",
+    "services/core/env"
+   ],
+   "violations": [
+    {
+     "what": "ядро зависит от модуля: вход импортирует note из наблюдения — стрелка от ядра к модулю",
+     "where": "services/src/entrance.ts:9"
+    },
+    {
+     "what": "общий вход знает отдельные запросы по имени: подсказка для message человеку и исключение имён obs.*",
+     "where": "services/src/entrance.ts:75"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "одно дело; журнал запроса и строка наблюдения — в той же функции",
+     "where": "services/src/entrance.ts:109"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "call — 78 строк: три вида цели, права, владелец машины, журнал и наблюдение подряд",
+     "where": "services/src/entrance.ts:45"
+    },
+    "dups": {
+     "score": 3,
+     "why": "правило «владелец машины или админ» есть ещё дважды в архиве; помощник json() — один из четырёх",
+     "where": "services/src/entrance.ts:82"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "services/src/entrance.ts:13"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказ — словом; исключение обработчика — module_failed со строкой журнала; сбой работы после ответа — строка журнала",
+     "where": "services/src/entrance.ts:105"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "предел 120 с прекращает ожидание, но не работу: обработчик, не уложившийся в предел, продолжает писать после отказа; у работы после ответа предела нет",
+     "where": "services/src/entrance.ts:95"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "кто пришёл и владелец машины спрашиваются у платформы на каждый запрос",
+     "where": "services/src/entrance.ts:68"
+    },
+    "tests": {
+     "score": 5,
+     "why": "23 теста, каждая ветка отказа закреплена. Не покрыто: два хозяина одного имени запроса; падение работы после ответа",
+     "where": "services/src/entrance.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "один вход на всех, отказ всегда словом",
+    "ядро импортирует модуль наблюдения",
+    "одна функция в 78 строк и имена отдельных запросов внутри общего входа"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-entrance-1",
+     "what": "Развернуть стрелку: «куда записать отказ» вход получает зависимостью от точки входа Worker'а, модуль наблюдения он не импортирует",
+     "where": "services/src/entrance.ts:9",
+     "why": "граница: ядро знает модуль (entrance.ts:9, :114–119)",
+     "check": "гейт импортов: файлы ядра служб не импортируют modules/* (сейчас 1 импорт)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-entrance-2",
+     "what": "Подсказку «человеку пишут reach.send» перенести в договор запроса message — отказ с подсказкой объявляет схема запроса",
+     "where": "services/src/entrance.ts:74",
+     "why": "граница: имя отдельного запроса в общем входе (entrance.ts:75)",
+     "check": "тест «message на адрес человека — not_session» проходит; поиск имени message в entrance.ts — 0",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-entrance-3",
+     "what": "Разбить call на три шага: кто и права, исполнение по виду цели, журнал с наблюдением",
+     "where": "services/src/entrance.ts:45",
+     "why": "понятность: функция в 78 строк",
+     "check": "замер: самая длинная функция entrance.ts 78 → не больше 40; 23 теста проходят",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "svcb-entrance-1",
+      "svcb-entrance-2",
+      "svcb-archive-2"
+     ]
+    },
+    {
+     "id": "svcb-entrance-4",
+     "what": "Тест сборки обработчиков: два модуля с одним именем запроса и имя вне договора — ошибка при сборке",
+     "where": "services/src/entrance.test.ts:1",
+     "why": "тесты: гейт «у имени один хозяин» без теста (entrance.ts:18–19)",
+     "check": "новый тест; мутация проверки all.has роняет его",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/core/records",
+   "path": "services/src/records.ts",
+   "lines": 119,
+   "job": "Записи модуля: объект SQLite на модуль и флот, короткие запросы пачкой и один будильник",
+   "gives": [
+    "Records — объект хранения",
+    "records, Db, Op, Spent",
+    "onAlarm, Bell"
+   ],
+   "calledBy": [
+    "services/ledger",
+    "services/prefs",
+    "services/hooks",
+    "services/github",
+    "services/reach",
+    "services/obs",
+    "services/archive",
+    "services/sites",
+    "services/builds",
+    "services/keys",
+    "services/clock",
+    "services/factory",
+    "services/docs",
+    "services/strategy",
+    "services/core/index"
+   ],
+   "calls": [
+    "хранилище объекта Cloudflare",
+    "protocol/frame"
+   ],
+   "violations": [
+    {
+     "what": "любая ошибка SQL модуля выходит словом records_failed, как сбой хранилища: на проде 30 нояб. пять отказов doc.put «UNIQUE constraint failed: parts.id» записаны отказом хранилища, без строки «обработчик упал»",
+     "where": "services/src/records.ts:106"
+    },
+    {
+     "what": "реестр обработчиков будильника — изменяемая таблица уровня файла, заполняется побочным эффектом импорта модуля",
+     "where": "services/src/records.ts:28"
+    },
+    {
+     "what": "имя объекта разбирается split(\"/\"): флот, модуль, область — область с «/» ломает разбор молча",
+     "where": "services/src/records.ts:91"
+    },
+    {
+     "what": "объект с таблицами заводится первым обращением, даже чтением с адреса без пропуска",
+     "where": "services/src/records.ts:54"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "записи и будильник объекта — два умения одного объекта",
+     "where": "services/src/records.ts:81"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "119 строк, вход Db из шести методов",
+     "where": "services/src/records.ts:15"
+    },
+    "dups": {
+     "score": 5,
+     "why": "дублей нет",
+     "where": "services/src/records.ts:35"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "services/src/records.ts:74"
+    },
+    "errors": {
+     "score": 3,
+     "why": "ошибка логики модуля и сбой хранилища — одно слово отказа; будильник без имени объекта молча выходит",
+     "where": "services/src/records.ts:90"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "пачка — одной транзакцией, всё или ничего; исключение обработчика будильника — повтор средствами Cloudflare",
+     "where": "services/src/records.ts:60"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "applied и реестр будильников — память экземпляра до его перезапуска; схема сверяется по тексту при каждом обращении",
+     "where": "services/src/records.ts:49"
+    },
+    "tests": {
+     "score": 3,
+     "why": "файл records.test.ts проверяет prefs, keys, ledger и obs, а не объект записей. Не покрыто: слово отказа при ошибке SQL; будильник модуля без обработчика; область с «/»",
+     "where": "services/src/modules/records.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "малый вход, пачка одной транзакцией",
+    "ошибка SQL модуля маскируется под сбой хранилища — 5 случаев на проде",
+    "объект записей создаётся любым обращением, включая адрес без пропуска"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-records-1",
+     "what": "Ошибку SQL (нарушение ключа, синтаксис) не переводить в отказ records_failed: она идёт исключением обработчика — module_failed со строкой журнала; records_failed — только сбой связи с объектом",
+     "where": "services/src/records.ts:102",
+     "why": "ошибки: два разных сбоя под одним словом (5 случаев doc.put 30 нояб.)",
+     "check": "тест: обработчик вставляет повтор ключа → ответ module_failed и строка «обработчик упал» (сейчас records_failed без строки)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "svcb-records-2",
+     "what": "Имя объекта хранить тремя полями (флот, модуль, область), а не строкой с разбором по «/»",
+     "where": "services/src/records.ts:81",
+     "why": "понятность: скрытая договорённость о знаке «/» (records.ts:45, :91)",
+     "check": "тест: будильник объекта с областью «a/b» зовёт обработчик с областью «a/b» (сейчас «a»)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-records-3",
+     "what": "Тесты объекта записей в своём файле: будильник без обработчика модуля — исключение с именем; wipe стирает таблицы и будильник",
+     "where": "services/src/modules/records.test.ts:1",
+     "why": "тесты: объект без своих тестов (records.ts:74–95)",
+     "check": "два новых теста; мутация deleteAlarm роняет второй",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/core/r2",
+   "path": "services/src/r2.ts",
+   "lines": 57,
+   "job": "Хранилище файлов: подписанные ссылки на загрузку и чтение — и неиспользуемое чтение блоков",
+   "gives": [
+    "link, uploadLinks",
+    "gzip, gunzip, readBlocks — без вызывающих в коде"
+   ],
+   "calledBy": [
+    "services/files",
+    "services/archive"
+   ],
+   "calls": [
+    "aws4fetch",
+    "привязка R2",
+    "services/core/env"
+   ],
+   "violations": [],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "ссылки — одно дело; сжатие и чтение блоков остались от прежнего устройства архива",
+     "where": "services/src/r2.ts:34"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "короткие функции с пояснением, зачем подпись и предел пачки",
+     "where": "services/src/r2.ts:22"
+    },
+    "dups": {
+     "score": 5,
+     "why": "шаг «чего нет → ссылка» один для архива и файлов",
+     "where": "services/src/r2.ts:24"
+    },
+    "dead": {
+     "score": 2,
+     "why": "readBlocks и gunzip не зовёт никто, gzip — только тесты: 23 строки из 57, вместе с отказами bad_point и blocks_missing, которых отсюда никто не получит",
+     "where": "services/src/r2.ts:44"
+    },
+    "errors": {
+     "score": 4,
+     "why": "ключей нет — отказ no_links",
+     "where": "services/src/r2.ts:11"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "проверка «есть ли» идёт пачками по 50, а ссылки подписываются по одной, и подписчик создаётся заново на каждую ссылку",
+     "where": "services/src/r2.ts:29"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "состояния нет",
+     "where": "services/src/r2.ts:1"
+    },
+    "tests": {
+     "score": 3,
+     "why": "прямых тестов нет: ссылки проверены через files и archive. Не покрыто: отказ no_links без ключей",
+     "where": "services/src/modules/files.test.ts:1"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "40 % файла — мёртвый код",
+    "подпись ссылок по одной, подписчик на каждую",
+    "своих тестов нет"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-r2-1",
+     "what": "Убрать readBlocks и gunzip; gzip перенести в стенд тестов служб",
+     "where": "services/src/r2.ts:34",
+     "why": "мёртвое: без вызывающих в коде (r2.ts:35–57)",
+     "check": "typecheck и тесты архива проходят; r2.ts 57 → около 33 строк",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "svcb-r2-2",
+     "what": "Один подписчик на запрос и подпись ссылок пачкой в uploadLinks",
+     "where": "services/src/r2.ts:12",
+     "why": "конкурентность: последовательная подпись (r2.ts:12, :29)",
+     "check": "замер на стенде: points.put с 1 000 новых блоков — время до и после; тест «точка в два шага» проходит",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "svcb-r2-1"
+     ]
+    },
+    {
+     "id": "svcb-r2-3",
+     "what": "Тест: ключи хранилища не заданы — files.put отвечает no_links словом",
+     "where": "services/src/modules/files.test.ts:1",
+     "why": "тесты: отказ без теста (r2.ts:11)",
+     "check": "новый тест; мутация условия роняет его",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/core/oauth",
+   "path": "services/src/oauth.ts",
+   "lines": 63,
+   "job": "Вход OAuth внешних клиентов MCP: метаданные и обмен кода согласия на пропуск",
+   "gives": [
+    "oauth — ответы /token и /.well-known/oauth-*"
+   ],
+   "calledBy": [
+    "services/core/index"
+   ],
+   "calls": [
+    "platform/contract",
+    "services/core/env"
+   ],
+   "violations": [
+    {
+     "what": "запрос объекту флота с пустым именем флота и без пришедшего: fleetCall(\"\", null, …) — скрытая договорённость с платформой, что флот берётся из кода",
+     "where": "services/src/oauth.ts:42"
+    },
+    {
+     "what": "вызов платформы без предела, тогда как общий вход ставит предел на тот же вызов",
+     "where": "services/src/oauth.ts:42"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело, состояния нет",
+     "where": "services/src/oauth.ts:54"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "63 строки, ссылки на RFC у каждого ответа",
+     "where": "services/src/oauth.ts:18"
+    },
+    "dups": {
+     "score": 4,
+     "why": "свой json() с CORS — четвёртый в службах",
+     "where": "services/src/oauth.ts:11"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "services/src/oauth.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказ — по форме OAuth и строкой журнала; секрет кода в журнал не идёт",
+     "where": "services/src/oauth.ts:48"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "обмен кода ждёт платформу без предела",
+     "where": "services/src/oauth.ts:42"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "состояния нет: код гасит платформа",
+     "where": "services/src/oauth.ts:42"
+    },
+    "tests": {
+     "score": 4,
+     "why": "4 теста (wave, entrance). Не покрыто: тело больше 8 КБ; чужой grant_type; платформа молчит, а не падает",
+     "where": "services/src/entrance.test.ts:233"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "без состояния и без своей регистрации клиентов",
+    "вызов платформы без предела",
+    "пустое имя флота как скрытая договорённость"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-oauth-1",
+     "what": "Обмен кода — под пределом ожидания платформы; истёк — 503",
+     "where": "services/src/oauth.ts:42",
+     "why": "конкурентность: операция без предела (oauth.ts:42 против entrance.ts:97)",
+     "check": "тест на часах теста: платформа не отвечает → 503 по пределу (сейчас запрос висит; существующий тест проверяет только упавшую платформу)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "svcb-oauth-2",
+     "what": "Тесты отказов /token: тело больше 8 КБ и чужой grant_type — 400 со словом OAuth",
+     "where": "services/src/entrance.test.ts:233",
+     "why": "тесты: две ветки без теста (oauth.ts:35, :38)",
+     "check": "два новых теста; мутация ветки роняет свой",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/core/env",
+   "path": "services/src/env.ts",
+   "lines": 91,
+   "job": "Типы окружения Worker'а и того, что получает обработчик, — и ещё журнал служб, исходящая сеть и счётчик строк запроса",
+   "gives": [
+    "типы Env, Ctx, Outside, Handler, Module, Deps, Platform, Tick",
+    "значения log и outbound"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/core/index",
+    "services/core/records",
+    "services/core/r2",
+    "services/core/oauth",
+    "все модули служб"
+   ],
+   "calls": [
+    "protocol/log",
+    "platform/contract",
+    "services/core/records"
+   ],
+   "violations": [
+    {
+     "what": "ввод обработчика не типизирован договором: Handler = (input: any) — каждый обработчик заново объявляет руками форму ввода, уже описанную схемой договора",
+     "where": "services/src/env.ts:73"
+    },
+    {
+     "what": "окружение Worker'а несёт изменяемое поле запроса spent: вход копирует окружение ради счётчика",
+     "where": "services/src/env.ts:22"
+    },
+    {
+     "what": "круг импортов типов: env.ts ↔ records.ts",
+     "where": "services/src/env.ts:5"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "типы привязок, типы обработчика, два значения и счётчик запроса в одном файле",
+     "where": "services/src/env.ts:88"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "any на вводе обработчика; описание Module обещает «схему своих записей», которой в типе нет",
+     "where": "services/src/env.ts:75"
+    },
+    "dups": {
+     "score": 3,
+     "why": "форма ввода каждого запроса объявлена дважды — схемой договора и типом в обработчике (напр. reach.send)",
+     "where": "services/src/modules/reach/reach.ts:339"
+    },
+    "dead": {
+     "score": 3,
+     "why": "комментарий «Записка очереди аналитики» без типа под ним — очереди аналитики больше нет",
+     "where": "services/src/env.ts:10"
+    },
+    "errors": {
+     "score": 5,
+     "why": "исполняемого кода две строки",
+     "where": "services/src/env.ts:88"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "состояния нет",
+     "where": "services/src/env.ts:91"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "состояния нет",
+     "where": "services/src/env.ts:15"
+    },
+    "tests": {
+     "score": 4,
+     "why": "типы проверяет компилятор; своих тестов нет и не нужно",
+     "where": "services/src/env.ts:1"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "ввод обработчика — any: договор и код расходятся без ошибки компилятора",
+    "счётчик запроса в окружении",
+    "остатки убранной очереди в комментариях"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-env-1",
+     "what": "Типизировать обработчик вводом договора: тип ввода выводится из схемы запроса по его имени; ручные типы ввода в обработчиках уходят",
+     "where": "services/src/env.ts:73",
+     "why": "дубли и понятность: форма ввода дважды, any между ними",
+     "check": "typecheck: обработчик, читающий поле, которого нет в схеме договора, не компилируется (сейчас компилируется)",
+     "size": "L",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "svcb-env-2",
+     "what": "Счётчик строк запроса убрать из окружения: его несёт контекст запроса и срок часов, записи получают его аргументом",
+     "where": "services/src/env.ts:22",
+     "why": "связность: изменяемое поле запроса в типе привязок (env.ts:22, entrance.ts:52, records.ts:113)",
+     "check": "typecheck: в Env только привязки и настройки; тест «строка запроса несёт счёт строк базы» проходит",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "services/core/index",
+   "path": "services/src/index.ts",
+   "lines": 79,
+   "job": "Точка входа Worker'а: разводка адресов по входам — и ещё манифест приложения, страница установки и заголовки файлов страницы",
+   "gives": [
+    "fetch и queue Worker'а",
+    "serve",
+    "MODULES",
+    "экспорт объекта Records"
+   ],
+   "calledBy": [
+    "Cloudflare",
+    "services/stand"
+   ],
+   "calls": [
+    "services/core/entrance",
+    "services/core/oauth",
+    "services/index",
+    "services/mcp",
+    "services/reach",
+    "services/hooks",
+    "services/sites",
+    "services/docs",
+    "services/clock",
+    "platform/contract"
+   ],
+   "violations": [
+    {
+     "what": "входы без пропуска (/telegram, /h, /github) принимают любое имя флота, и первый же запрос к записям заводит объект с таблицами под это имя",
+     "where": "services/src/index.ts:35"
+    },
+    {
+     "what": "дело страницы приложения в ядре: манифест с приглашением, адрес установки и срок хранения файлов — 30 строк из 79",
+     "where": "services/src/index.ts:38"
+    },
+    {
+     "what": "комментарий называет две очереди, в настройке Worker'а одна",
+     "where": "services/src/index.ts:77"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "разводка адресов и три умения страницы приложения в одном файле",
+     "where": "services/src/index.ts:46"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "порядок входов читается сверху вниз, у каждого исключения комментарий с причиной",
+     "where": "services/src/index.ts:18"
+    },
+    "dups": {
+     "score": 3,
+     "why": "второй список модулей; заголовки CORS заданы в трёх файлах",
+     "where": "services/src/index.ts:15"
+    },
+    "dead": {
+     "score": 4,
+     "why": "устаревший комментарий об очереди аналитики",
+     "where": "services/src/index.ts:77"
+    },
+    "errors": {
+     "score": 4,
+     "why": "неизвестный адрес — 404; исключение входа уходит платформе",
+     "where": "services/src/index.ts:61"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "очередь сроков без повторов (max_retries 0) — повтор ведут часы",
+     "where": "services/wrangler.jsonc:20"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "состояния нет",
+     "where": "services/src/index.ts:13"
+    },
+    "tests": {
+     "score": 4,
+     "why": "разводка закреплена тестами входа: /f, /m, /health, манифест, предзапрос. Не покрыто: /health/platform; адрес без пропуска с несуществующим флотом",
+     "where": "services/src/entrance.test.ts:1"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "разводка простая и читаемая",
+    "адреса без пропуска заводят хранилище под любое имя флота",
+    "дело страницы приложения живёт в ядре"
+   ],
+   "tasks": [
+    {
+     "id": "svcb-core-index-1",
+     "what": "Входы без пропуска сначала убеждаются у платформы, что флот есть, и только потом открывают записи: один шаг в разводке для /telegram, /h и /github",
+     "where": "services/src/index.ts:35",
+     "why": "граница: хранилище создаётся по адресу без входа (reach.ts:208, hooks.ts:52, github.ts:91)",
+     "check": "тест: POST /h/<несуществующий флот>/<43 знака> → 404, объекта записей под этим именем нет (сейчас заведён)",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "svcb-core-index-2",
+     "what": "Манифест с приглашением, адрес установки и заголовки файлов страницы вынести в свой файл входа страницы приложения",
+     "where": "services/src/index.ts:38",
+     "why": "связность: три умения страницы в разводке (index.ts:38–56, :67–73)",
+     "check": "замер: index.ts 79 → не больше 50 строк; тесты «с приглашением» и «файл с хэшем хранится год» проходят",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  }
+ ],
+ "council": {
+  "rounds": 0,
+  "scores": {
+   "neon": [],
+   "astra": [],
+   "fable": []
+  },
+  "dissent": ""
+ }
+}
