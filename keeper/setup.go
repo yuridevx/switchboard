@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"switchboard/keeper/files"
 )
 
 // redeemWait — ответ флота на приглашение: приглашение гасится до ответа, опоздавший ответ — потерянное приглашение.
@@ -124,7 +126,7 @@ func prepareConf(f installFlags, invite string) error {
 		return fmt.Errorf("пропуск не флота %s", fleetName)
 	}
 	c.Machine = machine
-	if err := writeFile(filepath.Join(home, "machine.key"), []byte(res.Key+"\n")); err != nil {
+	if err := files.Write(filepath.Join(home, "machine.key"), []byte(res.Key+"\n")); err != nil {
 		return err
 	}
 	return c.write(home)
