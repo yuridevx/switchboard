@@ -1,0 +1,2816 @@
+{
+ "group": "plat",
+ "commit": "d49dd263",
+ "modules": [
+  {
+   "name": "platform/fleet",
+   "path": "platform/src/fleet.ts",
+   "lines": 503,
+   "job": "Объект флота: люди, проекты, пропуска и вход OAuth, правило «достаёт», картина флота и соединения страниц — пять дел в одном классе",
+   "gives": [
+    "RPC: who, call, reaches, rows, alive, online, machines, sessions, admins, boot",
+    "соединение страницы /f/<флот>",
+    "кадры roster, roster.delta",
+    "запросы объекту флота: invite, redeem, consent, passes, revoke, whoami, people.*, project.*, fleet.list",
+    "таблицы meta, people, projects, members, passes, machines, sessions, invites",
+    "слова закрытия revoked, access, bad_frame, proto, forbidden"
+   ],
+   "calledBy": [
+    "platform/index",
+    "platform/machine"
+   ],
+   "calls": [
+    "platform/env",
+    "protocol/frame",
+    "protocol/define",
+    "protocol/contracts-fleet",
+    "protocol/contracts-session"
+   ],
+   "violations": [
+    {
+     "what": "sessions() отдаёт службам строки сессий без признака устаревания: машина ушла — строки остаются с прежним состоянием; служба ключей считает по ним «сейчас идут» (services/src/modules/keys/keys.ts:239)",
+     "where": "platform/src/fleet.ts:456"
+    },
+    {
+     "what": "права и схема запроса сверяются второй раз после входа служб (services/src/entrance.ts:35,76)",
+     "where": "platform/src/fleet.ts:114"
+    },
+    {
+     "what": "одно имя reach — два смысла: здесь множество машин человека, в объекте машины — живое соединение (platform/src/machine.ts:52)",
+     "where": "platform/src/fleet.ts:73"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "пять дел и восемь таблиц в одном классе; доступ и картина не зависят друг от друга, кроме правила «достаёт»",
+     "where": "platform/src/fleet.ts:37"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "разбор 12 запросов одной функцией с вводом типа any; у согласия параметр doc, которого нет в схеме",
+     "where": "platform/src/fleet.ts:128"
+    },
+    "dups": {
+     "score": 3,
+     "why": "права запроса — второй раз; отбор строк по «достаёт» записан дважды (185 и 490); обход соединений страниц — семь циклов",
+     "where": "platform/src/fleet.ts:185"
+    },
+    "dead": {
+     "score": 4,
+     "why": "параметр doc у согласия никогда не приходит; admin в карточке соединения пишется и не читается",
+     "where": "platform/src/fleet.ts:220"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказ словом, непредвиденное — module_failed со строкой журнала; проверки до первой записи",
+     "where": "platform/src/fleet.ts:121"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "объект однопоточный, записи одного события атомарны; номер картины — два запроса SQL на каждую весть",
+     "where": "platform/src/fleet.ts:54"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "таблица sessions — копия строк Host: хозяин есть, признак устаревания (машина без связи) в ответ sessions() не входит; кэш «достаёт» сбрасывается при каждой смене людей, проектов и машин",
+     "where": "platform/src/fleet.ts:427"
+    },
+    "tests": {
+     "score": 4,
+     "why": "67 тестов платформы; не покрыто: hello с чужой версией конверта (480), alive (438), не-hello первым кадром (479), отметка seen раз в час (98)",
+     "where": "platform/test/platform.test.ts:19"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Пять дел в одном классе на 503 строки",
+    "Копия строк сессий уходит службам без признака устаревания",
+    "Права запроса считаются и здесь, и во входе служб"
+   ],
+   "tasks": [
+    {
+     "id": "plat-fleet-1",
+     "what": "sessions() называет, свежа ли строка: отдаёт рядом с ней, на связи ли её машина (или только строки машин на связи)",
+     "where": "platform/src/fleet.ts:456",
+     "why": "без слепков: копия без признака устаревания; читатель keys.ts:239 считает сессии выключенной машины идущими",
+     "check": "тест платформы: Host ушёл со связи — ответ sessions() его строки идущими не называет; сейчас называет",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "plat-fleet-2",
+     "what": "Одна сверка прав запроса объекту флота: вход служб для target fleet прав и схему не считает — их считает объект",
+     "where": "services/src/entrance.ts:35",
+     "why": "дубль логики: admin и схема сверяются в entrance.ts:35,76 и в platform/src/fleet.ts:114-118",
+     "check": "тест входа: people.set не админом — отказ несёт отрезок platform; число мест сверки admin 2 → 1",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": [
+      "plat-define-3"
+     ]
+    },
+    {
+     "id": "plat-fleet-3",
+     "what": "Запросы объекта флота — карта «имя → обработчик» с вводом типа схемы вместо switch с any",
+     "where": "platform/src/fleet.ts:128",
+     "why": "понятность: опечатка в имени поля ввода компилируется",
+     "check": "tsc: обращение к полю, которого нет в схеме запроса, не собирается (сейчас собирается)",
+     "size": "M",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-fleet-4",
+     "what": "Доступ (люди, проекты, пропуска, вход OAuth) и картина (строки, рассылка страницам) — два файла одного объекта",
+     "where": "platform/src/fleet.ts:1",
+     "why": "связность: пять дел в файле на 503 строки",
+     "check": "замер: в шапке файла одно дело без «и»; строк в файле картины и файле доступа меньше 300 каждый; тесты платформы зелёные",
+     "size": "M",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "прочее",
+     "after": [
+      "plat-fleet-3"
+     ]
+    },
+    {
+     "id": "plat-fleet-5",
+     "what": "Тест: hello с чужой версией конверта закрывается словом proto — у объекта флота и у объекта машины",
+     "where": "platform/src/fleet.ts:480",
+     "why": "тесты: ветка не закреплена ни одним тестом",
+     "check": "новый тест падает, если убрать сверку версии",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "platform/machine",
+   "path": "platform/src/machine.ts",
+   "lines": 301,
+   "job": "Объект машины: соединения Host, Keeper и зрителей одной машины, доставка кадров и ответов между ними и флотом, сверка молчания",
+   "gives": [
+    "RPC: deliver, push, drop",
+    "соединение /m/<флот>/<машина> ролей host, keeper, watch",
+    "будильник сверки молчания",
+    "кадры hello.ok, watcher.gone",
+    "слова закрытия silent, replaced, revoked, access, forbidden, bad_key, proto, bad_frame"
+   ],
+   "calledBy": [
+    "platform/index",
+    "platform/machine"
+   ],
+   "calls": [
+    "platform/fleet",
+    "platform/env",
+    "protocol/frame",
+    "protocol/client",
+    "protocol/contracts-session"
+   ],
+   "violations": [
+    {
+     "what": "второй путь запроса мимо входа служб: запрос Host другой машине сверяется только правилом «достаёт»; пометки договора admin, ownerOnly, machineOnly на этом пути не сверяет никто (вход: services/src/entrance.ts:33-42,82; Keeper владельца не сверяет)",
+     "where": "platform/src/machine.ts:276"
+    },
+    {
+     "what": "запросы зрителя своим соединением — путь без вызывающего: страница шлёт их через вход (web/src/session/talk.ts:125,170,243), соединением — только тесты",
+     "where": "platform/src/machine.ts:234"
+    },
+    {
+     "what": "номер запроса, который назвал клиент, — ключ ожидания ответа без проверки повтора: второй запрос с тем же номером затирает первый",
+     "where": "platform/src/machine.ts:86"
+    },
+    {
+     "what": "ответ не сверяется с ролью того, кого ждут: ответ Keeper закрывает ожидание ответа Host",
+     "where": "platform/src/machine.ts:230"
+    },
+    {
+     "what": "снимок и строки от Host принимаются приведением типа, схема кадра не зовётся",
+     "where": "platform/src/machine.ts:250"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "вход соединений, доставка, сверка молчания и очередь вестей картине — в одном классе",
+     "where": "platform/src/machine.ts:18"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "три поиска соединения (socket, find, reach), у find побочное действие — закрывает молчащее; повтор будильника сделан исключением; ветки роли page, которой здесь не бывает",
+     "where": "platform/src/machine.ts:37"
+    },
+    "dups": {
+     "score": 3,
+     "why": "отказ «не на связи» собирается в пяти местах (107, 144, 148, 205, 240); обёртка ответа отрезком пути — в трёх (116, 243, 284)",
+     "where": "platform/src/machine.ts:107"
+    },
+    "dead": {
+     "score": 3,
+     "why": "путь запросов зрителя соединением и четыре ветки роли page (130, 228, 289, 299)",
+     "where": "platform/src/machine.ts:16"
+    },
+    "errors": {
+     "score": 3,
+     "why": "весть картине, не дошедшая из left, ложится в поле lost без строки журнала; будильник обнуляет его в начале прохода",
+     "where": "platform/src/machine.ts:169"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "ожидание по чужому номеру; на одном запросе два одинаковых предела 120 с — здесь и во входе служб (entrance.ts:98): кто сработает первым, не определено",
+     "where": "platform/src/machine.ts:85"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "своих записей нет; карточка соединения — копия «кто пришёл» на момент входа, её сбрасывает drop при отзыве и смене доступа",
+     "where": "platform/src/machine.ts:127"
+    },
+    "tests": {
+     "score": 4,
+     "why": "10 тестов молчания и вытеснения; не покрыто: webSocketError (297), повтор номера запроса, ответ не той роли, кадр человеку и устройству (269)",
+     "where": "platform/test/silent.test.ts:36"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Запрос между машинами идёт мимо прав договора",
+    "Номер запроса клиента — ключ ожидания без проверки повтора",
+    "Мёртвый второй путь запросов зрителя"
+   ],
+   "tasks": [
+    {
+     "id": "plat-machine-1",
+     "what": "Запрос Host другой машине проходит те же права договора, что запрос через вход служб",
+     "where": "platform/src/machine.ts:276",
+     "why": "граница: ownerOnly, admin и machineOnly сверяются только в entrance.ts:33-42,82; host.restart чужой машине с общим проектом доходит до Keeper",
+     "check": "тест платформы: Host машины не владельца шлёт host.restart Keeper другой машины — forbidden; сейчас кадр доставлен",
+     "size": "M",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "безопасность",
+     "after": [
+      "plat-define-3"
+     ]
+    },
+    {
+     "id": "plat-machine-2",
+     "what": "Повтор номера запроса в ожидании — отказ словом, первый ждущий не тронут",
+     "where": "platform/src/machine.ts:86",
+     "why": "гонка: pending.set без проверки; первый ждёт до предела 120 с, его таймер потом снимает чужую запись",
+     "check": "тест: два запроса с одним id — первый получает свой ответ, второй отказ; сейчас первый висит до предела",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "plat-machine-3",
+     "what": "Убрать путь запросов зрителя соединением: зритель только слушает",
+     "where": "platform/src/machine.ts:234",
+     "why": "лишняя коммуникация: второй путь тех же трёх запросов, вызывающих в web и tools — 0",
+     "check": "grep отправки кадров соединением watch вне тестов — 0 до и после; тест: кадр от зрителя Host не доходит",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-machine-4",
+     "what": "Ответ закрывает ожидание только своей роли",
+     "where": "platform/src/machine.ts:91",
+     "why": "гонка: settle не сверяет роль соединения с ролью ждущего",
+     "check": "тест: reply от Keeper с номером запроса к Host ожидание не закрывает; сейчас закрывает",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "гонка",
+     "after": [
+      "plat-machine-2"
+     ]
+    },
+    {
+     "id": "plat-machine-5",
+     "what": "Недошедшая весть картине — строка журнала с причиной",
+     "where": "platform/src/machine.ts:169",
+     "why": "ошибки: причина глотается, если будильник её не дождался",
+     "check": "тест: объект флота отказал rows — в журнале строка уровня error с причиной; сейчас строки нет",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "plat-machine-6",
+     "what": "Один поиск живого соединения без побочного действия; уход по молчанию — отдельным шагом",
+     "where": "platform/src/machine.ts:37",
+     "why": "понятность: socket, find и reach различаются скрытыми действиями; push зовёт find и запись картины не исправляет",
+     "check": "замер: функций поиска соединения 3 → 1; тесты молчания зелёные",
+     "size": "M",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "прочее",
+     "after": [
+      "plat-machine-3"
+     ]
+    },
+    {
+     "id": "plat-machine-7",
+     "what": "Снимок машины и строка сессии от Host сверяются схемой кадра; негодные — строка журнала, в картину не идут",
+     "where": "platform/src/machine.ts:249",
+     "why": "граница: форма строк не проверяется, негодная строка уходит каждой странице",
+     "check": "тест: session.state со строкой без state в картину не попадает; сейчас попадает",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "граница",
+     "after": [
+      "plat-define-1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "platform/index",
+   "path": "platform/src/index.ts",
+   "lines": 159,
+   "job": "Вход платформы: адреса соединений, заведение флота, вход привязки служб, сверка клиента OAuth и рассылка отключений",
+   "gives": [
+    "класс Platform — вход привязки служб: who, fleetCall, deliver, broadcast, online, alive, fetch, machines, sessions, admins",
+    "адреса /f, /m, /boot, /health",
+    "функции platformApi и clientDoc для тестов"
+   ],
+   "calledBy": [
+    "services/core/entrance",
+    "services/core/index",
+    "services/analytics",
+    "services/archive",
+    "services/builds",
+    "services/docs",
+    "services/factory",
+    "services/keys",
+    "services/obs",
+    "services/prefs",
+    "services/reach",
+    "services/sites"
+   ],
+   "calls": [
+    "platform/fleet",
+    "platform/machine",
+    "platform/env",
+    "platform/contract",
+    "protocol/frame"
+   ],
+   "violations": [
+    {
+     "what": "ответ объекта флота дополняется записью в его result через приведение типа",
+     "where": "platform/src/index.ts:78"
+    },
+    {
+     "what": "правило имени — третья копия (protocol/src/frame.ts:98, protocol/src/define.ts:90)",
+     "where": "platform/src/index.ts:10"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "разбор адресов, заведение флота, девять методов привязки и сверка описания клиента OAuth с сетью — в одном файле",
+     "where": "platform/src/index.ts:19"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "двойное приведение типа ответа; девять методов-пересылок, каждый строит весь набор заново",
+     "where": "platform/src/index.ts:76"
+    },
+    "dups": {
+     "score": 3,
+     "why": "30 строк пересылок Platform → platformApi; правило имени в третьем месте",
+     "where": "platform/src/index.ts:107"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого кода нет",
+     "where": "platform/src/index.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "отказ словом с причиной; негодное тело заведения флота — bad_input",
+     "where": "platform/src/index.ts:150"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "отзыв — два шага по двум объектам: пропуск удалён, соединения рвутся следующим вызовом; сверка клиента по пределу не обрывает сам запрос в сеть",
+     "where": "platform/src/index.ts:77"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "список машин «до удаления» живёт один вызов",
+     "where": "platform/src/index.ts:64"
+    },
+    "tests": {
+     "score": 4,
+     "why": "покрыты заведение флота, OAuth, рассылка, доставка; не покрыто: доставка без адресата (86), запрос объекту флота без имени флота (63), неизвестный адрес — 404 (156)",
+     "where": "platform/test/wave.test.ts:137"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Сверка клиента OAuth живёт во входе",
+    "30 строк пересылок",
+    "Отзыв пропуска — два шага без строки журнала между ними"
+   ],
+   "tasks": [
+    {
+     "id": "plat-index-1",
+     "what": "Сверка описания клиента OAuth — своим файлом рядом, вход её только зовёт",
+     "where": "platform/src/index.ts:19",
+     "why": "связность: 30 строк сети и правил адресов возврата во входе",
+     "check": "замер: во входе нет обращения в сеть; тесты OAuth зелёные без правки",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-index-2",
+     "what": "Platform держит один набор методов на экземпляр вместо девяти пересылок",
+     "where": "platform/src/index.ts:107",
+     "why": "дубли: 30 строк одинаковых пересылок",
+     "check": "замер: строк файла 159 → около 130; тесты платформы зелёные",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-index-3",
+     "what": "Тесты входа: доставка без адресата — bad_input; запрос объекту флота без имени — bad_input; неизвестный адрес — 404",
+     "where": "platform/src/index.ts:86",
+     "why": "тесты: три ветки отказа не закреплены",
+     "check": "три новых теста падают при удалении своей ветки",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "platform/env",
+   "path": "platform/src/env.ts",
+   "lines": 84,
+   "job": "Окружение Worker'а платформы и общие мелочи двух объектов: предел входа, карточка соединения, отправка и закрытие, случайный текст",
+   "gives": [
+    "тип Env",
+    "helloLimit, HELLO_MS",
+    "s256",
+    "log",
+    "fleetStub, machineStub",
+    "типы RowsChange, Drop, Card",
+    "cardOf, send, shut, randomText"
+   ],
+   "calledBy": [
+    "platform/index",
+    "platform/fleet",
+    "platform/machine"
+   ],
+   "calls": [
+    "protocol/frame",
+    "protocol/log",
+    "protocol/contracts-session"
+   ],
+   "violations": [
+    {
+     "what": "настройки HELLO_MS и CALL_MS окружения без второго значения: их не ставит ни wrangler, ни тесты (тесты двигают часы)",
+     "where": "platform/src/env.ts:13"
+    },
+    {
+     "what": "поле admin карточки соединения пишется в двух местах и не читается нигде",
+     "where": "platform/src/env.ts:57"
+    },
+    {
+     "what": "изменение строки типизировано как часть строки, договор кадра говорит «целиком» (protocol/src/contracts/session.ts:295)",
+     "where": "platform/src/env.ts:47"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "сборный файл: окружение, таймер, хэш, журнал, типы и случайный текст",
+     "where": "platform/src/env.ts:1"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "короткие функции с пояснением",
+     "where": "platform/src/env.ts:59"
+    },
+    "dups": {
+     "score": 4,
+     "why": "два хэша SHA-256 с разной записью — здесь и в конверте (protocol/src/frame.ts:154)",
+     "where": "platform/src/env.ts:34"
+    },
+    "dead": {
+     "score": 3,
+     "why": "две настройки окружения и поле admin",
+     "where": "platform/src/env.ts:13"
+    },
+    "errors": {
+     "score": 4,
+     "why": "send и shut глотают любую ошибку с пояснением «уже закрыто»",
+     "where": "platform/src/env.ts:64"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "предел входа — таймер в памяти объекта: выселение объекта в эти 10 с оставляет непредставившееся соединение без предела",
+     "where": "platform/src/env.ts:24"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "карточка соединения — копия «кто пришёл»; устаревание лечится закрытием соединения словом access или revoked",
+     "where": "platform/src/env.ts:55"
+    },
+    "tests": {
+     "score": 4,
+     "why": "предел входа закреплён двумя тестами",
+     "where": "platform/test/wave.test.ts:18"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Две настройки без второго значения",
+    "Поле карточки без читателя",
+    "Таймер предела входа не переживает выселение объекта"
+   ],
+   "tasks": [
+    {
+     "id": "plat-env-1",
+     "what": "Убрать настройки HELLO_MS и CALL_MS из окружения: предел — константа",
+     "where": "platform/src/env.ts:13",
+     "why": "мёртвый код: настройка без второго значения",
+     "check": "grep значений в wrangler и тестах — 0 до; после — tsc и тесты зелёные",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-env-2",
+     "what": "Карточка соединения без admin; изменение строки — строка целиком, как в договоре кадра",
+     "where": "platform/src/env.ts:57",
+     "why": "мёртвое поле-копия и расхождение типа с договором",
+     "check": "tsc: чтение admin из карточки не собирается; число читателей 0 до и после",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "platform/contract",
+   "path": "platform/src/contract.ts",
+   "lines": 32,
+   "job": "Договор платформы для служб: методы входа привязки и адреса соединений",
+   "gives": [
+    "интерфейс PlatformApi",
+    "ENTRYPOINT",
+    "ROUTES"
+   ],
+   "calledBy": [
+    "platform/index",
+    "services/core/env"
+   ],
+   "calls": [
+    "protocol/frame",
+    "protocol/contracts-fleet",
+    "protocol/contracts-session"
+   ],
+   "violations": [
+    {
+     "what": "ENTRYPOINT без читателя: имя входа привязки стоит строкой в services/wrangler.jsonc:13 и с константой не сверяется",
+     "where": "platform/src/contract.ts:4"
+    },
+    {
+     "what": "три формы отказа в одном интерфейсе: объект с error у who, Reply у fleetCall и deliver, пустой ответ у остальных",
+     "where": "platform/src/contract.ts:8"
+    },
+    {
+     "what": "адреса /f и /m записаны второй раз в общем клиенте (protocol/src/client.ts:158)",
+     "where": "platform/src/contract.ts:32"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело",
+     "where": "platform/src/contract.ts:6"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "у каждого метода строка пояснения; у fleetCall — перечень запросов текстом, который устареет",
+     "where": "platform/src/contract.ts:9"
+    },
+    "dups": {
+     "score": 4,
+     "why": "адреса соединений в двух пакетах",
+     "where": "platform/src/contract.ts:32"
+    },
+    "dead": {
+     "score": 3,
+     "why": "ENTRYPOINT не читает никто",
+     "where": "platform/src/contract.ts:4"
+    },
+    "errors": {
+     "score": 3,
+     "why": "три формы отказа",
+     "where": "platform/src/contract.ts:8"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "platform/src/contract.ts:6"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "sessions и machines не называют свежесть строк",
+     "where": "platform/src/contract.ts:25"
+    },
+    "tests": {
+     "score": 4,
+     "why": "методы для служб закреплены тестом",
+     "where": "platform/test/wave.test.ts:83"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Константа входа без читателя",
+    "Три формы отказа",
+    "Свежесть строк в договоре не названа"
+   ],
+   "tasks": [
+    {
+     "id": "plat-contract-1",
+     "what": "Тест: имя класса входа привязки совпадает с entrypoint в настройке служб; константа либо читается этим тестом, либо убрана",
+     "where": "platform/src/contract.ts:4",
+     "why": "мёртвый код и скрытая договорённость двух файлов",
+     "check": "тест падает, если переименовать класс Platform или строку в services/wrangler.jsonc",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/frame",
+   "path": "protocol/src/frame.ts",
+   "lines": 183,
+   "job": "Конверт кадра, адреса, пропуск, «кто пришёл», пределы, слова отказа и ожидание с пределом",
+   "gives": [
+    "типы Frame, Reply, Span, Who, Pass, AddrKind",
+    "CALL_MS, READ_MS, MAX_FRAME, PROTO, WORDS",
+    "Refusal, ok, fail, isReply, parseFrame, newId",
+    "kindOf, machineOf, personOf, sessionName, machineAddr, keeperAddr",
+    "parsePass, formatPass, sha256hex, canReach, within"
+   ],
+   "calledBy": [
+    "platform/index",
+    "platform/fleet",
+    "platform/machine",
+    "platform/env",
+    "services/core/entrance",
+    "host/core/kernel",
+    "web/api",
+    "protocol/client",
+    "protocol/contracts-factory"
+   ],
+   "calls": [],
+   "violations": [
+    {
+     "what": "поля запроса лежат рядом с конвертом, имена id, type, to, from, trace заняты: четыре запроса объявляют поля, которые «не работают» (contracts/fleet.ts:87,91; contracts/services.ts:146,419), два из них видит модель в схеме инструмента obs_recent",
+     "where": "protocol/src/frame.ts:6"
+    },
+    {
+     "what": "грамматика адреса записана дважды: разбор руками здесь и пять регулярок схем (protocol/src/define.ts:85-90), третья копия имени — platform/src/index.ts:10",
+     "where": "protocol/src/frame.ts:98"
+    },
+    {
+     "what": "слово отказа — свободная строка: за 12 дней журнал Host назвал 21 слово, в общем списке из них 3",
+     "where": "protocol/src/frame.ts:56"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "шесть тем в файле: конверт, адреса, пропуск, «кто пришёл», номера, предел ожидания",
+     "where": "protocol/src/frame.ts:1"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "функции по 5–20 строк с пояснениями",
+     "where": "protocol/src/frame.ts:101"
+    },
+    "dups": {
+     "score": 3,
+     "why": "грамматика адреса в семи строках трёх файлов",
+     "where": "protocol/src/frame.ts:98"
+    },
+    "dead": {
+     "score": 4,
+     "why": "тип Word без читателя",
+     "where": "protocol/src/frame.ts:52"
+    },
+    "errors": {
+     "score": 4,
+     "why": "не кадр — null, отказ — слово и причина",
+     "where": "protocol/src/frame.ts:70"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "within ставит предел ожиданию, но работу не останавливает: запрос в сеть идёт дальше",
+     "where": "protocol/src/frame.ts:175"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "«кто пришёл» со списком машин живёт один запрос",
+     "where": "protocol/src/frame.ts:160"
+    },
+    "tests": {
+     "score": 4,
+     "why": "адреса, пропуск, кадр закреплены; не покрыто: within, newId, sha256hex, canReach, согласие kindOf со схемами адресов",
+     "where": "protocol/src/protocol.test.ts:6"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Имена конверта отнимают поля у запросов",
+    "Грамматика адреса в двух видах",
+    "Предел без остановки работы"
+   ],
+   "tasks": [
+    {
+     "id": "plat-frame-1",
+     "what": "Одна грамматика адреса: схемы адресов строятся из kindOf, правило имени экспортируется",
+     "where": "protocol/src/define.ts:85",
+     "why": "дубль логики: семь строк с одной регуляркой в трёх файлах",
+     "check": "замер: строк с регуляркой имени 7 → 1; тест-таблица: схема и kindOf согласны на 20 строках",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-frame-2",
+     "what": "Тест договора: ни одна схема ввода не объявляет имён конверта; поля-пустышки убраны",
+     "where": "protocol/src/contracts/services.ts:419",
+     "why": "договор: поле в схеме, которое вход срезает до разбора; модель видит type и trace у obs_recent и получает ответ без отбора",
+     "check": "тест падает сейчас на четырёх запросах: project.set, project.remove, reach.remove, obs.recent",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-frame-3",
+     "what": "within с остановкой: по пределу запрос в сеть обрывается",
+     "where": "protocol/src/frame.ts:175",
+     "why": "устав: у операции предел и остановка; сейчас по пределу запрос продолжает идти (client.ts:148, platform/src/index.ts:31)",
+     "check": "тест: по пределу поддельная сеть получила сигнал отмены; сейчас не получает",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "гонка",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/client",
+   "path": "protocol/src/client.ts",
+   "lines": 162,
+   "job": "Общий клиент флота: типизированный вызов запроса и соединение с переподключением",
+   "gives": [
+    "Transport, Link, LinkState, Api, CallError, SocketLike",
+    "createApi, httpTransport, socketLink",
+    "PING_MS"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "web/api",
+    "web/shell",
+    "web/session",
+    "platform/machine",
+    "protocol/index"
+   ],
+   "calls": [
+    "protocol/frame",
+    "protocol/define"
+   ],
+   "violations": [
+    {
+     "what": "растущая пауза сбрасывается на открытии сокета, а не на принятом входе: вход, отклонённый словом вне списка остановки, повторяется каждые 0,25–0,75 с без роста",
+     "where": "protocol/src/client.ts:89"
+    },
+    {
+     "what": "очередь неотправленных кадров без предела и срока; Host её обходит сам (host/src/core/kernel.ts:467)",
+     "where": "protocol/src/client.ts:129"
+    },
+    {
+     "what": "слова закрытия соединения — девять строк в трёх файлах платформы и список из пяти здесь; договором не объявлены",
+     "where": "protocol/src/client.ts:67"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "вызов и соединение — два дела одного клиента",
+     "where": "protocol/src/client.ts:36"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "socketLink — 85 строк замыканий над семью изменяемыми переменными",
+     "where": "protocol/src/client.ts:68"
+    },
+    "dups": {
+     "score": 4,
+     "why": "адреса /f и /m — вторая копия",
+     "where": "protocol/src/client.ts:158"
+    },
+    "dead": {
+     "score": 3,
+     "why": "очередь кадров; отправка кадра у соединений page и watch — на сервере её читает только мёртвый путь",
+     "where": "protocol/src/client.ts:70"
+    },
+    "errors": {
+     "score": 4,
+     "why": "сеть упала — offline, не кадр — bad_frame, отказ — исключение со словом",
+     "where": "protocol/src/client.ts:150"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "пауза без роста при отклонённом входе; очередь без предела; чтение тела ответа без предела",
+     "where": "protocol/src/client.ts:152"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "очередь — копии кадров без срока: уйдут после переподключения как есть",
+     "where": "protocol/src/client.ts:91"
+    },
+    "tests": {
+     "score": 4,
+     "why": "закреплены: слово access, сигнал, обрыв, revoked; не покрыто: replaced, proto, forbidden, очередь, ответ не кадром, сеть упала",
+     "where": "protocol/src/protocol.test.ts:133"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Пауза переподключения не растёт, пока вход отклоняют",
+    "Очередь кадров без предела и срока",
+    "Слова закрытия не в договоре"
+   ],
+   "tasks": [
+    {
+     "id": "plat-client-1",
+     "what": "Счётчик попыток сбрасывается первым кадром сервера, а не открытием сокета",
+     "where": "protocol/src/client.ts:89",
+     "why": "гонка: после выкладки платформы клиенты с отклоняемым входом приходят без паузы — то, от чего пауза защищает",
+     "check": "тест: сервер закрывает каждое соединение сразу после открытия словом bad_frame — паузы растут 0,5 → 1 → 2 с; сейчас все меньше 0,75 с",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "plat-client-2",
+     "what": "Убрать очередь: кадр вне открытого соединения не уходит, send отвечает false",
+     "where": "protocol/src/client.ts:129",
+     "why": "без слепков и предел: очередь без срока и предела; единственный отправитель её уже обходит",
+     "check": "тест: кадр, посланный без связи, после переподключения серверу не приходит; сейчас приходит",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "plat-client-3",
+     "what": "Слова закрытия соединения — данными договора с пометкой «не переподключаться»; платформа закрывает только ими",
+     "where": "protocol/src/client.ts:67",
+     "why": "явное: рукопожатие в договор не входит — девять слов живут строками",
+     "check": "тест договора: каждое слово, которым платформа закрывает соединение, есть в списке; сейчас списка нет",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-client-4",
+     "what": "Тесты провода: ответ не кадром — bad_frame; сеть упала — offline; предел — timeout",
+     "where": "protocol/src/client.ts:146",
+     "why": "тесты: три ветки не закреплены",
+     "check": "три новых теста падают при удалении своей ветки",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/define",
+   "path": "protocol/src/define.ts",
+   "lines": 95,
+   "job": "Реестр договора: объявление запросов и кадров, у имени один хозяин; общие схемы адресов",
+   "gives": [
+    "request, frame, contract",
+    "типы RequestDef, FrameDef, Target, InputOf, OutputOf",
+    "toolText, TOOL_TEXT_MAX, TOOLS_BUDGET",
+    "схемы Callsign, MachineAddr, KeeperAddr, Person, Device, Name, SiteName, Empty, Done"
+   ],
+   "calledBy": [
+    "protocol/contracts-services",
+    "protocol/contracts-session",
+    "protocol/contracts-factory",
+    "protocol/contracts-docs",
+    "protocol/contracts-machine",
+    "protocol/contracts-talk",
+    "protocol/contracts-fleet",
+    "protocol/contracts-note",
+    "platform/fleet",
+    "services/core/entrance",
+    "services/mcp",
+    "host/core/kernel"
+   ],
+   "calls": [],
+   "violations": [
+    {
+     "what": "схема кадра не читается нигде: у 10 кадров поле payload, обращений к нему в репозитории 0",
+     "where": "protocol/src/define.ts:35"
+    },
+    {
+     "what": "схема ответа не читается нигде: 119 запросов объявляют output, обращений 0",
+     "where": "protocol/src/define.ts:28"
+    },
+    {
+     "what": "пометки прав admin, machineOnly, ownerOnly сверяет только вход служб; Host на своём входе их не читает (host/src/core/kernel.ts:514)",
+     "where": "protocol/src/define.ts:14"
+    },
+    {
+     "what": "слова отказа запроса объявлены только прозой описания инструмента",
+     "where": "protocol/src/define.ts:21"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "реестр, схемы адресов и три константы сервера инструментов в одном файле",
+     "where": "protocol/src/define.ts:71"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "95 строк, прямой код",
+     "where": "protocol/src/define.ts:49"
+    },
+    "dups": {
+     "score": 3,
+     "why": "одна регулярка имени в пяти схемах",
+     "where": "protocol/src/define.ts:85"
+    },
+    "dead": {
+     "score": 2,
+     "why": "payload и output — 129 схем без читателя; contract.get и contract.all без вызовов",
+     "where": "protocol/src/define.ts:62"
+    },
+    "errors": {
+     "score": 4,
+     "why": "второе объявление имени — исключение при загрузке",
+     "where": "protocol/src/define.ts:44"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет; реестр наполняется при загрузке",
+     "where": "protocol/src/define.ts:40"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "копий данных нет",
+     "where": "protocol/src/define.ts:40"
+    },
+    "tests": {
+     "score": 3,
+     "why": "закреплено: один хозяин, пример инструмента проходит схему ввода; не покрыто: кадры против схем, ответы против схем, пометки прав",
+     "where": "protocol/src/protocol.test.ts:23"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "129 схем кадров и ответов никто не зовёт",
+    "Права запроса сверяются в одном из трёх входов",
+    "Слова отказа — проза"
+   ],
+   "tasks": [
+    {
+     "id": "plat-define-1",
+     "what": "Схема кадра работает: приёмник кадра зовёт её; эталон договора — кадры стендов проходят свои схемы",
+     "where": "protocol/src/define.ts:35",
+     "why": "мёртвый код и граница: 10 схем без читателя, приёмники приводят тип (platform/src/machine.ts:250, protocol/src/picture.ts:14)",
+     "check": "эталон: кадры machine.hello, session.state, roster, roster.delta, hello из стендов проходят payload; кадр с лишним или недостающим полем — нет",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-define-2",
+     "what": "Убрать contract.get и contract.all",
+     "where": "protocol/src/define.ts:62",
+     "why": "мёртвый код: вызовов 0",
+     "check": "grep вызовов 0 до; tsc и тесты после",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-define-3",
+     "what": "Права запроса — одна функция договора; её зовут вход служб, объект флота и объект машины на пути между машинами",
+     "where": "services/src/entrance.ts:33",
+     "why": "дубль логики: правило прав в entrance.ts:33-42,82, platform/src/fleet.ts:117-118 и platform/src/machine.ts:196,282 — три разных набора",
+     "check": "тест-таблица: для каждой пометки прав отказ одинаков на пути через вход и на пути между машинами",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "plat-define-4",
+     "what": "Слова отказа запроса — полем договора; тест сверяет их с текстом инструмента",
+     "where": "protocol/src/define.ts:21",
+     "why": "явное: 18 из 21 живого слова отказа есть только в прозе",
+     "check": "тест: слова после «Отказы:» в описании инструмента есть в поле запроса; сейчас поля нет",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/claude",
+   "path": "protocol/src/claude.ts",
+   "lines": 277,
+   "job": "Переводчик Claude Code: сообщения Claude Agent SDK → записи разговора и живые куски ленты",
+   "gives": [
+    "claudeTranslator (step, interrupt, rest)",
+    "claudeCall",
+    "тип ClaudeStep"
+   ],
+   "calledBy": [
+    "host/core/engine"
+   ],
+   "calls": [
+    "protocol/contracts-talk",
+    "protocol/contracts-machine",
+    "protocol/words"
+   ],
+   "violations": [
+    {
+     "what": "форма харнеса лежит в пакете договора, читатель один — движок Claude в Host; гейт держит это отдельным чёрным списком имён (tools/gate/gate.mjs:126)",
+     "where": "protocol/src/claude.ts:2"
+    },
+    {
+     "what": "сообщение незнакомого типа или подтипа молча даёт пустой шаг: новое сообщение SDK теряется без следа",
+     "where": "protocol/src/claude.ts:244"
+    },
+    {
+     "what": "служебные вставки харнеса узнаются регулярками по тексту — скрытая договорённость с недокументированной формой",
+     "where": "protocol/src/claude.ts:58"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "одно дело; слова для человека (области отказа, причины запасной модели) собраны тут же",
+     "where": "protocol/src/claude.ts:72"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "сообщения типа any; system — 65 строк условий подряд, step — 35",
+     "where": "protocol/src/claude.ts:165"
+    },
+    "dups": {
+     "score": 4,
+     "why": "картинки результата считаются дважды в одной строке",
+     "where": "protocol/src/claude.ts:139"
+    },
+    "dead": {
+     "score": 3,
+     "why": "rest() без вызовов; тип ClaudeStep без читателя",
+     "where": "protocol/src/claude.ts:275"
+    },
+    "errors": {
+     "score": 3,
+     "why": "незнакомое сообщение — тишина",
+     "where": "protocol/src/claude.ts:244"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "придержанная запись ответа ждёт конца вызова модели; конец хода отдаёт все",
+     "where": "protocol/src/claude.ts:105"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "набор фоновых работ сверяется с набором от SDK: кого нет — кончились",
+     "where": "protocol/src/claude.ts:220"
+    },
+    "tests": {
+     "score": 3,
+     "why": "в пакете договора тестов файла нет; закреплён тестами Host и страницы",
+     "where": "protocol/src/claude.ts:86"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Лежит не у единственного читателя",
+    "Незнакомое сообщение SDK теряется молча",
+    "Тестов в своём пакете нет"
+   ],
+   "tasks": [
+    {
+     "id": "plat-claude-1",
+     "what": "Перенести переводчик к движку Claude в Host; из общего входа пакета он уходит, чёрный список гейта не нужен",
+     "where": "protocol/src/claude.ts:1",
+     "why": "граница: форму харнеса знает только его движок; сейчас её получает каждый, кто импортирует договор",
+     "check": "grep claudeTranslator в web и services — 0; список CLAUDE_FORM в гейте удалён, гейт зелёный",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-claude-2",
+     "what": "Шаг переводчика называет незнакомый тип сообщения; движок пишет строку журнала",
+     "where": "protocol/src/claude.ts:244",
+     "why": "ошибки: система ловит — сейчас не ловит",
+     "check": "тест: сообщение типа, которого нет в переводчике, — шаг несёт его имя; сейчас пустой шаг",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "plat-claude-3",
+     "what": "Убрать rest() и тип ClaudeStep",
+     "where": "protocol/src/claude.ts:274",
+     "why": "мёртвый код: вызовов 0",
+     "check": "grep вызовов 0 до; tsc после",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/tools",
+   "path": "protocol/src/tools.ts",
+   "lines": 124,
+   "job": "Таблица инструментов: подпись, значок, суть вызова одной строкой — для карточки страницы и строки «чем занят ход»",
+   "gives": [
+    "toolLook, toolLine, toolSummary, toolWord, fleetTool",
+    "TOOL_KINDS, SEND_TOOL, SITE_TOOL, TICKET_SET_TOOL",
+    "типы ToolBody, ToolKind, Call"
+   ],
+   "calledBy": [
+    "web/chat",
+    "host/core/engine",
+    "host/chat",
+    "host/work"
+   ],
+   "calls": [
+    "protocol/contracts-talk"
+   ],
+   "violations": [
+    {
+     "what": "25 имён инструментов Claude Code в общей таблице: имя харнеса вне его движка, хоть и только ради подписи",
+     "where": "protocol/src/tools.ts:41"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "одно дело",
+     "where": "protocol/src/tools.ts:1"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "таблицы и пять коротких функций",
+     "where": "protocol/src/tools.ts:79"
+    },
+    "dups": {
+     "score": 4,
+     "why": "разбор имени инструмента MCP — две регулярки (38 и 102)",
+     "where": "protocol/src/tools.ts:102"
+    },
+    "dead": {
+     "score": 4,
+     "why": "SEND_TOOL и SITE_TOOL вне файла читают только тесты",
+     "where": "protocol/src/tools.ts:33"
+    },
+    "errors": {
+     "score": 4,
+     "why": "незнакомый инструмент — имя как есть",
+     "where": "protocol/src/tools.ts:103"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "чистые функции",
+     "where": "protocol/src/tools.ts:79"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "копий нет",
+     "where": "protocol/src/tools.ts:79"
+    },
+    "tests": {
+     "score": 4,
+     "why": "подпись и суть закреплены; не покрыто: вид тела и «раскрыт» у toolLook, обрезка toolLine",
+     "where": "protocol/src/protocol.test.ts:53"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Имена инструментов харнеса в общей таблице",
+    "Две регулярки одного разбора",
+    "Вид тела карточки не закреплён тестом"
+   ],
+   "tasks": [
+    {
+     "id": "plat-tools-1",
+     "what": "Тест: toolLook отдаёт вид тела и «раскрыт» по роду действия; toolLine режет по пределу",
+     "where": "protocol/src/tools.ts:107",
+     "why": "тесты: карточка страницы и строка картины не закреплены",
+     "check": "новый тест падает при смене вида тела у рода edit",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/log",
+   "path": "protocol/src/log.ts",
+   "lines": 60,
+   "job": "Журнал одной формы: строка, уровни и logger для всех частей",
+   "gives": [
+    "типы LogLine, Level, Sink, Logger",
+    "logger, errFields, stopwatch"
+   ],
+   "calledBy": [
+    "platform/env",
+    "services/core/env",
+    "host/core/kernel",
+    "host/core/journal",
+    "web/lib"
+   ],
+   "calls": [],
+   "violations": [],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "секундомер отрезка пути — не журнал",
+     "where": "protocol/src/log.ts:57"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "60 строк, одна форма",
+     "where": "protocol/src/log.ts:40"
+    },
+    "dups": {
+     "score": 5,
+     "why": "дублей нет",
+     "where": "protocol/src/log.ts:40"
+    },
+    "dead": {
+     "score": 4,
+     "why": "типы Level и Sink вне файла почти не читаются",
+     "where": "protocol/src/log.ts:3"
+    },
+    "errors": {
+     "score": 4,
+     "why": "строка с циклической ссылкой в полях бросит исключение в месте записи журнала",
+     "where": "protocol/src/log.ts:38"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "состояния нет",
+     "where": "protocol/src/log.ts:40"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "копий нет",
+     "where": "protocol/src/log.ts:40"
+    },
+    "tests": {
+     "score": 2,
+     "why": "ни одного теста: форму строки читает история флота в ClickHouse, а она ничем не закреплена",
+     "where": "protocol/src/log.ts:5"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Форма строки журнала не закреплена ни одним тестом",
+    "Секундомер живёт в журнале",
+    "Остальное чисто"
+   ],
+   "tasks": [
+    {
+     "id": "plat-log-1",
+     "what": "Тест формы строки: постоянные поля, поля вызова, with наследует; t, level, part и msg полями вызова не перекрываются",
+     "where": "protocol/src/log.ts:41",
+     "why": "тесты: договор строки журнала без единого теста",
+     "check": "тест падает, если поменять порядок слияния полей",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/transcript",
+   "path": "protocol/src/transcript.ts",
+   "lines": 36,
+   "job": "История разговора текстом — вложение первому ходу харнеса, которому разговор переведён",
+   "gives": [
+    "transcript, attached",
+    "HISTORY_HEAD, HISTORY_TAIL"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/engine"
+   ],
+   "calls": [
+    "protocol/contracts-talk"
+   ],
+   "violations": [
+    {
+     "what": "«отметки отката уже применены» — договорённость в комментарии: видимость записей обязан посчитать вызывающий",
+     "where": "protocol/src/transcript.ts:2"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело",
+     "where": "protocol/src/transcript.ts:21"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "36 строк, причина каждой границы записана с замером",
+     "where": "protocol/src/transcript.ts:12"
+    },
+    "dups": {
+     "score": 5,
+     "why": "дублей нет",
+     "where": "protocol/src/transcript.ts:21"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "protocol/src/transcript.ts:21"
+    },
+    "errors": {
+     "score": 4,
+     "why": "длинный итог инструмента режется с пометкой",
+     "where": "protocol/src/transcript.ts:7"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "чистая функция",
+     "where": "protocol/src/transcript.ts:21"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "копий нет",
+     "where": "protocol/src/transcript.ts:21"
+    },
+    "tests": {
+     "score": 4,
+     "why": "два теста; не покрыто: граница вложения attached, пометка ошибки инструмента, запись под откатом",
+     "where": "protocol/src/transcript.test.ts:9"
+    }
+   },
+   "score": 5,
+   "reasons": [
+    "Одно дело в 36 строках",
+    "Причины решений записаны с замером",
+    "Видимость записей оставлена вызывающему"
+   ],
+   "tasks": [
+    {
+     "id": "plat-transcript-1",
+     "what": "transcript сам считает видимые записи общим правилом отката",
+     "where": "protocol/src/transcript.ts:21",
+     "why": "явное: правило из комментария переходит в код; правило отката одно (protocol/src/contracts/talk.ts:113)",
+     "check": "тест: запись, скрытая отметкой отката, во вложение не идёт; сейчас идёт, если вызывающий забыл",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/picture",
+   "path": "protocol/src/picture.ts",
+   "lines": 27,
+   "job": "Картина флота из кадров roster и roster.delta: один разбор для страницы и обвязки проверок",
+   "gives": [
+    "applyFrame, emptyPicture",
+    "типы Picture, You"
+   ],
+   "calledBy": [
+    "web/store",
+    "tools/fleet"
+   ],
+   "calls": [
+    "protocol/frame",
+    "protocol/contracts-fleet",
+    "protocol/contracts-session"
+   ],
+   "violations": [
+    {
+     "what": "поля кадров читаются приведением типа при готовых схемах этих кадров (protocol/src/contracts/fleet.ts:127-145)",
+     "where": "protocol/src/picture.ts:14"
+    },
+    {
+     "what": "номер картины rev едет в каждом кадре и стоит двух запросов SQL на весть (platform/src/fleet.ts:54), а читается только как «картина есть» (web/src/shell/Shell.tsx:99)",
+     "where": "protocol/src/picture.ts:26"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело",
+     "where": "protocol/src/picture.ts:12"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "чистый шаг в 15 строк; шесть приведений типа",
+     "where": "protocol/src/picture.ts:14"
+    },
+    "dups": {
+     "score": 5,
+     "why": "разбор один на страницу и обвязку",
+     "where": "protocol/src/picture.ts:12"
+    },
+    "dead": {
+     "score": 4,
+     "why": "номер картины без настоящего читателя",
+     "where": "protocol/src/picture.ts:26"
+    },
+    "errors": {
+     "score": 3,
+     "why": "кадр без поля machines бросит исключение в странице",
+     "where": "protocol/src/picture.ts:14"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "чистая функция",
+     "where": "protocol/src/picture.ts:12"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "картина — копия у страницы; признак устаревания — состояние соединения",
+     "where": "protocol/src/picture.ts:9"
+    },
+    "tests": {
+     "score": 3,
+     "why": "в своём пакете тестов нет; закреплено тестами страницы",
+     "where": "protocol/src/picture.ts:12"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Схемы кадров есть, разбор их не зовёт",
+    "Номер картины без читателя",
+    "Тесты живут у страницы"
+   ],
+   "tasks": [
+    {
+     "id": "plat-picture-1",
+     "what": "Разбор картины зовёт схемы кадров roster и roster.delta; негодный кадр — картина прежняя и отказ вызывающему",
+     "where": "protocol/src/picture.ts:14",
+     "why": "граница: шесть приведений типа вместо схемы",
+     "check": "тест: roster без machines картину не меняет и не бросает; сейчас бросает",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": [
+      "plat-define-1"
+     ]
+    },
+    {
+     "id": "plat-picture-2",
+     "what": "Номер картины: либо «картина получена» признаком без счётчика, либо счётчик с читателем — решить и убрать лишнее",
+     "where": "platform/src/fleet.ts:54",
+     "why": "удаление раньше добавления: два запроса SQL на каждую весть ради числа, которое читают как «больше нуля»",
+     "check": "замер: запросов SQL на одну весть картины 2 → 0; тесты страницы зелёные",
+     "size": "S",
+     "owner": "работа «мёртвая машина» (PR 218)",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/troubles",
+   "path": "protocol/src/troubles.ts",
+   "lines": 24,
+   "job": "Образцы сообщений Claude о бедах сессии — данные эталонов машины и страницы",
+   "gives": [
+    "TROUBLE_SAMPLES",
+    "тип TroubleSample"
+   ],
+   "calledBy": [
+    "host/core/engine",
+    "web/chat"
+   ],
+   "calls": [],
+   "violations": [
+    {
+     "what": "данные тестов в боевом пакете и в его общем входе: читателей вне тестов 0, тестов — два (host/test/errors.test.ts:6, web/src/chat/errors.test.ts:3)",
+     "where": "protocol/src/troubles.ts:7"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одно дело",
+     "where": "protocol/src/troubles.ts:7"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "16 образцов с именем и уровнем",
+     "where": "protocol/src/troubles.ts:8"
+    },
+    "dups": {
+     "score": 5,
+     "why": "одни образцы на два набора тестов",
+     "where": "protocol/src/troubles.ts:1"
+    },
+    "dead": {
+     "score": 3,
+     "why": "в боевой сборке — груз без читателя",
+     "where": "protocol/src/troubles.ts:7"
+    },
+    "errors": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/troubles.ts:7"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/troubles.ts:7"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "образцы — слепок формы закреплённой версии SDK; обновление SDK их не сверяет",
+     "where": "protocol/src/troubles.ts:8"
+    },
+    "tests": {
+     "score": 4,
+     "why": "сами служат входом двух тестов",
+     "where": "protocol/src/troubles.ts:7"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Данные тестов во входе боевого пакета",
+    "Форма харнеса в договоре",
+    "Образцы не сверяются с SDK"
+   ],
+   "tasks": [
+    {
+     "id": "plat-troubles-1",
+     "what": "Образцы бед — в папку тестов пакета; из общего входа убрать",
+     "where": "protocol/src/troubles.ts:1",
+     "why": "граница: боевой вход несёт данные тестов и форму харнеса",
+     "check": "grep TROUBLE_SAMPLES вне тестов — 0; в сборке страницы нет строки «Subscription quota exhausted»",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": [
+      "plat-claude-1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "protocol/words",
+   "path": "protocol/src/words.ts",
+   "lines": 8,
+   "job": "Подпись модели для человека",
+   "gives": [
+    "modelName"
+   ],
+   "calledBy": [
+    "protocol/claude",
+    "web/chat"
+   ],
+   "calls": [],
+   "violations": [],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одна функция",
+     "where": "protocol/src/words.ts:4"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "знает только имена вида claude-…; остальные отдаёт как есть",
+     "where": "protocol/src/words.ts:5"
+    },
+    "dups": {
+     "score": 5,
+     "why": "дублей нет",
+     "where": "protocol/src/words.ts:4"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "protocol/src/words.ts:4"
+    },
+    "errors": {
+     "score": 5,
+     "why": "незнакомое имя — как есть",
+     "where": "protocol/src/words.ts:6"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "чистая функция",
+     "where": "protocol/src/words.ts:4"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "копий нет",
+     "where": "protocol/src/words.ts:4"
+    },
+    "tests": {
+     "score": 2,
+     "why": "тестов нет ни в одном пакете",
+     "where": "protocol/src/words.ts:4"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Одна чистая функция",
+    "Тестов нет",
+    "Знает только одну семью моделей"
+   ],
+   "tasks": [
+    {
+     "id": "plat-words-1",
+     "what": "Тест-таблица modelName: имя с версией и суффиксом окна, имя без младшей версии, имя другого провайдера",
+     "where": "protocol/src/words.ts:4",
+     "why": "тесты: подпись в ленте не закреплена",
+     "check": "тест падает при смене регулярки",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/index",
+   "path": "protocol/src/index.ts",
+   "lines": 18,
+   "job": "Общий вход пакета договора: всё одним списком",
+   "gives": [
+    "465 имён из 17 файлов одним входом"
+   ],
+   "calledBy": [
+    "platform/index",
+    "platform/fleet",
+    "platform/machine",
+    "platform/env",
+    "services/core/entrance",
+    "host/core/kernel",
+    "web/api",
+    "tools/fleet"
+   ],
+   "calls": [
+    "protocol/frame",
+    "protocol/define",
+    "protocol/log",
+    "protocol/client",
+    "protocol/picture",
+    "protocol/tools",
+    "protocol/troubles",
+    "protocol/words",
+    "protocol/claude",
+    "protocol/transcript",
+    "protocol/contracts-session",
+    "protocol/contracts-talk",
+    "protocol/contracts-machine",
+    "protocol/contracts-fleet",
+    "protocol/contracts-services",
+    "protocol/contracts-factory",
+    "protocol/contracts-docs"
+   ],
+   "violations": [
+    {
+     "what": "один вход на всё: страница получает переводчик Claude и образцы бед, службы — таблицу значков; границу держит чёрный список в гейте",
+     "where": "protocol/src/index.ts:10"
+    },
+    {
+     "what": "замечание к странице доходит до входа обходом — реэкспортом из договора документов (contracts/docs.ts:24); Empty реэкспортирован из договора сессии (contracts/session.ts:307)",
+     "where": "protocol/src/index.ts:18"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "договор, клиент, переводчик харнеса, таблица значков и данные тестов — одним входом",
+     "where": "protocol/src/index.ts:2"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "18 строк",
+     "where": "protocol/src/index.ts:1"
+    },
+    "dups": {
+     "score": 4,
+     "why": "два реэкспорта в обход",
+     "where": "protocol/src/index.ts:18"
+    },
+    "dead": {
+     "score": 4,
+     "why": "реэкспорт Empty из договора сессии никому не нужен",
+     "where": "protocol/src/index.ts:11"
+    },
+    "errors": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/index.ts:1"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "порядок строк — порядок записи имён в реестр",
+     "where": "protocol/src/index.ts:11"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "копий нет",
+     "where": "protocol/src/index.ts:1"
+    },
+    "tests": {
+     "score": 3,
+     "why": "состав входа не закреплён",
+     "where": "protocol/src/index.ts:1"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "465 имён одним входом",
+    "Граница держится чёрным списком гейта",
+    "Реэкспорты в обход"
+   ],
+   "tasks": [
+    {
+     "id": "plat-index-p-1",
+     "what": "Вход экспортирует замечание к странице прямо; реэкспорты Note и Empty из договоров убрать",
+     "where": "protocol/src/contracts/session.ts:307",
+     "why": "явное: имя доходит до входа обходом через чужой файл",
+     "check": "замер: реэкспортов в договорах 2 → 0; tsc зелёный",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-services",
+   "path": "protocol/src/contracts/services.ts",
+   "lines": 506,
+   "job": "Договоры двенадцати служб одним файлом: выпуски, журнал, архив, связь, настройки, ключи, план подписок, GitHub, расход, история, наблюдение, файлы, сайты",
+   "gives": [
+    "51 запрос служб",
+    "строки Build, LedgerEvent, ArchSession, ArchPoint, DeviceRow, KeyRow, Model, PlanAccount, Bill, LogRow, ObsRow",
+    "правила channelOf, findModels, isAccount; таблицы WINDOWS, KIND_CHANNELS, CHANNEL_WORD, MODE_WORD",
+    "константы CLAUDE, GEMINI, ANTIGRAVITY, PROTOCOLS"
+   ],
+   "calledBy": [
+    "services/builds",
+    "services/ledger",
+    "services/archive",
+    "services/reach",
+    "services/prefs",
+    "services/keys",
+    "services/strategy",
+    "services/github",
+    "services/analytics",
+    "services/obs",
+    "services/files",
+    "services/sites",
+    "host/accounts",
+    "host/proxy",
+    "host/points",
+    "host/files",
+    "host/machine",
+    "host/profiles",
+    "web/screens",
+    "keeper/keeper"
+   ],
+   "calls": [
+    "protocol/define",
+    "protocol/contracts-session",
+    "protocol/contracts-machine",
+    "protocol/contracts-note"
+   ],
+   "violations": [
+    {
+     "what": "поля-пустышки в схемах ввода: id у reach.remove, type и trace у obs.recent — вход срезает их до разбора",
+     "where": "protocol/src/contracts/services.ts:419"
+    },
+    {
+     "what": "устройство чужой интеграции в договоре: адрес API Google, имя клиента и номер сборки agy",
+     "where": "protocol/src/contracts/services.ts:182"
+    },
+    {
+     "what": "одно понятие — разные имена: сессия зовётся callsign (46, 91, 135, 479) и session (118, 396, 403); машина — строка (104) и Name (25, 449); период — даты строкой (373) и миллисекунды (403, 424)",
+     "where": "protocol/src/contracts/services.ts:373"
+    },
+    {
+     "what": "вид ключа — свободная строка при готовом перечне видов",
+     "where": "protocol/src/contracts/services.ts:243"
+    },
+    {
+     "what": "один модуль — два имени: sites.put и site.remove, site.get, site.db",
+     "where": "protocol/src/contracts/services.ts:476"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "двенадцать хозяев и 51 запрос в одном файле; рядом правила каналов аккаунта и настройки agy",
+     "where": "protocol/src/contracts/services.ts:1"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "строки описаний до 1 500 знаков; один смысл под разными именами",
+     "where": "protocol/src/contracts/services.ts:282"
+    },
+    "dups": {
+     "score": 3,
+     "why": "четыре канала перечислены трижды (203, 233, 283); имена окон лимита — здесь и в договоре машины (contracts/machine.ts:18)",
+     "where": "protocol/src/contracts/services.ts:211"
+    },
+    "dead": {
+     "score": 3,
+     "why": "три поля-пустышки; 51 схема ответа без читателя",
+     "where": "protocol/src/contracts/services.ts:146"
+    },
+    "errors": {
+     "score": 3,
+     "why": "слова отказа — только в прозе описаний",
+     "where": "protocol/src/contracts/services.ts:488"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/contracts/services.ts:1"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "«сколько сессий идёт на ключе» и «сессия жива» считаются по копии строк без признака устаревания; окна лимита несут время at",
+     "where": "protocol/src/contracts/services.ts:254"
+    },
+    "tests": {
+     "score": 3,
+     "why": "закреплены примеры инструментов и поиск моделей; не покрыто: channelOf и isAccount в своём пакете, любые ответы",
+     "where": "protocol/src/protocol.test.ts:112"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Двенадцать хозяев в одном файле",
+    "Одно понятие под разными именами",
+    "Поля-пустышки видит модель"
+   ],
+   "tasks": [
+    {
+     "id": "plat-services-1",
+     "what": "Разрезать файл по хозяевам, первая часть: ключи и план подписок — своим файлом договора",
+     "where": "protocol/src/contracts/services.ts:170",
+     "why": "связность: 190 строк двух служб с правилами каналов",
+     "check": "замер: в файле договора один хозяин; тесты договора зелёные без правки",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-services-2",
+     "what": "Разрезать файл по хозяевам, вторая часть: остальные десять служб — по файлу на хозяина",
+     "where": "protocol/src/contracts/services.ts:7",
+     "why": "связность: файл договора с «и» одиннадцать раз",
+     "check": "замер: файлов договора служб 1 → 12, в каждом один owner; тесты зелёные",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": [
+      "plat-services-1"
+     ]
+    },
+    {
+     "id": "plat-services-3",
+     "what": "Позывной во вводе служб зовётся одним именем; период — одним видом числа",
+     "where": "protocol/src/contracts/services.ts:135",
+     "why": "дубль смысла: callsign и session, даты строкой и миллисекунды",
+     "check": "тест договора: во вводе служб нет поля callsign рядом с session; период analytics.query — числа; сейчас падает на четырёх запросах",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": [
+      "plat-services-2"
+     ]
+    },
+    {
+     "id": "plat-services-4",
+     "what": "Вид ключа в строке ключа и в ответе значения — перечень видов, а не строка",
+     "where": "protocol/src/contracts/services.ts:243",
+     "why": "явное: перечень объявлен на строку 191 и не применён",
+     "check": "tsc: сравнение вида с именем вне перечня не собирается",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-session",
+   "path": "protocol/src/contracts/session.ts",
+   "lines": 307,
+   "job": "Договор сессии: документ, строка картины, жизненный цикл, разговор и файлы — три хозяина",
+   "gives": [
+    "Spec, SpecPatch, SessionRow, SessionState, Ask, OpenSource, OpenCheck, FileIn, Hash, Priority",
+    "17 запросов: session.*, message, notice, answer, file.send, site.publish",
+    "кадры session.events, session.state, machine.hello",
+    "SDK_METHODS, TOOL_METHODS"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/session",
+    "host/chat",
+    "host/files",
+    "host/points",
+    "platform/fleet",
+    "platform/machine",
+    "services/factory",
+    "services/mcp",
+    "web/session",
+    "web/store",
+    "protocol/contracts-services",
+    "protocol/contracts-factory",
+    "protocol/contracts-fleet"
+   ],
+   "calls": [
+    "protocol/define",
+    "protocol/contracts-talk",
+    "protocol/contracts-note"
+   ],
+   "violations": [
+    {
+     "what": "три поля модуля точек (ошибка архива, час повтора, предел повторов) лежат в строке сессии ядра россыпью",
+     "where": "protocol/src/contracts/session.ts:107"
+    },
+    {
+     "what": "слово files — три смысла: поиск путей в папке (session.files), отправка файла человеку (file.send), хранилище (files.put)",
+     "where": "protocol/src/contracts/session.ts:229"
+    },
+    {
+     "what": "снимок машины и изменение строки объявлены кадрами со схемой, которую приёмник не зовёт (platform/src/machine.ts:250)",
+     "where": "protocol/src/contracts/session.ts:296"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "хозяева host, host-chat и host-files в одном файле",
+     "where": "protocol/src/contracts/session.ts:138"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "строка сессии — 21 поле; пояснение «Прочитано» стоит над откатом, а не над своим запросом (269 и 279)",
+     "where": "protocol/src/contracts/session.ts:78"
+    },
+    "dups": {
+     "score": 4,
+     "why": "заголовок сессии — два поля с одним именем title: в документе и в строке",
+     "where": "protocol/src/contracts/session.ts:88"
+    },
+    "dead": {
+     "score": 4,
+     "why": "реэкспорт Empty в конце файла",
+     "where": "protocol/src/contracts/session.ts:307"
+    },
+    "errors": {
+     "score": 3,
+     "why": "слова отказа — прозой; четыре ответа с открытой формой (loose)",
+     "where": "protocol/src/contracts/session.ts:163"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/contracts/session.ts:1"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "строка сессии целиком — копия у платформы; времена кэша абсолютные, признак устаревания один на машину",
+     "where": "protocol/src/contracts/session.ts:103"
+    },
+    "tests": {
+     "score": 4,
+     "why": "закреплены документ, виды входящего, методы SDK, notice только машине",
+     "where": "protocol/src/protocol.test.ts:86"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Три хозяина в одном файле",
+    "Строка сессии растёт полями модулей",
+    "Схемы кадров не зовутся"
+   ],
+   "tasks": [
+    {
+     "id": "plat-session-1",
+     "what": "Разрезать файл по хозяевам: ядро сессии, разговор, файлы",
+     "where": "protocol/src/contracts/session.ts:195",
+     "why": "связность: три owner в файле",
+     "check": "замер: в файле договора один owner; тесты зелёные без правки",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-session-2",
+     "what": "Поля архива в строке сессии — одним полем модуля точек",
+     "where": "protocol/src/contracts/session.ts:107",
+     "why": "один владелец: у поля строки один модуль; сейчас три поля одного модуля россыпью",
+     "check": "тест реестра Host: поле строки archive — у модуля точек; три прежних поля в схеме отсутствуют",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": [
+      "plat-session-1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-factory",
+   "path": "protocol/src/contracts/factory.ts",
+   "lines": 277,
+   "job": "Договор «Фабрики»: определение проекта, тикет, запросы фабрики, вход по адресу с секретом и «дать работу»",
+   "gives": [
+    "FactoryDef, PostDef, RuleDef, KindDef, PlaceDef, TagDef, Ticket, TicketNote, Problem, FactoryState",
+    "запросы ticket.new, ticket.list, ticket.set, factory.apply, factory.get, factory.pause, hook.url, work.give",
+    "правила termMs, checkRun, checkOutcome, postSessions, postOf",
+    "FACTORY, FACTORY_FILE, MACHINE_RULES, RULE_CHECK_MS"
+   ],
+   "calledBy": [
+    "services/factory",
+    "services/hooks",
+    "services/docs",
+    "host/work",
+    "host/accounts",
+    "web/screens",
+    "protocol/contracts-docs"
+   ],
+   "calls": [
+    "protocol/define",
+    "protocol/frame",
+    "protocol/contracts-session"
+   ],
+   "violations": [
+    {
+     "what": "четыре имени правил зашиты в платформу: смысл в имени правила, а не в поле определения",
+     "where": "protocol/src/contracts/factory.ts:117"
+    },
+    {
+     "what": "ticket.set — шесть разных действий одним запросом из одиннадцати полей; за 7 дней 23 отказа",
+     "where": "protocol/src/contracts/factory.ts:215"
+    },
+    {
+     "what": "состояние документа объявлено здесь, а читает его договор документов; тот же набор из пяти слов повторён там (contracts/docs.ts:49)",
+     "where": "protocol/src/contracts/factory.ts:86"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "хозяева factory, hooks и host-work; рядом пять функций-правил",
+     "where": "protocol/src/contracts/factory.ts:259"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "описания инструментов до 2 300 знаков; у тикета 25 полей, половина — только у тикета по номеру",
+     "where": "protocol/src/contracts/factory.ts:143"
+    },
+    "dups": {
+     "score": 4,
+     "why": "набор состояний повторён в договоре документов",
+     "where": "protocol/src/contracts/factory.ts:86"
+    },
+    "dead": {
+     "score": 4,
+     "why": "мёртвого не найдено",
+     "where": "protocol/src/contracts/factory.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "определение проекта — строгие схемы: ошибка файла называется путём к строке",
+     "where": "protocol/src/contracts/factory.ts:118"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "предел проверки правила выведен из чужого предела: CALL_MS минус 30 с",
+     "where": "protocol/src/contracts/factory.ts:64"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "очереди и ближайшие сроки считаются на каждый запрос",
+     "where": "protocol/src/contracts/factory.ts:222"
+    },
+    "tests": {
+     "score": 2,
+     "why": "termMs, checkRun, checkOutcome, postSessions, postOf не названы ни в одном тесте репозитория; покрыты только косвенно",
+     "where": "protocol/src/contracts/factory.ts:32"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Пять правил договора без своих тестов",
+    "Смысл в именах правил",
+    "Три хозяина в файле"
+   ],
+   "tasks": [
+    {
+     "id": "plat-factory-1",
+     "what": "Тесты правил договора фабрики: срок в миллисекунды, позывные сессий поста при size 3, исход проверки при коде, пределе и длинном выводе",
+     "where": "protocol/src/contracts/factory.ts:22",
+     "why": "тесты: пять общих правил без единого прямого теста",
+     "check": "пять новых тестов; каждый падает при правке своего правила",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-factory-2",
+     "what": "Вход по адресу и «дать работу» — к своим хозяевам отдельными файлами договора",
+     "where": "protocol/src/contracts/factory.ts:259",
+     "why": "связность: три owner в файле",
+     "check": "замер: в файле договора один owner",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-docs",
+   "path": "protocol/src/contracts/docs.ts",
+   "lines": 262,
+   "job": "Договор документов: документ, часть, журнал, запросы doc.* и текст о системе документов для промпта сессии",
+   "gives": [
+    "Entity, Part, Ref, LogEntry, Found, DocsFixed, DocsSkill, DocsLine, WordAt",
+    "12 запросов doc.*",
+    "DOCS_BRIEF, HEAD, PART_WORD, HELD_WORD",
+    "пределы BRIEF_MAX, LINE_MAX, ANSWER_MAX",
+    "under, fixed, docsSite, docsChanged"
+   ],
+   "calledBy": [
+    "services/docs",
+    "services/sites",
+    "host/docs",
+    "web/screens"
+   ],
+   "calls": [
+    "protocol/define",
+    "protocol/contracts-factory",
+    "protocol/contracts-note"
+   ],
+   "violations": [
+    {
+     "what": "значение «no» в журнале держится ради строк прежних версий — обратная совместимость в договоре",
+     "where": "protocol/src/contracts/docs.ts:61"
+    },
+    {
+     "what": "состояние части — те же пять слов, что состояние документа в договоре фабрики (contracts/factory.ts:86)",
+     "where": "protocol/src/contracts/docs.ts:49"
+    },
+    {
+     "what": "признаки замечаний перечислены в трёх местах: комментарий формы замечания (contracts/note.ts:4), описание инструмента записи документа и служба",
+     "where": "protocol/src/contracts/docs.ts:186"
+    },
+    {
+     "what": "текст системного промпта сессии — десять строк содержания в договоре",
+     "where": "protocol/src/contracts/docs.ts:120"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "формы, запросы, текст промпта и три предела чужих модулей",
+     "where": "protocol/src/contracts/docs.ts:104"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "описание инструмента записи документа — около 3 700 знаков из 4 096 возможных",
+     "where": "protocol/src/contracts/docs.ts:186"
+    },
+    "dups": {
+     "score": 3,
+     "why": "набор состояний дважды; признаки замечаний трижды",
+     "where": "protocol/src/contracts/docs.ts:49"
+    },
+    "dead": {
+     "score": 3,
+     "why": "слово «no»; типы Made и Src вне файла не читаются",
+     "where": "protocol/src/contracts/docs.ts:61"
+    },
+    "errors": {
+     "score": 4,
+     "why": "у каждого запроса отказы названы словами",
+     "where": "protocol/src/contracts/docs.ts:186"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/contracts/docs.ts:1"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "образец: сигнал «изменилось» без данных, что именно — узнаётся сверкой",
+     "where": "protocol/src/contracts/docs.ts:116"
+    },
+    "tests": {
+     "score": 3,
+     "why": "under, fixed и docsSite не названы ни в одном тесте",
+     "where": "protocol/src/contracts/docs.ts:39"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Обратная совместимость в договоре",
+    "Перечни повторены в двух и трёх местах",
+    "Содержание промпта лежит в договоре"
+   ],
+   "tasks": [
+    {
+     "id": "plat-docs-1",
+     "what": "Убрать «no» из слов журнала: строки прежних версий агент переводит в «drop» разово",
+     "where": "protocol/src/contracts/docs.ts:61",
+     "why": "устав: обратная совместимость не нужна, миграции делают агенты",
+     "check": "замер: строк журнала со словом no в базе 0 после перевода; схема без «no» принимает весь журнал",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-docs-2",
+     "what": "Один набор состояний: состояние части ссылается на состояние документа",
+     "where": "protocol/src/contracts/docs.ts:49",
+     "why": "дубль смысла: два перечня из одних пяти слов",
+     "check": "tsc: слово, добавленное в один перечень, есть в другом",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-docs-3",
+     "what": "Тесты правил договора документов: under для корня, своего места и соседа с общим началом имени; fixed",
+     "where": "protocol/src/contracts/docs.ts:39",
+     "why": "тесты: правило места без теста",
+     "check": "тест падает, если убрать косую черту из сравнения",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-machine",
+   "path": "protocol/src/contracts/machine.ts",
+   "lines": 235,
+   "job": "Запросы машине семи хозяев: аккаунты, прокси, профили, точки, скрипты, сама машина, Keeper — и два кадра служб",
+   "gives": [
+    "17 запросов: account.list, key.check, rules.test, profile.*, points.save, shell.*, machine.*, keeper.state, host.restart",
+    "кадры plan.changed, changed",
+    "Limit, Account, ProxyRule, Piece, RepoClone, Run, JournalLine, HostMetrics",
+    "LIMIT_WORD, PROXY_RULES, splitPiece"
+   ],
+   "calledBy": [
+    "host/accounts",
+    "host/proxy",
+    "host/profiles",
+    "host/points",
+    "host/shell",
+    "host/machine",
+    "keeper/keeper",
+    "services/builds",
+    "services/prefs",
+    "services/keys",
+    "services/docs",
+    "services/archive",
+    "services/factory",
+    "web/screens",
+    "protocol/claude",
+    "protocol/contracts-services"
+   ],
+   "calls": [
+    "protocol/define"
+   ],
+   "violations": [
+    {
+     "what": "кадр changed записан на одного хозяина (prefs), шлют его четыре службы; поле what — свободная строка с негласными именами",
+     "where": "protocol/src/contracts/machine.ts:235"
+    },
+    {
+     "what": "имена окон лимита провайдера — в двух таблицах: слова здесь и окна каналов в договоре служб (contracts/services.ts:211)",
+     "where": "protocol/src/contracts/machine.ts:18"
+    },
+    {
+     "what": "кадры служб builds и prefs лежат в договоре машины",
+     "where": "protocol/src/contracts/machine.ts:233"
+    },
+    {
+     "what": "вид аккаунта — свободная строка при готовом перечне (contracts/services.ts:199)",
+     "where": "protocol/src/contracts/machine.ts:25"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "семь хозяев запросов и два чужих кадра",
+     "where": "protocol/src/contracts/machine.ts:1"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "имена без хозяина в начале: rules.test, key.check рядом с keys.*",
+     "where": "protocol/src/contracts/machine.ts:39"
+    },
+    "dups": {
+     "score": 3,
+     "why": "семь имён окон в двух таблицах",
+     "where": "protocol/src/contracts/machine.ts:18"
+    },
+    "dead": {
+     "score": 4,
+     "why": "мёртвого не найдено",
+     "where": "protocol/src/contracts/machine.ts:1"
+    },
+    "errors": {
+     "score": 3,
+     "why": "what у кадра changed не сверяется: опечатка — тишина у Host",
+     "where": "protocol/src/contracts/machine.ts:235"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/contracts/machine.ts:1"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "окна лимита несут время at; числа аккаунта «последние известные» названы такими",
+     "where": "protocol/src/contracts/machine.ts:11"
+    },
+    "tests": {
+     "score": 3,
+     "why": "splitPiece без теста; примеры инструментов закреплены",
+     "where": "protocol/src/contracts/machine.ts:77"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Семь хозяев в одном файле",
+    "Кадр changed: один хозяин на бумаге, четыре отправителя",
+    "Имена окон лимита в двух таблицах"
+   ],
+   "tasks": [
+    {
+     "id": "plat-machine-c-1",
+     "what": "Кадр changed: значения what — объявленный набор, у каждого хозяин; службы шлют только из него",
+     "where": "protocol/src/contracts/machine.ts:235",
+     "why": "явное: договорённость о строках между четырьмя службами и модулями Host нигде не записана",
+     "check": "тест договора: каждое what, которое шлют службы, есть в наборе; сейчас набора нет",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-machine-c-2",
+     "what": "Имена окон лимита — одна таблица: слова окна строятся из таблицы окон каналов",
+     "where": "protocol/src/contracts/machine.ts:18",
+     "why": "дубль состояния: семь имён в двух файлах",
+     "check": "тест: у каждого окна из таблицы каналов есть слово; сейчас падает при добавлении окна в одну таблицу",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-machine-c-3",
+     "what": "Разрезать файл по хозяевам; кадры plan.changed и changed — к своим службам",
+     "where": "protocol/src/contracts/machine.ts:1",
+     "why": "связность: семь owner в файле",
+     "check": "замер: в файле договора один owner",
+     "size": "M",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": [
+      "plat-services-2"
+     ]
+    },
+    {
+     "id": "plat-machine-c-4",
+     "what": "Тест splitPiece: короткое имя, выход из папки, вложенная папка",
+     "where": "protocol/src/contracts/machine.ts:77",
+     "why": "тесты: правило имени кусочка без теста",
+     "check": "тест падает, если убрать запрет «..»",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-talk",
+   "path": "protocol/src/contracts/talk.ts",
+   "lines": 176,
+   "job": "Запись разговора и живая лента — одна форма для всех читателей; чтение истории",
+   "gives": [
+    "TalkRecord и пять видов записи, EngineRecord, Live, FeedEvent, Usage, Tag, Kind, Action, Trouble, TroubleAt, TalkHit",
+    "запросы talk.find, session.history",
+    "правило отката hiddenBy, visible",
+    "TEXT_MAX, TALK_BLOBS, TALK_FILE"
+   ],
+   "calledBy": [
+    "host/core/talk",
+    "host/core/engine",
+    "host/chat",
+    "host/machine",
+    "services/analytics",
+    "web/chat",
+    "web/session",
+    "protocol/claude",
+    "protocol/tools",
+    "protocol/transcript",
+    "protocol/contracts-session"
+   ],
+   "calls": [
+    "protocol/define"
+   ],
+   "violations": [
+    {
+     "what": "отметка разговора — 10 необязательных полей на четыре вида; поле from у отметки — исходный разговор, у входящего — отправитель",
+     "where": "protocol/src/contracts/talk.ts:62"
+    },
+    {
+     "what": "поле step в теге входящего: читает страница (web/src/chat/fold.ts:95), не пишет никто",
+     "where": "protocol/src/contracts/talk.ts:11"
+    },
+    {
+     "what": "имя файла журнала — протокол между машиной и историей: по нему служба отличает записи разговора от строк журнала",
+     "where": "protocol/src/contracts/talk.ts:89"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "форма разговора; рядом два запроса службы истории",
+     "where": "protocol/src/contracts/talk.ts:96"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "отметка без различения по виду; пять разных Kind в пакете",
+     "where": "protocol/src/contracts/talk.ts:62"
+    },
+    "dups": {
+     "score": 4,
+     "why": "правило отката одно на флот",
+     "where": "protocol/src/contracts/talk.ts:105"
+    },
+    "dead": {
+     "score": 4,
+     "why": "поле step без писателя",
+     "where": "protocol/src/contracts/talk.ts:11"
+    },
+    "errors": {
+     "score": 4,
+     "why": "конец хода несёт слово исхода и причину",
+     "where": "protocol/src/contracts/talk.ts:57"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/contracts/talk.ts:1"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "записи не меняются, место записи без дыр; откат — отметкой",
+     "where": "protocol/src/contracts/talk.ts:41"
+    },
+    "tests": {
+     "score": 3,
+     "why": "правило отката закреплено в пяти файлах других пакетов и ни в одном своём",
+     "where": "protocol/src/contracts/talk.ts:105"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Отметка разговора без различения по виду",
+    "Поле step без писателя",
+    "Правило отката тестируют соседи, а не владелец"
+   ],
+   "tasks": [
+    {
+     "id": "plat-talk-1",
+     "what": "Отметка разговора — четыре формы по виду what вместо одной с 10 необязательными полями",
+     "where": "protocol/src/contracts/talk.ts:62",
+     "why": "явное: какие поля у какой отметки, видно только из комментария",
+     "check": "тест: отметка answer без номера вопроса схему не проходит; сейчас проходит",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-talk-2",
+     "what": "Убрать step из тега входящего и его чтение на странице",
+     "where": "protocol/src/contracts/talk.ts:11",
+     "why": "поле без писателя",
+     "check": "grep записи поля 0 до; tsc после",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-talk-3",
+     "what": "Тесты правила отката в пакете договора: очистка, «открыт до N», вложенные откаты",
+     "where": "protocol/src/contracts/talk.ts:105",
+     "why": "тесты: правило флота тестируется не у владельца",
+     "check": "три теста падают при правке границ неравенств",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-fleet",
+   "path": "protocol/src/contracts/fleet.ts",
+   "lines": 157,
+   "job": "Договор объекта флота: пропуска, люди, проекты, картина флота и рукопожатие соединения",
+   "gives": [
+    "запросы invite, redeem, consent, passes, revoke, whoami, people.list, people.set, people.remove, project.set, project.remove, fleet.list",
+    "кадры roster, roster.delta, hello, hello.ok, watcher.gone",
+    "PassRow, PersonRow, Project, MachineRow, SessionBrief"
+   ],
+   "calledBy": [
+    "platform/fleet",
+    "platform/machine",
+    "platform/contract",
+    "services/core/entrance",
+    "services/factory",
+    "host/core/kernel",
+    "host/chat",
+    "keeper/link",
+    "web/store",
+    "web/screens",
+    "tools/fleet",
+    "protocol/picture"
+   ],
+   "calls": [
+    "protocol/define",
+    "protocol/contracts-session"
+   ],
+   "violations": [
+    {
+     "what": "поле as у hello без писателя и читателя: «говорю за сессию» идёт другим путём — вызовом who входа служб",
+     "where": "protocol/src/contracts/fleet.ts:150"
+    },
+    {
+     "what": "состояние в отборе fleet.list — свободная строка: опечатка даёт пустой список вместо отказа",
+     "where": "protocol/src/contracts/fleet.ts:122"
+    },
+    {
+     "what": "поля-пустышки id у project.set и project.remove",
+     "where": "protocol/src/contracts/fleet.ts:87"
+    },
+    {
+     "what": "один Worker — два имени хозяина: fleet у запросов и кадров картины, platform у hello.ok и watcher.gone",
+     "where": "protocol/src/contracts/fleet.ts:154"
+    },
+    {
+     "what": "слово devices — два смысла: пропуска человека здесь (65) и подписки уведомлений в договоре служб (contracts/services.ts:129)",
+     "where": "protocol/src/contracts/fleet.ts:65"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "объект флота и рукопожатие обоих объектов",
+     "where": "protocol/src/contracts/fleet.ts:147"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "адрес приглашения — свободная строка, вид сверяется руками (platform/src/fleet.ts:228)",
+     "where": "protocol/src/contracts/fleet.ts:27"
+    },
+    "dups": {
+     "score": 4,
+     "why": "хозяин назван двумя именами",
+     "where": "protocol/src/contracts/fleet.ts:128"
+    },
+    "dead": {
+     "score": 3,
+     "why": "поле as и два поля id",
+     "where": "protocol/src/contracts/fleet.ts:150"
+    },
+    "errors": {
+     "score": 3,
+     "why": "негодный отбор состояния — тихий пустой ответ",
+     "where": "protocol/src/contracts/fleet.ts:122"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/contracts/fleet.ts:1"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "строка машины несёт «на связи» и «с какого момента»; короткая строка сессии для модели признака свежести не несёт",
+     "where": "protocol/src/contracts/fleet.ts:110"
+    },
+    "tests": {
+     "score": 4,
+     "why": "запросы закреплены тестами платформы",
+     "where": "platform/test/wave.test.ts:47"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Опечатка в отборе состояния — тихий пустой список",
+    "Поля без писателя и читателя",
+    "Хозяин под двумя именами"
+   ],
+   "tasks": [
+    {
+     "id": "plat-fleet-c-1",
+     "what": "Состояние в отборе fleet.list — перечень состояний сессии",
+     "where": "protocol/src/contracts/fleet.ts:122",
+     "why": "явное: отказ словом вместо пустого ответа",
+     "check": "тест: fleet.list с state «bussy» — bad_input; сейчас пустой список",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "plat-fleet-c-2",
+     "what": "Убрать as из hello",
+     "where": "protocol/src/contracts/fleet.ts:150",
+     "why": "поле без писателя и читателя",
+     "check": "grep отправителей поля 0 до; tsc после",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "plat-fleet-c-3",
+     "what": "Хозяин кадров и запросов платформы — одно имя",
+     "where": "protocol/src/contracts/fleet.ts:154",
+     "why": "дубль смысла: fleet и platform об одном Worker",
+     "check": "тест договора: у имён, которые обслуживает платформа, один owner",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "protocol/contracts-note",
+   "path": "protocol/src/contracts/note.ts",
+   "lines": 8,
+   "job": "Замечание службы к странице: одна форма у записи документа и у выкладки сайта",
+   "gives": [
+    "Note"
+   ],
+   "calledBy": [
+    "protocol/contracts-docs",
+    "protocol/contracts-session",
+    "protocol/contracts-services",
+    "services/docs",
+    "services/sites"
+   ],
+   "calls": [
+    "protocol/define"
+   ],
+   "violations": [
+    {
+     "what": "признак замечания — свободная строка; 23 признака перечислены в комментарии, который устаревает с первым новым",
+     "where": "protocol/src/contracts/note.ts:4"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "одна форма",
+     "where": "protocol/src/contracts/note.ts:7"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "перечень значений — прозой",
+     "where": "protocol/src/contracts/note.ts:4"
+    },
+    "dups": {
+     "score": 3,
+     "why": "перечень признаков повторён в описании инструмента и в службе",
+     "where": "protocol/src/contracts/note.ts:5"
+    },
+    "dead": {
+     "score": 5,
+     "why": "мёртвого нет",
+     "where": "protocol/src/contracts/note.ts:7"
+    },
+    "errors": {
+     "score": 4,
+     "why": "признак вне перечня пройдёт схему",
+     "where": "protocol/src/contracts/note.ts:7"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "исполнения нет",
+     "where": "protocol/src/contracts/note.ts:7"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "копий нет",
+     "where": "protocol/src/contracts/note.ts:7"
+    },
+    "tests": {
+     "score": 3,
+     "why": "форма закреплена тестами служб",
+     "where": "protocol/src/contracts/note.ts:7"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Одна форма на два места",
+    "Перечень признаков — в комментарии",
+    "Перечень повторён в трёх местах"
+   ],
+   "tasks": [
+    {
+     "id": "plat-note-1",
+     "what": "Признак замечания — перечень данными; служба называет только из него, описание инструмента его не повторяет",
+     "where": "protocol/src/contracts/note.ts:7",
+     "why": "дубль состояния: перечень в трёх местах, одно из них комментарий",
+     "check": "tsc: служба не может назвать признак вне перечня; сейчас может",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  }
+ ],
+ "council": {
+  "rounds": 0,
+  "scores": {
+   "neon": [],
+   "astra": [],
+   "fable": []
+  },
+  "dissent": ""
+ }
+}
