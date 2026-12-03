@@ -1,0 +1,1047 @@
+{
+ "group": "hostb",
+ "commit": "d49dd263d63a4d4ac63834a907e0c64aff76ebee",
+ "modules": [
+  {
+   "name": "host/chat",
+   "path": "host/src/modules/chat/chat.ts",
+   "lines": 453,
+   "job": "Разговор с сессией: ввод, лента зрителям, непрочитанное, итог родителю, «кто начал ход», строка «чем занят», заголовок, команда /model, файлы для «@», замер голоса — десять дел в одном замыкании",
+   "gives": [
+    "запросы: message, notice, message.cancel, session.files, session.watch, session.unwatch, session.read, answer",
+    "кадр: watcher.gone (принимает), session.events (шлёт зрителям)",
+    "ChatApi через host.module(\"host-chat\"): asked, human, word",
+    "функции договора: envelope, voiceTag; тип Attrs",
+    "поля строки сессии: ask, unread, result, doing, compacting",
+    "решения ядру: decide, elicit (отдаёт в host/chat-ask)",
+    "раздел сессии Part: people, unread, result, asker, opens, open, owed"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/work",
+    "host/docs",
+    "services/mcp",
+    "platform/machine",
+    "web/chat"
+   ],
+   "calls": [
+    "host/files",
+    "host/accounts",
+    "host/chat-ask",
+    "host/core/contract",
+    "services/reach",
+    "protocol/contracts"
+   ],
+   "violations": [
+    {
+     "what": "Метод харнеса по строке имени: getSessionInfo и cancelAsyncMessage — форма Claude в модуле; у движка agy оба дают отказ not_supported",
+     "where": "host/src/modules/chat/chat.ts:206, host/src/modules/chat/chat.ts:322, host/src/core/engine/agy.ts:315"
+    },
+    {
+     "what": "Сосед по строке имени: host.module(\"host-files\") и host.module(\"host-accounts\") — зависимость нигде не объявлена",
+     "where": "host/src/modules/chat/chat.ts:116, host/src/modules/chat/chat.ts:218"
+    },
+    {
+     "what": "Копия чужого состояния: зрители — соединения у платформы; кадр «зритель ушёл» шлётся только пока Host на связи, после обрыва копия не сверяется",
+     "where": "host/src/modules/chat/chat.ts:82, host/src/modules/chat/chat.ts:372, platform/src/machine.ts:156"
+    },
+    {
+     "what": "Правка документа сессии (команда /model) внутри запроса сообщения",
+     "where": "host/src/modules/chat/chat.ts:288"
+    }
+   ],
+   "jobs": [
+    {
+     "name": "ввод и тег входящего",
+     "where": "host/src/modules/chat/chat.ts:104-128, 287-329",
+     "score": 4,
+     "why": "один сборщик тега, вид ставит путь сообщения, отмена сверяет автора"
+    },
+    {
+     "name": "лента зрителям",
+     "where": "host/src/modules/chat/chat.ts:173-180, 231-234, 337-352",
+     "score": 3,
+     "why": "пачки по часам ядра и сброс при остановке; зритель после обрыва связи остаётся навсегда"
+    },
+    {
+     "name": "непрочитанное и зов человека",
+     "where": "host/src/modules/chat/chat.ts:183-203, 355-363",
+     "score": 4,
+     "why": "звать ли — решает служба; одно правило people/unread записано дважды (:300-301 и :359-360)"
+    },
+    {
+     "name": "итог хода родителю",
+     "where": "host/src/modules/chat/chat.ts:131-166, 416-421",
+     "score": 3,
+     "why": "автомат opens → open → owed размазан по шести функциям; 50 из 993 итогов за 14 дней не дошли (родитель остановлен или убран) — только строка журнала"
+    },
+    {
+     "name": "кто начал ход и слово человека",
+     "where": "host/src/modules/chat/chat.ts:91-99, 237-253, 385-390",
+     "score": 2,
+     "why": "чистится только записью конца хода: процесс упал посреди хода — следующий ход наследует слово человека; по этому слову соседи закрепляют секции и решают судьбу тикета"
+    },
+    {
+     "name": "строка «чем занят»",
+     "where": "host/src/modules/chat/chat.ts:256-268",
+     "score": 4,
+     "why": "предел 3 с по часам ядра, тест «1 000 событий — 2 изменения строки»"
+    },
+    {
+     "name": "заголовок от харнеса",
+     "where": "host/src/modules/chat/chat.ts:204-213",
+     "score": 2,
+     "why": "метод Claude по строке, ошибка проглочена пустым обработчиком (:212), дело не разговора"
+    },
+    {
+     "name": "команда /model",
+     "where": "host/src/modules/chat/chat.ts:24, 217-228",
+     "score": 2,
+     "why": "правка документа в пути сообщения; покрыта только в тестах аккаунтов"
+    },
+    {
+     "name": "файлы для «@»",
+     "where": "host/src/modules/chat/chat.ts:62-78, 331-333",
+     "score": 4,
+     "why": "три предела: 50 файлов, 5 с, остановка Host"
+    },
+    {
+     "name": "замер голоса",
+     "where": "host/src/modules/chat/chat.ts:97, 304, 406-411",
+     "score": 3,
+     "why": "семь эталонов; запись voiced не снимается, если ход кончился без текста"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "Шапка файла сама перечисляет дела через запятую и «и»; десять дел, одиннадцать таблиц в одном замыкании",
+     "where": "host/src/modules/chat/chat.ts:1-2, host/src/modules/chat/chat.ts:82-99"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "Функции короткие (до 30 строк), но пары took/taken и accept/deliver различаются одной буквой смысла; автомат задачи родителя не назван",
+     "where": "host/src/modules/chat/chat.ts:104, 123, 131, 237"
+    },
+    "dups": {
+     "score": 3,
+     "why": "isHuman записан дважды; проверка «сессия стоит» дважды; правило people/unread дважды",
+     "where": "host/src/modules/chat/chat.ts:38 и host/src/modules/chat/ask.ts:26; chat.ts:106 и :292; chat.ts:300-301 и :359-360"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Мёртвого кода в файле нет; договор модуля — 3 строки реэкспорта",
+     "where": "host/src/modules/chat/contract.ts:3"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Отказы словом и строка журнала — по уставу; за 14 дней ошибок модуля в журнале 0. Но ошибка заголовка проглочена молча",
+     "where": "host/src/modules/chat/chat.ts:212"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Все таймеры — часы ядра, остановка сбрасывает пачки; гонок по чтению не найдено. Таблицы spoken, begun, said, led не чистятся при уходе процесса и сессии",
+     "where": "host/src/modules/chat/chat.ts:276-278, 427-431, 439-447"
+    },
+    "nosnapshot": {
+     "score": 2,
+     "why": "Три копии без признака устаревания: зрители после обрыва связи; «кто начал ход» после падения процесса (91 выход процесса за 14 дней); те же таблицы после удаления сессии — новая сессия с тем же именем наследует ответ",
+     "where": "host/src/modules/chat/chat.ts:82, 242-249, 439-447"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Закреплено: тег входящего, лента, прочитано, вопрос, итог родителю (7 тестов), голос (7 эталонов). НЕ покрыто: слово человека после падения процесса посреди хода; зрители после обрыва связи; чистка после удаления сессии; заголовок и отмена сообщения у движка agy; /model в тестах разговора",
+     "where": "host/test/chat.test.ts, host/test/comms.test.ts, host/test/plan-chat.test.ts"
+    }
+   },
+   "score": 2,
+   "reasons": [
+    "Десять дел в одном замыкании на 450 строк: шапка файла перечисляет их сама (chat.ts:1-2)",
+    "«Кто начал ход» и слово человека переживают падение процесса и удаление сессии — а по ним закрепляются секции документов и встаёт тикет (chat.ts:242-249, 385-390)",
+    "Копия зрителей не сверяется после обрыва связи: ушедший считается смотрящим, непрочитанное ему не ставится (chat.ts:194-202)"
+   ],
+   "tasks": [
+    {
+     "id": "hostb-chat-1",
+     "what": "Сбрасывать «кто начал ход», слово человека и ждущие слова, когда процесс сессии ушёл без записи конца хода (состояния starting, stopped, failed)",
+     "where": "host/src/modules/chat/chat.ts:414",
+     "why": "без слепков: begun, said, led чистятся только записью end (chat.ts:385-390); 91 выход процесса за 14 дней",
+     "check": "тест на стенде: ход начал человек → процесс убит → подъём → ход начат тикетом → word() равен null, human() ложь; до правки вернёт прежние слова",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-chat-2",
+     "what": "Зрители — у платформы: после восстановления связи Host получает живых зрителей (снимок от объекта машины) вместо своей копии",
+     "where": "host/src/modules/chat/chat.ts:378, platform/src/machine.ts:156",
+     "why": "без слепков: кадр «зритель ушёл» теряется при обрыве, копия не сверяется; ушедшему не ставится непрочитанное (chat.ts:194-202)",
+     "check": "тест: зритель подписан → связь оборвана → зритель ушёл → связь принята → конец хода → человек в unread; до правки его там нет",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-chat-3",
+     "what": "on.removed чистит led, said, begun, spoken и пачку ленты",
+     "where": "host/src/modules/chat/chat.ts:439",
+     "why": "без слепков: новая сессия с тем же именем наследует human() прежней",
+     "check": "тест: сессия с ходом человека убрана, открыта заново под тем же именем → human() ложь; до правки истина",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-chat-4",
+     "what": "Заголовок разговора сообщает движок событием; модуль разговора не зовёт getSessionInfo",
+     "where": "host/src/modules/chat/chat.ts:204-213",
+     "why": "граница: метод Claude по строке, у agy отказ на каждом конце хода, проглочен (chat.ts:212)",
+     "check": "тест заголовка на стенде agy: вызовов sdk(\"getSessionInfo\") — 0; до правки — по одному на ход",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-chat-5",
+     "what": "Команду /model вынести из запроса message к хозяину документа сессии",
+     "where": "host/src/modules/chat/chat.ts:24, 217-228, 288-289",
+     "why": "связность: правка документа в пути сообщения; chat импортирует договор аккаунтов только ради неё (chat.ts:9)",
+     "check": "гейт: в chat.ts нет импорта договора аккаунтов; тест /model идёт против хозяина документа",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-chat-6",
+     "what": "Одно определение isHuman и одна проверка «сессия стоит» на модуль",
+     "where": "host/src/modules/chat/chat.ts:37-38, 106, 292; host/src/modules/chat/ask.ts:26",
+     "why": "дубли: одно правило в двух местах",
+     "check": "поиск по модулю: определений isHuman — 1 (сейчас 2), сравнений состояния со stopped в запросе message — 0",
+     "size": "S",
+     "owner": "поток 6"
+    }
+   ]
+  },
+  {
+   "name": "host/chat-ask",
+   "path": "host/src/modules/chat/ask.ts",
+   "lines": 182,
+   "job": "Вопрос человеку: задать, позвать решающего, принять первый ответ",
+   "gives": [
+    "функция questions(): first, reset, forget, decide, elicit, answer — только для host/chat",
+    "функция ruleOf",
+    "отметка answer в разговоре (через обратный вызов answered)",
+    "зов: reach.send человеку, notice вида question сессии-родителю"
+   ],
+   "calledBy": [
+    "host/chat"
+   ],
+   "calls": [
+    "host/core/clock",
+    "host/core/contract",
+    "services/reach",
+    "platform/fleet",
+    "protocol/contracts"
+   ],
+   "violations": [
+    {
+     "what": "Импорт ядра мимо договора: limited из core/clock.ts",
+     "where": "host/src/modules/chat/ask.ts:3"
+    },
+    {
+     "what": "Вопрос из нескольких вопросов сведён к первому, а ответ строкой разносится на все",
+     "where": "host/src/modules/chat/ask.ts:109-118"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Одно дело; внутри ещё выбор адресата (давший задачу, родитель, владелец машины) — он относится к вопросу",
+     "where": "host/src/modules/chat/ask.ts:51-67"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "put — обобщённая функция с шестью параметрами и двумя замыканиями; подписи кнопок и действия записаны дважды",
+     "where": "host/src/modules/chat/ask.ts:70-105, 10, 128"
+    },
+    "dups": {
+     "score": 3,
+     "why": "isHuman повторяет chat.ts; «allow, allow_always, deny» — в словаре подписей и в вариантах вопроса",
+     "where": "host/src/modules/chat/ask.ts:26, 10, 128"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Умолчание параметра feed не использует никто: единственный вызов передаёт его целиком",
+     "where": "host/src/modules/chat/ask.ts:36, host/src/modules/chat/chat.ts:170"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Зов не удался — строка журнала, вопрос висит в строке сессии без адресата; владельца машины нет — то же. По уставу, но адресат не узнаёт",
+     "where": "host/src/modules/chat/ask.ts:60, 103"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Ожидание человека без предела — это продукт; снимает сигнал хода. Номера закрытых вопросов копятся до нового процесса",
+     "where": "host/src/modules/chat/ask.ts:38, 80, 147-149"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "Владельца машины спрашивает у флота на каждый вопрос с пределом чтения — копии нет",
+     "where": "host/src/modules/chat/ask.ts:43-46"
+    },
+    "tests": {
+     "score": 4,
+     "why": "Закреплено: первый ответ выигрывает, разрешение, план, отмена ходом, кнопка уведомления, вопрос дочери родителю, владелец машины. НЕ покрыто: AskUserQuestion с двумя вопросами; зов не дошёл; форма сервера видом url",
+     "where": "host/test/chat.test.ts, host/test/plan-chat.test.ts, host/test/iter2.test.ts, host/test/iter3.test.ts, host/test/comms.test.ts"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Дело одно и отделено от ленты обратными вызовами — лучший кусок модуля разговора",
+    "Вопрос из двух вопросов показывается первым, а один ответ строкой встаёт на оба (ask.ts:109-118)",
+    "Живёт внутри модуля разговора и видит его таблицы зрителей и дающего задачу — своей границы и своего договора нет"
+   ],
+   "tasks": [
+    {
+     "id": "hostb-chat-ask-1",
+     "what": "AskUserQuestion с несколькими вопросами: карточка несёт все вопросы; ответ строкой относится к первому",
+     "where": "host/src/modules/chat/ask.ts:107-121",
+     "why": "ошибки: один текст ответа записывается на каждый вопрос (ask.ts:118)",
+     "check": "тест: два вопроса, ответ строкой → в answers у второго вопроса этого текста нет; до правки он там есть",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-chat-ask-2",
+     "what": "Убрать умолчание параметра feed",
+     "where": "host/src/modules/chat/ask.ts:36",
+     "why": "мёртвый код: единственный вызов передаёт feed (chat.ts:170)",
+     "check": "сборка проходит без умолчания; строк в файле на 1 меньше",
+     "size": "S",
+     "owner": "поток 6"
+    }
+   ]
+  },
+  {
+   "name": "host/work",
+   "path": "host/src/modules/work/work.ts",
+   "lines": 191,
+   "job": "Тикет у сессии: дать его вводом, проверить перед вердиктом «сдал», не дать ходу кончиться без вердикта",
+   "gives": [
+    "запрос: work.give (только от службы «Фабрика»)",
+    "точки хода: before (проверка поста перед ticket_set done), end (напоминание и «стоп»)",
+    "ввод сессии: тег вида ticket; команда /clear",
+    "вызовы служб: ticket.list, ticket.set (back, stop), shell.run"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "services/factory"
+   ],
+   "calls": [
+    "host/chat",
+    "host/files",
+    "host/accounts",
+    "host/shell",
+    "host/core/contract",
+    "services/factory",
+    "protocol/contracts"
+   ],
+   "violations": [
+    {
+     "what": "Команда Claude Code строкой во ввод: «/clear». Движок agy команд не разбирает — у него это текст сообщения",
+     "where": "host/src/modules/work/work.ts:104"
+    },
+    {
+     "what": "Три соседа по строке имени: host-files, host-chat, host-accounts; отсутствие chat молча меняет поведение (граница чистит разговор человека), отсутствие files — отказ",
+     "where": "host/src/modules/work/work.ts:92, 97, 106, 153"
+    },
+    {
+     "what": "Решение о тикете опирается на таблицу в памяти чужого модуля (human): после перезапуска Host ответ «нет»",
+     "where": "host/src/modules/work/work.ts:102, 153"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Одно дело — тикет у сессии; шапка файла объясняет весь поток",
+     "where": "host/src/modules/work/work.ts:1-10"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Пять малых функций с точными именами (own, held, lost); длинный текст напоминания — данные, а не логика",
+     "where": "host/src/modules/work/work.ts:40-68, 171"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Поиск модуля файлов с отказом no_files повторён в трёх модулях; обработчик removed повторяет stopped",
+     "where": "host/src/modules/work/work.ts:92-93, host/src/modules/chat/chat.ts:116-117, host/src/modules/docs/docs.ts:132-133; work.ts:186-188"
+    },
+    "dead": {
+     "score": 3,
+     "why": "on.removed ничего не делает: удаление идёт через остановку, а без проекта список тикетов пуст",
+     "where": "host/src/modules/work/work.ts:186-188, host/src/core/session.ts:598-601, host/src/modules/work/work.ts:53"
+    },
+    "errors": {
+     "score": 2,
+     "why": "Проверка поста открывается при сбое: вызов скрипта вне try — ошибку или предел ловит ядро, точка идёт без вклада, вердикт «сдал» проходит без проверки",
+     "where": "host/src/modules/work/work.ts:137, host/src/core/kernel.ts:192-203, host/src/core/contract.ts:51"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "У точек названы пределы (30 с и предел скрипта); «стоп» тикетам идёт по одному внутри 30 с; lost — без проверки остановки Host",
+     "where": "host/src/modules/work/work.ts:173, 166, 62-67"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "Записей о тикетах нет: что у сессии, спрашивает службы в момент нужды; в памяти только невзятый ввод",
+     "where": "host/src/modules/work/work.ts:9-10, 33, 52-56"
+    },
+    "tests": {
+     "score": 4,
+     "why": "Закреплено 16 тестов: выдача, возврат хода, второй ход — «стоп», проверка держит «сдал», фон и побудка, человек, сжатие. НЕ покрыто: скрипт проверки не запустился или не уложился в предел; «заново» у сессии на agy; удаление сессии с тикетом",
+     "where": "host/test/work.test.ts"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Проверка поста при сбое пропускает вердикт: 214 проверок за 14 дней идут через путь, где ошибка значит «принято» (work.ts:137)",
+    "Очистка разговора — строка «/clear» во ввод: у второго харнеса это текст модели (work.ts:104)",
+    "Память не держит — судьбу тикета спрашивает у служб; но «ход с человеком» берёт из памяти соседа (work.ts:153)"
+   ],
+   "tasks": [
+    {
+     "id": "hostb-work-1",
+     "what": "Проверка поста закрыта при сбое: вызов скрипта в try, ошибка и предел дают отказ вердикта с причиной",
+     "where": "host/src/modules/work/work.ts:137",
+     "why": "ошибки: ошибку точки ядро пишет в журнал и пускает действие (kernel.ts:192-203)",
+     "check": "тест: shell.run отвечает отказом → ticket_set done не ушёл, сессии — причина; до правки вердикт уходит",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-work-2",
+     "what": "«Разговор заново» — названная операция движка, а не строка «/clear» во ввод",
+     "where": "host/src/modules/work/work.ts:104",
+     "why": "граница: форму команд харнеса знает только движок; у agy строка уйдёт модели текстом",
+     "check": "тест на стенде agy: work.give с clear → во вводе сессии текста «/clear» нет; до правки он есть",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-work-3",
+     "what": "Убрать обработчик on.removed",
+     "where": "host/src/modules/work/work.ts:186-188",
+     "why": "мёртвый код: remove зовёт stop (session.ts:598-601), а held без проекта пуст (work.ts:53)",
+     "check": "тест 20 и тест удаления зелёные; вызовов ticket.list при удалении — столько же",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-work-4",
+     "what": "Модуля разговора нет — отказ словом, как у модуля файлов",
+     "where": "host/src/modules/work/work.ts:97-102",
+     "why": "явное: с «chat?.» граница тикетов молча чистит разговор, который вёл человек",
+     "check": "стенд без host-chat: work.give → отказ no_chat; до правки тикет выдан и ушло «/clear»",
+     "size": "S",
+     "owner": "поток 6"
+    }
+   ]
+  },
+  {
+   "name": "host/docs",
+   "path": "host/src/modules/docs/docs.ts",
+   "lines": 283,
+   "job": "Документы проекта у сессии: положить и взять файл страницы и живая сверка закреплённого, скилов и индекса — два дела, шапка называет их сама",
+   "gives": [
+    "запросы: doc.put, doc.take",
+    "ключ документа сессии: tags (проверка и значение от родителя)",
+    "вклад в запуск: добавка к промпту (описание и закреплённое), плагин со скилами, точки fresh, turn, after",
+    "папка на диске машины: docs-skills/<проект>",
+    "раздел сессии Has: tags, parts, skills, docs",
+    "функции для тестов: fixedText, pagesOf, diffOf, skillFiles; типы Want, Has"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "services/mcp",
+    "services/docs"
+   ],
+   "calls": [
+    "host/chat",
+    "host/files",
+    "host/core/clock",
+    "host/core/contract",
+    "services/docs",
+    "protocol/contracts"
+   ],
+   "violations": [
+    {
+     "what": "Импорт ядра мимо договора: limited из core/clock.ts",
+     "where": "host/src/modules/docs/docs.ts:19"
+    },
+    {
+     "what": "Метод харнеса по строке имени: reloadPlugins; формат плагина Claude Code собирает модуль",
+     "where": "host/src/modules/docs/docs.ts:258, 113-118"
+    },
+    {
+     "what": "Общая изменяемая папка скилов проекта стирается и пишется заново при работающих сессиях",
+     "where": "host/src/modules/docs/docs.ts:145-146"
+    },
+    {
+     "what": "Соседи по строке имени: host-files, host-chat",
+     "where": "host/src/modules/docs/docs.ts:132, 173"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "Два дела в одном файле; чистые функции сверки отделены и проверяются сами",
+     "where": "host/src/modules/docs/docs.ts:1-9, 42-118"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "compose — 82 строки с пятью изменяемыми переменными в замыкании (has, first, fixed, indexed, heard); комментарий функции стоит над другой функцией",
+     "where": "host/src/modules/docs/docs.ts:199-281, 38-40"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Таблица «какие секции даны» строится в двух местах разной формой — отсюда повтор заметки о нарушенной секции",
+     "where": "host/src/modules/docs/docs.ts:215 и :80"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/modules/docs/docs.ts"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Служба не ответила — сессия стартует без закреплённого, строка журнала: 4 из 504 стартов за 14 дней. Осознанный запасной режим, назван в шапке",
+     "where": "host/src/modules/docs/docs.ts:13-14, 220-224"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Вопрос службе под пределом чтения, точки с пределом 15 с; запись папки синхронная и не атомарная; reloadPlugins — без ожидания, с журналом",
+     "where": "host/src/modules/docs/docs.ts:25, 203, 140-147, 258"
+    },
+    "nosnapshot": {
+     "score": 2,
+     "why": "«Дано» переписывается при каждом запуске, и при подключении к живому процессу тоже: закреплённое из свежего ответа считается данным, хотя в промпт процесса не попало. Сигналы за время обрыва связи не догоняются — on.linked у модуля нет",
+     "where": "host/src/modules/docs/docs.ts:210-225, 269, 156-161; host/src/core/contract.ts:144-146"
+    },
+    "tests": {
+     "score": 4,
+     "why": "Закреплено 23 эталона: старт, предел индекса, теги, сверка на ходу, перезапуск с тем же ответом, положить и взять, слово человека. НЕ покрыто: ответ службы сменился за время подмены Host; обрыв связи без сигнала; повтор заметки о нарушенной секции после старта",
+     "where": "host/test/docs.test.ts, host/test/docs-fixed.test.ts"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Сверка — чистые функции с 23 эталонами: лучшая проверяемость в группе",
+    "После подмены Host закреплённая секция, изменённая за это время, записана как данная и сессии не приходит (docs.ts:215, 225)",
+    "Обрыв связи с флотом сверку не будит: on.linked нет, сигнал потерян до следующего (docs.ts:156-161)"
+   ],
+   "tasks": [
+    {
+     "id": "hostb-docs-1",
+     "what": "При подключении к живому процессу «дано» берётся из раздела сессии, а не переписывается ответом службы",
+     "where": "host/src/modules/docs/docs.ts:210-225",
+     "why": "без слепков: добавка к промпту у живого процесса не применяется, а секции помечены данными",
+     "check": "тест рядом с эталоном 38: за время подмены закреплена новая секция → первый ход несёт «Теперь действует»; до правки тихо",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-docs-2",
+     "what": "on.linked будит сверку всех проектов; сигнал считается раз на проект, а не раз на сессию",
+     "where": "host/src/modules/docs/docs.ts:156-161",
+     "why": "без слепков: кадры «изменилось» за время обрыва не догоняются (contract.ts:144-146)",
+     "check": "тест: связь оборвана, документ изменён без кадра, связь принята → следующий ход спрашивает службу; до правки вопросов 0",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-docs-3",
+     "what": "Таблица данных секций на старте несёт пометку нарушения — одним построителем со сверкой",
+     "where": "host/src/modules/docs/docs.ts:215",
+     "why": "дубли: вторая форма той же таблицы; первая сверка повторяет «Закреплённое нарушено», уже стоящее в промпте (docs.ts:48, 83)",
+     "check": "тест: старт с нарушенной секцией → сигнал без изменений → заметки нет; до правки заметка есть",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-docs-4",
+     "what": "Два дела — два файла модуля: «положить и взять» и «сверка»; состояние сверки — названный объект вместо пяти переменных замыкания",
+     "where": "host/src/modules/docs/docs.ts:162-281",
+     "why": "связность и понятность: compose на 82 строки",
+     "check": "замер: compose не длиннее 30 строк; все тесты документов зелёные без правки ожиданий",
+     "size": "M",
+     "owner": "поток 6"
+    }
+   ]
+  },
+  {
+   "name": "host/points",
+   "path": "host/src/modules/points/points.ts",
+   "lines": 475,
+   "job": "Точки архива: снять точку сессии и открыть сессию из точки — откат, копия, перенос между машинами, другой харнес — два дела и оркестровка двух машин",
+   "gives": [
+    "запрос: points.save",
+    "хозяин прошлого разговора для ядра: source (открытие из точки)",
+    "ключ документа сессии: backup",
+    "поля строки сессии: archiveError, archiveRetryAt, archiveUntil",
+    "раздел сессии Mark: point, digest, error, retryAt, failedAt, origin",
+    "вызовы служб: points.put (два шага), points.get; другой машине — points.save, session.start, session.remove",
+    "файлы: память харнеса в папке движка, ветка points-<дата> и временная ссылка refs/points/snap в репозитории сессии"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/points",
+    "services/mcp",
+    "web/archive"
+   ],
+   "calls": [
+    "host/files",
+    "host/core/clock",
+    "host/core/paths",
+    "host/core/contract",
+    "services/archive",
+    "protocol/contracts"
+   ],
+   "violations": [
+    {
+     "what": "Импорты ядра мимо договора: within из core/clock.ts; clientPath, realDir, tildePath из core/paths.ts",
+     "where": "host/src/modules/points/points.ts:10, 12"
+    },
+    {
+     "what": "Пишет в чужое: объекты git и временная ссылка ложатся в репозиторий пользователя на каждой точке с правками, хотя шапка обещает «ссылки не меняет»",
+     "where": "host/src/modules/points/git.ts:1, 36-38, 46-52"
+    },
+    {
+     "what": "Общее изменяемое: одна ссылка refs/points/snap на папку — две сессии одной папки снимают точку одновременно и берут чужой коммит",
+     "where": "host/src/modules/points/git.ts:13, 36-38"
+    },
+    {
+     "what": "Оркестровка другой машины внутри модуля: просит её снять точку, запустить и убрать сессию",
+     "where": "host/src/modules/points/points.ts:205, 221, 289"
+    },
+    {
+     "what": "Метод харнеса по строке имени: interrupt; ошибка проглочена",
+     "where": "host/src/modules/points/points.ts:154"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "Снятие точки с повторами и открытие из точки четырьмя способами — разные дела; перенос ведёт две машины",
+     "where": "host/src/modules/points/points.ts:76-168, 186-292"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "bringUp — 63 строки и шесть флагов (same, released, away, foreign, here, mode); формат блоков — ясный и короткий",
+     "where": "host/src/modules/points/points.ts:229-292, 33-53"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Третий запуск git в Host со своим пределом и своим окружением «не спрашивать пароль»",
+     "where": "host/src/modules/points/git.ts:15-18, host/src/modules/profiles/sync.ts:14-27, host/src/modules/chat/chat.ts:65"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Кода без вызова нет; шапка files.ts называет второго потребителя, которого в репозитории нет",
+     "where": "host/src/modules/points/files.ts:1"
+    },
+    "errors": {
+     "score": 2,
+     "why": "Три запасных пути: шесть часов повторов точки; копия вместо переноса, когда прежняя машина молчит; открытие без проекта, когда проекта нет. Плюс два пустых перехвата",
+     "where": "host/src/modules/points/points.ts:21-23, 115-120, 209-213, 278-283, 154; host/src/modules/points/git.ts:49"
+    },
+    "concurrency": {
+     "score": 2,
+     "why": "Память харнеса читается и хэшируется целиком и синхронно на каждой точке: на машине 59 файлов больше 20 МБ, наибольший 200 МБ — на это время стоит весь Host. Остановка Host до загрузки блоков не доходит: сигнала нет, stop ждёт очередь без предела",
+     "where": "host/src/modules/points/points.ts:70-73, 99, 332-336"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "Имя и отпечаток последней точки — копия головы архива: архив удаляет точки и машине не говорит, удалённая считается «той же». Час повтора лежит в разделе, а таймер — в памяти",
+     "where": "host/src/modules/points/points.ts:85, 115-123; services/src/modules/archive/archive.ts:300-311"
+    },
+    "tests": {
+     "score": 4,
+     "why": "Закреплено около 25 тестов: блоки, два шага записи, повторы, перенос, откат, копия, другой харнес, точки сами, штатная остановка. НЕ покрыто: две сессии одной папки снимают точку разом; конец хода в окне 2 минут никто не доснимает; точка удалена в архиве; загрузка висит при остановке Host",
+     "where": "host/test/plan-modules.test.ts, host/test/open.test.ts, host/test/iter1.test.ts, host/test/iter2.test.ts, host/test/iter3.test.ts, host/test/modules.test.ts"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Формат блоков и запись двумя шагами чистые; за 14 дней 127 точек, сбоев 0",
+    "Точка держит поток Host: память харнеса до 200 МБ читается и хэшируется синхронно (points.ts:70-73)",
+    "Конец хода в окне 2 минут после прошлой точки не доснимается: последний ход простаивающей сессии не в архиве (points.ts:316)"
+   ],
+   "tasks": [
+    {
+     "id": "hostb-points-1",
+     "what": "Конец хода внутри окна 2 минут ставит отложенную точку на конец окна",
+     "where": "host/src/modules/points/points.ts:314-316",
+     "why": "ошибки: последний ход простаивающей сессии не попадает в архив до следующего события",
+     "check": "тест: ход кончился сразу после точки, часы +2 мин → вторая точка есть; до правки её нет (нынешний тест закрепляет обратное, чьё: код)",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-points-2",
+     "what": "Своя временная ссылка на каждую сессию вместо общей refs/points/snap",
+     "where": "host/src/modules/points/git.ts:13, 36-38",
+     "why": "конкурентность: очередь точек — на сессию, а ссылка — на папку",
+     "check": "тест: два snapshot одной папки с правками параллельно → оба пакета несут свой коммит; до правки второй падает или несёт чужой",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-points-3",
+     "what": "Память харнеса читать и хэшировать кусками без остановки потока; неизменённый файл узнавать по размеру и времени",
+     "where": "host/src/modules/points/points.ts:70-73",
+     "why": "конкурентность: синхронное чтение до 200 МБ на каждой точке",
+     "check": "замер счётчиком ядра: наибольшая задержка цикла событий при точке с памятью 100 МБ — меньше 50 мс; до правки — время чтения и хэша всего файла",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-points-4",
+     "what": "Остановка Host доходит до точки: сигнал в обмен с хранилищем и в git; stop не ждёт дольше предела",
+     "where": "host/src/modules/points/points.ts:99, 332-336; host/src/modules/points/files.ts:20; host/src/modules/points/git.ts:17",
+     "why": "лимит и остановка: обмен идёт под своим пределом 120 с на блок, сигнала остановки не знает",
+     "check": "тест: загрузка блока висит, Host останавливается → stop возвращается сразу, точка — отказ shutting_down; до правки ждёт предел",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-points-5",
+     "what": "Удалённая в архиве точка не считается «той же»: архив сообщает машине об удалении, машина снимает пометку",
+     "where": "host/src/modules/points/points.ts:85; services/src/modules/archive/archive.ts:300-311",
+     "why": "без слепков: копия головы архива без признака устаревания",
+     "check": "тест: точка снята → удалена в архиве → points.save → новая точка; до правки ответ same с именем удалённой",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-points-6",
+     "what": "Снимок папки не оставляет объектов в репозитории пользователя: свой каталог объектов на время снимка",
+     "where": "host/src/modules/points/git.ts:46-52",
+     "why": "граница: модуль пишет в чужой репозиторий",
+     "check": "замер: git count-objects в папке сессии до и после 10 точек с правками — прирост 0; до правки растёт на каждой",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-points-7",
+     "what": "Время — от часов ядра: имя точки, имя ветки",
+     "where": "host/src/modules/points/points.ts:87; host/src/modules/points/git.ts:56",
+     "why": "понятность: два источника времени в одном модуле, тест не управляет именем",
+     "check": "тест с часами стенда: имя точки следует из часов; гейт таймеров проходит",
+     "size": "S",
+     "owner": "поток 6"
+    }
+   ]
+  },
+  {
+   "name": "host/profiles",
+   "path": "host/src/modules/profiles/profiles.ts",
+   "lines": 761,
+   "job": "Кусочки профиля: собрать набор сессии, свести репозитории между машинами, держать замок записи памяти, показать набор — четыре дела",
+   "gives": [
+    "запросы: profile.list, profile.sync, profile.view, profile.file",
+    "ключ документа сессии: pieces (проверка и значение от родителя)",
+    "вклад в запуск: плагины, папки инструкций, папка памяти, добавка о соседней памяти, настройки и окружение ниже по силе, точки before и after",
+    "папка на диске машины: profiles/<репозиторий> — клоны git",
+    "вызовы служб: github.token, prefs.get; сессиям — session.call reload",
+    "строки журнала: sync, memory (чтение, запись, отказ), profile"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "services/mcp",
+    "web/profiles"
+   ],
+   "calls": [
+    "host/core/clock",
+    "host/core/contract",
+    "services/github",
+    "services/prefs",
+    "protocol/contracts"
+   ],
+   "violations": [
+    {
+     "what": "Импорты ядра мимо договора: limited и Clock из core/clock.ts",
+     "where": "host/src/modules/profiles/profiles.ts:6, host/src/modules/profiles/sync.ts:6"
+    },
+    {
+     "what": "Слепок данных флота в коде: список пишущих моделей — четыре имени; новая модель молча только читает",
+     "where": "host/src/modules/profiles/profiles.ts:20"
+    },
+    {
+     "what": "Запасной режим без следа в картине: набор не собрался на старте — сессия идёт без кусочков, причина только в журнале",
+     "where": "host/src/modules/profiles/profiles.ts:254-259"
+    },
+    {
+     "what": "Опрос вместо события: раз в минуту коммит, pull и push каждого репозитория на каждой машине",
+     "where": "host/src/modules/profiles/profiles.ts:14, 325"
+    }
+   ],
+   "jobs": [
+    {
+     "name": "сборка набора",
+     "where": "host/src/modules/profiles/pieces.ts:105-145",
+     "score": 4,
+     "why": "один код на запуск и просмотр, кольцо наборов и два одинаковых имени — отказ словом; файлы читаются на каждом старте, копий нет"
+    },
+    {
+     "name": "вклад в запуск сессии",
+     "where": "host/src/modules/profiles/profiles.ts:143-155, 233-261",
+     "score": 3,
+     "why": "чужие ключи кусочку закрыты (pieces.ts:13-14); но сбой сборки на старте прячется, а перезапуск по смене набора идёт без перехвата (:243)"
+    },
+    {
+     "name": "сведение репозиториев",
+     "where": "host/src/modules/profiles/profiles.ts:55-141, host/src/modules/profiles/sync.ts:46-88",
+     "score": 2,
+     "why": "1 591 предупреждение за 14 дней (конфликт 1 166, ошибка 425) при 41 удачной смене состояния: причина пишется на каждом такте"
+    },
+    {
+     "name": "замок записи памяти и след",
+     "where": "host/src/modules/profiles/profiles.ts:18-22, 159-192",
+     "score": 3,
+     "why": "модель читается на каждом вызове; за 14 дней отказов 2, записей 35, чтений 25. Замок смотрит только род «правка»: запись командой оболочки он не видит"
+    },
+    {
+     "name": "просмотр набора",
+     "where": "host/src/modules/profiles/view.ts:100-129, host/src/modules/profiles/profiles.ts:263-320",
+     "score": 3,
+     "why": "считает из той же сборки; сломанный .mcp.json показан пустым без причины (view.ts:61-67); rev кусочка — время сведения, а не ревизия (profiles.ts:211)"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "Четыре дела; сведение репозиториев с токенами GitHub не связано со сборкой набора ничем, кроме папки клона",
+     "where": "host/src/modules/profiles/profiles.ts:55-141, 143-192"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "Сборка и просмотр читаются легко; kick — 44 строки с пятью исходами; имя same в соседнем модуле значит другое",
+     "where": "host/src/modules/profiles/profiles.ts:66-109"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Путь индекса памяти «memory/MEMORY.md» записан в четырёх местах; второй запуск git в Host",
+     "where": "host/src/modules/profiles/profiles.ts:26, 309; host/src/modules/profiles/pieces.ts:154; host/src/modules/profiles/view.ts:80; host/src/modules/profiles/sync.ts:14-27"
+    },
+    "dead": {
+     "score": 3,
+     "why": "Таблица broken пишется в трёх местах и не читается нигде; kindOf не зовёт никто; комментарий ссылается на ответ machine.profiles, которого нет",
+     "where": "host/src/modules/profiles/profiles.ts:41, 241, 252, 257; host/src/modules/profiles/pieces.ts:193, 169"
+    },
+    "errors": {
+     "score": 2,
+     "why": "Запасной режим «без кусочков» виден только в журнале; предупреждение сведения — на каждом такте; сбой перезапуска сессии уходит в общий перехват без имени сессии",
+     "where": "host/src/modules/profiles/profiles.ts:254-259, 85-88, 243"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Одно сведение репозитория за раз, запись посреди — следующее после; команда git под пределом. Остановка ждёт идущее сведение до семи команд по 120 с",
+     "where": "host/src/modules/profiles/profiles.ts:66-109, 337-341; host/src/modules/profiles/sync.ts:14-27"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "Список репозиториев перечитывается по событию и при принятой связи, токен несёт срок — это по правилу. Список пишущих моделей — копия без хозяина",
+     "where": "host/src/modules/profiles/profiles.ts:116-141, 55-63, 20"
+    },
+    "tests": {
+     "score": 4,
+     "why": "Закреплено около 30 тестов: 10 эталонов памяти, сведение (7), просмотр, токен, список. НЕ покрыто: сбой сборки на старте живой сессии; запись в память командой оболочки; предупреждение на каждом такте; регистр пути на Windows в точке after (profiles.ts:186)",
+     "where": "host/test/memory.test.ts, host/test/plan-modules.test.ts, host/test/modules.test.ts, host/test/iter1.test.ts"
+    }
+   },
+   "score": 2,
+   "reasons": [
+    "Четыре дела под одним именем; сведение репозиториев — чужое дело с 1 591 предупреждением за 14 дней",
+    "Сессия без кусочков после сбоя сборки работает без инструкций и памяти, а таблица, которая должна была это показать, не читается (profiles.ts:41, 257)",
+    "Замок записи памяти держится на списке из четырёх имён в коде и видит только правку файла (profiles.ts:20, 175)"
+   ],
+   "tasks": [
+    {
+     "id": "hostb-profiles-1",
+     "what": "Сбой сборки набора на старте виден в строке сессии; мёртвую таблицу broken заменить этим полем",
+     "where": "host/src/modules/profiles/profiles.ts:41, 254-259",
+     "why": "ошибки: запасной режим без следа в картине; таблица пишется и не читается",
+     "check": "тест: манифест сломан после открытия → в строке сессии причина; до правки строка чистая",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-profiles-2",
+     "what": "Журнал сведения — строка на смену состояния репозитория, а не на такт",
+     "where": "host/src/modules/profiles/profiles.ts:85-88",
+     "why": "ошибки: 1 591 предупреждение за 14 дней на 41 смену состояния",
+     "check": "тест: три такта подряд в конфликте → одна строка предупреждения; до правки три",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-profiles-3",
+     "what": "Список пишущих моделей — настройка флота, а не имена в коде",
+     "where": "host/src/modules/profiles/profiles.ts:18-22",
+     "why": "без слепков: копия без хозяина, новая сильная модель молча только читает",
+     "check": "тест: модель добавлена в настройку → запись в память открыта без правки кода; до правки отказ",
+     "size": "M",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-profiles-4",
+     "what": "Перезапуск сессии по смене набора — с перехватом и строкой журнала модуля",
+     "where": "host/src/modules/profiles/profiles.ts:243",
+     "why": "ошибки: сбой уходит в общий перехват без имени сессии",
+     "check": "тест: restart бросает → строка profile с позывным; до правки строка uncaught без позывного",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-profiles-5",
+     "what": "Убрать kindOf и ссылку на несуществующий ответ; путь индекса памяти — одна константа",
+     "where": "host/src/modules/profiles/pieces.ts:193, 169, 154; host/src/modules/profiles/profiles.ts:26, 309; host/src/modules/profiles/view.ts:80",
+     "why": "мёртвый код и дубли",
+     "check": "поиск: вхождений строки memory/MEMORY.md в модуле — 1 (сейчас 3 и одно составное), kindOf — 0",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-profiles-6",
+     "what": "Сведение репозиториев — своим модулем: такт, токены, клон; сборка набора получает только папку клона",
+     "where": "host/src/modules/profiles/profiles.ts:55-141, 322-341; host/src/modules/profiles/sync.ts",
+     "why": "связность: два несвязанных дела в одном замыкании",
+     "check": "гейт: profiles.ts не импортирует sync.ts; тесты «сведение кусочков» идут против нового модуля без правки ожиданий",
+     "size": "M",
+     "owner": "поток 6"
+    }
+   ]
+  },
+  {
+   "name": "host/modules-index",
+   "path": "host/src/modules/index.ts",
+   "lines": 14,
+   "job": "Список модулей Host — и его порядок как неназванный договор",
+   "gives": [
+    "функция modules(): chat, files, accounts, profiles, points, proxy, shell, work, docs, machine"
+   ],
+   "calledBy": [
+    "host/main",
+    "host/test/modules.test.ts"
+   ],
+   "calls": [
+    "host/chat",
+    "host/files",
+    "host/accounts",
+    "host/profiles",
+    "host/points",
+    "host/proxy",
+    "host/shell",
+    "host/work",
+    "host/docs",
+    "host/machine",
+    "host/core/contract"
+   ],
+   "violations": [
+    {
+     "what": "Порядок списка решает четыре вещи, и ни одна не названа: чей запрет точки before первый (profiles раньше work); в каком порядке добавки встают в системный промпт (profiles раньше docs); чьё поле строки сессии затирает чужое; кто останавливается последним (chat — сброс ленты)",
+     "where": "host/src/modules/index.ts:14; host/src/core/kernel.ts:213, 322-333, 411, 735"
+    },
+    {
+     "where": "host/src/modules/chat/chat.ts:116, 218; host/src/modules/work/work.ts:92, 97, 106, 153; host/src/modules/docs/docs.ts:132, 173",
+     "what": "Связи модуль → модуль по строке имени, девять вызовов: chat → host-files, host-accounts; work → host-files, host-chat (дважды), host-accounts; docs → host-files, host-chat. В списке их нет"
+    },
+    {
+     "what": "Шесть импортов ядра мимо договора у модулей группы: core/clock.ts — пять, core/paths.ts — один; гейт их не видит",
+     "where": "host/src/modules/chat/ask.ts:3; host/src/modules/docs/docs.ts:19; host/src/modules/points/points.ts:10, 12; host/src/modules/profiles/profiles.ts:6; host/src/modules/profiles/sync.ts:6"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело: список",
+     "where": "host/src/modules/index.ts:14"
+    },
+    "clarity": {
+     "score": 2,
+     "why": "Комментарий говорит «порядок списка — порядок вызова», но не говорит, что от порядка зависит",
+     "where": "host/src/modules/index.ts:1"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Дублей нет",
+     "where": "host/src/modules/index.ts"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого нет",
+     "where": "host/src/modules/index.ts"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Два модуля на одно поле строки сессии ядро не ловит: позднее молча затирает раннее",
+     "where": "host/src/core/kernel.ts:213"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "Старт по порядку списка, остановка в обратном — закреплено тестами ядра",
+     "where": "host/src/core/kernel.ts:411, 735"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Данных нет",
+     "where": "host/src/modules/index.ts"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Закреплено: настоящий набор проходит гейт имён. НЕ покрыто: перестановка модулей — ни один тест не упадёт от смены порядка profiles и work или profiles и docs",
+     "where": "host/test/modules.test.ts:50"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Четыре следствия порядка живут в одной строке без имени (index.ts:14)",
+    "Девять связей модуль → модуль идут по строке имени и в списке не видны",
+    "Поле строки сессии может иметь двух хозяев — ядро этого не проверяет (kernel.ts:213)"
+   ],
+   "tasks": [
+    {
+     "id": "hostb-index-1",
+     "what": "У поля строки сессии один хозяин: два модуля на одно поле — Host не стартует",
+     "where": "host/src/core/kernel.ts:213",
+     "why": "один владелец понятия: Object.assign молча затирает поле",
+     "check": "тест набора: два модуля отдают одно поле row → старт отказан с именами обоих; до правки старт проходит",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-index-2",
+     "what": "Гейт: модуль берёт из ядра только договор; limited, within и пути — через contract.ts",
+     "where": "tools/gate/gate.mjs; host/src/core/contract.ts",
+     "why": "граница: шесть импортов ядра мимо договора",
+     "check": "гейт падает на шести нынешних импортах и проходит после реэкспорта из договора",
+     "size": "S",
+     "owner": "поток 6"
+    },
+    {
+     "id": "hostb-index-3",
+     "what": "Порядок, от которого зависит поведение, закреплён тестом: запрет точки, порядок добавок к промпту, последний в остановке",
+     "where": "host/test/modules.test.ts:50",
+     "why": "явное: скрытый договор одной строки",
+     "check": "тест падает при перестановке profiles и work, profiles и docs, chat и любого; сейчас перестановка проходит все тесты",
+     "size": "S",
+     "owner": "поток 7"
+    }
+   ]
+  }
+ ],
+ "council": {
+  "rounds": 0,
+  "scores": {
+   "neon": [],
+   "astra": [],
+   "fable": []
+  },
+  "dissent": ""
+ }
+}
