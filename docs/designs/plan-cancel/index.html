@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Кенсел: шесть недель лимита за месяц</title>
+<style>
+:root{--bg:#fff;--fg:#1d1d1f;--mut:#5f6368;--line:#d9dce1;--card:#f6f7f9;--ok:#1e7d43;--bad:#c5352b;--warn:#a1430f;--blue:#2f6fde;--week:#e6ebf2;--dark:#f9e1df}
+@media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#ececee;--mut:#a3a8b0;--line:#33373d;--card:#1f2226;--ok:#4cc27a;--bad:#ff8a80;--warn:#f0a04b;--blue:#7aa7ff;--week:#2a3038;--dark:#3f1c19}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:24px;margin:0 0 6px}h2{font-size:18px;margin:30px 0 8px}p{margin:6px 0}
+.lead{color:var(--mut)}.mut{color:var(--mut);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:8px 0}
+.card h3{margin:0 0 2px;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}@media (max-width:560px){.grid{grid-template-columns:1fr}}
+.big{font-size:26px;font-weight:700;line-height:1.1}
+.ask{border-color:var(--warn)}.ask h3{color:var(--warn)}
+.tag{display:inline-block;font-size:12px;border-radius:6px;padding:0 6px;border:1px solid currentColor;color:var(--warn)}
+svg{width:100%;height:auto;display:block}svg text{font:12px system-ui,sans-serif;fill:var(--fg)}svg .m{fill:var(--mut)}svg .w{fill:#fff;font-weight:700}
+.wk{fill:var(--week);stroke:var(--mut)}.dk{fill:var(--dark);stroke:var(--bad);stroke-dasharray:4 3}.box{fill:var(--card);stroke:var(--line)}
+.arr{stroke:var(--mut);fill:none;stroke-width:1.5}.pay{fill:var(--ok)}.can{fill:var(--bad)}
+[data-tip]{cursor:pointer}[data-tip]:hover rect,[data-tip]:hover circle{stroke:var(--blue);stroke-width:2}
+img{max-width:100%;border:1px solid var(--line);border-radius:8px;display:block}
+.shots{display:grid;grid-template-columns:3fr 1fr;gap:10px;align-items:start}
+pre{margin:6px 0;padding:8px 10px;background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:12.5px;overflow-wrap:anywhere;white-space:pre-wrap}
+.step{display:grid;grid-template-columns:26px 1fr;gap:8px;margin:8px 0}.step>b{width:24px;height:24px;border-radius:50%;background:var(--fg);color:var(--bg);text-align:center;font-size:13px;line-height:24px}
+.done{font-size:13px;color:var(--ok)}
+.fork{display:grid;grid-template-columns:1fr 1fr;gap:8px}@media (max-width:560px){.fork{grid-template-columns:1fr}}
+.fork div{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:14px}.fork .rec{border-color:var(--ok)}
+</style></head><body><main>
+
+<section data-block id="top">
+<h1>Кенсел: шесть недель лимита за месяц</h1>
+<p class="lead">Аккаунт в плане платит $200, подписка сразу отменяется. Следующий платёж — не в день, когда она кончилась, а за 36 часов до сброса недели. Месяц оплаты тогда накрывает шесть недель лимита вместо 4,4. Страница «План» показывает по каждому аккаунту: до какого числа оплачено, где кончается подписка и где платить.</p>
+<p class="mut">работа: большая — меняет договор плана и запись аккаунта · <a href="https://plan-cancel-proto-qjavd4dpp4d3xws4-s.pfarm.app/?mock#/fleet/plan">живой прототип экрана</a></p>
+</section>
+
+<section data-block id="problem">
+<h2>Проблема: за $200 — 4,4 недели лимита</h2>
+<svg viewBox="0 0 728 236" role="img" aria-label="Сравнение: подписка без пауз и подписка с кенселом">
+<text x="4" y="16" font-weight="600">Сейчас: подписка идёт без пауз</text>
+<g data-tip="Неделя лимита: от сброса до сброса. Подписка без пауз даёт одну неделю лимита на семь дней — 4,4 за месяц из 31 дня.">
+<rect class="wk" x="4" y="26" width="140" height="30"/><rect class="wk" x="144" y="26" width="140" height="30"/><rect class="wk" x="284" y="26" width="140" height="30"/><rect class="wk" x="424" y="26" width="140" height="30"/><rect class="wk" x="564" y="26" width="140" height="30"/>
+<text x="74" y="46" text-anchor="middle">неделя</text><text x="214" y="46" text-anchor="middle">неделя</text><text x="354" y="46" text-anchor="middle">неделя</text><text x="494" y="46" text-anchor="middle">неделя</text><text x="634" y="46" text-anchor="middle">неделя</text></g>
+<path class="arr" d="M4 70H624M4 64V76M624 64V76"/><text x="314" y="88" text-anchor="middle" class="m">31 день · $200 · 4,4 недели лимита</text>
+
+<text x="4" y="126" font-weight="600">С кенселом: месяц оплаты ложится на шесть недель</text>
+<g data-tip="Первое окно — 36 часов до сброса недели. Счётчик после платежа нулевой, за 36 часов флот выжигает неделю лимита целиком.">
+<rect class="wk" x="4" y="136" width="30" height="30" style="stroke:var(--ok);stroke-width:2"/><text x="19" y="184" text-anchor="middle" class="m">36 ч</text></g>
+<g data-tip="Четыре полные недели лимита — как обычно.">
+<rect class="wk" x="34" y="136" width="140" height="30"/><rect class="wk" x="174" y="136" width="140" height="30"/><rect class="wk" x="314" y="136" width="140" height="30"/><rect class="wk" x="454" y="136" width="140" height="30"/>
+<text x="104" y="156" text-anchor="middle">неделя</text><text x="244" y="156" text-anchor="middle">неделя</text><text x="384" y="156" text-anchor="middle">неделя</text><text x="524" y="156" text-anchor="middle">неделя</text></g>
+<g data-tip="Последнее окно — 36 часов от сброса до конца оплаты. Счётчик снова нулевой: ещё одна неделя лимита, которую флот выжигает до конца подписки.">
+<rect class="wk" x="594" y="136" width="30" height="30" style="stroke:var(--ok);stroke-width:2"/><text x="609" y="184" text-anchor="middle" class="m">36 ч</text></g>
+<g data-tip="Четыре дня без подписки: аккаунт не работает и не оплачивается. Ждём часа, который стоит за 36 часов до следующего сброса недели.">
+<rect class="dk" x="624" y="136" width="80" height="30"/><text x="664" y="184" text-anchor="middle" class="m">4 дня: $0</text></g>
+<g data-tip="Платёж $200 и сразу кенсел: подписка оплачена на месяц и сама не продлится."><circle class="pay" cx="4" cy="151" r="9"/><text x="4" y="155" text-anchor="middle" class="w">$</text></g>
+<g data-tip="Подписка кончилась: кенсел был нажат в день платежа."><circle class="can" cx="624" cy="151" r="9"/><text x="624" y="155" text-anchor="middle" class="w">✕</text></g>
+<g data-tip="Следующий платёж: за 36 часов до сброса недели."><circle class="pay" cx="704" cy="151" r="9"/><text x="704" y="155" text-anchor="middle" class="w">$</text></g>
+<path class="arr" d="M4 200H624M4 194V206M624 194V206"/><text x="314" y="218" text-anchor="middle" class="m">31 день · $200 · 6 недель лимита: 36 ч + 4 × 168 ч + 36 ч = 744 ч</text>
+</svg>
+<div class="grid">
+<div class="card"><div class="big">4,4 → 6</div>недель лимита за $200</div>
+<div class="card"><div class="big">+35 %</div>лимита на доллар</div>
+<div class="card"><div class="big">+20 %</div>лимита на календарный день: 6 недель за 35 дней</div>
+</div>
+<p class="mut">Месяц из 30 дней: 36 ч + 4 недели + 12 ч — последнее окно короче, выходит 5,3 недели. Цена — четыре дня из 35 аккаунт стоит; при четырёх аккаунтах в плане в среднем стоит половина одного.</p>
+</section>
+
+<section data-block id="assume">
+<h2>На чём это держится <span class="tag">не проверено</span></h2>
+<p>В коде и в истории флота кенсела не было ни разу: прежний цикл был «апгрейд и откат». Три вещи ниже — ваши слова или мои предположения; данных нет.</p>
+<div class="grid">
+<div class="card ask"><h3>1 · Счётчик с нуля</h3>Новая подписка после кенсела начинает неделю лимита с нуля. Апгрейд этого не делал.</div>
+<div class="card ask"><h3>2 · Час сброса на месте</h3>Сброс недели после нового платежа остаётся в свой прежний день и час, а не считается от платежа.</div>
+<div class="card ask"><h3>3 · Токен живёт</h3>Годовой токен аккаунта после дней без подписки снова работает, заново его выпускать не надо.</div>
+</div>
+<p class="mut">Если 2 неверно и сброс считается от платежа — недель за месяц пять, а не шесть, и платить надо сразу, без пауз: +13 % вместо +35 %. Первый цикл на одном аккаунте покажет все три: после платежа календарь рисует час сброса и счётчик, которые назвал Claude.</p>
+</section>
+
+<section data-block id="screen">
+<h2>Экран «Флот → План»</h2>
+<div class="shots"><img src="plan-1280.png" alt="Экран План на пульте: календарь на пять недель с отметками кенсела и платежа"><img src="plan-390.png" alt="Экран План на телефоне"></div>
+<p class="mut">Календарь — пять недель: виден весь цикл. У имени — до какого числа оплачено. ✕ — подписка кончается; штриховка — дней без подписки; $ — час платежа. Аккаунты вне плана — как сейчас.</p>
+<img src="pay-1280.png" alt="Пояснение платежа с кнопкой «Оплатил и отменил»">
+<p class="mut">Нажатие на $ — что сделать и кнопка: флот записывает час платежа. Нажатие на «до 19 дек.» или «нужен срок» — поле «платёж был», для первого раза.</p>
+<img src="paid-1280.png" alt="Поле «платёж был»">
+</section>
+
+<section data-block id="hands">
+<h2>Ваши руки: два нажатия в месяц на аккаунт</h2>
+<svg viewBox="0 0 728 96" role="img" aria-label="Шаги человека и флота">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" style="color:var(--mut)"/></marker></defs>
+<g data-tip="В час, который показывает «План», вы платите $200 в биллинге Claude и сразу отменяете подписку. Раньше — первое окно длиннее и последнее короче; позже — первое окно не успеет сгореть."><rect class="box" x="4" y="20" width="160" height="56" rx="8" style="stroke:var(--ok)"/><text x="84" y="44" text-anchor="middle">вы: платёж $200</text><text x="84" y="62" text-anchor="middle">и сразу кенсел</text></g>
+<g data-tip="Одно нажатие на странице «План». Флот записывает час платежа и считает: оплачено до того же числа следующего месяца."><rect class="box" x="192" y="20" width="160" height="56" rx="8" style="stroke:var(--ok)"/><text x="272" y="44" text-anchor="middle">вы: «Оплатил</text><text x="272" y="62" text-anchor="middle">и отменил»</text></g>
+<g data-tip="Срок траты последней недели — конец оплаты, а не сброс: флот берёт аккаунт раньше остальных и выжигает лимит до конца подписки."><rect class="box" x="380" y="20" width="160" height="56" rx="8"/><text x="460" y="44" text-anchor="middle">флот: выжигает</text><text x="460" y="62" text-anchor="middle">шесть недель</text></g>
+<g data-tip="После конца оплаты аккаунт не берёт ни одна сессия. «План» показывает час следующего платежа."><rect class="box" x="568" y="20" width="156" height="56" rx="8"/><text x="646" y="44" text-anchor="middle">флот: аккаунт стоит,</text><text x="646" y="62" text-anchor="middle">показывает час $</text></g>
+<path class="arr" d="M164 48H190" marker-end="url(#a)"/><path class="arr" d="M352 48H378" marker-end="url(#a)"/><path class="arr" d="M540 48H566" marker-end="url(#a)"/>
+<path class="arr" d="M646 76V90H84V78" marker-end="url(#a)"/>
+</svg>
+<p class="mut">Первый раз: вы отменяете идущую подписку и вводите на странице, когда был последний платёж.</p>
+</section>
+
+<section data-block id="system">
+<h2>Что меняется в системе</h2>
+<svg viewBox="0 0 728 190" role="img" aria-label="Части системы и что в них меняется">
+<g data-tip="Страница «План»: календарь на пять недель; у аккаунта в плане — «оплачено до», отметки кенсела и платежа, дни без подписки; кнопка «Оплатил и отменил» и поле «платёж был». Сама ничего не считает."><rect class="box" x="4" y="10" width="200" height="70" rx="8"/><text x="104" y="34" text-anchor="middle" font-weight="600">Страница «План»</text><text x="104" y="52" text-anchor="middle" class="m">рисует: оплачено до,</text><text x="104" y="68" text-anchor="middle" class="m">кенсел, платёж</text></g>
+<g data-tip="Служба плана: принимает час платежа; на каждый запрос считает «оплачено до» (то же число следующего месяца), час следующего платежа (за 36 часов до сброса недели) и недели лимита, обрезанные концом оплаты. Таблиц, будильника и пушей у неё нет."><rect class="box" x="264" y="10" width="200" height="70" rx="8"/><text x="364" y="34" text-anchor="middle" font-weight="600">Служба плана</text><text x="364" y="52" text-anchor="middle" class="m">считает срок, час платежа</text><text x="364" y="68" text-anchor="middle" class="m">и недели на запрос</text></g>
+<g data-tip="Запись аккаунта: рядом с отметкой «в плане» — одно число, час последнего платежа. Больше план ничего не хранит."><rect class="box" x="524" y="10" width="200" height="70" rx="8"/><text x="624" y="34" text-anchor="middle" font-weight="600">Запись аккаунта</text><text x="624" y="52" text-anchor="middle" class="m">в плане + час платежа</text><text x="624" y="68" text-anchor="middle" class="m">одно новое число</text></g>
+<g data-tip="Машина: срок траты аккаунта — что раньше: сброс недели или конец оплаты. После конца оплаты аккаунт не кандидат, пока не записан новый платёж. Правило выбора аккаунта то же."><rect class="box" x="524" y="116" width="200" height="66" rx="8"/><text x="624" y="140" text-anchor="middle" font-weight="600">Машина</text><text x="624" y="158" text-anchor="middle" class="m">срок = раньше из: сброс,</text><text x="624" y="174" text-anchor="middle" class="m">конец оплаты</text></g>
+<g data-tip="Сессии и агенты читают тот же план инструментом флота: оплачено до и час платежа по каждому аккаунту."><rect class="box" x="264" y="116" width="200" height="66" rx="8"/><text x="364" y="140" text-anchor="middle" font-weight="600">Сессии флота</text><text x="364" y="158" text-anchor="middle" class="m">читают план</text><text x="364" y="174" text-anchor="middle" class="m">тем же запросом</text></g>
+<path class="arr" d="M204 45H262" marker-end="url(#a)"/><path class="arr" d="M464 45H522" marker-end="url(#a)"/><path class="arr" d="M624 80V114" marker-end="url(#a)"/><path class="arr" d="M364 116V82" marker-end="url(#a)"/>
+</svg>
+<p class="mut">Запись платежа и ответ плана:</p>
+<pre>записать: {"account":"a@b.c","on":true,"since":1796299200000}
+ответ:    {"account":"a@b.c","on":true,"paid":1798977600000,"pay":1799323200000,"windows":[{"from":…,"to":…}]}</pre>
+<p class="mut">since — час платежа; paid — оплачено до; pay — час следующего платежа; windows — недели лимита, без дней без подписки.</p>
+</section>
+
+<section data-block id="etalons">
+<h2>Эталоны</h2>
+<svg viewBox="0 0 728 212" role="img" aria-label="Эталоны службы и машины на ленте аккаунта">
+<text x="4" y="14" class="m">1 · платёж за 36 ч до сброса, месяц 31 день → шесть окон, последнее кончается в «оплачено до»</text>
+<rect class="wk" x="4" y="22" width="24" height="16"/><rect class="wk" x="28" y="22" width="112" height="16"/><rect class="wk" x="140" y="22" width="112" height="16"/><rect class="wk" x="252" y="22" width="112" height="16"/><rect class="wk" x="364" y="22" width="112" height="16"/><rect class="wk" x="476" y="22" width="24" height="16"/><circle class="can" cx="500" cy="30" r="6"/>
+<text x="4" y="62" class="m">2 · конец оплаты через 36 ч после сброса → платёж через 4 дня, за 36 ч до следующего сброса</text>
+<rect class="wk" x="4" y="70" width="24" height="16"/><circle class="can" cx="28" cy="78" r="6"/><rect class="dk" x="28" y="70" width="64" height="16"/><circle class="pay" cx="92" cy="78" r="6"/><rect class="wk" x="92" y="70" width="24" height="16"/><rect class="wk" x="116" y="70" width="112" height="16"/>
+<text x="4" y="110" class="m">3 · час платежа прошёл, платежа нет → отметка стоит до сброса, потом — на неделю позже</text>
+<rect class="dk" x="4" y="118" width="88" height="16"/><circle class="pay" cx="92" cy="126" r="6" style="stroke:var(--warn);stroke-width:2"/><rect class="dk" x="92" y="118" width="24" height="16"/><path class="arr" d="M70 126V112" style="stroke:var(--blue)"/>
+<text x="4" y="158" class="m">4 · машина: до конца оплаты 20 ч, до сброса 100 ч → срок траты 20 ч, аккаунт берут первым</text>
+<rect class="wk" x="4" y="166" width="24" height="16" style="stroke:var(--fg)"/><circle class="can" cx="28" cy="174" r="6"/>
+<text x="250" y="178" class="m">5 · машина: оплата кончилась → аккаунт не кандидат</text>
+<text x="4" y="204" class="m">6 · аккаунт в плане без часа платежа → недели как сейчас, отметок нет, у имени «нужен срок»</text>
+</svg>
+<p class="mut">Источники: 1, 2 — ваши слова «кенсел + 6 недель за 31 день»; 3–6 — решения этого дизайна, после «да» становятся вашим словом.</p>
+</section>
+
+<section data-block id="forks">
+<h2>Развилки</h2>
+<p><b>Когда нажимать кенсел.</b></p>
+<div class="fork"><div class="rec">рекомендую: сразу после платежа. Тогда «оплачено до» и есть конец подписки, отдельной отметки и памяти «нажат ли кенсел» не нужно.</div><div>иначе: кенсел в любой день до конца оплаты — флот хранит, нажат ли он, и напоминает.</div></div>
+<p><b>Напоминание о часе платежа.</b></p>
+<div class="fork"><div class="rec">рекомендую: нет. Час виден на странице «План»; пуши плана вы убрали сегодня.</div><div>иначе: пуш на телефон в час платежа.</div></div>
+<p><b>С чего начать.</b></p>
+<div class="fork"><div class="rec">рекомендую: один аккаунт, чья оплата кончается раньше всех. Его первый цикл проверяет три предположения; остальные — после.</div><div>иначе: все аккаунты плана сразу.</div></div>
+<p class="mut">Не скажете иначе — рекомендованные.</p>
+</section>
+
+<section data-block id="gate">
+<h2>Гейт</h2>
+<pre>Работа: большая — меняет договор плана (поля ответа и входа) и запись аккаунта
+Гейт: дубликаты ответственности 0 → 0 · состояния 0 → 0 · логики 1 → 0 · смысла 0 → 0 · других 0 → 0 · лишние коммуникации 0 → 0 · циклы 0 → 0
+Числа: запросы плана 2 → 2 · инструменты 2 → 2 · поля ответа 3 → 5 · поля входа 2 → 3 · хранимое: отметка → отметка и час платежа · таблицы 0 · будильники 0 · пуши 0 · числа правила 0 → 1 (36 ч) · эталоны +6
+Сделано:
+  1. Дубликат логики · «оплачено до» считали бы страница (кнопка) и служба (прогноз) · считает только служба, страница шлёт час платежа · поле входа одно
+  2. Удаление раньше добавления · «нажат ли кенсел» не хранится: кенсел — часть платежа · состояний −1, отметок на ленте 3 → 2
+  3. Юнификация · срок траты последней недели — прежнее правило давления машины с более ранним сроком; режима «выжечь» нет
+  4. Платформа раньше своего · час сброса называет Claude; после платежа календарь перестраивается от него сам, сверки и факта «сдвинул ли» нет
+  5. KISS · счетов, разбора PDF, будильника и пушей не возвращаем
+Развилки пользователю: три — выше; у каждой закрывающий вариант
+Не трогал как редакторское: слова «стратегия» в именах кода</pre>
+</section>
+
+<section data-block id="order">
+<h2>Порядок реализации</h2>
+<div class="step"><b>1</b><div>Договор: час платежа во входе; «оплачено до» и час платежа в ответе плана.<div class="done">Готово: тесты договора зелёные, полей ответа 3 → 5.</div></div></div>
+<div class="step"><b>2</b><div>Служба плана и запись аккаунта: хранит час платежа, считает срок, час платежа и недели.<div class="done">Готово: эталоны 1–3 и 6 зелёные, эталонов службы +4.</div></div></div>
+<div class="step"><b>3</b><div>Машина: срок траты — раньше из сброса и конца оплаты; после конца оплаты аккаунт не кандидат.<div class="done">Готово: эталоны 4 и 5 зелёные, эталонов машины +2.</div></div></div>
+<div class="step"><b>4</b><div>Экран: прототип становится кодом; тесты страницы, снимки на 1280 и 390 в светлой и тёмной теме, жесты мышью и пальцем.<div class="done">Готово: тесты фронта зелёные; сценарий снимков — 8 жестов из 8 на четырёх видах.</div></div></div>
+<div class="step"><b>5</b><div>Коробка: в живой проверке «план подписок» — записать платёж, увидеть срок и час платежа, аккаунт с кончившейся оплатой сессия не берёт.<div class="done">Готово: строка зелёная, шагов 3 → 6.</div></div></div>
+<div class="step"><b>6</b><div>Дев-флот после слияния: страница в настоящем Chrome на 1280 и 390 — снимок с отметками; пробная сессия читает план инструментом флота; в журнале машины — срок траты аккаунта равен концу оплаты; весь живой список.<div class="done">Готово: три способа проверки пройдены, живой список зелёный.</div></div></div>
+<div class="step"><b>7</b><div>Прод — по вашему слову. Потом первый цикл на одном аккаунте: замер трёх предположений.<div class="done">Готово: три ответа «да/нет» с числами из истории лимитов: счётчик после платежа, час сброса, первый вызов на прежнем токене.</div></div></div>
+</section>
+
+</main></body></html>
