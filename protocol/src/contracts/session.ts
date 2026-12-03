@@ -338,10 +338,7 @@ export const answer = request("answer", {
 });
 
 /** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора. */
-export const sessionEvents = frame("session.events", {
-  owner: "host-chat",
-  payload: z.object({ callsign: Callsign, seq: z.number(), events: z.array(FeedEvent) }),
-});
+export const sessionEvents = frame<{ callsign: string; seq: number; events: FeedEvent[] }>("session.events", { owner: "host-chat" });
 
 /** Изменение строки сессии: Host → объект машины → картина флота. Строка идёт целиком и заменяет прежнюю; row null — сессии больше нет. */
 export const sessionState = frame("session.state", {

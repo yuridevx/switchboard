@@ -1,7 +1,7 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  contract, fail, formatPass, type Frame, kindOf, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
+  contract, fail, formatPass, type Frame, hello, kindOf, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
@@ -482,15 +482,16 @@ export class FleetObject extends DurableObject<Env> {
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
     if (cardOf(ws).role !== "new") return; // страница после входа только слушает
     const f = typeof data === "string" ? parseFrame(data) : null;
-    if (!f || f.type !== "hello" || f.role !== "page") return shut(ws, "bad_frame");
-    if (f.proto !== PROTO) return shut(ws, "proto");
-    const who = await this.who(String(f.key));
+    const h = hello.payload.safeParse(f);
+    if (!h.success || h.data.role !== "page") return shut(ws, "bad_frame");
+    if (h.data.proto !== PROTO) return shut(ws, "proto");
+    const who = await this.who(h.data.key);
     if ("error" in who) {
       log.warn("страница не вошла", { word: who.error, why: who.why });
       return shut(ws, who.error);
     }
     if (kindOf(who.addr) !== "device") return shut(ws, "forbidden");
-    const fleet = parsePass(f.key)!.fleet;
+    const fleet = parsePass(h.data.key)!.fleet;
     ws.serializeAttachment({ role: "page", kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet } satisfies Card);
     const reach = this.reach(who.person);
     const machines = this.machines().filter((m) => reach.has(m.name));
