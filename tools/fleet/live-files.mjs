@@ -169,14 +169,12 @@ await check(async (t) => {
     ));
     const read = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
     if (read.rows?.[0]?.tag !== t.tag) throw new Error(`страница не видит строку сессии: ${JSON.stringify(read)}`);
-    // чужая сессия — не автор сайта и не из его проекта: удаление и запрос к базе ей отказаны, сайт цел
-    const stranger = await t.session({ name: "stranger" });
-    // вызов на ход: после отказа настоящая модель второй вызов того же хода не делает
-    await stranger.turn(script(tool("mcp__fleet__site_remove", { name: siteName }), say("отказано")));
-    await stranger.turn(script(tool("mcp__fleet__site_db", { name: siteName, sql: "SELECT tag FROM live" }), say("отказано")));
-    const theirs = await stranger.records();
-    for (const name of ["site_remove", "site_db"]) {
-      const a = answerOf(theirs, name, (i) => i.name === siteName);
+    // чужие сессии — не автор сайта и не из его проекта: удаление и запрос к базе им отказаны, сайт цел.
+    // У каждого вызова своя чужая сессия: вызов — первый и единственный в её разговоре, отказа до него в разговоре нет
+    for (const [name, input] of [["site_remove", { name: siteName }], ["site_db", { name: siteName, sql: "SELECT tag FROM live" }]]) {
+      const stranger = await t.session({ name: "stranger-" + name.replace("_", "-") });
+      await stranger.turn(script(tool("mcp__fleet__" + name, input), say("отказано")));
+      const a = answerOf(await stranger.records(), name, (i) => i.name === siteName);
       if (!a.refused || !a.text.includes("not_owner")) throw new Error(`${name} чужой сессии не отказан словом not_owner: ${a.text.slice(0, 200)}`);
     }
     const kept = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
