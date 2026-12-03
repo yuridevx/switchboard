@@ -45,6 +45,9 @@ export type CoreRecord = {
  *  процесс переживает подмену Host, и взять сообщение может уже при новом. */
 export type Waiting = { at: number; rec: EngineRecord };
 
+/** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего. */
+export type TalkPtr = { talk: string; seq: number; file: string; pos: number; len: number; msg?: string };
+
 /** Версия схемы базы: другая — Host не стартует, базу переносит агент. */
 const SCHEMA = 1;
 /** Раздел модуля на машину — строка с пустым номером сессии. */
@@ -58,7 +61,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs" | "delInputId" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true });
@@ -101,6 +104,16 @@ export class Disk {
       putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
       delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
       delInputs: this.db.prepare("delete from input where serial = ?"),
+      delInputId: this.db.prepare("delete from input where id = ?"),
+      putPtr: this.db.prepare("insert or replace into talk (talk, seq, file, pos, len, msg) values (?, ?, ?, ?, ?, ?)"),
+      ptr: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq = ?"),
+      ptrs: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq > ? order by seq"),
+      ptrMsg: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and msg = ?"),
+      ptrLast: this.db.prepare("select max(seq) as seq from talk where talk = ?"),
+      delPtrs: this.db.prepare("delete from talk where file = ?"),
+      files: this.db.prepare("select file, size from talk_file"),
+      putFile: this.db.prepare("insert into talk_file (file, size) values (?, ?) on conflict do update set size = excluded.size"),
+      delFile: this.db.prepare("delete from talk_file where file = ?"),
     };
   }
 
@@ -138,18 +151,72 @@ export class Disk {
     this.q.delInput.run(serial, id);
   }
 
-  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. */
-  dropSession(serial: string): void {
+  /** Входящее с этим номером уже стало записью разговора: его строки ввода больше нет. */
+  dropInputId(id: string): void {
+    this.q.delInputId.run(id);
+  }
+
+  /** Несколько записей базы одной операцией: все или ни одной. */
+  tx(fn: () => void): void {
     this.db.exec("begin");
     try {
-      this.q.delRec.run(serial);
-      this.q.delSections.run(serial);
-      this.q.delInputs.run(serial);
+      fn();
       this.db.exec("commit");
     } catch (e) {
       this.db.exec("rollback");
       throw e;
     }
+  }
+
+  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Указатели её разговора живут, пока жив файл дня. */
+  dropSession(serial: string): void {
+    this.tx(() => {
+      this.q.delRec.run(serial);
+      this.q.delSections.run(serial);
+      this.q.delInputs.run(serial);
+    });
+  }
+
+  // ───────────────────────── индекс записей разговора: производный от файлов дня ─────────────────────────
+
+  putPtr(p: TalkPtr): void {
+    this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null);
+  }
+
+  ptr(talk: string, seq: number): TalkPtr | undefined {
+    return this.q.ptr.get(talk, seq) as TalkPtr | undefined;
+  }
+
+  /** Указатели разговора после места seq, по порядку. */
+  ptrs(talk: string, seq: number): TalkPtr[] {
+    return this.q.ptrs.all(talk, seq) as TalkPtr[];
+  }
+
+  /** Указатель входящего с этим номером сообщения. */
+  ptrMsg(talk: string, msg: string): TalkPtr | undefined {
+    return this.q.ptrMsg.get(talk, msg) as TalkPtr | undefined;
+  }
+
+  /** Наибольший номер записи разговора в индексе; записей нет — 0. */
+  ptrLast(talk: string): number {
+    return (this.q.ptrLast.get(talk) as { seq: number | null }).seq ?? 0;
+  }
+
+  /** Файлы дня в индексе: сколько байт каждого в нём учтено. */
+  talkFiles(): Map<string, number> {
+    return new Map((this.q.files.all() as Array<{ file: string; size: number }>).map((r) => [r.file, r.size]));
+  }
+
+  putTalkFile(file: string, size: number): void {
+    this.q.putFile.run(file, size);
+  }
+
+  /** Файла дня в индексе больше нет: ни указателей, ни его строки. */
+  dropTalkFile(file: string): void {
+    this.tx(() => {
+      this.q.delPtrs.run(file);
+      this.q.delFile.run(file);
+    });
   }
 
   records(): CoreRecord[] {

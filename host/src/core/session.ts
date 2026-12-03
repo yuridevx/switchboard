@@ -538,13 +538,12 @@ export class Session {
   }
 
   /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной, дописывает в файл разговора журнала машины и отдаёт модулям.
-   *  Место сохраняется вместе с записью сессии при её обычных сохранениях; после падения Host оно берётся из файла разговора. */
+   *  Место сохраняется в записи сессии тем же шагом базы, что указатель на запись. Сессии, которой в списке ядра нет, запись не достаётся — как в save. */
   record(r: EngineRecord): void {
     const rec = this.rec;
     if (!rec.talk) {
       rec.talk = `t-${randomUUID()}`;
       rec.seq = 0;
-      this.save();
     }
     rec.seq = (rec.seq ?? 0) + 1;
     // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход
@@ -555,7 +554,7 @@ export class Session {
       ...(r.text.length > TEXT_MAX ? { text: r.text.slice(0, TEXT_MAX), more: { name: "output.txt", ...this.k.talk.blob(Buffer.from(r.text)) } } : {}),
     } : {};
     const full = { ...r, ...own, ...kept, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
-    this.k.talk.append(full);
+    this.k.talk.append(full, this.k.sessions.get(this.callsign) === this ? rec : undefined);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
   }
 
