@@ -1,7 +1,7 @@
 // Ядро Host: реестр модулей, старт и остановка, связь, вход запросов и кадров, сборка опций запуска, Host глазами модуля.
 import { Spec as SessionDoc } from "@sb/protocol";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -72,6 +72,9 @@ export type KernelOptions = {
   /** куда сказать «готов»: строка в stdout процесса, её читает Keeper */
   ready?: (line: Ready) => void;
 };
+
+/** длина корня секретов машины, байт */
+const ROOT_BYTES = 32;
 
 export class StartError extends Error {
   readonly reasons: string[];
@@ -250,16 +253,24 @@ export class Kernel {
   /** корень секретов: случайное число этого Host */
   private root?: Buffer;
 
-  /** Секрет названного — из корня секретов: хранить его не надо, после перезапуска Host он тот же, и процессы, пережившие подмену, с ним узнаются.
-   *  Корень — свой файл с доступом только владельцу: создаётся при первой надобности, от пропуска машины не зависит. */
+  /** Секрет названного — из корня секретов: хранить его не надо, после перезапуска Host он тот же, и процессы, пережившие подмену, с ним узнаются. */
   secret(name: string): string {
-    if (!this.root) {
-      const file = join(this.o.home, "secret");
-      if (!existsSync(file)) writeFileSync(file, randomBytes(32).toString("hex"), { mode: 0o600 });
-      chmodSync(file, 0o600);
-      this.root = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
+    return createHmac("sha256", (this.root ??= this.readRoot())).update(name).digest("base64url");
+  }
+
+  /** Корень — свой файл с доступом только владельцу: создаётся при первом старте, от пропуска машины не зависит. Новый файл встаёт
+   *  переименованием: оборванной записи на его месте не бывает. Короткий корень — пустой или битый файл — дал бы вычислимые секреты
+   *  сессий: Host не стартует, файл не трогает, чинит агент. */
+  private readRoot(): Buffer {
+    const file = join(this.o.home, "secret");
+    if (!existsSync(file)) {
+      writeFileSync(`${file}.tmp`, randomBytes(ROOT_BYTES).toString("hex"), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
     }
-    return createHmac("sha256", this.root).update(name).digest("base64url");
+    chmodSync(file, 0o600);
+    const root = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
+    if (root.length < ROOT_BYTES) this.refuseStart([`корневой секрет машины ${file}: ${root.length} байт вместо ${ROOT_BYTES} — файл пуст или побит; Host его не пересоздаёт, чинит агент`]);
+    return root;
   }
 
   private env(extra?: Record<string, string>): Record<string, string | undefined> {
@@ -412,6 +423,7 @@ export class Kernel {
     this.log.info("host_start", { build: this.o.build, sdk: this.version, modules: this.mods.map((m) => m.name) });
     this.ownEnv();
     this.refuseStart(this.gate());
+    this.root = this.readRoot();
     // записи о процессах: к держателю этой загрузки и этого протокола подключаются; запись прежней загрузки — процесс мёртв; запись другого
     // протокола (прежняя сборка) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего не запускается
     const seen = this.holders.records();
