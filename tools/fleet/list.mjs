@@ -57,7 +57,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input" }, "коробка руками", QUIET],
   ["движок: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask" }, "коробка руками", QUIET],
   ["движок: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life" }, "коробка руками", QUIET],
-  ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка руками", QUIET],
+  // точки хода читают устав документов из репозитория кусочков коробки: на живом флоте его нет — как у проверки «документы»
+  ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка", QUIET],
   // перевод разговора между харнесами: сессия на Claude Code уходит на agy и обратно — нужен харнес agy
   ["перевод между харнесами", "live-move.mjs", [fleet, device, machine], { SB2_MOVE_KEY: AGY.SB2_KEY, SB2_MOVE_MODEL: AGY.SB2_MODEL }, "коробка руками", QUIET, ["agy"]],
   // тот же сьют на харнесе agy: сессии на аккаунтах Antigravity; программа agy в коробке — из SB2_BOX_AGY
@@ -65,7 +66,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок agy: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...AGY }, "коробка руками", QUIET, ["agy"]],
-  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY }, "коробка руками", QUIET, ["agy"]],
+  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY }, "коробка", QUIET, ["agy"]],
   // беда сессии стоит в её истории за своей записью: беды истории — строки журнала машины в ClickHouse
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2", "clickhouse"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
