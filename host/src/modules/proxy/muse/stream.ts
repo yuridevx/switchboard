@@ -109,6 +109,14 @@ export class StreamTranslator {
     return out;
   }
 
+  /** Сбой посреди ответа: всё начатое закрывается — текст с придержанным хвостом, рассуждение, вызов. */
+  closeOpen(): Json[] {
+    const out = this.closeText();
+    for (const st of this.items.values()) if (st.index != null) out.push(this.stopBlock(st.index));
+    this.items.clear();
+    return out;
+  }
+
   /** Одно событие Meta — ноль или больше событий Anthropic. */
   handle(ev: Json): Json[] {
     const out: Json[] = [];
