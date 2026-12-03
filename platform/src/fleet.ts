@@ -89,7 +89,7 @@ export class FleetObject extends DurableObject<Env> {
     return this.reach(person).has(machine);
   }
 
-  async who(key: string, as?: string): Promise<Who | { error: string; why?: string }> {
+  async who(key: string, as?: string): Promise<Who | { error: "bad_key" | "forbidden"; why?: string }> {
     const p = parsePass(key);
     if (!p) return { error: "bad_key", why: "пропуск не того вида" };
     const rec = this.q<PassRec>("SELECT * FROM passes WHERE kid = ?", p.kid)[0];

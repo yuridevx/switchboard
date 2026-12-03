@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
-import { CALL_MS } from "./frame.ts";
+import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
 import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -38,7 +38,7 @@ describe("protocol", () => {
     const seen: unknown[] = [];
     const t: Transport = {
       call: async (f) => (seen.push(f), f.to === "@gone" ? fail(f.id!, "offline", "машина не на связи") : ok(f.id!, { callsign: "site@laptop" })),
-      open: () => ({ send() {}, close() {} }),
+      open: () => ({ send: () => true, close() {} }),
     };
     const api = createApi(t);
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/p" } })).resolves.toEqual({ callsign: "site@laptop" });
@@ -285,6 +285,86 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
+  });
+});
+
+describe("соединение: пауза, кадр без связи, слова закрытия", () => {
+  type Sock = { on: Record<string, (e: any) => void>; sent: string[] };
+  const sockets = () => {
+    const made: Sock[] = [];
+    class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+    return { made, WS: WS as never };
+  };
+
+  it("вход закрывает каждое соединение сразу за открытием: паузы растут 0,5 → 1 → 2 с; кадр сервера возвращает отсчёт к началу", () => {
+    vi.useFakeTimers();
+    const half = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      for (let i = 0; i < 3; i++) {
+        made[i]!.on.open!({});
+        made[i]!.on.close!({ reason: "bad_frame" });
+        vi.advanceTimersByTime(pauses[i]!);
+      }
+      expect(pauses).toEqual([500, 1000, 2000]);
+      made[3]!.on.open!({});
+      made[3]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
+      made[3]!.on.close!({});
+      expect(pauses[3]).toBe(500);
+    } finally {
+      half.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("кадр без связи не уходит: send отвечает false, после переподключения серверу он не приходит", () => {
+    vi.useFakeTimers();
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      made[0]!.on.open!({});
+      expect(link.send({ type: "a" })).toBe(true);
+      made[0]!.on.close!({});
+      expect(link.send({ type: "lost" })).toBe(false);
+      vi.advanceTimersByTime(pauses[0]!);
+      made[1]!.on.open!({});
+      expect(made[1]!.sent.map((t) => JSON.parse(t).type)).toEqual(["hello"]);
+      expect(link.send({ type: "b" })).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("слова закрытия — одна таблица: «не переподключаться» выводится из неё, клиент останавливается ровно на этих словах", () => {
+    expect(STOP_WORDS).toEqual(["bad_key", "revoked", "forbidden", "proto", "replaced"]);
+    vi.useFakeTimers();
+    try {
+      for (const word of Object.keys(CLOSE_WORDS) as Array<keyof typeof CLOSE_WORDS>) {
+        const { made, WS } = sockets(), states: string[] = [];
+        const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (s) => states.push(s), WebSocket: WS });
+        made[0]!.on.open!({});
+        made[0]!.on.close!({ reason: word });
+        expect(states.includes("stopped"), word).toBe(CLOSE_WORDS[word].stop);
+        link.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("провод: отказы словом", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  const call = (net: unknown) => httpTransport({ base: "http://x", key: "f:1:s", fetch: net as never }).call(frame);
+
+  it("вход ответил не кадром — отказ bad_frame с кодом HTTP", async () => {
+    expect(await call(async () => ({ status: 502, text: async () => "<html>Bad Gateway</html>" }))).toMatchObject({ type: "reply", id: "r1", ok: false, error: "bad_frame", why: expect.stringContaining("502"), trace: "t1" });
+    expect(await call(async () => ({ status: 200, text: async () => JSON.stringify({ type: "roster" }) }))).toMatchObject({ ok: false, error: "bad_frame" });
+  });
+
+  it("сеть упала — отказ offline с причиной", async () => {
+    expect(await call(async () => { throw new TypeError("fetch failed"); })).toMatchObject({ type: "reply", id: "r1", ok: false, error: "offline", why: "fetch failed", trace: "t1" });
   });
 });
 
