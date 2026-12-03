@@ -125,11 +125,11 @@ export class Kernel {
     this.clock = o.clock ?? realClock;
     this.sdk = o.sdk;
     // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
-    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY) };
-    this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
+    this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     try {
       this.disk = new Disk(join(o.home, "store"));
     } catch (e) {
