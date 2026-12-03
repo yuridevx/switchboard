@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type DeviceRow, sha256hex } from "@sb/protocol";
 import { b64u, encrypt, unb64u } from "./reach/webpush.ts";
 import { type Stand, stand } from "../../test/stand.ts";
@@ -49,9 +49,14 @@ describe("связь с людьми: веб-пуш", () => {
     await s.ask("reach.subscribe", await subscription(), "kanya1");
     expect((await s.ask("reach.send", { ...NOTE, to: "~oleg@example.com" }, "klaptop")).result).toEqual({ sent: 0, online: false });
     expect(s.seen.net).toHaveLength(0);
-    s.state.net = () => new Response(null, { status: 410 });
+    s.state.net = () => new Response("push subscription has unsubscribed or expired.", { status: 410 });
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...x: unknown[]) => void logged.push(x.join(" ")));
     expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ sent: 0, online: false });
+    spy.mockRestore();
     expect(await devices(s)).toHaveLength(0);
+    // чьё: бэклог 3 дек. («живая проверка пушей падает»): отказ службы пушей — в журнале её словами и с её адресом
+    expect(logged.find((l) => l.includes("пуш не принят"))).toContain("push subscription has unsubscribed or expired.");
   });
 
   it("пропуск отозван — подписка не получает и убирается", async () => {

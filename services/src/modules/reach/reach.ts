@@ -68,16 +68,19 @@ async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
   const jwk = JSON.parse(c.env.VAPID_PRIVATE!) as JsonWebKey;
   const body = await encrypt(plain, unb64u(d.p256dh!), unb64u(d.auth!));
   const headers = { "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: "86400", urgency: "high", authorization: await vapid(jwk, d.endpoint!, c.env.VAPID_SUB ?? "mailto:fleet@example.com") };
-  let status: number;
+  let status: number, said: string;
   try {
-    status = (await c.fetch(d.endpoint!, { method: "POST", headers, body, signal: AbortSignal.timeout(CALL_MS) })).status;
+    const res = await c.fetch(d.endpoint!, { method: "POST", headers, body, signal: AbortSignal.timeout(CALL_MS) });
+    status = res.status;
+    // причину отказа называет сама служба пушей: без её слов «подписки нет» не отличить от «подпись не та»
+    said = status >= 300 ? (await res.text()).slice(0, 300) : "";
   } catch (e) {
     c.log.warn("служба пушей не ответила", { device: d.id, ...errFields(e) });
     return false;
   }
   if (status >= 200 && status < 300) return true;
   if (status === 404 || status === 410) await db(c.env, c.fleet).run("DELETE FROM devices WHERE id = ?", d.id);
-  c.log.warn("пуш не принят", { device: d.id, status });
+  c.log.warn("пуш не принят", { device: d.id, status, host: new URL(d.endpoint!).host, why: said });
   return false;
 }
 
