@@ -36,7 +36,8 @@ async function part(p) {
   const dir = path.join(root, p);
   // эталоны инструментов выкладки — встроенным раннером node
   if (p === "tools") return (await check(p, "правило импортов", "node", ["tools/gate/gate.mjs"], root)) && check(p, "тестов", "node", ["--test", '"tools/**/*.test.mjs"'], root, { count: /pass (\d+)/ });
-  if (p === "keeper") return (await check(p, "vet", "go", ["vet", "./..."], dir)) && check(p, "тесты", "go", ["test", "-timeout", GO_LIMIT, "./..."], dir);
+  // go test печатает упавшие по порядку: причина — в начале вывода, после вышедшего срока остальные падают следом
+  if (p === "keeper") return (await check(p, "vet", "go", ["vet", "./..."], dir)) && check(p, "тесты", "go", ["test", "-timeout", GO_LIMIT, "./..."], dir, { tail: 60 });
   // типы пакета — раньше тестов: с ошибкой типов тесты не идут
   if (!(await check(p, "типы", "npx", ["tsc", "--noEmit"], dir, { tail: 30 }))) return;
   await check(p, "тестов", "npm", ["test", "--silent"], dir, { count: /Tests\s+(\d+) passed/ });
