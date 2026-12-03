@@ -32,6 +32,9 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS log (n INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, doc TEXT NOT NULL, part TEXT, who TEXT NOT NULL, what TEXT NOT NULL, text TEXT NOT NULL, words TEXT, session TEXT, rev INTEGER)",
   "CREATE TABLE IF NOT EXISTS ver (doc TEXT NOT NULL, rev INTEGER NOT NULL, at INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (doc, rev))",
 ];
+/** Очередь на слово человека: ждущих секций в проекте не больше, чем он закрепил за QUEUE_DAYS дней, и не меньше QUEUE_MIN —
+ *  стартовое число из дизайна, уточняется по времени его ответов. */
+const QUEUE_MIN = 8, QUEUE_DAYS = 7;
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
 type DocRow = { id: string; place: string; kind: string; title: string; about: string; tags: string | null; state: Entity["state"]; quality: number | null; page: string; at: number; note: string | null; made: string | null; rev: number; notes: string | null; hash: string };
@@ -387,16 +390,28 @@ export const docs: Module = {
       const page = `${i.doc}.html`, pages = new Map(b.docs.map((r) => [r.page, r.id]));
       const to = [...new Set([...p.to.filter((x) => /^(page|at|repo)\//.test(x)).map((x) => x.replace(/\/+$/, "")), ...p.href.flatMap((h) => { const f = linked(page, h), id = f ? pages.get(f) : undefined; return id && id !== i.doc ? [`page/${id}`] : []; })])];
       const tags = (p.meta.keywords ?? "").split(",").map((x) => x.trim()).filter(Boolean), dict = new Set((def?.tags ?? []).map((t) => t.name));
+      // что после этой версии ждёт слова человека: новое без его слова и прежние предложения, которые он этим словом не закрепил
+      const asks = (said ? again.filter((x) => !(i.yes ?? []).includes(x.id)) : [...born, ...again]).map((x) => x.id);
       const notes = notesOf(p, {
         must: kind.must ?? [],
         known: (dest) => (dest.startsWith("page/") ? dest.slice(5) === i.doc || b.docs.some((r) => r.id === dest.slice(5)) : dest === "at/" || places.some((x) => x.path === dest.slice(3))),
         otherFixed: b.parts.filter((x) => fixed(x) && !x.whole && x.doc !== i.doc).map((x) => ({ id: x.id, doc: x.doc, text: x.text })),
         reasonless: !said && !i.words ? born.map((x) => x.id) : [],
-        // что после этой версии ждёт слова человека: новое без его слова и прежние предложения, которые он этим словом не закрепил
-        asks: (said ? again.filter((x) => !(i.yes ?? []).includes(x.id)) : [...born, ...again]).map((x) => x.id),
+        asks,
         line: docLine({ id: i.doc, title: head.title, about: head.about }),
         strange: tags.filter((t) => !dict.has(t)),
       });
+      // очередь на слово — по силам человека (дизайн «Карточка на слово человека»): версия, которая сама добавила ждущую секцию
+      // сверх предела, узнаёт об этом; предел — сколько секций человек закрепил за неделю, но не меньше QUEUE_MIN. Это свойство
+      // проекта, а не документа: замечание идёт в ответ записи, в замечаниях версии его нет
+      const queue: Note[] = [];
+      const added = said ? [] : born;
+      if (added.length) {
+        const waits = b.parts.filter((x) => x.state === "ask" && x.doc !== i.doc).length + asks.length;
+        const done = (await d.first<{ n: number }>("SELECT count(*) AS n FROM log WHERE what = 'yes' AND who LIKE '~%' AND at > ?", now - QUEUE_DAYS * 86_400_000))?.n ?? 0;
+        const max = Math.max(QUEUE_MIN, done);
+        if (waits > max) queue.push({ sign: "очередь", text: `слова человека в проекте ждут ${waits} секций при пределе ${max} (за ${QUEUE_DAYS} дней он закрепил ${done}): столько он не разберёт. На слово неси цель и границы — то, что решает он; из новых секций этой версии (${added.map((x) => `«${titleOf(x.words)}»`).join(", ")}) оставь рабочими остальные: сними с них data-part` });
+      }
       const made = p.meta[HEAD.from] && p.meta[HEAD.by] ? { from: p.meta[HEAD.from]!, by: p.meta[HEAD.by]!, ...(p.meta[HEAD.commit] ? { commit: p.meta[HEAD.commit] } : {}) } : null;
       const state = (["ok", "bad", "ask", "work", "none"] as const).find((x) => x === p.meta[HEAD.state]) ?? "ok";
       const quality = p.meta[HEAD.quality] !== undefined && p.meta[HEAD.quality] !== "" ? Number(p.meta[HEAD.quality]) : null;
@@ -421,7 +436,7 @@ export const docs: Module = {
       // «документ положен» — событие работы автора: правила-проверки проекта дают версию своим проверяющим; замечания придут автору
       await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, key: i.doc, kind: head.kind, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
-      return { rev, notes };
+      return { rev, notes: [...notes, ...queue] };
     },
 
     async "doc.session"(i: { project?: string; tags?: string[] }, ctx) {
