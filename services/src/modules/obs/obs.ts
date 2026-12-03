@@ -62,7 +62,7 @@ async function alert(env: Env, fleet: string, w: Outside, kind: string, title: s
   if (!fresh.length) return 0;
   const to = p?.to?.length ? p.to : await w.platform.admins(fleet);
   const sent = await Promise.all(to.map((person) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to: person, title, text, kind: "alert", subject: kind, force: true })));
-  w.log.warn("оповещение о сбое", { module: NAME, fleet, kind, to: to.join(","), sent: sent.reduce((n, s) => n + s.sent, 0), why: text });
+  w.log.warn("оповещение о сбое", { module: NAME, fleet, kind, to: to.join(","), sent: sent.reduce((n, s) => n + s.devices.length, 0), why: text });
   return to.length;
 }
 

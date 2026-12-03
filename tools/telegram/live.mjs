@@ -64,10 +64,10 @@ await check(async (t) => {
     const w = "тема-" + word();
     const last = await lastId(c1, group);
     const sent = await t.must("reach.send", { to: owner, title: "Проверка темы", text: w, callsign: pen.callsign, force: true });
-    const got = await t.wait(`сообщение «${w}» в группе`, () => newer(c1, group, (m) => !m.out && (m.message ?? "").includes(w), { after: last }), () => `в группе его нет; отправлено устройствам: ${sent.sent}`);
+    const got = await t.wait(`сообщение «${w}» в группе`, () => newer(c1, group, (m) => !m.out && (m.message ?? "").includes(w), { after: last }), () => `в группе его нет; отправлено устройствам: ${sent.devices.length}`);
     topicId = got.replyTo?.replyToTopId ?? got.replyTo?.replyToMsgId ?? 0;
     if (!topicId) throw new Error("сообщение пришло не в тему");
-    return `тема ${topicId}, отправлено устройствам: ${sent.sent}`;
+    return `тема ${topicId}, отправлено устройствам: ${sent.devices.length}`;
   });
 
   let invited = null;

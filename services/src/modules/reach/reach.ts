@@ -63,7 +63,10 @@ export interface Sender {
   log: Logger;
 }
 
-/** Один пуш одной подписке. Служба ответила «подписки нет» — устройство убирается. */
+/** Сколько подписка считается только что записанной: вшестеро дольше самого долгого замеренного ожидания службы пушей. */
+const YOUNG_MS = 60_000;
+
+/** Один пуш одной подписке. Служба ответила «подписки нет» — устройство убирается, если подписка не только что записана. */
 async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
   const jwk = JSON.parse(c.env.VAPID_PRIVATE!) as JsonWebKey;
   const body = await encrypt(plain, unb64u(d.p256dh!), unb64u(d.auth!));
@@ -79,7 +82,9 @@ async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
     return false;
   }
   if (status >= 200 && status < 300) return true;
-  if (status === 404 || status === 410) await db(c.env, c.fleet).run("DELETE FROM devices WHERE id = ?", d.id);
+  // «подписки нет» только что записанной подписке — не снятие: служба пушей узнаёт новую подписку не сразу
+  // (замер 3 дек.: 410 в первые секунды у 5 подписок из 17, та же подписка принята через 2–10 с)
+  if ((status === 404 || status === 410) && Date.now() - d.at >= YOUNG_MS) await db(c.env, c.fleet).run("DELETE FROM devices WHERE id = ?", d.id);
   c.log.warn("пуш не принят", { device: d.id, status, host: new URL(d.endpoint!).host, why: said });
   return false;
 }
@@ -299,9 +304,9 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
 /* ===== Отправка ===== */
 
 /** Позвать человека на все его устройства. На связи и не force — не слать. Отозванный пропуск — устройство убирается. */
-export async function sendTo(c: Sender, i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; force?: boolean; ask?: string; options?: string[] }): Promise<{ sent: number; online: boolean }> {
+export async function sendTo(c: Sender, i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; force?: boolean; ask?: string; options?: string[] }): Promise<{ online: boolean; devices: string[] }> {
   const online = await c.platform.online(c.fleet, i.to);
-  if (online && !i.force) return { sent: 0, online };
+  if (online && !i.force) return { online, devices: [] };
   const d = db(c.env, c.fleet);
   let devices = await d.all<Device>("SELECT * FROM devices WHERE person = ?", i.to);
   const kids = devices.flatMap((x) => (x.kid ? [x.kid] : []));
@@ -323,7 +328,7 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
       return tg ? tell(c, tg.token, x, n) : false;
     }),
   );
-  return { sent: sent.filter(Boolean).length, online };
+  return { online, devices: devices.filter((_, n) => sent[n]).map((x) => x.id) };
 }
 
 /* ===== Запросы ===== */

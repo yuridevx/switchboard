@@ -939,7 +939,7 @@ export function createMock(o: MockOptions = {}) {
     "ledger.add": () => ({}),
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
-    "reach.send": () => ({ sent: 0, online: true }),
+    "reach.send": () => ({ online: true, devices: [] }),
     "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs[f.scope as "me" | "fleet"]).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
     "prefs.set": (f) => {
       const store = prefs[f.scope as "me" | "fleet"];

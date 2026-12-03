@@ -9,7 +9,7 @@
 import { check } from "./harness.mjs";
 
 await check(async (t) => {
-  let page, device = "", fields;
+  let page, device = "";
 
   await t.step("браузер подписан на уведомления флота", async () => {
     // подписка на уведомления живёт только в окне настоящего Chrome со своим профилем
@@ -27,11 +27,9 @@ await check(async (t) => {
       const reg = (await navigator.serviceWorker.getRegistration("/")) ?? (await navigator.serviceWorker.register("/sw.js", { scope: "/" }));
       await navigator.serviceWorker.ready;
       const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u((await ask("reach.key")).key) });
-      const fields = { kind: "webpush", endpoint: s.endpoint, p256dh: b64u(s.getKey("p256dh")), auth: b64u(s.getKey("auth")), label: "живая проверка уведомлений" };
-      return { id: (await ask("reach.subscribe", fields)).id, fields };
+      return ask("reach.subscribe", { kind: "webpush", endpoint: s.endpoint, p256dh: b64u(s.getKey("p256dh")), auth: b64u(s.getKey("auth")), label: "живая проверка уведомлений" });
     });
     device = sub.id;
-    fields = sub.fields;
     t.defer(`устройство уведомлений ${device}`, (go) => go("reach.remove", { device }));
     return device;
   });
@@ -41,18 +39,20 @@ await check(async (t) => {
     const me = await t.must("whoami", {});
     // force: человек проверки на связи страницей, без force служба его не зовёт
     // служба пушей браузера узнаёт новую подписку не сразу: в первые секунды она отвечает «подписки нет» (410), потом ту же подписку принимает
-    // (опыт 3 дек.: 2 подписки из 9, принята через 10 с). Подписку с таким отказом служба флота убирает — проверка записывает её снова
-    // и ждёт сигнал «пуш этой подписке принят»; не дождалась за бюджет — шаг красный
-    let sends = 0, r;
+    // (опыт 3 дек.: 5 подписок из 17, принята через 2–10 с). Только что записанную подписку служба флота при таком отказе не убирает;
+    // проверка ждёт сигнал — своё устройство среди принявших пуш; не дождалась за бюджет — шаг красный
+    // ожидание перечитывается и на каждом кадре картины: новая посылка — не чаще раза в секунду, пуш идёт всем устройствам человека проверки
+    let sends = 0, last = 0, r;
     await t.wait("служба пушей приняла пуш этой подписке", async () => {
-      if (sends) await t.must("reach.subscribe", fields);
+      if (Date.now() - last < 1000) return false;
+      last = Date.now();
       sends++;
       r = await t.must("reach.send", { to: me.person, title: "Проверка уведомлений", text, kind: "alert", force: true });
-      // своя подписка осталась — её пуш принят или отказ был не «подписки нет»
-      return (await t.must("reach.devices", {})).devices.some((d) => d.id === device);
-    }, () => `пушей послано: ${sends}, служба пушей подписку ${device} ещё не знает`);
-    if (!(r.sent >= 1)) throw new Error(`служба пушей не приняла ни одного пуша: принято ${r.sent}`);
-    return `принято пушей: ${r.sent} · посылок: ${sends}`;
+      return r.devices.includes(device);
+    }, () => `пушей послано: ${sends}, устройства ${device} среди принявших нет: ${r.devices.join(", ") || "никто не принял"}`);
+    // отказ только что записанной подписке её не снял
+    if (!(await t.must("reach.devices", {})).devices.some((d) => d.id === device)) throw new Error(`устройство ${device} убрано`);
+    return `приняли пуш: ${r.devices.length} · посылок: ${sends}`;
   });
 
   await t.step("сервис-воркер показывает пуш уведомлением", async () => {

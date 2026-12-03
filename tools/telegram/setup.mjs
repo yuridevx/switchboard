@@ -54,7 +54,7 @@ await check(async (t) => {
     const word = "проба-" + t.tag;
     const me = await t.must("whoami", {});
     const sent = await t.must("reach.send", { to: me.person, title: "Проверка Telegram", text: word, force: true });
-    if (!sent.sent) throw new Error("reach.send: " + JSON.stringify(sent));
+    if (!sent.devices.length) throw new Error("reach.send: " + JSON.stringify(sent));
     const got = await t.wait("сообщение в чате", () => newer(c, bot, (m) => !m.out && (m.message ?? "").includes(word), { after: last }));
     return "пришло: " + (got.message ?? "").replace(/\n/g, " ").slice(0, 80);
   });
