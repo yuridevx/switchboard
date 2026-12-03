@@ -1,7 +1,7 @@
 // Скрипты на машине: запуск, ожидание, снятие. Вывод — файлы: конец запуска — выход шелла, а не закрытие потоков у его фоновых детей.
 // stdout и stderr пишутся раздельно и вместе, по порядку прихода; файлы, которые скрипт кладёт в папку $SB_OUT, возвращаются в снимке.
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { kindOf, newId, notice, Refusal } from "@sb/protocol";
@@ -37,7 +37,7 @@ type Run = {
 /** Таймер не держит процесс Host. */
 const unref = (t: unknown) => (t as { unref?: () => void }).unref?.();
 
-export function make({ root = join(tmpdir(), "sb2-shell") }: { root?: string } = {}): Module {
+export function make({ root = tmpdir() }: { root?: string } = {}): Module {
   let host: HostApi;
   const runs = new Map<string, Run>();
 
@@ -156,7 +156,8 @@ export function make({ root = join(tmpdir(), "sb2-shell") }: { root?: string } =
         const where = cwd === undefined ? homedir() : clientPath(cwd, homedir());
         if (!where || !statSync(where, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal("bad_dir", `shell.run: папки ${cwd} нет`);
         const id = newId("x");
-        const dir = join(root, id);
+        // папка запуска — своя и новая: общая папка в tmp у двух Host одного компьютера (два флота, два пользователя ОС) закрыта второму
+        const dir = mkdtempSync(join(root, "sb2-shell-"));
         const out = join(dir, "files");
         mkdirSync(out, { recursive: true });
         const { name, text } = scriptOf(sh, script);
