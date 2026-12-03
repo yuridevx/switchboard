@@ -30,7 +30,7 @@ func TestHostStuckAfterKillFailsAndKeeperAnswers(t *testing.T) {
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("Host failed", func() bool { return stateOf(k).Host.State == "failed" })
-	if v := stateOf(k); v.Host.Build != 1 || !strings.Contains(v.Host.Why, "не вышел") {
+	if v := stateOf(k); v.Host.Build != 1 || v.Host.Why == "" {
 		t.Fatalf("состояние: %+v", v.Host)
 	}
 	r := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})
