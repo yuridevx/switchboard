@@ -93,7 +93,17 @@ describe("хранилище Host", () => {
     const waiting = { "m-1": { at: 5, rec: { kind: "in", id: "m-1", text: "привет" } } };
     writeFileSync(join(store, "core.json"), JSON.stringify({ sessions: [{ callsign: "a@m", spec: { name: "a", cwd: "~" }, cwd: "/", sessionId: "c-a", sdk: "1", stopped: false, by: "t", since: 1, waiting }, { callsign: "b@m", spec: { name: "b", cwd: "~" }, cwd: "/", sessionId: "c-b", sdk: "1", stopped: true, by: "t", since: 2 }] }));
     writeFileSync(join(store, "host-chat.json"), JSON.stringify({ machine: { port: 7 }, sessions: { "a@m": { unread: 2 }, "gone@m": { unread: 9 } } }));
-    const run = spawnSync(process.execPath, [join(import.meta.dirname, "../../tools/host-db/move.mjs"), data], { encoding: "utf8" });
+    const move = join(import.meta.dirname, "../../tools/host-db/move.mjs");
+    // новая сборка базы не знает (прежний Host ушёл из-за чужой выкладки) — перенос не делается, файлы на месте
+    const builds = join(data, "builds");
+    mkdirSync(join(builds, "7", "src"), { recursive: true });
+    writeFileSync(join(builds, "7", "src", "main.ts"), "// сборка на файлах");
+    const early = spawnSync(process.execPath, [move, data, "--builds", builds], { encoding: "utf8" });
+    expect(JSON.parse(early.stdout)).toMatchObject({ ok: false });
+    expect(readdirSync(store).sort()).toEqual(["core.json", "host-chat.json"]);
+    mkdirSync(join(builds, "8", "src"), { recursive: true });
+    writeFileSync(join(builds, "8", "src", "main.ts"), 'join(dir, "host.db")');
+    const run = spawnSync(process.execPath, [move, data, "--builds", builds], { encoding: "utf8" });
     expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, sessions: 2, sections: 2, inputs: 1, unconfirmed: ["a@m m-1"], skipped: ["host-chat/gone@m"] });
     expect(readdirSync(store).sort()).toEqual(["host.db", "moved"]);
     const d = new Disk(store);

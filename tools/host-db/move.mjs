@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Разовый перенос хранилища Host из файлов store/*.json в базу store/host.db. Запускает агент при остановленном Host; сам Host не переносит.
 // Удаляется из репозитория, когда перенесена последняя машина флота.
-//   node move.mjs <папка данных Host> [--wait-pid <номер процесса Host>] [--journal <папка журнала машины>]
+//   node move.mjs <папка данных Host> [--wait-pid <номер процесса Host>] [--builds <папка сборок Host>] [--journal <папка журнала машины>]
 // --wait-pid — дождаться выхода этого процесса (прежнего Host) и только потом переносить: так перенос ставят заранее разовой задачей ОС.
+// --builds — папка, куда служба машины ставит сборки Host (<папка флота>/host): перенос идёт, только если самая новая сборка в ней
+//   уже работает с базой. Прежний Host мог уйти из-за чужой выкладки: сборка без базы на перенесённом хранилище стартовала бы пустой.
 // Итог — одна строка JSON в вывод и, если названа папка журнала, строка store_move в журнал машины. Код 0 — перенесено и сверено.
 // Сошлось — база встаёт на место, прежние файлы уходят в store/moved (годятся для возврата только до первого старта Host на базе).
 // Не сошлось — временная база стёрта, файлы на месте.
@@ -13,13 +15,14 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 
 /** Сколько ждём выхода прежнего Host. */
-const WAIT_MS = 30 * 60_000;
+const WAIT_MS = 3 * 3_600_000;
 
 const args = process.argv.slice(2);
 const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const data = args[0];
 const journal = flag("--journal");
 const waitPid = flag("--wait-pid");
+const builds = flag("--builds");
 
 function say(ok, fields) {
   const line = { ok, ...fields };
@@ -45,9 +48,15 @@ if (!data) say(false, { why: "назовите папку данных Host: nod
 if (waitPid) {
   const until = Date.now() + WAIT_MS;
   while (alive(Number(waitPid))) {
-    if (Date.now() > until) say(false, { why: `процесс ${waitPid} не вышел за ${WAIT_MS / 60_000} мин — перенос не начат` });
+    if (Date.now() > until) say(false, { why: `процесс ${waitPid} не вышел за ${WAIT_MS / 3_600_000} ч — перенос не начат` });
     await sleep(200);
   }
+}
+
+if (builds) {
+  const last = readdirSync(builds).filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(b) - Number(a))[0];
+  const main = last ? join(builds, last, "src", "main.ts") : "";
+  if (!last || !existsSync(main) || !readFileSync(main, "utf8").includes("host.db")) say(false, { why: `новая сборка Host (${last ?? "нет"}) с базой не работает — перенос не сделан, файлы на месте` });
 }
 
 const store = join(data, "store");
