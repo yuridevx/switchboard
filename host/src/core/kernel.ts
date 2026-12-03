@@ -441,7 +441,8 @@ export class Kernel {
     const work = [
       ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map((f) => this.killOrphan(f)),
       ...live.map(async (s) => {
-        const why = foreign.get(s.rec.serial);
+        // запись прежней сборки лежит под позывным, нынешней — под постоянным номером сессии
+        const why = foreign.get(s.rec.serial) ?? foreign.get(s.callsign);
         if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
         const held = files.find((f) => f.id === s.rec.serial);
         quiet(s.launch(held ? "attach" : "resume"));

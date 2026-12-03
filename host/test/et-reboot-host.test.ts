@@ -31,7 +31,9 @@ describe("эталон перехода: Host после перезагрузк�
       expect(next.sdk.of(cs).map((q) => (q.options as { resume?: string }).resume), cs).toEqual([sids[name]]);
       expect(holders.spawns.filter((x) => x.id === cs), cs).toHaveLength(2);
     }
-    expect(holders.ops.slice(ops).map((o) => o.op)).toEqual(["spawn", "attach", "spawn", "attach"]);
+    // сессии поднимаются разом: порядок между ними не задан, у каждой — ровно запуск и подключение
+    for (const name of NAMES) expect(holders.ops.slice(ops).filter((o) => o.id === `${name}@laptop`).map((o) => o.op), name).toEqual(["spawn", "attach"]);
+    expect(holders.ops.slice(ops)).toHaveLength(4);
     // на порту первой записи — чужой: Host к нему не приходил, слушатель слушает
     expect(holders.foreign).toMatchObject({ conns: 0, got: [], listening: true });
   });
