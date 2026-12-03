@@ -87,6 +87,9 @@ export class Session {
       const self = this;
       view = {
         callsign: self.callsign,
+        get serial() {
+          return self.rec.serial;
+        },
         get spec() {
           return self.rec.spec;
         },

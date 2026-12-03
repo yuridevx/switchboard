@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type ArchSession, sha256hex } from "@sb/protocol";
 import { blockKey } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
+import { records } from "../records.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 5, cache_creation_input_tokens: 7 };
@@ -13,13 +14,16 @@ const LINES = [
   { type: "assistant", uuid: "a3", timestamp: "2026-11-09T10:00:12Z", message: { id: "msg_2", model: "claude-fable-5-2", usage, content: [{ type: "text", text: "Готово" }] } },
 ];
 
+const SERIAL_A = "s-00000000-0000-4000-8000-00000000000a", SERIAL_B = "s-00000000-0000-4000-8000-00000000000b";
+const row = (serial?: string) => ({ ...(serial ? { serial } : {}), callsign: "site@laptop", state: "idle", spec: { name: "site", cwd: "~/site", key: "claude", model: "claude-fable-5-2" }, by: "~yuri@example.com", since: 1 }) as never;
+
 /** Память харнеса двумя блоками и запрос точки. */
 async function pointOf(sid: string, lines: object[] = LINES) {
   const text = lines.map((l) => JSON.stringify(l)).join("\n") + "\n";
   const parts = [text.slice(0, 200), text.slice(200)];
   const hashes = await Promise.all(parts.map(sha256hex));
   const put = {
-    sid, callsign: "site@laptop", point: "p1", cwd: "~/site", project: "site",
+    sid, callsign: "site@laptop", serial: SERIAL_A, point: "p1", cwd: "~/site", project: "site",
     files: [{ path: `projects/site/${sid}.jsonl`, blocks: hashes, size: text.length }],
   };
   return { put, parts, hashes };
@@ -56,6 +60,30 @@ describe("архив сессий", () => {
     const one = await list(s, { sid: "sid1" });
     expect(one.sessions[0]!.points).toBe(2);
     expect(one.points!.map((x) => x.point).sort()).toEqual(["p1", "p2"]);
+  });
+
+  // тикет svcb-archive-5: позывной — имя, его занимает другая сессия; «идёт сейчас» — по постоянному номеру сессии
+  it("пометка «идёт сейчас» — по постоянному номеру сессии: тот же позывной с другим номером не помечает; строка без номера не помечена", async () => {
+    const s = await stand();
+    await save(s, "s1");
+    const live = async () => [(await list(s, {})).sessions[0]!.live, (await list(s, { sid: "s1" })).sessions[0]!.live];
+    s.state.sessions = [row(SERIAL_B)];
+    expect(await live()).toEqual([undefined, undefined]);
+    s.state.sessions = [row(SERIAL_A)];
+    expect(await live()).toEqual([true, true]);
+    s.state.sessions = [{ ...(row(SERIAL_A) as object), state: "stopped" } as never];
+    expect(await live()).toEqual([undefined, undefined]);
+    // строка архива без номера (точки до правки) и живая сессия без номера в картине: не совпадают
+    await records(s.env, s.fleet, "archive", [], "laptop").run("DELETE FROM serials WHERE sid = ?", "s1");
+    s.state.sessions = [row(SERIAL_A), row()];
+    expect(await live()).toEqual([undefined, undefined]);
+  });
+
+  it("точка без постоянного номера сессии не проходит договор", async () => {
+    const s = await stand();
+    const { serial: _serial, ...put } = (await pointOf("s1")).put;
+    expect(await s.ask("points.put", put, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("points.put", { ...put, serial: "site@laptop" }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
   });
 
   it("точку сохраняет только машина; блок с именем не хэша не принимается", async () => {
