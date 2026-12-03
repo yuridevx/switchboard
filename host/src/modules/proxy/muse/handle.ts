@@ -172,6 +172,8 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
       } catch (err) {
         if (!tr.stopSequence) tr.error ??= { message: `upstream stream broke: ${(err as Error).message}` };
       }
+      // поток кончился обычным концом, а завершающего события не было: ответ оборван, это отказ, а не конец хода
+      if (tr.status === null && !tr.error && !tr.stopSequence) tr.error = { message: "upstream stream ended without a final event" };
       const searches = tr.takeSearches();
       if (!searches.length || tr.error || tr.stopSequence || res.destroyed) break;
       const outputs: Json[] = [];
@@ -193,6 +195,8 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   if (tr.error && tr.status !== "completed" && !tr.stopSequence) {
     const type = /rate|quota|limit/i.test(tr.error.message ?? "") ? "rate_limit_error" : "api_error";
     if (streaming) {
+      // начатые блоки закрываются до отказа
+      for (const a of tr.closeOpen()) emit(a);
       res.write(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type, message: tr.error.message } })}\n\n`);
       res.end();
     } else sendJson(res, 500, { type: "error", error: { type, message: tr.error.message } });
