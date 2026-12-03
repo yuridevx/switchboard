@@ -8,7 +8,7 @@ import { fleetTool } from "@sb/protocol";
 import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
 import { answerOf, callsOf, check, resultOf, TOOLS } from "./harness.mjs";
-import { say, turn as script } from "./turn.mjs";
+import { said, say, turn as script } from "./turn.mjs";
 
 // инструменты харнеса для родов действий — таблица обвязки: ею же обвязка держит ход на шаге сценария
 const H = TOOLS;
@@ -37,7 +37,8 @@ await check(async (t) => {
     if (kinds(all) !== "in out end") throw new Error(`записи хода: ${kinds(all)}`);
     if (all.some((r, i) => r.seq !== i + 1)) throw new Error(`места не подряд: ${all.map((r) => r.seq).join(" ")}`);
     if (end.stop !== "done" || !String(end.text).includes("слово-" + tag)) throw new Error(`конец хода: ${short(end)}`);
-    if ((await s.row())?.state !== "idle") throw new Error("после хода сессия не свободна");
+    // конец хода и состояние «свободна» — два события: строку ждём сигналом, а не читаем один раз
+    await s.idle();
     return `${kinds(all)} · места 1…${all.length}`;
   });
 
@@ -251,7 +252,7 @@ await check(async (t) => {
     await t.must("session.start", { to: l.callsign });
     await l.idle();
     const { text } = await l.turn(script(say("слово: {прошлый итог}")));
-    if (!text.includes(word)) throw new Error(`после запуска слово не названо: ${short(text)}`);
+    if (!said(text, word)) throw new Error(`после запуска слово не названо: ${short(text)}`);
     return short(text);
   });
 
@@ -272,7 +273,7 @@ await check(async (t) => {
     const first = (await b.records())[0];
     if (first?.kind !== "mark" || first.what !== "open" || first.way !== "memory" || first.from !== last.talk || first.upto !== last.seq) throw new Error(`первая запись: ${short(first, 200)}; точка ${saved.point} — запись ${last.seq} разговора ${last.talk}`);
     const { text } = await b.turn(script(say("слово: {прошлый итог}")));
-    if (!text.includes(word)) throw new Error(`слово не названо: ${short(text)}`);
+    if (!said(text, word)) throw new Error(`слово не названо: ${short(text)}`);
     return `${r.callsign} · из разговора ${first.from} до записи ${first.upto} · ${short(text, 60)}`;
   });
 

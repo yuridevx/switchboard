@@ -5,7 +5,7 @@
 // rule — только правило прокси: так оно идёт на любом харнесе.
 import { PROXY_RULES, type InRecord, type TalkRecord } from "@sb/protocol";
 import { check, lacks } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { said as has, say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t: any) => {
   const stepOne = t.only("one"), stepFar = t.only("far"), stepRule = t.only("one", "rule");
@@ -103,7 +103,7 @@ await check(async (t: any) => {
     // сессии сказано повторить метку; модель видит запрос после правила — и повторяет уже замену
     const s = await t.session({ name: "rule", prompt: script(say("слово: " + mark)) });
     const said: string = s.first.text;
-    if (!said.includes(word) || said.includes(mark)) throw new Error("ответ модели: " + said.slice(0, 120));
+    if (!has(said, word) || said.includes(mark)) throw new Error("ответ модели: " + said.slice(0, 120));
     // срабатывание правила — число в строке вызова, которым прокси провёл запрос сессии
     const line = await t.wait("строка вызова со срабатыванием правила", async () => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200 })).lines.find((l: { msg: string; rules?: number }) => l.msg === "call" && (l.rules ?? 0) > 0));
     return `${mark} → ${said.slice(0, 40)} · срабатываний в строке вызова ${line.rules}`;

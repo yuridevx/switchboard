@@ -21,7 +21,9 @@ function Url({ name, onClose }: { name: string; onClose: () => void }) {
   useEffect(() => {
     // шаг сменил шаг (форма → итог): запись истории одна
     const replace = params.has("do");
-    setParams((p) => (p.set("do", name), p), { replace });
+    // шаг встаёт в адрес страницы сразу, а не отложенным переходом: иначе «Назад» раньше отрисовки адреса сводит оба перехода в один,
+    // страница не видит ни шага в адресе, ни его ухода — и остаётся открытой на адресе экрана
+    setParams((p) => (p.set("do", name), p), { replace, flushSync: true });
     if (!replace) pushed = true;
   }, []);
   const at = params.get("do");

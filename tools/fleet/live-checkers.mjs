@@ -6,7 +6,7 @@
 // файл. Определение проекта — в репозитории кусочков коробки (tools/box/checks.mjs).
 import { CHECKER, DOC, FOLDER, PROBLEM, PROJECT, RULE, WRITE, WRITER } from "../box/checks.mjs";
 import { REPO } from "../box/github.mjs";
-import { check } from "./harness.mjs";
+import { check, dropTicket } from "./harness.mjs";
 
 await check(async (t) => {
   const one = async (id) => (await t.must("ticket.list", { ticket: id })).tickets[0];
@@ -45,7 +45,7 @@ await check(async (t) => {
   await t.step("автор положил документ и сдал: тикет проверки — у проверяющего и помнит тикет автора; «сдал» принят условно, тикет автора спит", async () => {
     work = (await t.must("ticket.new", { project: PROJECT, on: WRITE })).id;
     t.defer(`тикет ${work} и его проверки`, async (go) => {
-      for (const id of [work, ...(await checksOf()).map((x) => x.id)]) { const x = await go("ticket.set", { ticket: id, drop: true, note: "живая проверка кончена" }); if (!x.ok && x.error !== "bad_state") return x; }
+      for (const id of [work, ...(await checksOf()).map((x) => x.id)]) { const x = await dropTicket(go, id); if (x) return x; }
     });
     const c = await asleep(1);
     const full = await one(c.id);

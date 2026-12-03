@@ -3,9 +3,9 @@
 // начинает свой разговор и знает прошлое только из истории, вложенной в первый ход. Разговор флота один, в нём по отметке на перевод.
 // Провайдер и модель второго харнеса — SB2_MOVE_KEY и SB2_MOVE_MODEL (в коробке — аккаунты Antigravity на двойнике модели).
 import { check } from "./harness.mjs";
-import { say, turn as script } from "./turn.mjs";
+import { said as has, say, turn as script } from "./turn.mjs";
 
-const other = { key: process.env.SB2_MOVE_KEY ?? "gemini", model: process.env.SB2_MOVE_MODEL ?? "gemini-4-neon-high" };
+const other = { key: process.env.SB2_MOVE_KEY || "gemini", model: process.env.SB2_MOVE_MODEL || "gemini-4-hydrogen-high" };
 const short = (v, n = 120) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
 
 await check(async (t) => {
@@ -18,7 +18,7 @@ await check(async (t) => {
     const row = await s.row();
     home = { key: row.spec.key, model: row.spec.model };
     const { text } = await s.turn(script(say("кодовое слово: " + word)));
-    if (!text.includes(word)) throw new Error(`ответ без слова: ${short(text)}`);
+    if (!has(text, word)) throw new Error(`ответ без слова: ${short(text)}`);
     talk = (await s.records())[0].talk;
     return `${home.key} · ${home.model} · разговор ${talk}`;
   });
@@ -34,7 +34,7 @@ await check(async (t) => {
   /** Новый харнес называет слово из вложенной истории: своей памяти о нём у него нет. */
   const recall = async () => {
     const { text, records } = await s.turn(script(say("помню: {в контексте кодовое слово}")));
-    if (!text.includes(word)) throw new Error(`слово из истории не названо: ${short(text)}`);
+    if (!has(text, word)) throw new Error(`слово из истории не названо: ${short(text)}`);
     // вложение записью не становится: входящие разговора — слова проверки, без истории
     const said = (await s.records()).filter((x) => x.kind === "in").find((x) => x.text.includes("История этого разговора"));
     if (said) throw new Error(`история попала в запись входящего: ${short(said.text)}`);

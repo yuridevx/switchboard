@@ -7,7 +7,7 @@
 // закреплённую секцию в системный промпт. Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
 import { FIXED_NOTE, FOLDER, KEEPER, KIND, PLACE, PROJECT, TAG } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
-import { answerOf, check } from "./harness.mjs";
+import { answerOf, check, dropTicket } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
@@ -70,7 +70,7 @@ await check(async (t) => {
     const r = await t.must("doc.say", { project: PROJECT, says: [{ part, word: "yes" }] });
     ticket = r.ticket;
     if (!ticket) throw new Error("тикета правила fixed нет в ответе");
-    t.defer(`тикет ${ticket}`, async (go) => { const x = await go("ticket.set", { ticket, drop: true, note: "живая проверка кончена" }); return x.error === "bad_state" ? undefined : x; });
+    t.defer(`тикет ${ticket}`, (go) => dropTicket(go, ticket));
     const p = await partNow();
     if (p?.state !== "none" || !p.src?.who.startsWith("~") || p.src.words !== words || p.ticket !== ticket) throw new Error(`часть не закреплена как надо: ${JSON.stringify(p)}`);
     const x = (await t.must("ticket.list", { ticket })).tickets[0];
@@ -157,7 +157,7 @@ await check(async (t) => {
     // новый исход «нарушена» — событие правила fixed: у части новый тикет с заметкой
     if (!p.ticket || p.ticket === ticket) throw new Error(`тикета правила fixed на нарушение нет: ${JSON.stringify({ was: ticket, now: p.ticket })}`);
     const broken = p.ticket;
-    t.defer(`тикет ${broken}`, async (go) => { const x = await go("ticket.set", { ticket: broken, drop: true, note: "живая проверка кончена" }); return x.error === "bad_state" ? undefined : x; });
+    t.defer(`тикет ${broken}`, (go) => dropTicket(go, broken));
     const x = (await t.must("ticket.list", { ticket: broken })).tickets[0];
     if (x.on !== "fixed" || !x.text.includes(`нарушено: ${note}`)) throw new Error(`тикет правила не несёт заметки: ${JSON.stringify({ on: x.on, text: x.text })}`);
     // прежняя версия — её файл: встал рядом под своим номером, хэш у службы не тот, что у последней

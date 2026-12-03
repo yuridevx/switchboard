@@ -2,7 +2,8 @@
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router";
+import { createHashRouter, MemoryRouter, useLocation, useNavigate } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { confirmDanger } from "../common.tsx";
 import { findIn } from "./Find.tsx";
@@ -35,6 +36,22 @@ describe("страница шага", () => {
     fireEvent.click(screen.getByText("назад браузера"));
     await waitFor(() => expect(screen.queryByText("форма")).toBeNull());
     expect(screen.getByTestId("at").textContent).toBe("/fleet/machines");
+  });
+
+  it("«Назад» сразу за открытием шага, раньше отрисовки его адреса, закрывает страницу", async () => {
+    // адрес страницы — настоящий, как в приложении: «Назад» приходит событием браузера сразу за записью шага в историю
+    location.hash = "#/fleet/machines";
+    const push = vi.spyOn(history, "pushState").mockImplementation(function (this: History, ...a) {
+      History.prototype.pushState.apply(this, a);
+      if (String(a[2]).includes("do=add")) queueMicrotask(() => history.back());
+    });
+    const router = createHashRouter([{ path: "/fleet/machines", element: <Screen /> }]);
+    render(<MantineProvider><RouterProvider router={router} /></MantineProvider>);
+    screen.getByText("Добавить").click();
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    await waitFor(() => expect(location.hash).toBe("#/fleet/machines"));
+    await waitFor(() => expect(screen.queryByText("форма")).toBeNull());
+    push.mockRestore();
   });
 
   it("опасное действие — страница: «Отмена» ничего не делает, красная кнопка выполняет", async () => {

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"switchboard/keeper/files"
 	"switchboard/keeper/journal"
 )
 
@@ -219,7 +220,7 @@ func (k *Keeper) actor() {
 // execute — план целиком: Host, затем подмена себя — последним шагом. true — keeper подменил себя.
 func (k *Keeper) execute(p plan) bool {
 	b, _ := json.Marshal(p)
-	if err := writeFile(filepath.Join(k.home, "plan.json"), b); err != nil {
+	if err := files.Write(filepath.Join(k.home, "plan.json"), b); err != nil {
 		k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
 	}
 	kv := []any{"build", p.Build}

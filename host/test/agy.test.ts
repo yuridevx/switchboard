@@ -1,7 +1,7 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модули аккаунтов, прокси и чата, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -151,9 +151,9 @@ describe("движок agy", () => {
 
     // вопрос о разрешении в ходе: ответ человека — выбор варианта agy
     await say("удали x", 1);
-    const decided = async (id: string, answer: unknown) => {
+    const decided = async (id: string, answer: unknown, options = OPTIONS) => {
       const early: { v?: unknown } = {};
-      const asked = second.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
+      const asked = second.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, options);
       void asked.then((v) => ((early.v = v), signal()));
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл agy раньше, чем человек его увидел, — его решил не человек
@@ -164,6 +164,15 @@ describe("движок agy", () => {
     };
     expect(await decided("p-1", "allow")).toEqual({ outcome: { outcome: "selected", optionId: "once" } });
     expect(await decided("p-2", { action: "deny", message: "не надо" })).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
+    // чьё: тикет «отказ человека не превращается в разрешение» — совет группы «ядро Host». Варианта своего вида нет — вопрос отменён:
+    // первый вариант списка не уходит ни на отказ, ни на разрешение
+    const ALLOWS = OPTIONS.filter((x) => x.kind !== "reject_once");
+    expect(await decided("p-3", { action: "deny", message: "не надо" }, ALLOWS)).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(await decided("p-4", "allow", OPTIONS.filter((x) => x.kind !== "allow_once"))).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(st!.journal().filter((l) => l.msg === "agy.permission_no_option").map((l) => l.why)).toEqual([
+      "у вопроса agy о разрешении нет варианта reject_once: вопрос отменён, варианты — allow_always, allow_once",
+      "у вопроса agy о разрешении нет варианта allow_once: вопрос отменён, варианты — allow_always, reject_once",
+    ]);
     second.end();
     await until(() => s.state === "idle", "ход кончился");
   });
@@ -307,6 +316,46 @@ describe("движок agy: точки хода хуками agy", () => {
       expect(c.endsWith(` ${door}`)).toBe(true);
     }
     expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
+  });
+
+  // чьё: находка совета к дизайну «Host и Keeper на диске» — Node приходит планом и лежит по версии, прежняя версия уходит с диска;
+  // хуки живых сессий agy должны называть Node нынешнего Host
+  it("старт Host переписывает хуки на свой Node: в папке данных hooks.json с чужим путём Node — после создания движка в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт хука записан", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = "http://127.0.0.1:4141/agy/hook";
+    const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
+    mkdirSync(join(dir, "config"), { recursive: true });
+    writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }], PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
+    st = await stand({ home, modules: [], start: false });
+    const hooks = JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; hooks?: Array<{ command: string }> }>>;
+    const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
+    expect(commands).toHaveLength(4);
+    for (const c of commands) expect(c).toBe(`"${process.execPath}" "${script}" ${door}`);
+    expect(existsSync(script)).toBe(true);
+  });
+
+  // чьё: условие code-host-disk к находке совета — адрес двери движок берёт только из файла и не выдумывает
+  it.each([
+    ["не разбирается", "{ не json"],
+    ["без адреса двери", JSON.stringify({ fleet: { Stop: [{ type: "command", command: "node" }] } })],
+  ])("старт Host, файл хуков %s: файл не тронут, скрипт хука не записан, в журнале строка agy_hooks с причиной; Host стартовал", async (_name, body) => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    const file = join(home, "agy", "config", "hooks.json");
+    mkdirSync(join(home, "agy", "config"), { recursive: true });
+    writeFileSync(file, body);
+    st = await stand({ home, modules: [], start: false });
+    expect(readFileSync(file, "utf8")).toBe(body);
+    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(false);
+    const lines = st.journal().filter((l) => l.msg === "agy_hooks");
+    expect(lines).toHaveLength(1);
+    expect(String((lines[0] as any).why)).toContain(file);
+  });
+
+  it("старт Host без файла хуков: файл хуков и скрипт хука не появились", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [], start: false });
+    expect(existsSync(join(home, "agy", "config", "hooks.json"))).toBe(false);
+    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(false);
   });
 
   // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», эталон 25;

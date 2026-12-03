@@ -57,7 +57,7 @@ const snap = async (m = quiet()): Promise<Picture> => {
   const l = m.transport.open("page", { onFrame: (f) => (l.close(), (got = f)) });
   // первый кадр мока — по часам теста
   await vi.runAllTimersAsync();
-  return applyFrame(emptyPicture, got!);
+  return applyFrame(emptyPicture, got!).picture;
 };
 const ask = (m: Mock) => createApi(m.transport);
 

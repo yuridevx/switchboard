@@ -8,7 +8,7 @@
 // Время здесь — вход проверки: срок правил задан определением, проверка ждёт факт срабатывания, а не спит срок с запасом.
 import { DOOR, DOOR_NOTE, FOUND, FOUND_OUT, MODEL, POST, PROJECT, QUIET, STRICT, STRICT_OUT } from "../box/factory.mjs";
 import { REPO } from "../box/github.mjs";
-import { check } from "./harness.mjs";
+import { check, dropTicket } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
 const QUIET_RUNS = 6, NOTES = 3, POSTS = 2, RULES = 4;
@@ -33,10 +33,7 @@ await check(async (t) => {
   const mine = (id: string) => {
     if (tickets.includes(id)) return id;
     tickets.push(id);
-    t.defer(`тикет ${id}`, async (go: Go) => {
-      const r = await go("ticket.set", { ticket: id, drop: true, note: "живая проверка кончена" });
-      return r.error === "bad_state" ? undefined : r;
-    });
+    t.defer(`тикет ${id}`, (go: Go) => dropTicket(go, id));
     return id;
   };
   /** Сессии постов — свои: их открывает фабрика, а не запрос open; уборка — обвязки. Картина называет их по позывному — каждое ожидание проверки берёт новые. */
