@@ -168,8 +168,6 @@
 .pchip.all { box-shadow: inset 0 0 0 1px var(--line); }
 /* страница плана: одна карточка — заголовок, календарь, пояснение */
 .planpage { gap: 0; }
-.needbill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 5px; background: color-mix(in srgb, var(--st-waiting) 16%, transparent); color: var(--st-waiting); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.needbill:hover { background: color-mix(in srgb, var(--st-waiting) 26%, transparent); }
 /* календарь плана: столбец — день, строка — аккаунт; у строки дорожка состояния, на ней узлы событий */
 .cal { display: flex; flex-direction: column; }
 .cal-row { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
@@ -193,51 +191,39 @@
 /* подпись наведения: рядом с указателем, поверх всего; у правого края встаёт слева от него */
 .cal-tip { position: fixed; z-index: 400; margin: -30px 0 0 12px; padding: 2px 7px; border-radius: 5px; background: var(--mantine-color-text); color: var(--mantine-color-body); font-size: 11.5px; font-style: normal; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
 .cal-tip.left { margin-left: -12px; transform: translateX(-100%); }
-/* лента окон: блок на окно, у всех блоков общий низ. Стык двух недель — один шов в 1 px (сброс). Откат — ступень вниз на низкий блок 5x,
-   апгрейд — ступень вверх; идущее окно — в тёмной рамке поверх всех: в нём заливка потраченного, штриховка недобора и черта темпа — как в строке аккаунта. */
+/* лента окон: блок на неделю лимита. Стык двух недель — один шов в 1 px (сброс). Идущее окно — в тёмной рамке поверх всех: в нём заливка
+   потраченного, штриховка недобора и черта темпа — как в строке аккаунта; выжженное (ждёт сброса) — в цвете ожидания. */
 .gl-win { position: absolute; bottom: 19px; height: 22px; box-sizing: border-box; display: flex; align-items: center; overflow: hidden; z-index: 1; border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent); background: var(--surface); font-style: normal; cursor: pointer; }
 .gl-win.cut-l { border-left-color: transparent; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px); mask-image: linear-gradient(90deg, transparent, #000 10px); }
 .gl-win.cut-r { border-right-color: transparent; -webkit-mask-image: linear-gradient(270deg, transparent, #000 10px); mask-image: linear-gradient(270deg, transparent, #000 10px); }
 .gl-win em { position: relative; padding: 0 6px; font-size: 10.5px; font-style: normal; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .gl-win .gl-fill { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--st-idle) 38%, transparent); border-right: 1px solid var(--st-idle); }
-.gl-win.low { z-index: 2; height: 11px; border-color: var(--st-waiting); background: color-mix(in srgb, var(--st-waiting) 22%, var(--surface)); } .gl-win.low em { color: var(--st-waiting); font-size: 9.5px; line-height: 9px; }
+.gl-win.wait { border-color: var(--st-waiting); } .gl-win.wait .gl-fill { background: color-mix(in srgb, var(--st-waiting) 30%, transparent); border-right-color: var(--st-waiting); } .gl-win.wait em { color: var(--st-waiting); font-weight: 600; }
 .gl-win .gl-lag { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--st-failed) 0 2px, transparent 2px 5px); }
 .gl-win .gl-pace { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--mantine-color-text); }
 /* место в очереди траты: номер у левого края идущего окна */
 .gl-rank { position: relative; flex: none; min-width: 15px; height: 15px; margin-left: 3px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: var(--mantine-color-text); color: var(--mantine-color-body); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
-.gl-win.low .gl-rank { min-width: 11px; height: 9px; font-size: 8px; line-height: 9px; }
-/* аккаунт вне плана: строка и окна на месте, приглушены — флот ведёт его без стратегии */
+/* аккаунт вне плана: строка и окна на месте, приглушены */
 .cal-row.off .cal-name b { color: var(--muted); font-weight: 500; }
-.cal-row.off .gl-win, .cal-row.off .cal-point { opacity: .45; }
+.cal-row.off .gl-win { opacity: .45; }
 .cal-row.off .gl-win { border-style: dashed; }
 .gl-win.live { z-index: 4; border-color: var(--mantine-color-text); }
 .gl-win:hover, .gl-win:focus-visible { z-index: 5; outline: 2px solid var(--st-busy); outline-offset: 0; }
 .gl-win.sel { z-index: 5; outline: 2.5px solid var(--mantine-color-text); outline-offset: 0; }
 /* флажок события на границе блоков: значок и подпись в полосе над лентой (или под ней), линия — через ленту */
-.cal-point { position: absolute; top: 2px; z-index: 3; display: flex; align-items: center; gap: 3px; height: 15px; padding: 0 4px 0 2px; margin-left: -1px; border-radius: 3px; font-style: normal; white-space: nowrap; cursor: pointer; color: var(--mantine-color-text); }
-.cal-point::after { content: ""; position: absolute; left: 0; top: 15px; width: 2px; height: 24px; background: currentColor; }
-.cal-point b { font-size: 9px; line-height: 1; }
-.cal-point .gl-label { font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; }
-.cal-point.you { color: var(--st-waiting); } .cal-point.you .gl-label { font-weight: 600; }
-.cal-point.low { top: 43px; } .cal-point.low::after { top: -26px; height: 26px; }
-.cal-point.flip { flex-direction: row-reverse; padding: 0 2px 0 4px; margin-left: 1px; transform: translateX(-100%); } .cal-point.flip::after { left: auto; right: 0; }
-.cal-point:hover, .cal-point:focus-visible { background: var(--st-busy); color: #fff; outline: none; }
-.cal-point:hover::after, .cal-point:focus-visible::after { background: var(--st-busy); }
-.cal-point.sel { background: var(--mantine-color-text); color: var(--mantine-color-body); } .cal-point.sel::after { background: var(--mantine-color-text); }
 .cal-now { position: absolute; top: 0; bottom: 0; z-index: 3; width: 2px; margin-left: -1px; background: var(--st-busy); pointer-events: none; }
 .cal-cross { position: absolute; top: 0; bottom: 0; z-index: 3; width: 1px; background: var(--mantine-color-text); opacity: .55; pointer-events: none; }
 .cal-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; padding: 4px 6px; font-size: 13px; }
 .cal-info > b { font-weight: 600; } .cal-info-when { color: var(--muted); font-variant-numeric: tabular-nums; }
 .cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12px; color: var(--muted); }
 .cal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
-.cal-legend b { color: var(--mantine-color-text); } .cal-legend b.you { color: var(--st-waiting); }
+.cal-legend b { color: var(--mantine-color-text); }
 .cal-legend b.gl-rank { margin: 0; color: var(--mantine-color-body); }
-.cal-legend .gl-win { position: static; display: inline-block; width: 22px; height: 12px; cursor: default; } .cal-legend .gl-win.low { height: 7px; }
+.cal-legend .gl-win { position: static; display: inline-block; width: 22px; height: 12px; cursor: default; }
 @media (max-width: 860px) {
   .cal-row { grid-template-columns: 1fr; padding-top: 4px; }
   .cal-row.head > span:first-child { display: none; }
   .cal-day { font-size: 0; } .cal-day b { font-size: 11px; }
-  .gl-label { font-size: 10px; }
 }
 /* шапка дней прилипает к верху прокрутки: при длинном списке аккаунтов дни остаются на виду */
 .cal-row.head { position: sticky; top: 0; z-index: 6; background: var(--surface); }

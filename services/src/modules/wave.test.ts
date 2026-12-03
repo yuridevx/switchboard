@@ -434,8 +434,8 @@ describe("ключи флота: свойства и сессии", () => {
     expect(((await s.ask("keys.list", {}, "kanya1")).result as { routes?: unknown }).routes).toEqual([{ project: "app", accounts: ["b@example.com"] }, { project: "plan", accounts: [], strategy: true }]);
   });
 
-  // слово пользователя 1 дек.: план называет флоту срок окна, режимы каналов ставит человек — и в плане; одна пачка и один кадр — чьё: код
-  it("стратегия ведёт аккаунты: срок { to } — одной пачкой, машинам один кадр, режимы и «все сюда» не тронуты; window null снимает срок, режимы прежние; новый токен срока не стирает", async () => {
+  // слово пользователя 1 дек.: режимы каналов ставит человек — и в плане; запись прежней сборки — окно { to } — читается как «в плане» — чьё: код
+  it("аккаунт в плане: отметка strategy: true и один кадр машинам, режимы и «все сюда» не тронуты; из плана — отметки нет, режимы прежние; новый токен отметку не стирает", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.UTC(2026, 11, 1, 12));
     const s = stand();
@@ -445,18 +445,17 @@ describe("ключи флота: свойства и сессии", () => {
     const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
     const row = async (name: string) => (await list(s)).find((k) => k.name === name)!;
     const w: Outside = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never };
-    const WA = { to: Date.UTC(2026, 11, 3, 5) }, WB = { to: Date.UTC(2026, 11, 7, 7) };
     const channelsA = { fable: { mode: "first" }, other: { mode: "auto", pull: Date.UTC(2026, 11, 1, 12) } };
     const base = told();
-    await lead(s.env, s.fleet, w, [{ name: A, window: WA }, { name: B, window: WB }]);
+    await lead(s.env, s.fleet, w, A, true);
     expect(told()).toBe(base + 1);
-    expect(await row(A)).toMatchObject({ strategy: WA, channels: channelsA });
-    expect(await row(B)).toMatchObject({ strategy: WB, channels: { fable: { mode: "auto" }, other: { mode: "auto" } } });
-    // новый токен: срок и режимы на месте
+    expect(await row(A)).toMatchObject({ strategy: true, channels: channelsA });
+    expect((await row(B)).strategy).toBeUndefined();
+    // новый токен: отметка и режимы на месте
     await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new1" });
-    expect(await row(A)).toMatchObject({ strategy: WA, tail: "new1", channels: channelsA });
-    // аккаунт больше не под стратегией: срока нет, режимы как стояли
-    await lead(s.env, s.fleet, w, [{ name: A, window: null }]);
+    expect(await row(A)).toMatchObject({ strategy: true, tail: "new1", channels: channelsA });
+    // аккаунт больше не в плане: отметки нет, режимы как стояли
+    await lead(s.env, s.fleet, w, A, false);
     const a = await row(A);
     expect(a.strategy).toBeUndefined();
     expect(a.channels).toEqual(channelsA);

@@ -14,9 +14,8 @@ export { channelOf };
 /** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. */
 export type Window = { used: number; resets: number; at: number };
 /** Запись аккаунта; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — хвост значения ключа: сменился — токен новый. channels — режимы каналов из списка ключей.
- *  strategy — аккаунт ведёт стратегия подписок: срок его идущего окна — час ближайшего обнуления счётчика; не названо — аккаунт ведёт человек,
- *  срок — час сброса недели. */
-export type Account = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: { to: number }; limits: Record<string, Window> };
+ *  strategy — аккаунт стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут раньше аккаунта вне плана. */
+export type Account = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; limits: Record<string, Window> };
 /** К каким аккаунтам подключён проект: под стратегией целиком либо названные. */
 export type Route = { strategy?: boolean; accounts: string[] };
 
@@ -101,10 +100,9 @@ export function usableAt(a: Account, channel: Channel, now: number): number {
   return Math.max(at(w.five), at(w.week), w.cap ? at(w.cap.name) : 0);
 }
 
-/** Срок канала аккаунта — час, к которому надо потратить его лимит: конец окна, названного стратегией, иначе час сброса недели канала;
+/** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
  *  неделя не начата или машина ещё не видела ответа аккаунта — 168 часов от сейчас. */
 export function due(a: Account, channel: Channel, now: number): number {
-  if (a.strategy && a.strategy.to > now) return a.strategy.to;
   const w = live(a, WINDOWS[channel].week, now);
   return w && w.resets ? w.resets : now + WEEK_MS;
 }
