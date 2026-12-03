@@ -499,6 +499,30 @@ describe("отказы Claude", () => {
     expect(raised[0]).toMatchObject({ project: "site", on: "account", key: A });
   });
 
+  // чьё: слово совета потока «Посредник и ключи» — отказ в одном токене не срывает чтение остальных; вход умер — аккаунт выбыл с причиной, как ключ провайдера
+  it("служба ключей отказала в токене одного аккаунта — остальные прочитаны: запись аккаунтов обновлена, сессия идёт на втором, первый выбыл с причиной", async () => {
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } });
+    const plain = st!.services.handlers["keys.value"]!;
+    st!.services.handlers["keys.value"] = (f: any) => {
+      if (f.name === A) throw Object.assign(new Error(`${A}: вход не принят`), { word: "bad_token" });
+      return plain(f);
+    };
+    // флот увидел новое окно B: запись машины возьмёт его, только если чтение аккаунтов дошло до записи
+    api.names.limits[B] = [{ name: "seven_day", used: 0.5, resets: T0 + 90 * HOUR, at: T0 + 1 }];
+    await rekey(() => journal("account.token").length === 1, "отказ в токене A в журнале");
+    const asked = () => st!.services.of("keys.value").filter((f: any) => f.name === A).length;
+    const n = asked();
+    const { s } = await st!.open("site", { ...claude(), project: "site" });
+    expect((await call(s.rec.sessionId)).status).toBe(200);
+    expect(api.hits.map((h) => h.account)).toEqual([B]);
+    expect(row().account).toBe(B);
+    expect(stored()[B]!.limits.seven_day).toMatchObject({ used: 0.5 });
+    expect((await listed()).find((a) => a.name === A)).toMatchObject({ ok: false, why: "вход не принят" });
+    expect(journal("account.token")).toMatchObject([{ account: A, level: "error", word: "bad_token" }]);
+    // умерший вход не спрашивается на каждом чтении: список аккаунтов выше читал их заново — вопроса о токене A не было
+    expect(asked()).toBe(n);
+  });
+
   // чьё: код — сессия ждёт сброса и продолжает сама
   it("годных аккаунтов нет — сессия получает отказ лимита и ждёт сброса; в час сброса продолжает сама", async () => {
     await fleet({ [A]: { week: 0.9, hours: 2 } }, () => rejected("7d"));

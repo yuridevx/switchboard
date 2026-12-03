@@ -180,12 +180,23 @@ export function make(): Module {
         const kindOfRow = (k: (typeof rows)[number]) => k.protocol as AccountKind;
         // все каналы выключены — аккаунт выключен: его токен машина не берёт
         const on = rows.filter((k) => !isOff({ channels: k.channels, kind: kindOfRow(k) }));
-        // токен со сроком (аккаунт Antigravity) берётся заново, когда срок вышел
-        await Promise.all(on.filter((k) => !tokens.has(k.name) || expired(k.name)).map(async (k) => {
-          const v = await limit(host.call(keysValue, { name: k.name }), READ_MS, `токен ${k.name}: службы не ответили`);
-          tokens.set(k.name, v.value);
-          if (v.base) bases.set(k.name, v.base);
-          if (v.until) untils.set(k.name, v.until);
+        // токен со сроком (аккаунт Antigravity) берётся заново, когда срок вышел; умерший вход до кадра «ключи изменились» не спрашивается
+        await Promise.all(on.filter((k) => !dead.has(k.name) && (!tokens.has(k.name) || expired(k.name))).map(async (k) => {
+          try {
+            const v = await limit(host.call(keysValue, { name: k.name }), READ_MS, `токен ${k.name}: службы не ответили`);
+            tokens.set(k.name, v.value);
+            if (v.base) bases.set(k.name, v.base);
+            if (v.until) untils.set(k.name, v.until);
+          } catch (e) {
+            // отказ в токене одного аккаунта чтение остальных не срывает
+            const r = e as Refusal;
+            if (r.word !== "bad_token") return void host.log.warn("accounts", { account: k.name, why: `токен ${k.name} не прочитан: ${say(e)}` });
+            // вход аккаунта умер: аккаунт выбыл из выбора с причиной, как ключ провайдера
+            const why = `${r.why ?? `${k.name}: вход не принят`} — войдите в аккаунт заново и запишите ключ во «Флоте»`;
+            dead.set(k.name, new Refusal("bad_token", why));
+            (tokens.delete(k.name), bases.delete(k.name), untils.delete(k.name));
+            host.log.error("account.token", { account: k.name, word: "bad_token", why });
+          }
         }));
         for (const n of [...tokens.keys()]) if (!on.some((k) => k.name === n)) (tokens.delete(n), bases.delete(n), untils.delete(n));
         write((all) => {
@@ -194,6 +205,7 @@ export function make(): Module {
             // хвост значения сменился — токен новый: аккаунт снова в выборе
             const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), kind: kindOfRow(k), channels: k.channels, strategy: !!k.strategy || undefined, paid: k.paid, tail: k.tail });
             // окна — общие для флота: что другая машина видела позже, то и верно
+            if (dead.has(k.name)) Object.assign(a, { ok: false, why: "вход не принят" });
             for (const l of k.limits ?? []) {
               const at = l.at ?? 0;
               if (at > (a.limits[l.name]?.at ?? 0)) a.limits[l.name] = { used: l.used, resets: l.resets ?? 0, at };
@@ -540,11 +552,13 @@ export function make(): Module {
     const t = now();
     const all = book(), ask = askOf(s);
     const seat = seatOf(s).get() ?? {};
-    const bound = seat.account && all[seat.account] && tokens.has(seat.account) ? seat.account : undefined;
+    // токен с вышедшим сроком, который служба ключей сейчас не отдала заново, в выбор не идёт
+    const usable = (n: string) => tokens.has(n) && !expired(n);
+    const bound = seat.account && all[seat.account] && usable(seat.account) ? seat.account : undefined;
     const hot = !!bound && warm(s, seat, t);
     const warmNow = warmBy(t, s.callsign);
     // тёплая сессия своего аккаунта не пропускает, даже если он полон; новая и остывшая полный обходят
-    const skip = (n: string) => !tokens.has(n) || skipped.has(n) || (isFull(n) && !(n === bound && hot));
+    const skip = (n: string) => !usable(n) || skipped.has(n) || (isFull(n) && !(n === bound && hot));
     const pick = choose(all, ask, warmNow, t, skip);
     if (bound && hot && pick.candidates.some((c) => c.account === bound)) {
       const up = seat.held ? undefined : steer(all, ask, bound, warmNow, t, skip);
