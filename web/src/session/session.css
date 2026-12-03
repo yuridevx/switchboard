@@ -336,3 +336,7 @@ textarea[data-heard] { color: var(--muted); font-style: italic; }
 .composer-box .mantine-Textarea-input { border: 0 !important; background: none; box-shadow: none; padding: 4px 6px 6px; min-height: 52px; font-size: 14.5px; line-height: 1.45; }
 .composer-box .attach { margin: 2px 4px 4px; }
 .composer-box + .composer-opts { margin: 6px 0 0; }
+
+/* адрес документа в тексте — ссылка внутри страницы */
+.md a.addr { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; cursor: pointer; }
+.md a.addr code { color: inherit; }

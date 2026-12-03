@@ -776,6 +776,8 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .tnew:hover, .tnew:focus-visible { background: var(--surface-2); outline: none; }
 .tsess-item { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .tsess-item .mono { font-size: 12px; }
+/* возврат из документа в работу: на телефоне — в шапке документа, с именем сессии */
+.tback { display: flex; align-items: center; gap: 4px; flex: none; min-width: 0; max-width: 40vw; height: 28px; padding: 0 9px 0 6px; margin-left: -6px; border-radius: 7px; background: var(--surface-2); color: var(--mantine-color-text); font-size: 13px; font-weight: 600; text-decoration: none; }
 .tfull { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 7px; color: var(--muted); }
 .tfull:hover, .tfull:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
 

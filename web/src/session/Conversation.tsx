@@ -22,6 +22,7 @@ import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx"
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { ModelPicker, useModelWord, useOffers } from "./ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
+import { AddrOpen, docsPath, leftAt } from "./addr.ts";
 import { type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 const isLive = (s: SessionRow) => s.state !== "stopped" && s.state !== "failed";
@@ -375,6 +376,22 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   const [drop, setDrop] = useState(false);
   const [modelAsk, setModelAsk] = useState<{ n: number; q: string }>();
   const stick = useRef(true);
+  // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
+  const go = useNavigate();
+  const project = s.spec.project;
+  const openAddr = useMemo(() => (project ? (addr: string) => {
+    if (!slot && box.current) leftAt.set(s.callsign, box.current.scrollTop);
+    go(docsPath(project, addr), { state: { from: s.callsign } });
+  } : null), [project, s.callsign, slot, go]);
+  // возврат из документа: лента встаёт туда, откуда человек ушёл
+  useEffect(() => {
+    const el = box.current, top = leftAt.get(s.callsign);
+    if (slot || !el || talk.loading || top === undefined) return;
+    leftAt.delete(s.callsign);
+    stick.current = false;
+    el.scrollTop = top;
+    setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+  }, [talk.loading]); // eslint-disable-line react-hooks/exhaustive-deps
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
   const toLast = () => {
     const el = box.current;
@@ -426,7 +443,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
               {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} /> : !items.length && live && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}
-              {!talk.loading && <Rows rows={items} view={talk.view} />}
+              {!talk.loading && <AddrOpen value={openAddr}><Rows rows={items} view={talk.view} /></AddrOpen>}
             </FeedEnvProvider>
             {live && <Tail view={talk.view} compacting={s.compacting} />}
             <StateCards s={s} onWhy={onWhy} />
