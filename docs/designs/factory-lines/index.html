@@ -61,7 +61,7 @@ g[data-tip]:hover .a{stroke:var(--ink)}
 .phone{width:300px;max-width:100%;margin:0 auto;border:2px solid var(--line);border-radius:22px;padding:14px 12px;background:var(--bg)}
 .phone .ln{display:grid;grid-template-columns:1fr auto;gap:2px 8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;background:var(--card);font-size:13px}
 .phone .ln small{grid-column:1/-1;color:var(--mute);font-size:12px}
-.phone .ln.hot{border-color:var(--bad)}
+.phone .ln.hot{border-color:var(--warn)}
 .phone .top{font-size:12px;color:var(--mute);margin:0 2px 4px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
 table{border-collapse:collapse;width:100%;font-size:13px}
@@ -71,6 +71,8 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
 .tip:after{content:"";position:absolute;left:var(--ax,50%);margin-left:-6px;border:6px solid transparent}
 .tip.up:after{top:100%;border-top-color:var(--ink)}.tip.down:after{bottom:100%;border-bottom-color:var(--ink)}
 @media (max-width:560px){.three,.two{grid-template-columns:1fr}.tiles{grid-template-columns:1fr 1fr}}
+.narrow{display:none}
+@media (max-width:560px){.wide{display:none}.narrow{display:block}}
 </style>
 </head>
 <body>
@@ -80,7 +82,17 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
 
 <section data-block id="cycle">
 <h2>Сводный цикл</h2>
-<svg viewBox="0 0 728 300" role="img" aria-label="Сводный цикл фабрики">
+<svg class="narrow" viewBox="0 0 360 560" role="img" aria-label="Сводный цикл фабрики"><defs><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker></defs>
+<g data-tip="Кто находит: разбор кода, совет, красная проверка сборки, живые журналы, ведущие потоков. Каждый пишет находку сам и сам называет линию — пересылать через ведущего не нужно. Сегодня ведущий переслал 145 задач 18 письмами."><rect class="z" x="60" y="8" width="240" height="62" rx="10"/><text class="t" x="180" y="32" text-anchor="middle">Источники</text><text class="s" x="180" y="50" text-anchor="middle">разбор · совет · сборка · журналы</text></g><path class="a" d="M180 70V94" marker-end="url(#m2)"/>
+<g data-tip="Шина — не новая служба, а вход фабрики, который уже есть. Все находки одной линии копятся в одном открытом тикете разбора. Второй список задач рядом с фабрикой не ведётся: в соседнем проекте такая доска разрослась до 1 308 открытых записей."><rect class="n" x="60" y="96" width="240" height="62" rx="10"/><text class="t" x="180" y="120" text-anchor="middle">Шина</text><text class="s" x="180" y="138" text-anchor="middle">находки одной линии —</text><text class="s" x="180" y="152" text-anchor="middle">в одном тикете разбора</text></g><path class="a" d="M180 158V182" marker-end="url(#m2)"/>
+<g data-tip="Разбор — одна ступень, только для сырых находок. Модель сводит дубли по смыслу, склеивает мелкое в куски, называет тяжесть и настоящие зависимости. Код фабрики проверяет только имя линии и круг ожидания. В соседнем проекте три ступени разбора не спасли: срез шёл 10 часов при часе кода."><rect class="n" x="60" y="184" width="240" height="62" rx="10"/><text class="t" x="180" y="208" text-anchor="middle">Разбор</text><text class="s" x="180" y="226" text-anchor="middle">дубли · тяжесть · куски · «после»</text></g><path class="a" d="M180 246V270" marker-end="url(#m2)"/>
+<g data-tip="Линия — часть репозитория из закрытого списка: договор, ядро машины, служба машины, платформа, службы, страница, инструменты. Внутри линии — дорожки: независимые дела одной части. Сегодня на 34 тикета очереди 26 разных свободных названий темы — поэтому разговор чистился на каждом переходе."><rect class="z" x="60" y="272" width="240" height="62" rx="10"/><text class="t" x="180" y="296" text-anchor="middle">Линии</text><text class="s" x="180" y="314" text-anchor="middle">7 частей кода, внутри — дорожки</text></g>
+<g data-tip="Сессия дизайна режет принятый дизайн на готовые куски и отдаёт их кодерам напрямую, как закреплено уставом: это уже разобранная работа, а не сырая находка. Кусок несёт имя линии."><rect class="n" x="60" y="360" width="240" height="46" rx="10"/><text class="t" x="180" y="380" text-anchor="middle">Сессия дизайна</text><text class="s" x="180" y="396" text-anchor="middle">готовый кусок — сразу в линию</text><path class="a" d="M300 383H330V303H302" marker-end="url(#m2)"/></g>
+<g data-tip="Кодер ведёт линию подряд: кусок за куском в одном разговоре. Разговор чистится только при смене линии; внутри длинной линии его сжимает машина. Продолжение — 25 тысяч токенов до первой записи против 137 тысяч при начале заново."><path class="a" d="M40 303H58" /><path class="a" d="M60 303H40V470H58" marker-end="url(#m2)"/><rect class="n" x="60" y="440" width="112" height="56" rx="10"/><text class="t" x="116" y="464" text-anchor="middle">Кодер 1</text><text class="s" x="116" y="482" text-anchor="middle">линия А</text></g>
+<g data-tip="Кодеров двое, как закреплено. К линиям они не прибиты: линия кончилась или вся ждёт — кодер берёт другую. Вся работа в одной линии — второй входит в неё по другой дорожке, а не простаивает."><path class="a" d="M40 470V518H244V498" marker-end="url(#m2)"/><rect class="n" x="188" y="440" width="112" height="56" rx="10"/><text class="t" x="244" y="464" text-anchor="middle">Кодер 2</text><text class="s" x="244" y="482" text-anchor="middle">линия Б</text></g>
+<g data-tip="Проверка куска нашла другую проблему — она возвращается на тот же вход новой находкой. Не прошла проверка самого исправления — работа остаётся в том же тикете."><text class="s" x="180" y="546" text-anchor="middle">нашлась другая проблема — новой находкой на вход</text></g>
+</svg>
+<svg class="wide" viewBox="0 0 728 300" role="img" aria-label="Сводный цикл фабрики">
 <defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker></defs>
 <g data-tip="Кто находит: разбор кода, совет, красная проверка сборки, живые журналы, ведущие потоков. Каждый пишет находку сам и сам называет линию — пересылать через ведущего не нужно. Сегодня ведущий переслал 145 задач 18 письмами.">
 <rect class="z" x="8" y="20" width="150" height="86" rx="10"/><text class="t" x="83" y="48" text-anchor="middle">Источники</text><text class="s" x="83" y="66" text-anchor="middle">разбор · совет · сборка</text><text class="s" x="83" y="82" text-anchor="middle">журналы · ведущие</text></g>
@@ -128,7 +140,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
 <span class="chip" data-tip="Новый пост разбора на модели попроще, чем у кодеров. После опыта соседей: каждый разбор начинает с чистого листа и читает живой список — старые номера в длинном разговоре становятся слепками.">Разбор — новый пост, каждый раз с нуля</span>
 <span class="chip" data-tip="Кодерам работу даёт только разбор, в том числе тикеты дизайнеров: так ловятся пересечения двух дизайнов в одних файлах.">Вход к кодерам — только через разбор</span>
 <span class="chip best" data-tip="Линия и предмет — разные вещи: линия держит разговор, предмет держит занятость. При перекосе второй кодер входит в ту же линию по другому предмету.">Линия держит разговор, предмет — занятость</span>
-<span class="chip best" data-tip="Не начатый кусок не просыпается, когда тикет, которого он ждёт, встал или снят: ждёт дальше с заметкой.">Блокер встал — ждущий спит дальше</span>
+<span class="chip" data-tip="Не начатый кусок не просыпается, когда тикет, которого он ждёт, встал или снят: ждёт дальше с заметкой.">Блокер встал — ждущий спит дальше</span>
 <span class="chip best" data-tip="Из опыта соседей: двум кодерам — отдельные рабочие папки; правило-сторож простоя кодеров; обкатка разбора «тенью» до включения.">Сторож простоя, обкатка «тенью»</span>
 <span class="chip" data-tip="Главное число: медиана токенов до первой записи на тикет кодера. Сейчас 146 тысяч у кодеров при начале заново.">Мерка: токены до первой записи</span>
 </div>
@@ -185,7 +197,14 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
 
 <section data-block id="line">
 <h2>Линия и дорожка</h2>
-<svg viewBox="0 0 728 190" role="img" aria-label="Линия и дорожка">
+<svg class="narrow" viewBox="0 0 360 430" role="img" aria-label="Линия и дорожка">
+<g data-tip="Линия — часть кода. По ней держится разговор кодера: пока следующий кусок из той же линии, разговор продолжается."><rect class="z" x="8" y="8" width="344" height="170" rx="10"/><text class="t" x="24" y="32">Линия «ядро машины»</text><text class="s" x="24" y="48">один разговор кодера</text></g>
+<g data-tip="Дорожка — независимое дело внутри линии. По ней считается занятость: один кусок дорожки в работе — остальные её куски ждут очереди, и двое не правят одно место."><rect class="n" x="24" y="60" width="312" height="48" rx="8"/><text class="t" x="36" y="80">дорожка: запуск</text><text class="s" x="36" y="97">кусок 1 → кусок 2 → кусок 3</text></g>
+<g data-tip="Вторая дорожка той же линии свободна: при перекосе — когда вся работа в одной линии — второй кодер входит сюда, а не простаивает."><rect class="n" x="24" y="116" width="312" height="48" rx="8"/><text class="t" x="36" y="136">дорожка: хранилище</text><text class="s" x="36" y="153">кусок 4 → кусок 5</text></g>
+<g data-tip="Порядок выдачи кодеру: срочное → своя линия → свободная линия → старший кусок. Сейчас срочное стоит раньше своей линии, а срочными были 7 из 9 тикетов второго кодера."><rect class="n" x="8" y="190" width="344" height="74" rx="8"/><text class="t" x="24" y="212">Что взять следующим</text><text class="s" x="24" y="232">1 срочное · 2 своя линия</text><text class="s" x="24" y="250">3 свободная линия · 4 старший кусок</text></g>
+<g data-tip="Смена линии — разговор начинается заново. Что переживает очистку: итоги сданных тикетов этой линии, их кодер читает при входе."><path class="a" d="M180 264V290" marker-end="url(#m2)"/><text class="s" x="190" y="282">смена линии</text><rect class="z" x="8" y="292" width="344" height="130" rx="10"/><text class="t" x="24" y="316">Линия «договор»</text><text class="s" x="24" y="332">разговор — заново</text><rect class="n" x="24" y="344" width="312" height="44" rx="8"/><text class="t" x="36" y="363">дорожка: настройки</text><text class="s" x="36" y="380">кусок 6 → кусок 7</text><text class="s" x="24" y="408">на входе — итоги сданных тикетов этой линии</text></g>
+</svg>
+<svg class="wide" viewBox="0 0 728 190" role="img" aria-label="Линия и дорожка">
 <g data-tip="Линия — часть кода. По ней держится разговор кодера: пока следующий кусок из той же линии, разговор продолжается.">
 <rect class="z" x="8" y="14" width="430" height="162" rx="10"/><text class="t" x="24" y="38">Линия «ядро машины»</text><text class="s" x="24" y="54">один разговор кодера</text></g>
 <g data-tip="Дорожка — независимое дело внутри линии. По ней считается занятость: один кусок дорожки в работе — остальные её куски ждут очереди, и двое не правят одно место.">
@@ -298,11 +317,11 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px}
 <section data-block id="council">
 <h2>Совет</h2>
 <div class="tiles">
-<div class="tile" data-tip="Круг 1: 8 из 10. Просил: корень линий у поста, поиск по линии, запрет «после» у ждущего проверки и правку одним действием, главный блокер в ответе фабрики."><b>8 / 10</b><span><span class="dot dn"></span>Gemini Neon · круг 1</span></div>
-<div class="tile" data-tip="Круг 1: 8 из 10. Просила: не трогать сон обязательной проверки, корень линий в определении поста, судьбу каждой находки при сдаче разбора, отсчёт времени от самой находки."><b>8 / 10</b><span><span class="dot da"></span>GPT Astra · круг 1</span></div>
-<div class="tile" data-tip="Круг 1: 8 из 10. Просила: корень линий у поста, тему находки ровно по линии, поиск по линии, долю срочных выдач контрольным числом."><b>8 / 10</b><span><span class="dot df"></span>Fable · круг 1</span></div>
+<div class="tile" data-tip="Круг 1: 8 из 10, «нет — до правок». Круг 2: 9 из 10, «да». Оговорка для протокола: если тикет со многими ждущими встанет по сроку, кодеры получат каскад ложных пробуждений; поймаем на живых вызовах — вернёмся к варианту «не начатый спит дальше»."><b>8 → 9</b><span><span class="dot dn"></span>Gemini Neon · да</span></div>
+<div class="tile" data-tip="Круг 1: 8 из 10, «нет — до правок». Круг 2: 10 из 10, «да», новых пожеланий нет."><b>8 → 10</b><span><span class="dot da"></span>GPT Astra · да</span></div>
+<div class="tile" data-tip="Круг 1: 8 из 10, «нет — до правок». Круг 2: 9 из 10, «да». Оговорка для протокола: у времени от находки до сдачи нет «до» — в первом отчёте «до и после» покажет доля выдач с очисткой разговора."><b>8 → 9</b><span><span class="dot df"></span>Fable · да</span></div>
 </div>
-<p class="legend">Шаг 1 — каждый придумал свою схему. Круг 1 — оценка сводной и голоса. Правки круга 1 внесены; идёт круг 2.</p>
+<p class="legend">Шаг 1 — каждый придумал свою схему. Круг 1 — оценка сводной и голоса. Круг 2 — согласие: дизайн режется на тикеты кодерам.</p>
 </section>
 </main>
 </body>
