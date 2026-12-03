@@ -1,0 +1,2528 @@
+{
+ "group": "hostcore",
+ "commit": "d49dd263d63a4d4ac63834a907e0c64aff76ebee",
+ "modules": [
+  {
+   "name": "host/main",
+   "path": "host/src/main.ts",
+   "lines": 85,
+   "job": "Процесс Host: окружение машины → опции ядра, ловушки и сигналы остановки, проверка набора модулей.",
+   "gives": [
+    "процесс sb-host",
+    "флаг --check: строка JSON и код 0 или 1"
+   ],
+   "calledBy": [
+    "keeper/keeper",
+    "tools/build"
+   ],
+   "calls": [
+    "host/agy",
+    "host/core/claude",
+    "host/core/clock",
+    "host/core/holders",
+    "host/core/kernel",
+    "host/modules",
+    "protocol/pass"
+   ],
+   "violations": [
+    {
+     "what": "Скачивание agy начинается после старта ядра: сессии agy поднимаются раньше, чем появился файл новой версии",
+     "where": "host/src/main.ts:66"
+    },
+    {
+     "what": "--check строит настоящее ядро, а его конструктор создаёт папки store и journal в .check — в папке данных или в текущей папке",
+     "where": "host/src/main.ts:74"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Три дела одного процесса: опции, ловушки, проверка набора — рядом, но коротко",
+     "where": "host/src/main.ts:31"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Читается сверху вниз; глобальные kernel и agy заполняются побочно внутри options()",
+     "where": "host/src/main.ts:44"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Вторая запись опций ядра для --check — 12 полей-заглушек руками",
+     "where": "host/src/main.ts:74"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/main.ts:1"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Ошибка вне запроса — строка журнала, Host работает дальше (за 24 дня журнала прода строк uncaught — 0); пропуска машины нет — ключ пустой, Host поднимает сессии и только потом останавливается отказом соединения",
+     "where": "host/src/main.ts:38"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Сигнал остановки во время старта не останавливает старт; скачивание agy идёт рядом с запуском сессий agy",
+     "where": "host/src/main.ts:66"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Копий данных не держит: всё читается из окружения при старте",
+     "where": "host/src/main.ts:32"
+    },
+    "tests": {
+     "score": 2,
+     "why": "Своих тестов нет: options(), ловушка, сигналы, закрытый ввод и --check идут только в коробке",
+     "where": "host/test"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Тонкий вход: 85 строк, решения — в ядре",
+    "Нет ни одного теста части: отказ старта без окружения и --check не закреплены",
+    "Пустой пропуск машины не отказ старта, а запуск сессий с последующей остановкой"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-main-1",
+     "what": "Нет пропуска машины — отказ старта словом до запуска ядра",
+     "where": "host/src/main.ts:38",
+     "why": "ошибки: сейчас ключ пустой, сессии поднимаются, затем соединение отказывает и Host останавливается",
+     "check": "тест: запуск main с SB_FLEET и без machine.key — код 1, строка «нет пропуска машины», держатели не тронуты (сейчас Host стартует)",
+     "size": "S",
+     "owner": "поток 2",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-main-2",
+     "what": "--check не создаёт папок: проверка набора — без конструктора хранилища и журнала",
+     "where": "host/src/main.ts:74",
+     "why": "понятность: конструктор ядра пишет на диск (store.ts:50, talk.ts:13, journal.ts:8), проверка оставляет папку .check",
+     "check": "тест: после --check в папке данных и в текущей папке нет .check (сейчас есть)",
+     "size": "S",
+     "owner": "поток 2",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/agy",
+   "path": "host/src/agy.ts",
+   "lines": 58,
+   "job": "Программа agy закреплённой версии на машине: где файл, скачать и сверить, оборвать скачивание.",
+   "gives": [
+    "agyProgram(data, env, log) → { file, fetch, stop }",
+    "PIN: версия, адреса и хэши выпуска"
+   ],
+   "calledBy": [
+    "host/main",
+    "tools/box"
+   ],
+   "calls": [
+    "protocol/contracts/services"
+   ],
+   "violations": [
+    {
+     "what": "Версия выпуска записана трижды: константа договора и литерал в двух адресах — смена одной без других даст папку одной версии с файлом другой",
+     "where": "host/src/agy.ts:17"
+    },
+    {
+     "what": "Папки прежних версий не убираются: каждая — 273 МБ (замер на проде), хозяина у них после смены версии нет",
+     "where": "host/src/agy.ts:27"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело — файл программы",
+     "where": "host/src/agy.ts:26"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Короткая функция; программа Claude при этом лежит в другом слое (core/claude.ts)",
+     "where": "host/src/agy.ts:26"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Версия в трёх местах: protocol/src/contracts/services.ts:177 и два литерала адреса",
+     "where": "host/src/agy.ts:17"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/agy.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Сбой скачивания — строка журнала с причиной, повтора нет: по уставу",
+     "where": "host/src/agy.ts:54"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Распаковка tar — без предела и без сигнала остановки; время и предел скачивания — мимо часов ядра",
+     "where": "host/src/agy.ts:46"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "Папка версии на диске — копия выпуска без хозяина после смены версии",
+     "where": "host/src/agy.ts:27"
+    },
+    "tests": {
+     "score": 2,
+     "why": "fetch, несовпавший хэш и stop не покрыты; коробка идёт с готовым файлом SB_AGY мимо скачивания",
+     "where": "tools/box/agy.mjs"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Одно дело, 58 строк",
+    "Скачивание и сверка хэша не закреплены ни одним тестом",
+    "Версия трижды и вечные папки прежних версий по 273 МБ"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-agy-1",
+     "what": "Адреса выпуска строятся из одной записи версии и номера выпуска, литералов версии в адресах нет",
+     "where": "host/src/agy.ts:17",
+     "why": "дубли: версия в трёх местах",
+     "check": "замер: литерал «1.5.22» в host/src/agy.ts встречается 0 раз (сейчас 2); тест: адрес каждой платформы содержит PIN.version",
+     "size": "S",
+     "owner": "поток 2",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-agy-2",
+     "what": "Распаковка выпуска — с пределом и сигналом остановки Host",
+     "where": "host/src/agy.ts:46",
+     "why": "конкурентность: операция без предела и без остановки",
+     "check": "тест: поддельный tar не возвращается — fetch кончается по stop() и по пределу (сейчас висит)",
+     "size": "S",
+     "owner": "поток 2",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-agy-3",
+     "what": "Тесты скачивания: хэш не совпал — файла нет и строка fetch_failed; успех — файл исполняемый; stop — без строки ошибки",
+     "where": "host/src/agy.ts:33",
+     "why": "тесты: путь скачивания не покрыт",
+     "check": "три новых теста на поддельном хранилище выпусков; сейчас их нет",
+     "size": "S",
+     "owner": "поток 2",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-agy-4",
+     "what": "После успешного скачивания папки прежних версий, которыми не пользуется ни один живой процесс, убираются",
+     "where": "host/src/agy.ts:27",
+     "why": "без слепков: 273 МБ на версию без хозяина",
+     "check": "тест: в agy-bin две версии, процессов на старой нет — после fetch осталась одна",
+     "size": "S",
+     "owner": "поток 2",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/claude",
+   "path": "host/src/core/claude.ts",
+   "lines": 54,
+   "job": "Программа claude из пакета SDK: версия пакета, путь к файлу, разовая команда с пределом.",
+   "gives": [
+    "sdkVersion()",
+    "claudePath()",
+    "claudeCli(bin, clock, ms)"
+   ],
+   "calledBy": [
+    "host/main"
+   ],
+   "calls": [
+    "host/core/clock",
+    "protocol/frame"
+   ],
+   "violations": [
+    {
+     "what": "Одно понятие «программа харнеса на машине» в двух слоях: claude — в core/claude.ts, agy — в host/src/agy.ts; рядом второй файл с тем же именем — движок core/engine/claude.ts",
+     "where": "host/src/core/claude.ts:1"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Три функции об одной программе",
+     "where": "host/src/core/claude.ts:11"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "Два файла claude.ts с разными делами (программа и движок)",
+     "where": "host/src/core/claude.ts:1"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Дублей внутри нет",
+     "where": "host/src/core/claude.ts:29"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/claude.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Нет файла, сбой запуска и предел отвечают кодом null и словами",
+     "where": "host/src/core/claude.ts:32"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Предел 120 с есть; убивается только сам процесс, потомки остаются; остановка Host команду не прерывает",
+     "where": "host/src/core/claude.ts:37"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Копий не держит",
+     "where": "host/src/core/claude.ts:11"
+    },
+    "tests": {
+     "score": 1,
+     "why": "Ни одного теста: claudeCli и claudePath не упомянуты ни в host/test, ни в host/stand",
+     "where": "host/test"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Малый и ясный файл",
+    "Ни одного теста, включая ветку предела",
+    "Имя файла спорит с движком, программа agy лежит в другом слое"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-claude-1",
+     "what": "Тест команды claude: ответ, предел по часам (код null и слова), отсутствие файла",
+     "where": "host/src/core/claude.ts:29",
+     "why": "тесты: 0 тестов файла",
+     "check": "три новых теста на поддельной программе; сейчас их нет",
+     "size": "S",
+     "owner": "поток 2",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/kernel",
+   "path": "host/src/core/kernel.ts",
+   "lines": 751,
+   "job": "Ядро Host — пять дел в одном классе: реестр и вход запросов; связь; сборка запуска; сессии; старт и остановка.",
+   "parts": [
+    {
+     "name": "реестр и вход запросов",
+     "where": "host/src/core/kernel.ts:158",
+     "score": 3,
+     "why": "Один хозяин имени и проверка схемой до модуля — хорошо. Но гейт не идемпотентен (второй вызов называет каждое имя «два хозяина — X и X»), обработчик запроса идёт без предела (в журнале 6 запросов дольше 120 с, наибольший 527 с — вызывающий уже получил отказ по времени), запрос модуля к своей машине не входит в счёт начатых, показ бед в ленте (show) живёт здесь же."
+    },
+    {
+     "name": "связь",
+     "where": "host/src/core/kernel.ts:442",
+     "score": 4,
+     "why": "Один вход кадров, отказ offline при обрыве, снимок при открытии. Кадр без соединения пропадает молча: модуль не узнаёт (emit без ответа), строки журнала нет; ответ на запрос идёт мимо признака «соединение принято»."
+    },
+    {
+     "name": "сборка запуска",
+     "where": "host/src/core/kernel.ts:231",
+     "score": 3,
+     "why": "Правило «у ключа один хозяин» ясное. Но ядро говорит словами Claude: список из 17 имён опций SDK и перевод ключей документа в настройки Claude — второй раз после движка и таблицы flags; у сессии agy эти вклады молча не действуют. Режим по умолчанию считается в пяти местах. Папка Claude передаётся движку через глобальное окружение процесса."
+    },
+    {
+     "name": "сессии",
+     "where": "host/src/core/kernel.ts:549",
+     "score": 3,
+     "why": "open — 66 строк и девять дел. Чтение прошлого идёт страницами без общего предела. Сбой запуска при открытии с задачей: вызывающему отказ, сессия остаётся и поднимается сама, задача не доставлена. Проверки ключей документа у модулей идут без предела, хотя у вклада и старта он есть."
+    },
+    {
+     "name": "старт и остановка",
+     "where": "host/src/core/kernel.ts:377",
+     "score": 4,
+     "why": "Порядок остановки закреплён тестами, предел есть. Старт не смотрит на остановку между стартом модулей и открытием соединения: сигнал в это окно — соединение открывается после остановки, stop зовётся у модулей, не дошедших до start."
+    }
+   ],
+   "gives": [
+    "class Kernel",
+    "StartError",
+    "тип KernelOptions",
+    "тип Sdk",
+    "serve(кадр) → ответ",
+    "call(запрос договора)",
+    "open(документ)",
+    "hostFacade(модуль) → HostApi",
+    "кадры machine.hello и session.state",
+    "файл secret в папке данных"
+   ],
+   "calledBy": [
+    "host/main",
+    "host/core/session",
+    "host/core/sessions",
+    "host/stand"
+   ],
+   "calls": [
+    "host/core/session",
+    "host/core/sessions",
+    "host/core/store",
+    "host/core/talk",
+    "host/core/holders",
+    "host/core/journal",
+    "host/core/meter",
+    "host/core/clock",
+    "host/core/paths",
+    "host/core/flags",
+    "host/core/prompt",
+    "host/core/contract",
+    "host/core/engine/engine",
+    "host/core/engine/claude",
+    "host/core/engine/agy",
+    "protocol/client",
+    "protocol/define",
+    "protocol/frame",
+    "protocol/contracts/talk",
+    "services/history",
+    "platform/machine"
+   ],
+   "violations": [
+    {
+     "what": "Список имён опций Claude SDK в ядре — вторая запись того, что ставит движок Claude",
+     "where": "host/src/core/kernel.ts:83"
+    },
+    {
+     "what": "Вклад ядра собран в форме опций Claude Code (permissionMode, fastMode, outputStyle, alwaysThinkingEnabled) — те же соответствия в flags.ts:4; ядро знает устройство одного харнеса",
+     "where": "host/src/core/kernel.ts:350"
+    },
+    {
+     "what": "Папка Claude уходит движку через process.env: ядро пишет CLAUDE_CONFIG_DIR, paths.ts:30 читает — общее изменяемое состояние вместо параметра",
+     "where": "host/src/core/kernel.ts:384"
+    },
+    {
+     "what": "Круг типов: ядро создаёт Session, Session и sessions.ts держат ядро целиком (14 его членов у Session, 14 у sessions.ts)",
+     "where": "host/src/core/kernel.ts:22"
+    },
+    {
+     "what": "Режим по умолчанию «all» вычисляется в пяти местах: три здесь, sessions.ts:418 и modules/chat/ask.ts:156",
+     "where": "host/src/core/kernel.ts:312"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "Пять дел, которые сам файл перечисляет первой строкой, плюс показ бед в ленте и секреты — 751 строка в одном классе",
+     "where": "host/src/core/kernel.ts:1"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "parts — 63 строки, open — 66; у дел есть разделители, но поля общие",
+     "where": "host/src/core/kernel.ts:254"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Опции SDK и перевод ключей документа — дважды; режим по умолчанию — пять раз; папка журнала по умолчанию — трижды (133, 134, 689)",
+     "where": "host/src/core/kernel.ts:83"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Мёртвого почти нет; у движка Claude не действует его режим по умолчанию — вклад ядра всегда его перекрывает",
+     "where": "host/src/core/kernel.ts:356"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Ошибка модуля вне запроса — строка журнала, модуль работает дальше (устав: модуль выключен, в roster failed); кадр без соединения пропадает без строки; открытие с задачей при сбое запуска теряет задачу",
+     "where": "host/src/core/kernel.ts:192"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Обработчик запроса без предела: 6 запросов из 59 939 дольше 120 с; чтение прошлого без общего предела; проверки ключей документа без предела; запрос модуля к своей машине вне счёта начатых",
+     "where": "host/src/core/kernel.ts:523"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "Строка сессии, «отправленная» при отсутствии соединения, догоняется снимком при открытии; запись сессий пишется целиком на каждое изменение: 81 КБ, 114 сессий, 5,5 мс на запись (замер)",
+     "where": "host/src/core/kernel.ts:139"
+    },
+    "tests": {
+     "score": 4,
+     "why": "core.test (16) и plan-core.test (21) закрепляют открытие, сбой, подмену Host, остановку. Не покрыто: гейт дважды, предел ответа call (542), чтение прошлого страницами, остановка во время старта, файл secret, чистка окружения, показ бед (кроме errors.test)",
+     "where": "host/test/plan-core.test.ts:234"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Пять дел и 751 строка в одном классе: правка одного дела задевает общие поля остальных",
+    "Ядро знает слова Claude (17 имён опций, перевод настроек) — у второго харнеса они молча не действуют",
+    "У части операций нет предела: обработчик запроса, чтение прошлого, проверки ключей документа"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-kernel-1",
+     "what": "Гейт набора идемпотентен: карты хозяев собираются заново на каждый вызов",
+     "where": "host/src/core/kernel.ts:161",
+     "why": "понятность: check() и start() на одном ядре дают ложные «два хозяина»",
+     "check": "тест: kernel.check() дважды подряд — оба раза пусто (сейчас второй раз — по строке на каждое имя)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-kernel-2",
+     "what": "Запрос модуля к своей машине входит в счёт начатых: остановка ждёт его, как запрос из соединения",
+     "where": "host/src/core/kernel.ts:539",
+     "why": "конкурентность: остановка зовёт stop модулей при идущем запросе между модулями",
+     "check": "тест остановки: модуль зовёт host.call запросу своей машины, обработчик ещё идёт — stop модулей позже его ответа (сейчас раньше)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "hostcore-kernel-3",
+     "what": "Старт смотрит на остановку перед открытием соединения и запуском сессий",
+     "where": "host/src/core/kernel.ts:416",
+     "why": "конкурентность: сигнал во время старта модулей открывает соединение после остановки",
+     "check": "тест: shutdown во время start модуля — соединение не открыто, процессы не подняты (сейчас открыто)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "hostcore-kernel-4",
+     "what": "Слова документа (режим, effort, fast, style, thinking) уходят движку общими полями запуска; имена опций Claude и их список — только в движке Claude",
+     "where": "host/src/core/kernel.ts:350",
+     "why": "граница и дубли: 17 имён опций SDK и перевод настроек записаны в ядре и в движке",
+     "check": "замер: имён опций SDK в kernel.ts — 0 (сейчас 17 в списке и 7 в corePart); тест: session.open с effort у сессии agy — отказ not_supported, как у session.update (сейчас принято молча)",
+     "size": "M",
+     "owner": "поток 4",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "hostcore-kernel-5",
+     "what": "Режим по умолчанию — одна функция договора, пять мест зовут её",
+     "where": "host/src/core/kernel.ts:312",
+     "why": "дубли логики: правило в пяти местах",
+     "check": "замер: выражение «mode ?? \"all\"» в host/src — 1 место (сейчас 5)",
+     "size": "S",
+     "owner": "поток 4",
+     "severity": "прочее",
+     "after": [
+      "hostcore-kernel-4"
+     ]
+    },
+    {
+     "id": "hostcore-kernel-6",
+     "what": "Чтение прошлого разговора — с общим пределом и остановкой по сигналу Host",
+     "where": "host/src/core/kernel.ts:584",
+     "why": "конкурентность: страниц сколько угодно, предел только у каждой",
+     "check": "тест: история отвечает «есть ещё» без конца — отказ timeout за общий предел (сейчас цикл не кончается)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-kernel-7",
+     "what": "Открытие с задачей при сбое запуска: задача доставлена сессии, которая поднимается сама, а ответ называет позывной",
+     "where": "host/src/core/kernel.ts:659",
+     "why": "ошибки: вызывающему open_failed, сессия живёт без задачи, повтор даёт name_taken",
+     "check": "тест: процесс вышел до готовности при session.open с prompt — после resume процесс получил задачу (сейчас ввод пуст)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "hostcore-kernel-8",
+     "what": "Проверки и заполнение ключей документа и применение правки у модулей — с тем же пределом, что вклад и старт",
+     "where": "host/src/core/kernel.ts:557",
+     "why": "конкурентность: spec, doc, fill и applied (sessions.ts:250) зовутся без предела",
+     "check": "тест: модуль с doc, который не возвращается, — session.open отказывает за 12 с (сейчас висит)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/session",
+   "path": "host/src/core/session.ts",
+   "lines": 609,
+   "job": "Сессия: состояние и процесс, и очередь ввода, и запись разговора, и строка картины, и вид сессии для модулей.",
+   "gives": [
+    "class Session",
+    "тип Parts",
+    "quiet(обещание)",
+    "SessionApi через facade(модуль)",
+    "кадр session.state",
+    "записи разговора и точки on.record, on.live, on.state"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/sessions",
+    "host/stand"
+   ],
+   "calls": [
+    "host/core/kernel",
+    "host/core/store",
+    "host/core/holders",
+    "host/core/clock",
+    "host/core/contract",
+    "host/core/engine/engine",
+    "host/core/talk",
+    "protocol/contracts/talk"
+   ],
+   "violations": [
+    {
+     "what": "Очередь ввода в двух местах: содержимое — в памяти, карточка — в записи на диске. Процесс умер: карточка остаётся «в очереди» навсегда, новый процесс сообщения не получает (проба: на диске — да, у нового процесса — нет)",
+     "where": "host/src/core/session.ts:384"
+    },
+    {
+     "what": "Правка «после хода» живёт обещанием в памяти: подмена Host посреди хода — перезапуска нет, документ говорит новую папку, процесс работает в старой (проба: later [cwd], после хода запусков 1)",
+     "where": "host/src/core/session.ts:579"
+    },
+    {
+     "what": "Заголовок в двух местах: rec.title и spec.title; смена от харнеса правит только первое, строка картины несёт оба",
+     "where": "host/src/core/session.ts:101"
+    },
+    {
+     "what": "Session держит ядро целиком: 14 его членов (log, save, clock, talk, version, meter, each, shutting, sessions, holders, send, rowsOf, parts, forget)",
+     "where": "host/src/core/session.ts:10"
+    },
+    {
+     "what": "Одно имя — два смысла: функция quiet (отказ можно не ждать) и метод quiet (дождаться свободы); методы quiet и calm с одним описанием",
+     "where": "host/src/core/session.ts:467"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "Шесть дел: машина состояний, запуск и сбой, очередь ввода, запись разговора с вложениями, строка картины, вид для модулей",
+     "where": "host/src/core/session.ts:535"
+    },
+    "clarity": {
+     "score": 2,
+     "why": "launch — 79 строк с пятью обещаниями; состояние — десять флажков (ready, closing, seen, stopped, rec.state, state, launched, restarts, answered, falls) без записанной таблицы переходов",
+     "where": "host/src/core/session.ts:242"
+    },
+    "dups": {
+     "score": 3,
+     "why": "«Занята» и «жива» вычисляются в шести местах: здесь (16, 229), sessions.ts:39–40, chat.ts:282, points.ts:55, accounts.ts:771",
+     "where": "host/src/core/session.ts:16"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Не читает никто: get running (604), реэкспорты типов Launch (18) и QueryPart (609), поля status и why итога вызова (51)",
+     "where": "host/src/core/session.ts:604"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Ожидаемые ветки по уставу есть; но сообщения очереди теряются при сбое процесса, а сбой после готовности повторяется без счёта (в журнале 91 выход процесса и 6 failed за 24 дня)",
+     "where": "host/src/core/session.ts:405"
+    },
+    "concurrency": {
+     "score": 2,
+     "why": "Запуск, сбой, остановка, перезапуск, откат, выгрузка и перевод идут без общей очереди; ожидания перезапуска (до 6 ч) не переживают подмену Host — 44 старта Host и 969 подключений за 24 дня; stop_late — 49",
+     "where": "host/src/core/session.ts:579"
+    },
+    "nosnapshot": {
+     "score": 2,
+     "why": "Карточки очереди без признака устаревания; заголовок в двух полях; rec.cwd — копия spec.cwd на момент открытия",
+     "where": "host/src/core/session.ts:193"
+    },
+    "tests": {
+     "score": 4,
+     "why": "plan-core и talk.test закрепляют ветки процесса и записи. Не покрыто: сообщение в очереди при сбое процесса; правка «после хода» через подмену Host; повторный сбой после готовности; перевод харнеса у остановленной сессии",
+     "where": "host/test/talk.test.ts:292"
+    }
+   },
+   "score": 2,
+   "reasons": [
+    "Два подтверждённых пробой сбоя в ожидаемых ветках: потеря сообщений очереди при сбое процесса и потеря правки «после хода» при подмене Host",
+    "Шесть дел и десять флажков состояния в одном классе",
+    "Копии без признака устаревания: очередь на диске, заголовок в двух полях"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-session-1",
+     "what": "Процесс умер — сообщения, которые ход не взял, снова идут во ввод нового процесса",
+     "where": "host/src/core/session.ts:384",
+     "why": "потеря данных: карточка на диске остаётся «в очереди», сообщение не доставлено (проба подтверждает)",
+     "check": "тест: сообщение в очереди, процесс вышел с кодом 1 — после resume новый процесс получил его номер и запись «входящее» есть (сейчас нет)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "hostcore-session-2",
+     "what": "Просьба «перезапуск после хода» — поле записи сессии: новый Host исполняет её после хода",
+     "where": "host/src/core/session.ts:579",
+     "why": "гонка с подменой Host: правка документа «после хода» теряется (проба подтверждает)",
+     "check": "тест: правка cwd посреди хода, подмена Host, конец хода — запусков 2 и процесс в новой папке (сейчас 1)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "hostcore-session-3",
+     "what": "Заголовок — одно поле записи сессии: строка картины и документ берут его оттуда",
+     "where": "host/src/core/session.ts:101",
+     "why": "без слепков: два поля одного заголовка, смена от харнеса правит одно",
+     "check": "тест: харнес переименовал разговор — в строке картины один заголовок, второго поля нет (сейчас два)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-session-4",
+     "what": "Убрать непрочитанное: get running, реэкспорты Launch и QueryPart, поля status и why итога вызова",
+     "where": "host/src/core/session.ts:604",
+     "why": "мёртвый код: читателей нет (поиск по host/src, host/stand, host/test)",
+     "check": "typecheck зелёный; поиск имён даёт 0 вхождений (сейчас 4)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-session-5",
+     "what": "«Занята» и «жива» — две функции договора вместо шести записей по модулям",
+     "where": "host/src/core/session.ts:16",
+     "why": "дубли логики: одно правило в шести местах",
+     "check": "замер: записей условия по состояниям в host/src — 2 (сейчас 6)",
+     "size": "S",
+     "owner": "поток 1",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/sessions",
+   "path": "host/src/core/sessions.ts",
+   "lines": 434,
+   "job": "Запросы ядра о сессиях: открыть, изменить, остановить, запустить, убрать, откат, проход к харнесу — и пара, и родитель, и проект.",
+   "gives": [
+    "coreModule(ядро) — модуль host",
+    "запросы session.open, session.update, session.stop, session.start, session.remove, session.rewind, session.call",
+    "ключи документа name, cwd, effort, mode, fast, style, thinking, title, parent, wing, project",
+    "кадр changed",
+    "CORE_KEYS"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "web/pult",
+    "services/core/mcp",
+    "host/chat",
+    "host/work",
+    "host/points"
+   ],
+   "calls": [
+    "host/core/kernel",
+    "host/core/session",
+    "host/core/clock",
+    "host/core/paths",
+    "host/core/flags",
+    "host/core/contract",
+    "protocol/contracts/session",
+    "services/ledger",
+    "services/people",
+    "platform/fleet",
+    "host/chat"
+   ],
+   "violations": [
+    {
+     "what": "Перевод на другой харнес у сессии в состоянии starting — цикл без паузы: «дождаться свободы» отвечает сразу, запрос зовёт сам себя (проба: 500 проверок документа за 68 мс, цикл остановила проба)",
+     "where": "host/src/core/sessions.ts:208"
+    },
+    {
+     "what": "Проверка окна подменяет живой документ сессии на время ожидания: любое сохранение в это окно пишет подмену на диск, соседние читатели видят её",
+     "where": "host/src/core/sessions.ts:114"
+    },
+    {
+     "what": "Форма сообщений Claude вне движка: тип Said, отбор реплик и текста человека, getSessionMessages, rewindFiles, reloadPlugins, команды /clear и /compact — устав: форму знает только движок",
+     "where": "host/src/core/sessions.ts:27"
+    },
+    {
+     "what": "Запись сессии правится напрямую в 13 местах мимо Session",
+     "where": "host/src/core/sessions.ts:231"
+    },
+    {
+     "what": "Режим сменили в самой сессии: документ записан, а строка в картину не отправлена — картина показывает прежний режим до следующей смены состояния",
+     "where": "host/src/core/sessions.ts:419"
+    },
+    {
+     "what": "Отказ записи в журнал событий флота проглочен без строки журнала",
+     "where": "host/src/core/sessions.ts:53"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 2,
+     "why": "Семь запросов и ещё четыре дела: пара, вести родителю, проверка проекта, перевод харнеса",
+     "where": "host/src/core/sessions.ts:1"
+    },
+    "clarity": {
+     "score": 2,
+     "why": "session.update — 83 строки с откатом, переводом, парой и заголовком; session.rewind — 45",
+     "where": "host/src/core/sessions.ts:193"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Три константы «30 с, как ступень остановки» (24, 26 и session.ts:14); разбор памяти Claude дважды (130–133 и 315–335)",
+     "where": "host/src/core/sessions.ts:24"
+    },
+    "dead": {
+     "score": 4,
+     "why": "CORE_KEYS не читает никто",
+     "where": "host/src/core/sessions.ts:11"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Отказы словом везде, кроме журнала событий (проглочен) и отложенного перевода (только строка журнала через 6 ч)",
+     "where": "host/src/core/sessions.ts:53"
+    },
+    "concurrency": {
+     "score": 2,
+     "why": "Цикл без паузы при переводе в starting; подмена документа через await; отложенный перевод живёт в памяти до 6 ч и не переживает подмену Host",
+     "where": "host/src/core/sessions.ts:209"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "Проект и документ родителя читаются у флота при каждой проверке — хорошо; режим в картине отстаёт от документа",
+     "where": "host/src/core/sessions.ts:69"
+    },
+    "tests": {
+     "score": 4,
+     "why": "rewind.test (18), open.test (14), switch.test, core.test. Не покрыто: перевод харнеса у сессии в starting; режим из сессии в картину; отказ журнала событий; «убрать после хода» через подмену Host",
+     "where": "host/test/rewind.test.ts"
+    }
+   },
+   "score": 2,
+   "reasons": [
+    "Подтверждённый пробой цикл без паузы в запросе session.update",
+    "Модуль запросов знает форму сообщений Claude и правит запись сессии напрямую",
+    "Одиннадцать дел, главный обработчик — 83 строки"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-sessions-1",
+     "what": "Перевод на другой харнес у сессии в starting ждёт выхода из starting, а не зовёт себя сразу",
+     "where": "host/src/core/sessions.ts:208",
+     "why": "гонка: цикл без паузы держит поток Host (проба подтверждает)",
+     "check": "тест: session.update с ключом другого харнеса у сессии в starting — проверок документа не больше 2 до её готовности (сейчас без конца)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "hostcore-sessions-2",
+     "what": "Проверка окна получает новый документ параметром: живой документ сессии не подменяется",
+     "where": "host/src/core/sessions.ts:114",
+     "why": "гонка: подмена общего состояния через await, может лечь на диск",
+     "check": "тест: пока идёт проверка окна, строка сессии и запись на диске несут прежний документ (сейчас новый)",
+     "size": "M",
+     "owner": "поток 5",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "hostcore-sessions-3",
+     "what": "Откат и «копия до записи» — действие движка: sessions.ts не разбирает сообщения Claude",
+     "where": "host/src/core/sessions.ts:315",
+     "why": "граница: форма сообщений харнеса вне движка",
+     "check": "гейт импортов и имён: в sessions.ts нет getSessionMessages, rewindFiles и полей сообщений Claude (сейчас 6 строк); rewind.test зелёный",
+     "size": "M",
+     "owner": "поток 5",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "hostcore-sessions-4",
+     "what": "Перечитывание, сжатие и очистка — именованные действия движка вместо команд и методов Claude в модуле запросов",
+     "where": "host/src/core/sessions.ts:359",
+     "why": "граница: reloadPlugins, /compact и /clear известны вне движка",
+     "check": "тест: session.call compact и reload у сессии agy — отказ not_supported словом движка; в sessions.ts нет строк /compact, /clear, reloadPlugins",
+     "size": "M",
+     "owner": "поток 5",
+     "severity": "граница",
+     "after": [
+      "hostcore-sessions-3"
+     ]
+    },
+    {
+     "id": "hostcore-sessions-5",
+     "what": "Режим сменили в сессии — строка уходит в картину сразу",
+     "where": "host/src/core/sessions.ts:419",
+     "why": "без слепков: картина показывает прежний режим",
+     "check": "тест: процесс назвал режим plan — кадр session.state с mode plan без смены состояния (сейчас кадра нет)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-sessions-6",
+     "what": "Отказ журнала событий флота — строка журнала машины",
+     "where": "host/src/core/sessions.ts:53",
+     "why": "ошибки: отказ проглочен",
+     "check": "тест: служба журнала событий отказала при открытии — в журнале машины строка warn с причиной (сейчас пусто)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-sessions-7",
+     "what": "Убрать CORE_KEYS",
+     "where": "host/src/core/sessions.ts:11",
+     "why": "мёртвый код: читателей нет",
+     "check": "typecheck зелёный; вхождений имени 0 (сейчас 1)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/contract",
+   "path": "host/src/core/contract.ts",
+   "lines": 223,
+   "job": "Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.",
+   "gives": [
+    "типы Module, HostApi, SessionApi, QueryPart, ModulePoints, Ctx, OpenOpts, OpenAsk, Store, InputOpts, MarkOf, ToolCall, TurnEnd, PermissionResult, DecideOpts"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/session",
+    "host/core/sessions",
+    "host/core/store",
+    "host/core/engine/engine",
+    "host/core/engine/claude",
+    "host/accounts",
+    "host/chat",
+    "host/docs",
+    "host/files",
+    "host/machine",
+    "host/points",
+    "host/profiles",
+    "host/proxy",
+    "host/shell",
+    "host/work",
+    "host/stand"
+   ],
+   "calls": [
+    "host/core/clock",
+    "host/core/meter",
+    "protocol/define",
+    "protocol/contracts/talk"
+   ],
+   "violations": [
+    {
+     "what": "Модули импортируют из ядра мимо договора: clock.ts — 7 модулей, paths.ts — machine, shell, points, meter.ts — machine, engine/agy.ts — proxy (modules/proxy/dialect.ts:5)",
+     "where": "host/src/modules/proxy/dialect.ts:5"
+    },
+    {
+     "what": "Проход к методу харнеса по строке имени: sdk(name) — 5 вызовов из модулей (cancelAsyncMessage, getSessionInfo, interrupt, reloadPlugins, setModel)",
+     "where": "host/src/core/contract.ts:74"
+    },
+    {
+     "what": "Вклад в запуск — открытый мешок опций Claude Code: любой ключ уходит в query()",
+     "where": "host/src/core/contract.ts:27"
+    },
+    {
+     "what": "Сосед берётся по строке имени, его договор — unknown: 12 обращений host.module(имя)",
+     "where": "host/src/core/contract.ts:212"
+    },
+    {
+     "what": "Пропуск машины открыт каждому модулю, читателей через HostApi нет",
+     "where": "host/src/core/contract.ts:187"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Одно дело — типы шва; HostApi — 24 члена, SessionApi — 18",
+     "where": "host/src/core/contract.ts:176"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "У каждого члена пояснение; смысл части членов — в строках (sdk, module, option)",
+     "where": "host/src/core/contract.ts:74"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Виды запуска записаны второй раз литералом рядом с типом Launch движка (engine.ts:9)",
+     "where": "host/src/core/contract.ts:70"
+    },
+    "dead": {
+     "score": 3,
+     "why": "Без читателей в модулях: HostApi fleet, base, sdkVersion, key, config; SessionApi remove; поля status и why у called",
+     "where": "host/src/core/contract.ts:96"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Отказ — throw Refusal своим словом, записано в договоре",
+     "where": "host/src/core/contract.ts:118"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "Сигнал остановки есть в Ctx и HostApi; предела у обработчика запроса договор не называет",
+     "where": "host/src/core/contract.ts:104"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "spec, state и info — живые геттеры, не копии",
+     "where": "host/src/core/contract.ts:67"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Типы держит typecheck, имена запросов — гейт ядра. Импорт модуля из ядра мимо contract.ts гейт не ловит: 12 таких импортов",
+     "where": "tools/gate/gate.mjs:127"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Три прохода по строке (метод харнеса, сосед, опция) делают договор шире, чем он записан",
+    "12 импортов модулей из ядра мимо договора",
+    "Пять членов HostApi и один SessionApi никем не читаются"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-contract-1",
+     "what": "Часы, пути и окно счётчиков модули берут из договора; правило гейта: модуль импортирует из ядра только contract.ts",
+     "where": "host/src/core/contract.ts:3",
+     "why": "граница: 12 импортов мимо договора, включая движок agy из модуля прокси",
+     "check": "гейт импортов падает на 12 нынешних импортах и проходит после правки",
+     "size": "M",
+     "owner": "поток 6",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "hostcore-contract-2",
+     "what": "Убрать из договора непрочитанное: HostApi fleet, base, sdkVersion, key, config; SessionApi remove; status и why у called; take у счётчиков — только модулю машины",
+     "where": "host/src/core/contract.ts:176",
+     "why": "мёртвый код и «меньше — лучше»: пропуск машины не раздаётся без читателя",
+     "check": "typecheck зелёный после удаления; число членов HostApi 24 → 19",
+     "size": "S",
+     "owner": "поток 6",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "hostcore-contract-3",
+     "what": "Пять вызовов sdk(имя) из модулей — именованными действиями SessionApi; sdk(name) остаётся только у запроса session.call",
+     "where": "host/src/core/contract.ts:74",
+     "why": "граница: модули знают методы одного харнеса",
+     "check": "замер: вызовов .sdk(\"…\") в host/src/modules — 0 (сейчас 5); у сессии agy те же действия отказывают словом",
+     "size": "M",
+     "owner": "поток 6",
+     "severity": "граница",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/holders",
+   "path": "host/src/core/holders.ts",
+   "lines": 219,
+   "job": "Соединение ядра с держателями процессов: кадры протокола, процесс глазами SDK, запуск держателя.",
+   "gives": [
+    "class Hold",
+    "class Holders",
+    "realHolders(home, bin, clock)",
+    "frame(), frames()",
+    "типы HoldFile, HoldSpec, HolderApi, Exit"
+   ],
+   "calledBy": [
+    "host/main",
+    "host/core/kernel",
+    "host/core/session",
+    "host/core/engine/engine",
+    "host/core/engine/agy",
+    "host/stand"
+   ],
+   "calls": [
+    "host/core/clock",
+    "keeper/hold"
+   ],
+   "violations": [
+    {
+     "what": "Формат кадров держателя записан здесь и в коде держателя на Go: «заморожен» словом в комментарии, номера протокола в приветствии нет",
+     "where": "host/src/core/holders.ts:1"
+    },
+    {
+     "what": "Вторая переменная окружения с тем же значением — SWITCHBOARD_HOME: читателя в репозитории нет",
+     "where": "host/src/core/holders.ts:185"
+    },
+    {
+     "what": "Записи держателей читаются на старте ядра и заново на каждое подключение: вся папка procs на каждую сессию (969 подключений за 24 дня)",
+     "where": "host/src/core/holders.ts:155"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Кодек, процесс, набор соединений и запуск держателя — четыре части одного шва",
+     "where": "host/src/core/holders.ts:134"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Протокол описан в шапке; Hold притворяется ChildProcess ради SDK — оговорено",
+     "where": "host/src/core/holders.ts:44"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Кадры и запись держателя — второй раз после Go; два имени одной папки в окружении",
+     "where": "host/src/core/holders.ts:185"
+    },
+    "dead": {
+     "score": 4,
+     "why": "SWITCHBOARD_HOME без читателя",
+     "where": "host/src/core/holders.ts:185"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Ошибка сокета проглочена: выход называется «держатель пропал» без причины; битая запись держателя пропускается молча",
+     "where": "host/src/core/holders.ts:96"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Ввод без обратного давления и очередь до подключения без предела; длина кадра не ограничена; после detach обещание выхода не решается никогда",
+     "where": "host/src/core/holders.ts:50"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "Запись держателя на диске без признака устаревания (нет времени старта и метки загрузки): подключение к мёртвому узнаётся только отказом",
+     "where": "host/src/core/holders.ts:13"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Hold и кадры идут через стенд (stand/held.ts). realHolders не покрыт: предел 30 с, строка держателя, выход с кодом",
+     "where": "host/stand/held.ts"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Главное дело работает: 969 подключений к живым процессам за 24 дня",
+    "Причина обрыва теряется, запуск настоящего держателя без тестов",
+    "Протокол и запись держателя записаны дважды, без номера версии"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-holders-1",
+     "what": "Причина обрыва соединения с держателем — в словах выхода",
+     "where": "host/src/core/holders.ts:96",
+     "why": "ошибки: ошибка сокета проглочена",
+     "check": "тест: порт держателя закрыт — слова выхода содержат причину системы (сейчас только «держатель пропал»)",
+     "size": "S",
+     "owner": "поток 3",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-holders-2",
+     "what": "Убрать SWITCHBOARD_HOME из окружения держателя",
+     "where": "host/src/core/holders.ts:185",
+     "why": "мёртвый код и дубль имени",
+     "check": "поиск имени по репозиторию — 0 (сейчас 1); коробка зелёная",
+     "size": "S",
+     "owner": "поток 3",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-holders-3",
+     "what": "Тесты запуска настоящего держателя: молчит — отказ за 30 с по часам; вышел с кодом — слова stderr; строка не JSON — отказ словом",
+     "where": "host/src/core/holders.ts:181",
+     "why": "тесты: realHolders не покрыт",
+     "check": "три новых теста на поддельном файле держателя; сейчас их нет",
+     "size": "S",
+     "owner": "поток 3",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/store",
+   "path": "host/src/core/store.ts",
+   "lines": 111,
+   "job": "Хранилище Host на диске: разделы модулей и записи сессий ядра, запись через временный файл.",
+   "gives": [
+    "class Disk",
+    "тип CoreRecord",
+    "файлы store/<модуль>.json и store/core.json"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/session",
+    "host/stand"
+   ],
+   "calls": [
+    "host/core/contract",
+    "protocol/contracts/talk"
+   ],
+   "violations": [
+    {
+     "what": "Запись сессии (её состояние и смысл полей) описана в хранилище, а не у Session; имя core — исключение в общем обходе",
+     "where": "host/src/core/store.ts:8"
+    },
+    {
+     "what": "Любая правка переписывает файл раздела целиком с fsync, синхронно: core.json — 81 КБ и 5,5 мс (до 13,7) на запись, раздел разговора — 4,9 МБ",
+     "where": "host/src/core/store.ts:64"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Два входа в одном классе: разделы модулей и записи ядра",
+     "where": "host/src/core/store.ts:104"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Короткий класс; копирование значения кругом JSON объяснено",
+     "where": "host/src/core/store.ts:42"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Чтение core.json идёт мимо кэша, которым читаются разделы",
+     "where": "host/src/core/store.ts:105"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/store.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Битый файл — исключение и отказ старта: по уставу",
+     "where": "host/src/core/store.ts:58"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Синхронная запись целого файла на каждую правку держит поток Host; чтение копирует раздел целиком",
+     "where": "host/src/core/store.ts:84"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "Кэш файлов в памяти — у единственного писателя; замка «один Host на папку» нет",
+     "where": "host/src/core/store.ts:45"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Своего теста Disk нет: dropSession и update проверяются косвенно через ядро и journal-ship.test",
+     "where": "host/test/journal-ship.test.ts"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Запись целого файла с fsync на каждую правку — измеренные 5,5 мс у ядра и до 4,9 МБ у модуля разговора",
+    "Форма записи сессии живёт не у её хозяина",
+    "Нет своего теста"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-store-1",
+     "what": "Счётчик записи хранилища в окне наблюдения: имя раздела, число и длительность записей",
+     "where": "host/src/core/store.ts:64",
+     "why": "конкурентность: цена записи видна только разовым замером",
+     "check": "окно счётчиков машины содержит store.write с числом и p95 (сейчас нет) — число «до» для замены хранилища",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-store-2",
+     "what": "Тест Disk: dropSession убирает разделы сессии у всех модулей и не трогает core; update пишет то, что вернёт следующий get",
+     "where": "host/src/core/store.ts:95",
+     "why": "тесты: своего теста нет",
+     "check": "два новых теста; сейчас их нет",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/talk",
+   "path": "host/src/core/talk.ts",
+   "lines": 88,
+   "job": "Файл разговора машины: дописать запись, положить вложение, найти записи разговора.",
+   "gives": [
+    "class TalkLog: append, blob, after, at, find, last",
+    "файлы talk-<дата>.jsonl и папка вложений в журнале машины"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/session",
+    "host/core/sessions",
+    "host/machine"
+   ],
+   "calls": [
+    "protocol/contracts/talk"
+   ],
+   "violations": [
+    {
+     "what": "Каждый поиск читает файл дня целиком и синхронно ещё до первого сравнения: на проде файл дня 49 МБ и 12 414 строк — 204 мс на вызов (замер); поиск без совпадения читает все файлы",
+     "where": "host/src/core/talk.ts:33"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело — файл разговора",
+     "where": "host/src/core/talk.ts:8"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Чтение «с конца, пока читатель не скажет хватит» ясно, но обещание «с конца» не выполнено: файл читается весь",
+     "where": "host/src/core/talk.ts:30"
+    },
+    "dups": {
+     "score": 3,
+     "why": "last повторяет обход файлов и разбор строк из back",
+     "where": "host/src/core/talk.ts:70"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/talk.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Недописанная строка пропускается — ожидаемая ветка после падения",
+     "where": "host/src/core/talk.ts:38"
+    },
+    "concurrency": {
+     "score": 2,
+     "why": "204 мс синхронного чтения на вызов в потоке, который несёт все сессии; зовут: хвост для зрителя, прошлое разговора, отметка отката, копия «до записи». В журнале session.watch — до 205 мс при медиане 0",
+     "where": "host/src/core/talk.ts:33"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Копий не держит: место записи берётся из файла",
+     "where": "host/src/core/talk.ts:70"
+    },
+    "tests": {
+     "score": 3,
+     "why": "talk.test (16) — через ядро. Не покрыто: поиск через границу файлов дней, повторное вложение, поиск номера, которого нет",
+     "where": "host/test/talk.test.ts:229"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Каждый поиск — 204 мс остановки всего Host на нынешнем файле дня",
+    "Обход файлов записан дважды",
+    "Одно дело и ясная форма файла"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-talk-1",
+     "what": "Поиск записей читает файл с конца кусками и останавливается на первом «хватит»",
+     "where": "host/src/core/talk.ts:30",
+     "why": "конкурентность: 204 мс синхронного чтения на вызов",
+     "check": "замер: after() у хвоста на файле 49 МБ — меньше 5 мс (сейчас 204); talk.test зелёный",
+     "size": "M",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-talk-2",
+     "what": "last читает через тот же обход, что back",
+     "where": "host/src/core/talk.ts:70",
+     "why": "дубли логики: обход и разбор дважды",
+     "check": "talk.test:90 зелёный; обход файлов в talk.ts — 1 (сейчас 2)",
+     "size": "S",
+     "owner": "поток 5",
+     "severity": "прочее",
+     "after": [
+      "hostcore-talk-1"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "host/core/clock",
+   "path": "host/src/core/clock.ts",
+   "lines": 26,
+   "job": "Часы ядра: время, таймеры и два помощника предела.",
+   "gives": [
+    "тип Clock",
+    "realClock",
+    "limited()",
+    "within()"
+   ],
+   "calledBy": [
+    "host/main",
+    "host/core/kernel",
+    "host/core/session",
+    "host/core/sessions",
+    "host/core/holders",
+    "host/core/claude",
+    "host/core/contract",
+    "host/accounts",
+    "host/chat",
+    "host/docs",
+    "host/machine",
+    "host/points",
+    "host/profiles",
+    "host/proxy",
+    "host/stand"
+   ],
+   "calls": [],
+   "violations": [],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело",
+     "where": "host/src/core/clock.ts:3"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "26 строк, имена говорят сами",
+     "where": "host/src/core/clock.ts:13"
+    },
+    "dups": {
+     "score": 4,
+     "why": "limited и within — близнецы, разница в одном слове",
+     "where": "host/src/core/clock.ts:21"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/clock.ts:1"
+    },
+    "errors": {
+     "score": 5,
+     "why": "Отказ и ответ по пределу различены явно",
+     "where": "host/src/core/clock.ts:13"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "Таймер снимается при ответе; работу предел не прерывает — оговорено. Мимо часов идут: agy.ts:37 и :40, holders.ts:80, engine/memory.ts:26",
+     "where": "host/src/core/clock.ts:20"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/clock.ts:5"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Своего теста нет; пределы проверяются тестами тех, кто зовёт",
+     "where": "host/stand/clock.ts"
+    }
+   },
+   "score": 5,
+   "reasons": [
+    "Одно дело, 26 строк",
+    "Все пределы ядра идут по подменяемым часам",
+    "Своего теста нет"
+   ],
+   "tasks": []
+  },
+  {
+   "name": "host/core/journal",
+   "path": "host/src/core/journal.ts",
+   "lines": 16,
+   "job": "Журнал машины: строка одной формы в файл дня.",
+   "gives": [
+    "fileSink()",
+    "hostLogger()",
+    "файлы host-<дата>.jsonl"
+   ],
+   "calledBy": [
+    "host/core/kernel"
+   ],
+   "calls": [
+    "protocol/log"
+   ],
+   "violations": [],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело",
+     "where": "host/src/core/journal.ts:7"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "16 строк",
+     "where": "host/src/core/journal.ts:7"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Время строки ставит logger договора и второй раз — приёмник по часам ядра",
+     "where": "host/src/core/journal.ts:10"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/journal.ts:1"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Ошибка записи файла бросает в того, кто пишет строку: полный диск превращает любой вызов журнала в исключение",
+     "where": "host/src/core/journal.ts:11"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "Синхронная дозапись строки",
+     "where": "host/src/core/journal.ts:11"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/journal.ts:7"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Своего теста нет; форму строки проверяют тесты стенда через журнал",
+     "where": "host/stand/index.ts:192"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Одно дело, 16 строк",
+    "Сбой записи журнала бросает исключение в вызывающего",
+    "Время строки ставится дважды"
+   ],
+   "tasks": []
+  },
+  {
+   "name": "host/core/meter",
+   "path": "host/src/core/meter.ts",
+   "lines": 44,
+   "job": "Счётчики Host за окно: сколько раз и сколько длилось.",
+   "gives": [
+    "meter()",
+    "типы Meter, Window, Timing"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/session",
+    "host/core/contract",
+    "host/machine",
+    "host/proxy"
+   ],
+   "calls": [],
+   "violations": [
+    {
+     "what": "take() — «отдать окно и начать новое» — открыт каждому модулю через HostApi: второй читатель разделил бы окно",
+     "where": "host/src/core/meter.ts:12"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело",
+     "where": "host/src/core/meter.ts:20"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "44 строки",
+     "where": "host/src/core/meter.ts:20"
+    },
+    "dups": {
+     "score": 5,
+     "why": "Дублей нет",
+     "where": "host/src/core/meter.ts:1"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/meter.ts:1"
+    },
+    "errors": {
+     "score": 5,
+     "why": "Сбоить нечему",
+     "where": "host/src/core/meter.ts:23"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "Предел 5000 замеров на имя в окне — с причиной",
+     "where": "host/src/core/meter.ts:16"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "Окно — в памяти: при остановке Host последнее окно не уходит",
+     "where": "host/src/core/meter.ts:33"
+    },
+    "tests": {
+     "score": 4,
+     "why": "iter3.test проверяет счётчики через модуль машины",
+     "where": "host/test/iter3.test.ts"
+    }
+   },
+   "score": 5,
+   "reasons": [
+    "Одно дело, 44 строки",
+    "Проверен через модуль машины",
+    "take открыт шире, чем нужно, — правится в договоре"
+   ],
+   "tasks": []
+  },
+  {
+   "name": "host/core/history",
+   "path": "host/src/core/history.ts",
+   "lines": 37,
+   "job": "Весь разговор Claude через границы сжатия: есть ли записи и чтение целиком.",
+   "gives": [
+    "hasConversation()",
+    "wholeConversation()"
+   ],
+   "calledBy": [
+    "host/core/engine/claude"
+   ],
+   "calls": [],
+   "violations": [
+    {
+     "what": "Файл движка Claude лежит в ядре: импортирует типы SDK, единственный читатель — движок Claude",
+     "where": "host/src/core/history.ts:3"
+    },
+    {
+     "what": "Имя history — три смысла: этот файл (память Claude), rec.history (текст переведённого разговора, store.ts:24) и история флота (запрос служб)",
+     "where": "host/src/core/history.ts:1"
+    },
+    {
+     "what": "«Есть ли у разговора записи» читает все его сообщения; чтение целиком — до четырёх проходов по файлу. Самый большой разговор на проде — 200 МБ из 2 560; проверка идёт на каждый resume (480 за 24 дня)",
+     "where": "host/src/core/history.ts:23"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело",
+     "where": "host/src/core/history.ts:27"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "Не на своём месте и под именем с тремя смыслами",
+     "where": "host/src/core/history.ts:1"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Проверка «есть ли» зовётся внутри чтения целиком второй раз",
+     "where": "host/src/core/history.ts:29"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/history.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Нет записей — пустой разговор, без запасных путей",
+     "where": "host/src/core/history.ts:29"
+    },
+    "concurrency": {
+     "score": 2,
+     "why": "Четыре прохода по файлу до 200 МБ без предела у самой функции (предел ставит вызывающий: 30 с)",
+     "where": "host/src/core/history.ts:35"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Копия разговора — в памяти на один вызов",
+     "where": "host/src/core/history.ts:31"
+    },
+    "tests": {
+     "score": 2,
+     "why": "Подшивка границы сжатия (relink) не имеет своего теста: ни вариант с названным родителем, ни без него",
+     "where": "host/test"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Четыре прохода по файлу разговора там, где нужен один, — на файлах до 200 МБ",
+    "Знание SDK лежит вне движка",
+    "Главная логика файла — подшивка границы сжатия — без теста"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-history-1",
+     "what": "Перенести файл в папку движка под именем о памяти Claude",
+     "where": "host/src/core/history.ts:1",
+     "why": "граница: импорт SDK в ядре вне движка",
+     "check": "замер: импортов @anthropic-ai/claude-agent-sdk в host/src/core вне engine/ — 0 (сейчас 1)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "hostcore-history-2",
+     "what": "«Есть ли у разговора память» отвечает по файлу памяти, без чтения сообщений",
+     "where": "host/src/core/history.ts:22",
+     "why": "конкурентность: полный проход по файлу ради да или нет",
+     "check": "тест со счётчиком: has() не зовёт getSessionMessages (сейчас зовёт у разговора без сведений); замер на разговоре 200 МБ — меньше 50 мс",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "hostcore-history-1"
+     ]
+    },
+    {
+     "id": "hostcore-history-3",
+     "what": "Чтение разговора целиком — без повторной проверки и второго чтения сообщений",
+     "where": "host/src/core/history.ts:27",
+     "why": "конкурентность: до четырёх проходов",
+     "check": "тест со счётчиком: обращений SDK к файлу разговора — не больше 2 (сейчас 4)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": [
+      "hostcore-history-1"
+     ]
+    },
+    {
+     "id": "hostcore-history-4",
+     "what": "Тест подшивки границы сжатия: граница называет родителя; не называет; сведения о сохранённых убраны",
+     "where": "host/src/core/history.ts:9",
+     "why": "тесты: главная логика без теста",
+     "check": "три новых теста на записи разговора с границей; сейчас их нет",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/paths",
+   "path": "host/src/core/paths.ts",
+   "lines": 34,
+   "job": "Папки глазами клиента (от «~» и обратно, настоящее имя) и папка Claude этого Host.",
+   "gives": [
+    "clientPath()",
+    "tildePath()",
+    "realDir()",
+    "claudeDir()"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/sessions",
+    "host/core/engine/memory",
+    "host/machine",
+    "host/points",
+    "host/shell"
+   ],
+   "calls": [],
+   "violations": [
+    {
+     "what": "claudeDir читает переменную окружения, которую ставит ядро на старте: скрытый канал между kernel.ts:384 и движком",
+     "where": "host/src/core/paths.ts:30"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Два дела: пути клиента и папка Claude",
+     "where": "host/src/core/paths.ts:30"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Короткие функции с примерами в пояснениях",
+     "where": "host/src/core/paths.ts:11"
+    },
+    "dups": {
+     "score": 5,
+     "why": "Дублей нет",
+     "where": "host/src/core/paths.ts:1"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/paths.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Нет папки Claude — исключение со словами",
+     "where": "host/src/core/paths.ts:32"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/paths.ts:1"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "Папка Claude — из окружения процесса на каждый вызов",
+     "where": "host/src/core/paths.ts:31"
+    },
+    "tests": {
+     "score": 2,
+     "why": "Своих тестов нет: регистр и косая черта Windows в tildePath, «~» в clientPath не закреплены",
+     "where": "host/test"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Малые чистые функции",
+    "Папка Claude идёт через глобальное окружение",
+    "Нет своих тестов на правила Windows"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-paths-1",
+     "what": "Папка Claude — параметр движка Claude, claudeDir и чтение окружения убраны",
+     "where": "host/src/core/paths.ts:30",
+     "why": "граница: общее изменяемое состояние вместо параметра",
+     "check": "тест: файлы памяти находятся без CLAUDE_CONFIG_DIR в окружении теста (сейчас исключение «не назначен»)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "hostcore-paths-2",
+     "what": "Тест путей таблицей: «~», «~/x», полный путь, неполный; обратно — регистр и косая черта Windows",
+     "where": "host/src/core/paths.ts:11",
+     "why": "тесты: своих нет",
+     "check": "новый тест-таблица; сейчас его нет",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/flags",
+   "path": "host/src/core/flags.ts",
+   "lines": 4,
+   "job": "Слова документа сессии на языке Claude: режимы и настройки.",
+   "gives": [
+    "MODES",
+    "FLAGS"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/sessions",
+    "host/core/engine/claude"
+   ],
+   "calls": [],
+   "violations": [
+    {
+     "what": "Таблица одного харнеса лежит в ядре, ею пользуются ядро и модуль запросов; те же соответствия записаны второй раз в kernel.ts:352",
+     "where": "host/src/core/flags.ts:4"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело",
+     "where": "host/src/core/flags.ts:2"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "MODES — строка в строку: тип режима теряется",
+     "where": "host/src/core/flags.ts:2"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Соответствия fast, style, thinking повторены руками в ядре",
+     "where": "host/src/core/flags.ts:4"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/flags.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Незнакомый режим даёт undefined без отказа — схема договора не пускает его раньше",
+     "where": "host/src/core/flags.ts:2"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/flags.ts:1"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/flags.ts:1"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Проверяется через тесты смены режима и настроек",
+     "where": "host/test/agy.test.ts:133"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Четыре строки, одно дело",
+    "Таблица харнеса — в ядре",
+    "Повторена в сборке запуска"
+   ],
+   "tasks": []
+  },
+  {
+   "name": "host/core/prompt",
+   "path": "host/src/core/prompt.ts",
+   "lines": 2,
+   "job": "Что машина говорит сессии о флоте: её позывной.",
+   "gives": [
+    "fleetPrompt(позывной)"
+   ],
+   "calledBy": [
+    "host/core/kernel"
+   ],
+   "calls": [],
+   "violations": [],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело",
+     "where": "host/src/core/prompt.ts:2"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "Одна строка",
+     "where": "host/src/core/prompt.ts:2"
+    },
+    "dups": {
+     "score": 5,
+     "why": "Дублей нет",
+     "where": "host/src/core/prompt.ts:2"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/prompt.ts:2"
+    },
+    "errors": {
+     "score": 5,
+     "why": "Сбоить нечему",
+     "where": "host/src/core/prompt.ts:2"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/prompt.ts:2"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/prompt.ts:2"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Своего теста нет; текст виден в опциях запуска на стенде",
+     "where": "host/test/core.test.ts:14"
+    }
+   },
+   "score": 5,
+   "reasons": [
+    "Одна функция, один читатель",
+    "Правила флота не дублирует — их отдаёт сервер инструментов",
+    "Своего теста нет"
+   ],
+   "tasks": []
+  },
+  {
+   "name": "host/core/engine/engine",
+   "path": "host/src/core/engine/engine.ts",
+   "lines": 93,
+   "job": "Шов между ядром и харнесом: типы запуска, шага и провода процесса.",
+   "gives": [
+    "типы Engine, Wire, Step, StartOpts, Launching, Launch, Input, Tuning"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/core/session",
+    "host/core/engine/claude",
+    "host/core/engine/agy"
+   ],
+   "calls": [
+    "host/core/contract",
+    "host/core/holders",
+    "host/core/engine/troubles",
+    "protocol/contracts/talk"
+   ],
+   "violations": [
+    {
+     "what": "Общий шов зависит от файла одного харнеса: тип строки журнала Line берётся из таблицы бед Claude (и движок agy берёт его оттуда же, agy.ts:16)",
+     "where": "host/src/core/engine/engine.ts:6"
+    },
+    {
+     "what": "Три прохода по строке имени в шве: Wire.call, Engine.ask и мешок options — через них ядро и модули зовут методы одного харнеса",
+     "where": "host/src/core/engine/engine.ts:37"
+    },
+    {
+     "what": "Режим «разрешено всё» идёт двумя путями: полем free (читает agy) и опцией permissionMode в мешке options (читает Claude)",
+     "where": "host/src/core/engine/engine.ts:48"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело — типы шва",
+     "where": "host/src/core/engine/engine.ts:79"
+    },
+    "clarity": {
+     "score": 4,
+     "why": "Каждое поле пояснено; смысл options и call — «понимает только движок»",
+     "where": "host/src/core/engine/engine.ts:69"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Режим двумя путями; виды запуска повторены литералом в договоре модулей (contract.ts:70)",
+     "where": "host/src/core/engine/engine.ts:48"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Поле window запуска движки не читают — его читает только проверка окна в sessions.ts:119",
+     "where": "host/src/core/engine/engine.ts:52"
+    },
+    "errors": {
+     "score": 4,
+     "why": "«Чего харнес не умеет — отказ словом» записано в шве",
+     "where": "host/src/core/engine/engine.ts:36"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "Шаги — поток по порядку; предел готовности держит ядро",
+     "where": "host/src/core/engine/engine.ts:29"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/engine/engine.ts:1"
+    },
+    "tests": {
+     "score": 3,
+     "why": "Общего набора «любой движок проходит одно и то же» нет: у Claude и agy разные наборы тестов",
+     "where": "host/test/agy.test.ts"
+    }
+   },
+   "score": 4,
+   "reasons": [
+    "Шов «событие харнеса → шаг» чистый: второй харнес вошёл без правки ядра",
+    "Проходы по строке имени пропускают через шов форму одного харнеса",
+    "Нет общего набора проверок для движков"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-engine-1",
+     "what": "Тип строки журнала шага — в файле шва; таблица бед Claude его импортирует",
+     "where": "host/src/core/engine/engine.ts:6",
+     "why": "граница: общий файл зависит от файла одного харнеса",
+     "check": "замер: импортов troubles.ts из engine.ts и agy.ts — 0 (сейчас 2)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-2",
+     "what": "Общий набор проверок шва для обоих движков: запуск, ход, прерывание, вопрос о разрешении, остановка, сбой, подключение после подмены Host",
+     "where": "host/src/core/engine/engine.ts:79",
+     "why": "тесты: поведение шва закреплено порознь, расхождения движков не видны",
+     "check": "набор падает на agy в пункте «прерывание при вопросе о разрешении» до правки hostcore-engine-agy-1 и проходит после",
+     "size": "M",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/engine/claude",
+   "path": "host/src/core/engine/claude.ts",
+   "lines": 232,
+   "job": "Движок Claude Code: опции запуска SDK, сообщения процесса → шаги, точки хода → хуки, вопросы о разговоре.",
+   "gives": [
+    "claudeEngine(sdk)",
+    "тип ClaudeSdk"
+   ],
+   "calledBy": [
+    "host/core/kernel"
+   ],
+   "calls": [
+    "host/core/engine/engine",
+    "host/core/engine/troubles",
+    "host/core/engine/memory",
+    "host/core/history",
+    "host/core/flags",
+    "host/core/contract",
+    "protocol/claude"
+   ],
+   "violations": [
+    {
+     "what": "Раздача текстов точки по обработчикам держится на скрытом счёте «ровно 7 вызовов на событие»: событие, оборванное раньше седьмого, оставляет ответ в кэше — следующее событие получает тексты прошлого, счёт сдвинут до конца процесса",
+     "where": "host/src/core/engine/claude.ts:82"
+    },
+    {
+     "what": "Метод процесса зовётся по строке имени: метода нет — TypeError «is not a function» вместо отказа словом (устав: метод пропал — отказ словом)",
+     "where": "host/src/core/engine/claude.ts:201"
+    },
+    {
+     "what": "Причина отказа готовности проглочена: ядро видит только «процесс вышел до initialize» (у agy причина идёт в журнал)",
+     "where": "host/src/core/engine/claude.ts:192"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Четыре части одного движка: запуск, перевод, хуки, вопросы о разговоре",
+     "where": "host/src/core/engine/claude.ts:137"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "spread — замыкание со счётчиком на семь обработчиков; смысл держится на опыте, записанном в комментарии",
+     "where": "host/src/core/engine/claude.ts:81"
+    },
+    "dups": {
+     "score": 4,
+     "why": "Очистка разговора распознаётся двумя событиями — оговорено",
+     "where": "host/src/core/engine/claude.ts:161"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Режим по умолчанию не действует никогда: вклад ядра всегда его перекрывает",
+     "where": "host/src/core/engine/claude.ts:120"
+    },
+    "errors": {
+     "score": 3,
+     "why": "Отказ готовности без причины; несуществующий метод — исключение вместо слова",
+     "where": "host/src/core/engine/claude.ts:192"
+    },
+    "concurrency": {
+     "score": 3,
+     "why": "Скрытый счёт вызовов обработчиков; пределы хуков держит сам Claude Code",
+     "where": "host/src/core/engine/claude.ts:87"
+    },
+    "nosnapshot": {
+     "score": 4,
+     "why": "Номер своего разговора и «fresh уже была» — на процесс, сбрасываются с ним",
+     "where": "host/src/core/engine/claude.ts:145"
+    },
+    "tests": {
+     "score": 4,
+     "why": "points.test (13), errors.test, rewind.test. Не покрыто: событие, оборванное раньше седьмого обработчика; вызов метода, которого нет; причина отказа готовности",
+     "where": "host/test/points.test.ts:100"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Единственное место Host, которое знает SDK, — граница выдержана",
+    "Раздача текстов держится на счёте вызовов, которого харнес не обещает",
+    "Две ветки отказа теряют причину"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-engine-claude-1",
+     "what": "Тексты точки раздаются по событию, а не по счёту вызовов: новое событие всегда спрашивает точку заново",
+     "where": "host/src/core/engine/claude.ts:81",
+     "why": "гонка: оборванное событие отдаёт следующему чужие тексты",
+     "check": "тест: у события пришло 3 обработчика из 7, затем новое событие — его первый обработчик отдаёт тексты нового события (сейчас — прошлого)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-claude-2",
+     "what": "Причина отказа готовности процесса — строкой журнала сессии",
+     "where": "host/src/core/engine/claude.ts:192",
+     "why": "ошибки: причина проглочена",
+     "check": "тест: initialize отклонён с текстом — строка журнала с позывным несёт этот текст (сейчас только «процесс вышел до initialize»)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-claude-3",
+     "what": "Метода нет у процесса — отказ not_supported с именем метода",
+     "where": "host/src/core/engine/claude.ts:201",
+     "why": "ошибки: устав требует отказ словом, сейчас исключение языка",
+     "check": "тест: session.call с методом, которого нет у поддельного процесса, — error not_supported и имя метода (сейчас sdk_error «is not a function»)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/engine/agy",
+   "path": "host/src/core/engine/agy.ts",
+   "lines": 370,
+   "job": "Движок agy: запуск и вход, события ACP → шаги, хуки-команды → точки хода, раскладка памяти.",
+   "gives": [
+    "agyEngine(опции)",
+    "AGY",
+    "тип AgyOpts",
+    "файлы папки данных agy: запись входа, fleet-hook.mjs, config/hooks.json"
+   ],
+   "calledBy": [
+    "host/core/kernel",
+    "host/proxy"
+   ],
+   "calls": [
+    "host/core/engine/engine",
+    "host/core/engine/troubles",
+    "host/core/holders",
+    "protocol/contracts/talk",
+    "host/proxy"
+   ],
+   "violations": [
+    {
+     "what": "Ход кончился, пока висел вопрос о разрешении: после конца хода движок шлёт состояние «занята» — сессия остаётся занятой без хода (проба: после прерывания состояние busy и в строке картины busy)",
+     "where": "host/src/core/engine/agy.ts:248"
+    },
+    {
+     "what": "Подключение к живому процессу требует файл программы: после смены закреплённой версии файла ещё нет — сессии agy уходят в failed, а пережившие процессы снимаются (kernel.ts:425)",
+     "where": "host/src/core/engine/agy.ts:139"
+    },
+    {
+     "what": "Очередь ввода движка — в памяти Host: подмена Host её теряет, карточки на диске остаются «в очереди»",
+     "where": "host/src/core/engine/agy.ts:172"
+    },
+    {
+     "what": "Отказ двери хука — пустой ответ, то есть «разрешить»: запрет точки before при сбое Host или прокси не действует, строки журнала нет",
+     "where": "host/src/core/engine/agy.ts:53"
+    },
+    {
+     "what": "Пределы точек, названные модулями, у agy не действуют: всем хукам 60 с",
+     "where": "host/src/core/engine/agy.ts:58"
+    },
+    {
+     "what": "«Обновить серверы инструментов» у agy всегда отвечает ошибкой: на каждой подмене Host — предупреждение в ленту каждой сессии agy",
+     "where": "host/src/core/engine/agy.ts:353"
+    },
+    {
+     "what": "Модуль прокси импортирует имя харнеса из движка, движок знает адреса двери прокси: связь двух частей мимо договора",
+     "where": "host/src/core/engine/agy.ts:149"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 3,
+     "why": "Запуск, вход, хуки, перевод событий, память — в одном замыкании",
+     "where": "host/src/core/engine/agy.ts:137"
+    },
+    "clarity": {
+     "score": 2,
+     "why": "start — 218 строк и 17 изменяемых переменных замыкания (sid, model, parts, last, said, interrupted, busy, joined, waiting, closing, begun, history, asking, called, queue, wake, over)",
+     "where": "host/src/core/engine/agy.ts:137"
+    },
+    "dups": {
+     "score": 3,
+     "why": "Два словаря рода действия (по виду ACP и по имени инструмента); прерывание записано дважды (299 и 309)",
+     "where": "host/src/core/engine/agy.ts:26"
+    },
+    "dead": {
+     "score": 4,
+     "why": "Мёртвого почти нет",
+     "where": "host/src/core/engine/agy.ts:1"
+    },
+    "errors": {
+     "score": 2,
+     "why": "Молчат: отказ двери хука, строка вывода не JSON (108), блоки ввода кроме текста и картинок (78–84); отказ открытия — строкой журнала, это хорошо",
+     "where": "host/src/core/engine/agy.ts:53"
+    },
+    "concurrency": {
+     "score": 2,
+     "why": "Состояние «занята» после конца хода; запросы к процессу без предела (смена модели, 311); общие файлы папки данных пишет каждый запуск каждой сессии",
+     "where": "host/src/core/engine/agy.ts:248"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "hooks.json — общий файл с адресом двери: пишется при запуске с прокси и не убирается при запуске без него",
+     "where": "host/src/core/engine/agy.ts:146"
+    },
+    "tests": {
+     "score": 4,
+     "why": "agy.test (15) закрепляет запуск, ход, прерывание, подмену Host, хуки. Не покрыто: прерывание при вопросе о разрешении; подключение без файла программы; отказ двери хука; смена модели без ответа",
+     "where": "host/test/agy.test.ts:116"
+    }
+   },
+   "score": 2,
+   "reasons": [
+    "Подтверждённый пробой сбой: сессия остаётся «занята» после прерывания хода с вопросом о разрешении",
+    "Запрет точки before открывается молча при сбое двери",
+    "Одно замыкание на 218 строк с 17 переменными состояния"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-engine-agy-1",
+     "what": "После ответа на вопрос о разрешении состояние «занята» шлётся только если ход ещё идёт",
+     "where": "host/src/core/engine/agy.ts:248",
+     "why": "гонка: сессия остаётся занятой без хода (проба подтверждает)",
+     "check": "тест: вопрос о разрешении висит, ход прерван — после конца хода сессия idle (сейчас busy)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "гонка",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-agy-2",
+     "what": "Подключение к живому процессу agy не требует файла программы",
+     "where": "host/src/core/engine/agy.ts:138",
+     "why": "ошибки: смена версии роняет живые сессии agy и снимает их процессы",
+     "check": "тест: подмена Host, файла программы нет — сессия подхвачена, процесс тот же (сейчас failed и kill)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "потеря данных",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-agy-3",
+     "what": "Отказ двери хука перед инструментом — запрет с причиной; отказ остальных событий — как сейчас",
+     "where": "host/src/core/engine/agy.ts:43",
+     "why": "безопасность: запрет точки before при сбое двери превращается в разрешение",
+     "check": "тест хук-команды: дверь отвечает 500 на PreToolUse — ответ deny с причиной (сейчас пустой ответ)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "безопасность",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-agy-4",
+     "what": "Пределы хуков в hooks.json — из пределов точек, названных модулями",
+     "where": "host/src/core/engine/agy.ts:149",
+     "why": "ошибки: договор обещает предел точки, у agy он не действует",
+     "check": "тест: модуль назвал предел before 5 с — в hooks.json у PreToolUse timeout 5 (сейчас 60)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-agy-5",
+     "what": "«Обновить серверы инструментов» у agy — не ошибка: набор не изменился — пусто; изменился — перезапуск после хода",
+     "where": "host/src/core/engine/agy.ts:353",
+     "why": "ошибки: предупреждение в ленту на каждой подмене Host",
+     "check": "тест: подмена Host с сессией agy — строк warn fit 0 (сейчас 1 на сессию)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-agy-6",
+     "what": "Запросы к процессу agy вне хода (смена модели) — с пределом",
+     "where": "host/src/core/engine/agy.ts:311",
+     "why": "конкурентность: ожидание без предела",
+     "check": "тест: процесс не отвечает на session/set_model — отказ за предел (сейчас запрос висит)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  },
+  {
+   "name": "host/core/engine/troubles",
+   "path": "host/src/core/engine/troubles.ts",
+   "lines": 79,
+   "job": "Беды Claude: какое сообщение SDK — беда, какого уровня и какими словами.",
+   "gives": [
+    "troubles(сообщение)",
+    "named(вид)",
+    "kindOf(сообщение)",
+    "тип Line"
+   ],
+   "calledBy": [
+    "host/core/engine/claude",
+    "host/core/engine/engine",
+    "host/core/engine/agy",
+    "tools/fleet"
+   ],
+   "calls": [
+    "protocol/contracts/services"
+   ],
+   "violations": [
+    {
+     "what": "Имя kindOf совпадает с kindOf договора (вид адреса), который импортирует sessions.ts:2: одно имя — два смысла",
+     "where": "host/src/core/engine/troubles.ts:10"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 5,
+     "why": "Одно дело — таблица",
+     "where": "host/src/core/engine/troubles.ts:21"
+    },
+    "clarity": {
+     "score": 5,
+     "why": "Строка на вид сообщения",
+     "where": "host/src/core/engine/troubles.ts:21"
+    },
+    "dups": {
+     "score": 5,
+     "why": "Таблица одна, страница своих слов не держит",
+     "where": "host/src/core/engine/troubles.ts:1"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/engine/troubles.ts:1"
+    },
+    "errors": {
+     "score": 5,
+     "why": "Это и есть обнаружение: уровень и причина словами",
+     "where": "host/src/core/engine/troubles.ts:27"
+    },
+    "concurrency": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/engine/troubles.ts:1"
+    },
+    "nosnapshot": {
+     "score": 5,
+     "why": "Состояния нет",
+     "where": "host/src/core/engine/troubles.ts:1"
+    },
+    "tests": {
+     "score": 5,
+     "why": "errors.test: у каждого вида сообщения закреплённой версии SDK есть место, новый вид роняет эталон; живая проверка на флоте",
+     "where": "host/test/errors.test.ts"
+    }
+   },
+   "score": 5,
+   "reasons": [
+    "Одна таблица, одно дело",
+    "Эталон падает на новом виде сообщения SDK",
+    "Общий тип Line живёт здесь, а не в шве — правится задачей шва"
+   ],
+   "tasks": []
+  },
+  {
+   "name": "host/core/engine/memory",
+   "path": "host/src/core/engine/memory.ts",
+   "lines": 29,
+   "job": "Раскладка памяти Claude Code на диске: файлы разговора и место под них.",
+   "gives": [
+    "memoryFiles(id, cwd)",
+    "memoryPlace(id, cwd)"
+   ],
+   "calledBy": [
+    "host/core/engine/claude",
+    "host/points"
+   ],
+   "calls": [
+    "host/core/paths"
+   ],
+   "violations": [
+    {
+     "what": "Правило имени папки проекта (все знаки, кроме букв и цифр, — в дефис) — внутреннее устройство Claude Code, не документированный интерфейс; в исключениях устава его нет",
+     "where": "host/src/core/engine/memory.ts:8"
+    },
+    {
+     "what": "«Место под память» переименовывает чужие файлы: прежние копии разговора уходят в .aside-<время>, их никто не убирает (на проде сейчас 0 таких файлов)",
+     "where": "host/src/core/engine/memory.ts:26"
+    }
+   ],
+   "axes": {
+    "cohesion": {
+     "score": 4,
+     "why": "Два вопроса об одной раскладке; второй — с побочным действием",
+     "where": "host/src/core/engine/memory.ts:21"
+    },
+    "clarity": {
+     "score": 3,
+     "why": "Функция с именем «место» меняет диск",
+     "where": "host/src/core/engine/memory.ts:21"
+    },
+    "dups": {
+     "score": 5,
+     "why": "Дублей нет",
+     "where": "host/src/core/engine/memory.ts:1"
+    },
+    "dead": {
+     "score": 5,
+     "why": "Мёртвого кода нет",
+     "where": "host/src/core/engine/memory.ts:1"
+    },
+    "errors": {
+     "score": 4,
+     "why": "Разговора нет — пустой список",
+     "where": "host/src/core/engine/memory.ts:13"
+    },
+    "concurrency": {
+     "score": 4,
+     "why": "Переименование без оглядки на живой процесс того же разговора в другой папке",
+     "where": "host/src/core/engine/memory.ts:26"
+    },
+    "nosnapshot": {
+     "score": 3,
+     "why": "Файлы .aside — копии без хозяина и срока",
+     "where": "host/src/core/engine/memory.ts:26"
+    },
+    "tests": {
+     "score": 3,
+     "why": "open.test закрепляет «в сторону». Живой проверки раскладки на настоящем SDK нет: смена правила имени в новой версии не будет поймана",
+     "where": "host/test/open.test.ts"
+    }
+   },
+   "score": 3,
+   "reasons": [
+    "Раскладку знает только движок — граница верная",
+    "Держится на недокументированном правиле имени папки без живой проверки",
+    "Запрос «где» с побочным переименованием и вечными файлами в стороне"
+   ],
+   "tasks": [
+    {
+     "id": "hostcore-engine-memory-1",
+     "what": "Живая проверка раскладки при смене версии SDK: разговор, созданный настоящим SDK в папке с пробелом и точкой, найден memoryFiles",
+     "where": "host/src/core/engine/memory.ts:8",
+     "why": "граница: недокументированное устройство харнеса без проверки",
+     "check": "проверка живого списка падает, если правило имени папки в новой версии SDK другое; сейчас проверки нет",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "граница",
+     "after": []
+    },
+    {
+     "id": "hostcore-engine-memory-2",
+     "what": "Файлы, убранные в сторону, удаляются, когда новая память легла на место",
+     "where": "host/src/core/engine/memory.ts:26",
+     "why": "без слепков: копии без хозяина копятся",
+     "check": "тест: после открытия из снимка файлов .aside-* в папках памяти нет (сейчас остаются)",
+     "size": "S",
+     "owner": "свободна",
+     "severity": "прочее",
+     "after": []
+    }
+   ]
+  }
+ ],
+ "council": {
+  "rounds": 0,
+  "scores": {
+   "neon": [],
+   "astra": [],
+   "fable": []
+  },
+  "dissent": ""
+ },
+ "facts": {
+  "journal": "журнал прода hz-ex44-2, 10 нояб. – 3 дек. 2026 (24 дня): стартов Host 44; запусков процессов 3090 (spawn 1634, attach 969, resume 480, fork 7); выходов процесса 91; failed 6; stop_late 49; правок документа 257; запросов 59 939, из них дольше 120 с — 6",
+  "probes": "четыре пробных теста на стенде Host (в ветку не вошли): прерывание хода agy при вопросе о разрешении — сессия остаётся busy; перевод харнеса у сессии в starting — 500 проверок документа за 68 мс; правка cwd посреди хода и подмена Host — перезапуска нет; сбой процесса с сообщением в очереди — новый процесс его не получил",
+  "measures": "файл разговора дня 49 МБ, 12 414 строк — чтение и разбор 204 мс; core.json 81 КБ, 114 сессий — запись с fsync 5,5 мс (до 13,7); раздел модуля разговора 4,9 МБ; самый большой разговор Claude 200 МБ из 2 560; папка версии agy 273 МБ"
+ }
+}
