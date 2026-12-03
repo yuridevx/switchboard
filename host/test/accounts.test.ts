@@ -658,6 +658,24 @@ describe("проба окон аккаунта", () => {
     await until(() => proc.inputs.some((i) => i.message.content === "Продолжай"), "сессия продолжила после сброса");
   });
 
+  // чьё: слово пользователя 3 дек. (бэклог, «окно 5 ч залипает на 100 %»): Claude перестал называть пять часов, а аккаунт отвечает
+  it("пять часов выбраны, проба аккаунта отвечает 200 и пяти часов не называет — окно снято: 0 % у машины и у флота, вызов сессии идёт на этот аккаунт", async () => {
+    const five = { [`${U}-status`]: "allowed", [`${U}-5h-utilization`]: "1", [`${U}-5h-reset`]: sec(T0 + 2 * HOUR) };
+    const api = await fleet({ [A]: { week: 0.4, hours: 40 } }, (_hit, n) => ({ headers: n === 1 ? five : windows({ week: 0.4, hours: 40 }) }));
+    liveCli();
+    const { s } = await st!.open("site", claude(OPUS));
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
+    // окно выбрано: годных аккаунтов нет
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(429);
+    expect(api.hits).toHaveLength(1);
+    const fresh = ((await st!.request("account.list", { to: "@laptop", fresh: true })).result as any).accounts as Array<{ limits: Array<{ name: string; used: number }> }>;
+    expect(api.hits).toHaveLength(2);
+    expect(fresh[0]!.limits.find((l) => l.name === "five_hour")).toMatchObject({ used: 0 });
+    expect(st!.services.of("keys.limits").at(-1)).toMatchObject({ name: A, limits: expect.arrayContaining([expect.objectContaining({ name: "five_hour", used: 0 })]) });
+    expect((await call(s.rec.sessionId, OPUS)).status).toBe(200);
+    expect(api.hits.map((h) => h.account)).toEqual([A, A, A]);
+  });
+
   // чьё: слово пользователя 16 нояб. — «надо сделать периодический перезапрос лимитов»
   it("неделя закрыта, человек сбросил лимиты, никто ничего не спрашивал — за срок обхода машина пробует закрытый аккаунт сама: окно открыто, сессия продолжает", async () => {
     const api = await fleet({ [A]: { week: 1, hours: 40 } }, () => ({ headers: windows({ week: 0.02, hours: 168 }) }));

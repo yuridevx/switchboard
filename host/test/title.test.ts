@@ -1,0 +1,47 @@
+// Заголовок сессии — один, у ядра (запись сессии). Модуль разговора своего заголовка не держит: то, как разговор назвал харнес,
+// он пишет в запись сессии. Источник — проблема владельца 3 дек.: «новый заголовок виден только после хода» — семь простаивающих
+// сессий показывали прежний заголовок после переименования: в строке вклад модуля перекрывал заголовок ядра.
+import { afterEach, describe, expect, it } from "vitest";
+import { make as chat } from "../src/modules/chat/chat.ts";
+import { stand, until, type Stand } from "../stand/index.ts";
+
+let st: Stand | undefined;
+afterEach(async () => {
+  await st?.stop();
+  st = undefined;
+});
+
+const CS = "site@laptop";
+/** Харнес отвечает на getSessionInfo этим заголовком разговора. */
+function named(s: Stand, info: () => unknown): void {
+  (s.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionInfo" ? info() : name === "getSessionMessages" ? [] : {}) });
+}
+const title = (s: Stand) => (s.link.rows(CS).at(-1)!.row as { title?: string }).title;
+
+describe("заголовок сессии", () => {
+  // чьё: слово пользователя 3 дек. (бэклог, «новый заголовок сессии виден только после её хода»)
+  it("после хода с заголовком харнеса session.update title виден в строке сразу, без нового хода", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    named(st, () => ({ summary: "Чинит шапку сайта" }));
+    await st.request("message", { to: CS, text: "почини шапку" });
+    await st.turn(CS, [], "сделано");
+    await until(() => title(st!) === "Чинит шапку сайта", "заголовок харнеса в строке");
+    expect(s.rec.title).toBe("Чинит шапку сайта");
+    expect((await st.request("session.update", { to: CS, patch: { title: "sbdev · дизайн: шапка" } })).ok).toBe(true);
+    expect(title(st)).toBe("sbdev · дизайн: шапка");
+    expect(s.row().title).toBe("sbdev · дизайн: шапка");
+  });
+
+  // чьё: код — у сессии, названной в её документе, заголовок один: сводка харнеса его не затирает
+  it("ход после переименования оставляет имя из документа сессии: сводка харнеса его не меняет", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    named(st, () => ({ summary: "Чинит шапку сайта" }));
+    expect((await st.request("session.update", { to: CS, patch: { title: "sbdev · дизайн: шапка" } })).ok).toBe(true);
+    await st.request("message", { to: CS, text: "почини шапку" });
+    await st.turn(CS, [], "сделано");
+    await st.proc(CS).settle();
+    expect(s.row().title).toBe("sbdev · дизайн: шапка");
+  });
+});

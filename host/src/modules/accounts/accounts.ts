@@ -654,6 +654,10 @@ export function make(): Module {
       const fresh = read(r.headers, t);
       if (Object.keys(fresh).length) seen.set(name, t);
       const was = book()[name];
+      // аккаунт ответил, а не отказал: пять часов, записанные выбранными, но в ответе не названные, уже не выбраны. Claude называет это окно не в каждом
+      // ответе (живой случай 3 дек.: пробы обновляли неделю, пяти часов не называли), и запись «выбрано» держала отвечающий аккаунт закрытым до срока сброса
+      const five = was?.limits[FIVE];
+      if (r.status < 400 && Object.keys(fresh).length && !fresh[FIVE] && five && five.used >= 1) fresh[FIVE] = { used: 0, resets: five.resets, at: t };
       // на диск — только когда числа изменились: вызовов много, окна меняются редко
       const changed = !!was && Object.entries(fresh).some(([n, w]) => was.limits[n]?.used !== w.used || was.limits[n]?.resets !== w.resets);
       if (changed) mark(name, (a) => void Object.assign(a.limits, fresh));

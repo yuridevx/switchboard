@@ -39,6 +39,22 @@ await check(async (t) => {
     return `вызовов ${mine.calls} · вход ${mine.input} · выход ${mine.output}`;
   });
 
+  await t.step("смена папки сессии: история читается та же и целиком, ход в новой папке дописывает тот же разговор", async () => {
+    // история — записи разговора флота, а не файл харнеса в папке сессии: переезд её не трогает
+    const was = await t.must("session.history", { to: s.callsign });
+    await s.turn(script(tool("Bash", { command: "mkdir -p moved" }), say("папка есть")));
+    await t.must("session.update", { to: s.callsign, patch: { cwd: `${s.cwd}/moved` } });
+    await s.turn(script(say(`переехала ${word}`)));
+    let now;
+    await t.wait("ход после переезда в истории того же разговора", async () => {
+      now = await t.must("session.history", { to: s.callsign, limit: 200 });
+      return now.records.some((r) => r.kind === "end" && r.text?.includes(`переехала ${word}`));
+    }, () => `записей в истории: ${now?.records.length ?? 0}`);
+    if (now.talk !== was.talk) throw new Error(`после переезда разговор другой: ${now.talk}, был ${was.talk}`);
+    if (now.records[0]?.seq !== 1 || !now.records.some((r) => r.kind === "in" && r.seq === 1)) throw new Error(`начало разговора после переезда не читается: первая запись — место ${now.records[0]?.seq}`);
+    return `разговор ${now.talk} · записей ${now.records.length}, до переезда ${was.records.length}`;
+  });
+
   await t.step("каталог без слов называет разговор сессии первым её разговором", async () => {
     const { talks } = await t.must("talk.find", { session: s.callsign });
     if (talks.length !== 1) throw new Error(`разговоров у сессии ${talks.length}, а она вела один`);

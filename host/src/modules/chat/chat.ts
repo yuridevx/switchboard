@@ -28,7 +28,7 @@ const MODELS_SHOWN = 12;
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
  *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
  *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; title?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string };
+type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
@@ -201,15 +201,13 @@ export function make(): Module {
     report(s, whole);
     merge(s, { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])], ...(result ? { result } : {}) });
     reach(s, "done", result);
-    // заголовок разговора: строка меняется, только если он сменился
+    // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает
+    if (s.spec.title) return;
     void s.sdk("getSessionInfo").then(
       (info) => {
         const title = (info as { customTitle?: string; summary?: string } | undefined)?.customTitle ?? (info as { summary?: string } | undefined)?.summary;
         // разговор, начатый командой, заголовка ещё не имеет: «/clear» — не заголовок
-        if (title && !(title.startsWith("/") && !title.includes(" ")) && title !== part(s).title && host.session(cs)) {
-          merge(s, { title });
-          s.sync();
-        }
+        if (title && !(title.startsWith("/") && !title.includes(" ")) && host.session(cs)) s.retitle(title);
       },
       () => {},
     );
@@ -280,10 +278,10 @@ export function make(): Module {
     },
     compose: () => ({ promptSuggestions: true }),
     row(s) {
-      const { unread = [], result, title } = part(s);
+      const { unread = [], result } = part(s);
       const busy = s.state === "busy" || s.state === "waiting";
       const now = busy ? doing.get(s.callsign)?.text : undefined;
-      return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(title ? { title } : {}), ...(now ? { doing: now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
+      return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(now ? { doing: now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
       async message({ to, text, files: attached, priority = "next", voice }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice }, ctx: Ctx) {
@@ -390,8 +388,6 @@ export function make(): Module {
           // ход кончился — слово человека этого хода следующему не достаётся
           said.delete(cs);
         }
-        // у очищенного разговора заголовка ещё нет
-        if (r.kind === "mark" && r.what === "clear") merge(s, { title: undefined });
       },
       live(s, l) {
         const cs = s.callsign;
