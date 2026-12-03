@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// alive — процесс с этим номером жив; зомби — мёртв.
+// alive — процесс с этим номером жив; зомби (Z) и уже вышедший, чья запись ещё не убрана (X), — мёртв.
 func alive(pid int) bool {
 	if syscall.Kill(pid, 0) != nil {
 		return false
@@ -20,7 +20,7 @@ func alive(pid int) bool {
 		return false
 	}
 	f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
-	return len(f) > 0 && f[0] != "Z"
+	return len(f) > 0 && f[0] != "Z" && f[0] != "X"
 }
 
 // waitGone — дождаться выхода процесса, и не своего потомка: pidfd становится читаемым, когда процесс вышел.
