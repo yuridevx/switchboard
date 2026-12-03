@@ -35,6 +35,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["документы", "live-docs.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   // скил проекта — документ: сессия получает его плагином Claude Code и зовёт штатным инструментом Skill
   ["скилы документов", "live-doc-skills.mjs", [fleet, device, machine], {}, "коробка", QUIET],
+  // проверяющие идут по определению четвёртого проекта коробки: автор и проверяющий — посты, порядок их шагов держат ворота проверки
+  ["проверяющие", "live-checkers.mjs", [fleet, device, machine], {}, "коробка", QUIET],
   ["страница в браузере", "live-page.mjs", [fleet, device, machine], {}, "коробка флот прод", QUIET],
   ["разделы страницы", "live-bar.mjs", [fleet, device, machine], {}, "коробка руками прод", QUIET],
   // шов со службой пушей браузера: она приняла пуш настоящей подписке; показ уведомления — пушем от самого браузера
