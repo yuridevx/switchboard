@@ -6,7 +6,10 @@ import { HEAD, type Held, LINE_MAX, type Note } from "@sb/protocol";
 /** Часть на странице — секция: блок (data-block) с именем (data-part). Её слова — строки содержимого по порядку: заголовки,
  *  подписи рисунка, абзацы; block — элемент части и есть секция. Часть на элементе без data-block — показ части другого документа
  *  или часть прежнего устройства: её слова — пояснение элемента (data-tip), а без пояснения — его текст одной строкой. */
-export type PagePart = { id: string; words: string; block: boolean; held?: Held; instead?: string; /** размер рисунка секции (viewBox): ширина самого широкого и высота самого высокого; нет — рисунка в секции нет */ wide?: number; tall?: number };
+export type PagePart = { id: string; words: string; block: boolean; held?: Held; instead?: string; /** размер рисунка секции (viewBox): ширина самого широкого и высота самого высокого; нет — рисунка в секции нет */ wide?: number; tall?: number;
+  /** пара «рисунок ↔ текст» секции: loose — подписи рисунка вне узла с пояснением (агент получает их строкой без связи);
+   *  echo — узлы, чьё пояснение лишь повторяет их подписи */
+  loose?: string[]; echo?: Array<{ tip: string; caps: string }> };
 /** Имя части для людей — заголовок её секции: первая строка-заголовок, а без неё — первая строка. */
 /** Строки секции без её заголовка: заголовок называют отдельно. */
 export const restOf = (words: string) => { const lines = words.split("\n"), at = Math.max(0, lines.findIndex((l) => /^#+ /.test(l))); return lines.filter((_, n) => n !== at); };
@@ -34,6 +37,10 @@ const plain = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, n:
   n[0] === "#" ? String.fromCodePoint(n[1] === "x" || n[1] === "X" ? parseInt(n.slice(2), 16) : Number(n.slice(1))) : ENTITY[n.toLowerCase()] ?? all);
 /** Текст страницы одной строкой: сущности — знаками, пробелы и переносы — одним пробелом. */
 const flat = (s: string) => plain(s).replace(/\s+/g, " ").trim();
+/** Слова строки для сверки подписи с пояснением: буквы и цифры, длиннее двух знаков, без регистра. */
+const wordsOf = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? []);
+/** Сколько новых слов пояснение должно добавить к подписям узла, чтобы не быть их повтором. */
+const ADDS = 3;
 /** Слова частей сравниваются без различий в пробелах. */
 export const same = (a: string, b: string) => flat(a) === flat(b);
 
@@ -47,9 +54,13 @@ export async function readPage(html: string): Promise<Page> {
   const open: Array<{ part: PagePart; lines?: string[] }> = [];
   // строка страницы: внутри открытой секции-части она — строка её слов, иначе — строка текста страницы
   const emit = (line: string) => { const secs = open.filter((o) => o.lines); if (secs.length) for (const o of secs) o.lines!.push(line); else out.push(line); };
+  // узлы рисунка с пояснением, чей элемент ещё открыт: подпись принадлежит ближайшему
+  const nodes: Array<{ tip: string; caps: string[] }> = [];
   const flush = (tag?: string) => {
     const t = flat(buf);
     buf = "";
+    // подпись рисунка внутри секции-части: у узла с пояснением — его подпись, иначе — подпись без пары
+    if (t && tag === "text" && svg > 0) { const node = nodes.at(-1); if (node) node.caps.push(t); else for (const o of open) if (o.lines) (o.part.loose ??= []).push(t); }
     if (t) emit(tag && /^h[1-4]$/.test(tag) ? `${"#".repeat(Number(tag[1]))} ${t}` : tag === "li" ? `- ${t}` : t);
   };
   const rw = new HTMLRewriter().on("*", {
@@ -87,8 +98,16 @@ export async function readPage(html: string): Promise<Page> {
         if (block) open.push((mine = { part, lines: tip ? [`· ${flat(tip)}`] : [] }));
         else if (!tip) open.push((mine = { part }));
       } else if (tip && !skip) emit(`  · ${flat(tip)}`);
+      // узел рисунка: элемент с пояснением внутри рисунка (svg уже посчитан); его подписи соберутся к закрытию
+      const node = tip && svg > 0 && !skip && !isSvg ? { tip: flat(tip), caps: [] as string[] } : null;
+      if (node) nodes.push(node);
       const close = () => {
         if (edge) flush(tag);
+        if (node) {
+          nodes.splice(nodes.indexOf(node), 1);
+          const caps = node.caps.join(" "), had = wordsOf(caps);
+          if (caps && [...wordsOf(node.tip)].filter((w) => !had.has(w)).length < ADDS) for (const o of open) if (o.lines) (o.part.echo ??= []).push({ tip: node.tip, caps });
+        }
         if (isSvg) svg--;
         if (isMd) md--; else if (isTitle) inTitle--; else if (hidden) skip--;
         if (mine) { if (mine.lines) mine.part.words = mine.lines.join("\n"); open.splice(open.indexOf(mine), 1); }
@@ -178,6 +197,10 @@ export function notesOf(p: Page, o: { must: Array<{ name: string; title: string 
     const size = `рисуй под поле карточки на телефоне — viewBox не шире ${CARD.w} и не выше ${CARD.h}`;
     if (!x.wide) notes.push({ sign: "рисунок", text: `в секции, которая ждёт слова, нет рисунка: человек проверяет рисунок, а не текст — нарисуй её смысл, строки оставь короткими подписями; ${size}`, part: x.id });
     if ((x.wide ?? 0) > CARD.w) notes.push({ sign: "ширина", text: `рисунок шириной ${x.wide} в секции, которая ждёт слова: ${size}, блоки шире ставь столбцом`, part: x.id });
+    // пара «рисунок ↔ текст»: человек смотрит рисунок, агент читает подписи и пояснения — расхождение ловит запись, а не человек
+    const q = (l: string[]) => l.slice(0, 3).map((c) => `«${cut(c)}»`).join(", ") + (l.length > 3 ? ` и ещё ${l.length - 3}` : "");
+    if (x.loose?.length) notes.push({ sign: "подпись", text: `${x.loose.length > 1 ? "подписи" : "подпись"} ${q(x.loose)} на рисунке — вне узла с пояснением: агент получает ${x.loose.length > 1 ? "их строками" : "её строкой"} без связи, человеку не на что нажать — внеси в узел (элемент с data-tip), к которому ${x.loose.length > 1 ? "они относятся" : "она относится"}, или дай узлу с ${x.loose.length > 1 ? "ними" : "ней"} своё пояснение`, part: x.id });
+    for (const e of (x.echo ?? []).slice(0, 3)) notes.push({ sign: "пояснение", text: `пояснение «${cut(e.tip)}» повторяет подпись узла «${cut(e.caps)}»: напиши, чего на рисунке не видно, — причину, условие, пример — или убери пояснение`, part: x.id });
     if ((x.tall ?? 0) > CARD.h) notes.push({ sign: "высота", text: `рисунок высотой ${x.tall} в секции, которая ждёт слова: ${size}; не входит — раздели секцию или вынеси подробности в рабочую`, part: x.id });
   }
   if (o.line.length > LINE_MAX) notes.push({ sign: "описание", text: `строка документа в индексе проекта — ${o.line.length} знаков при мере ${LINE_MAX}: описание (meta description) — одна строка, что документ несёт, а не его пересказ` });
