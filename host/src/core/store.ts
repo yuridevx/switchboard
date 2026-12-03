@@ -4,7 +4,7 @@
 // читают копией базы вместе с её журналом записи (host.db и host.db-wal), снятой отдельным процессом — командой на машине.
 // Синхронизация обычная (synchronous = normal): падение Host база переживает целиком; при отключении питания могут пропасть последние записи —
 // процессы сессий тогда тоже мертвы. Синхронизация каждой записи стоит 5 мс и держала бы весь Host.
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { EngineRecord, SessionState, Spec } from "@sb/protocol";
@@ -50,6 +50,9 @@ const SCHEMA = 1;
 /** Раздел модуля на машину — строка с пустым номером сессии. */
 const MACHINE = "";
 
+/** Начало метки, которую перенос оставляет на месте core.json (tools/host-db/move.mjs): Host прежней сборки, поставленный откатом, падает
+ *  на ней при чтении — до снятия процессов сессий. Метку и её пропуск убирает агент, когда в каталоге флота не останется сборок на файлах. */
+const MOVED = "перенесено в host.db";
 /** Хранилище не годится для старта: причина словами. */
 export class StoreError extends Error {}
 
@@ -60,8 +63,8 @@ export class Disk {
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true });
     // прежние файлы хранилища на месте: Host с пустой базой принял бы живые процессы сессий за чужие и снял их
-    const old = readdirSync(dir).filter((f) => f.endsWith(".json"));
-    if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает агент разовым скриптом tools/host-db/move.mjs при остановленном Host`);
+    const old = readdirSync(dir).filter((f) => f.endsWith(".json") && !(f === "core.json" && readFileSync(join(dir, f), "utf8").startsWith(MOVED)));
+    if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает сторож tools/host-db/move.mjs, его ставит агент`);
     this.db = new DatabaseSync(join(dir, "host.db"));
     try {
       this.db.exec("pragma busy_timeout = 0; pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = normal");
