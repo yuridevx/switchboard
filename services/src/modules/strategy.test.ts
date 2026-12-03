@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KeyRow, PlanAccount } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
 import { list } from "./clock/clock.ts";
-import { WEEK, weeks } from "./strategy/strategy.ts";
+import { addMonth, BURN, WEEK, weeks } from "./strategy/strategy.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -100,5 +100,87 @@ describe("план подписок: аккаунт в плане", () => {
     await ok(week(s, D0 + 36 * HOUR, D0));
     await ok(s.ask("strategy.set", { account: A, on: true }));
     expect(await list(s.env, s.fleet, "strategy")).toEqual([]);
+  });
+});
+
+// Цикл «платёж и сразу кенсел». Источник: слово пользователя 3 дек. 2026 — «кенсел + 6 недель за 31 день и отображение до какого числа биллинг,
+// где кенсел, где платёж»; дизайн docs/designs/plan-cancel, принят словом «делай».
+describe("план подписок: платёж и кенсел", () => {
+  /** Сброс недели — 9 дек. 2026, 12:00 UTC; платёж — за 36 часов до него: месяц оплаты — 31 день. */
+  const R = Date.UTC(2026, 11, 9, 12), PAY = R - BURN, PAID = Date.UTC(2027, 0, 8, 0);
+  const paidFleet = async () => {
+    const s = await fleet([A, B]);
+    now(PAY + HOUR);
+    await ok(week(s, R, PAY + HOUR));
+    await ok(s.ask("strategy.set", { account: A, on: true, since: PAY }));
+    return s;
+  };
+
+  // слово пользователя: шесть недель за 31 день
+  it("6 · платёж за 36 ч до сброса, месяц 31 день: оплачено до того же числа следующего месяца; с платежа до конца оплаты — шесть окон, последнее кончается в «оплачено до»", async () => {
+    expect(addMonth(PAY)).toBe(PAID);
+    expect(PAID - PAY).toBe(31 * DAY);
+    // 31 января: февраль короче — последний день месяца
+    expect(addMonth(Date.UTC(2027, 0, 31, 5))).toBe(Date.UTC(2027, 1, 28, 5));
+    const s = await paidFleet();
+    const p = await plan(s);
+    expect(p.paid).toBe(PAID);
+    const month = p.windows.filter((w) => w.to > PAY && w.from < PAID);
+    expect(month).toHaveLength(6);
+    expect(month[0]!.to).toBe(R);
+    expect(month.slice(1, 5).every((w) => w.to - w.from === WEEK)).toBe(true);
+    expect(month[5]).toEqual({ from: R + 4 * WEEK, to: PAID });
+    expect(PAID - (R + 4 * WEEK)).toBe(BURN);
+  });
+
+  // слово пользователя: где платёж — за 36 часов до сброса недели, а не в час конца оплаты
+  it("7 · конец оплаты через 36 ч после сброса: платёж через 4 дня — за 36 ч до следующего сброса; между концом оплаты и платежом окон нет; дальше — прогноз недель", async () => {
+    const s = await paidFleet();
+    const p = await plan(s);
+    expect(p.pay).toBe(PAID + 4 * DAY);
+    expect(p.pay).toBe(R + 5 * WEEK - BURN);
+    expect(p.windows.some((w) => w.from < p.pay! && w.to > PAID)).toBe(false);
+    expect(p.windows.find((w) => w.from === p.pay)).toEqual({ from: p.pay, to: R + 5 * WEEK });
+    for (const w of p.windows) expect(w.to).toBeGreaterThan(w.from);
+  });
+
+  // решение дизайна: час платежа прошёл — отметка стоит до своего сброса, потом на неделю позже
+  it("8 · час платежа прошёл, платежа нет: до сброса час тот же; после сброса — на неделю позже; оплата кончилась — окон до неё в прошлом не больше двух недель", async () => {
+    const s = await paidFleet();
+    const first = R + 5 * WEEK - BURN;
+    now(first + HOUR);
+    expect((await plan(s)).pay).toBe(first);
+    now(R + 5 * WEEK + HOUR);
+    const p = await plan(s);
+    expect(p.pay).toBe(first + WEEK);
+    expect(p.paid).toBe(PAID);
+    // новый платёж: срок и час платежа — от него
+    await ok(s.ask("strategy.set", { account: A, on: true, since: first + WEEK }));
+    const q = await plan(s);
+    expect(q.paid).toBe(addMonth(first + WEEK));
+    expect(q.pay).toBeGreaterThan(q.paid!);
+  });
+
+  // запись аккаунта: одно новое число, его читают машины в списке ключей
+  it("9 · «оплачено до» лежит в записи аккаунта: в keys.list — paid, машинам кадр на каждый новый платёж; без since срок остаётся; новый токен его не стирает; вне плана — срока нет; в плане без платежа — недели как раньше, paid и pay нет", async () => {
+    const s = await paidFleet();
+    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
+    expect(await key(s)).toMatchObject({ strategy: true, paid: PAID });
+    const base = told();
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    expect(told()).toBe(base);
+    expect((await key(s)).paid).toBe(PAID);
+    await ok(s.ask("strategy.set", { account: A, on: true, since: PAY + DAY }));
+    expect(told()).toBe(base + 1);
+    expect((await key(s)).paid).toBe(PAID + DAY);
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new2" }));
+    expect(await key(s)).toMatchObject({ strategy: true, paid: PAID + DAY, tail: "new2" });
+    await ok(s.ask("strategy.set", { account: A, on: false }));
+    expect((await key(s)).paid).toBeUndefined();
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    expect(await plan(s)).toEqual({ account: A, on: true, windows: weeks(R, PAY + HOUR) });
+    // since вне плана платёж не пишет
+    await ok(s.ask("strategy.set", { account: B, on: false, since: PAY }));
+    expect((await key(s, B)).paid).toBeUndefined();
   });
 });

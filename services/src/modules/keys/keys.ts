@@ -22,9 +22,9 @@ const SCHEMA = [
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-/** channels — режимы каналов аккаунта (канал не записан — по счёту); strategy — аккаунт Claude стоит в плане подписок (в старой записи — окно: читается как «в плане»);
+/** channels — режимы каналов аккаунта (канал не записан — по счёту); strategy — аккаунт Claude стоит в плане подписок; paid — до какого часа оплачена его подписка (пишет план);
  *  since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: unknown; since?: number };
+type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; since?: number };
 /** Куда подключён проект — как лежит в записи. */
 type Route = { accounts: string[]; strategy?: boolean };
 type Stored = { name: string; provider: string; value: string; base: string | null; at: number; opts: string | null };
@@ -205,13 +205,13 @@ const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.f
 /** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
 /** Настройки аккаунта — только в список ключей. */
-const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true } : {}) } : {});
+const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true, ...(optsOf(s).paid ? { paid: optsOf(s).paid } : {}) } : {}) } : {});
 const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: "keys", ...(c.trace ? { trace: c.trace } : {}) }, "host");
 
 /* ===== Вход для соседа: план подписок ===== */
 
-/** Аккаунт Claude глазами плана: режимы каналов, в плане ли он, и окно недели — как его последней назвала любая машина. */
-export type ClaudeAccount = { name: string; channels: Record<"fable" | "other", ChannelUse>; strategy?: boolean; week?: { used: number; resets?: number; at: number } };
+/** Аккаунт Claude глазами плана: режимы каналов, в плане ли он, до какого часа оплачен, и окно недели — как его последней назвала любая машина. */
+export type ClaudeAccount = { name: string; channels: Record<"fable" | "other", ChannelUse>; strategy?: boolean; paid?: number; week?: { used: number; resets?: number; at: number } };
 export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAccount[]> {
   const d = db(env, fleet);
   const [rows, weeks] = await Promise.all([d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, CLAUDE), d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE win = 'seven_day'")]);
@@ -221,13 +221,15 @@ export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAcc
   });
 }
 
-/** Аккаунт в плане подписок или вне его. Режимы каналов план не трогает. Машинам — кадр, если запись сменилась. */
-export async function lead(env: Env, fleet: string, w: Outside, name: string, on: boolean): Promise<void> {
+/** Аккаунт в плане подписок или вне его; paid — до какого часа оплачена его подписка: не назван — записанный остаётся, вне плана его нет.
+ *  Режимы каналов план не трогает. Машинам — кадр, если запись сменилась. */
+export async function lead(env: Env, fleet: string, w: Outside, name: string, on: boolean, paid?: number): Promise<void> {
   const d = db(env, fleet);
   const s = await d.first<Stored>(`${SELECT} WHERE keys.provider = ? AND keys.name = ?`, CLAUDE, name);
-  if (!s || !!optsOf(s).strategy === on) return;
-  const { strategy: _was, ...rest } = optsOf(s);
-  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(on ? { strategy: true } : {}) } satisfies Opts));
+  if (!s) return;
+  const { strategy: was, paid: before, ...rest } = optsOf(s), next = on ? (paid ?? before) : undefined;
+  if (!!was === on && before === next) return;
+  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(on ? { strategy: true, ...(next ? { paid: next } : {}) } : {}) } satisfies Opts));
   await told({ platform: w.platform, fleet });
 }
 
@@ -343,7 +345,7 @@ export const keys: Module = {
         ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
         // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и план подписок — у аккаунта Claude
         ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
-        ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: true } : {}), since: i.value !== undefined ? now : before.since } : {}),
+        ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: true, ...(before.paid ? { paid: before.paid } : {}) } : {}), since: i.value !== undefined ? now : before.since } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
       const who = i.name.split("@")[0];

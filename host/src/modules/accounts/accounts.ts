@@ -195,7 +195,7 @@ export function make(): Module {
           for (const k of rows) {
             const was = all[k.name];
             // хвост значения сменился — токен новый: аккаунт снова в выборе
-            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), kind: kindOfRow(k), channels: k.channels, strategy: !!k.strategy || undefined, tail: k.tail });
+            const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), kind: kindOfRow(k), channels: k.channels, strategy: !!k.strategy || undefined, paid: k.paid, tail: k.tail });
             // окна — общие для флота: что другая машина видела позже, то и верно
             for (const l of k.limits ?? []) {
               const at = l.at ?? 0;

@@ -1,11 +1,13 @@
-// Живая проверка плана подписок: node tools/fleet/live-strategy.ts <флот> <устройство>
+// Живая проверка плана подписок: node tools/fleet/live-strategy.ts <флот> <устройство> <машина>
 // Свойство потока между частями: аккаунт, поставленный в план, получает отметку в списке ключей — её читают машины; план читается инструментом MCP,
 // как его читает сессия из чата; режимы каналов аккаунта ставит человек — план их не трогает; вне плана аккаунт остаётся в ответе плана.
-// Подписка аккаунта в плане — $200 весь месяц: счетов и шагов в биллинге у плана нет, окна — недели лимита от часа сброса, который называет Claude.
+// Цикл аккаунта в плане — «платёж и сразу кенсел»: записанный платёж даёт «оплачено до» в списке ключей и в ответе плана; машина тратит лимит
+// аккаунта к концу оплаты, а после него аккаунт не берёт. Окна — недели лимита от часа сброса, который называет Claude.
 import { CLAUDE } from "@sb/protocol";
 import { check } from "./harness.mjs";
+import { say, turn } from "./turn.mjs";
 
-const WEEK = 7 * 24 * 3_600_000;
+const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 
 await check(async (t) => {
   /** Вызов инструмента сервера MCP флота: ответ — объект из текста ответа; отказ — исключение с его текстом. */
@@ -26,6 +28,9 @@ await check(async (t) => {
     return `окон ${p.windows.length}, сброс ${new Date(cur.to).toISOString().slice(0, 16)}`;
   };
   let account = "";
+  const machine = "@" + t.machine;
+  /** Срок траты недели аккаунта, как его называет машина. */
+  const dueOf = async (name: string): Promise<number | undefined> => (await t.must("account.list", { to: machine })).accounts.find((a: any) => a.name === name)?.limits.find((l: any) => l.name === "seven_day")?.due;
 
   await t.step("аккаунт поставлен в план: в ответе плана on, в списке ключей — отметка плана; окна — недели лимита", async () => {
     account = (await t.must("keys.list", {})).keys.find((k: any) => k.protocol === CLAUDE)?.name ?? "";
@@ -53,10 +58,59 @@ await check(async (t) => {
     return `было «${before}», стало «first»`;
   });
 
-  await t.step("аккаунт убран из плана: отметки в списке ключей нет, в ответе плана он остался со своими окнами", async () => {
+  await t.step("платёж записан: «оплачено до» — в списке ключей и в ответе плана; час платежа — после конца оплаты, в днях между ними окон нет", async () => {
+    // платёж был 29 дней назад: оплачено ещё день-два
+    const since = Date.now() - 29 * DAY;
+    await t.must("strategy.set", { account, on: true, since });
+    const k = await keyOf(account), p = await planOf(account);
+    if (!k.paid || k.paid !== p.paid) throw new Error("срок оплаты расходится: " + JSON.stringify({ key: k.paid, plan: p.paid }));
+    if (k.paid <= Date.now() || k.paid - since < 28 * DAY || k.paid - since > 31 * DAY) throw new Error("оплачено не на месяц от платежа: " + new Date(k.paid).toISOString());
+    if (!p.windows.length) return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}; час сброса недели Claude ещё не назвал — часа платежа нет`;
+    if (!(p.pay >= p.paid)) throw new Error("час платежа раньше конца оплаты: " + JSON.stringify({ paid: p.paid, pay: p.pay }));
+    if (p.windows.some((w: any) => w.from < p.pay && w.to > p.paid)) throw new Error("окно в днях без подписки: " + JSON.stringify(p.windows));
+    return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}, платёж ${new Date(p.pay).toISOString().slice(0, 16)}`;
+  });
+
+  await t.step("машина тратит лимит аккаунта к концу оплаты: срок его недели — «оплачено до», если сброс не раньше", async () => {
+    const paid = (await keyOf(account)).paid;
+    let seen = "";
+    await t.wait("срок недели у машины — не позже конца оплаты", async () => {
+      const due = await dueOf(account);
+      seen = `срок ${due ? new Date(due).toISOString() : "—"}, оплачено до ${new Date(paid).toISOString()}`;
+      return !!due && due <= paid;
+    }, () => seen);
+    const due = (await dueOf(account))!;
+    return due === paid ? "срок — конец оплаты" : `сброс недели раньше конца оплаты: срок ${new Date(due).toISOString().slice(0, 16)}`;
+  });
+
+  await t.step("оплата кончилась: новая сессия этот аккаунт не берёт — в строке выбора его нет среди кандидатов", async () => {
+    const others = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === CLAUDE && k.name !== account).map((k: any) => k.name);
+    if (!others.length) throw new Error("у флота один аккаунт Claude: сессии некуда идти");
+    // платёж был сорок дней назад: оплата кончилась
+    await t.must("strategy.set", { account, on: true, since: Date.now() - 40 * DAY });
+    const paid = (await keyOf(account)).paid;
+    if (!(paid < Date.now())) throw new Error("оплата не в прошлом: " + new Date(paid).toISOString());
+    const models = (await t.must("keys.models", { name: CLAUDE })).models;
+    const model = process.env.SB2_CLAUDE_MODEL ?? models.find((m: any) => /haiku/i.test(m.id))?.id;
+    if (!model) throw new Error("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
+    const s = await t.session({ name: "paid", key: CLAUDE, model, prompt: turn(say("ok")) });
+    let seen = "строки нет";
+    const row = await t.wait(`строка ${s.callsign}: аккаунт`, async () => {
+      const r = await s.row();
+      seen = r ? `${r.state}, аккаунт ${r.account ?? "—"}` : "строки нет";
+      return r?.state === "idle" && r.account && r;
+    }, () => seen);
+    if (row.account === account) throw new Error(`сессия пошла на ${account}, чья оплата кончилась`);
+    const route = (await t.must("machine.journal", { to: machine, session: s.callsign, limit: 200 })).lines.find((l: any) => l.msg === "route" && Array.isArray(l.candidates));
+    if (!route) throw new Error("строки выбора у сессии нет");
+    if (route.candidates.some((c: any) => c.account === account)) throw new Error("аккаунт без оплаты среди кандидатов: " + JSON.stringify(route.candidates.map((c: any) => c.account)));
+    return `сессия на ${row.account}; кандидатов ${route.candidates.length}, ${account} среди них нет`;
+  });
+
+  await t.step("аккаунт убран из плана: отметки и срока оплаты в списке ключей нет, в ответе плана он остался со своими окнами", async () => {
     await t.must("strategy.set", { account, on: false });
     const k = await keyOf(account), p = await planOf(account);
-    if (k.strategy || p.on) throw new Error("аккаунт всё ещё в плане: " + JSON.stringify({ strategy: k.strategy, on: p.on }));
+    if (k.strategy || k.paid || p.on || p.paid) throw new Error("аккаунт всё ещё в плане: " + JSON.stringify({ strategy: k.strategy, paid: k.paid, on: p.on }));
     return `отметка снята; ${weeks(p)}`;
   });
 });

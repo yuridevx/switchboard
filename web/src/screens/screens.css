@@ -842,3 +842,20 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
 }
+
+/* план: до какого числа оплачено, кенсел, дни без подписки, платёж */
+.cal-paid { margin-left: auto; flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11.5px; font-style: normal; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; cursor: pointer; }
+.cal-paid:hover, .cal-paid.sel { background: var(--surface-2); color: var(--mantine-color-text); }
+.cal-paid.none, .cal-paid.out { color: var(--st-failed); font-weight: 600; }
+.gl-dark { position: absolute; bottom: 19px; height: 22px; z-index: 1; box-sizing: border-box; border-top: 1px dashed var(--st-failed); border-bottom: 1px dashed var(--st-failed); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--st-failed) 22%, transparent) 0 2px, transparent 2px 6px); cursor: pointer; }
+.gl-dark.sel { outline: 2.5px solid var(--mantine-color-text); }
+.gl-mark { position: absolute; top: 4px; bottom: 15px; z-index: 5; width: 0; border-left: 2px solid var(--st-failed); font-style: normal; cursor: pointer; }
+.gl-mark b { position: absolute; top: -2px; left: -9px; width: 16px; height: 16px; border-radius: 50%; background: var(--st-failed); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.gl-mark.pay { border-left-color: var(--st-idle); } .gl-mark.pay b { background: var(--st-idle); }
+.gl-mark.pay.late b { outline: 2px solid var(--st-waiting); }
+.gl-mark.sel b, .gl-mark:hover b { outline: 2px solid var(--mantine-color-text); }
+.cal-legend .gl-mark { position: relative; top: 0; display: inline-block; width: 16px; height: 16px; border: 0; cursor: default; } .cal-legend .gl-mark b { top: 0; left: 0; }
+.cal-legend .gl-dark { position: static; display: inline-block; width: 22px; height: 12px; cursor: default; }
+.cal-info .mantine-TextInput-root { width: 190px; }
+.cal-day { overflow: hidden; }
+@media (max-width: 860px) { .cal-day b { font-size: 0; } .cal-day.wk b, .cal-day.today b { font-size: 11px; } .cal-day { overflow: visible; } }
