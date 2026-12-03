@@ -42,6 +42,10 @@ func TestMain(m *testing.M) {
 			}
 			main()
 			return
+		case a == "run":
+			// Keeper отдельным процессом: папка флота — SB_HOME, пределы — как в работе
+			main()
+			return
 		case a == "version":
 			fmt.Println(os.Getenv("KEEPER_TEST_VERSION"))
 			return
@@ -274,6 +278,7 @@ type fleet struct {
 	closeWith  string // закрыть новое соединение этим словом
 	pongs      int    // сколько ping подтвердить pong; дальше вместо pong — кадр: соединение есть, но сеть его не подтверждает. -1 — все
 	planRefuse string
+	planHold   chan struct{} // придержать ответ на следующий вопрос о плане, пока канал не закрыт
 	redeem     func(f map[string]any) map[string]any
 }
 
@@ -310,12 +315,14 @@ func newFleet(t *testing.T) *fleet {
 func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 	var in map[string]any
 	json.NewDecoder(r.Body).Decode(&in)
+	var hold chan struct{}
 	f.mu.Lock()
 	f.auth = append(f.auth, r.Header.Get("authorization"))
 	out := map[string]any{"type": "reply", "id": in["id"], "ok": true, "trace": in["trace"]}
 	switch in["type"] {
 	case "builds.plan":
 		f.asks = append(f.asks, in)
+		hold, f.planHold = f.planHold, nil
 		if f.planRefuse != "" {
 			out["ok"], out["error"] = false, f.planRefuse
 		} else {
@@ -335,7 +342,25 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Unlock()
 	f.b.ring()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-r.Context().Done(): // спросивший ушёл: отвечать некому
+			return
+		}
+	}
 	json.NewEncoder(w).Encode(out)
+}
+
+// holdPlan — рычаг «два плана наоборот»: ответ на следующий вопрос о плане придержан, в нём — план флота на момент вопроса. Возврат
+// отпускает ответ: тест зовёт его после ответа на более поздний вопрос — старый план приходит Keeper позже нового.
+func (f *fleet) holdPlan() (release func()) {
+	ch := make(chan struct{})
+	f.locked(func() { f.planHold = ch })
+	var once sync.Once
+	release = func() { once.Do(func() { close(ch) }) }
+	f.t.Cleanup(release)
+	return release
 }
 
 func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
@@ -557,6 +582,80 @@ func (s *stand) startWith(tn tuning) keeperHandle {
 		}
 	})
 	return k
+}
+
+// ranKeeper — Keeper отдельным процессом: его можно снять и остановить так, как это делает ОС.
+type ranKeeper struct {
+	cmd    *exec.Cmd
+	exited chan struct{} // закрыт: процесс вышел, код — в cmd.ProcessState
+}
+
+// run — Keeper отдельным процессом на папке стенда: команда run этого тестового файла. Возврат — когда он на связи с флотом и Host
+// работает: запись procs/host.json держатель пишет раньше, чем Keeper называет Host работающим.
+func (s *stand) run() *ranKeeper {
+	s.t.Helper()
+	s.until("флот дочитал прежнее соединение", func() bool { return !s.f.online() })
+	hellos := s.f.hellosN()
+	cmd := exec.Command(self(), "run")
+	cmd.Env = append(os.Environ(), "SB_HOME="+s.home)
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	r := &ranKeeper{cmd: cmd, exited: make(chan struct{})}
+	go func() { cmd.Wait(); close(r.exited) }()
+	s.t.Cleanup(func() { cmd.Process.Kill(); <-r.exited })
+	s.until("Keeper на связи, Host запущен", func() bool { return s.f.hellosN() > hellos && s.f.saidHas("env") })
+	// Host сказал своё слово раньше, чем Keeper подключился к его держателю: готовность — ответ Keeper о состоянии
+	for {
+		res, _ := s.f.ask(map[string]any{"type": "keeper.state", "id": "ready"})["result"].(map[string]any)
+		if h, _ := res["host"].(map[string]any); h["state"] == "running" {
+			return r
+		}
+	}
+}
+
+// stranger — чужой процесс на порту прежнего держателя: слушает TCP, постучавшему не отвечает и закрывает соединение.
+type stranger struct {
+	ln   net.Listener
+	port int
+}
+
+// alive — чужой слушатель принимает соединения.
+func (x *stranger) alive() bool {
+	c, err := net.Dial("tcp", x.ln.Addr().String())
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// reboot — рычаг «перезагрузка машины»: Keeper снят без остановки, держатели и их процессы — без прощания; записи procs/ остаются
+// такими, какими их оставила прежняя загрузка. На порту записи Host слушает чужой процесс.
+func (s *stand) reboot(k *ranKeeper) *stranger {
+	s.t.Helper()
+	k.cmd.Process.Kill()
+	waitChan(s.t, "Keeper снят", k.exited)
+	killHolders(s.home)
+	h, ok := heldOf(s.home, "host")
+	if !ok {
+		s.t.Fatal("перезагрузка: запись procs/host.json не осталась")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.Port))
+	if err != nil {
+		s.t.Fatalf("перезагрузка: порт записи Host не занять: %v", err)
+	}
+	s.t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	return &stranger{ln: ln, port: h.Port}
 }
 
 type heldFile struct {
