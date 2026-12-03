@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -567,15 +568,24 @@ func TestHolderProtocol(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
 	f := newFleet(t)
-	h, exited := holdApp(t, home, "site@win", "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said")
-	// вывод до первого хозяина: процесс записал больше трубы — держатель прочитал начало без хозяина
-	f.b.until(t, "процесс напечатал", func() bool { return f.saidHas("printed") })
+	h, exited := holdApp(t, home, "site@win", "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=flood", "KEEPER_TEST_FLOOD=1048576")
+	// вывод до первого хозяина: процесс записал больше трубы — держатель прочитал его без хозяина
+	f.b.until(t, "процесс напечатал", func() bool { return f.saidHas("flooded") })
 	o, hello := attachHeld(t, h)
 	if hello.Pid != h.Pid || hello.Buffered == 0 {
 		t.Fatalf("hello: %+v, файл: %+v", hello, h)
 	}
-	if out, _ := o.read("app start"); !strings.Contains(out, "app start") {
-		t.Fatalf("накопленный вывод: %q", out)
+	// накопленный вывод цел: строка о старте и все строки потока по порядку номеров
+	last := fmt.Sprintf("flood %08d ", 1048576/floodLine-1)
+	out, _ := o.read(last + strings.Repeat("x", floodLine-16) + "\n")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if !strings.HasPrefix(lines[0], "app start") || len(lines) != 1+1048576/floodLine {
+		t.Fatalf("накопленный вывод: строк %d, первая %q", len(lines), lines[0])
+	}
+	for i, l := range lines[1:] {
+		if !strings.HasPrefix(l, fmt.Sprintf("flood %08d ", i)) {
+			t.Fatalf("строка %d потока: %q", i, l[:20])
+		}
 	}
 	putFrame(o.c, 'i', []byte("раз\n"))
 	if out, _ := o.read("echo раз"); !strings.Contains(out, "echo раз") {

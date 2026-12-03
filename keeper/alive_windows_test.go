@@ -1,6 +1,11 @@
 package main
 
-import "golang.org/x/sys/windows"
+import (
+	"os/exec"
+	"syscall"
+
+	"golang.org/x/sys/windows"
+)
 
 // alive — процесс с этим номером жив.
 func alive(pid int) bool {
@@ -21,4 +26,9 @@ func waitGone(pid int) {
 	}
 	defer windows.CloseHandle(h)
 	windows.WaitForSingleObject(h, windows.INFINITE)
+}
+
+// ownSession — процесс уходит в свою группу процессов, без окна.
+func ownSession(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
