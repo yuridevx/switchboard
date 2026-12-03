@@ -209,15 +209,20 @@ func (h *held) why() string {
 	return s
 }
 
-// hostRecord — запись procs/host.json; false — её нет или она не о держателе Keeper.
+// hostFile — файл записи о держателе Host; имя — из договора.
+func (k *Keeper) hostFile() string {
+	return filepath.Join(k.home, "procs", wire.WireProcFileRecord(wire.WireProcRecord{Id: "host"}))
+}
+
+// hostRecord — запись о держателе Host; false — её нет или она не о держателе Keeper.
 func (k *Keeper) hostRecord() (wire.WireProcRecord, bool) {
 	var r wire.WireProcRecord
-	b, err := os.ReadFile(filepath.Join(k.home, "procs", "host.json"))
+	b, err := os.ReadFile(k.hostFile())
 	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper"
 }
 
-// sweep — уборка procs перед тем, как записи читают: записи по договору, чьи держатели мертвы (убиты без уборки, прежняя загрузка), и
-// файлы замков без записи. Жив ли держатель, говорит замок записи.
+// sweep — уборка procs перед тем, как записи читают: записи по договору, чьи держатели мертвы (убиты без уборки, прежняя загрузка).
+// Жив ли держатель, говорит замок записи.
 func (k *Keeper) sweep() {
 	for _, r := range hold.Sweep(filepath.Join(k.home, "procs")) {
 		k.note("proc_swept", "id", r.Id, "holder", r.Holder, "pid", r.Pid, "why", "держателя записи нет: замок записи свободен или запись прежней загрузки — запись убрана")
@@ -274,7 +279,7 @@ func (k *Keeper) clearHost() error {
 	if r.Proto == wire.WireHoldProto {
 		k.sweep()
 	} else {
-		os.Remove(filepath.Join(k.home, "procs", "host.json"))
+		os.Remove(k.hostFile())
 	}
 	return nil
 }

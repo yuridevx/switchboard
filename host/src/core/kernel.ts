@@ -441,10 +441,11 @@ export class Kernel {
     const work = [
       ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map((f) => this.killOrphan(f)),
       ...live.map(async (s) => {
-        // запись прежней сборки лежит под позывным, нынешней — под постоянным номером сессии
-        const why = foreign.get(s.rec.serial) ?? foreign.get(s.callsign);
-        if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
+        // запись по договору главнее чужой: от прежнего держателя мог остаться неубранный файл. Запись прежней сборки лежит под
+        // позывным, нынешней — под постоянным номером сессии
         const held = files.find((f) => f.id === s.rec.serial);
+        const why = held ? undefined : (foreign.get(s.rec.serial) ?? foreign.get(s.callsign));
+        if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
         quiet(s.launch(held ? "attach" : "resume"));
         await s.settled();
         // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора

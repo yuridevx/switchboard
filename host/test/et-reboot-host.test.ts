@@ -14,7 +14,7 @@ const NAMES = ["first", "site"];
 
 describe("эталон перехода: Host после перезагрузки машины", () => {
   it("запись прежней загрузки пропущена: к её порту Host не подключается, сессия возобновлена ровно одним новым запуском, чужой слушатель цел", async () => {
-    const holders = Object.assign(new FakeHolders(), { v2: true });
+    const holders = new FakeHolders();
     const st = keep(await stand({ holders }));
     const sids: Record<string, string> = {};
     for (const name of NAMES) {

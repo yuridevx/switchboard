@@ -372,22 +372,15 @@ func Check(dir string, r wire.WireProcRecord) bool {
 	return false
 }
 
-// Sweep — уборка procs: записи по договору, чьи держатели мертвы, и файлы замков без записи. Возврат — убранные записи. Запись другого
-// протокола не трогается: замка у неё нет, по ней ничего не доказать.
+// Sweep — уборка procs: записи по договору, чьи держатели мертвы. Возврат — убранные записи. Запись другого протокола не трогается: замка
+// у неё нет, по ней ничего не доказать. Файл замка без записи не трогается тоже: так выглядит и держатель, который стартует, — он берёт
+// замок до записи о себе.
 func Sweep(dir string) (gone []wire.WireProcRecord) {
 	names, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 	for _, name := range names {
 		var r wire.WireProcRecord
 		if b, err := os.ReadFile(name); err == nil && json.Unmarshal(b, &r) == nil && r.Proto == wire.WireHoldProto && !Check(dir, r) {
 			gone = append(gone, r)
-		}
-	}
-	// замок без записи: держатель убит между замком и записью либо запись убрали без него; занятый — держатель жив
-	locks, _ := filepath.Glob(filepath.Join(dir, "*.lock"))
-	for _, name := range locks {
-		if l, err := lockFile(name); err == nil {
-			l.Close()
-			os.Remove(name)
 		}
 	}
 	return gone

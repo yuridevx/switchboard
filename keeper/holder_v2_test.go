@@ -460,8 +460,9 @@ func TestRecordLockTellsWhetherHolderLives(t *testing.T) {
 	}
 }
 
-// Уборка procs: запись прежней загрузки и файл замка без записи убраны; запись живого держателя и запись прежнего протокола — на месте.
-func TestSweepRemovesDeadRecordsAndOrphanLocks(t *testing.T) {
+// Уборка procs: запись прежней загрузки убрана с её замком; запись живого держателя, запись прежнего протокола и файл замка без записи
+// (так выглядит стартующий держатель) — на месте.
+func TestSweepRemovesDeadRecordsOnly(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
 	procs := filepath.Join(home, "procs")
@@ -484,12 +485,12 @@ func TestSweepRemovesDeadRecordsAndOrphanLocks(t *testing.T) {
 	if len(swept) != 1 || swept[0].Id != stale.Id {
 		t.Fatalf("убраны записи %+v — ждали одну, прежней загрузки", swept)
 	}
-	for _, file := range []string{staleFile, staleLock, orphan} {
+	for _, file := range []string{staleFile, staleLock} {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Errorf("%s остался после уборки: %v", filepath.Base(file), err)
 		}
 	}
-	for _, file := range []string{old, filepath.Join(procs, wire.WireProcFileRecord(live)), filepath.Join(procs, wire.WireProcFileLock(live))} {
+	for _, file := range []string{old, orphan, filepath.Join(procs, wire.WireProcFileRecord(live)), filepath.Join(procs, wire.WireProcFileLock(live))} {
 		if _, err := os.Stat(file); err != nil {
 			t.Errorf("%s убран уборкой: %v", filepath.Base(file), err)
 		}
