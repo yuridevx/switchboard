@@ -55,7 +55,7 @@ function talkRow(fleet: string, machine: string, line: string): string | null {
   if (!got.success) return null;
   const r = got.data;
   // текст записи — для поиска: слова реплики; у ответа модели — её текстовые части
-  const text = r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") : (r.text ?? "");
+  const text = r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") : "text" in r ? (r.text ?? "") : "";
   const own = r.kind === "out" ? { project: r.project ?? "", harness: r.harness, model: r.model ?? "", account: r.account ?? "" } : { project: "", harness: "", model: "", account: "" };
   return JSON.stringify({ fleet, talk: r.talk, seq: r.seq, at: r.at / 1000, kind: r.kind, session: r.session, machine, ...own, text, data: JSON.stringify(r) });
 }

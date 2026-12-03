@@ -719,7 +719,7 @@ export function createMock(o: MockOptions = {}) {
       if (f.dry) return out;
       live.delete(c);
       // записи остаются на своих местах: их скрывает отметка — «открыт до записи перед сообщением» или очистка
-      if (!f.upto) emit(c, [{ kind: "mark", what: "clear", by: MY_ADDR, at: now() }]);
+      if (!f.upto) emit(c, [{ kind: "mark", what: "clear", at: now() }]);
       else emit(c, [{ kind: "mark", what: "open", harness: "claude", way: "own", upto: gone!.seq - 1, by: MY_ADDR, at: now(), text: `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${f.files ? ` · файлы возвращены: ${changed.length}` : ""}` }]);
       setRow(c, { state: "idle", doing: undefined, ask: null, cache: filled(f.upto ? 0.2 : 0.02, s.cache?.until, windowOf(s.spec)), last: now() });
       // просил человек со страницы, а не родитель: родителю — весть
@@ -822,7 +822,7 @@ export function createMock(o: MockOptions = {}) {
     "talk.find": (f) => {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
       const q = String(f.q ?? "").trim().toLowerCase();
-      const words = (r: TalkRecord) => (r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") : r.text ?? "");
+      const words = (r: TalkRecord) => (r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") : "text" in r ? (r.text ?? "") : "");
       const projectOf = (c: string) => sessions[c]?.spec.project ?? archive.find((a) => a.callsign === c)?.project;
       const found = [...talks].flatMap(([c, records]): TalkHit[] => {
         const last = records.at(-1);
