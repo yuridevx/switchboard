@@ -58,7 +58,7 @@ const heavy = HEAVY.map((h, i) => `<section data-block id="${h.id}"><h2><span cl
 
 const co = c.council;
 const members = [["neon", "Gemini Neon"], ["astra", "GPT Astra"], ["fable", "Fable"]];
-const council = `<section data-block id="council"><h2>Совет</h2>${co.rounds ? `<div class="tiles">${members.map(([k, name]) => `<div class="tile" data-tip="${esc(`${name}: оценки по кругам — ${co.scores[k].map((s) => (s == null ? "нет оценки" : `${s} из 10`)).join(", ")}.`)}"><b>${co.scores[k].map((s) => s ?? "—").join(" → ")}</b><span>${name}, из 10</span></div>`).join("")}</div><p class="why g">Кругов: ${co.rounds}. ${esc(co.dissent || "Несогласных нет.")}</p>` : `<p class="lead">Совет ещё смотрит.</p>`}</section>`;
+const council = `<section data-block id="council"><h2>Совет</h2>${co.rounds ? `<div class="tiles">${members.map(([k, name]) => `<div class="tile" data-tip="${esc(`${name}: ${co.scores[k].length ? "" : "оценки нет — модель была недоступна. "}оценки по кругам — ${co.scores[k].map((s) => (s == null ? "нет оценки" : `${s} из 10`)).join(", ")}.`)}"><b>${co.scores[k].length ? co.scores[k].map((s) => s ?? "—").join(" → ") : "нет"}</b><span>${name}, из 10</span></div>`).join("")}</div><p class="why g">Кругов: ${co.rounds}. ${esc(co.dissent || "Несогласных нет.")}</p>` : `<p class="lead">Совет ещё смотрит.</p>`}</section>`;
 
 const FACTS = JSON.parse(readFileSync(new URL("facts.json", here), "utf8"));
 const facts = `<section data-block id="facts"><h2>Живой журнал и замеры, 24 дня</h2><div class="tiles">${FACTS.map(([b, s, tip]) => `<div class="tile" data-tip="${esc(tip)}"><b>${b}</b><span>${esc(s)}</span></div>`).join("")}</div></section>`;
