@@ -271,7 +271,7 @@ func TestHolderRefusesByWord(t *testing.T) {
 		t.Fatalf("чужой номер протокола: %q", word)
 	}
 	o, _ := attachHeld(t, h)
-	putFrame(o.c, 'i', unit(2, []byte("мимо\n")))
+	putUnit(o.c, wire.WireHoldFrameInput, 2, []byte("мимо\n"))
 	if word := refused(t, o.c); word != "bad_seq" {
 		t.Fatalf("строка ввода номером 2 при in = 0: %q", word)
 	}
@@ -372,7 +372,7 @@ func TestTailUnitAndTooLargeLine(t *testing.T) {
 	part := []byte(strings.Repeat("x", 8<<20)) // три куска ввода без перевода строки — одна строка вывода длиннее 16 МиБ
 	for i := 0; i < 3; i++ {
 		o.in++
-		putFrame(o.c, 'i', unit(o.in, part))
+		putUnit(o.c, wire.WireHoldFrameInput, o.in, part)
 	}
 	out, exit = o.read("")
 	if exit == nil || exit.Word != "too_large" || exit.Signal == nil || out != "" {
@@ -443,7 +443,7 @@ func TestRecordLockTellsWhetherHolderLives(t *testing.T) {
 	if _, ok := heldOf(home, sessID); !hold.Check(procs, r) || !ok {
 		t.Fatalf("держатель жив: сверка сказала «мёртв» или убрала запись (есть: %v)", ok)
 	}
-	hold.Kill(h.Holder)
+	hold.Kill(int(h.Holder))
 	waitChan(t, "держатель снят", exited)
 	gone(t, "держатель", h.Holder)
 	if _, ok := heldOf(home, sessID); !ok {
@@ -495,7 +495,7 @@ func TestSweepRemovesDeadRecordsOnly(t *testing.T) {
 			t.Errorf("%s убран уборкой: %v", filepath.Base(file), err)
 		}
 	}
-	if _, greet := attachHeld(t, heldFile{Port: int(live.Port), Key: live.Key}); int64(greet.Pid) != live.Pid {
+	if _, greet := attachHeld(t, heldFile{Port: live.Port, Key: live.Key}); greet.Pid != live.Pid {
 		t.Fatalf("живой держатель после уборки: %+v", greet)
 	}
 }
@@ -508,7 +508,7 @@ func TestKeeperSweepsRecordOfKilledHostHolder(t *testing.T) {
 	k := s.start()
 	s.until("Host сборки 1 работает", running(k, 1))
 	was, _ := heldOf(s.home, "host")
-	hold.Kill(was.Holder)
+	hold.Kill(int(was.Holder))
 	gone(t, "держатель Host", was.Holder)
 	s.until("запись убитого держателя убрана уборкой", func() bool { return s.n("proc_swept", "id", "host") == 1 })
 	s.until("Host поднят заново", func() bool {
@@ -581,11 +581,11 @@ func TestGoldenCrashKeeperOwnerSkipsSeenAndAcks(t *testing.T) {
 				}
 				defer conn.Close()
 				conn.SetDeadline(testDeadline(t))
-				getFrame(conn)
+				hold.ReadFrame(conn)
 				greet, _ := json.Marshal(map[string]any{"proto": 2, "pid": rec.Pid, "start": rec.Start, "acked": c.Second.Greet.Acked, "in": 0})
 				putFrame(conn, 'h', greet)
 				for _, seq := range c.Second.Sent {
-					putFrame(conn, 'o', unit(seq, []byte(g.Crash.Units[seq-1].Text)))
+					putUnit(conn, wire.WireHoldFrameOutput, seq, []byte(g.Crash.Units[seq-1].Text))
 				}
 				if c.Second.Exit != 0 {
 					x, _ := json.Marshal(map[string]any{"seq": c.Second.Exit, "code": 0, "signal": nil, "stderr": "", "left": 0})
@@ -593,12 +593,12 @@ func TestGoldenCrashKeeperOwnerSkipsSeenAndAcks(t *testing.T) {
 				}
 				var got []int64
 				for len(got) == 0 || got[len(got)-1] != c.Second.Ack {
-					typ, b, err := getFrame(conn)
+					typ, b, err := hold.ReadFrame(conn)
 					if err != nil {
 						break
 					}
 					if typ == 'r' {
-						seq, _, _ := unitOf(b)
+						seq, _, _ := hold.Unit(b)
 						got = append(got, seq)
 					}
 				}
@@ -630,17 +630,6 @@ func TestGoldenCrashKeeperOwnerSkipsSeenAndAcks(t *testing.T) {
 			}
 		})
 	}
-}
-
-func unitOf(b []byte) (int64, []byte, bool) {
-	if len(b) < 8 {
-		return 0, nil, false
-	}
-	var seq int64
-	for _, x := range b[:8] {
-		seq = seq<<8 | int64(x)
-	}
-	return seq, b[8:], true
 }
 
 // Перезапуск Keeper до и после подтверждения: Host не перезапускается, курсор — из parts.json. После подтверждения — курсор и держатель
