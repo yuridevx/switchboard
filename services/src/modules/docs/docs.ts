@@ -162,10 +162,10 @@ const fresh = (held: Held | null | undefined): PartState => (held ? "work" : "no
 
 /** Закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, — событие правила устава fixed: кто сводит и к
  *  какому сроку — у правила; открытый тикет правила копит такие события. Правила нет — тикета нет. */
-async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: string; doc: string; text: string; held?: Held | null }>): Promise<string | undefined> {
+async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: string; doc: string; text: string; held?: Held | null; /** нарушена: что и где расходится */ broken?: string }>): Promise<string | undefined> {
   if (!fix.length) return undefined;
   try {
-    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
+    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
     await d.run(`UPDATE parts SET ticket = ? WHERE id IN (${fix.map(() => "?").join(",")})`, id, ...fix.map((p) => p.id));
     return id;
   } catch (e) {
@@ -250,7 +250,7 @@ export const docs: Module = {
       const { project, kinds, d } = await open(ctx, i.project);
       const b = await book(d), r = b.docs.find((x) => x.id === i.doc);
       if (!r) throw new Refusal("no_doc", `документа ${i.doc} у проекта ${project.id} нет`);
-      let text: { body: string; work: string }, rev = r.rev;
+      let text: { body: string; work: string }, rev = r.rev, hash = r.hash;
       if (i.rev !== undefined && i.rev !== r.rev) {
         // прежняя версия: её текст складывается из её файла — он лежит в хранилище флота под своим хэшем
         const v = await d.first<{ hash: string }>("SELECT hash FROM ver WHERE doc = ? AND rev = ?", r.id, i.rev);
@@ -258,6 +258,7 @@ export const docs: Module = {
         if (!old) throw new Refusal("no_doc", `версии ${i.rev} у документа ${r.id} нет: последняя — ${r.rev}`);
         text = old;
         rev = i.rev;
+        hash = v!.hash;
       } else text = (await d.first<{ body: string; work: string }>("SELECT body, work FROM doc WHERE id = ?", r.id))!;
       const all = mdOf(b, kinds, { ...r, rev }, text.body, text.work).split("\n");
       // отрезок: с названной строки, сколько названо; текст длиннее предела приходит частью, первая строка входит всегда
@@ -266,7 +267,8 @@ export const docs: Module = {
       while (to < end && (to === from - 1 || size + all[to]!.length + 1 <= ANSWER_MAX)) size += all[to++]!.length + 1;
       // экран опрашивает чтение сам; в историю идёт то, что прочла сессия
       if (!ctx.who.addr.includes("~")) ctx.after(history(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "doc_get", session: ctx.who.addr, data: { project: project.id, doc: r.id, from, ...(i.lines !== undefined ? { lines: i.lines } : {}), total: all.length, cut: to < end, trace: ctx.trace } }));
-      return { doc: { ...entity(b, r), rev }, md: all.slice(from - 1, to).join("\n"), total: all.length, ...(to < end ? { next: to + 1 } : {}) };
+      // у прежней версии — её файл: по хэшу машина берёт его на диск
+      return { doc: { ...entity(b, r), rev, hash }, md: all.slice(from - 1, to).join("\n"), total: all.length, ...(to < end ? { next: to + 1 } : {}) };
     },
 
     async "doc.log"(i: { project?: string; place?: string; doc?: string; after?: number }, ctx) {
@@ -433,7 +435,7 @@ export const docs: Module = {
       const prompt = b.docs.flatMap((r): DocsFixed[] => {
         const k = kindOfDoc(r), tag = r.place === "" ? undefined : tagsOf(r).find((t) => mine.includes(t));
         if (k?.many || k?.skill || (r.place !== "" && !tag)) return [];
-        return b.parts.filter((p) => p.doc === r.id && fixed(p) && !p.whole).map((p) => ({ doc: r.id, part: p.id, title: titleOf(p.text), place: r.place, ...(tag ? { tag } : {}), at: p.at, text: restOf(p.text).join("\n") }));
+        return b.parts.filter((p) => p.doc === r.id && fixed(p) && !p.whole).map((p) => ({ doc: r.id, part: p.id, title: titleOf(p.text), place: r.place, ...(tag ? { tag } : {}), at: p.at, text: restOf(p.text).join("\n"), ...(p.state === "bad" ? { state: p.state, ...(p.note ? { note: p.note } : {}) } : {}) }));
       });
       // скилы — документы вида с пометкой skill: текст скила — текст документа для агента
       const made = b.docs.filter((r) => kindOfDoc(r)?.skill);
@@ -478,6 +480,9 @@ export const docs: Module = {
         ["UPDATE parts SET state = ?, note = ? WHERE id = ?", i.state, i.note ?? null, p.id],
         line(now, { doc: p.doc, part: p.id, who: ctx.who.addr, what: "check", text: `${PART_WORD[i.state]}${i.note ? `: ${i.note}` : ""}` }),
       ]);
+      // новый исход «нарушена» — работа посту правила fixed: он решает, чинить код или нести человеку замену секции; тот же
+      // исход с той же заметкой (суточная проверка, вторая сессия) события не повторяет
+      if (i.state === "bad" && (p.state !== "bad" || (p.note ?? "") !== (i.note ?? ""))) await converge(ctx, project.id, d, [{ id: p.id, doc: p.doc, text: p.text, broken: i.note ?? "" }]);
       // исход проверки — тоже новость: нарушенную часть подписанные сессии узнают заметкой
       await told(ctx, project.id);
       return {};

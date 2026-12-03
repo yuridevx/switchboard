@@ -92,7 +92,7 @@ describe("старт процесса: системный промпт, скил
     const brief = append.indexOf(DOCS_BRIEF), fixed = append.indexOf("## Закреплено в проекте");
     expect(brief).toBeGreaterThanOrEqual(0);
     expect(fixed).toBeGreaterThan(brief);
-    expect(append.slice(fixed)).toContain("### Не автор (документ charter)\nСрез проверяет не та сессия, что его писала");
+    expect(append.slice(fixed)).toContain("### Не автор (документ charter, часть not-author)\nСрез проверяет не та сессия, что его писала");
     expect(lines()).toMatchObject([{ level: "info", callsign: ME, project: "site", why: "start", fixed: 1, skills: 1, index: 1 }]);
   });
 
@@ -393,6 +393,20 @@ describe("документ — один файл на диске сессии", 
     expect(m.st.services.of("doc.store")[0]).toMatchObject({ doc: "d-grace", hash: sha(V) });
     // чужой позывной документ в эту папку не берёт
     expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, PULT)).toMatchObject({ ok: false, error: "not_self" });
+  });
+
+  // дизайн «Проверки вместо просьб» — чьё: слово пользователя 3 дек. (меру подбираем на парах «до → после»: нужен файл прежней версии)
+  it("взять прежнюю версию: служба спрошена с номером, файл встаёт рядом как <doc>.<rev>.html, файл последней версии не тронут", async () => {
+    const m = await machine();
+    const NOW = "<!doctype html><title>Режим хвоста</title><p>версия 4</p>", OLD = "<!doctype html><title>Режим хвоста</title><p>версия 2</p>";
+    m.blobs.set(sha(NOW), Buffer.from(NOW));
+    m.blobs.set(sha(OLD), Buffer.from(OLD));
+    m.st.services.handlers["doc.get"] = (f) => { const rev = (f as { rev?: number }).rev; return { doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(rev === 2 ? OLD : NOW), rev: rev ?? 4 }, parts: [], md: "" }; };
+    expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, CS)).toMatchObject({ ok: true, result: { path: "drafts/d-grace.html", rev: 4 } });
+    expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts", rev: 2 }, CS)).toMatchObject({ ok: true, result: { path: "drafts/d-grace.2.html", rev: 2 } });
+    expect(m.st.services.of("doc.get")[1]).toMatchObject({ project: "site", doc: "d-grace", rev: 2 });
+    expect(readFileSync(join(m.st.dir, "drafts", "d-grace.2.html")).toString()).toBe(OLD);
+    expect(readFileSync(join(m.st.dir, "drafts", "d-grace.html")).toString()).toBe(NOW);
   });
 
   // эталон 19 — чьё: слово пользователя 30 нояб. («изменить закреплённое, но только по моему слову»)

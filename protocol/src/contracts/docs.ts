@@ -194,9 +194,9 @@ export const docPut = request("doc.put", {
 
 export const docTake = request("doc.take", {
   owner: "host-docs", target: "session",
-  tool: "Взять документ на правку: файл его последней версии встаёт в папку. Источник документа — система, а не копия в репозитории: возьми файл, поправь, положи обратно (doc_put). to — твой позывной, doc — имя документа, dir — папка от твоей рабочей папки. Файл <doc>.html в dir перезаписывается. В ответе — путь файла и номер версии. Отказы: not_self; no_doc.",
+  tool: "Взять документ на правку: файл его последней версии встаёт в папку. Источник документа — система, а не копия в репозитории: возьми файл, поправь, положи обратно (doc_put). to — твой позывной, doc — имя документа, dir — папка от твоей рабочей папки. Файл <doc>.html в dir перезаписывается. rev — взять файл прежней версии, чтобы сравнить: он встаёт рядом как <doc>.<rev>.html и обратно не кладётся. В ответе — путь файла и номер версии. Отказы: not_self; no_doc.",
   example: { to: "design@server", doc: "d-grace", dir: "docs" },
-  input: z.object({ to: Callsign, doc: z.string().min(1), dir: z.string().min(1) }),
+  input: z.object({ to: Callsign, doc: z.string().min(1), dir: z.string().min(1), rev: z.number().int().min(1).optional() }),
   output: z.object({ path: z.string(), rev: z.number() }),
 });
 
@@ -223,7 +223,7 @@ export const docRemove = request("doc.remove", {
 
 export const docCheck = request("doc.check", {
   owner: "docs", target: "service",
-  tool: "Сообщить исход проверки закреплённой части: зови из проверки, которая её держит, — гейта кода, фабрики, прогона эталонов. part — часть, state — ok держится или bad нарушена; note — что видит проверка: число, место нарушения. Отказ: no_part.",
+  tool: "Сообщить исход проверки закреплённой части. Зовёт проверка, которая её держит, — гейт кода, фабрика, прогон эталонов — и сессия, которая в работе увидела, что закреплённая секция расходится с кодом или свежим документом: закреплённое пишется раз, код меняется каждый день, и о разрыве человек узнаёт только отсюда. part — часть, state — ok держится или bad нарушена; note — что и где расходится, одной строкой: число, место. Новый исход bad приносит работу посту правила fixed: он решает, чинить код или предложить человеку замену секции. Отказ: no_part.",
   example: { part: "move-no-fight", state: "bad", note: "move/map → fight/threat: импорт с 26 ноя." },
   input: z.object({ project: z.string().optional(), part: z.string(), state: z.enum(["ok", "bad"]), note: z.string().optional() }),
   output: z.object({}),
@@ -242,8 +242,8 @@ export const docSay = request("doc.say", {
 
 /** Закреплённая секция, которая действует на сессию: документа корня проекта (tag нет) или документа с её тегом (tag — по какому).
  *  title — заголовок секции, text — её строки под заголовком. at — когда закреплена или изменена словом человека: по нему
- *  видно, что секция новая для сессии. */
-export const DocsFixed = z.object({ doc: z.string(), part: z.string(), title: z.string(), place: z.string(), tag: z.string().optional(), at: z.number(), text: z.string() });
+ *  видно, что секция новая для сессии. state и note есть у нарушенной секции — исход её проверки, как у части: сессия видит её с заметкой, что и где расходится. */
+export const DocsFixed = z.object({ doc: z.string(), part: z.string(), title: z.string(), place: z.string(), tag: z.string().optional(), at: z.number(), text: z.string(), state: PartState.optional(), note: z.string().optional() });
 export type DocsFixed = z.infer<typeof DocsFixed>;
 /** Скил-документ: doc — имя скила, about — его описание, text — текст скила (текст документа для агента); by — кто положил версию. */
 export const DocsSkill = z.object({ doc: z.string(), about: z.string(), rev: z.number(), by: z.string(), text: z.string() });
