@@ -1,11 +1,19 @@
-// Хранилище Host: store/<модуль>.json — { machine, sessions: { callsign: … } }, store/core.json — { sessions: [запись] }. Запись сразу: временный файл и rename.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+// Хранилище Host: один файл встроенной базы store/host.db. Строка на «хозяин × сессия»: правка одной сессии пишет одну строку.
+// Пишет в базу только этот Host: замок берётся записью на старте и держится до выхода — второй Host на той же папке данных не стартует.
+// Папка базы — только её: чтение файла базы самим процессом Host (запросом файла у модуля) сняло бы замок на Linux. Состояние живого Host
+// читают копией базы вместе с её журналом записи (host.db и host.db-wal), снятой отдельным процессом — командой на машине.
+// Синхронизация обычная (synchronous = normal): падение Host база переживает целиком; при отключении питания могут пропасть последние записи —
+// процессы сессий тогда тоже мертвы. Синхронизация каждой записи стоит 5 мс и держала бы весь Host.
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { EngineRecord, SessionState, Spec } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
+  /** постоянный номер сессии: ключ её строк в базе; позывной — поле записи */
+  serial: string;
   callsign: string;
   spec: Spec;
   /** папка на диске: spec.cwd глазами машины */
@@ -31,81 +39,127 @@ export type CoreRecord = {
    *  очистка и смена харнеса разговор флота не меняют; у копии он новый */
   talk?: string;
   seq?: number;
-  /** очередь ввода: входящие, которые ход ещё не взял, по номеру сообщения — когда приняты и запись, которой они станут.
-   *  Процесс переживает подмену Host, и взять их может уже при новом */
-  waiting?: Record<string, { at: number; rec: EngineRecord }>;
 };
 
-type Sections = { machine?: unknown; sessions?: Record<string, unknown> };
+/** Принятый ввод, который ход ещё не взял: когда принят и запись разговора, которой он станет. Строка базы на сообщение:
+ *  процесс переживает подмену Host, и взять сообщение может уже при новом. */
+export type Waiting = { at: number; rec: EngineRecord };
 
-/** Значение таким, каким его прочтёт следующий Host. */
-const copy = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
+/** Версия схемы базы: другая — Host не стартует, базу переносит агент. */
+const SCHEMA = 1;
+/** Раздел модуля на машину — строка с пустым номером сессии. */
+const MACHINE = "";
+
+/** Хранилище не годится для старта: причина словами. */
+export class StoreError extends Error {}
 
 export class Disk {
-  private files = new Map<string, Sections>();
-  private dir: string;
+  private db: DatabaseSync;
+  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs", StatementSync>;
 
   constructor(dir: string) {
-    this.dir = dir;
     mkdirSync(dir, { recursive: true });
-  }
-
-  private path = (name: string) => join(this.dir, `${name}.json`);
-
-  private file(name: string): Sections {
-    let f = this.files.get(name);
-    if (!f) {
-      f = existsSync(this.path(name)) ? (JSON.parse(readFileSync(this.path(name), "utf8")) as Sections) : {};
-      this.files.set(name, f);
+    // прежние файлы хранилища на месте: Host с пустой базой принял бы живые процессы сессий за чужие и снял их
+    const old = readdirSync(dir).filter((f) => f.endsWith(".json"));
+    if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает агент разовым скриптом tools/host-db/move.mjs при остановленном Host`);
+    this.db = new DatabaseSync(join(dir, "host.db"));
+    try {
+      this.db.exec("pragma busy_timeout = 0; pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = normal");
+      // замок — сейчас, записью: до связи с флотом и до держателей
+      this.db.exec("begin immediate; create table if not exists lock (at integer); commit");
+      // замок наш; дальше короткое ожидание — на случай антивируса Windows, который на миг берёт файл
+      this.db.exec("pragma busy_timeout = 2000");
+      const { user_version: version } = this.db.prepare("pragma user_version").get() as { user_version: number };
+      if (version !== 0 && version !== SCHEMA) throw new StoreError(`база ${join(dir, "host.db")}: схема ${version}, этому Host нужна ${SCHEMA}`);
+      this.db.exec(`
+        create table if not exists session (serial text primary key, callsign text not null unique, rec text not null) without rowid;
+        create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
+        create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
+        create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
+        create index if not exists talk_msg on talk (talk, msg) where msg is not null;
+        create index if not exists talk_src on talk (src) where src is not null;
+        create table if not exists talk_file (file text primary key, size integer not null) without rowid;
+        pragma user_version = ${SCHEMA}`);
+    } catch (e) {
+      this.db.close();
+      // замок держит другой процесс
+      if ((e as { errcode?: number }).errcode === 5 || /locked|busy/i.test((e as Error).message)) throw new StoreError(`база ${join(dir, "host.db")} занята другим Host: на папку данных — один Host`);
+      throw e;
     }
-    return f;
+    this.q = {
+      get: this.db.prepare("select value from section where owner = ? and serial = ?"),
+      put: this.db.prepare("insert into section (owner, serial, value) values (?, ?, ?) on conflict do update set value = excluded.value"),
+      del: this.db.prepare("delete from section where owner = ? and serial = ?"),
+      recs: this.db.prepare("select rec from session order by callsign"),
+      putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
+      delRec: this.db.prepare("delete from session where serial = ?"),
+      delSections: this.db.prepare("delete from section where serial = ?"),
+      inputs: this.db.prepare("select id, value from input where serial = ? order by n"),
+      putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
+      delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
+      delInputs: this.db.prepare("delete from input where serial = ?"),
+    };
   }
 
-  private write(name: string, value: unknown): void {
-    const tmp = `${this.path(name)}.tmp`;
-    writeFileSync(tmp, JSON.stringify(value), { flush: true });
-    renameSync(tmp, this.path(name));
-  }
-
-  /** Раздел модуля: машины или сессии callsign. */
-  section<T>(name: string, callsign?: string): Store<T> {
+  /** Раздел модуля: машины или сессии с номером serial. Значение — таким, каким его прочтёт следующий Host. */
+  section<T>(owner: string, serial: string = MACHINE): Store<T> {
     const get = () => {
-      const f = this.file(name);
-      return (callsign === undefined ? f.machine : f.sessions?.[callsign]) as T | undefined;
+      const row = this.q.get.get(owner, serial) as { value: string } | undefined;
+      return row ? (JSON.parse(row.value) as T) : undefined;
     };
     const set = (value: T | undefined) => {
-      const f = this.file(name);
-      if (callsign === undefined) f.machine = value;
-      else if (value === undefined) delete (f.sessions ??= {})[callsign];
-      else (f.sessions ??= {})[callsign] = value;
-      this.write(name, f);
+      const text = value === undefined ? undefined : JSON.stringify(value);
+      if (text === undefined) this.q.del.run(owner, serial);
+      else this.q.put.run(owner, serial, text);
     };
     return {
-      get: () => copy(get()),
-      set: (v) => set(copy(v)),
+      get,
+      set,
       update(fn) {
-        const v = fn(copy(get()));
-        set(copy(v));
-        return copy(v);
+        set(fn(get()));
+        return get();
       },
     };
   }
 
-  /** Разделы сессии у всех модулей на диске. */
-  dropSession(callsign: string): void {
-    for (const f of readdirSync(this.dir)) {
-      const name = f.slice(0, -".json".length);
-      if (!f.endsWith(".json") || name === "core" || this.file(name).sessions?.[callsign] === undefined) continue;
-      delete this.file(name).sessions![callsign];
-      this.write(name, this.file(name));
+  /** Принятый ввод сессии по порядку приёма: номер сообщения и строка. */
+  inputs(serial: string): Array<[string, Waiting]> {
+    return (this.q.inputs.all(serial) as Array<{ id: string; value: string }>).map((r) => [r.id, JSON.parse(r.value) as Waiting]);
+  }
+
+  putInput(serial: string, id: string, w: Waiting): void {
+    this.q.putInput.run(serial, id, serial, JSON.stringify(w));
+  }
+
+  dropInput(serial: string, id: string): void {
+    this.q.delInput.run(serial, id);
+  }
+
+  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. */
+  dropSession(serial: string): void {
+    this.db.exec("begin");
+    try {
+      this.q.delRec.run(serial);
+      this.q.delSections.run(serial);
+      this.q.delInputs.run(serial);
+      this.db.exec("commit");
+    } catch (e) {
+      this.db.exec("rollback");
+      throw e;
     }
   }
 
   records(): CoreRecord[] {
-    return existsSync(this.path("core")) ? (JSON.parse(readFileSync(this.path("core"), "utf8")) as { sessions: CoreRecord[] }).sessions : [];
+    return (this.q.recs.all() as Array<{ rec: string }>).map((r) => JSON.parse(r.rec) as CoreRecord);
   }
 
-  saveRecords(sessions: CoreRecord[]): void {
-    this.write("core", { sessions });
+  /** Запись одной сессии: одна строка. */
+  saveRecord(rec: CoreRecord): void {
+    this.q.putRec.run(rec.serial, rec.callsign, JSON.stringify(rec));
+  }
+
+  /** Отдать файл базы: замок снят. */
+  close(): void {
+    this.db.close();
   }
 }
