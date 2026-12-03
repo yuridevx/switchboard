@@ -218,6 +218,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   /** сколько сообщений ввода процесса уже взяли его ходы */
   let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
+  holders.now = () => clock.now();
   const exits: number[] = [];
   const said: Stand["said"] = [];
   let linked = false;
