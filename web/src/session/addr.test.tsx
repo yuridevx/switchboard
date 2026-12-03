@@ -36,7 +36,7 @@ describe("адрес документа в тексте — ссылка", () =>
     const a = document.querySelector<HTMLAnchorElement>('a.addr[data-addr="page/d-word-card"]')!;
     expect(a.target).toBe("");
     fireEvent.click(a);
-    expect(open.mock.calls).toEqual([["page/d-word-card"]]);
+    expect(open.mock.calls).toEqual([["page/d-word-card", a]]);
   });
   it("адрес в обратных кавычках — тоже ссылка", async () => {
     // чьё: факт — 31 из 78 адресов в итогах ходов сессии написали в обратных кавычках
@@ -99,16 +99,22 @@ describe("из ленты в документ и обратно", () => {
     // возврат на телефоне — ссылка в шапке документа на ту же сессию
     expect(document.querySelector<HTMLAnchorElement>(".tphead [data-back]")!.dataset.back).toBe("show@server");
   });
-  it("возврат в работу ставит ленту на место, откуда человек ушёл, — один раз", async () => {
+  it("возврат в работу ставит ленту на тот же ответ с тем же сдвигом, даже если лента выросла, — один раз", async () => {
     // чьё: слово владельца 3 дек. — «быстрый переход обратно в работу»
     app("/work/show@server");
     const a = await inFeed('.feed a.addr[data-addr="page/flow-bug"]');
-    a.closest<HTMLElement>(".feed")!.scrollTop = 120;
+    // раскладки у теста нет: где стоит строка ответа и окно ленты, говорит тест. Уходя, человек видел ответ на 200 ниже верха
+    // окна; пока он читал документ, лента выросла, и тот же ответ лежит на 400 ниже
+    let rowTop = 300;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { top: this.matches("[data-row]") ? rowTop : this.matches(".feed") ? 100 : 0 } as DOMRect;
+    });
     fireEvent.click(a);
+    rowTop = 500;
     await waitFor(() => expect(at()).toBe("/docs/bot/page/flow-bug"));
     fireEvent.click(await inFeed(".tchat a.tfull"));
     await waitFor(() => expect(at()).toBe("/work/show@server"));
-    await waitFor(() => expect((document.querySelector<HTMLElement>(".feed")!).scrollTop).toBe(120));
+    await waitFor(() => expect((document.querySelector<HTMLElement>(".feed")!).scrollTop).toBe(200));
     // второй раз место не навязывается: лента, открытая заново, встаёт на последнее сообщение
     cleanup();
     app("/work/show@server");

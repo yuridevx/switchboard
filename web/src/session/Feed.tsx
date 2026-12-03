@@ -244,7 +244,7 @@ function Think({ text, live }: { text: string; live?: boolean }) {
   );
 }
 
-function Reply({ parts, view }: { parts: Part[]; view: View }) {
+function Reply({ parts, view, row }: { parts: Part[]; view: View; /** ключ строки ленты: по нему лента находит ответ заново */ row: string }) {
   const out: ReactNode[] = [];
   let stack: string[] = [];
   const flush = () => {
@@ -269,7 +269,7 @@ function Reply({ parts, view }: { parts: Part[]; view: View }) {
   const said = parts.filter((p): p is Extract<Part, { k: "text" }> => p.k === "text" && !p.live).map((p) => p.text).join("\n\n");
   const done = !!said && !parts.some((p) => p.k !== "tool" && p.live) && parts.at(-1)?.k === "text";
   return (
-    <div className="reply" style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+    <div className="reply" data-row={row} style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
       {out}
       {done && <CopyButton value={said}>{({ copied, copy }) => <button type="button" className="linkbtn copy-reply" onClick={copy}>{copied ? "скопировано" : "копировать"}</button>}</CopyButton>}
     </div>
@@ -377,7 +377,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
       // входящее от флота несёт вид — карточка вида; слова машины и сообщение без вида — строкой с отправителем
       return r.kind ? <PeerCard r={r} view={view} /> : <Incoming r={r} />;
     case "reply":
-      return <Reply parts={r.parts} view={view} />;
+      return <Reply parts={r.parts} view={view} row={r.key} />;
     case "cmd":
       return <div className="sysline"><IconTerminal2 size={14} /><span className="mono">{r.name} {r.args}</span>{r.out && <span className="trunc">— {r.out}</span>}</div>;
     case "asked":

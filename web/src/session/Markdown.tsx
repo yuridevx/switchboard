@@ -65,7 +65,7 @@ function addresses() {
 function Addr({ addr, children }: { addr: string; children: ReactNode }) {
   const open = useContext(AddrOpen);
   if (!open) return <>{children}</>;
-  return <a className="addr" href={addr} data-addr={addr} onClick={(e) => { e.preventDefault(); open(addr); }}>{children}</a>;
+  return <a className="addr" href={addr} data-addr={addr} onClick={(e) => { e.preventDefault(); open(addr, e.currentTarget); }}>{children}</a>;
 }
 
 function toFootnote(e: MouseEvent<HTMLAnchorElement>, id: string) {

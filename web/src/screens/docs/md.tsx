@@ -4,8 +4,6 @@
 import { IconCode } from "@tabler/icons-react";
 import { lazy, Suspense, useMemo } from "react";
 import { useLocal } from "../../lib/local.ts";
-import { AddrOpen } from "../../session/addr.ts";
-import { useDocs } from "./shared.tsx";
 
 const Markdown = lazy(() => import("../../session/Markdown.tsx"));
 
@@ -33,9 +31,8 @@ export function SourceToggle() {
 /** Текст Markdown: отрисованный или исходником с номерами строк. id — чей это текст (для проверок). Ссылка на документ
  *  («page/имя») или место («at/путь») открывает его в пульте. */
 export function MdText({ id, md }: { id?: string; md: string }) {
-  const t = useDocs();
   const [source] = useSource();
   const shown = useMemo(() => forShow(md), [md]);
   if (source) return <pre className="mdcode" data-agent={id} data-view="source">{md.split("\n").map((l, n) => <span key={n} className="mdline">{l || " "}{"\n"}</span>)}</pre>;
-  return <div className="mdshow" data-agent={id} data-view="shown"><AddrOpen value={(a) => (a.startsWith("page/") ? t.toPage(a.slice(5)) : t.toPlace(a.slice(3)))}><Suspense><Markdown text={shown} /></Suspense></AddrOpen></div>;
+  return <div className="mdshow" data-agent={id} data-view="shown"><Suspense><Markdown text={shown} /></Suspense></div>;
 }

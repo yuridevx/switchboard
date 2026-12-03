@@ -28,6 +28,7 @@ import { api } from "../api.ts";
 import { Failed, Lamp, useCall, useLabels, useWide } from "../common.tsx";
 import { STATE_LAMP } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
+import { AddrOpen, docsPath, type FromFeed } from "../session/addr.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
 import { Chat } from "../session/Conversation.tsx";
@@ -413,7 +414,7 @@ function InfoView({ row }: { row: Entity }) {
   const shows = t.refs.filter((r) => r.from === row.id && r.part).flatMap((r) => { const p = t.said.find((s) => s.id === r.part); return p ? [p] : []; });
   const shownIn = t.refs.flatMap((r) => { const p = r.part ? mine.find((s) => s.id === r.part) : undefined; return p ? [{ from: r.from, p }] : []; });
   const to = t.refs.flatMap((r) => (r.from === row.id && r.to ? [r.to] : [])), back = t.refs.filter((r) => r.to === `page/${row.id}`).map((r) => r.from);
-  const jump = (addr: string) => (addr.startsWith("page/") ? t.toPage(addr.slice(5)) : t.toPlace(addr.replace(/^at\/?/, "")));
+  const jump = t.toAddr;
   const name = (addr: string) => (addr.startsWith("page/") ? title(addr.slice(5)) : t.pathOf(addr.replace(/^at\/?/, "")));
   const group = (word: string, key: string, rows: React.ReactNode[]) => rows.length > 0 && <div className="tlink-g" data-links={key}><b>{word}</b>{rows}</div>;
   return (
@@ -577,7 +578,7 @@ export function Docs() {
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
-  const from = (useLocation().state as { from?: string } | null)?.from;
+  const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from && from !== picked) setPicked(from); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
   const chat = picked && sessions[picked] ? picked : site.data?.by;
   const busy = chat ? sessions[chat]?.state === "busy" : false;
@@ -646,6 +647,7 @@ export function Docs() {
         page.current?.({ sb: "fresh" });
       })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
+      toAddr: (addr) => go(docsPath(pick ?? "", addr)),
       toPage: (id, among, sel, rev) => go(`${base}/page/${id}`, among || sel || rev ? { state: { among, sel, rev } } : undefined),
       toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
       toTalk: (session) => { if (session !== chat) setPicked(session); },
@@ -710,6 +712,8 @@ export function Docs() {
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
+      {/* адрес документа или места в тексте экрана открывает сам экран; лента справа открывает его своим входом */}
+      <AddrOpen value={ctx.toAddr}>
       <div ref={space} className={`tspace${tree ? "" : " notree"}${!wide && tree ? " menu" : ""}${left.pulling || right.pulling ? " pulling" : ""}`} style={{ ...left.style, ...right.style }}>
         {left.edge}
         {right.edge}
@@ -765,6 +769,7 @@ export function Docs() {
           )}
         </aside>}
       </div>
+      </AddrOpen>
     </DocsProvider>
   );
 }
