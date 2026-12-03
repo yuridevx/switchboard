@@ -1,6 +1,6 @@
 // Эталоны платформы, вторая волна: предел входа, картина для модели, пропуска и люди, вход внешнего клиента по OAuth.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Frame, MachineRow, PassRow, PersonRow, SessionRow } from "@sb/protocol";
+import { type Frame, type MachineRow, type PassRow, type PersonRow, READ_MS, type SessionRow } from "@sb/protocol";
 import { fleetStub, HELLO_MS, machineStub, s256 } from "../src/env.ts";
 import { clientDoc, platformApi } from "../src/index.ts";
 import { ANYA, api, ask, boot, E, hangUp, host, newFleet, OLEG, page, pass, row, socket, tick, trio, YURI } from "./kit.ts";
@@ -190,6 +190,17 @@ describe("вход внешнего клиента по OAuth", () => {
   it("локальный адрес возврата принимается с любым портом", async () => {
     expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/cb")).toEqual({ name: "Claude", uri: "https://claude.example" });
     expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/other")).toHaveProperty("why");
+  });
+
+  it("описание клиента молчит или не дочитано к пределу: запрос снят, отказ словом", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (const answer of [new Promise<Response>(() => {}), Promise.resolve({ ok: true, json: () => new Promise(() => {}) } as Response)]) {
+      let signal: AbortSignal | undefined, got: unknown;
+      void clientDoc(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), answer)) as never, CLIENT, BACK).then((r) => (got = r));
+      await vi.advanceTimersByTimeAsync(READ_MS);
+      expect(got).toEqual({ why: expect.stringContaining("молчит") });
+      expect(signal?.aborted).toBe(true);
+    }
   });
 
   it("согласие даёт только человек со своего устройства", async () => {

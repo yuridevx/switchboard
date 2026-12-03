@@ -1,6 +1,6 @@
 // Общий клиент флота: один типизированный вызов для страницы, Host, служб и скриптов; соединение с переподключением.
 import type { InputOf, OutputOf, RequestDef } from "./define.ts";
-import { CALL_MS, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS, within } from "./frame.ts";
+import { fetched, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS } from "./frame.ts";
 
 /** Провод: как кадр-запрос доходит до входа и как открыть соединение. Настоящий — httpTransport; у страницы в прототипе — мок. */
 export interface Transport {
@@ -145,14 +145,14 @@ export function httpTransport(o: { base: string; key: string; fetch?: typeof fet
   const wsBase = o.base.replace(/^http/, "ws");
   return {
     async call(frame) {
-      let res: Response;
+      let got: { text: string; status: number };
       try {
-        res = await within(f(o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key }, body: JSON.stringify(frame) }), CALL_MS);
+        got = await fetched(f, o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key }, body: JSON.stringify(frame) }, async (res) => ({ text: await res.text(), status: res.status }));
       } catch (e) {
         return { type: "reply", id: frame.id!, ok: false, error: e instanceof Refusal ? e.word : "offline", why: e instanceof Error ? e.message : String(e), trace: frame.trace };
       }
-      const r = parseFrame(await res.text());
-      if (!r || !isReply(r)) return { type: "reply", id: frame.id!, ok: false, error: "bad_frame", why: "вход ответил не кадром, HTTP " + res.status, trace: frame.trace };
+      const r = parseFrame(got.text);
+      if (!r || !isReply(r)) return { type: "reply", id: frame.id!, ok: false, error: "bad_frame", why: "вход ответил не кадром, HTTP " + got.status, trace: frame.trace };
       return r;
     },
     open(role, opts) {

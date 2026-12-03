@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { PING_MS, socketLink } from "./client.ts";
+import { httpTransport, PING_MS, socketLink } from "./client.ts";
+import { CALL_MS } from "./frame.ts";
 import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -284,5 +285,41 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
+  });
+});
+
+// устав: «у всех операций должен быть лимит» — предел на весь вызов POST /call вместе с чтением тела, по пределу запрос снят
+describe("провод: предел на весь вызов с отменой запроса", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  /** Ход вызова под часами теста: ответ, если вызов кончился к пределу. */
+  async function atLimit(net: typeof fetch) {
+    let got: unknown;
+    void httpTransport({ base: "http://x", key: "f:1:s", fetch: net }).call(frame).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(CALL_MS);
+    return got;
+  }
+
+  it("заголовки не пришли к пределу: запрос отменён, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), new Promise(() => {}))) as never);
+      expect(got).toMatchObject({ type: "reply", id: "r1", ok: false, error: "timeout", trace: "t1" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("заголовки пришли, тело не кончилось: к пределу чтение отменено, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit((async (_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), { status: 200, text: () => new Promise(() => {}) })) as never);
+      expect(got).toMatchObject({ ok: false, error: "timeout" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
