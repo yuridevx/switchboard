@@ -49,24 +49,29 @@ function boundary(m) {
 }
 
 function axes(m) {
-  return `<div class="axes">${AXES.map(([k, label]) => {
-    const a = m.axes[k];
-    const dots = [1, 2, 3, 4, 5].map((i) => `<i class="${i <= a.score ? "on " + tone(a.score) : ""}"></i>`).join("");
-    return `<div class="ax" data-tip="${esc(`${a.why} — ${a.where}`)}"><span class="al">${label}</span><span class="dots">${dots}</span><span class="aw">${esc(cut(a.why, 96))}</span></div>`;
-  }).join("")}</div>`;
+  const cw = 380, rh = 26;
+  const rows = AXES.map(([k, label], i) => {
+    const a = m.axes[k], x = (i % 2) * cw, y = Math.floor(i / 2) * rh;
+    const dots = [1, 2, 3, 4, 5].map((j) => `<circle cx="${x + 150 + j * 18}" cy="${y + 13}" r="5.5" class="${j <= a.score ? "d " + tone(a.score) : "d"}"/>`).join("");
+    return `<g class="axg" data-tip="${esc(`${a.why} — ${a.where}`)}"><rect x="${x}" y="${y + 1}" width="${cw - 8}" height="${rh - 2}" rx="5"/><text x="${x + 10}" y="${y + 17}">${label}</text>${dots}<text x="${x + 270}" y="${y + 17}" class="ts">${a.score} из 5</text></g>`;
+  }).join("");
+  return `<svg viewBox="0 0 760 ${4 * rh}" class="fig" role="img" aria-label="Оси качества модуля ${esc(m.name)}">${rows}</svg>`;
 }
 
+const tip = (text, where) => `data-tip="${esc(where ? `${text} — ${where}` : text)}"`;
+
 function card(m) {
-  const viol = m.violations.length ? `<div class="viol">${m.violations.map((v) => `<div class="v" data-tip="${esc(v.where)}"><b>✕</b> ${esc(v.what)} <code>${esc(v.where)}</code></div>`).join("")}</div>` : "";
-  const ts = m.tasks.map((t) => `<div class="task" data-task="${esc(t.id)}" data-tip="${esc(`Почему: ${t.why} Проверка: ${t.check}`)}"><span class="sz sz${t.size}">${t.size}</span><span class="tw">${esc(t.what)}<code>${esc(t.where)}</code></span><span class="own${t.owner === "свободна" ? "" : " st"}">${t.severity && t.severity !== "прочее" ? `<em class="sev s-${["безопасность", "потеря данных", "гонка", "граница"].indexOf(t.severity)}">${esc(t.severity)}</em> ` : ""}${t.owner === "свободна" ? "" : esc(t.owner)}</span></div>`).join("");
+  const viol = m.violations.length ? `<details><summary>Нарушения границы: ${m.violations.length}</summary>${m.violations.map((v) => `<div class="v" ${tip("Где", v.where)}><b>✕</b> ${esc(v.what)}</div>`).join("")}</details>` : "";
+  const ts = m.tasks.map((t) => `<div class="task" data-task="${esc(t.id)}" ${tip(`Почему: ${t.why}. Проверка: ${t.check}. Где`, t.where)}><span class="sz sz${t.size}">${t.size}</span><span class="tw">${esc(t.what)}</span><span class="own${t.owner === "свободна" ? "" : " st"}">${t.severity !== "прочее" ? `<em class="sev s-${["безопасность", "потеря данных", "гонка", "граница"].indexOf(t.severity)}">${esc(t.severity)}</em> ` : ""}${t.owner === "свободна" ? "" : esc(t.owner)}</span></div>`).join("");
+  const hot = m.tasks.filter((t) => ["безопасность", "потеря данных", "гонка"].includes(t.severity)).length;
   return `<section class="card" data-block id="m-${slug(m.name)}">
 <header><h2>${esc(m.name)}</h2><span class="score ${tone(m.score)}">${m.score}<small> из 5</small></span><span class="meta">${m.lines} строк</span></header>
-<p class="job">${esc(m.job)}</p>
+<p class="job">${esc(cut(m.job, 170))}</p>
 ${boundary(m)}
-${viol}
 ${axes(m)}
-<div class="why">${m.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div>
-<div class="tasks">${ts}</div>
+<details><summary>Три причины оценки</summary><div class="why">${m.reasons.map((r) => `<span>${esc(r)}</span>`).join("")}</div></details>
+${viol}
+<details><summary>Задачи: ${m.tasks.length}${hot ? ` · срочных ${hot}` : ""}</summary><div class="tasks">${ts}</div></details>
 </section>`;
 }
 
@@ -78,7 +83,7 @@ function council() {
   const rows = names.map(([k, label], i) => {
     const s = c.scores[k] ?? [];
     const cells = s.map((v, j) => `<g class="tile ${v == null ? "mid" : tone(v, 10)}"><rect x="${220 + j * 120}" y="${i * rh + 4}" width="108" height="${rh - 8}" rx="6"/><text class="tn" x="${274 + j * 120}" y="${i * rh + 22}" text-anchor="middle">${v == null ? "нет оценки" : v + " из 10"}</text></g>`).join("");
-    return `<text class="lbl" x="0" y="${i * rh + 22}">${label}</text>${cells}`;
+    return `<g data-tip="${esc(s.length && s.some((v) => v != null) ? `${label}: оценки по кругам ${s.join(" → ")} из 10` : `${label} недоступен: оценки нет`)}"><text class="lbl" x="0" y="${i * rh + 22}">${label}</text>${cells}</g>`;
   }).join("");
   return `<section class="card" data-block id="council"><header><h2>Совет</h2><span class="meta">кругов: ${c.rounds}</span></header>
 <svg viewBox="0 0 ${w} ${names.length * rh}" class="fig" role="img" aria-label="Оценки совета по кругам">${rows}</svg>
@@ -87,7 +92,9 @@ ${c.dissent ? `<p class="job">Несогласный: ${esc(c.dissent)}</p>` : "
 
 function heavy() {
   if (!data.heavy?.length) return "";
-  return `<section class="card" data-block id="heavy"><header><h2>Три самые тяжёлые находки</h2></header>${data.heavy.map((h, i) => `<div class="hv" data-tip="${esc(h.where)}"><b>${i + 1}</b><span>${esc(h.what)}<code>${esc(h.where)}</code></span></div>`).join("")}</section>`;
+  const h = 44, gap = 8;
+  const rows = data.heavy.map((x, i) => `<g class="tile bad" ${tip(x.what, x.where)}><rect x="0" y="${i * (h + gap)}" width="760" height="${h}" rx="8"/><text class="tn" x="16" y="${i * (h + gap) + 27}">${i + 1}</text><text class="lbl" x="40" y="${i * (h + gap) + 27}">${esc(x.title)}</text></g>`).join("");
+  return `<section class="card" data-block id="heavy"><header><h2>Три самые тяжёлые находки</h2></header><svg viewBox="0 0 760 ${data.heavy.length * (h + gap) - gap}" class="fig" role="img" aria-label="Три самые тяжёлые находки">${rows}</svg></section>`;
 }
 
 const css = fs.readFileSync(path.join(here, "page.css"), "utf8");
@@ -97,12 +104,12 @@ const html = `<!doctype html>
 <section class="card top" data-block id="top"><header><h1>Разбор вглубь: веб-приложение</h1></header>
 <div class="nums"><span><b>${mods.length}</b> модулей</span><span><b>${mods.reduce((a, m) => a + m.lines, 0).toLocaleString("ru")}</b> строк</span><span><b>${avg}</b> средняя из 5</span><span><b>${tasks.length}</b> задач</span><span><b>${mods.reduce((a, m) => a + m.violations.length, 0)}</b> нарушений границы</span></div>
 ${overview()}
-<p class="job">Плитка — модуль: цвет и число — оценка, нажатие — причины. Ниже карточка на каждый модуль: дело, граница, восемь осей качества, задачи. Нажатие на узел, ось или задачу показывает основание.</p>
+<p class="job">Нажатие на плитку, узел, ось или задачу показывает основание и место в коде.</p>
 </section>
 ${heavy()}
 ${council()}
 ${mods.map(card).join("\n")}
-<p class="foot">Код читался на коммите ${esc(data.commit.slice(0, 8))} ветки main.</p>
+
 </main></body></html>`;
 fs.writeFileSync(path.join(here, "index.html"), html);
 console.log(`modules ${mods.length} tasks ${tasks.length} avg ${avg} bytes ${html.length}`);
