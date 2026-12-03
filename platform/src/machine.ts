@@ -60,10 +60,19 @@ export class MachineObject extends DurableObject<Env> {
    *  Соединений Host и Keeper не осталось — больше не взводится. */
   override async alarm(): Promise<void> {
     const [fleet, machine] = (this.ctx.id.name ?? "").split("/");
-    if (!fleet || !machine) return log.warn("будильник без имени объекта: картина не сверена");
-    const host = this.reach(fleet, machine, "host"), keeper = this.reach(fleet, machine, "keeper");
+    // без имени молчание сверяется как прежде, не исправляется только запись, у которой соединения уже нет
+    if (!fleet || !machine) log.warn("будильник без имени объекта: запись без соединения не сверена");
+    this.lost = null;
+    const live = (role: "host" | "keeper") => (fleet && machine ? this.reach(fleet, machine, role) : this.find(role));
+    const host = live("host"), keeper = live("keeper");
     if (host || keeper) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
     await this.tail;
+    // весть не дошла до флота — будильник падает, Cloudflare повторяет его: соединения уже нет, и reach шлёт весть заново
+    if (this.lost) {
+      const why = this.lost;
+      this.lost = null;
+      throw why;
+    }
   }
 
   /** Отдать кадр-запрос и дождаться ответа по id; предел — CALL_MS. */
@@ -148,6 +157,8 @@ export class MachineObject extends DurableObject<Env> {
     }
   }
 
+  /** Ошибка последней недошедшей вести: её читает будильник. */
+  private lost: unknown = null;
   /** Хвост очереди изменений строк. */
   private tail: Promise<unknown> = Promise.resolve();
   /** Изменение строк — объекту флота строго в порядке прихода: строка идёт целиком, и обогнавшее старое изменение затёрло бы новое
@@ -155,7 +166,7 @@ export class MachineObject extends DurableObject<Env> {
   private rows<F extends { rows(machine: string, change: never): unknown }>(fleet: F, machine: string, change: Parameters<F["rows"]>[1]): Promise<unknown> {
     const send = () => Promise.resolve(fleet.rows(machine, change));
     const next = this.tail.then(send, send);
-    this.tail = next.catch(() => {});
+    this.tail = next.catch((e) => void (this.lost = e));
     return next;
   }
 
@@ -225,7 +236,7 @@ export class MachineObject extends DurableObject<Env> {
     if (!WATCHER_ASKS.has(f.type) || typeof f.to !== "string" || kindOf(f.to) !== "session" || machineOf(f.to) !== c.machine) {
       return send(ws, { ...fail(f.id, "unknown_request", "этим соединением идут только session.watch, session.unwatch и session.read сессиям этой машины"), trace: f.trace });
     }
-    const host = this.find("host");
+    const host = this.reach(c.fleet, c.machine!, "host");
     if (!host) return send(ws, { ...fail(f.id, "offline", "Host машины " + c.machine + " не на связи"), trace: f.trace });
     const t0 = Date.now();
     const r = await this.ask(host, "host", { ...f, from: c.addr });
