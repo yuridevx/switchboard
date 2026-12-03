@@ -19,9 +19,9 @@ const SCHEMA = [
   // место точки в разговоре флота: разговор и его последняя запись на момент точки
   "CREATE TABLE IF NOT EXISTS places (sid TEXT, point TEXT, talk TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (sid, point))",
   "CREATE INDEX IF NOT EXISTS places_talk ON places (talk)",
-  // последняя уборка линии точек: когда и сколько убрано
   // постоянный номер сессии Host, с которым клали последнюю точку: по нему пометка «идёт сейчас»
   "CREATE TABLE IF NOT EXISTS serials (sid TEXT PRIMARY KEY, serial TEXT NOT NULL)",
+  // последняя уборка линии точек: когда и сколько убрано
   "CREATE TABLE IF NOT EXISTS sweeps (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER, points INTEGER, blocks INTEGER)",
 ];
 const db = (env: Env, fleet: string, machine: string) => records(env, fleet, NAME, SCHEMA, machine);
