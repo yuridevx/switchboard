@@ -7,7 +7,10 @@
 //   node move.mjs --watch --home <папка флота> [--pause <мс>]   сам сторож; без установки — тот же перенос руками
 // Папка флота — ~/.switchboard2/<флот>: host/<N> — сборки Host, host/data/store — хранилище, procs/host.json — запись о процессе Host, journal — журнал машины.
 // Сторож ждёт без предела по времени и переносит один раз:
-//   прежних файлов в хранилище нет — выход 0: перенос не нужен или сделан;
+//   базы нет и прежних файлов в хранилище нет, либо база и метка на месте, а прежних файлов нет — выход 0: перенос не нужен или сделан;
+//   база на месте, а рядом прежние файлы или нет метки — прежний сторож оборвался на постановке: доводит её (файлы — в moved, метка) и выходит.
+//     База появляется на месте только переименованием сверенной временной, а Host на прежних файлах базу не открывает и не создаёт.
+//     База, которую Host уже открывал (у неё журнал записи), рядом с прежними файлами — не постановка: отказ, разбирает агент;
 //   самая новая сборка в host/ базы не знает (в её src/main.ts нет строки "host.db") — ждёт: сборка без базы на перенесённом хранилище не стартует;
 //   жив Host сборки без базы — ждёт: он пишет в прежние файлы. Жив — procs/host.json есть и процесс из его pid жив; сборка — его tag.
 //     Живой Host сборки с базой переносу не мешает: прежние файлы он не читает и не пишет, а стартовать на них отказывается;
@@ -15,10 +18,13 @@
 // Служба машины после переноса подняла Host прежней сборки (он упал сам, а новая сборка уже лежала на диске) — это закрыто меткой, а не ожиданием.
 // Служба машины ставит новую сборку до остановки прежнего Host и стартует новый сразу: первый старт откажет («хранилище не перенесено»),
 // перенос должен успеть до второго — отсюда короткая пауза цикла.
+// Мимолётная ошибка чтения (Host стирает свою запись, служба машины распаковывает сборку) сторожа не роняет: он смотрит снова на следующем круге.
 // Итог — строка JSON в вывод и строка store_move в журнал машины; чего сторож ждёт — строка store_watch при каждой смене причины. Код 0 — перенесено и сверено, либо переносить нечего.
 // Сошлось — база встаёт на место, прежние файлы уходят в store/moved (годятся для возврата только до первого старта Host на базе),
 // на месте core.json остаётся метка: Host прежней сборки на ней падает при чтении, до снятия процессов сессий (откат сборки сессий не губит).
-// Не сошлось — временная база стёрта, файлы на месте, код 1: служба ОС запустит сторожа снова через минуту.
+// Не сошлось — временная база стёрта, файлы на месте, код 1. Файл постановки занят (антивирус, индексатор) — несколько повторов, потом строка
+// store_move уровня error с именем файла и код 1. После кода 1 служба ОС запускает сторожа снова: Linux — через секунду, Windows — через минуту
+// (меньше планировщик не умеет): за минуту Host может встать в «сбой» — после переноса его поднимает запрос host.restart через Keeper.
 // После выхода с кодом 0 поставленный сторож снимает свою службу или задачу сам.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -54,6 +60,16 @@ function note(level, fields, msg = "store_move") {
   appendFileSync(join(home, "journal", `host-${new Date(t).toISOString().slice(0, 10)}.jsonl`), JSON.stringify({ t, level, part: "host", msg, ...fields }) + "\n");
 }
 
+/** Текст файла; файла нет — undefined: его только что стёрли или ещё не положили. */
+const text = (file) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return undefined;
+    throw e;
+  }
+};
+
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
@@ -64,22 +80,21 @@ const alive = (pid) => {
 };
 
 /** Сборка Host работает с базой. */
-const knows = (build) => {
-  const main = join(home, "host", String(build), "src", "main.ts");
-  return existsSync(main) && readFileSync(main, "utf8").includes("host.db");
-};
+const knows = (build) => text(join(home, "host", String(build), "src", "main.ts"))?.includes("host.db") ?? false;
 
-/** Живой Host этой папки флота: запись его держателя. Файл держатель пишет целиком и стирает при выходе. */
+/** Живой Host этой папки флота: запись его держателя. Файл держатель стирает при выходе; запись не разобралась — исключение: жив ли Host, неизвестно. */
 function liveHost() {
-  const file = join(home, "procs", "host.json");
-  if (!existsSync(file)) return undefined;
-  const { pid, tag } = JSON.parse(readFileSync(file, "utf8"));
+  const rec = text(join(home, "procs", "host.json"));
+  if (rec === undefined) return undefined;
+  const { pid, tag } = JSON.parse(rec);
   return alive(pid) ? { pid, tag } : undefined;
 }
 
-/** Что сейчас: done — переносить нечего; wait — чего ждём; files — пора переносить эти файлы. */
+/** Что сейчас: done — переносить нечего; wait — чего ждём; files — пора переносить эти файлы; finish — база на месте, довести постановку этих файлов. */
 function look() {
-  const files = existsSync(store) ? readdirSync(store).filter((f) => f.endsWith(".json") && !(f === "core.json" && readFileSync(join(store, f), "utf8").startsWith(MOVED))) : [];
+  const marked = text(join(store, "core.json"))?.startsWith(MOVED) ?? false;
+  const files = existsSync(store) ? readdirSync(store).filter((f) => f.endsWith(".json") && !(f === "core.json" && marked)) : [];
+  if (existsSync(join(store, "host.db"))) return files.length || !marked ? { finish: files } : { done: true };
   if (!files.length) return { done: true };
   const builds = existsSync(join(home, "host")) ? readdirSync(join(home, "host")).filter((n) => /^\d+$/.test(n)) : [];
   const last = builds.sort((a, b) => Number(b) - Number(a))[0];
@@ -89,9 +104,37 @@ function look() {
   return { files };
 }
 
+/** Шаг постановки над файлом: файл занят на миг (антивирус, индексатор Windows) — несколько повторов; не вышло — исключение с именем файла. */
+async function staged(file, step) {
+  for (let n = 1; ; n++) {
+    try {
+      return step();
+    } catch (e) {
+      if (n === 5) throw new Error(`постановка оборвана на ${file}: ${e.message} — сторож доведёт её со следующего запуска`);
+      await sleep(100);
+    }
+  }
+}
+
+/** Конец постановки: прежние файлы — в store/moved, на месте core.json — метка. Им же доводится постановка, оборванная у прежнего сторожа. */
+async function settle(files) {
+  mkdirSync(join(store, "moved"), { recursive: true });
+  for (const f of files) await staged(f, () => renameSync(join(store, f), join(store, "moved", f)));
+  // метка на месте core.json: Host прежней сборки читает его как JSON до снятия процессов сессий и на метке падает
+  await staged("core.json", () => writeFileSync(join(store, "core.json"), `${MOVED} ${new Date().toISOString()} — прежняя сборка Host на этой папке не стартует; прежние файлы — в moved\n`));
+}
+
+/** Доводка постановки, оборванной после того, как база встала на место. */
+async function finish(files) {
+  // байт 18 заголовка базы: 1 — журнала записи нет, базу создал сторож, и Host её не открывал; 2 — Host открывал: прежние файлы рядом с такой базой
+  // писал не перенос (сборка на файлах после отката) — их содержимого в базе нет
+  if (files.length && readFileSync(join(store, "host.db"))[18] !== 1) return { ok: false, why: `${join(store, "host.db")} уже открывал Host, а рядом прежние файлы (${files.join(", ")}): это не оборванная постановка — разбирает агент` };
+  await settle(files);
+  return { ok: true, finished: files.length, why: `оборванная постановка доведена: база на месте, прежних файлов ушло в ${join(store, "moved")} — ${files.length}, метка на месте` };
+}
+
 /** Перенос: итог — ok и поля строки журнала. */
-function move(files) {
-  if (existsSync(join(store, "host.db"))) return { ok: false, why: `${join(store, "host.db")} уже есть: перенос не повторяется поверх базы` };
+async function move(files) {
 
   const read = (name) => JSON.parse(readFileSync(join(store, name), "utf8"));
   const core = files.includes("core.json") ? (read("core.json").sessions ?? []) : [];
@@ -168,11 +211,8 @@ function move(files) {
     return { ok: false, why: `перенос не удался, файлы на месте: ${e.message}` };
   }
 
-  renameSync(tmp, join(store, "host.db"));
-  mkdirSync(join(store, "moved"), { recursive: true });
-  for (const f of files) renameSync(join(store, f), join(store, "moved", f));
-  // метка на месте core.json: Host прежней сборки читает его как JSON до снятия процессов сессий и на метке падает
-  writeFileSync(join(store, "core.json"), `${MOVED} ${new Date().toISOString()} — прежняя сборка Host на этой папке не стартует; прежние файлы — в moved\n`);
+  await staged("host.db", () => renameSync(tmp, join(store, "host.db")));
+  await settle(files);
   return { ok: true, sessions: want.session.length, sections: want.section.length, inputs: want.input.length, unconfirmed, skipped, why: `хранилище перенесено: сессий ${want.session.length}, разделов ${want.section.length}, ожидающих сообщений ${want.input.length} (доставка не подтверждена); прежние файлы — в ${join(store, "moved")}` };
 }
 
@@ -188,7 +228,7 @@ const systemctl = (...a) => run("systemctl", ["--user", ...a], { env: { ...proce
 const unitFile = () => join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "systemd", "user", `${unit}.service`);
 const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** Поставить сторожа службой ОС: переживает перезапуски Host и службы машины и перезагрузку; упавший поднимается через минуту. */
+/** Поставить сторожа службой ОС: переживает перезапуски Host и службы машины и перезагрузку; упавший поднимается через секунду (Linux) или минуту (Windows). */
 function install() {
   if (resolve(process.argv[1]) !== script) copyFileSync(process.argv[1], script);
   if (WIN) {
@@ -223,7 +263,7 @@ function install() {
     // служба живёт без входа пользователя и поднимается после перезагрузки — как служба машины
     run("loginctl", ["enable-linger", userInfo().username]);
     mkdirSync(join(unitFile(), ".."), { recursive: true });
-    writeFileSync(unitFile(), `[Unit]\nDescription=Switchboard: перенос хранилища Host в базу\nStartLimitIntervalSec=0\n\n[Service]\nExecStart="${process.execPath}" "${script}" --watch --home "${home}" --installed\nRestart=on-failure\nRestartSec=60\n\n[Install]\nWantedBy=default.target\n`);
+    writeFileSync(unitFile(), `[Unit]\nDescription=Switchboard: перенос хранилища Host в базу\nStartLimitIntervalSec=0\n\n[Service]\nExecStart="${process.execPath}" "${script}" --watch --home "${home}" --installed\nRestart=on-failure\nRestartSec=1\n\n[Install]\nWantedBy=default.target\n`);
     systemctl("daemon-reload");
     systemctl("enable", `${unit}.service`);
     systemctl("restart", `${unit}.service`);
@@ -255,11 +295,23 @@ if (mode === "--install" || mode === "--uninstall") {
   }
 }
 
-const pause = Number(flag("--pause") ?? 200);
+// у Host между двумя стартами подряд около секунды, перенос занимает треть: круг короткий
+const pause = Number(flag("--pause") ?? 50);
 let said;
 for (;;) {
-  const now = look();
-  const end = now.done ? { ok: true, why: `в ${store} прежних файлов нет: переносить нечего` } : now.files ? move(now.files) : undefined;
+  let now;
+  try {
+    now = look();
+  } catch (e) {
+    // файл читали, пока его писали или стирали: что сейчас, неизвестно — смотрим снова
+    now = { wait: `не прочиталось, смотрю снова: ${e.message}` };
+  }
+  let end;
+  try {
+    end = now.done ? { ok: true, why: `в ${store} прежних файлов нет: переносить нечего` } : now.finish ? await finish(now.finish) : now.files ? await move(now.files) : undefined;
+  } catch (e) {
+    end = { ok: false, why: e.message };
+  }
   if (end) {
     note(end.ok ? "info" : "error", end);
     if (end.ok && args.includes("--installed")) {
