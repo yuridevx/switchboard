@@ -150,7 +150,7 @@ export async function placePage(env: Env, fleet: string, i: { name: string; proj
   const db = names(env, fleet);
   let label = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))?.label;
   const rec = label ? await env.FILES.get(siteKey(label)) : null;
-  const site: Site = rec ? await rec.json<Site>() : { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: true, files: {} };
+  const site: Site = rec ? await rec.json<Site>() : { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: false, files: {} };
   site.files[i.path] = { hash: i.hash, size: i.size, by: i.by };
   // у страницы документа меток «просмотрено» нет: слово человека о ней — «да» у секции или комментарий (слово пользователя 2 дек.)
   site.marks = false;
@@ -243,7 +243,7 @@ export const sites: Module = {
       if (!was && (await ctx.env.FILES.head(siteKey(label)))) throw new Refusal("taken", `адрес ${label}${host} занят другим сайтом`);
       const project = (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === i.callsign)?.spec.project;
       const rec: Site = {
-        fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? true,
+        fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? false,
         ...(project ? { project } : {}), ...(i.commit ? { commit: i.commit, dirty: !!i.dirty } : {}), ...(i.feedback ? { feedback: i.feedback } : {}),
         files: Object.fromEntries(i.files.map((f) => [f.path, { hash: f.hash, size: f.size }])),
       };

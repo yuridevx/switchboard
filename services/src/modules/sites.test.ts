@@ -252,8 +252,9 @@ describe("сайты: база и панель", () => {
     expect(last.to).toBe(CODER);
   });
 
-  // чьё: слово пользователя 2 дек. — жёлтая метка «прочитал» и клавиша A в документах сняты; у сайтов они остаются
-  it("страница документа меток «просмотрено» не несёт: новый адрес документов — marks: false; адрес, заведённый с метками, теряет их со следующей версией страницы", async () => {
+  // чьё: слово пользователя 2 дек. — жёлтая метка «прочитал» и клавиша A в документах сняты; 3 дек. — «Да» секции «Жёлтого на
+  // страницах нет»: у сайта метки выключены, пока автор не включил их по просьбе человека
+  it("метки «просмотрено» выключены, пока их не попросили: сайт, выложенный без слова о метках, — marks: false; с marks: true — включены; страница документа их не несёт, и адрес, заведённый с метками, теряет их со следующей версией страницы", async () => {
     const s = await fleet();
     const kit = { fetch: async () => new Response("/* панель */") } as unknown as Fetcher;
     const withKit = stand(s.fleet, { env: { ASSETS: kit } });
@@ -263,8 +264,10 @@ describe("сайты: база и панель", () => {
     };
     await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
     expect(await about("docs-site")).toMatchObject({ marks: false, comments: true });
-    // сайт сессии метки держит; страница документа, положенная на тот же адрес, их снимает
     await put(s);
+    expect(await about("inbox")).toMatchObject({ marks: false, comments: true });
+    // сайт, которому метки включили, держит их; страница документа, положенная на тот же адрес, снимает
+    await put(s, { marks: true });
     expect(await about("inbox")).toMatchObject({ marks: true });
     await placePage(s.env, s.fleet, { name: "inbox", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
     expect(await about("inbox")).toMatchObject({ marks: false });
