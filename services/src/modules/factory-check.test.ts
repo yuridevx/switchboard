@@ -106,7 +106,7 @@ describe("фабрика: проверяющие", () => {
   });
 
   // эталон 58 — чьё: слово пользователя 3 дек. («возвращает проблемы автору») и код (комментарии сайта приходят автору тикетом)
-  it("58 · автор без тикета: чисто — автору ничего; замечания — тикет на его позывной со сроком поста-проверяющего", async () => {
+  it("58 · автор без тикета: чисто — автору ничего; замечания — тикет на его позывной со сроком поста-проверяющего; он держит проверки только своего документа", async () => {
     const { s } = await applied();
     s.state.sessions = [session(FREE)];
     const [clean] = await put(s, FREE);
@@ -121,6 +121,14 @@ describe("фабрика: проверяющие", () => {
     expect(told).toMatchObject({ by: ".factory", title: "Замечания проверки «card»: plan" });
     expect(told.text).toContain("секция «Масштаб»: пороги закона");
     expect(told.until! - told.moved).toBe(20 * 60_000);
+    // тикет с замечаниями держит проверки только своего документа: другой документ той же сессии к нему не цепляется (находка флота test 3 дек.)
+    expect(told).toMatchObject({ state: "work", session: FREE, key: "plan" });
+    const [other] = await put(s, FREE, "dodge");
+    expect((await one(s, other!)).parent).toBeUndefined();
+    const [again] = await put(s, FREE, "plan", 3);
+    expect(await one(s, again!)).toMatchObject({ parent: told.id });
+    expect(await as(s, FREE, "ticket.set", { ticket: told.id, verdict: "done", note: "поправлено" })).toMatchObject({ ok: true, result: { state: "wait" } });
+    expect((await one(s, told.id)).after).toEqual([again]);
   });
 
   // эталон 59 — чьё: код (теневые исполнители: ответ только записывается)
