@@ -22,6 +22,7 @@ const golden = JSON.parse(readFileSync(new URL("../golden/wire.json", import.met
   structs: Record<string, unknown[]>;
   frames: GoldenFrame[];
   crash: { units: Unit[]; afterSave: Crash; afterSaveIdle: Crash; midUnit: Crash };
+  inputCut: { lines: string[]; first: { greet: { in: number }; sentHex: string }; holder: { in: number; pipe: string }; second: { greet: { in: number }; sentHex: string }; pipe: string };
 };
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const text = (s: string) => new TextEncoder().encode(s);
@@ -130,6 +131,31 @@ describe("договор машины", () => {
     expect(second.acks.at(-1)).toBe(c.second.ack);
     expect(o.store.records.length).toBe(c.records);
     expect(new Set(o.store.records).size).toBe(c.records);
+  });
+
+  it("обрыв посреди кадра ввода: в трубе процесса только целые строки, новый хозяин досылает с номера из приветствия — каждая строка ровно один раз", () => {
+    const c = golden.inputCut;
+    // держатель по договору: принимает только целый кадр и только следующий номер; принятое идёт в трубу
+    const holder = { in: 0, pipe: "" };
+    const connect = (sentHex: string) => {
+      const feed = holdFrames((type, data) => {
+        expect(type).toBe(HOLD.frames.input);
+        const u = parseHoldUnit(data);
+        expect(u.seq).toBe(holder.in + 1);
+        holder.in = u.seq;
+        holder.pipe += new TextDecoder().decode(u.bytes);
+      });
+      feed(Buffer.from(sentHex, "hex"));
+    };
+    connect(c.first.sentHex);
+    expect(holder).toEqual(c.holder);
+    expect(c.second.greet.in).toBe(holder.in);
+    // новый хозяин шлёт строки с номера in + 1 — ровно то, что в эталоне
+    const resend = c.lines.slice(holder.in).map((l, i) => hex(holdFrame(HOLD.frames.input, holdUnit(holder.in + 1 + i, text(l))))).join("");
+    expect(resend).toBe(c.second.sentHex);
+    connect(c.second.sentHex);
+    expect(holder.pipe).toBe(c.pipe);
+    expect(holder.pipe).toBe(c.lines.join(""));
   });
 
   it("курсор: другой держатель — счёт с начала; держатель подтвердил больше, чем помнит хозяин, — lost; пропуск номера — gap", () => {
