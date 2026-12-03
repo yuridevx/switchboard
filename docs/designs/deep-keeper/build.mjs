@@ -31,6 +31,7 @@ function border(m) {
   return s + "</svg>";
 }
 
+const chips = (m) => { const f = m.tasks.filter((t) => t.owner === "свободна").length, h = m.tasks.filter((t) => t.severity !== "прочее").length; return (f ? ` <u class="ow free">свободных ${f}</u>` : "") + (h ? ` <u class="sv">тяжёлых ${h}</u>` : ""); };
 function card(m) {
   const axes = Object.entries(AXES).map(([k, name]) => {
     const a = m.axes[k];
@@ -47,8 +48,8 @@ function card(m) {
 <p class="job">${esc(m.job)}</p>
 ${border(m)}
 <div class="axes">${axes}</div>
-<h3>Нарушения границы и находки · ${m.violations.length}</h3><ul class="viol">${viol}</ul>
-<h3>Задачи · ${m.tasks.length}</h3><ol class="tasks">${tasks}</ol>
+<details><summary>Находки · ${m.violations.length}</summary><ul class="viol">${viol}</ul></details>
+<details><summary>Задачи · ${m.tasks.length}${chips(m)}</summary><ol class="tasks">${tasks}</ol></details>
 </section>`;
 }
 
@@ -60,11 +61,14 @@ const tiles = c.modules.map((m, i) => {
 }).join("");
 const co = c.council;
 const rounds = Math.max(co.scores.neon.length, co.scores.astra.length, co.scores.fable.length);
-const council = co.rounds ? `<section data-block id="council"><h2><span>Совет</span><small>кругов: ${co.rounds}</small></h2>
-<table><tr><th>Член</th>${Array.from({ length: rounds }, (_, i) => `<th>Круг ${i + 1}</th>`).join("")}</tr>
-${[["Gemini Neon", "neon"], ["GPT Astra", "astra"], ["Fable", "fable"]].map(([n, k]) => `<tr><td>${n}</td>${Array.from({ length: rounds }, (_, i) => `<td>${co.scores[k][i] != null ? co.scores[k][i] + "/10" : "нет оценки"}</td>`).join("")}</tr>`).join("")}</table>
-${co.dissent ? `<p class="job">${esc(co.dissent)}</p>` : ""}</section>` : "";
-const top = (c.top ?? []).map((t, i) => `<div class="top" data-tip="${esc(t.tip)}"><em>${i + 1}</em><div><b>${esc(t.title)}</b><span>${esc(t.text)}</span></div></div>`).join("");
+const members = [["Gemini Neon", "neon"], ["GPT Astra", "astra"], ["Fable", "fable"]];
+const council = co.rounds ? `<section data-block id="council"><h2><span>Совет</span><small>кругов: ${co.rounds} · оценка из 10</small></h2>
+<svg viewBox="0 0 760 ${members.length * 34 + 4}" role="img" aria-label="Оценки совета по кругам">${members.map(([n, k], r) => {
+  const y = r * 34 + 4, sc = co.scores[k];
+  const cells = Array.from({ length: rounds }, (_, i) => { const v = sc[i], x = 170 + i * 150; return `<g class="tile ${v == null ? "" : v >= 8 ? "ok" : v >= 7 ? "mid" : "bad"}" data-tip="${esc(n + ", круг " + (i + 1) + ": " + (v == null ? "нет оценки — " + (co.absent?.[k] ?? "не ответил") : v + " из 10"))}"><rect x="${x}" y="${y}" width="140" height="26" rx="6"/><text x="${x + 70}" y="${y + 18}" text-anchor="middle">${v == null ? "нет оценки" : "круг " + (i + 1) + " · " + v}</text></g>`; }).join("");
+  return `<text x="4" y="${y + 18}" class="tn">${n}</text>${cells}`;
+}).join("")}</svg>${co.dissent ? `<details><summary>Несогласие</summary><p class="job">${esc(co.dissent)}</p></details>` : ""}</section>` : "";
+const top = (c.top ?? []).map((t, i) => `<div class="top" data-tip="${esc(t.text + " " + t.tip)}"><em>${i + 1}</em><div><b>${esc(t.title)}</b></div></div>`).join("");
 
 const html = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -83,7 +87,7 @@ svg{width:100%;height:auto;display:block}
 svg text{font:12px system-ui,sans-serif;fill:var(--fg)}
 .nb rect{fill:var(--bg);stroke:var(--line)}.nb.me rect{fill:var(--acc);stroke:var(--acc)}.nb.me text{fill:#fff;font-weight:600}
 .ar{fill:none;stroke:var(--mut);stroke-width:1.2}.arh{fill:var(--mut)}
-.tile rect{stroke:var(--line)}.tile.ok rect{fill:var(--okb)}.tile.mid rect{fill:var(--midb)}.tile.bad rect{fill:var(--badb)}
+.tile rect{stroke:var(--line);fill:var(--bg)}.tile.ok rect{fill:var(--okb)}.tile.mid rect{fill:var(--midb)}.tile.bad rect{fill:var(--badb)}
 .tile .tn{font-weight:600;font-size:14px}.tile .tm{font-size:11px;fill:var(--mut)}.tile .ts{font-size:24px;font-weight:700}
 .tile.ok .ts{fill:var(--ok)}.tile.mid .ts{fill:var(--mid)}.tile.bad .ts{fill:var(--bad)}
 .sc{font-size:14px;border-radius:999px;padding:2px 10px}.sc.ok{background:var(--okb);color:var(--ok)}.sc.mid{background:var(--midb);color:var(--mid)}.sc.bad{background:var(--badb);color:var(--bad)}
@@ -99,6 +103,7 @@ u{text-decoration:none;font-size:12px;border-radius:6px;padding:1px 7px;border:1
 u.ow.free{background:var(--okb);color:var(--ok);border-color:transparent}u.sv{background:var(--badb);color:var(--bad);border-color:transparent}
 [data-tip]:hover{filter:brightness(.97)}
 .top{display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}.top:first-of-type{border-top:0}.top em{font-style:normal;font-size:22px;font-weight:700;color:var(--bad);width:22px}.top b{display:block}.top span{color:var(--mut);font-size:14px}
+details{margin-top:12px}summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--mut)}summary u{font-weight:400;margin-left:6px}
 table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:6px 8px;border-top:1px solid var(--line)}th{color:var(--mut);font-weight:600;border-top:0}
 @media(max-width:560px){.axes{grid-template-columns:repeat(2,1fr)}}
 </style></head><body><main>
