@@ -1,6 +1,6 @@
 // Эталоны молчания: машина, которая перестала слать сигнал, уходит из картины без события закрытия.
 // Источник свойств — дизайн «Мёртвая машина уходит из картины» (решение совета). «Открыто давно» задают часы теста, сигнал — настоящий.
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Frame, MachineRow } from "@sb/protocol";
 import { fleetStub, machineStub } from "../src/env.ts";
@@ -73,6 +73,16 @@ describe("молчание машины", () => {
     expect(await runDurableObjectAlarm(machineStub(E, fleet, "laptop"))).toBe(true);
     expect(await alarmOf(fleet)).not.toBeNull();
     expect(await api.deliver(fleet, { type: "message", id: "m-1", to: "site@laptop", text: "x" })).toMatchObject({ ok: true });
+  });
+
+  it("будильник: соединение пережило перезапуск объекта без будильника — пробуждение взводит его", async () => {
+    // находка дев-флота: после выкладки платформы соединения те же, входа нет — будильника у машины не было
+    const { fleet, h } = await stand();
+    expect(await h.sync()).toBe("pong");
+    await runInDurableObject(machineStub(E, fleet, "laptop"), (_o, state) => state.storage.deleteAlarm());
+    await evictDurableObject(machineStub(E, fleet, "laptop"));
+    expect(await api.deliver(fleet, { type: "message", id: "m-1", to: "site@laptop", text: "x" })).toMatchObject({ ok: true });
+    expect(await alarmOf(fleet)).not.toBeNull();
   });
 
   it("запись «на связи» без соединения — запрос её исправляет", async () => {

@@ -24,6 +24,13 @@ export class MachineObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    // соединения переживают перезапуск объекта (выкладка платформы), а входа у них уже не будет: будильник взводит пробуждение
+    void ctx.blockConcurrencyWhile(() => this.arm());
+  }
+
+  /** Взвод будильника сверки молчания: есть соединение Host или Keeper, а будильника нет. Перевзводит его сам alarm(). */
+  private async arm(): Promise<void> {
+    if ((this.socket("host") || this.socket("keeper")) && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
   }
 
   /** Соединение роли, каким бы оно ни было. */
@@ -208,7 +215,7 @@ export class MachineObject extends DurableObject<Env> {
       }
     }
     ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
-    if (role !== "watch" && (await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + SWEEP_MS);
+    await this.arm();
     if (role === "keeper") await this.rows(fleetStub(this.env, c.fleet), c.machine, { kind: "keeper", on: true });
     send(ws, { type: "hello.ok", addr: who.addr });
     log.info("соединение принято", { fleet: c.fleet, machine: c.machine, from: who.addr, role });
