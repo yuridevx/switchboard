@@ -18,8 +18,9 @@ import type { Line } from "./troubles.ts";
 export const AGY = "agy";
 
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
- *  настройки и запись входа; stub — класть ли запись-заглушку входа файлом (Linux и WSL: вход agy там — файл в папке данных). */
-export type AgyOpts = { bin: () => string | undefined; dir: string; stub: boolean };
+ *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
+ *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
+export type AgyOpts = { bin: () => string | undefined; dir: string };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -134,7 +135,7 @@ export function agyEngine(a: AgyOpts): Engine {
       if (!bin) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
       const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
-      if (a.stub && !existsSync(login)) writeFileSync(login, JSON.stringify(STUB), { mode: 0o600 });
+      if (!existsSync(login)) writeFileSync(login, JSON.stringify(STUB), { mode: 0o600 });
       // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
       if (o.proxy) {
         const script = join(a.dir, "fleet-hook.mjs");
@@ -287,7 +288,8 @@ export function agyEngine(a: AgyOpts): Engine {
             await new Promise<void>((r) => (wake = r));
           }
         })(),
-        ready: () => opened.catch(() => false),
+        // отказ открытия — строкой журнала: иначе от него виден только выход процесса
+        ready: () => opened.catch((e) => (emit({ lines: [{ level: "warn", msg: "agy.open_failed", why: (e as Error)?.message ?? String(e) }] }), false)),
         async interrupt() {
           if (!busy) return;
           interrupted = true;
