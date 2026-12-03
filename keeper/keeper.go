@@ -2,7 +2,7 @@ package main
 
 // Keeper — исполнитель плана машины. План — ответ флота на builds.plan: сборка Host и файл Keeper. Один актор исполняет планы по одному и
 // поднимает Host, который вышел сам. Кадры флота и выход процесса меняют состояние под одним мьютексом и будят актора.
-// plan.json — план, который исполняется; без связи Keeper исполняет его с диска.
+// plan.json — план, который исполняется: номер сборки и хэши, без ссылок (ссылка живёт час); без связи Keeper исполняет его с диска.
 import (
 	"context"
 	"encoding/json"
@@ -46,9 +46,9 @@ func (o *Options) defaults() {
 	}
 }
 
-// planFile — файл сборки: ссылка живёт час, sha256 — содержимого.
+// planFile — файл сборки: ссылка живёт час и в plan.json не идёт, sha256 — содержимого.
 type planFile struct {
-	URL    string `json:"url"`
+	URL    string `json:"url,omitempty"`
 	Sha256 string `json:"sha256"`
 }
 
@@ -98,6 +98,8 @@ type Keeper struct {
 	restart bool // запрошен перезапуск Host той же сборки
 
 	partsMu sync.Mutex // parts.json
+	asking  bool       // вопрос о плане в пути
+	again   bool       // пока он в пути, пришла весть об изменении: ответ устарел, спросить ещё раз
 }
 
 func newKeeper(home string, o Options) (*Keeper, error) {
@@ -188,14 +190,6 @@ func (k *Keeper) savedPlan() (plan, bool) {
 	return p, err == nil && p.Build > 0
 }
 
-// offer — план от флота: встаёт в очередь; ожидавший заменяется — исполняется последний.
-func (k *Keeper) offer(p plan) {
-	k.mu.Lock()
-	k.next = &p
-	k.mu.Unlock()
-	k.poke()
-}
-
 // actor — планы по одному, затем Host, вышедший сам; выход — остановка или подмена себя.
 func (k *Keeper) actor() {
 	for k.ctx.Err() == nil {
@@ -223,7 +217,9 @@ func (k *Keeper) actor() {
 
 // execute — план целиком: Host, затем подмена себя — последним шагом. true — keeper подменил себя.
 func (k *Keeper) execute(p plan) bool {
-	b, _ := json.Marshal(p)
+	saved := p
+	saved.Host.URL, saved.Keeper.URL = "", ""
+	b, _ := json.Marshal(saved)
 	if err := files.Write(filepath.Join(k.home, "plan.json"), b); err != nil {
 		k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
 	}
@@ -238,12 +234,15 @@ func (k *Keeper) execute(p plan) bool {
 
 func (k *Keeper) hostDir() string { return filepath.Join(k.home, "host") }
 
-// applyHost — сборка Host из плана: работает с ней — делать нечего; иначе поставить, остановить прежний, запустить новый.
+// applyHost — сборка Host из плана: работает с ней — делать нечего; иначе поставить, остановить прежний, запустить новый. Сборка, которая
+// не встала на диск, — не «та же»: тот же план ставит её снова.
 func (k *Keeper) applyHost(p plan) {
 	k.mu.Lock()
 	h := &k.host
-	same := h.state != "stopped" && h.want == p.Build // вышел сам или failed с той же сборкой — решают перезапуск и новый план
-	if h.state == "running" {                         // сверка — с работающим процессом: сборка, которая не встала, пробуется снова
+	_, onDisk := k.installed(p.Build)
+	// вышел сам или failed со сборкой, готовой на диске, — решают перезапуск и новый план
+	same := h.state != "stopped" && h.want == p.Build && onDisk == nil
+	if h.state == "running" { // сверка — с работающим процессом: сборка, которая не встала, пробуется снова
 		if same = h.build == p.Build; same {
 			h.why = ""
 		}
@@ -259,6 +258,11 @@ func (k *Keeper) applyHost(p plan) {
 	// смена кончается запуском Host или сбоем: флаг снимают startHost и failHost вместе с состоянием, до строки журнала
 	dir, err := k.installHost(p)
 	if k.ctx.Err() != nil {
+		return
+	}
+	if err == errNoLink { // план с диска: сборки на диске нет, ссылки в нём нет — это не сбой, сборку принесёт план флота
+		k.locked(func() { k.host.updating = false })
+		k.note("plan_waits", "build", p.Build, "why", "сборки нет на диске, ссылки в плане нет — жду план флота")
 		return
 	}
 	if err != nil {
@@ -282,12 +286,13 @@ func (k *Keeper) applyHost(p plan) {
 	k.prune(strconv.Itoa(p.Build), strconv.Itoa(old))
 }
 
-// failHost — сбой Host: работающая сборка работает дальше с причиной, иначе failed; строка в журнале машины и в журнале флота.
+// failHost — сбой Host: работающая сборка работает дальше с причиной, иначе failed; строка в журнале машины и в журнале флота. host.build
+// не меняется: это сборка процесса, который работал, — номер несостоявшейся в причине и в поле plan.
 func (k *Keeper) failHost(build int, why string) {
 	k.locked(func() {
 		k.host.why, k.host.updating = why, false
 		if k.host.h == nil {
-			k.host.state, k.host.build, k.host.since = "failed", build, time.Now()
+			k.host.state, k.host.since = "failed", time.Now()
 		}
 	})
 	k.fault("host_failed", "build", build, "why", why)

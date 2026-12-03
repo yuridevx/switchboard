@@ -1038,12 +1038,12 @@ export function createMock(o: MockOptions = {}) {
       if (role === "page") {
         const on = opts.onFrame;
         const t = setTimeout(() => (pages.add(on), opts.onState?.("open"), on(snapshot())), 30);
-        return { send() {}, close: () => (clearTimeout(t), pages.delete(on), void 0) };
+        return { send: () => true, close: () => (clearTimeout(t), pages.delete(on), void 0) };
       }
       const w = { machine: opts.machine!, on: opts.onFrame };
       watchers.add(w);
       setTimeout(() => opts.onState?.("open"), 10);
-      return { send() {}, close: () => void watchers.delete(w) };
+      return { send: () => true, close: () => void watchers.delete(w) };
     },
   };
 

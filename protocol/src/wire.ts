@@ -26,7 +26,8 @@ export const HelloOk = z.object({ type: z.literal("hello.ok"), addr: z.string() 
    меньше виденной этим его запуском); parts — части машины по отпечатку, каждая называет программы,
    которые ей нужны; programs — эти программы под ОС машины. В новых полях ссылок нет: ссылку Keeper просит в момент скачивания. */
 
-export const PlanFile = z.object({ url: z.string(), sha256: z.string() });
+/** sha256 не пуст: Keeper сверяет им и скачанное, и метку готовой сборки на диске — план без него он не исполняет */
+export const PlanFile = z.object({ url: z.string(), sha256: z.string().min(1) });
 export const MachinePart = z.enum(["keeper", "host", "proxy"]);
 export const ProgramName = z.enum(["node", "claude", "agy", "holder"]);
 export const PlanPart = z.object({

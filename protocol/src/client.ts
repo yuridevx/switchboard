@@ -1,6 +1,6 @@
 // Общий клиент флота: один типизированный вызов для страницы, Host, служб и скриптов; соединение с переподключением.
 import type { InputOf, OutputOf, RequestDef } from "./define.ts";
-import { CALL_MS, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS, within } from "./frame.ts";
+import { fetched, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refusal, type Reply, type Span, STOP_WORDS } from "./frame.ts";
 
 /** Провод: как кадр-запрос доходит до входа и как открыть соединение. Настоящий — httpTransport; у страницы в прототипе — мок. */
 export interface Transport {
@@ -13,7 +13,8 @@ export interface Transport {
 
 export type LinkState = "connecting" | "open" | "closed" | "stopped";
 export interface Link {
-  send(f: Frame): void;
+  /** кадр в открытое соединение; соединения нет — кадр не уходит, ответ false: что с ним делать, решает вызывающий */
+  send(f: Frame): boolean;
   close(): void;
 }
 
@@ -60,14 +61,10 @@ export function socketLink(o: {
   /** пауза перед следующей попыткой, мс */
   onPause?: (ms: number) => void;
   WebSocket?: new (url: string) => SocketLike;
-  /** слова закрытия, после которых не переподключаемся: пропуск отозван или не принят, конверт не тот */
-  stopOn?: string[];
 }): Link {
   const WS = o.WebSocket ?? ((globalThis as any).WebSocket as new (url: string) => SocketLike);
-  const stopOn: readonly string[] = o.stopOn ?? STOP_WORDS;
   let ws: SocketLike | null = null, closed = false, tries = 0, timer: ReturnType<typeof setTimeout> | null = null;
   let ping: ReturnType<typeof setInterval> | null = null, heard = true;
-  const queue: string[] = [];
   const stopPing = () => {
     if (ping) clearInterval(ping);
     ping = null;
@@ -86,9 +83,7 @@ export function socketLink(o: {
     if (!quiet) o.onState?.("connecting");
     const s = (ws = new WS(o.url));
     s.addEventListener("open", () => {
-      tries = 0;
       s.send(JSON.stringify(o.hello));
-      for (const q of queue.splice(0)) s.send(q);
       heard = true;
       stopPing();
       ping = setInterval(() => {
@@ -106,14 +101,18 @@ export function socketLink(o: {
       // живость — только pong: входящие кадры доходят и тогда, когда наши пакеты до relay уже не доходят
       if (e.data === "pong") return void (heard = true);
       const f = typeof e.data === "string" ? parseFrame(e.data) : null;
-      if (f) o.onFrame(f);
+      if (!f) return;
+      // сервер ответил кадром — соединение принято: отсчёт пауз с начала. Открытие сокета этого не доказывает:
+      // вход, который отклоняет hello сразу за открытием, иначе получал бы клиентов без паузы
+      tries = 0;
+      o.onFrame(f);
     });
     s.addEventListener("close", (e: { reason?: string }) => {
       if (ws !== s) return;
       ws = null;
       stopPing();
       if (closed) return;
-      if (e.reason && stopOn.includes(e.reason)) {
+      if (e.reason && (STOP_WORDS as string[]).includes(e.reason)) {
         closed = true;
         o.onState?.("stopped", e.reason);
         return;
@@ -126,9 +125,9 @@ export function socketLink(o: {
   connect();
   return {
     send(f) {
-      const text = JSON.stringify(f);
-      if (ws && ws.readyState === 1) ws.send(text);
-      else queue.push(text);
+      if (!ws || ws.readyState !== 1) return false;
+      ws.send(JSON.stringify(f));
+      return true;
     },
     close() {
       closed = true;
@@ -145,14 +144,14 @@ export function httpTransport(o: { base: string; key: string; fetch?: typeof fet
   const wsBase = o.base.replace(/^http/, "ws");
   return {
     async call(frame) {
-      let res: Response;
+      let got: { text: string; status: number };
       try {
-        res = await within(f(o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key }, body: JSON.stringify(frame) }), CALL_MS);
+        got = await fetched(f, o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key }, body: JSON.stringify(frame) }, async (res) => ({ text: await res.text(), status: res.status }));
       } catch (e) {
         return { type: "reply", id: frame.id!, ok: false, error: e instanceof Refusal ? e.word : "offline", why: e instanceof Error ? e.message : String(e), trace: frame.trace };
       }
-      const r = parseFrame(await res.text());
-      if (!r || !isReply(r)) return { type: "reply", id: frame.id!, ok: false, error: "bad_frame", why: "вход ответил не кадром, HTTP " + res.status, trace: frame.trace };
+      const r = parseFrame(got.text);
+      if (!r || !isReply(r)) return { type: "reply", id: frame.id!, ok: false, error: "bad_frame", why: "вход ответил не кадром, HTTP " + got.status, trace: frame.trace };
       return r;
     },
     open(role, opts) {

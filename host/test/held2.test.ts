@@ -2,15 +2,13 @@
 // сценарии обрыва хозяина (crash), обрыва кадра ввода (inputCut) и номера ввода (inputOnce) — из protocol/golden/wire.json.
 // чьё: договор protocol/src/wire.ts, комментарий «Держатель».
 import { readFileSync } from "node:fs";
-import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { HOLD, holdFrame, holdFrames, holdSent, holdUnit, parseHoldUnit } from "@sb/protocol";
+import { HOLD, holdSent } from "@sb/protocol";
 import { FakeHeld, type HeldBy } from "../stand/held.ts";
+import { Owner } from "../stand/owner.ts";
 import { signal, until } from "../stand/signal.ts";
 
 const golden = JSON.parse(readFileSync(new URL("../../protocol/golden/wire.json", import.meta.url), "utf8"));
-const F = HOLD.frames;
-const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const START = 1796300000000;
 
 /** Процесс под держателем: помнит строки ввода, вывод пишет тест. */
@@ -22,51 +20,6 @@ class Proc extends FakeHeld {
   }
   say(textLine: string): void {
     this.write(JSON.parse(textLine));
-  }
-}
-
-type Got = { type: string; data: Uint8Array; hex: string };
-/** Хозяин стенда: соединение и кадры держателя по порядку. */
-class Owner {
-  frames: Got[] = [];
-  closed = false;
-  sock: net.Socket;
-  constructor(port: number) {
-    this.sock = net.connect(port, "127.0.0.1");
-    this.sock.on("error", () => {});
-    this.sock.on("data", holdFrames((type, data) => (this.frames.push({ type, data: Uint8Array.from(data), hex: hex(holdFrame(type, data)) }), signal())));
-    this.sock.on("close", () => ((this.closed = true), signal()));
-  }
-  key(key: string, proto: number = HOLD.proto): this {
-    this.sock.write(holdFrame(F.key, new TextEncoder().encode(JSON.stringify({ proto, key }))));
-    return this;
-  }
-  /** Приветствие держателя. */
-  async greet(): Promise<{ proto: number; pid: number; start: number; acked: number; in: number }> {
-    const f = await until(() => this.frames.find((x) => x.type === F.greet || x.type === F.refuse), "приветствие держателя");
-    if (f.type !== F.greet) throw new Error(`держатель отказал: ${Buffer.from(f.data).toString()}`);
-    return JSON.parse(Buffer.from(f.data).toString("utf8"));
-  }
-  /** Номера единиц вывода по порядку приёма: куски и выход. */
-  seqs(): number[] {
-    return this.frames.flatMap((f) => (f.type === F.output ? [parseHoldUnit(f.data).seq] : f.type === F.exit ? [JSON.parse(Buffer.from(f.data).toString()).seq as number] : []));
-  }
-  texts(): string {
-    return this.frames.filter((f) => f.type === F.output).map((f) => Buffer.from(parseHoldUnit(f.data).bytes).toString("utf8")).join("");
-  }
-  refusal(): Promise<string> {
-    return until(() => this.frames.find((x) => x.type === F.refuse), "отказ держателя").then((f) => Buffer.from(f.data).toString("utf8"));
-  }
-  ack(seq: number): void {
-    this.sock.write(holdFrame(F.ack, holdUnit(seq)));
-  }
-  input(seq: number, line: string): void {
-    this.sock.write(holdFrame(F.input, holdUnit(seq, new TextEncoder().encode(line))));
-  }
-  /** Хозяин упал: соединение снято; возврат — когда держатель это увидел. */
-  async drop(p: Proc): Promise<void> {
-    this.sock.destroy();
-    await until(() => p.sock === null, "держатель увидел обрыв хозяина");
   }
 }
 

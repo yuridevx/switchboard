@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DOCS_BRIEF, READ_MS, type DocsFixed, type DocsLine, type DocsSkill } from "@sb/protocol";
+import { DOCS_BRIEF, READ_MS, Refusal, type DocsFixed, type DocsLine, type DocsSkill } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { BRIEF_SLOTS, make as docs, type Want } from "../src/modules/docs/docs.ts";
@@ -393,6 +393,23 @@ describe("документ — один файл на диске сессии", 
     expect(m.st.services.of("doc.store")[0]).toMatchObject({ doc: "d-grace", hash: sha(V) });
     // чужой позывной документ в эту папку не берёт
     expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, PULT)).toMatchObject({ ok: false, error: "not_self" });
+  });
+
+  // чьё: решение совета группы «службы А» 3 дек. (svca-docs-1, часть Host): основание едет службе, её отказ — сессии
+  it("положить с основанием: base из doc.take уходит службе в doc.store; отказ службы stale доходит до сессии словом и с подсказкой", async () => {
+    const m = await machine();
+    const V = "<!doctype html><title>Режим хвоста</title><p>версия 4</p>";
+    m.blobs.set(sha(V), Buffer.from(V));
+    m.st.services.handlers["doc.get"] = () => ({ doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(V), rev: 4 }, md: "", total: 0 });
+    const took = (await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, CS)).result as { path: string; rev: number };
+    expect((await m.st.request("doc.put", { to: CS, path: took.path, why: "правка", base: took.rev }, CS)).ok).toBe(true);
+    expect(m.st.services.of("doc.store")[0]).toMatchObject({ doc: "d-grace", base: 4 });
+    // без основания поле службе не едет
+    await m.st.request("doc.put", { to: CS, path: took.path, why: "новый" }, CS);
+    expect(m.st.services.of("doc.store")[1]).not.toHaveProperty("base");
+    const HINT = "документ d-grace ушёл вперёд: последняя версия — 5. Возьми заново: doc_take";
+    m.st.services.handlers["doc.store"] = () => { throw new Refusal("stale", HINT); };
+    expect(await m.st.request("doc.put", { to: CS, path: took.path, why: "правка", base: took.rev }, CS)).toMatchObject({ ok: false, error: "stale", why: HINT });
   });
 
   // дизайн «Проверки вместо просьб» — чьё: слово пользователя 3 дек. (меру подбираем на парах «до → после»: нужен файл прежней версии)

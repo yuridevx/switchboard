@@ -33,15 +33,21 @@ func (k *Keeper) installed(build int) (string, error) {
 	return dir, nil
 }
 
-// installHost — сборка плана готова на диске.
+// errNoLink — сборки нет на диске, а в плане нет ссылки: план с диска.
+var errNoLink = errors.New("сборки нет на диске и нет ссылки")
+
+// installHost — сборка плана готова на диске. План без sha256 архива не исполняется: метка на диске сверяется только с ним.
 func (k *Keeper) installHost(p plan) (string, error) {
+	if p.Host.Sha256 == "" {
+		return "", fmt.Errorf("download_failed: в плане нет sha256 архива Host %d", p.Build)
+	}
 	dir := filepath.Join(k.hostDir(), strconv.Itoa(p.Build))
 	stamp := filepath.Join(dir, "build.sha256")
-	if b, err := os.ReadFile(stamp); err == nil && (p.Host.Sha256 == "" || strings.TrimSpace(string(b)) == p.Host.Sha256) {
+	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == p.Host.Sha256 {
 		return dir, nil
 	}
 	if p.Host.URL == "" {
-		return "", fmt.Errorf("download_failed: сборки %d нет на диске и нет ссылки", p.Build)
+		return "", errNoLink
 	}
 	os.RemoveAll(dir)
 	b, err := k.fetch(fmt.Sprintf("Host %d", p.Build), p.Host)

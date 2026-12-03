@@ -48,6 +48,8 @@ describe("журнал машины → история флота", () => {
     st.services.handlers["log.write"] = ch.take;
     await tickShip(st, SHIP_MS);
     await caughtUp(st, ch.rows);
+    // проход отправки закончен — следующий такт поставлен: иначе строки открытия сессии ушли бы хвостом этого же прохода
+    await until(() => st.clock.pending().includes(SHIP_MS), "проход отправки закончен");
     const accepted = writes(st).length;
     const place = Buffer.byteLength(onDisk(st).join("\n") + "\n");
 
