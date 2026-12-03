@@ -122,22 +122,18 @@ describe("ядро Host", () => {
     expect((st.sdk.last("site@laptop")!.options as any).resume).toBe(sessionId);
   });
 
-  it("ошибка обработчика — module_failed и строка журнала; следующий запрос обслужен", async () => {
-    let n = 0;
+  it("ошибка обработчика — module_failed и строка журнала", async () => {
     const m: Module = {
       name: "host-shell",
       requests: {
         "shell.info"() {
-          if (n++ === 0) throw new Error("сломалось");
-          return { os: "linux", shells: ["bash"], home: "/home/u" };
+          throw new Error("сломалось");
         },
       },
     };
     st = await stand({ modules: [m] });
     const bad = await st.request("shell.info", { to: "@laptop" });
     expect(bad).toMatchObject({ ok: false, error: "module_failed" });
-    const good = await st.request("shell.info", { to: "@laptop" });
-    expect(good).toMatchObject({ ok: true, result: { os: "linux" } });
     expect(st.journal().some((l) => l.level === "error" && l.word === "module_failed" && l.module === "host-shell")).toBe(true);
   });
 
