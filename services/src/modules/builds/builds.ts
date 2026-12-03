@@ -1,6 +1,6 @@
 // Выпуски: сборки по номеру в R2 и строка флота — какая сборка стоит и какие машины закреплены на другой. Сам ничего не собирает: собирает CI.
-import { Refusal } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
+import { Refusal, buildsList, buildsUpload, buildsDeploy, buildsKeeper, buildsPlan } from "@sb/protocol";
+import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { link } from "../../r2.ts";
 import { records } from "../../records.ts";
 import { record } from "../ledger/contract.ts";
@@ -29,8 +29,8 @@ const fleetRow = async (ctx: Ctx) => (await db(ctx.env, ctx.fleet).first<FleetRo
 
 export const builds: Module = {
   name: NAME,
-  handlers: {
-    async "builds.list"(_i, ctx) {
+  handlers: [
+    handle(buildsList, async (_i, ctx) => {
       const [row, rows, sums] = await Promise.all([fleetRow(ctx), db(ctx.env, ctx.fleet).all<Stored>("SELECT * FROM builds ORDER BY build DESC LIMIT 100"), db(ctx.env, ctx.fleet).all<{ build: number; digest: string }>("SELECT build, digest FROM digests")]);
       const digest = new Map(sums.map((d) => [d.build, d.digest]));
       return {
@@ -38,17 +38,17 @@ export const builds: Module = {
         pins: JSON.parse(row.pins),
         builds: rows.map((b) => ({ build: b.build, at: b.at, ...(b.sha ? { commit: b.sha } : {}), ...(b.note ? { note: b.note } : {}), ...(digest.has(b.build) ? { digest: digest.get(b.build)! } : {}), files: (JSON.parse(b.files) as File[]).map((f) => f.name) })),
       };
-    },
+    }),
 
-    async "builds.upload"(i: { build: number; commit?: string; note?: string; digest?: string; files: File[] }, ctx) {
+    handle(buildsUpload, async (i, ctx) => {
       if (i.digest) await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO digests (build, digest) VALUES (?, ?)", i.build, i.digest);
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO builds (build, at, sha, note, files) VALUES (?, ?, ?, ?, ?)", i.build, Date.now(), i.commit ?? null, i.note ?? null, JSON.stringify(i.files));
       const links: Record<string, string> = {};
       for (const f of i.files) links[f.name] = await link(ctx.env, "PUT", fileKey(ctx.fleet, i.build, f.name));
       return { links };
-    },
+    }),
 
-    async "builds.deploy"(i: { build: number | null; machine?: string }, ctx) {
+    handle(buildsDeploy, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (i.build !== null && !(await d.first("SELECT 1 FROM builds WHERE build = ?", i.build))) throw new Refusal("not_found", `сборки ${i.build} нет`);
       if (i.machine) {
@@ -61,9 +61,9 @@ export const builds: Module = {
       const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, "keeper");
       await record(ctx.env, ctx.fleet, { what: "builds.deploy", who: ctx.who.addr, machine: i.machine, text: i.build === null ? "закрепление снято" : `сборка ${i.build}`, data: { build: i.build, told }, trace: ctx.trace });
       return { told };
-    },
+    }),
 
-    async "builds.keeper"(i: { os: string; arch?: string }, ctx) {
+    handle(buildsKeeper, async (i, ctx) => {
       const row = await fleetRow(ctx);
       if (row.stable == null) throw new Refusal("not_found", "флоту не назначена сборка");
       const b = await db(ctx.env, ctx.fleet).first<Stored>("SELECT * FROM builds WHERE build = ?", row.stable);
@@ -72,9 +72,9 @@ export const builds: Module = {
       if (!f) throw new Refusal("not_found", `в сборке ${row.stable} нет файла ${name}`);
       const url = await link(ctx.env, "GET", fileKey(ctx.fleet, row.stable, name));
       return { build: row.stable, file: name, url, sha256: f.sha256 };
-    },
+    }),
 
-    async "builds.plan"(i: { os: string; arch?: string }, ctx) {
+    handle(buildsPlan, async (i, ctx) => {
       const machine = ctx.who.addr.slice(1);
       const row = await fleetRow(ctx);
       const build = (JSON.parse(row.pins) as Record<string, number>)[machine] ?? row.stable;
@@ -88,6 +88,6 @@ export const builds: Module = {
         return { url: await link(ctx.env, "GET", fileKey(ctx.fleet, build, name)), sha256: f.sha256 };
       };
       return { build, host: await file(HOST_FILE), keeper: await file(keeperFile(i.os, i.arch)) };
-    },
-  },
+    }),
+  ],
 };

@@ -1,7 +1,7 @@
 // Архив сессий: точки. Точка — место в разговоре флота, память харнеса и снимок папки: файлы блоками в R2 под именем хэша содержимого,
 // у каждой машины свои; реестр точек — в записях на машину. Разговор точка не хранит: его отдаёт история флота.
-import { type ArchPoint, type ArchSession, canReach, machineOf, Refusal, personOf } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
+import { type ArchPoint, type ArchSession, canReach, machineOf, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
+import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -172,12 +172,8 @@ async function marks(ctx: Ctx): Promise<{ live: Set<string>; owner: Map<string, 
 
 export const archive: Module = {
   name: NAME,
-  handlers: {
-    async "points.put"(i: {
-      sid: string; callsign: string; serial: string; point: string; base?: string; spec?: unknown; label?: string; cwd?: string; project?: string; git?: string;
-      talk?: string; seq?: number;
-      files: FileIn[]; commit?: boolean;
-    }, ctx) {
+  handlers: [
+    handle(pointsPut, async (i, ctx) => {
       const machine = machineOf(ctx.who.addr)!;
       const hashes = [...new Set(i.files.flatMap((f) => f.blocks))];
       const bad = hashes.find((h) => !HASH.test(h));
@@ -217,11 +213,11 @@ export const archive: Module = {
           ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks });
         }));
       return { upload: {}, done: true };
-    },
+    }),
 
     /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива машин, до которых человек достаёт, новые первыми.
      *  У разговора флота точек может не быть (сессия без архива): по talk это пустой ответ, а не отказ. */
-    async "points.list"(i: { machine?: string; sid?: string; talk?: string; before?: number; since?: number; limit?: number }, ctx) {
+    handle(pointsList, async (i, ctx) => {
       const limit = Math.min(i.limit ?? 50, 200);
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
@@ -258,10 +254,10 @@ export const archive: Module = {
       }));
       const all = per.flat().sort((a, b) => b.last - a.last);
       return { sessions: await withDoc(ctx, all.slice(0, limit)), more: all.length > limit };
-    },
+    }),
 
     /** Обзор архива: по объекту записей каждой машины, до которой человек достаёт. */
-    async "points.stats"(i: { machine?: string }, ctx) {
+    handle(pointsStats, async (i, ctx) => {
       const machines = await Promise.all(
         machinesOf(ctx, i.machine).map(async (machine) => {
           const got = await db(ctx.env, ctx.fleet, machine).batch([
@@ -277,9 +273,9 @@ export const archive: Module = {
       const sum = (k: "sessions" | "points" | "blocks" | "bytes") => machines.reduce((n, m) => n + m[k], 0);
       const last = machines.flatMap((m) => (m.sweep ? [m.sweep] : [])).sort((a, b) => b.at - a.at)[0];
       return { sessions: sum("sessions"), points: sum("points"), blocks: sum("blocks"), bytes: sum("bytes"), ...(last ? { sweep: last } : {}), machines: machines.filter((m) => m.sessions || m.points) };
-    },
+    }),
 
-    async "points.get"(i: { sid?: string; talk?: string; session?: string; point?: string; move?: boolean; by?: string }, ctx) {
+    handle(pointsGet, async (i, ctx) => {
       const { machine, row } = await findBy(ctx, i);
       const sid = row.sid;
       if (i.move) {
@@ -300,9 +296,9 @@ export const archive: Module = {
       const base = await db(ctx.env, ctx.fleet, machine).first<{ base: string }>("SELECT base FROM bases WHERE sid = ? AND point = ?", sid, p.point);
       const place = (await placesOf(ctx.env, ctx.fleet, machine, sid)).get(p.point);
       return { session: { ...session(row, machine), ...(spec ? { spec: JSON.parse(spec.spec) } : {}), ...(place ? { talk: place.talk } : {}) }, point: { ...point(p), ...(base ? { base: base.base } : {}), ...place }, files };
-    },
+    }),
 
-    async "points.delete"(i: { sid: string; point?: string; expect?: string }, ctx) {
+    handle(pointsDelete, async (i, ctx) => {
       const { machine } = await find(ctx, i.sid);
       // хозяин сессии архива — владелец её машины
       const owner = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === machine)?.owner;
@@ -315,6 +311,6 @@ export const archive: Module = {
       const blocks = await drop(ctx.env, ctx.fleet, machine, i.sid, i.point ? [i.point] : "all");
       ctx.log.info("архив: удалено", { machine, sid: i.sid, point: i.point, blocks });
       return {};
-    },
-  },
+    }),
+  ],
 };

@@ -8,8 +8,8 @@
 // аккаунт в плане берут сессии проектов, подключённых к плану; срок траты его последней недели — конец оплаты; после него аккаунт не берут.
 // Окна и час платежа для страницы считаются на каждый запрос из часа сброса, который называет Claude, и нигде не хранятся: после платежа Claude
 // назовёт час сброса заново — и план уже стоит по нему.
-import { errFields, Refusal, type Bill, type PlanAccount, type PlanWindow } from "@sb/protocol";
-import type { Env, Module } from "../../env.ts";
+import { errFields, Refusal, type Bill, type PlanAccount, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
+import { type Env, type Module, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { on } from "../clock/contract.ts";
@@ -85,8 +85,8 @@ on(NAME, async () => {});
 
 export const strategy: Module = {
   name: NAME,
-  handlers: {
-    async "strategy.get"(_i, ctx) {
+  handlers: [
+    handle(strategyGet, async (_i, ctx) => {
       const now = Date.now();
       const [accounts, bills] = await Promise.all([claudeAccounts(ctx.env, ctx.fleet), lastBills(ctx.env, ctx.fleet)]);
       return {
@@ -95,11 +95,11 @@ export const strategy: Module = {
           return { account: a.name, on: !!a.strategy, ...(paid ? { paid, ...cycle(a.week?.resets, paid, now) } : { windows: weeks(a.week?.resets, now) }), ...(bill ? { bill } : {}) };
         }),
       };
-    },
+    }),
 
     /** Аккаунт в плане или вне его; since — час платежа: оплачено до того же числа следующего месяца; платежа не записано — срок из последнего
      *  счёта аккаунта, если его период ещё идёт. Режимы каналов план не трогает. */
-    async "strategy.set"(i: { account: string; on: boolean; since?: number }, ctx) {
+    handle(strategySet, async (i, ctx) => {
       const a = (await claudeAccounts(ctx.env, ctx.fleet)).find((x) => x.name === i.account);
       if (!a) throw new Refusal("not_found", `аккаунта Claude ${i.account} у флота нет`);
       const bill = i.on && !i.since && !a.paid ? (await lastBills(ctx.env, ctx.fleet)).get(a.name) : undefined;
@@ -110,10 +110,10 @@ export const strategy: Module = {
       await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${short(i.account)}: ${what} · ${ctx.who.addr}`, data: { by: ctx.who.addr, on: i.on, ...(paid ? { paid } : {}) } })
         .catch((e: unknown) => ctx.log.warn("строка истории о плане не записалась", { module: NAME, account: i.account, ...errFields(e) }));
       return {};
-    },
+    }),
 
     /** Счёт: поля — в записи службы; у аккаунта в плане последний счёт называет «оплачено до». Счёт старее уже загруженного срок не меняет. */
-    async "strategy.bill"(i: { text: string }, ctx) {
+    handle(strategyBill, async (i, ctx) => {
       const parsed = parse(i.text);
       const a = (await claudeAccounts(ctx.env, ctx.fleet)).find((x) => x.name.toLowerCase() === parsed.account);
       if (!a) throw new Refusal("not_found", `счёт выписан на ${parsed.account}: такого аккаунта Claude у флота нет`);
@@ -129,6 +129,6 @@ export const strategy: Module = {
       await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: a.name, kind: "plan", text: `${short(a.name)}: счёт ${bill.invoice} · ${bill.start} — ${bill.end} · ${ctx.who.addr}`, data: { by: ctx.who.addr, invoice: bill.invoice, ...(paid ? { paid } : {}) } })
         .catch((e: unknown) => ctx.log.warn("строка истории о счёте не записалась", { module: NAME, account: a.name, ...errFields(e) }));
       return { bill, ...(paid ? { paid } : {}) };
-    },
-  },
+    }),
+  ],
 };
