@@ -3758,12 +3758,22 @@
   }
  ],
  "council": {
-  "rounds": 0,
+  "rounds": 2,
   "scores": {
-   "neon": [],
-   "astra": [],
-   "fable": []
+   "neon": [
+    null,
+    null
+   ],
+   "astra": [
+    7,
+    9
+   ],
+   "fable": [
+    8,
+    9
+   ]
   },
-  "dissent": ""
+  "dissent": "",
+  "note": "Gemini Neon недоступен: Antigravity 503, OpenRouter 402 — оценки нет; согласны двое из трёх"
  }
 }

@@ -82,7 +82,7 @@ function council() {
   }).join("");
   return `<section class="card" data-block id="council"><header><h2>Совет</h2><span class="meta">кругов: ${c.rounds}</span></header>
 <svg viewBox="0 0 ${w} ${names.length * rh}" class="fig" role="img" aria-label="Оценки совета по кругам">${rows}</svg>
-${c.dissent ? `<p class="job">Несогласный: ${esc(c.dissent)}</p>` : ""}</section>`;
+${c.dissent ? `<p class="job">Несогласный: ${esc(c.dissent)}</p>` : ""}${c.note ? `<p class="job">${esc(c.note)}</p>` : ""}</section>`;
 }
 
 function heavy() {
