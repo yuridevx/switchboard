@@ -9,7 +9,7 @@ import { Disk, StoreError, type CoreRecord } from "../src/core/store.ts";
 import { FakeHolders, stand, type Stand } from "../stand/index.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "sb2-store-"));
-const rec = (sid: string, callsign: string): CoreRecord => ({ sid, callsign, spec: { name: callsign.split("@")[0]!, cwd: "~" } as CoreRecord["spec"], cwd: "/", sessionId: `c-${sid}`, sdk: "1", stopped: false, by: "t", since: 1 });
+const rec = (serial: string, callsign: string): CoreRecord => ({ serial, callsign, spec: { name: callsign.split("@")[0]!, cwd: "~" } as CoreRecord["spec"], cwd: "/", sessionId: `c-${serial}`, sdk: "1", stopped: false, by: "t", since: 1 });
 /** Другой процесс открывает ту же базу, как открыл бы её второй Host: одна строка — «opened» или «refused». */
 const other = (d: string) =>
   spawnSync(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(process.argv[1]);try{db.exec("pragma busy_timeout=0;pragma locking_mode=exclusive;begin immediate;commit");db.prepare("select count(*) n from session").get();console.log("opened")}catch(e){console.log("refused")}`, join(d, "host.db")], { encoding: "utf8" }).stdout.trim();
@@ -36,7 +36,7 @@ describe("хранилище Host", () => {
     d.dropSession("s-1");
     expect(d.section("mod", "s-1").get()).toBeUndefined();
     expect(d.section("mod", "s-2").get()).toEqual({ n: 2 });
-    expect(d.records().map((r) => r.sid)).toEqual(["s-2"]);
+    expect(d.records().map((r) => r.serial)).toEqual(["s-2"]);
     d.close();
   });
 
@@ -109,10 +109,10 @@ describe("хранилище Host", () => {
     const d = new Disk(store);
     const recs = d.records();
     expect(recs.map((r) => r.callsign)).toEqual(["a@m", "b@m"]);
-    expect(recs.every((r) => /^s-[0-9a-f-]{36}$/.test(r.sid))).toBe(true);
+    expect(recs.every((r) => /^s-[0-9a-f-]{36}$/.test(r.serial))).toBe(true);
     expect("waiting" in recs[0]!).toBe(false);
-    expect(d.inputs(recs[0]!.sid)).toEqual([["m-1", waiting["m-1"]]]);
-    expect(d.section("host-chat", recs[0]!.sid).get()).toEqual({ unread: 2 });
+    expect(d.inputs(recs[0]!.serial)).toEqual([["m-1", waiting["m-1"]]]);
+    expect(d.section("host-chat", recs[0]!.serial).get()).toEqual({ unread: 2 });
     expect(d.section("host-chat").get()).toEqual({ port: 7 });
     d.close();
     // схема перенесённой базы — та же, что заводит сам Host

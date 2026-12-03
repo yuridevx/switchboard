@@ -14,7 +14,7 @@ import type { Store } from "./contract.ts";
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
   /** постоянный номер сессии: ключ её строк в базе; позывной — поле записи */
-  sid: string;
+  serial: string;
   callsign: string;
   spec: Spec;
   /** папка на диске: spec.cwd глазами машины */
@@ -47,7 +47,7 @@ export type CoreRecord = {
 export type Waiting = { at: number; rec: EngineRecord };
 
 /** Постоянный номер новой сессии. */
-export const newSid = (): string => `s-${randomUUID()}`;
+export const newSerial = (): string => `s-${randomUUID()}`;
 
 /** Версия схемы базы: другая — Host не стартует, базу переносит агент. */
 const SCHEMA = 1;
@@ -76,9 +76,9 @@ export class Disk {
       const { user_version: version } = this.db.prepare("pragma user_version").get() as { user_version: number };
       if (version !== 0 && version !== SCHEMA) throw new StoreError(`база ${join(dir, "host.db")}: схема ${version}, этому Host нужна ${SCHEMA}`);
       this.db.exec(`
-        create table if not exists session (sid text primary key, callsign text not null unique, rec text not null) without rowid;
-        create table if not exists section (owner text not null, sid text not null, value text not null, primary key (owner, sid)) without rowid;
-        create table if not exists input (sid text not null, id text not null, n integer not null, value text not null, primary key (sid, id)) without rowid;
+        create table if not exists session (serial text primary key, callsign text not null unique, rec text not null) without rowid;
+        create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
+        create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
         create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
         create index if not exists talk_msg on talk (talk, msg) where msg is not null;
         create index if not exists talk_src on talk (src) where src is not null;
@@ -91,30 +91,30 @@ export class Disk {
       throw e;
     }
     this.q = {
-      get: this.db.prepare("select value from section where owner = ? and sid = ?"),
-      put: this.db.prepare("insert into section (owner, sid, value) values (?, ?, ?) on conflict do update set value = excluded.value"),
-      del: this.db.prepare("delete from section where owner = ? and sid = ?"),
+      get: this.db.prepare("select value from section where owner = ? and serial = ?"),
+      put: this.db.prepare("insert into section (owner, serial, value) values (?, ?, ?) on conflict do update set value = excluded.value"),
+      del: this.db.prepare("delete from section where owner = ? and serial = ?"),
       recs: this.db.prepare("select rec from session order by callsign"),
-      putRec: this.db.prepare("insert into session (sid, callsign, rec) values (?, ?, ?) on conflict (sid) do update set callsign = excluded.callsign, rec = excluded.rec"),
-      delRec: this.db.prepare("delete from session where sid = ?"),
-      delSections: this.db.prepare("delete from section where sid = ?"),
-      inputs: this.db.prepare("select id, value from input where sid = ? order by n"),
-      putInput: this.db.prepare("insert into input (sid, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where sid = ?), ?) on conflict do update set value = excluded.value"),
-      delInput: this.db.prepare("delete from input where sid = ? and id = ?"),
-      delInputs: this.db.prepare("delete from input where sid = ?"),
+      putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
+      delRec: this.db.prepare("delete from session where serial = ?"),
+      delSections: this.db.prepare("delete from section where serial = ?"),
+      inputs: this.db.prepare("select id, value from input where serial = ? order by n"),
+      putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
+      delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
+      delInputs: this.db.prepare("delete from input where serial = ?"),
     };
   }
 
-  /** Раздел модуля: машины или сессии с номером sid. Значение — таким, каким его прочтёт следующий Host. */
-  section<T>(owner: string, sid: string = MACHINE): Store<T> {
+  /** Раздел модуля: машины или сессии с номером serial. Значение — таким, каким его прочтёт следующий Host. */
+  section<T>(owner: string, serial: string = MACHINE): Store<T> {
     const get = () => {
-      const row = this.q.get.get(owner, sid) as { value: string } | undefined;
+      const row = this.q.get.get(owner, serial) as { value: string } | undefined;
       return row ? (JSON.parse(row.value) as T) : undefined;
     };
     const set = (value: T | undefined) => {
       const text = value === undefined ? undefined : JSON.stringify(value);
-      if (text === undefined) this.q.del.run(owner, sid);
-      else this.q.put.run(owner, sid, text);
+      if (text === undefined) this.q.del.run(owner, serial);
+      else this.q.put.run(owner, serial, text);
     };
     return {
       get,
@@ -127,25 +127,25 @@ export class Disk {
   }
 
   /** Принятый ввод сессии по порядку приёма: номер сообщения и строка. */
-  inputs(sid: string): Array<[string, Waiting]> {
-    return (this.q.inputs.all(sid) as Array<{ id: string; value: string }>).map((r) => [r.id, JSON.parse(r.value) as Waiting]);
+  inputs(serial: string): Array<[string, Waiting]> {
+    return (this.q.inputs.all(serial) as Array<{ id: string; value: string }>).map((r) => [r.id, JSON.parse(r.value) as Waiting]);
   }
 
-  putInput(sid: string, id: string, w: Waiting): void {
-    this.q.putInput.run(sid, id, sid, JSON.stringify(w));
+  putInput(serial: string, id: string, w: Waiting): void {
+    this.q.putInput.run(serial, id, serial, JSON.stringify(w));
   }
 
-  dropInput(sid: string, id: string): void {
-    this.q.delInput.run(sid, id);
+  dropInput(serial: string, id: string): void {
+    this.q.delInput.run(serial, id);
   }
 
   /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. */
-  dropSession(sid: string): void {
+  dropSession(serial: string): void {
     this.db.exec("begin");
     try {
-      this.q.delRec.run(sid);
-      this.q.delSections.run(sid);
-      this.q.delInputs.run(sid);
+      this.q.delRec.run(serial);
+      this.q.delSections.run(serial);
+      this.q.delInputs.run(serial);
       this.db.exec("commit");
     } catch (e) {
       this.db.exec("rollback");
@@ -159,7 +159,7 @@ export class Disk {
 
   /** Запись одной сессии: одна строка. */
   saveRecord(rec: CoreRecord): void {
-    this.q.putRec.run(rec.sid, rec.callsign, JSON.stringify(rec));
+    this.q.putRec.run(rec.serial, rec.callsign, JSON.stringify(rec));
   }
 
   /** Отдать файл базы: замок снят. */

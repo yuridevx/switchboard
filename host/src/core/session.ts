@@ -57,7 +57,7 @@ export class Session {
     this.k = k;
     this.rec = rec;
     this.state = rec.stopped ? "stopped" : "starting";
-    this.waiting = new Map(k.disk.inputs(rec.sid));
+    this.waiting = new Map(k.disk.inputs(rec.serial));
     this.said = new Set(this.waiting.keys());
   }
 
@@ -104,7 +104,7 @@ export class Session {
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start()),
         remove: () => quiet(self.remove()),
-        store: <T>() => self.k.disk.section<T>(m.name, self.rec.sid),
+        store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
         sync: () => self.sync(),
         retitle: (title) => {
           if (title === self.rec.title) return;
@@ -199,7 +199,7 @@ export class Session {
       if (o.uuid) {
         const w = { at: this.k.clock.now(), rec };
         this.waiting.set(id, w);
-        this.k.disk.putInput(this.rec.sid, id, w);
+        this.k.disk.putInput(this.rec.serial, id, w);
         this.tell(this.queued(id, w));
       } else this.record(rec);
     }
@@ -368,7 +368,7 @@ export class Session {
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       this.record(w.rec);
       this.waiting.delete(id);
-      this.k.disk.dropInput(this.rec.sid, id);
+      this.k.disk.dropInput(this.rec.serial, id);
     }
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
@@ -524,7 +524,7 @@ export class Session {
     const gone = ids.filter((id) => this.waiting.has(id));
     for (const id of gone) {
       this.waiting.delete(id);
-      this.k.disk.dropInput(this.rec.sid, id);
+      this.k.disk.dropInput(this.rec.serial, id);
     }
     for (const id of gone) this.tell({ t: "queue", id, status: "cancelled" });
   }

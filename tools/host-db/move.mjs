@@ -67,7 +67,7 @@ if (existsSync(join(store, "host.db"))) say(false, { why: `${join(store, "host.d
 const read = (name) => JSON.parse(readFileSync(join(store, name), "utf8"));
 const core = files.includes("core.json") ? (read("core.json").sessions ?? []) : [];
 /** позывной → постоянный номер: выдаётся здесь, раз и навсегда */
-const sids = new Map(core.map((r) => [r.callsign, `s-${randomUUID()}`]));
+const serials = new Map(core.map((r) => [r.callsign, `s-${randomUUID()}`]));
 
 // что должно лечь в базу: по строке на запись — потом теми же строками сверяется
 const want = { session: [], section: [], input: [] };
@@ -76,12 +76,12 @@ const skipped = [];
 const unconfirmed = [];
 for (const r of core) {
   const { waiting, ...rec } = r;
-  const sid = sids.get(r.callsign);
-  want.session.push([sid, r.callsign, JSON.stringify({ sid, ...rec })]);
+  const serial = serials.get(r.callsign);
+  want.session.push([serial, r.callsign, JSON.stringify({ serial, ...rec })]);
   // ожидающие сообщения: содержимое неотданных жило в памяти прежнего Host — карточка переносится как есть: процесс возьмёт её,
   // если успел получить сообщение, иначе она снимется по его выходу
   Object.entries(waiting ?? {}).forEach(([id, w], n) => {
-    want.input.push([sid, id, n + 1, JSON.stringify(w)]);
+    want.input.push([serial, id, n + 1, JSON.stringify(w)]);
     unconfirmed.push(`${r.callsign} ${id}`);
   });
 }
@@ -90,10 +90,10 @@ for (const f of files.filter((x) => x !== "core.json")) {
   const v = read(f);
   if (v.machine !== undefined) want.section.push([owner, "", JSON.stringify(v.machine)]);
   for (const [callsign, value] of Object.entries(v.sessions ?? {})) {
-    const sid = sids.get(callsign);
+    const serial = serials.get(callsign);
     // раздел сессии, которой уже нет: прежний Host его не убрал
-    if (!sid) skipped.push(`${owner}/${callsign}`);
-    else want.section.push([owner, sid, JSON.stringify(value)]);
+    if (!serial) skipped.push(`${owner}/${callsign}`);
+    else want.section.push([owner, serial, JSON.stringify(value)]);
   }
 }
 
@@ -102,9 +102,9 @@ for (const tail of ["", "-wal", "-shm"]) rmSync(tmp + tail, { force: true });
 // схема — та же, что заводит хранилище Host (host/src/core/store.ts): её равенство закреплено тестом
 const SCHEMA = `
   create table lock (at integer);
-  create table session (sid text primary key, callsign text not null unique, rec text not null) without rowid;
-  create table section (owner text not null, sid text not null, value text not null, primary key (owner, sid)) without rowid;
-  create table input (sid text not null, id text not null, n integer not null, value text not null, primary key (sid, id)) without rowid;
+  create table session (serial text primary key, callsign text not null unique, rec text not null) without rowid;
+  create table section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
+  create table input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
   create table talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
   create index talk_msg on talk (talk, msg) where msg is not null;
   create index talk_src on talk (src) where src is not null;
@@ -121,9 +121,9 @@ try {
   // сверка: база прочитана заново и сравнена с исходным строка в строку
   db = new DatabaseSync(tmp);
   const got = {
-    session: db.prepare("select sid, callsign, rec from session").all().map((r) => [r.sid, r.callsign, r.rec]),
-    section: db.prepare("select owner, sid, value from section").all().map((r) => [r.owner, r.sid, r.value]),
-    input: db.prepare("select sid, id, n, value from input").all().map((r) => [r.sid, r.id, r.n, r.value]),
+    session: db.prepare("select serial, callsign, rec from session").all().map((r) => [r.serial, r.callsign, r.rec]),
+    section: db.prepare("select owner, serial, value from section").all().map((r) => [r.owner, r.serial, r.value]),
+    input: db.prepare("select serial, id, n, value from input").all().map((r) => [r.serial, r.id, r.n, r.value]),
   };
   db.close();
   const flat = (rows) => rows.map((r) => JSON.stringify(r)).sort().join("\n");

@@ -138,13 +138,13 @@ export class FakeServices implements Transport {
 }
 
 /** Номер сессии, которую стенд кладёт в базу до старта. */
-export const sidOf = (callsign: string): string => `s-${callsign}`;
+export const serialOf = (callsign: string): string => `s-${callsign}`;
 
 /** Раздел модуля в базе до старта Host: машины и сессий по позывным (сессии — те, что стенд кладёт опцией sessions). */
 export function seed(home: string, owner: string, v: { machine?: unknown; sessions?: Record<string, unknown> }): void {
   const disk = new Disk(join(home, "store"));
   if (v.machine !== undefined) disk.section(owner).set(v.machine);
-  for (const [callsign, value] of Object.entries(v.sessions ?? {})) disk.section(owner, sidOf(callsign)).set(value);
+  for (const [callsign, value] of Object.entries(v.sessions ?? {})) disk.section(owner, serialOf(callsign)).set(value);
   disk.close();
 }
 
@@ -202,7 +202,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   mkdirSync(dir, { recursive: true });
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
-    const recs = o.sessions.map((r) => ({ sid: sidOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? "0.3.321", stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
+    const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? "0.3.321", stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
     const disk = new Disk(join(home, "store"));
     for (const r of recs) disk.saveRecord(r as CoreRecord);
     disk.close();
@@ -227,7 +227,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     kernel, sdk, holders, link, services, clock, home, dir, exits,
     stored(owner) {
       const sessions = Object.fromEntries([...kernel.sessions.values()].flatMap((s) => {
-        const v = kernel.disk.section(owner, s.rec.sid).get();
+        const v = kernel.disk.section(owner, s.rec.serial).get();
         return v === undefined ? [] : [[s.callsign, v]];
       }));
       return { machine: kernel.disk.section(owner).get(), sessions };
