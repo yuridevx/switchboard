@@ -2,8 +2,7 @@
 // Состояние репозитория живёт в памяти Host: следующее сведение узнает его заново. Список репозиториев — настройка флота; машина её не хранит.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { CALL_MS, githubToken, prefsGet, READ_MS, Refusal, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { CALL_MS, githubToken, prefsGet, READ_MS, Refusal, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within } from "@sb/protocol";
 import type { HostApi, Module, ModulePoints, QueryPart, SessionApi } from "../../core/contract.ts";
 import { assemble, BadPieces, indexMeasure, namesIn, nearMemory, readPiece, valuesOf, type Assembly } from "./pieces.ts";
 import { gitWithin, syncRepo, type Git, type RepoState } from "./sync.ts";
@@ -121,7 +120,7 @@ export function make(o: { git?: Git } = {}): Module {
     if (fresh || !listed) {
       listed = undefined;
       try {
-        listed = { repos: (await limited(host.clock, host.call(prefsGet, { scope: "fleet", prefix: PROFILE_REPOS }), READ_MS, () => new Refusal("timeout", "нет ответа"))).values[PROFILE_REPOS] };
+        listed = { repos: (await within(host.call(prefsGet, { scope: "fleet", prefix: PROFILE_REPOS }), READ_MS, "нет ответа", host.clock)).values[PROFILE_REPOS] };
       } catch (e) {
         word = (e as Refusal).word ?? "offline";
       }

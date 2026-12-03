@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
-import { within } from "./clock.ts";
+import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
 import type { Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
@@ -248,7 +248,7 @@ export class Session {
   /** Как начать разговор: resume — только если у разговора уже есть память; до первого хода её нет, тогда тот же разговор заново или снова копия. */
   private async plan(kind: Launch): Promise<Launch> {
     if (kind === "spawn" || kind === "fork" || kind === "attach") return kind;
-    if (await within(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => false)) return kind;
+    if (await waitOr(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => false)) return kind;
     return this.rec.fork ? "fork" : "spawn";
   }
 
@@ -306,7 +306,7 @@ export class Session {
       }
     })();
     // выход — от держателя, дочитать остаток — не дольше ступени
-    run.done = hold.then((h) => h.exited).then(async (x) => (await within(k.clock, read, STEP_MS, () => undefined), x));
+    run.done = hold.then((h) => h.exited).then(async (x) => (await waitOr(k.clock, read, STEP_MS, () => undefined), x));
     void run.done.then((x) => this.ended(run, x));
 
     const late = k.clock.setTimeout(() => {
@@ -318,7 +318,7 @@ export class Session {
     if (!ready) {
       // initialize отказан, а процесс жив: харнес ждёт дальше сам. Ввод открыт после выхода: иначе его заберёт уходящий процесс
       void hold.then((h) => h.destroy());
-      const x = await within<Exit>(k.clock, run.done, STEP_MS, () => ({ code: null, signal: null, stderr: `процесс не вышел за ${STEP_MS / 1000} с после kill` }));
+      const x = await waitOr<Exit>(k.clock, run.done, STEP_MS, () => ({ code: null, signal: null, stderr: `процесс не вышел за ${STEP_MS / 1000} с после kill` }));
       open();
       throw new Error(`${this.callsign}: процесс вышел до initialize — ${words(x)}`);
     }
@@ -342,7 +342,7 @@ export class Session {
       const errors = await run.wire.fit(servers);
       if (Object.keys(errors).length) stuck(JSON.stringify(errors));
     };
-    await within<void>(k.clock, work(), STEP_MS, () => stuck(`нет ответа за ${STEP_MS / 1000} с`)).catch((e: Error) => stuck(e.message));
+    await waitOr<void>(k.clock, work(), STEP_MS, () => stuck(`нет ответа за ${STEP_MS / 1000} с`)).catch((e: Error) => stuck(e.message));
   }
 
   /** Шаг движка: что событие харнеса значит для сессии, затем его записи и куски ленты. */
@@ -391,7 +391,7 @@ export class Session {
 
   /** Дождаться конца хода: true — ход кончился или процесса больше нет, false — предел. */
   private turn(ms: number): Promise<boolean> {
-    return within(this.k.clock, new Promise<boolean>((r) => this.turnEnds.push(() => r(true))), ms, () => false);
+    return waitOr(this.k.clock, new Promise<boolean>((r) => this.turnEnds.push(() => r(true))), ms, () => false);
   }
 
   /** Конец запуска. Наш close и уход Host ведут свою ветку сами. */
@@ -442,7 +442,7 @@ export class Session {
       killing = !(await this.turn(STEP_MS));
       if (killing) late(`нет итога хода после прерывания за ${STEP_MS / 1000} с — kill`);
     }
-    const gone = () => within(k.clock, run.done.then(() => true), STEP_MS, () => false);
+    const gone = () => waitOr(k.clock, run.done.then(() => true), STEP_MS, () => false);
     if (!killing) {
       run.wire.close();
       killing = !(await gone());
@@ -584,7 +584,7 @@ export class Session {
       const check = () => (isBusy(this.state) ? this.changed.push(check) : resolve(true));
       check();
     });
-    return within(this.k.clock, free, ms, () => false);
+    return waitOr(this.k.clock, free, ms, () => false);
   }
 
   /** Перезапуск процесса после хода: новый документ или новый SDK вступают в силу. */

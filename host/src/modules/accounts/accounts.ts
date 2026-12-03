@@ -16,8 +16,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
 import { channelOf, channelsOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, read, refusalHeaders, routed as inRoute, shown, steer, useOf, WEEK, type Account, type Ask, type Candidate, type Route as Reach } from "./limits.ts";
@@ -131,7 +130,7 @@ export function make(): Module {
 
   const now = () => host.clock.now();
   /** Предел по часам ядра: не успела — отказ timeout словами why. */
-  const limit = <T>(p: Promise<T>, ms: number, why: string) => limited(host.clock, p, ms, () => new Refusal("timeout", why));
+  const limit = <T>(p: Promise<T>, ms: number, why: string) => within(p, ms, why, host.clock);
   const shelf = () => host.store<Book>();
   const book = (): Record<string, Account> => shelf().get()?.accounts ?? {};
   const write = (fn: (all: Record<string, Account>) => void) => void shelf().update((b = { accounts: {} }) => (fn(b.accounts), b));

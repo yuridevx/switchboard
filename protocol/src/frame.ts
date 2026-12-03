@@ -199,13 +199,19 @@ export type Who = {
 /** Достаёт ли пришедший до машины: правило считает объект флота, здесь — только сверка со списком. */
 export const canReach = (who: Pick<Who, "machines">, machine: string): boolean => who.machines.includes(machine);
 
-/** Предел ожидания: успела — её ответ, нет — отказ timeout. */
-export function within<T>(p: Promise<T> | T, ms = CALL_MS, why = "нет ответа"): Promise<T> {
+/** Таймер предела: поставить и снять. Без него предел считает таймер среды; у кого свои часы — даёт их. */
+export type Timer = { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
+
+const envTimer: Timer = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+
+/** Предел ожидания: успела — её ответ, нет — отказ timeout со словом why; функция why даёт свой отказ.
+ *  Саму работу не прерывает: что прервать, знает вызывающий. Таймер снят, как только работа ответила. */
+export function within<T>(p: Promise<T> | T, ms = CALL_MS, why: string | (() => Error) = "нет ответа", timer: Timer = envTimer): Promise<T> {
   return new Promise<T>((res, rej) => {
-    const t = setTimeout(() => rej(new Refusal("timeout", why)), ms);
+    const t = timer.setTimeout(() => rej(typeof why === "string" ? new Refusal("timeout", why) : why()), ms);
     Promise.resolve(p).then(
-      (v) => (clearTimeout(t), res(v)),
-      (e) => (clearTimeout(t), rej(e)),
+      (v) => (timer.clearTimeout(t), res(v)),
+      (e) => (timer.clearTimeout(t), rej(e)),
     );
   });
 }
