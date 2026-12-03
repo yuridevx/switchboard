@@ -1,0 +1,1421 @@
+{
+ "tickets": [
+  {
+   "n": 1,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "host/core/engine/agy",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-agy-1",
+    "hostcore-engine-agy-2",
+    "hostcore-engine-agy-6",
+    "hostcore-engine-agy-7",
+    "hostcore-engine-agy-8"
+   ]
+  },
+  {
+   "n": 2,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/sites",
+   "group": "svcb",
+   "tasks": [
+    "svcb-sites-1",
+    "svcb-sites-2",
+    "svcb-sites-3",
+    "svcb-sites-4"
+   ]
+  },
+  {
+   "n": 3,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "platform/machine",
+   "group": "plat",
+   "tasks": [
+    "plat-machine-1",
+    "plat-machine-2",
+    "plat-machine-5",
+    "plat-machine-7"
+   ]
+  },
+  {
+   "n": 4,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/_sb",
+   "group": "web",
+   "tasks": [
+    "web-_sb-2",
+    "web-_sb-3",
+    "web-_sb-4",
+    "web-_sb-6"
+   ]
+  },
+  {
+   "n": 5,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/archive",
+   "group": "svcb",
+   "tasks": [
+    "svcb-archive-1"
+   ]
+  },
+  {
+   "n": 6,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/ledger",
+   "group": "svcb",
+   "tasks": [
+    "svcb-ledger-2"
+   ]
+  },
+  {
+   "n": 7,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/files",
+   "group": "svcb",
+   "tasks": [
+    "svcb-files-1"
+   ]
+  },
+  {
+   "n": 8,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/core/index",
+   "group": "svcb",
+   "tasks": [
+    "svcb-core-index-1"
+   ]
+  },
+  {
+   "n": 9,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/api.ts",
+   "group": "web",
+   "tasks": [
+    "web-api-1"
+   ]
+  },
+  {
+   "n": 10,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/session",
+   "group": "web",
+   "tasks": [
+    "web-session-1",
+    "web-session-3",
+    "web-session-4",
+    "web-session-11",
+    "web-session-12",
+    "web-session-15"
+   ]
+  },
+  {
+   "n": 11,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/docs",
+   "group": "svca",
+   "tasks": [
+    "svca-docs-1",
+    "svca-docs-2",
+    "svca-docs-8"
+   ]
+  },
+  {
+   "n": 12,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/Docs",
+   "group": "web",
+   "tasks": [
+    "web-Docs-1",
+    "web-Docs-7",
+    "web-Docs-11"
+   ]
+  },
+  {
+   "n": 13,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/settings",
+   "group": "web",
+   "tasks": [
+    "web-settings-3",
+    "web-settings-10"
+   ]
+  },
+  {
+   "n": 14,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/Work",
+   "group": "web",
+   "tasks": [
+    "web-Work-1",
+    "web-Work-6"
+   ]
+  },
+  {
+   "n": 15,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/analytics",
+   "group": "svcb",
+   "tasks": [
+    "svcb-analytics-2"
+   ]
+  },
+  {
+   "n": 16,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/core/records",
+   "group": "svcb",
+   "tasks": [
+    "svcb-records-1"
+   ]
+  },
+  {
+   "n": 17,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "host/core/kernel",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-kernel-2",
+    "hostcore-kernel-3"
+   ]
+  },
+  {
+   "n": 18,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/factory",
+   "group": "svca",
+   "tasks": [
+    "svca-factory-1",
+    "svca-factory-5"
+   ]
+  },
+  {
+   "n": 19,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/Observe",
+   "group": "web",
+   "tasks": [
+    "web-Observe-3",
+    "web-Observe-4"
+   ]
+  },
+  {
+   "n": 20,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/mock",
+   "group": "web",
+   "tasks": [
+    "web-mock-7",
+    "web-mock-8"
+   ]
+  },
+  {
+   "n": 21,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "host/core/engine/claude",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-claude-1"
+   ]
+  },
+  {
+   "n": 22,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/clock",
+   "group": "svca",
+   "tasks": [
+    "svca-clock-2"
+   ]
+  },
+  {
+   "n": 23,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/reach",
+   "group": "svcb",
+   "tasks": [
+    "svcb-reach-3"
+   ]
+  },
+  {
+   "n": 24,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "services/core/oauth",
+   "group": "svcb",
+   "tasks": [
+    "svcb-oauth-1"
+   ]
+  },
+  {
+   "n": 25,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/Archive",
+   "group": "web",
+   "tasks": [
+    "web-Archive-6"
+   ]
+  },
+  {
+   "n": 26,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/Factory",
+   "group": "web",
+   "tasks": [
+    "web-Factory-2"
+   ]
+  },
+  {
+   "n": 27,
+   "bucket": "безопасность, потеря данных, гонки",
+   "module": "web/speech",
+   "group": "web",
+   "tasks": [
+    "web-speech-2"
+   ]
+  },
+  {
+   "n": 28,
+   "bucket": "границы модулей",
+   "module": "web/settings",
+   "group": "web",
+   "tasks": [
+    "web-settings-1",
+    "web-settings-2",
+    "web-settings-4",
+    "web-settings-5",
+    "web-settings-8"
+   ]
+  },
+  {
+   "n": 29,
+   "bucket": "границы модулей",
+   "module": "web/mock",
+   "group": "web",
+   "tasks": [
+    "web-mock-1",
+    "web-mock-2",
+    "web-mock-3",
+    "web-mock-4",
+    "web-mock-11"
+   ]
+  },
+  {
+   "n": 30,
+   "bucket": "границы модулей",
+   "module": "web/Docs",
+   "group": "web",
+   "tasks": [
+    "web-Docs-2",
+    "web-Docs-3",
+    "web-Docs-5",
+    "web-Docs-6"
+   ]
+  },
+  {
+   "n": 31,
+   "bucket": "границы модулей",
+   "module": "web/Archive",
+   "group": "web",
+   "tasks": [
+    "web-Archive-1",
+    "web-Archive-2",
+    "web-Archive-4",
+    "web-Archive-8"
+   ]
+  },
+  {
+   "n": 32,
+   "bucket": "границы модулей",
+   "module": "web/session",
+   "group": "web",
+   "tasks": [
+    "web-session-5",
+    "web-session-6",
+    "web-session-7",
+    "web-session-10"
+   ]
+  },
+  {
+   "n": 33,
+   "bucket": "границы модулей",
+   "module": "web/lib",
+   "group": "web",
+   "tasks": [
+    "web-lib-2",
+    "web-lib-3",
+    "web-lib-4",
+    "web-lib-5"
+   ]
+  },
+  {
+   "n": 34,
+   "bucket": "границы модулей",
+   "module": "web/shell",
+   "group": "web",
+   "tasks": [
+    "web-shell-1",
+    "web-shell-2",
+    "web-shell-5"
+   ]
+  },
+  {
+   "n": 35,
+   "bucket": "границы модулей",
+   "module": "platform/fleet",
+   "group": "plat",
+   "tasks": [
+    "plat-fleet-1",
+    "plat-fleet-2"
+   ]
+  },
+  {
+   "n": 36,
+   "bucket": "границы модулей",
+   "module": "web/fleet",
+   "group": "web",
+   "tasks": [
+    "web-fleet-3",
+    "web-fleet-8"
+   ]
+  },
+  {
+   "n": 37,
+   "bucket": "границы модулей",
+   "module": "web/Factory",
+   "group": "web",
+   "tasks": [
+    "web-Factory-1",
+    "web-Factory-3"
+   ]
+  },
+  {
+   "n": 38,
+   "bucket": "границы модулей",
+   "module": "web/chat",
+   "group": "web",
+   "tasks": [
+    "web-chat-2",
+    "web-chat-3"
+   ]
+  },
+  {
+   "n": 39,
+   "bucket": "границы модулей",
+   "module": "web/main",
+   "group": "web",
+   "tasks": [
+    "web-main-1",
+    "web-main-3"
+   ]
+  },
+  {
+   "n": 40,
+   "bucket": "границы модулей",
+   "module": "web/_sb",
+   "group": "web",
+   "tasks": [
+    "web-_sb-5",
+    "web-_sb-8"
+   ]
+  },
+  {
+   "n": 41,
+   "bucket": "границы модулей",
+   "module": "host/core/history",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-history-1"
+   ]
+  },
+  {
+   "n": 42,
+   "bucket": "границы модулей",
+   "module": "host/core/paths",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-paths-1"
+   ]
+  },
+  {
+   "n": 43,
+   "bucket": "границы модулей",
+   "module": "host/core/engine/engine",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-1"
+   ]
+  },
+  {
+   "n": 44,
+   "bucket": "границы модулей",
+   "module": "host/core/engine/memory",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-memory-1"
+   ]
+  },
+  {
+   "n": 45,
+   "bucket": "границы модулей",
+   "module": "services/factory",
+   "group": "svca",
+   "tasks": [
+    "svca-factory-6"
+   ]
+  },
+  {
+   "n": 46,
+   "bucket": "границы модулей",
+   "module": "services/analytics",
+   "group": "svcb",
+   "tasks": [
+    "svcb-analytics-3"
+   ]
+  },
+  {
+   "n": 47,
+   "bucket": "границы модулей",
+   "module": "services/archive",
+   "group": "svcb",
+   "tasks": [
+    "svcb-archive-2"
+   ]
+  },
+  {
+   "n": 48,
+   "bucket": "границы модулей",
+   "module": "services/obs",
+   "group": "svcb",
+   "tasks": [
+    "svcb-obs-1"
+   ]
+  },
+  {
+   "n": 49,
+   "bucket": "границы модулей",
+   "module": "services/github",
+   "group": "svcb",
+   "tasks": [
+    "svcb-github-3"
+   ]
+  },
+  {
+   "n": 50,
+   "bucket": "границы модулей",
+   "module": "services/hooks",
+   "group": "svcb",
+   "tasks": [
+    "svcb-hooks-1"
+   ]
+  },
+  {
+   "n": 51,
+   "bucket": "границы модулей",
+   "module": "services/prefs",
+   "group": "svcb",
+   "tasks": [
+    "svcb-prefs-2"
+   ]
+  },
+  {
+   "n": 52,
+   "bucket": "границы модулей",
+   "module": "services/index",
+   "group": "svcb",
+   "tasks": [
+    "svcb-index-1"
+   ]
+  },
+  {
+   "n": 53,
+   "bucket": "границы модулей",
+   "module": "services/core/entrance",
+   "group": "svcb",
+   "tasks": [
+    "svcb-entrance-1"
+   ]
+  },
+  {
+   "n": 54,
+   "bucket": "границы модулей",
+   "module": "services/core/records",
+   "group": "svcb",
+   "tasks": [
+    "svcb-records-2"
+   ]
+  },
+  {
+   "n": 55,
+   "bucket": "границы модулей",
+   "module": "services/core/env",
+   "group": "svcb",
+   "tasks": [
+    "svcb-env-2"
+   ]
+  },
+  {
+   "n": 56,
+   "bucket": "границы модулей",
+   "module": "platform/machine",
+   "group": "plat",
+   "tasks": [
+    "plat-machine-3"
+   ]
+  },
+  {
+   "n": 57,
+   "bucket": "границы модулей",
+   "module": "web/Fleet",
+   "group": "web",
+   "tasks": [
+    "web-Fleet-1"
+   ]
+  },
+  {
+   "n": 58,
+   "bucket": "границы модулей",
+   "module": "web/Settings",
+   "group": "web",
+   "tasks": [
+    "web-Settings-1"
+   ]
+  },
+  {
+   "n": 59,
+   "bucket": "границы модулей",
+   "module": "web/Machine",
+   "group": "web",
+   "tasks": [
+    "web-Machine-3"
+   ]
+  },
+  {
+   "n": 60,
+   "bucket": "границы модулей",
+   "module": "web/Spend",
+   "group": "web",
+   "tasks": [
+    "web-Spend-1"
+   ]
+  },
+  {
+   "n": 61,
+   "bucket": "границы модулей",
+   "module": "web/api.ts",
+   "group": "web",
+   "tasks": [
+    "web-api-2"
+   ]
+  },
+  {
+   "n": 62,
+   "bucket": "границы модулей",
+   "module": "web/store",
+   "group": "web",
+   "tasks": [
+    "web-store-1"
+   ]
+  },
+  {
+   "n": 63,
+   "bucket": "границы модулей",
+   "module": "web/speech",
+   "group": "web",
+   "tasks": [
+    "web-speech-1"
+   ]
+  },
+  {
+   "n": 64,
+   "bucket": "остальное",
+   "module": "web/fleet",
+   "group": "web",
+   "tasks": [
+    "web-fleet-1",
+    "web-fleet-2",
+    "web-fleet-4",
+    "web-fleet-5",
+    "web-fleet-6",
+    "web-fleet-7",
+    "web-fleet-9",
+    "web-fleet-10"
+   ]
+  },
+  {
+   "n": 65,
+   "bucket": "остальное",
+   "module": "web/main",
+   "group": "web",
+   "tasks": [
+    "web-main-2",
+    "web-main-4",
+    "web-main-5",
+    "web-main-6",
+    "web-main-7",
+    "web-main-8"
+   ]
+  },
+  {
+   "n": 66,
+   "bucket": "остальное",
+   "module": "services/factory",
+   "group": "svca",
+   "tasks": [
+    "svca-factory-3",
+    "svca-factory-4",
+    "svca-factory-7",
+    "svca-factory-8",
+    "svca-factory-9"
+   ]
+  },
+  {
+   "n": 67,
+   "bucket": "остальное",
+   "module": "web/settings",
+   "group": "web",
+   "tasks": [
+    "web-settings-6",
+    "web-settings-7",
+    "web-settings-9",
+    "web-settings-11",
+    "web-settings-12"
+   ]
+  },
+  {
+   "n": 68,
+   "bucket": "остальное",
+   "module": "web/Work",
+   "group": "web",
+   "tasks": [
+    "web-Work-3",
+    "web-Work-4",
+    "web-Work-5",
+    "web-Work-7",
+    "web-Work-8"
+   ]
+  },
+  {
+   "n": 69,
+   "bucket": "остальное",
+   "module": "web/session",
+   "group": "web",
+   "tasks": [
+    "web-session-2",
+    "web-session-8",
+    "web-session-13",
+    "web-session-14",
+    "web-session-16"
+   ]
+  },
+  {
+   "n": 70,
+   "bucket": "остальное",
+   "module": "web/mock",
+   "group": "web",
+   "tasks": [
+    "web-mock-5",
+    "web-mock-9",
+    "web-mock-10",
+    "web-mock-12",
+    "web-mock-13"
+   ]
+  },
+  {
+   "n": 71,
+   "bucket": "остальное",
+   "module": "services/docs",
+   "group": "svca",
+   "tasks": [
+    "svca-docs-3",
+    "svca-docs-4",
+    "svca-docs-5",
+    "svca-docs-7"
+   ]
+  },
+  {
+   "n": 72,
+   "bucket": "остальное",
+   "module": "services/reach",
+   "group": "svcb",
+   "tasks": [
+    "svcb-reach-1",
+    "svcb-reach-2",
+    "svcb-reach-4",
+    "svcb-reach-5"
+   ]
+  },
+  {
+   "n": 73,
+   "bucket": "остальное",
+   "module": "web/Observe",
+   "group": "web",
+   "tasks": [
+    "web-Observe-1",
+    "web-Observe-2",
+    "web-Observe-5",
+    "web-Observe-6"
+   ]
+  },
+  {
+   "n": 74,
+   "bucket": "остальное",
+   "module": "web/Docs",
+   "group": "web",
+   "tasks": [
+    "web-Docs-4",
+    "web-Docs-8",
+    "web-Docs-9",
+    "web-Docs-10"
+   ]
+  },
+  {
+   "n": 75,
+   "bucket": "остальное",
+   "module": "web/api.ts",
+   "group": "web",
+   "tasks": [
+    "web-api-3",
+    "web-api-4",
+    "web-api-5",
+    "web-api-6"
+   ]
+  },
+  {
+   "n": 76,
+   "bucket": "остальное",
+   "module": "web/lib",
+   "group": "web",
+   "tasks": [
+    "web-lib-1",
+    "web-lib-6",
+    "web-lib-7",
+    "web-lib-8"
+   ]
+  },
+  {
+   "n": 77,
+   "bucket": "остальное",
+   "module": "host/core/engine/agy",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-agy-3",
+    "hostcore-engine-agy-4",
+    "hostcore-engine-agy-5"
+   ]
+  },
+  {
+   "n": 78,
+   "bucket": "остальное",
+   "module": "services/mcp",
+   "group": "svcb",
+   "tasks": [
+    "svcb-mcp-1",
+    "svcb-mcp-3",
+    "svcb-mcp-4"
+   ]
+  },
+  {
+   "n": 79,
+   "bucket": "остальное",
+   "module": "services/obs",
+   "group": "svcb",
+   "tasks": [
+    "svcb-obs-2",
+    "svcb-obs-3",
+    "svcb-obs-4"
+   ]
+  },
+  {
+   "n": 80,
+   "bucket": "остальное",
+   "module": "services/github",
+   "group": "svcb",
+   "tasks": [
+    "svcb-github-1",
+    "svcb-github-2",
+    "svcb-github-4"
+   ]
+  },
+  {
+   "n": 81,
+   "bucket": "остальное",
+   "module": "services/core/r2",
+   "group": "svcb",
+   "tasks": [
+    "svcb-r2-1",
+    "svcb-r2-2",
+    "svcb-r2-3"
+   ]
+  },
+  {
+   "n": 82,
+   "bucket": "остальное",
+   "module": "web/Machine",
+   "group": "web",
+   "tasks": [
+    "web-Machine-1",
+    "web-Machine-2",
+    "web-Machine-4"
+   ]
+  },
+  {
+   "n": 83,
+   "bucket": "остальное",
+   "module": "web/Spend",
+   "group": "web",
+   "tasks": [
+    "web-Spend-2",
+    "web-Spend-3",
+    "web-Spend-4"
+   ]
+  },
+  {
+   "n": 84,
+   "bucket": "остальное",
+   "module": "web/chat",
+   "group": "web",
+   "tasks": [
+    "web-chat-4",
+    "web-chat-5",
+    "web-chat-6"
+   ]
+  },
+  {
+   "n": 85,
+   "bucket": "остальное",
+   "module": "web/shell",
+   "group": "web",
+   "tasks": [
+    "web-shell-3",
+    "web-shell-4",
+    "web-shell-6"
+   ]
+  },
+  {
+   "n": 86,
+   "bucket": "остальное",
+   "module": "host/core/kernel",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-kernel-1",
+    "hostcore-kernel-11"
+   ]
+  },
+  {
+   "n": 87,
+   "bucket": "остальное",
+   "module": "host/core/history",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-history-2",
+    "hostcore-history-3"
+   ]
+  },
+  {
+   "n": 88,
+   "bucket": "остальное",
+   "module": "services/strategy",
+   "group": "svca",
+   "tasks": [
+    "svca-strategy-1",
+    "svca-strategy-2"
+   ]
+  },
+  {
+   "n": 89,
+   "bucket": "остальное",
+   "module": "services/analytics",
+   "group": "svcb",
+   "tasks": [
+    "svcb-analytics-1",
+    "svcb-analytics-4"
+   ]
+  },
+  {
+   "n": 90,
+   "bucket": "остальное",
+   "module": "services/archive",
+   "group": "svcb",
+   "tasks": [
+    "svcb-archive-3",
+    "svcb-archive-4"
+   ]
+  },
+  {
+   "n": 91,
+   "bucket": "остальное",
+   "module": "services/hooks",
+   "group": "svcb",
+   "tasks": [
+    "svcb-hooks-2",
+    "svcb-hooks-3"
+   ]
+  },
+  {
+   "n": 92,
+   "bucket": "остальное",
+   "module": "services/page",
+   "group": "svcb",
+   "tasks": [
+    "svcb-page-1",
+    "svcb-page-2"
+   ]
+  },
+  {
+   "n": 93,
+   "bucket": "остальное",
+   "module": "services/ledger",
+   "group": "svcb",
+   "tasks": [
+    "svcb-ledger-1",
+    "svcb-ledger-3"
+   ]
+  },
+  {
+   "n": 94,
+   "bucket": "остальное",
+   "module": "services/core/entrance",
+   "group": "svcb",
+   "tasks": [
+    "svcb-entrance-3",
+    "svcb-entrance-4"
+   ]
+  },
+  {
+   "n": 95,
+   "bucket": "остальное",
+   "module": "platform/fleet",
+   "group": "plat",
+   "tasks": [
+    "plat-fleet-3",
+    "plat-fleet-5"
+   ]
+  },
+  {
+   "n": 96,
+   "bucket": "остальное",
+   "module": "platform/index",
+   "group": "plat",
+   "tasks": [
+    "plat-index-2",
+    "plat-index-3"
+   ]
+  },
+  {
+   "n": 97,
+   "bucket": "остальное",
+   "module": "platform/env",
+   "group": "plat",
+   "tasks": [
+    "plat-env-1",
+    "plat-env-2"
+   ]
+  },
+  {
+   "n": 98,
+   "bucket": "остальное",
+   "module": "web/Archive",
+   "group": "web",
+   "tasks": [
+    "web-Archive-5",
+    "web-Archive-7"
+   ]
+  },
+  {
+   "n": 99,
+   "bucket": "остальное",
+   "module": "web/Factory",
+   "group": "web",
+   "tasks": [
+    "web-Factory-4",
+    "web-Factory-5"
+   ]
+  },
+  {
+   "n": 100,
+   "bucket": "остальное",
+   "module": "web/_sb",
+   "group": "web",
+   "tasks": [
+    "web-_sb-1",
+    "web-_sb-7"
+   ]
+  },
+  {
+   "n": 101,
+   "bucket": "остальное",
+   "module": "keeper/keeper",
+   "group": "keeper",
+   "tasks": [
+    "keeper-keeper-7"
+   ]
+  },
+  {
+   "n": 102,
+   "bucket": "остальное",
+   "module": "keeper/hold",
+   "group": "keeper",
+   "tasks": [
+    "keeper-hold-5"
+   ]
+  },
+  {
+   "n": 103,
+   "bucket": "остальное",
+   "module": "keeper/link",
+   "group": "keeper",
+   "tasks": [
+    "keeper-link-4"
+   ]
+  },
+  {
+   "n": 104,
+   "bucket": "остальное",
+   "module": "keeper/fetch",
+   "group": "keeper",
+   "tasks": [
+    "keeper-fetch-3"
+   ]
+  },
+  {
+   "n": 105,
+   "bucket": "остальное",
+   "module": "keeper/tree",
+   "group": "keeper",
+   "tasks": [
+    "keeper-tree-2"
+   ]
+  },
+  {
+   "n": 106,
+   "bucket": "остальное",
+   "module": "keeper/main",
+   "group": "keeper",
+   "tasks": [
+    "keeper-main-2"
+   ]
+  },
+  {
+   "n": 107,
+   "bucket": "остальное",
+   "module": "keeper/seam",
+   "group": "keeper",
+   "tasks": [
+    "keeper-seam-1"
+   ]
+  },
+  {
+   "n": 108,
+   "bucket": "остальное",
+   "module": "host/core/engine/engine",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-2"
+   ]
+  },
+  {
+   "n": 109,
+   "bucket": "остальное",
+   "module": "host/core/engine/claude",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-claude-2"
+   ]
+  },
+  {
+   "n": 110,
+   "bucket": "остальное",
+   "module": "host/core/engine/memory",
+   "group": "hostcore",
+   "tasks": [
+    "hostcore-engine-memory-2"
+   ]
+  },
+  {
+   "n": 111,
+   "bucket": "остальное",
+   "module": "services/clock",
+   "group": "svca",
+   "tasks": [
+    "svca-clock-1"
+   ]
+  },
+  {
+   "n": 112,
+   "bucket": "остальное",
+   "module": "services/core/records",
+   "group": "svcb",
+   "tasks": [
+    "svcb-records-3"
+   ]
+  },
+  {
+   "n": 113,
+   "bucket": "остальное",
+   "module": "services/core/oauth",
+   "group": "svcb",
+   "tasks": [
+    "svcb-oauth-2"
+   ]
+  },
+  {
+   "n": 114,
+   "bucket": "остальное",
+   "module": "services/core/index",
+   "group": "svcb",
+   "tasks": [
+    "svcb-core-index-2"
+   ]
+  },
+  {
+   "n": 115,
+   "bucket": "остальное",
+   "module": "platform/machine",
+   "group": "plat",
+   "tasks": [
+    "plat-machine-6"
+   ]
+  },
+  {
+   "n": 116,
+   "bucket": "остальное",
+   "module": "platform/contract",
+   "group": "plat",
+   "tasks": [
+    "plat-contract-1"
+   ]
+  },
+  {
+   "n": 117,
+   "bucket": "остальное",
+   "module": "web/Fleet",
+   "group": "web",
+   "tasks": [
+    "web-Fleet-2"
+   ]
+  },
+  {
+   "n": 118,
+   "bucket": "остальное",
+   "module": "web/store",
+   "group": "web",
+   "tasks": [
+    "web-store-2"
+   ]
+  },
+  {
+   "n": 119,
+   "bucket": "остальное",
+   "module": "web/speech",
+   "group": "web",
+   "tasks": [
+    "web-speech-3"
+   ]
+  }
+ ],
+ "streams": {
+  "поток 1": [
+   "hosta-machine-8",
+   "svca-factory-2",
+   "svca-docs-6",
+   "svcb-mcp-2",
+   "svcb-archive-5",
+   "svcb-prefs-1",
+   "svcb-entrance-2",
+   "svcb-env-1",
+   "plat-frame-1",
+   "plat-frame-2",
+   "plat-frame-3",
+   "plat-frame-4",
+   "plat-client-1",
+   "plat-client-2",
+   "plat-client-3",
+   "plat-client-4",
+   "plat-define-1",
+   "plat-define-2",
+   "plat-define-5",
+   "plat-define-4",
+   "plat-claude-1",
+   "plat-claude-2",
+   "plat-claude-3",
+   "plat-tools-1",
+   "plat-log-1",
+   "plat-picture-1",
+   "plat-picture-2",
+   "plat-troubles-1",
+   "plat-words-1",
+   "plat-index-p-1",
+   "plat-services-3",
+   "plat-services-4",
+   "plat-session-2",
+   "plat-factory-1",
+   "plat-docs-1",
+   "plat-docs-2",
+   "plat-docs-3",
+   "plat-machine-c-1",
+   "plat-machine-c-2",
+   "plat-machine-c-4",
+   "plat-talk-1",
+   "plat-talk-2",
+   "plat-talk-3",
+   "plat-fleet-c-1",
+   "plat-fleet-c-2",
+   "plat-fleet-c-3",
+   "plat-note-1",
+   "web-session-9",
+   "web-chat-1"
+  ],
+  "поток 2": [
+   "keeper-keeper-1",
+   "keeper-keeper-8",
+   "keeper-keeper-9",
+   "keeper-keeper-2",
+   "keeper-keeper-3",
+   "keeper-keeper-4",
+   "keeper-link-5",
+   "keeper-link-1",
+   "keeper-fetch-1",
+   "keeper-self-1",
+   "keeper-setup-1",
+   "keeper-setup-2",
+   "keeper-service-3",
+   "keeper-service-5",
+   "keeper-main-1",
+   "hostcore-main-1",
+   "hostcore-main-2",
+   "hostcore-main-3",
+   "hostcore-agy-1",
+   "hostcore-agy-2",
+   "hostcore-agy-4",
+   "svca-builds-1",
+   "svca-builds-2"
+  ],
+  "поток 3": [
+   "keeper-hold-6",
+   "keeper-hold-7",
+   "keeper-hold-8",
+   "keeper-tree-1",
+   "hostcore-holders-1",
+   "hostcore-holders-2",
+   "hosta-shell-2"
+  ],
+  "поток 4": [
+   "hostcore-kernel-4",
+   "hosta-accounts-11",
+   "hosta-accounts-1",
+   "hosta-accounts-2",
+   "hosta-accounts-12",
+   "hosta-accounts-3",
+   "hosta-accounts-4",
+   "hosta-accounts-5",
+   "hosta-accounts-13",
+   "hosta-accounts-10",
+   "hosta-accounts-6",
+   "hosta-accounts-7",
+   "hosta-proxy-1",
+   "hosta-proxy-2",
+   "hosta-proxy-3",
+   "hosta-proxy-4",
+   "hosta-proxy-5",
+   "hosta-proxy-8",
+   "hosta-proxy-9",
+   "hosta-proxy-10",
+   "hosta-proxy-muse-6",
+   "hosta-proxy-muse-2",
+   "hosta-proxy-muse-3",
+   "hosta-proxy-muse-4",
+   "svca-keys-1",
+   "svca-keys-2",
+   "svca-keys-3",
+   "svca-keys-4",
+   "plat-fleet-6"
+  ],
+  "поток 5": [
+   "hostcore-kernel-6",
+   "hostcore-kernel-7",
+   "hostcore-kernel-8",
+   "hostcore-kernel-9",
+   "hostcore-session-1",
+   "hostcore-session-2",
+   "hostcore-session-3",
+   "hostcore-session-4",
+   "hostcore-session-6",
+   "hostcore-session-7",
+   "hostcore-sessions-1",
+   "hostcore-sessions-2",
+   "hostcore-sessions-3",
+   "hostcore-sessions-4",
+   "hostcore-sessions-5",
+   "hostcore-sessions-6",
+   "hostcore-sessions-7",
+   "hostcore-sessions-8",
+   "hostcore-sessions-9",
+   "hostcore-sessions-10",
+   "hostcore-store-1",
+   "hostcore-store-2",
+   "hostcore-talk-1",
+   "hostcore-talk-3",
+   "hostcore-engine-claude-3",
+   "hostb-chat-6"
+  ],
+  "поток 6": [
+   "hostcore-kernel-10",
+   "hostcore-contract-1",
+   "hostcore-contract-2",
+   "hostcore-contract-3",
+   "hosta-proxy-6",
+   "hosta-machine-2",
+   "hosta-machine-1",
+   "hosta-machine-9",
+   "hosta-machine-5",
+   "hosta-machine-6",
+   "hosta-machine-3",
+   "hosta-machine-4",
+   "hosta-files-1",
+   "hosta-files-2",
+   "hosta-files-3",
+   "hosta-files-5",
+   "hostb-chat-1",
+   "hostb-chat-2",
+   "hostb-chat-3",
+   "hostb-chat-4",
+   "hostb-chat-5",
+   "hostb-chat-ask-1",
+   "hostb-chat-ask-2",
+   "hostb-work-1",
+   "hostb-work-2",
+   "hostb-work-3",
+   "hostb-docs-1",
+   "hostb-docs-2",
+   "hostb-docs-3",
+   "hostb-docs-4",
+   "hostb-docs-5",
+   "hostb-docs-6",
+   "hostb-points-1",
+   "hostb-points-2",
+   "hostb-points-3",
+   "hostb-points-4",
+   "hostb-points-5",
+   "hostb-points-6",
+   "hostb-points-7",
+   "hostb-points-8",
+   "hostb-points-9",
+   "hostb-points-10",
+   "hostb-profiles-1",
+   "hostb-profiles-2",
+   "hostb-profiles-3",
+   "hostb-profiles-4",
+   "hostb-profiles-5",
+   "hostb-profiles-6",
+   "hostb-index-1",
+   "hostb-index-2",
+   "hostb-index-3",
+   "web-Archive-3"
+  ],
+  "поток 7": [
+   "keeper-journal-3",
+   "hosta-proxy-7",
+   "hosta-proxy-muse-1",
+   "hosta-shell-3",
+   "hostb-index-4"
+  ]
+ }
+}
