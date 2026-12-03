@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Refusal } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
+import { FakeHolders, PINNED, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -35,7 +35,7 @@ describe("ядро Host", () => {
     st.link.drop();
     st.link.open();
     const hello = st.link.of("machine.hello").at(-1)!;
-    expect(hello).toMatchObject({ build: 1, sdk: "0.3.321" });
+    expect(hello).toMatchObject({ build: 1, sdk: PINNED });
     expect((hello.sessions as any[]).map((r) => r.callsign)).toEqual(["site@laptop"]);
   });
 

@@ -26,6 +26,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"switchboard/keeper/journal"
 )
 
 // ownerWait — сколько держатель ждёт хозяина после выхода процесса.
@@ -93,7 +95,7 @@ func parseHold(args []string) (holdSpec, bool) {
 type holder struct {
 	spec     holdSpec
 	home     string
-	j        *journal
+	j        *journal.Journal
 	proc     *os.Process
 	tree     *tree
 	mu       sync.Mutex
@@ -120,7 +122,7 @@ func runHold(args []string) int {
 		fmt.Fprintln(os.Stderr, "hold: нет SB_HOME — папки флота")
 		return 1
 	}
-	h := &holder{spec: spec, home: home, j: newJournal(home, os.Getenv("SB_FLEET"), os.Getenv("SB_MACHINE")), gone: make(chan string, 1), osSignal: make(chan struct{})}
+	h := &holder{spec: spec, home: home, j: journal.New(home, os.Getenv("SB_FLEET"), os.Getenv("SB_MACHINE")), gone: make(chan string, 1), osSignal: make(chan struct{})}
 	h.cond = sync.NewCond(&h.mu)
 	if err := h.serve(); err != nil {
 		h.line("stop", "hold_failed", "why", err.Error())
@@ -140,10 +142,10 @@ func (h *holder) record(kind, ev string, kv ...any) []byte {
 	if h.spec.owner == "host" {
 		who = "callsign"
 	}
-	return h.j.record("holder", level, ev, append(kv, who, h.spec.id)...)
+	return h.j.Record("holder", level, ev, append(kv, who, h.spec.id)...)
 }
 
-func (h *holder) line(kind, ev string, kv ...any) { h.j.write(h.record(kind, ev, kv...)) }
+func (h *holder) line(kind, ev string, kv ...any) { h.j.Write(h.record(kind, ev, kv...)) }
 
 func (h *holder) serve() error {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -321,7 +323,7 @@ func (h *holder) readOut(r *os.File) {
 		}
 	})
 	flush := func() {
-		h.j.write(batch)
+		h.j.Write(batch)
 		batch = nil
 	}
 	buf := make([]byte, 32<<10)
