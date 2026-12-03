@@ -95,7 +95,7 @@ const who = [["neon", "Gemini Neon"], ["astra", "GPT Astra"], ["fable", "Fable"]
 const rounds = Math.max(council.rounds, 1);
 let councilSvg = "";
 who.forEach(([k, label], r) => {
-  councilSvg += `<text x="6" y="${r * 30 + 22}">${label}</text>`;
+  councilSvg += `<g class="node" data-tip="${esc(`${label}: оценки по кругам ${council.scores[k].map((x) => x ?? "нет ответа").join(", ")}`)}"><rect x="2" y="${r * 30 + 5}" width="136" height="24" rx="5"/><text x="10" y="${r * 30 + 22}">${label}</text></g>`;
   for (let c = 0; c < rounds; c++) { const sc = council.scores[k][c]; councilSvg += `<g class="node" data-tip="${esc(`${label}, круг ${c + 1}: ${sc ?? "нет оценки"}${sc ? " из 10" : ""}`)}"><rect x="${150 + c * 90}" y="${r * 30 + 5}" width="80" height="24" rx="5"/><text x="${190 + c * 90}" y="${r * 30 + 22}" text-anchor="middle">${sc ?? "—"}</text></g>`; }
 });
 
