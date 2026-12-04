@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type Stand } from "../stand/index.ts";
+import type { Held2 } from "../stand/held2.ts";
 
 const all: Stand[] = [];
 const keep = (s: Stand): Stand => (all.push(s), s);
@@ -382,7 +383,9 @@ describe("очередь сессии: что ядро называет моду
     // ход взял сообщение: процесс повторил его со своим номером
     proc.send({ type: "user", uuid: "u-1", session_id: "s", message: { role: "user", content: "привет" } });
     proc.send(running);
-    await until(() => s.state === "busy" && s.rec.turn, "ход начат");
+    // обрыв — после того, как держатель получил подтверждение вывода: неподтверждённое эхо он отдал бы новому Host заново
+    const w = proc.wire as Held2;
+    await until(() => s.state === "busy" && s.rec.turn && w.acked === w.last, "ход начат, вывод подтверждён");
     const seq = first.talk().find((r) => r.kind === "in")!.seq;
     expect(host.session(CS)!.info.turn).toEqual({ from: PULT, since: seq });
     const st = keep(await crashed(first, { modules: [mod()] }));
