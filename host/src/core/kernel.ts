@@ -472,7 +472,7 @@ export class Kernel {
   /** Процесс без хозяина — его нет в списке сессий или сессия на нём не поднялась: kill, старт ждёт его выхода с пределом. */
   private async killOrphan(f: HoldFile, why = "не в списке сессий"): Promise<void> {
     const callsign = [...this.sessions.values()].find((s) => s.rec.serial === f.id)?.callsign;
-    this.log.warn("orphan_kill", { serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
+    this.log.warn("orphan_kill", { stop: true, serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
     const h = this.holders.connect(f);
     h.destroy();
     await waitOr<unknown>(this.clock, h.exited, KILL_MS, () => this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }));
@@ -768,7 +768,7 @@ export class Kernel {
   }
 
   private async down(why: string): Promise<void> {
-    this.log.info("shutdown", { why: `остановка: ${why}` });
+    this.log.info("shutdown", { stop: true, why: `остановка: ${why}` });
     this.abort.abort();
     let waits = "начатые запросы";
     const work = async () => {
@@ -787,7 +787,7 @@ export class Kernel {
     this.link?.close();
     this.holders.close();
     this.disk.close();
-    if (code === 0) this.log.info("exit", { why: `выход 0 · ${why}` });
+    if (code === 0) this.log.info("exit", { stop: true, why: `выход 0 · ${why}` });
     this.o.exit?.(code);
   }
 }

@@ -405,11 +405,11 @@ export class Session {
     this.turnEnded();
     if (run.closing || k.shutting) return;
     if (x.os_stop) {
-      k.log.info("session_os_stop", { callsign, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
+      k.log.info("session_os_stop", { callsign, stop: true, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
       this.setState("stopped");
       return;
     }
-    k.log.warn("session_exited", { callsign, why: `процесс ${this.harness} вышел, ${words(x)}` });
+    k.log.warn("session_exited", { callsign, stop: true, why: `процесс ${this.harness} вышел, ${words(x)}` });
     k.meter.count("session.crash");
     // процесс не запустился, потому что папки сессии больше нет: вторая попытка ничего не даст — причина прямо в строке
     if (/no such file or directory|ENOENT|cannot find the path/i.test(words(x)) && !existsSync(this.rec.cwd)) {
@@ -436,7 +436,7 @@ export class Session {
   /** Снять процесс ступенями с пределом: прерывание хода, закрытие ввода, «убей». */
   private async shut(run: Run, busy: boolean): Promise<void> {
     const { k, callsign } = this;
-    const late = (why: string) => k.log.warn("stop_late", { callsign, why });
+    const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
     run.closing = true;
     this.wake();
     let killing = false;
@@ -468,7 +468,7 @@ export class Session {
       await this.shut(run, busy);
     }
     this.setState("stopped");
-    this.k.log.info("stop", { callsign: this.callsign });
+    this.k.log.info("stop", { callsign: this.callsign, stop: true });
   }
 
   /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени. */
