@@ -1,6 +1,6 @@
 // Перетаскивание строк списка мышью и пальцем: палец — после удержания, Esc отменяет, у края список прокручивается сам, место показывает линия.
 // Группы могут стоять колонками: строка падает в ту, над которой указатель.
-// Строки помечены data-drag-id и data-drag-group, заголовки групп — data-drop-group.
+// Строки помечены data-drag-id и data-drag-group, группы — data-drop-group: на заголовках внутри списка или на самом списке, когда группа одна.
 import { useEffect, useRef, useState } from "react";
 import { dropTarget } from "./work.ts";
 
@@ -36,7 +36,8 @@ export function useRowDrag(o: { box: React.RefObject<HTMLElement | null>; onDrop
         const r = el.getBoundingClientRect();
         return { id: el.dataset.dragId!, group: el.dataset.dragGroup!, top: r.top, bottom: r.bottom };
       }).filter((r) => r.id !== id);
-      const all = [...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {
+      // группа одна — её несёт сам список: он тоже в счёт
+      const all = [...(box.dataset.dropGroup === undefined ? [] : [box]), ...box.querySelectorAll<HTMLElement>("[data-drop-group]")].map((el) => {
         const r = el.getBoundingClientRect();
         return { group: el.dataset.dropGroup!, top: r.top, bottom: r.bottom, left: r.left, right: r.right };
       });
