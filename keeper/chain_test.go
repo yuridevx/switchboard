@@ -79,7 +79,7 @@ func TestSilentCheckKeepsOldHost(t *testing.T) {
 func TestHashMismatchLeavesNothingOnDisk(t *testing.T) {
 	s := newStand(t)
 	p := s.f.hostPlan(2, "ok", nil)
-	p["host"].(map[string]any)["sha256"] = strings.Repeat("0", 64)
+	s.f.spoil(planPart(p, "host"))
 	s.f.setPlan(p)
 	k := s.start()
 	s.until("сбой в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "sha256") })
@@ -145,6 +145,11 @@ func TestEvictedDuringSwapDoesNotStartSecondHost(t *testing.T) {
 	s.until("failed: выход не подтверждён", partIs(k, "failed"))
 	if p := hostPart(k); !strings.Contains(p.Why, "выход Host не подтверждён") || p.Build != 1 || !alive(h.Pid) || s.n("host_start") != 1 || s.n("stop_late") != 0 {
 		t.Fatalf("после вытеснения при смене: %+v, запусков %d", stateOf(k), s.n("host_start"))
+	}
+	// Host жив, а Keeper его держателя не ведёт: чистка в конце плана не удаляет ничего
+	s.until("чистка названа", func() bool { return s.line("cleanup_held", "сборки Keeper не знает") })
+	if !fileExists(filepath.Join(s.home, "host", "1")) || s.n("cleanup") != 1 { // одна чистка — первого плана
+		t.Fatal("чистка прошла при живом Host, которого Keeper не ведёт: " + journalText(s.home))
 	}
 }
 
@@ -217,7 +222,7 @@ func TestPartStateWordTable(t *testing.T) {
 			}
 		}
 		k := &Keeper{host: host{state: state}}
-		if s := k.State(); s.Host.State != word || len(s.Parts) != 1 || s.Parts[0].State != state || s.Parts[0].Name != "host" {
+		if s := k.State(); s.Host.State != word || len(s.Parts) != 2 || s.Parts[1].State != state || s.Parts[1].Name != "host" || s.Parts[0].Name != "keeper" {
 			t.Fatalf("ответ о состоянии %s: %+v", state, s)
 		}
 	}

@@ -2,8 +2,9 @@
 // Поддельный флот — провод общего клиента: запросы отвечает таблица, картина приходит кадрами. Время идёт только по advance().
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, dropTicket, kit } from "./harness.mjs";
+import { ALONE, answerOf, dropTicket, kit, textOf } from "./harness.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
 const turnOf = () => new Promise((r) => setImmediate(r));
@@ -12,8 +13,9 @@ const turnOf = () => new Promise((r) => setImmediate(r));
  *  instant — ход проходит целиком внутри запроса message: «занята» и «свободна» приходят раньше ответа на запрос;
  *  never — сессия берёт ход и не кончает его; сценарий с шагом Bash держит ход, пока на машине не появится его файл.
  *  Текст «конец <stop>: <why>» кончает ход этой записью конца; вызов инструмента сценария отвечает его именем, инструмент из refuse — отказом,
- *  и ход на нём встаёт, как у настоящей модели; ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. */
-function fleet({ mode = "instant", refuse = {}, journal = [] } = {}) {
+ *  и ход на нём встаёт, как у настоящей модели; asks — после отказа модель задаёт вопрос человеку: сессия ждёт ответа, конца хода нет.
+ *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. */
+function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {}) {
   const calls = [], sessions = {}, history = {}, files = new Set(), held = [];
   let onFrame = () => {}, rev = 0, n = 0, closed = false;
   const push = (cs, row) => {
@@ -33,6 +35,11 @@ function fleet({ mode = "instant", refuse = {}, journal = [] } = {}) {
       const id = `t${k}-${i}`, no = refuse[st.tool];
       rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id, tool: st.tool, kind: "tool", input: st.fields }] });
       rec(cs, { kind: "tool", id, text: no ?? st.tool + " сделано", ...(no ? { error: true } : {}) });
+      if (no && asks) {
+        // настоящая модель после отказа спросила человека: сессия ждёт ответа, конца хода нет
+        rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: id + "-ask", tool: "AskUserQuestion", kind: "tool", input: {} }] });
+        return push(cs, { state: "waiting" });
+      }
       if (no) { answer = ""; break; }
     }
     if (!cut && answer) rec(cs, { kind: "out", harness: "claude", parts: [{ t: "text", text: answer }] });
@@ -69,6 +76,13 @@ function fleet({ mode = "instant", refuse = {}, journal = [] } = {}) {
     "session.watch": (f) => ({ seq: history[f.to].length, ...(history[f.to].length > f.after ? { events: history[f.to].slice(f.after) } : {}) }),
     "session.unwatch": () => ({}),
     "session.remove": (f) => (push(f.to, null), {}),
+    // остановка посреди хода кончает его записью «прерван»
+    "session.stop"(f) {
+      if (sessions[f.to].state !== "idle") rec(f.to, { kind: "end", stop: "interrupted" });
+      push(f.to, { state: "stopped" });
+      return {};
+    },
+    "session.start": (f) => (push(f.to, { state: "idle" }), {}),
     "project.set": () => ({}),
     "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), more: false }),
     whoami: () => ({ person: "~t@box.test" }),
@@ -120,8 +134,8 @@ test("ход короче опроса: ход прошёл раньше отв�
     });
   }));
   assert.equal(code, 0);
-  assert.equal(first.text, "ответ 2");
-  assert.equal(second.text, "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
+  assert.equal(textOf(first.records), "ответ 2");
+  assert.equal(textOf(second.records), "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
   assert.equal(second.records.at(-1).kind, "end");
   assert.equal(s.clock.now(), new FakeClock().now()); // ни одного ожидания по времени
 });
@@ -141,22 +155,47 @@ test("бюджет вышел: одна красная строка с «жда�
   assert.equal(Object.keys(s.sessions).length, 0);
 });
 
-// чьё: факт 1 дек. 2026 — шаг «формы аккаунтов» дважды краснел строкой «стояла вне ожиданий обвязки», и причину по ней назвать было нельзя
-test("бюджет вышел, пока шаг ждал страницу: красная строка называет, где страница стояла", async () => {
-  // поддельная страница: ожидание её элемента не кончается; на вопрос «где стоишь» отвечает своим местом
-  const never = new Promise(() => {});
+/** Поддельная страница: вход принят сразу; её элемент не виден и нажатие на него не кончается; на вопрос «где стоишь» отвечает where;
+ *  shots — куда клали снимки. */
+function fakePage({ where }) {
+  const never = new Promise(() => {}), shots = [];
   const page = {
-    on() {}, goto: async () => {}, waitForFunction: async () => {}, context: () => ctx, url: () => "",
-    locator: (sel) => ({ first: () => ({ waitFor: async () => {} }), waitFor: () => never, evaluate: async () => (sel === "html" ? "#/fleet/claude · экран занят чтениями · «Флот»" : undefined) }),
+    on() {}, goto: async () => {}, context: () => ctx, url: () => "http://box.test/#/work", screenshot: async ({ path: file }) => void shots.push(file),
+    locator: (sel) => ({ first: () => ({ isVisible: async () => true }), isVisible: async () => false, click: () => never, evaluate: async () => (sel === "html" ? where : undefined) }),
   };
   const ctx = { setDefaultTimeout() {}, setDefaultNavigationTimeout() {}, pages: () => [], newPage: async () => page };
-  const s = stand({ kit: { base: "http://box.test", launch: async () => ({ newContext: async () => ctx, close: async () => {} }) } });
+  return { page, shots, launch: async () => ({ newContext: async () => ctx, close: async () => {} }) };
+}
+
+// чьё: факт 1 дек. 2026 — шаг «формы аккаунтов» дважды краснел строкой «стояла вне ожиданий обвязки», и причину по ней назвать было нельзя
+test("бюджет вышел, пока шаг стоял в действии страницы: красная строка называет, где страница стояла, и кладёт её снимок", async () => {
+  // поддельная страница: нажатие на её элемент не кончается; на вопрос «где стоишь» отвечает своим местом
+  const { page, launch, shots } = fakePage({ where: "#/fleet/claude · экран занят чтениями · «Флот»" });
+  const s = stand({ kit: { base: "http://box.test", launch } });
   const code = await s.finish(s.t.run(async (t) => {
     const p = await t.page();
-    await t.step("экран аккаунтов открыт", () => p.locator("[data-card=claude]").waitFor());
+    await t.step("экран аккаунтов открыт", () => p.locator("[data-card=claude]").click());
   }), 6000);
   assert.equal(code, 1);
   assert.deepEqual(s.out, ["✗ экран аккаунтов открыт · причина не установлена · ждал: шаг «экран аккаунтов открыт» · видел: проверка стояла вне ожиданий обвязки; страница: #/fleet/claude · экран занят чтениями · «Флот» · бюджет 5 с вышел"]);
+  assert.deepEqual(shots.map((f) => path.basename(f)), ["fail-1.png"]);
+  assert.ok(page);
+});
+
+// чьё: факт — выкладки 47264494503 и 47267015290: шаг «телефон: файл 10 МиБ…» стоял в card.waitFor() и событии download, красный не назвал,
+// чего страница не показала, и снимка не оставил; правило живых проверок — отдельно приходящее состояние ждёт t.wait с именем
+test("ожидание страницы с именем: карточка не появилась за бюджет — красная строка называет ожидание и что страница показывала, снимок страницы лежит", async () => {
+  const { launch, shots } = fakePage({ where: "#/work/files · экран свободен" });
+  const s = stand({ kit: { base: "http://box.test", launch } });
+  const code = await s.finish(s.t.run(async (t) => {
+    const p = await t.page();
+    await t.step("телефон: файл в папку сессии и обратно", async () => {
+      await t.wait("карточка файла на странице", () => p.locator(".fileshow").isVisible(), () => "карточек big.bin: 0");
+    });
+  }), 6000);
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ телефон: файл в папку сессии и обратно · причина не установлена · ждал: карточка файла на странице · видел: карточек big.bin: 0 · бюджет 5 с вышел"]);
+  assert.deepEqual(shots.map((f) => path.basename(f)), ["fail-1.png"]);
 });
 
 // чьё: факт истории — на Windows 47 красных шагов от 22 причин (эталон «Первый красный останавливает»)
@@ -253,7 +292,7 @@ test("человек не на связи: без соединения карт�
   }));
   assert.equal(code, 0);
   assert.equal(opened, false);
-  assert.equal(reply.text, "ответ 2");
+  assert.equal(textOf(reply.records), "ответ 2");
 });
 
 // чьё: слово пользователя 1 дек. 2026 — «чтоб сразу все следующие фейлы были чётко ясными и прослеживались»
@@ -294,7 +333,7 @@ test("метка в ответе: находится без учёта реги�
     await t.step("ход", async () => void (reply = await x.turn(script(say("серверE1B268")))));
   }));
   assert.equal(code, 0);
-  assert.equal(reply.text, "СерверE1B268."); // модель начала с заглавной и поставила точку; метка — внутри слова, другим регистром
+  assert.equal(textOf(reply.records), "СерверE1B268."); // модель начала с заглавной и поставила точку; метка — внутри слова, другим регистром
   assert.equal(reply.has(), true); // метка проверки
   assert.equal(reply.has("ВЕРe1"), true); // переданная метка
   assert.equal(reply.has("abc123"), false);
@@ -362,6 +401,25 @@ test("слово причины «провайдер» — по строкам �
   assert.match(calm.out[0], /^✗ инструменты флота · причина не установлена · ждал: итог хода/);
   assert.equal(calm.lines.at(-1).cause, "причина не установлена");
   assert.equal(calm.cases[0].cause, "причина не установлена");
+});
+
+// чьё: дизайн «Правило живых проверок», правило 2; факт 4 дек. — «база сайта одна»: после отказа not_owner настоящая модель задала вопрос
+// человеку, сессия встала в «ждёт ответа», конца хода не было — шаг ждал его до конца бюджета (прогоны 47231760022 и 47260541109)
+test("ожидаемый отказ читается из записи результата: после отказа модель задала вопрос, конца хода нет — слова отказа у проверки, сессия снова свободна, часы не двигались", async () => {
+  const s = stand({ asks: true, refuse: { mcp__fleet__site_db: "not_owner: сайт выложила другая сессия" } });
+  let refusal, next;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "st" });
+    await t.step("чужой сессии база отказана", async () => void (refusal = await x.refusal(tool("mcp__fleet__site_db", { name: "a" }))));
+    await t.step("следующий ход той же сессии принят и кончен", async () => void (next = await x.turn("дальше")));
+  }));
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(refusal, "not_owner: сайт выложила другая сессия");
+  // ход остановила обвязка: сессия остановлена и поднята, вопрос модели проверку не задержал
+  assert.deepEqual(s.calls.filter((c) => c.type === "session.stop" || c.type === "session.start").map((c) => [c.type, c.to]), [["session.stop", "st-abc123@m1"], ["session.start", "st-abc123@m1"]]);
+  assert.equal(next.end.stop, "done");
+  assert.equal(s.clock.now(), new FakeClock().now());
+
 });
 
 // чьё: дизайн «Правило живых проверок», правило 2; факт 3 дек. — «база сайта»: после отказа not_owner настоящая модель второй вызов не делает,

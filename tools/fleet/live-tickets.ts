@@ -3,7 +3,7 @@
 // инструментом ticket_set; история флота отдаёт движения тикета по имени строки. Ключ и модель — SB2_KEY и SB2_MODEL.
 // Проекта проверки на флоте может не быть — тогда она его заводит и в конце убирает: это меняет общее для флота, проверка идёт одна (дорожка «одна»).
 import { answerOf, check, dropTicket } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { said, say, tool, turn as script } from "./turn.mjs";
 
 /** Проект проверки: один на флот, тикеты в нём копятся — номер своего тикета проверка узнаёт из ответа. */
 const PROJECT = "tk";
@@ -48,7 +48,7 @@ await check(async (t) => {
       return x.state === "done" && x;
     }, () => `тикет ${state}`);
     const note = done.notes?.find((n: { verdict?: string }) => n.verdict === "done");
-    if (note?.by !== s.callsign || !note.text.includes(t.tag)) throw new Error(`вердикт не от сессии: ${JSON.stringify(done.notes)}`);
+    if (note?.by !== s.callsign || !said(note.text, t.tag)) throw new Error(`вердикт не от сессии: ${JSON.stringify(done.notes)}`);
     // строка сессии в картине догоняет подъём: остановленной она быть перестала
     const up = await t.wait(`${s.callsign} поднята`, async () => {
       const st = (await s.row())?.state;
@@ -65,11 +65,10 @@ await check(async (t) => {
         const r = await go("site.remove", { name });
         if (!r.ok && r.error !== "no_site") return r;
       });
-      const { records } = await s.turn(script(
-        tool("Write", { file_path: `${s.cwd}/site/index.html`, content: `<!doctype html><meta charset="utf-8"><section id="a" data-block><h2>Блок ${t.tag}</h2></section>` }),
-        tool("mcp__fleet__site_publish", { to: s.callsign, dir: "site", name }),
-        say("выложено"),
-      ));
+      // файл сайта кладёт в папку сессии сама проверка: предмет шага — комментарии, а не запись файла моделью
+      const html = `<!doctype html><meta charset="utf-8"><section id="a" data-block><h2>Блок ${t.tag}</h2></section>`;
+      await t.node(s.machine, `fs.mkdirSync(${JSON.stringify(s.cwd + "/site")}, { recursive: true });fs.writeFileSync(${JSON.stringify(s.cwd + "/site/index.html")}, ${JSON.stringify(html)})`);
+      const { records } = await s.turn(script(tool("mcp__fleet__site_publish", { to: s.callsign, dir: "site", name }), say("выложено")));
       const site = answerOf(records, "site_publish");
       if (site.refused) throw new Error(`сайт не выложен: ${site.text.slice(0, 200)}`);
       const url = JSON.parse(site.text).url as string;

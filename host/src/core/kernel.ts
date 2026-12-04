@@ -14,7 +14,7 @@ import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
-import { GEMINI, type Ready } from "@sb/protocol";
+import { GEMINI, type Changed, type Ready } from "@sb/protocol";
 import { AGY, agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
@@ -136,7 +136,7 @@ export class Kernel {
   readonly version: string;
   readonly machine: string;
   readonly log: Logger;
-  /** счётчики окна: сбои и возобновления процессов, время провайдера — модуль машины отдаёт их службе наблюдения */
+  /** счётчики окна: сбои и возобновления процессов, время провайдера, записи хранилища (store.write) — модуль машины отдаёт их службе наблюдения */
   readonly meter = meter();
   readonly o: KernelOptions;
   shutting: Promise<void> | undefined;
@@ -170,9 +170,9 @@ export class Kernel {
     this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
-    this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
+    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy) };
     try {
-      this.disk = new Disk(join(o.home, "store"));
+      this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
     } catch (e) {
       // причина — в журнал машины: при лежащем Host агент читает её оттуда
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
@@ -235,8 +235,8 @@ export class Kernel {
     return out;
   }
 
-  changed(what: string): void {
-    for (const m of this.mods) this.guard(m, "on.changed", undefined, () => m.on?.changed?.(what));
+  changed(c: Changed): void {
+    for (const m of this.mods) this.guard(m, "on.changed", undefined, () => m.on?.changed?.(c));
   }
 
   /** Есть ли на этой машине хозяин запроса. */
@@ -438,14 +438,24 @@ export class Kernel {
     // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
     this.talk.sync();
     for (const rec of recs) {
+      // позывной сессии — имя@машина этого Host. Запись с чужой машиной (машину переименовали, базу перенесли) флот не увидит и не
+      // достанет: она не поднимается, записи код не правит — чинит агент
+      if (machineOf(rec.callsign) !== this.machine) {
+        this.log.error("foreign_record", { callsign: rec.callsign, word: "foreign_machine", why: `запись сессии ${rec.callsign}: машина позывного ${machineOf(rec.callsign)}, машина Host ${this.machine} — сессия не поднята, запись не тронута; чинит агент` });
+        continue;
+      }
       if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.last(rec.talk));
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
+    // остановка во время старта: старт возвращается — соединение не открывается, сессии не поднимаются
+    const stopped = new Promise<null>((r) => (this.abort.signal.aborted ? r(null) : this.abort.signal.addEventListener("abort", () => r(null), { once: true })));
     for (const m of this.mods) {
+      if (this.shutting) return;
       if (!m.start) continue;
-      const why = await waitOr<string | null>(this.clock, Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
+      const why = await waitOr<string | null>(this.clock, Promise.race([Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), stopped]), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
       if (why) this.refuseStart([`${m.name}: ${why}`]);
     }
+    if (this.shutting) return;
     // «готов» — о самой машине: модули стартовали; связи с флотом и сессий строка не ждёт
     this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped);
@@ -464,15 +474,15 @@ export class Kernel {
         if (held && s.state === "failed") await this.killOrphan(held, "сессия не поднялась");
       }),
     ];
-    await Promise.race([Promise.all(work), new Promise((r) => this.abort.signal.addEventListener("abort", r))]);
-    if (this.abort.signal.aborted) return;
+    await Promise.race([Promise.all(work), stopped]);
+    if (this.shutting) return;
     this.log.info("ready", { build: this.o.build });
   }
 
   /** Процесс без хозяина — его нет в списке сессий или сессия на нём не поднялась: kill, старт ждёт его выхода с пределом. */
   private async killOrphan(f: HoldFile, why = "не в списке сессий"): Promise<void> {
     const callsign = [...this.sessions.values()].find((s) => s.rec.serial === f.id)?.callsign;
-    this.log.warn("orphan_kill", { serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
+    this.log.warn("orphan_kill", { stop: true, serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
     const h = this.holders.connect(f);
     h.destroy();
     await waitOr<unknown>(this.clock, h.exited, KILL_MS, () => this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }));
@@ -520,10 +530,11 @@ export class Kernel {
       return;
     }
     if (f.id) {
-      const work = this.serve(f).then((r) => {
+      const work = this.begun(f).then((r) => {
         // соединение оборвалось, пока запрос исполнялся: ответ не уходит — спросивший получит отказ своим пределом
         if (!this.link?.send({ ...r, to: f.from })) this.log.warn("reply_lost", { why: `ответ на ${f.type} не ушёл: соединения с флотом нет`, trace: f.trace });
       });
+      // ответ тоже уходит до stop модулей
       this.inflight.add(work);
       void work.finally(() => this.inflight.delete(work));
       return;
@@ -537,6 +548,14 @@ export class Kernel {
 
   private ctx(m: Module, f: Frame): Ctx {
     return { from: f.from ?? `@${this.machine}`, trace: f.trace, log: this.log.with({ module: m.name, trace: f.trace }), signal: this.abort.signal };
+  }
+
+  /** Начатый запрос — из соединения и от модуля: остановка ждёт его раньше stop модулей. */
+  private begun(f: Frame): Promise<Reply> {
+    const work = this.serve(f);
+    this.inflight.add(work);
+    void work.finally(() => this.inflight.delete(work));
+    return work;
   }
 
   /** Запрос хозяину на этой машине: из соединения и от модуля — одна дорога. На каждый — строка журнала и отрезок host. */
@@ -578,7 +597,7 @@ export class Kernel {
     const f: Frame = { ...(input as object), type: def.name, id: newId("r"), trace, from: opts.from ?? `@${this.machine}` };
     const target = machineOf(String(f.to ?? ""));
     let r: Reply;
-    if (def.target !== "keeper" && target === this.machine) r = await this.serve(f);
+    if (def.target !== "keeper" && target === this.machine) r = await this.begun(f);
     else if (!this.send(f)) r = fail(f.id!, "offline", "нет соединения с флотом");
     else {
       r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(f.id!, res)), CALL_MS, () => fail(f.id!, "timeout", `${def.name}: нет ответа за ${CALL_MS / 1000} с`));
@@ -590,17 +609,23 @@ export class Kernel {
 
   // ───────────────────────── сессии ─────────────────────────
 
+  /** Проверка и заполнение ключей документа у модуля — с пределом вклада и старта: не вернулся — отказ словом. Применение правки (applied)
+   *  сюда не входит: смена модели у живого процесса ждёт его 30 с своим пределом и сама возвращает прежнее (эталон 24). */
+  bounded<T>(m: Module, what: string, fn: () => T | Promise<T>): Promise<T> {
+    return within(Promise.resolve().then(fn), MODULE_MS, `${m.name}: ${what} не вернулся за ${MODULE_MS / 1000} с`, this.clock);
+  }
+
   /** Ключи документа проверяют их хозяева: негодное значение — отказ словом хозяина. */
   async checkSpec(patch: Record<string, unknown>, s: Session | null): Promise<void> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
       const owner = this.specOwners.get(key);
       if (!owner) throw new Refusal("bad_spec", `ключ ${key}: хозяина нет на этой машине`);
-      await owner.spec![key]!(value, s ? s.facade(owner) : null);
+      await this.bounded(owner, `spec.${key}`, () => owner.spec![key]!(value, s ? s.facade(owner) : null));
     }
     const whole = { ...s?.rec.spec, ...patch } as Spec;
     const keys = Object.keys(patch).filter((key) => patch[key] !== undefined);
-    for (const m of this.mods) await m.doc?.(whole, keys);
+    for (const m of this.mods) if (m.doc) await this.bounded(m, "doc", () => m.doc!(whole, keys));
   }
 
   /** Движок, который ведёт харнес сессии с таким документом: аккаунты Antigravity — agy, остальные провайдеры — Claude Code. */
@@ -623,15 +648,20 @@ export class Kernel {
     let records = this.talk.after(talk, 0);
     if (!records) {
       const head: TalkRecord[] = [];
+      // страниц сколько угодно, а предел у чтения общий — как у любого вызова; Host уходит — чтение останавливается на границе страницы
+      const end = this.clock.now() + CALL_MS;
       for (let before: number | undefined; ; ) {
-        const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), READ_MS, `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
+        if (this.abort.signal.aborted) throw new Refusal("shutting_down");
+        const left = end - this.clock.now();
+        if (left <= 0) throw new Refusal("timeout", `история разговора ${talk}: не прочитана за ${CALL_MS / 1000} с — страницам нет конца`);
+        const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
         head.unshift(...page.records);
         if (!page.more || !page.records.length) break;
         before = page.records[0]!.seq;
       }
-      const tail = this.talk.after(talk, head.at(-1)?.seq ?? 0);
-      if (!tail && !head.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
-      records = [...head, ...(tail ?? [])];
+      const tail = this.talk.tail(talk, head.at(-1)?.seq ?? 0);
+      if (!tail.length && !head.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
+      records = [...head, ...tail];
     }
     const shown = visible(upto === undefined ? records : records.filter((r) => r.seq <= upto));
     const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);
@@ -667,8 +697,8 @@ export class Kernel {
     // один разговор харнеса — одна сессия: занятый продолжается только копией
     const holder = mem && (!copy || !this.engine(spec).copies) ? [...this.sessions.values()].find((x) => x.rec.sessionId === mem.id) : undefined;
     if (holder) throw new Refusal("conversation_taken", `разговор ${mem!.id} ведёт ${holder.callsign}`);
-    // заголовок до первого слова SDK: из документа, иначе начало первой задачи
-    const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);
+    // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
+    const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
     const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };
@@ -681,7 +711,8 @@ export class Kernel {
       let parent: Promise<Spec | undefined> | undefined;
       for (const [key, owner] of this.specOwners) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
-        const value = await owner.fill[key]!(spec, await (parent ??= o.parent?.() ?? Promise.resolve(undefined)));
+        const from = await (parent ??= o.parent?.() ?? Promise.resolve(undefined));
+        const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
       await this.checkSpec(spec as Record<string, unknown>, null);
@@ -768,7 +799,7 @@ export class Kernel {
   }
 
   private async down(why: string): Promise<void> {
-    this.log.info("shutdown", { why: `остановка: ${why}` });
+    this.log.info("shutdown", { stop: true, why: `остановка: ${why}` });
     this.abort.abort();
     let waits = "начатые запросы";
     const work = async () => {
@@ -787,7 +818,7 @@ export class Kernel {
     this.link?.close();
     this.holders.close();
     this.disk.close();
-    if (code === 0) this.log.info("exit", { why: `выход 0 · ${why}` });
+    if (code === 0) this.log.info("exit", { stop: true, why: `выход 0 · ${why}` });
     this.o.exit?.(code);
   }
 }

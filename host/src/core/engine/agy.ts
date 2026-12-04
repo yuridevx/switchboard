@@ -11,9 +11,9 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { ANTIGRAVITY, attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
-import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
+import { formed, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
 
 export const AGY = "agy";
@@ -158,6 +158,7 @@ export function agyEngine(a: AgyOpts): Engine {
   }
   return {
     harness: AGY,
+    version: ANTIGRAVITY.version,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
     copies: false,
 
@@ -341,6 +342,11 @@ export function agyEngine(a: AgyOpts): Engine {
             return;
           }
           throw new Refusal("not_supported", `agy не умеет ${name}`);
+        },
+        async act(method) {
+          if (method !== "interrupt") throw new Refusal("not_supported", `agy не умеет ${method}`);
+          await this.interrupt();
+          return formed(method, {});
         },
         // событие хука agy → точка хода: ответ — в форме agy. Тексты в контекст — шагом-сообщением системы; запрет — с причиной;
         // возврат хода — «continue» со словами. Точки нет — пустой ответ

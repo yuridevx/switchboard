@@ -31,6 +31,7 @@ const Archive = lazy(() => import("./screens/Archive.tsx").then((m) => ({ defaul
 const Docs = lazy(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
 const Factory = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.Factory })));
 const FactoryTicket = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.TicketPage })));
+const FactoryLine = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.LinePage })));
 const FactoryNew = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.NewTicket })));
 const Fleet = lazy(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
 const Machine = lazy(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
@@ -54,6 +55,7 @@ const router = createHashRouter([
       { path: "factory/:project?/:tab?", element: late(<Factory />) },
       { path: "factory/:project/new", element: late(<FactoryNew />) },
       { path: "factory/:project/t/:id", element: late(<FactoryTicket />) },
+      { path: "factory/:project/line/*", element: late(<FactoryLine />) },
       { path: "docs/:project?", element: late(<Docs />) },
       { path: "docs/:project/at/*", element: late(<Docs />) },
       { path: "docs/:project/page/:page", element: late(<Docs />) },

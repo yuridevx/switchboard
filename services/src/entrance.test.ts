@@ -16,6 +16,9 @@ describe("вход служб", () => {
   it("запроса нет в договоре — unknown_request словом", async () => {
     const s = stand();
     expect(await s.ask("no.such")).toMatchObject({ ok: false, error: "unknown_request" });
+    // запрос посреднику машины идёт местным каналом Host: вход служб его не обслуживает и на машину не доставляет
+    expect(await s.ask("proxy.secret", { id: "agy" })).toMatchObject({ ok: false, error: "unknown_request" });
+    expect(s.seen.delivered).toHaveLength(0);
   });
 
   it("без пропуска и с чужим пропуском — bad_key", async () => {

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ANTIGRAVITY } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -126,6 +127,8 @@ describe("движок agy", () => {
     await until(() => st!.talk().filter((r) => r.kind === "end").length === 2 && s.state === "idle", "второй ход кончился");
     expect(st!.talk().flatMap((r) => (r.kind === "end" ? [r.stop] : []))).toEqual(["interrupted", "done"]);
     expect(st!.holders.spawns).toHaveLength(1);
+    // запись о процессе сессии называет программу сессии: её имя и версию держатель получает от Host, путь файла — команда
+    expect([st!.holders.spawns[0]!.program, st!.holders.spawns[0]!.command]).toEqual([{ name: "agy", version: ANTIGRAVITY.version }, AGY_BIN]);
   });
 
   // чьё: слово пользователя 4 нояб. — новая сессия в «разрешено всё»; факт — у agy это флаг запуска. Дизайн «Gemini во флоте», эталон 13
@@ -282,6 +285,14 @@ describe("движок agy", () => {
     expect(st!.holders.ops.filter((x) => x.op === "kill")).toEqual([]);
     expect(st!.holders.spawns).toHaveLength(1);
     await say("два", 2);
+  });
+
+  // чьё: тикет «session.call: форма ответа по методу»
+  it("session.call: чего agy не умеет — отказ not_supported словом, а не sdk_error", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    expect(await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).toMatchObject({ ok: true, result: {} });
   });
 
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу

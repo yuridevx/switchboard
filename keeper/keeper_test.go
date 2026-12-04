@@ -5,7 +5,6 @@ package main
 // выходом процесса; «ничего не случилось» — после барьера, а не после паузы.
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,7 +46,7 @@ func TestConnectAsksPlanAndRunsHost(t *testing.T) {
 		t.Fatalf("Host запущен не из папки сборки: %v", env["main"])
 	}
 	h, ok := heldOf(s.home, "host")
-	if !ok || h.Owner != "keeper" || h.Proto != 2 || h.Boot == "" || h.Start == 0 || len(h.Programs) != 1 || h.Programs[0].Name != "holder" {
+	if !ok || h.Owner != "keeper" || h.Proto != 2 || h.Boot == "" || h.Start == 0 || len(h.Programs) != 2 || h.Programs[0].Name != "holder" || h.Programs[1].Path != filepath.Join(s.home, "programs", "node", "1", exe("node")) {
 		t.Fatalf("держатель Host: %+v", h)
 	}
 	if env["SB_BOOT"] != h.Boot {
@@ -101,11 +100,8 @@ func TestPlanChangedLeadsToPlanRequest(t *testing.T) {
 		t.Fatal("прежний Host не вышел")
 	}
 	s.until("host.updated в журнале флота", func() bool { return s.f.ledgerHas("host.updated", "1 → 2") })
-	// прежняя сборка остаётся на диске до следующей смены
-	s.f.setPlan(s.f.hostPlan(3, "ok", nil))
-	s.f.push(map[string]any{"type": "plan.changed"})
-	s.until("Host сборки 3 работает", running(k, 3))
-	s.planned() // смена на 3 доделана: папки убраны
+	// прежнюю сборку никто не называет: ни план, ни Host, ни запись о живом процессе — её папка убрана в конце исполнения плана
+	s.planned() // смена на 2 доделана: папки убраны
 	if fileExists(filepath.Join(s.home, "host", "1")) || !fileExists(filepath.Join(s.home, "host", "2")) {
 		t.Fatal("папка сборки 1 не убрана или убрана папка сборки 2")
 	}
@@ -262,15 +258,14 @@ func TestStopLeavesHostAndNextKeeperAdopts(t *testing.T) {
 	}
 }
 
-// Самоподмена: файл Keeper в плане другой — он скачан, сверен, ответил номером сборки плана, свой файл подменён, Keeper вышел; Host живёт.
+// Самоподмена: файл Keeper в плане другой — он скачан, сверен, ответил номером сборки своей части, свой файл подменён, Keeper вышел.
 func TestSelfUpdate(t *testing.T) {
 	s := newStand(t)
 	target := filepath.Join(t.TempDir(), exe("keeper"))
 	os.WriteFile(target, []byte("прежний файл"), 0o755)
 	next, _ := os.ReadFile(self())
 	p := s.f.hostPlan(2, "ok", nil)
-	p["keeper"] = map[string]any{"url": s.f.srv.URL + "/files/keeper", "sha256": sha(next)}
-	s.f.locked(func() { s.f.files["keeper"] = next })
+	s.f.withKeeper(p, next)
 	s.f.setPlan(p)
 	t.Setenv("KEEPER_TEST_VERSION", "2")
 	tn := fast
@@ -287,32 +282,27 @@ func TestSelfUpdate(t *testing.T) {
 	if s.n("self_update") == 0 || !s.f.ledgerHas("keeper.updated", "→ 2") {
 		t.Fatal("подмена не записана: " + journalText(s.home))
 	}
-	h, ok := heldOf(s.home, "host")
-	if !ok || !alive(h.Pid) {
-		t.Fatal("подмена Keeper сняла Host")
-	}
-	// новый Keeper: тот же файл — подмены нет, прежний файл убран на старте, Host тот же
+	// новый Keeper: тот же файл — подмены нет, прежний файл убран на старте; Host по тому же плану ставит он
 	k2 := s.startWith(tn)
 	if olds, _ := filepath.Glob(target + ".*.old"); len(olds) != 0 {
 		t.Fatalf("прежний файл не убран: %v", olds)
 	}
 	s.until("новый Keeper видит Host", running(k2, 2))
 	s.until("план спрошен", func() bool { return s.f.asksN() == 2 })
-	s.planned() // барьер: план исполнен, подмена — его последний шаг
+	s.planned() // барьер: план исполнен
 	if s.n("keeper_exit") != 1 {
 		t.Fatal("Keeper подменил себя тем же файлом")
 	}
 }
 
-// Новый файл Keeper ответил не той сборкой — подмены нет, Keeper работает, сбой в журнале флота.
+// Новый файл Keeper ответил не той сборкой — подмены нет, Keeper работает, сбой в журнале флота; Host этот Keeper не ставит.
 func TestSelfUpdateRefusesWrongBuild(t *testing.T) {
 	s := newStand(t)
 	target := filepath.Join(t.TempDir(), exe("keeper"))
 	os.WriteFile(target, []byte("прежний файл"), 0o755)
 	next, _ := os.ReadFile(self())
 	p := s.f.hostPlan(2, "ok", nil)
-	p["keeper"] = map[string]any{"url": s.f.srv.URL + "/files/keeper", "sha256": sha(next)}
-	s.f.locked(func() { s.f.files["keeper"] = next })
+	s.f.withKeeper(p, next)
 	s.f.setPlan(p)
 	t.Setenv("KEEPER_TEST_VERSION", "7")
 	tn := fast
@@ -322,8 +312,10 @@ func TestSelfUpdateRefusesWrongBuild(t *testing.T) {
 	if b, _ := os.ReadFile(target); string(b) != "прежний файл" {
 		t.Fatal("файл подменён сборкой, которая себя не подтвердила")
 	}
-	if !running(k, 2)() {
-		t.Fatal("Host не работает")
+	// остальные части Keeper, файл которого не встал, не трогает: Host не запущен, и это названо
+	s.until("host.failed в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "Host не поднят") })
+	if _, ok := heldOf(s.home, "host"); ok || stateOf(k).Host.State == "running" {
+		t.Fatal("Host запущен Keeper, файл которого не встал")
 	}
 }
 
@@ -411,7 +403,7 @@ func TestBadArchiveKeepsRunningHost(t *testing.T) {
 	k := s.start()
 	s.until("Host сборки 1 работает", running(k, 1))
 	p := s.f.hostPlan(2, "ok", nil)
-	p["host"].(map[string]any)["sha256"] = strings.Repeat("0", 64)
+	s.f.spoil(planPart(p, "host"))
 	s.f.setPlan(p)
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("сбой записан", func() bool { return s.f.ledgerHas("host.failed", "sha256") })
@@ -421,34 +413,6 @@ func TestBadArchiveKeepsRunningHost(t *testing.T) {
 	}
 	if fileExists(filepath.Join(s.home, "host", "2")) {
 		t.Fatal("папка несверенной сборки осталась")
-	}
-}
-
-// В архиве есть package-lock.json — перед запуском идёт npm ci в папке сборки, под Node из keeper.json.
-func TestNpmCiWhenLockPresent(t *testing.T) {
-	s := newStand(t)
-	// Node с npm рядом: копия тестового файла и npm-cli.js
-	dir := t.TempDir()
-	node := filepath.Join(dir, exe("node"))
-	if err := copyFile(node, self()); err != nil {
-		t.Fatal(err)
-	}
-	cli := filepath.Join(dir, "node_modules", "npm", "bin", "npm-cli.js")
-	os.MkdirAll(filepath.Dir(cli), 0o700)
-	os.WriteFile(cli, nil, 0o644)
-	b, _ := json.Marshal(map[string]any{"base": s.f.srv.URL, "machine": "win", "node": node})
-	os.WriteFile(filepath.Join(s.home, "keeper.json"), b, 0o600)
-	s.f.setPlan(s.f.hostPlan(1, "ok", map[string]string{"package-lock.json": "{}"}))
-	k := s.start()
-	s.until("Host сборки 1 работает", running(k, 1))
-	if got, _ := os.ReadFile(filepath.Join(s.home, "host", "1", "npm-ran")); string(got) != "ci" {
-		t.Fatalf("npm ci не запускался: %q", got)
-	}
-	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
-	s.f.push(map[string]any{"type": "plan.changed"})
-	s.until("Host сборки 2 работает", running(k, 2))
-	if fileExists(filepath.Join(s.home, "host", "2", "npm-ran")) {
-		t.Fatal("npm ci запущен без package-lock.json")
 	}
 }
 
@@ -525,7 +489,7 @@ func TestInstallPreparesMachine(t *testing.T) {
 		t.Fatalf("machine.key: %q %q", key, fleet)
 	}
 	c, _ := readConf(home)
-	if c.Base != f.srv.URL || c.Machine != "laptop" || c.Node == "" {
+	if c.Base != f.srv.URL || c.Machine != "laptop" {
 		t.Fatalf("keeper.json: %+v", c)
 	}
 	if dst != filepath.Join(home, exe("keeper")) || !fileExists(dst) {

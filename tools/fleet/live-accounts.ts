@@ -8,7 +8,7 @@
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 import { CLAUDE, GEMINI, isAccount } from "@sb/protocol";
-import { check, TOOLS } from "./harness.mjs";
+import { answerOf, check, TOOLS } from "./harness.mjs";
 import { said, say, turn } from "./turn.mjs";
 
 const PROMPT = "Ответь одним словом: ok";
@@ -29,6 +29,15 @@ await check(async (t: any) => {
   const machine = "@" + t.machine;
   /** Строки журнала машины о своей сессии. */
   const journal = async (msg: string, session: string): Promise<Array<Record<string, any>>> => (await t.must("machine.journal", { to: machine, session, limit: 200 })).lines.filter((l: any) => l.msg === msg);
+  /** Строки журнала машины о своей сессии, среди которых уже есть нужная: строку машина пишет отдельно от итога хода. */
+  const logged = (msg: string, s: any, what: string, fits: (l: Record<string, any>) => unknown): Promise<Array<Record<string, any>>> => {
+    let seen = 0;
+    return t.wait(`строка ${msg} у ${s.callsign}: ${what}`, async () => {
+      const lines = await journal(msg, s.callsign);
+      seen = lines.length;
+      return lines.some(fits) && lines;
+    }, () => `строк ${msg}: ${seen}`);
+  };
   /** Своя сессия на Claude с первой задачей: обвязка ждёт итог её первого хода. */
   const open = (name: string, doc: { key: string; model: string }, prompt = PROMPT) => t.session({ name, ...doc, prompt });
   /** Строка сессии, догнавшая ход: в ней ответ, аккаунт и то, что назовёт want. Упавшая сессия — отказ сразу. */
@@ -69,11 +78,9 @@ await check(async (t: any) => {
   });
 
   await stepRest("каждый вызов и решение — строка журнала машины; те же строки читаются из ClickHouse", async () => {
-    // строки пишет машина в ответ на вызов, до итога хода: читаются сразу
-    const calls = await journal("call", first.callsign);
+    const calls = await logged("call", first, "статус 200, аккаунт и номер запроса", (l) => l.status === 200 && l.account && l.req);
     const ok = calls.filter((l) => l.status === 200 && l.account && l.req);
-    if (!ok.length) throw new Error("строк call со статусом 200, аккаунтом и номером запроса нет: " + JSON.stringify(calls.slice(0, 2)));
-    if (!(await journal("route", first.callsign)).some((l) => Array.isArray(l.candidates))) throw new Error("строки route с кандидатами нет");
+    await logged("route", first, "решение с кандидатами", (l) => Array.isArray(l.candidates));
     // истории флота у флота нет (коробка без контейнера ClickHouse) — шаг кончается журналом машины
     if (t.lacks("clickhouse")) return `call на машине ${calls.length}`;
     let seen = 0;
@@ -103,12 +110,14 @@ await check(async (t: any) => {
     }, () => seen);
     if (!out.why) throw new Error("аккаунт выбыл без причины");
     // своя метка в имени аккаунта: строка о нём — только своя
-    const told = (await t.must("machine.journal", { to: machine, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS);
-    if (told?.word !== "bad_token") throw new Error("строки account.token о негодном аккаунте нет: " + JSON.stringify(told));
+    let told: any;
+    await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => (told = (await t.must("machine.journal", { to: machine, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS)), () => "строки нет");
+    if (told.word !== "bad_token") throw new Error("строка account.token о негодном аккаунте не та: " + JSON.stringify(told));
     const s = await open("hop", { key: KIND, model: cheap });
     const row = await settled(s, "аккаунт", (r) => r.account);
     if (!real.includes(row.account)) throw new Error("сессия на " + row.account);
-    // вызов, который успел уйти на негодный аккаунт до пробы, кончился отказом 401 — и ход дошёл на годном
+    // вызов, который успел уйти на негодный аккаунт до пробы, кончился отказом 401 — и ход дошёл на годном. Такого вызова может и не быть:
+    // ждать нечего — строки вызовов хода машина написала до его итога
     const tried = (await journal("call", s.callsign)).filter((l) => l.account === BOGUS);
     if (tried.some((l) => l.status !== 401)) throw new Error("вызов на негодном аккаунте: " + JSON.stringify(tried.map((l) => l.status)));
     return `${BOGUS}: ${out.why}; сессия на ${row.account}${tried.length ? `, после 401 на негодном` : ""}`;
@@ -118,12 +127,11 @@ await check(async (t: any) => {
   // обычной модели: их канал — other.
   /** Строка выбора сессии: её последнее решение с кандидатами. */
   const routeOf = async (s: any): Promise<{ account: string; why?: string; candidates: Array<{ account: string; mode?: string }> }> => {
-    const line = (await journal("route", s.callsign)).find((l) => l.account && Array.isArray(l.candidates));
-    if (!line) throw new Error(`строки выбора у ${s.callsign} нет`);
-    return line as any;
+    const fits = (l: Record<string, any>) => l.account && Array.isArray(l.candidates);
+    return (await logged("route", s, "решение с кандидатами", fits)).find(fits) as any;
   };
   /** Причина последнего перехода сессии на аккаунт. */
-  const movedTo = async (s: any, account: string) => String((await journal("account.moved", s.callsign)).find((l) => l.account === account)?.why ?? "");
+  const movedTo = async (s: any, account: string) => String((await logged("account.moved", s, `переход на ${account}`, (l) => l.account === account)).find((l) => l.account === account)!.why ?? "");
   const channel = (name: string, set: Record<string, unknown>) => t.must("keys.set", { name, protocol: CLAUDE, channels: { other: set } });
   let firstAt = "", guest: any;
   if (KIND === CLAUDE && real.length > 1 && tame(real[0]!, (await t.must("keys.list", {})).keys)) await stepToken("режим «первым»: тёплую сессию соседнего аккаунта контроллер переводит со следующего вызова; новая сессия идёт туда же; в строке выбора — режим", async () => {
@@ -206,17 +214,19 @@ await check(async (t: any) => {
     restore(full, base);
     // машина перечитала токены: её ответ на список аккаунтов ждёт чтения. Без этого ход успевал уйти на другой аккаунт до отказа
     await t.must("account.list", { to: machine });
-    const reply = await s.turn(turn(TOOLS.command("echo 77"), say("число: {итог 1}")));
-    if (!reply.text.includes("77")) throw new Error("итог хода: " + reply.text.slice(0, 120));
-    const row = await settled(s, "ответ с числом 77", (r) => String(r.result).includes("77"));
+    const word = `lim-${t.tag}`;
+    const reply = await s.turn(turn(TOOLS.command("echo 77"), say(word)));
+    // ход дошёл: команда вернула своё число, ответ после неё дан
+    const ran = answerOf(reply.records, TOOLS.command("").tool);
+    if (ran.refused || !ran.text.includes("77") || reply.end.stop !== "done" || !reply.has(word)) throw new Error(`итог хода: команда — ${ran.text.slice(0, 80)}, конец — ${JSON.stringify(reply.end).slice(0, 160)}`);
+    const row = await settled(s, `ответ «${word}»`, (r) => said(r.result, word));
     if (row.account === full || !real.includes(row.account)) throw new Error(`ход кончился на аккаунте ${row.account}, лимит был у ${full}`);
-    const calls = await journal("call", s.callsign);
-    if (!calls.some((l) => l.account === full && l.status === 429)) throw new Error("строки вызова с отказом 429 у аккаунта с лимитом нет: " + JSON.stringify(calls.map((l) => [l.account, l.status])));
+    await logged("call", s, `отказ 429 у ${full}`, (l) => l.account === full && l.status === 429);
     // человеку отказ виден строкой журнала в ленте; в разговоре модели — в репликах — его нет
-    const said = JSON.stringify((await s.records()).filter((r: any) => r.kind === "in" || r.kind === "out" || r.kind === "tool"));
-    const leak = REFUSAL_WORDS.exec(said);
-    if (leak) throw new Error("отказ лимита дошёл до разговора сессии: " + said.slice(Math.max(0, leak.index - 80), leak.index + 80));
-    return `${full}: 429 посреди хода → ${row.account}; итог: ${reply.text.slice(0, 40)}`;
+    const talk = JSON.stringify((await s.records()).filter((r: any) => r.kind === "in" || r.kind === "out" || r.kind === "tool"));
+    const leak = REFUSAL_WORDS.exec(talk);
+    if (leak) throw new Error("отказ лимита дошёл до разговора сессии: " + talk.slice(Math.max(0, leak.index - 80), leak.index + 80));
+    return `${full}: 429 посреди хода → ${row.account}; команда хода: ${ran.text.trim().slice(0, 40)}`;
   });
 
   // Годных аккаунтов нет: дверь прокси отвечает харнесу своим отказом. agy на него кончает ход «ошибкой» со словами отказа; Claude Code на отказ
@@ -234,16 +244,16 @@ await check(async (t: any) => {
     }
     const cut = await hold.release({ fails: true });
     if (cut.end.stop !== "error" || !String(cut.end.why ?? "").includes(`годных аккаунтов ${WHO} нет`)) throw new Error(`конец хода без годных аккаунтов: ${JSON.stringify(cut.end).slice(0, 240)}`);
-    const refused = (await journal("call", s.callsign)).filter((l) => l.status === 401).map((l) => l.account);
+    const refused = (await logged("call", s, "отказ 401", (l) => l.status === 401)).filter((l) => l.status === 401).map((l) => l.account);
     // вызов прошёл лестницу: 401 — на аккаунтах, которые ещё не были выбиты пробой
-    if (!refused.length || refused.some((n) => !real.includes(n))) throw new Error(`строк вызова с отказом 401: ${JSON.stringify(refused)}`);
+    if (refused.some((n) => !real.includes(n))) throw new Error(`строк вызова с отказом 401: ${JSON.stringify(refused)}`);
     // аккаунты вернулись: свежие токены, окна спрошены заново
     for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) });
     await t.must("account.list", { to: machine, fresh: true });
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
-    if (next.end.stop !== "done" || !said(next.text, word)) throw new Error(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
-    return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · после возврата: ${next.text.slice(0, 30)}`;
+    if (next.end.stop !== "done" || !next.has(word)) throw new Error(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · после возврата ход дошёл`;
   });
 
   await stepRest("«/model слова» сообщением ставит модель, в разговор команда не уходит; несколько подходящих — отказ; у каждого семейства Claude модель ответа совпала с каталогом", async () => {

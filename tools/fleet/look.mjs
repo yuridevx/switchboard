@@ -13,7 +13,7 @@ await check(async (t) => {
       page ??= await t.page({ width, height });
       await page.setViewportSize({ width, height });
       if (at) await page.goto(t.base + "/" + at);
-      await page.locator(".screen[aria-busy='false']").first().waitFor();
+      await t.wait("экран прочитан", () => page.locator(".screen[aria-busy='false']").first().isVisible());
       const file = path.join(t.shots(), `${name}.png`);
       await page.screenshot({ path: file });
       return file;

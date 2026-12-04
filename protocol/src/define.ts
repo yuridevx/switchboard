@@ -1,8 +1,9 @@
 // Договор — это код: запрос описан один раз, со схемой ввода и ответа. Им пользуются страница, Host, службы, сервер MCP и скрипты.
 import { z } from "zod";
 
-/** Куда идёт запрос: сессии, машине (Host), keeper машины, службе или объекту флота. */
-export type Target = "session" | "machine" | "keeper" | "service" | "fleet";
+/** Куда идёт запрос: сессии, машине (Host), keeper машины, службе, объекту флота или посреднику машины — proxy: такой запрос шлёт только Host
+ *  по местному каналу, через вход служб он не ходит. */
+export type Target = "session" | "machine" | "keeper" | "service" | "fleet" | "proxy";
 
 export interface RequestDef<I = unknown, O = unknown> {
   kind: "request";
@@ -26,6 +27,8 @@ export interface RequestDef<I = unknown, O = unknown> {
   example?: unknown;
   /** запрос только читает: сервер MCP ставит инструменту пометку «только чтение». Пишет хозяин запроса, из имени не выводится */
   reads?: boolean;
+  /** ответ собран ещё из записей этих модулей: их изменение делает его устаревшим так же, как изменение у хозяина */
+  uses?: string[];
   input: z.ZodType<I>;
   output: z.ZodType<O>;
 }
@@ -50,7 +53,7 @@ function add<D extends AnyDef>(d: D): D {
 
 export function request<I, O>(
   name: string,
-  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; input: z.ZodType<I>; output: z.ZodType<O> },
+  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
 ): RequestDef<I, O> {
   return add({ kind: "request", name, ...d });
 }

@@ -4,35 +4,56 @@ import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule } from "./rewrite.ts";
-import { Plan } from "../wire.ts";
+import { Plan, ProgramName, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
 
-/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено». */
-export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()) });
+/** Файл сборки. Файл части машины (сборка с частями) называет ещё отпечаток кода части (print) и сборку, в которой он собран (build):
+ *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, которые нужны части host.
+ *  Имя говорит, чей файл: host.tgz — часть host, keeper-<ос>-<процессор>[.exe] — часть keeper под свою систему. */
+export const BuildFile = z.object({ name: z.string(), sha256: Hash, size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
+export type BuildFile = z.infer<typeof BuildFile>;
+/** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
+export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Hash, size: z.number() });
+export type BuildProgram = z.infer<typeof BuildProgram>;
+/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки с частями. */
+export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()), parts: z.array(BuildFile).optional() });
 export const buildsList = request("builds.list", {
   owner: "builds", target: "service", tool: "Сборки флота: какая стоит (stable) и какие машины закреплены на другой.", example: {}, reads: true,
   input: Empty,
-  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build) }),
+  // programs — версии программ, которые каталог уже знает: сборщик грузит только остальные
+  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build), programs: z.array(BuildProgram) }),
 });
-/** Ссылки для загрузки файлов сборки (CI). */
+/** Запись сборки и ссылки для загрузки её файлов (CI). Файл части и программа лежат по отпечатку содержимого: ссылка — под ключом sha256
+ *  и только на то, чего в хранилище флота ещё нет — из файлов сборки, её программ и программ каталога, которые нужны её частям.
+ *  Сборка с частями записана, когда ссылок в ответе нет: чего-то не хватает — каталог её не знает; сборщик грузит недостающее и
+ *  повторяет запрос. Файлы без print — сборка прежнего вида: запись сразу, ссылки под именами файлов. */
 export const buildsUpload = request("builds.upload", {
   owner: "builds", target: "service", admin: true,
-  input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.object({ name: z.string(), sha256: z.string(), size: z.number() })) }),
+  input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(BuildFile), programs: z.array(BuildProgram).optional() }),
   output: z.object({ links: z.record(z.string(), z.string()) }),
 });
 export const buildsDeploy = request("builds.deploy", {
   owner: "builds", target: "service", admin: true,
-  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером. Ответ: told — машины, чья служба получила новый план.", example: {"build":27},
+  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером. Ответ: told — машины, чья служба получила новый план, rev — ревизия назначения.", example: {"build":27},
   input: z.object({ build: z.number().nullable(), machine: Name.optional() }),
-  // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами
-  output: z.object({ told: z.array(Name) }),
+  // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами;
+  // rev — ревизия этого назначения: Keeper называет её исполненной, когда встали все части плана
+  output: z.object({ told: z.array(Name), rev: z.number() }),
 });
-/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма — в договоре машины (wire.ts). */
+/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма и правило перехода — в договоре машины (wire.ts).
+ *  parts — Keeper читает план с частями: признак живой, в самом вопросе. С ним — план назначенной сборки с частями; без него — мост:
+ *  та же сборка только прежними полями, build — номер сборки, где собран её файл Keeper. Поле и мост уходят вместе с прежними полями плана. */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional() }),
+  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional(), parts: z.boolean().optional() }),
   output: Plan.nullable(),
+});
+/** Ссылка на файл плана с частями — файл части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
+export const buildsLink = request("builds.link", {
+  owner: "builds", target: "service", machineOnly: true,
+  input: z.object({ sha256: Hash }),
+  output: z.object({ url: z.string() }),
 });
 
 /** Файл Keeper стоящей сборки для человека, который ставит машину: ссылка на час. Команду установки собирает страница. */
@@ -68,7 +89,7 @@ export const ArchSession = z.object({
   spec: Spec.optional(),
   /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, source.talk) и по нему читают её историю */
   talk: z.string().optional(),
-  /** сессия с этим позывным сейчас есть на машине и не остановлена */
+  /** сессия, которая клала последнюю точку, сейчас есть на машине и не остановлена: сверка по её постоянному номеру */
   live: z.boolean().optional(),
   /** владелец машины: удалить сессию архива может он и админ */
   owner: z.string().optional(),
@@ -89,7 +110,8 @@ export type ArchPoint = z.infer<typeof ArchPoint>;
 export const pointsPut = request("points.put", {
   owner: "archive", target: "service", machineOnly: true,
   input: z.object({
-    sid: z.string(), callsign: Callsign, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
+    /** serial — постоянный номер сессии Host: по нему архив узнаёт, что сессия идёт сейчас; позывной — имя, его может занять другая сессия */
+    sid: z.string(), callsign: Callsign, serial: Serial, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
     cwd: z.string().optional(), project: z.string().optional(), git: z.string().optional(),
     /** место точки в разговоре флота */
     talk: z.string().optional(), seq: z.number().optional(),
@@ -257,11 +279,44 @@ export const KeyRow = z.object({
   limits: z.array(Limit).optional(),
 });
 export type KeyRow = z.infer<typeof KeyRow>;
+/** Канал аккаунта в лестнице — итог правила службы: mode — режим; rank — место аккаунта в ручном порядке траты, с нуля (нет — человек его не ставил
+ *  либо аккаунт ведёт план подписок); pressure — давление: остаток канала на оставшиеся до срока часы, в неделях; behind — давление выше черты темпа:
+ *  аккаунт недобирает; until — канал сессиям закрыт: час, когда откроется, мс; 0 — час неизвестен (окно без часа сброса, вход не принят,
+ *  подписка не оплачена); поля нет — открыт; pull — час «все сюда», мс. */
+export const LadderChannel = z.object({
+  mode: ChannelMode, rank: z.number().int().nonnegative().optional(), pressure: z.number().nonnegative(), behind: z.literal(true).optional(),
+  until: z.number().nonnegative().optional(), pull: z.number().optional(),
+});
+export type LadderChannel = z.infer<typeof LadderChannel>;
+/** Аккаунт в лестнице: tail — версия значения его ключа («вход умер» относится к версии: отказ старой не закрывает новую); ok — вход принят, why — почему нет;
+ *  seenAt — свежесть окон: когда флот последний раз видел ответ аккаунта, мс (0 — не видел); led — аккаунт ведёт план подписок: его берут только сессии
+ *  проектов, подключённых к плану; channels — каналы его вида. */
+export const LadderAccount = z.object({
+  name: z.string(), kind: z.enum(KINDS), tail: z.string(), ok: z.boolean(), why: z.string().optional(), seenAt: z.number().nonnegative(), led: z.literal(true).optional(),
+  channels: z.object({ fable: LadderChannel.optional(), other: LadderChannel.optional(), gemini: LadderChannel.optional(), "3p": LadderChannel.optional() }),
+});
+export type LadderAccount = z.infer<typeof LadderAccount>;
+/** Лестница аккаунтов флота — одним ответом по всем каналам и проектам: факты, из которых машина рассаживает сессии. Считает служба ключей из окон лимитов,
+ *  режимов, ручного порядка и плана; сырых окон в ней нет. routes — к каким аккаунтам подключены проекты; at — час, на который она посчитана, мс. */
+export const Ladder = z.object({ at: z.number(), accounts: z.array(LadderAccount), routes: z.array(ProjectRoute) });
+export type Ladder = z.infer<typeof Ladder>;
+/** Лестница — только машине: её читает посредник при открытии канала с Host, по слову «изменилось» и в час ближайшего «закрыт до». */
+export const keysLadder = request("keys.ladder", {
+  owner: "keys", target: "service", machineOnly: true, reads: true,
+  input: Empty, output: Ladder,
+});
 /** Окна аккаунта от машины — из ответа Claude или из ответа Antigravity о квоте: машина сообщает их, когда числа изменились, и не реже порога свежести, пока аккаунт отвечает.
- *  Служба хранит по окну последнее по времени at; так машины не пробуют аккаунт, о котором флот уже знает свежее. Только машине. */
+ *  Служба хранит по окну последнее по времени at; так машины не пробуют аккаунт, о котором флот уже знает свежее. Только машине.
+ *  ok — окна пришли в успешном ответе аккаунта: пять часов, записанные выбранными, но в таком ответе не названные, уже не выбраны.
+ *  dead — «вход умер»: провайдер не принял значение версии tail (отказ старой версии новую не закрывает); project — проект сессии, чей это был вызов.
+ *  Ответ — свежая лестница: закрытие аккаунта машина узнаёт из ответа на своё же сообщение об отказе. */
 export const keysLimits = request("keys.limits", {
   owner: "keys", target: "service", machineOnly: true,
-  input: z.object({ name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })) }), output: Done,
+  input: z.object({
+    name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })),
+    ok: z.literal(true).optional(), dead: z.object({ tail: z.string(), project: z.string().optional() }).optional(),
+  }),
+  output: Ladder,
 });
 export const keysList = request("keys.list", {
   owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта), аккаунты Antigravity (protocol gemini) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым). order — ручной порядок траты аккаунтов; routes — к каким аккаунтам подключены проекты. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
@@ -307,6 +362,191 @@ export function findModels<T extends Offer>(words: string, offers: T[]): T[] {
     return parts.every((p) => hay.includes(p));
   });
 }
+/** Факт лестницы — аккаунт в канале и проекте одной сессии: строка лестницы службы, уже отобранная под её канал и подключение её проекта.
+ *  Открыт — режим не «выключен» и until не назван. */
+export type Rung = { account: string; mode: ChannelMode; rank?: number; pressure: number; behind?: true; led?: true; until?: number };
+/** Кандидат — открытый факт с тем, что знает только машина: warm — тёплые сессии аккаунта на ней; score — квадрат давления, делённый на (1 + тёплые):
+ *  вдвое теснее — вчетверо важнее, занятый уступает свободному. */
+export type Candidate<R extends Rung = Rung> = R & { warm: number; score: number };
+/** Решение: лучший аккаунт; wait — открытых нет: когда ближайший откроется, мс. */
+export type Choice<R extends Rung = Rung> = { account?: string; candidates: Candidate<R>[]; wait?: number };
+/** Порог переноса тёплой сессии: давление того аккаунта выше в полтора раза (счёт — в STEER_GAP² раз). Без порога сессии качались бы между аккаунтами,
+ *  идущими вровень, и каждый перенос стоил бы перезаписи кэша разговора. Решение агента 1 дек., проверено моделью host/test/controller.test.ts. */
+export const STEER_GAP = 1.5;
+const SCORE_EPS = 1e-9;
+const TIER: Record<ChannelMode, number> = { off: -1, auto: 0, first: 1 };
+
+/** Кандидаты сессии: открытые факты, не пропущенные вызовом, со счётом. */
+function seated<R extends Rung>(rungs: R[], warm: Record<string, number>, skip: (name: string) => boolean): Candidate<R>[] {
+  return rungs.filter((r) => r.mode !== "off" && r.until === undefined && !skip(r.account)).map((r) => {
+    const w = warm[r.account] ?? 0;
+    return { ...r, warm: w, score: (r.pressure * r.pressure) / (1 + w) };
+  });
+}
+
+/** Стоит ли x выше y на лестнице: режим; при равном — аккаунт из ручного порядка раньше остальных, двое из него — по месту; затем счёт;
+ *  при равном счёте — аккаунт под планом подписок, затем у кого меньше тёплых. */
+function above(x: Candidate, y: Candidate): boolean {
+  if (TIER[x.mode] !== TIER[y.mode]) return TIER[x.mode] > TIER[y.mode];
+  if (x.rank !== undefined || y.rank !== undefined) return (x.rank ?? Infinity) < (y.rank ?? Infinity);
+  if (Math.abs(x.score - y.score) > SCORE_EPS) return x.score > y.score;
+  if (!x.led !== !y.led) return !!x.led;
+  return x.warm < y.warm;
+}
+const top = <R extends Rung>(list: Candidate<R>[]): Candidate<R> | undefined => list.reduce<Candidate<R> | undefined>((b, c) => (!b || above(c, b) ? c : b), undefined);
+
+/** Одно правило сравнения аккаунтов на флот: его зовут машина — с тёплыми сессиями, для рассадки, — и служба ключей — без них, для порядка строк страницы.
+ *  Вход — факты лестницы, а не окна: давление и «недобирает» считает хозяин окон.
+ *  Выбор аккаунта новой или остывшей сессии: верхний на лестнице. В счёте давление делится на (1 + тёплые сессии): занятый аккаунт уступает свободному,
+ *  и сессии, открытые разом, расходятся по аккаунтам сами. skip — аккаунты, которые этот вызов уже пробовал или машина сейчас взять не может.
+ *  Час ожидания — по всем фактам: пропущенный в этом вызове откроется тем же сбросом. */
+export function chooseAccount<R extends Rung>(rungs: R[], warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false): Choice<R> {
+  const list = seated(rungs, warm, skip);
+  const best = top(list);
+  if (best) return { account: best.account, candidates: list };
+  const times = rungs.filter((r) => r.mode !== "off" && r.until).map((r) => r.until!);
+  return { candidates: list, ...(times.length ? { wait: Math.min(...times) } : {}) };
+}
+
+/** Аккаунты в порядке лестницы — как их возьмёт новая сессия: сначала открытые, сверху вниз; за ними остальные в порядке входа. */
+export function orderAccounts(rungs: Rung[], warm: Record<string, number> = {}): string[] {
+  const open = seated(rungs, warm, () => false).sort((x, y) => (above(x, y) ? -1 : above(y, x) ? 1 : 0)).map((c) => c.account);
+  return [...open, ...rungs.map((r) => r.account).filter((n) => !open.includes(n))];
+}
+
+/** Контроллер: куда перевести тёплую сессию с аккаунта bound — или никуда. Сессия уходит вверх по лестнице и никогда вниз:
+ *  на аккаунт с режимом выше; при том же режиме — на стоящий выше в ручном порядке либо на недобирающий, чей счёт больше в STEER_GAP² раз.
+ *  Счёт тот же, что у выбора новой сессии: иначе выбор расселял бы сессии, а перенос сгонял обратно.
+ *  На аккаунт, который идёт по темпу, сессию не переводят: его лимит не сгорит и так, а перенос стоит перезаписи кэша.
+ *  Толпой на один аккаунт сессии не уйдут: каждая перенесённая занимает его в счёте, и следующей он уже не так выгоден.
+ *  Ответ — аккаунт и причина словами для строки истории. */
+export function steerAccount(rungs: Rung[], bound: string, warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false): { account: string; why: string } | undefined {
+  const list = seated(rungs, warm, skip);
+  const me = list.find((c) => c.account === bound);
+  if (!me) return undefined;
+  const better = (x: Candidate): string | undefined => {
+    if (TIER[x.mode] !== TIER[me.mode]) return TIER[x.mode] > TIER[me.mode] ? "режим «первым»" : undefined;
+    if (x.rank !== undefined && me.rank !== undefined) return x.rank < me.rank ? "выше в порядке траты" : undefined;
+    // сессия стоит в ручном порядке, тот аккаунт — нет: он ниже
+    if (me.rank !== undefined) return undefined;
+    return x.behind && x.score > STEER_GAP * STEER_GAP * me.score + SCORE_EPS ? "давление выше" : undefined;
+  };
+  const to = top(list.filter((c) => c.account !== bound && better(c)));
+  return to ? { account: to.account, why: better(to)! } : undefined;
+}
+/* ===== Факты лестницы из окон: одно правило на флот — его зовут служба ключей и машина ===== */
+
+/** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. */
+export type LimitWindow = { used: number; resets: number; at: number };
+/** Аккаунт глазами хозяина окон; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — версия значения ключа: сменилась — вход новый.
+ *  channels — режимы каналов. strategy — аккаунт стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут
+ *  раньше аккаунта вне плана. paid — до какого часа оплачена подписка аккаунта в плане: к нему тратится лимит последней недели, после него аккаунт
+ *  закрыт, пока план не назовёт новый. */
+export type AccountSeen = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; limits: Record<string, LimitWindow> };
+const HOUR_MS = 3_600_000;
+const WEEK_MS = 168 * HOUR_MS;
+const EPS = 1e-9;
+/** Черта темпа: аккаунт недобирает, пока его давление выше трёх четвертей давления нетронутой обычной недели, — то есть он должен идти на треть
+ *  быстрее ровной траты: работа приходит неровно, а несгоревший остаток дороже ранней траты. Решение агента 1 дек. (слово пользователя — «агрессивно»,
+ *  без числа); проверено моделью host/test/controller.test.ts. */
+export const LATE = 1 / 1.3;
+
+/** Окно, чей сброс ещё не прошёл. */
+export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: number): LimitWindow | undefined => {
+  const w = a.limits[name];
+  return w && (w.resets === 0 || w.resets > now) ? w : undefined;
+};
+const usedOf = (a: AccountSeen, name: string, now: number) => liveWindow(a, name, now)?.used ?? 0;
+
+/** Каналы аккаунта — по его виду. */
+export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
+/** Режим канала аккаунта. Записи нет — «по счёту»: правило одно для списка ключей, лестницы и записи машины. */
+export const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
+
+/** Остаток аккаунта для канала: доля недели канала, которую сессия может потратить. Канал со своим потолком ограничен ещё и его окном. */
+export function channelRemainder(a: AccountSeen, channel: Channel, now: number): number {
+  const w = WINDOWS[channel];
+  const week = 1 - usedOf(a, w.week, now);
+  return w.cap ? Math.min(week, w.cap.share * (1 - usedOf(a, w.cap.name, now))) : week;
+}
+
+/** Открыт каналу: канал есть у аккаунта этого вида, вход принят, канал не выключен, подписка оплачена, его пять часов и неделя не выбраны, остаток есть.
+ *  Каналу со своим потолком нужно ещё и открытое окно потолка. */
+export function channelOpen(a: AccountSeen | undefined, channel: Channel, now: number): boolean {
+  const w = WINDOWS[channel];
+  if (!a?.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || (a.paid !== undefined && a.paid <= now) || usedOf(a, w.five, now) >= 1 || usedOf(a, w.week, now) >= 1) return false;
+  return channelRemainder(a, channel, now) > EPS;
+}
+
+/** Когда аккаунт снова открыт каналу: самый поздний сброс окон, которые его держат; 0 — открыт, канал выключен, вход не принят или сброс неизвестен. */
+export function channelUsableAt(a: AccountSeen, channel: Channel, now: number): number {
+  if (!a.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || channelOpen(a, channel, now)) return 0;
+  const w = WINDOWS[channel];
+  const at = (name: string) => (usedOf(a, name, now) >= 1 ? (liveWindow(a, name, now)?.resets ?? 0) : 0);
+  return Math.max(at(w.five), at(w.week), w.cap ? at(w.cap.name) : 0);
+}
+
+/** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
+ *  неделя не начата или флот ещё не видел ответа аккаунта — 168 часов от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
+export function channelDue(a: AccountSeen, channel: Channel, now: number): number {
+  const w = liveWindow(a, WINDOWS[channel].week, now), reset = w && w.resets ? w.resets : now + WEEK_MS;
+  return a.paid !== undefined && a.paid > now ? Math.min(reset, a.paid) : reset;
+}
+
+/** Давление канала: остаток на оставшиеся до срока часы, в неделях: 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7.
+ *  Счётчик — из ответа провайдера, поэтому расход вне флота уже в нём. */
+export const channelPressure = (a: AccountSeen, channel: Channel, now: number): number => (channelRemainder(a, channel, now) * WEEK_MS) / Math.max(HOUR_MS, channelDue(a, channel, now) - now);
+
+/** Темп — черта долей недели: сколько должно быть потрачено к этому часу, чтобы давление недели не было выше LATE. Для страницы: она рисует черту
+ *  и недобор до неё. */
+export const channelPace = (a: AccountSeen, channel: Channel, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, channelDue(a, channel, now) - now)) / WEEK_MS);
+
+/** Факты канала аккаунта на час now: режим, давление, «недобирает», «закрыт до» (0 — час неизвестен; поля нет — открыт) и час «все сюда». */
+export function channelFact(a: AccountSeen, channel: Channel, now: number): Omit<LadderChannel, "rank"> {
+  const use = channelUse(a, channel), p = channelPressure(a, channel, now);
+  return {
+    mode: use.mode, pressure: p, ...(p > LATE + EPS ? { behind: true as const } : {}),
+    ...(channelOpen(a, channel, now) ? {} : { until: channelUsableAt(a, channel, now) }), ...(use.pull ? { pull: use.pull } : {}),
+  };
+}
+
+/** Место аккаунта в ручном порядке траты: только у аккаунтов, которые ведёт человек; порядка нет или аккаунта в нём нет — места нет. */
+export function manualRank(a: Pick<AccountSeen, "strategy">, name: string, order?: string[]): number | undefined {
+  const rank = a.strategy || !order ? -1 : order.indexOf(name);
+  return rank >= 0 ? rank : undefined;
+}
+
+/** Лестница флота на час now — из записей хозяина окон: аккаунты по имени, каналы каждого — по его виду. */
+export function ladderOf(accounts: Record<string, AccountSeen>, order: string[] | undefined, routes: ProjectRoute[], now: number): Ladder {
+  return {
+    at: now, routes,
+    accounts: Object.keys(accounts).sort().map((name) => {
+      const a = accounts[name]!, rank = manualRank(a, name, order);
+      return {
+        name, kind: a.kind ?? CLAUDE, tail: a.tail ?? "", ok: a.ok, ...(a.why ? { why: a.why } : {}), seenAt: Math.max(0, ...Object.values(a.limits).map((w) => w.at)), ...(a.strategy ? { led: true as const } : {}),
+        channels: Object.fromEntries(kindChannels(a).map((ch) => [ch, { ...channelFact(a, ch, now), ...(rank !== undefined ? { rank } : {}) }])),
+      };
+    }),
+  };
+}
+
+/** Открыт ли аккаунт проекту сессии: подключения нет — любой; к плану — только аккаунты под планом; список — только названные аккаунты вне плана. */
+export const routeAllows = (route: Pick<ProjectRoute, "accounts" | "strategy"> | undefined, name: string, led: boolean): boolean =>
+  !route || (route.strategy ? led : !led && route.accounts.includes(name));
+
+/** Строки лестницы под канал и проект одной сессии — вход общего сравнения (chooseAccount, steerAccount, orderAccounts): аккаунты с этим каналом,
+ *  открытые её проекту; у сессии без проекта и у проекта без подключения — любой. */
+export function ladderRungs(ladder: Ladder, channel: Channel, project?: string): Rung[] {
+  const route = project === undefined ? undefined : ladder.routes.find((r) => r.project === project);
+  return ladder.accounts.flatMap((a) => {
+    const c = a.channels[channel];
+    if (!c || !routeAllows(route, a.name, !!a.led)) return [];
+    return [{
+      account: a.name, mode: c.mode, pressure: c.pressure, ...(c.rank !== undefined ? { rank: c.rank } : {}), ...(c.behind ? { behind: true as const } : {}),
+      ...(a.led ? { led: true as const } : {}), ...(c.until !== undefined ? { until: c.until } : {}),
+    }];
+  });
+}
 /** probe — проба: ничего не удаляет, отвечает, какие сессии сейчас идут на ключе. */
 export const keysRemove = request("keys.remove", {
   owner: "keys", target: "service", admin: true,
@@ -336,7 +576,7 @@ export const Bill = z.object({ account: z.string(), invoice: z.string(), tier: z
 export type Bill = z.infer<typeof Bill>;
 /** План: по каждому аккаунту Claude флота — в плане ли он и его недели лимита. Считается на каждый запрос из часа сброса недели аккаунта. */
 export const strategyGet = request("strategy.get", {
-  owner: "strategy", target: "service", reads: true, example: {},
+  owner: "strategy", target: "service", reads: true, example: {}, uses: ["keys"],
   tool: "План подписок аккаунтов Claude. По каждому аккаунту: on — в плане ли он; windows — недели его лимита, отрезки между сбросами счётчика недели (from, to — мс). Непотраченное к концу окна сгорает; лимит выжжен — сессии ждут сброса. У аккаунта в плане с записанным платежом: paid — до какого часа оплачена подписка (кенсел нажат сразу после платежа — в этот час она кончается, после него аккаунт не берут), pay — час следующего платежа $200: за 36 часов до сброса недели; между paid и pay окон нет. bill — последний загруженный счёт аккаунта: номер, план, период, сумма.",
   input: Empty, output: z.object({ accounts: z.array(PlanAccount) }),
 });

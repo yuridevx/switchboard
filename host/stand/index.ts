@@ -13,14 +13,14 @@ import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
 import { FakeAgy, FakeHolders, serialOf, type FakeProc, type PointAnswer } from "./holders.ts";
 import { PINNED } from "./pinned.ts";
-import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
+import { FakeSdk, memoryDir, SDK_REPLIES, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 export { probe, type Says } from "./probe.ts";
 
 /** Секрет, с которым прокси стенда пускает вызов с таким номером разговора: сессии — секрет её позывного, разовому запуску — секрет его номера. */
 export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([...st.kernel.sessions.values()].find((s) => s.rec.sessionId === sid)?.callsign ?? sid);
 
-export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, PINNED, StartError, signal, until };
+export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, SDK_REPLIES, PINNED, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */

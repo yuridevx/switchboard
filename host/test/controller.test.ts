@@ -3,7 +3,8 @@
 // сессия то работает, то молчит; счётчик аккаунта правило видит так же, как в ответе Claude, — с шагом в процент. Часы — часы модели.
 // Источник свойства — над каждым эталоном; сравнение идёт с тем же правилом без переноса («липкие» сессии) и с переносом всех на верхний аккаунт.
 import { describe, expect, it } from "vitest";
-import { choose, open, pace, steer, GAP, type Account, type Ask } from "../src/modules/accounts/limits.ts";
+import { STEER_GAP as GAP } from "@sb/protocol";
+import { choose, open, pace, steer, type Account, type Ask } from "../src/modules/accounts/limits.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);

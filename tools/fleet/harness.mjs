@@ -7,6 +7,7 @@
 //     });
 //   });
 // У проверки три входа: код, её собственный зафиксированный вход и сигналы системы. Времени, соседей и внешнего мира среди них нет:
+//   — состояние страницы ждёт то же t.wait с именем: красный называет, чего страница не показала, и кладёт её снимок fail-N.png;
 //   — ожидание кончается по сигналу: кадр картины флота (соединение page общего клиента) или перечитанный факт; пауз и своих пределов у шага нет;
 //   — предел один — бюджет проверки: вышел — обвязка сама печатает красный шаг («ждал», «видел»), убирает своё и выходит;
 //   — сессии, папки и устройства выдаёт обвязка и убирает их при любом исходе; запрос, задевающий общее, проходит только по объявленной дорожке;
@@ -22,7 +23,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } from "@sb/protocol";
-import { dev, fleetEnv, pass } from "../dev.mjs";
+import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
 import { said, say, tool, turn as script } from "./turn.mjs";
@@ -42,8 +43,8 @@ export function pageError(e, url) {
 }
 export const launchBrowser =() => chromium.launch({ channel: process.platform === "win32" ? undefined : "chrome" });
 
-/** Флот в коробке: его адрес — этот компьютер. Проверка, которая меняет сам флот (несёт на него сборку), идёт только на таком. */
-export const local = () => /^http:\/\/127\.0\.0\.1[:/]/.test(fleetEnv.SB2_BASE ?? "");
+/** Флот в коробке: проверка, которая меняет сам флот (несёт на него сборку), идёт только на таком. */
+export { local };
 
 /** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. */
 export const newTag = () => crypto.randomBytes(3).toString("hex");
@@ -259,7 +260,9 @@ export function kit(o) {
 
   /* --- ожидание --- */
   /** Ждать, пока read вернёт значение. Перечитывается на каждом кадре картины и по сроку перечитывания; предел — бюджет проверки.
-   *  read бросил — это отказ, а не «ещё нет»: шаг красный сразу. seen — что сказать в «видел». */
+   *  read бросил — это отказ, а не «ещё нет»: шаг красный сразу. seen — что сказать в «видел».
+   *  Состояние страницы ждут так же — чтением без своего ожидания: () => card.isVisible(), () => rows.count(), () => page.evaluate(…).
+   *  Ожидания Playwright (waitFor…, expect) в проверке нет: у него нет имени, и красный не называет, чего страница не показала (гейт, правило 10). */
   async function wait(what, read, seen) {
     const me = { what, last: undefined };
     asked.push(me);
@@ -319,8 +322,6 @@ export function kit(o) {
       journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms });
     } catch (e) {
       if (e === STOP) throw e;
-      // красный шаг со страницей — снимок каждой страницы рядом со снимками проверки
-      if (!stopped) for (const [i, p] of pages.entries()) await p.screenshot({ path: path.join(shots(), `fail-${i + 1}.png`) }).catch(() => {});
       red(label, e);
       throw STOP;
     } finally {
@@ -380,11 +381,11 @@ export function kit(o) {
   /** Итог хода: records — записи хода, end — запись конца хода. has(mark) — есть ли в ответе модели метка: своя случайная метка проверки
    *  (без mark — метка проверки t.tag), без учёта регистра и окружающих слов; искать слово целиком («сервер» + метка) незачем — метка уникальна.
    *  scripted — текст ответа как есть: только за двойником модели, он исполняет сценарий буквально; на настоящей модели — ошибка.
-   *  text — тот же текст для проверок, ещё не переведённых на has и scripted: уходит вместе с правилом сборки о сравнении текста ответа. */
+   *  Другого пути к тексту ответа у проверки нет: его не пускает и правило сборки (tools/gate/gate.mjs, девятое). */
   function reply(records) {
     const text = textOf(records.slice(0, -1));
     return {
-      records, end: records.at(-1), text,
+      records, end: records.at(-1),
       has: (mark = tag) => said(text, mark),
       get scripted() {
         if (!(o.lacks ?? lacks)("mind")) throw new Error("текст ответа настоящей модели проверка не читает: метка — has(), итог инструмента — запись результата в ленте");
@@ -479,12 +480,33 @@ export function kit(o) {
       send,
       /** Ход: сообщение и итог именно этого хода. more — поля сообщения; how — { fails: true }: ход может кончиться отказом или ошибкой. */
       turn: async (text, more, how) => ended(await send(text, more), how),
-      /** Ход с одним вызовом, от которого проверка ждёт отказ: слова отказа из записи результата. Вызов прошёл — красный.
-       *  Ожидаемый отказ — последний вызов в ходе: после отказа настоящая модель следующий вызов не делает. */
+      /** Ход с одним вызовом, от которого проверка ждёт отказ: слова отказа из записи результата этого вызова. Вызов прошёл — красный.
+       *  Ожидаемый отказ читается из записи результата; конца хода проверка не ждёт: что настоящая модель делает после отказа
+       *  (кончает ход, зовёт другое, задаёт вопрос человеку), её не касается. Ход останавливает сама обвязка — остановкой сессии,
+       *  она годна и свободной, и занятой, и ждущей ответа; затем сессия поднята и свободна, как после обычного хода. */
       async refusal(step) {
-        const a = answerOf((await s.turn(script(step, say("отказано")))).records, step.tool);
-        if (!a.refused) throw new Error(`${step.tool} не отказан: ${a.text.slice(0, 200)}`);
-        return a.text;
+        const uuid = await send(script(step, say("отказано")));
+        const res = await wait(`запись результата ${step.tool} у ${cs}`, async () => {
+          seen = `строка сессии — ${(await row())?.state ?? "нет"}`;
+          const all = await records();
+          const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
+          if (at < 0) return void (seen += ", сообщения среди записей ещё нет");
+          const after = all.slice(at + 1);
+          const call = callsOf(after, step.tool)[0];
+          const got = call && resultOf(after, call.id);
+          if (got) return got;
+          // ход кончился, а вызова в нём нет: ждать нечего — причину называет запись конца хода
+          const end = after.find((r) => r.kind === "end");
+          if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
+          if (end) throw new Error(`ход ${cs} кончился без вызова ${step.tool}`);
+          seen += `, ${call ? "вызов сделан, записи результата ещё нет" : "вызова ещё нет"}`;
+        }, () => seen);
+        await must("session.stop", { to: cs });
+        await wait(`${cs} остановлена`, async () => (await row())?.state === "stopped", () => seen);
+        await must("session.start", { to: cs });
+        await s.idle();
+        if (!res.error) throw new Error(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
+        return String(res.text ?? "");
       },
       ended, after,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
@@ -546,8 +568,8 @@ export function kit(o) {
     await p.goto(`${o.base}/#invite=${encodeURIComponent(inv.invite)}`);
     // вход принят: навигация приложения на месте и адрес от приглашения очищен — переход, начатый раньше, страница перебила бы своим;
     // навигация — видимая: на телефоне панель разделов слева скрыта, видна нижняя
-    await p.locator("nav a:visible").first().waitFor();
-    await p.waitForFunction(() => !location.hash.includes("invite="));
+    await wait("вход страницы принят: навигация на месте", () => p.locator("nav a:visible").first().isVisible());
+    await wait("адрес страницы очищен от приглашения", () => !new URL(p.url()).hash.includes("invite="));
     return p;
   }
 
@@ -638,6 +660,9 @@ export function kit(o) {
     if (pageErrors.length) red("страница без ошибок", new Error([...new Set(pageErrors)].slice(0, 2).join(" | ").slice(0, 1200)));
     stopped = true;
     if (fallen) {
+      // красный со страницей — снимок каждой страницы рядом со снимками проверки: и когда шаг упал сам, и когда бюджет вышел посреди
+      // действия страницы. Страница, которая не отвечает, снимка не даёт — предел тот же, что у чтений дела
+      for (const [i, p] of pages.entries()) await p.screenshot({ path: path.join(shots(), `fail-${i + 1}.png`), timeout: CASE_MS }).catch(() => {});
       await leaveCase().catch((e) => out(`  дело не записано: ${String(e?.message ?? e).split("\n")[0]}`));
       fallen.cause ??= UNKNOWN;
       tell();

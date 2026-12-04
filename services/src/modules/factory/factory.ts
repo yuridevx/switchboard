@@ -2,7 +2,8 @@
 // Исполнитель — пост из определения проекта либо сессия по позывному. Пост — очередь роли: тикеты из неё берут его сессии,
 // свободная — срочный, потом старший; тикет, который сессия уже вела (возврат, проснувшийся), ждёт её. У поста своё правило разговора
 // (context): на границе тикетов разговор сессии продолжается или начинается заново — по предмету тикета (key). Пост «по предмету» отдаёт
-// тикеты одного предмета одной сессии по очереди. Работу посту с раздающими (givers) дают только их сессии. Определение — файл factory.json
+// тикеты одного предмета одной сессии по очереди. У поста «по предмету» с корнем линий (lineRoot) предмет разговора — линия: место прямо
+// под корнем; дорожки одной линии идут в одном разговоре и могут идти у двух сессий сразу, одна дорожка — у одной. Работу посту с раздающими (givers) дают только их сессии. Определение — файл factory.json
 // в репозитории ролей, применяется явным вызовом; битое не применяется. Тикет отдаётся сессии запросом «дать работу» её машине; кончает
 // работу вердикт — сессии, которая его ведёт, машины этой сессии или человека — либо срок. Тикеты заводят и правила входа из определения:
 // по сроку правила идёт проверка-скрипт на машине, код 0 — тихо, иначе её вывод — находка: новый тикет или заметка в открытый с тем же
@@ -28,6 +29,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, next, on, set } from "../clock/contract.ts";
 import { file, fleetRepos } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
+import { lineKey, lineOf, linesOf } from "./lines.ts";
 
 const NAME = "factory";
 /** Вид правила часов: срок тикета в работе. */
@@ -42,11 +44,13 @@ const RETURNS = 2;
 const FIRST = -1;
 /** Сколько знаков заметок идёт сессии разом — вместе с тикетом и в отказе перед «сдал»; что не вошло, читается ticket_list. */
 const NOTES_OUT = 4000;
+/** Сколько тикетов очереди поста с корнем линий читает одна раздача: голова очереди — срочные и старшие; остальные ждут следующей. */
+const QUEUE = 500;
 /** Настройка флота со списком репозиториев ролей: определение проекта читается только из них. */
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, dest TEXT, step INTEGER NOT NULL DEFAULT 0,
-    state TEXT NOT NULL, session TEXT, target TEXT, runs TEXT NOT NULL DEFAULT '{}', by TEXT NOT NULL, why TEXT, key TEXT, rule TEXT, tag TEXT, pr TEXT,
-    returns INTEGER NOT NULL DEFAULT 0, backstep INTEGER, since INTEGER NOT NULL, moved INTEGER NOT NULL, term INTEGER, until INTEGER, start INTEGER,
+  `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, dest TEXT,
+    state TEXT NOT NULL, session TEXT, target TEXT, runs TEXT NOT NULL DEFAULT '{}', by TEXT NOT NULL, why TEXT, key TEXT, rule TEXT,
+    returns INTEGER NOT NULL DEFAULT 0, since INTEGER NOT NULL, moved INTEGER NOT NULL, term INTEGER, until INTEGER, start INTEGER,
     rank INTEGER NOT NULL DEFAULT 0, dropped INTEGER NOT NULL DEFAULT 0, files TEXT)`,
   "CREATE INDEX IF NOT EXISTS tickets_state ON tickets (state, dest)",
   "CREATE TABLE IF NOT EXISTS notes (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, verdict TEXT, text TEXT NOT NULL)",
@@ -66,7 +70,7 @@ const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAM
 /** Сессия, которая вела тикет: seen — номер последней заметки, которую она получила. */
 type Run = { s: string; seen?: number };
 type Stored = {
-  n: number; title: string; text: string; dest: string | null; step: number; state: TicketState; session: string | null; target: string | null; runs: string;
+  n: number; title: string; text: string; dest: string | null; state: TicketState; session: string | null; target: string | null; runs: string;
   by: string; why: string | null; key: string | null; rule: string | null; returns: number;
   since: number; moved: number; term: number | null; until: number | null; start: number | null; rank: number; dropped: number; files: string | null;
   /** тикет, с которого этот заведён, и тикеты, которых он ждёт (номера через запятую), — у строки, прочитанной вместе с ними */
@@ -191,6 +195,13 @@ function ungiven(def: FactoryDef | null, by: string, to: string | null | undefin
   if (!dest?.post.givers) return null;
   const from = postOf(def!.posts, by)?.name;
   return from && dest.post.givers.includes(from) ? null : new Refusal("not_giver", `посту ${dest.name} работу раздают ${dest.post.givers.join(", ")}: отдай находку им`);
+}
+
+/** Тикет посту с корнем линий: его ключ называет линию — иначе отказ. Пост без корня и исполнитель-сессия — ключ свободный.
+ *  exact — ключ ровно линия: событие правила входа. */
+function lined(def: FactoryDef | null, to: string | null | undefined, key: string | null | undefined, exact = false): void {
+  const post = to ? def?.posts?.[to] : undefined;
+  if (post?.lineRoot) lineOf(to!, post.lineRoot, def!.places, key, exact);
 }
 
 /** Куда встаёт тикет: в очередь к цели (посту или сессии) либо в «стоп». Цели нет — бэклог. */
@@ -371,15 +382,20 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
   const name = sessionName(session);
   // документ сессии поста — из определения поста (сессии нет — машина откроет её); сессии вне определения — без документа
   const post = def?.posts ? postOf(def.posts, session)?.post : undefined;
+  // линия ключа у поста с корнем линий — по живым местам определения; корня нет или ключ линию не называет — null
+  const lineIn = (key: string | null | undefined) => (post?.lineRoot ? lineKey(post.lineRoot, def!.places, key) : null);
   const spec = post
     ? ({ name, cwd: post.cwd, project, key: post.key, model: post.model, ...(post.pieces ? { pieces: post.pieces } : {}), ...(post.tags ? { tags: post.tags } : {}), ...(post.title ? { title: post.title } : {}) } as Spec)
     : undefined;
   // заметки, которых сессия ещё не получала: после последней выданной ей, а у новой сессии тикета — после последнего вердикта.
   // Номер последней заметки тикета запоминается в записи: что придёт позже, сессия увидит до того, как тикет закроет
   // граница тикета: разговор сессии поста начинается заново перед каждым тикетом (fresh) или перед тикетом другого предмета (thread).
+  // Предмет — ключ тикета, у поста с корнем линий — линия: смена дорожки внутри линии разговор продолжает.
   // Тот же тикет подряд разговор продолжает всегда. Сжатие большого разговора решает машина: размер знает она
   const talk = post ? await d.first<{ n: number; key: string | null }>("SELECT n, key FROM talks WHERE session = ?", session) : null;
-  const clear = !!post && talk?.n !== s.n && (post.context === "fresh" || (post.context === "thread" && !(s.key && talk?.key === s.key)));
+  const line = lineIn(s.key), wasLine = lineIn(talk?.key);
+  const same = post?.lineRoot ? !!line && line === wasLine : !!s.key && talk?.key === s.key;
+  const clear = !!post && talk?.n !== s.n && (post.context === "fresh" || (post.context === "thread" && !same));
   // после «заново» прежних заметок в разговоре нет: тикет несёт их как новой сессии
   const ran = runOf(s);
   const seen = !clear && ran?.s === session ? ran.seen : undefined;
@@ -410,6 +426,8 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
     ...(clear ? { clear: true } : {}), ...(s.key ? { key: s.key } : {}),
     // замер правил разговора по живым тикетам: правило поста, прежний предмет сессии, тот же ли это тикет
     ...(post ? { context: post.context ?? "keep", ...(talk?.key ? { was: talk.key } : {}), ...(talk?.n === s.n ? { again: true } : {}) } : {}),
+    // у поста с корнем линий — линия тикета и прежняя линия разговора: по ним снимается доля выдач с очисткой
+    ...(line ? { line } : {}), ...(wasLine ? { was_line: wasLine } : {}),
   });
 }
 
@@ -417,6 +435,9 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
  *  Сначала сессия получает своё (возврат, проснувшийся, тикет по позывному), потом свободные сессии поста берут из его очереди:
  *  срочный, потом старший. У поста «по предмету» занят предмет, а не исполнитель: тикет, чей предмет в работе у другой сессии поста,
  *  не выдаётся — ни из очереди, ни свой; среди обычных сессия берёт сначала свой предмет — тот, о котором её разговор.
+ *  У поста «по предмету» с корнем линий занята дорожка (точный ключ), а свой предмет — линия: срочный, линия разговора сессии, линия,
+ *  где не работает другая сессия поста, старший. Линию считает функция разбора, не запрос: очередь такого поста читается, выбор
+ *  делается здесь, а место берёт запись с теми же условиями — гонка двух событий оставит тикет в очереди до следующего.
  *  Запросы не перечисляют посты и сессии: число значений в каждом от размера определения не зависит. Проект на паузе — тикеты не выдаются. */
 export async function run(env: Env, w: Outside, fleet: string, project: string, trace: string, now = Date.now()): Promise<void> {
   const a = await applied(env, fleet, project);
@@ -440,8 +461,9 @@ export async function run(env: Env, w: Outside, fleet: string, project: string, 
     ],
   ];
   // очередь поста: каждая свободная сессия берёт срочный, потом старший; у поста «по предмету» — срочный, свой предмет, старший
+  const linePosts = Object.entries(def?.posts ?? {}).filter(([, p]) => p.context === "thread" && p.lineRoot);
   for (const [name, post] of Object.entries(def?.posts ?? {}))
-    for (const session of postSessions(name, post))
+    for (const session of post.context === "thread" && post.lineRoot ? [] : postSessions(name, post))
       ops.push(
         post.context === "thread"
           ? [
@@ -458,7 +480,42 @@ export async function run(env: Env, w: Outside, fleet: string, project: string, 
               now, now, session, name, session,
             ],
       );
-  const taken = (await db(env, fleet, project).batch(ops)).flat() as unknown as Stored[];
+  const d = db(env, fleet, project);
+  const taken = (await d.batch(ops)).flat() as unknown as Stored[];
+  // очереди постов с корнем линий — после своего: сессия, получившая возврат, уже занята
+  for (const [name, post] of linePosts) {
+    const sessions = postSessions(name, post);
+    const got = await d.batch([
+      ["SELECT n, key, rank FROM tickets WHERE state = 'ready' AND target = ? ORDER BY rank, n LIMIT ?", name, QUEUE],
+      ["SELECT session, key, dest FROM tickets WHERE state = 'work' AND (dest = ?1 OR session IN (SELECT value FROM json_each(?2)))", name, JSON.stringify(sessions)],
+      ["SELECT session, key FROM talks WHERE session IN (SELECT value FROM json_each(?))", JSON.stringify(sessions)],
+    ]);
+    const lineIn = (key: string | null) => lineKey(post.lineRoot!, def!.places, key);
+    const queue = (got[0] as unknown as { n: number; key: string | null; rank: number }[]).map((t) => ({ ...t, line: lineIn(t.key) }));
+    const work = got[1] as unknown as { session: string; key: string | null; dest: string | null }[];
+    const talks = new Map((got[2] as unknown as { session: string; key: string | null }[]).map((t) => [t.session, lineIn(t.key)]));
+    /** Работа поста у других сессий: по ней заняты дорожки и линии. */
+    const others = (me: string) => work.filter((b) => b.dest === name && b.session !== me);
+    const picks: Op[] = [];
+    for (const session of sessions) {
+      if (work.some((b) => b.session === session)) continue;
+      const busy = others(session);
+      const keys = new Set(busy.map((b) => b.key)), lines = new Set(busy.map((b) => lineIn(b.key)));
+      const mine = talks.get(session);
+      /** Место тикета среди равных по срочности: линия разговора, свободная линия, остальные. */
+      const tier = (t: { line: string | null }) => (t.line && t.line === mine ? 0 : lines.has(t.line) ? 2 : 1);
+      const pick = queue.filter((t) => !(t.key && keys.has(t.key))).sort((a, b) => a.rank - b.rank || tier(a) - tier(b) || a.n - b.n)[0];
+      if (!pick) continue;
+      queue.splice(queue.indexOf(pick), 1);
+      work.push({ session, key: pick.key, dest: name });
+      picks.push([
+        `UPDATE tickets AS t SET state = 'work', moved = ?1, until = ?1 + term, session = ?2 WHERE t.n = ?3 AND t.state = 'ready' AND t.target = ?4
+           AND NOT ${held("?2")} AND NOT EXISTS (SELECT 1 FROM tickets b WHERE b.state = 'work' AND b.session = ?2) RETURNING *`,
+        now, session, pick.n, name,
+      ]);
+    }
+    if (picks.length) taken.push(...((await d.batch(picks)).flat() as unknown as Stored[]));
+  }
   await Promise.all(taken.map((s) => give(env, w, fleet, project, def, s, trace)));
 }
 
@@ -516,12 +573,14 @@ function barred(id: string, was: Pick<Stored, "state" | "session">, by: string, 
 const ACTS: TicketAct[] = ["verdict", "resume", "drop", "assign"];
 
 /** Правки одного тикета от одного автора. Каждая проходит, только если тикет всё ещё в том же состоянии; заметка — той же пачкой.
- *  Тикет уже ушёл — отказ bad_state. planned — правка по плану. */
+ *  Тикет уже ушёл — отказ bad_state. planned — правка по плану. more — записи той же пачки: проходят только вместе с правкой. */
 function mover(env: Env, fleet: string, project: string, def: FactoryDef | null, was: Stored, by: string, now: number) {
   const d = db(env, fleet, project);
-  const move = async (sets: string, params: (string | number | null)[], verdict: Verdict | null, text: string): Promise<Stored> => {
+  const move = async (sets: string, params: (string | number | null)[], verdict: Verdict | null, text: string, more: (moved: string) => Op[] = () => []): Promise<Stored> => {
     const ops: Op[] = [[`UPDATE tickets SET ${sets}, moved = ? WHERE n = ? AND state = ? RETURNING *`, ...params, now, was.n, was.state]];
     if (verdict || text) ops.push(["INSERT INTO notes (n, at, by, verdict, text) SELECT ?, ?, ?, ?, ? WHERE changes() > 0", was.n, now, by, verdict, text]);
+    // правка прошла — у тикета её момент: по нему записи той же пачки узнают, что идут с ней, а не после чужой
+    ops.push(...more(`EXISTS (SELECT 1 FROM tickets WHERE n = ${was.n} AND moved = ${now})`));
     const s = (await d.batch(ops))[0]![0] as unknown as Stored | undefined;
     if (!s) throw new Refusal("bad_state", `тикет ${idOf(project, was.n)} уже изменён: прочитайте его заново`);
     return s;
@@ -694,6 +753,7 @@ async function make(env: Env, w: Outside, fleet: string, i: Asked): Promise<{ de
   // рядом с соседом в то же место
   const refusal = ungiven(def, i.by, i.to);
   if (refusal) throw refusal;
+  lined(def, i.to, i.key);
   const dest = doer(def, i.to);
   if (kindOf(i.by) === "session" && !i.key && dest?.post.context === "thread") throw new Refusal("bad_input", `посту ${dest.name} нужен key — предмет тикета: место кода или тема; тикеты одного предмета идут одной сессии по очереди`);
   const after = i.after ? await blockers(env, fleet, i.project, null, i.after) : undefined;
@@ -718,7 +778,10 @@ export async function event(env: Env, w: Outside, fleet: string, e: Found & { pr
   const a = await applied(env, fleet, e.project);
   const rule = a?.def.on.find((r) => r.name === e.rule);
   if (!a || !rule) throw new Refusal("no_rule", `правила входа ${e.rule} у проекта ${e.project} нет${a ? `: есть ${a.def.on.map((r) => r.name).join(", ") || "ни одного"}` : ": определение не применено"}`);
-  const f = await found(env, w, fleet, e.project, a.def, rule, e, e.trace, Date.now());
+  // пост правила с корнем линий: событие называет ровно линию — дорожку называет тот, кто заводит кусок работы
+  const key = e.key ?? rule.key ?? rule.name;
+  lined(a.def, rule.to, key, true);
+  const f = await found(env, w, fleet, e.project, a.def, rule, { ...e, key }, e.trace, Date.now());
   await ruleLine(env, w, fleet, e.project, rule.name, e.source, f.note ? "note" : "ticket", { text: e.text, data: { ticket: f.id, by: e.by } });
   return f;
 }
@@ -834,6 +897,7 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
     for (const t of post.tags ?? []) if (!def.tags.some((x) => x.name === t)) errors.push(`posts.${name}.tags: тега ${t} нет в словаре tags`);
     // вторая и следующие сессии поста зовутся имя-2, имя-3: такое имя не должно быть занято
     for (const session of postSessions(name, post).slice(1).map(sessionName)) if (def.posts[session]) errors.push(`posts.${name}.size: имя сессии ${session} занято постом`);
+    if (post.lineRoot && !def.places.some((x) => x.path === post.lineRoot)) errors.push(`posts.${name}.lineRoot: места ${post.lineRoot} нет в places`);
     for (const g of post.givers ?? []) if (!def.posts[g]) errors.push(`posts.${name}.givers: поста ${g} нет в posts`);
   }
   const names = new Set<string>();
@@ -909,7 +973,8 @@ export const factory: Module = {
       if (i.state) (where.push("t.state = ?"), params.push(i.state));
       if (i.to) (where.push("t.dest = ?"), params.push(i.to));
       if (i.session) (where.push("t.session = ?"), params.push(i.session));
-      if (i.key) (where.push("t.key = ?"), params.push(i.key));
+      // предмет и всё, что ниже по пути: звено пути сравнивается целиком — сосед с общим началом имени не попадает
+      if (i.key) (where.push("(t.key = ? OR substr(t.key, 1, ?) = ?)"), params.push(i.key, i.key.length + 1, `${i.key}/`));
       // строка списка — без текста: текст тикета читают по его номеру
       const rows = await d(project).all<Stored>(`SELECT ${ROW} WHERE ${where.join(" AND ")} ORDER BY t.n DESC LIMIT 500`, ...params);
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
@@ -917,15 +982,18 @@ export const factory: Module = {
       return { tickets: rows.map((s) => ticket(project, s, def, busy)) };
     },
 
-    async "ticket.set"(i: { ticket: string; verdict?: Verdict; note?: string; problems?: Problem[]; to?: string; for?: string; resume?: boolean; drop?: boolean; in?: string; after?: string[]; first?: boolean }, ctx) {
+    async "ticket.set"(i: { ticket: string; verdict?: Verdict; note?: string; problems?: Problem[]; to?: string; key?: string; for?: string; resume?: boolean; drop?: boolean; in?: string; after?: string[]; first?: boolean }, ctx) {
       const { project, n } = parse(i.ticket);
       await member(ctx, project);
       const d = db(ctx.env, ctx.fleet, project);
       const was = await d.first<Stored>("SELECT * FROM tickets WHERE n = ?", n);
       if (!was) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
-      if ([i.verdict, i.resume, i.drop, i.in || i.after, i.to].filter(Boolean).length > 1) throw new Refusal("bad_input", "одно из пяти: verdict, resume, drop, сон (in, after) или to");
-      // срочность меняют отдельной правкой или вместе с исполнителем: рядом с вердиктом, сном, resume и drop она бы молча потерялась
-      if (i.first !== undefined && (i.verdict || i.resume || i.drop || i.in || i.after)) throw new Refusal("bad_input", "first — отдельной правкой или вместе с to");
+      // исполнитель, предмет, ожидания и срочность задаются одним вызовом: между двумя выдача забрала бы тикет без его зависимости.
+      // Рядом с вердиктом, resume и drop они бы молча потерялись
+      const sleep = i.after !== undefined || !!i.in;
+      const placed = i.to !== undefined || i.key !== undefined || sleep;
+      const ends = [i.verdict, i.resume, i.drop].filter(Boolean).length;
+      if (ends > 1 || (ends && (placed || i.first !== undefined))) throw new Refusal("bad_input", "verdict, resume и drop — каждый отдельной правкой: с to, key, in, after и first они не сочетаются");
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
       const by = ctx.who.addr;
       const now = Date.now();
@@ -967,11 +1035,11 @@ export const factory: Module = {
         }
         // возврат от машины сессии — проверка поста не прошла: тикет остаётся у той же сессии
         else ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: i.verdict, note, by, same: kindOf(by) === "machine" }, now));
-      } else if (i.in || i.after) {
+      } else if (sleep && was.state === "work") {
         // сессия усыпляет тикет, который ведёт: место свободно, тикет вернётся ей — с итогом названных тикетов или по сроку, что раньше
-        if (was.state !== "work") throw new Refusal("bad_state", `тикет ${i.ticket} — ${was.state}: усыпляют тикет в работе`);
+        if (i.to !== undefined || i.key !== undefined || i.first !== undefined) throw new Refusal("bad_input", `тикет ${i.ticket} — work: тикет в работе усыпляют отдельной правкой, без to, key и first`);
         if (was.session !== by) throw new Refusal("not_yours", `тикет ${i.ticket} ведёт ${was.session ?? "не сессия"}: усыпить его может только она`);
-        const after = i.after ? await blockers(ctx.env, ctx.fleet, project, n, i.after) : [];
+        const after = i.after?.length ? await blockers(ctx.env, ctx.fleet, project, n, i.after) : [];
         s = await move("state = 'wait', target = ?, session = NULL, until = NULL, start = ?", [by, i.in ? now + termMs(i.in) : null], null, note);
         if (await slept(ctx.env, w, ctx.fleet, project, s, after, now)) s = { ...s, state: "ready", start: null };
         word = "defer";
@@ -985,30 +1053,59 @@ export const factory: Module = {
         s = await move("state = 'done', until = NULL, target = NULL, dropped = 1", [], null, note || "снят");
         word = "drop";
       } else {
-        // правка без вердикта: исполнитель, срок, срочность, заметка
-        const term = i.for ? termMs(i.for) : was.term;
-        if (i.to !== undefined) {
+        // правка без вердикта: исполнитель, предмет, ожидания, срок, срочность, заметка — одной записью
+        const sets: string[] = [];
+        const params: (string | number | null)[] = [];
+        let more: (moved: string) => Op[] = () => [];
+        if (placed) {
+          // место тикета меняет тот, кто вправе назначить ему исполнителя; посту с раздающими — их сессии и человек
           no("assign");
-          const refusal = ungiven(def, by, i.to);
+          const refusal = ungiven(def, by, i.to ?? was.dest);
           if (refusal) throw refusal;
+        }
+        if (i.key !== undefined) {
+          if (was.state === "work") throw new Refusal("bad_state", `тикет ${i.ticket} — work: предмет меняют тикету не в работе`);
+          (sets.push("key = ?"), params.push(i.key));
+        }
+        if (i.to !== undefined || i.key !== undefined) lined(def, i.to ?? was.dest, i.key ?? was.key);
+        // спящий тикет остаётся спящим со своими ожиданиями, пока их не сменили этой же правкой
+        let sleeps = was.state === "wait";
+        if (sleep) {
+          if (was.state !== "ready" && was.state !== "wait") throw new Refusal("bad_state", `тикет ${i.ticket} — ${was.state}: ожидания ставят тикету в очереди или спящему`);
+          // отложенный «сдал» закрывает тикет словом его сессии, когда ответят проверяющие: итог постороннего тикета закрыл бы его без их ответа
+          if (was.state === "wait" && (await pending(d, n))) throw new Refusal("bad_state", `тикет ${i.ticket} сдан и ждёт проверяющих: его ожидания не меняют`);
+          const start = i.in ? now + termMs(i.in) : was.start;
+          const ids = i.after?.length ? await blockers(ctx.env, ctx.fleet, project, n, i.after) : [];
+          const open = `SELECT n FROM tickets WHERE n IN (${ids.join(", ") || "NULL"}) AND state IN ('ready', 'work', 'wait')`;
+          // названный список заменяет прежний целиком; не назван — ожидания прежние
+          const left = (await d.first<{ c: number }>(i.after ? `SELECT count(*) AS c FROM (${open})` : "SELECT count(*) AS c FROM waits WHERE n = ?", ...(i.after ? [] : [n])))?.c ?? 0;
+          if (i.after) more = (moved) => [[`DELETE FROM waits WHERE n = ? AND ${moved}`, n], [`INSERT OR IGNORE INTO waits (n, blocker) SELECT ?, n FROM (${open}) WHERE ${moved}`, n]];
+          sleeps = !!(start || left);
+          (sets.push("start = ?"), params.push(sleeps ? start : null));
+        }
+        if (i.to !== undefined) {
+          const term = i.for ? termMs(i.for) : was.term;
           const p = plan(def, { ...was, dest: i.to, term, runs: "{}" });
           if (p.state === "stop") throw new Refusal(kindOf(i.to) === "session" && !term ? "no_term" : "no_dest", p.why);
           // вставший тикет исполнителя меняет, но в очередь не идёт: его возвращает resume
-          const { sets, params } = was.state === "stop" ? { sets: "term = ?", params: [p.term] } : planSets(p);
-          s = await move(`${sets}, dest = ?, runs = '{}', start = NULL` + (i.first !== undefined ? ", rank = ?" : ""), [...params, i.to, ...(i.first !== undefined ? [i.first ? FIRST : 0] : [])], null, note);
-          word = "assign";
-        } else {
-          const sets: string[] = [];
-          const params: (string | number | null)[] = [];
-          if (i.for) (sets.push("term = ?"), params.push(term));
-          if (i.first !== undefined) {
-            if (was.state === "done") throw new Refusal("bad_state", `тикет ${i.ticket} уже закрыт`);
-            (sets.push("rank = ?"), params.push(i.first ? FIRST : 0));
-          }
-          if (!sets.length && !note) throw new Refusal("bad_input", "нечего менять: назовите verdict, resume, drop, in, after, to, for, first или note");
-          s = await move(sets.length ? sets.join(", ") : "n = n", params, null, note);
-          word = "note";
+          const to = was.state === "stop" ? { sets: "term = ?", params: [p.term] } : planSets(p);
+          (sets.push(to.sets, "dest = ?", "runs = '{}'"), params.push(...to.params, i.to));
+        } else if (i.for) (sets.push("term = ?"), params.push(termMs(i.for)));
+        if (i.first !== undefined) {
+          if (was.state === "done") throw new Refusal("bad_state", `тикет ${i.ticket} уже закрыт`);
+          (sets.push("rank = ?"), params.push(i.first ? FIRST : 0));
         }
+        // состояние — последним: оно перекрывает «в очередь» из плана исполнителя
+        if (was.state === "wait" || was.state === "ready") (sets.push("state = ?"), params.push(sleeps ? "wait" : "ready"));
+        else if (was.state === "work" && i.to !== undefined) sets.push("start = NULL");
+        if (!sets.some((x) => x !== "state = ?") && !note) throw new Refusal("bad_input", "нечего менять: назовите verdict, resume, drop, in, after, to, key, for, first или note");
+        s = await move(sets.join(", ") || "n = n", params, null, note, more);
+        if (s.state === "wait" && sleep) {
+          if (i.in) await set(ctx.env, ctx.fleet, { id: startTimer(project, n), kind: START, at: s.start!, input: { project } });
+          // названные успели получить итог, пока правка записывалась: ждать некого
+          if (!s.start && !(await d.first("SELECT 1 FROM waits WHERE n = ?", n)) && (await wake(ctx.env, w, ctx.fleet, project, n, FACTORY, now))) s = { ...s, state: "ready" };
+        }
+        word = i.to !== undefined ? "assign" : !sleep ? "note" : s.state === "wait" ? "defer" : was.state === "wait" ? "wake" : "note";
       }
       ctx.after(settle(ctx.env, w, ctx.fleet, project, def, was, s, word, by, note, ctx.trace, !!i.problems).then(() => (i.problems && holds(rule) ? told(ctx.env, w, ctx.fleet, project, def!, was, note, ctx.trace) : undefined)));
       return { id: i.ticket, state: s.state };
@@ -1103,13 +1200,39 @@ export const factory: Module = {
          FROM tickets WHERE state IN ('work', 'ready') AND dest IS NOT NULL GROUP BY dest`,
       );
       const by = new Map(rows.map((r) => [r.dest, r]));
-      const load = Object.fromEntries(Object.keys(a.def.posts ?? {}).map((name) => {
+      // счёт по линиям — из живых тикетов поста: линию называет разбор ключа по применённому определению, хранимого счёта нет
+      const lined = Object.entries(a.def.posts ?? {}).filter(([, p]) => p.lineRoot);
+      const d = db(ctx.env, ctx.fleet, project);
+      const [live, found] = lined.length
+        ? await Promise.all([
+            d.all<{ dest: string; key: string | null; state: TicketState; session: string | null }>(
+              `SELECT dest, key, state, session FROM tickets WHERE state IN ('work', 'ready', 'wait') AND dest IN (${lined.map(() => "?").join(", ")}) LIMIT ${QUEUE * 4}`, ...lined.map(([name]) => name),
+            ),
+            d.all<{ key: string }>("SELECT DISTINCT key FROM tickets WHERE rule IS NOT NULL AND key IS NOT NULL AND state <> 'done' LIMIT 500"),
+          ])
+        : [[], []];
+      const triage = new Set(found.map((x) => x.key));
+      const linesFor = (name: string, root: string) => {
+        const lines = Object.fromEntries(linesOf(root, a.def.places).map((line) => [line, { work: [] as string[], ready: 0, wait: 0, triage: triage.has(line) }]));
+        for (const t of live) {
+          const at = t.dest === name ? lines[lineKey(root, a.def.places, t.key) ?? ""] : undefined;
+          if (!at) continue;
+          if (t.state === "work") t.session && !at.work.includes(t.session) && at.work.push(t.session);
+          else at[t.state as "ready" | "wait"]++;
+        }
+        return lines;
+      };
+      const load = Object.fromEntries(Object.entries(a.def.posts ?? {}).map(([name, post]) => {
         const r = by.get(name);
-        return [name, { work: r?.work ?? 0, ready: r?.ready ?? 0, first: r?.first ?? 0, ...(r?.oldest ? { oldest: now - r.oldest } : {}) }];
+        return [name, { work: r?.work ?? 0, ready: r?.ready ?? 0, first: r?.first ?? 0, ...(r?.oldest ? { oldest: now - r.oldest } : {}), ...(post.lineRoot ? { lines: linesFor(name, post.lineRoot) } : {}) }];
       }));
+      // главный блокер: тикет, итога которого ждёт больше всего спящих
+      const top = await d.first<{ n: number; title: string; waiting: number }>(
+        "SELECT w.blocker AS n, b.title, count(*) AS waiting FROM waits w JOIN tickets s ON s.n = w.n AND s.state = 'wait' JOIN tickets b ON b.n = w.blocker GROUP BY w.blocker ORDER BY waiting DESC, w.blocker LIMIT 1",
+      );
       const base = ruleTimers(project);
       const due = Object.fromEntries((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t.at]));
-      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, next: due };
+      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
       return { factory: state };
     },
 

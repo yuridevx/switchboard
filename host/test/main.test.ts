@@ -23,13 +23,29 @@ function main(args: string[], env: Record<string, string>, cwd: string) {
 
 describe("процесс Host", () => {
   it("--check: набор годен — одна строка JSON и код 0; ни в папке данных, ни в текущей папке ничего не появилось", async () => {
-    const data = dir(), cwd = dir();
-    const p = main(["--check"], { SB_DATA: data }, cwd);
+    const data = dir(), cwd = dir(), programs = dir();
+    for (const name of ["claude", "agy"]) writeFileSync(join(programs, name), "");
+    const p = main(["--check"], { SB_DATA: data, SB_CLAUDE: join(programs, "claude"), SB_AGY: join(programs, "agy") }, cwd);
     expect(await p.done).toBe(0);
     expect(p.out()).toHaveLength(1);
     expect(JSON.parse(p.out()[0]!)).toMatchObject({ ok: true });
     expect(readdirSync(data)).toEqual([]);
     expect(readdirSync(cwd)).toEqual([]);
+  });
+
+  it("--check: файла по названному пути нет или путь claude не назван — код 1 и причина с именем переменной; путь agy не назван — годен", async () => {
+    const programs = dir();
+    writeFileSync(join(programs, "claude"), "");
+    const p = main(["--check"], { SB_DATA: dir(), SB_CLAUDE: join(programs, "claude"), SB_AGY: join(programs, "agy") }, dir());
+    expect(await p.done).toBe(1);
+    expect(JSON.parse(p.out()[0]!)).toMatchObject({ ok: false, why: expect.stringContaining("SB_AGY: файла программы нет") });
+    const q = main(["--check"], { SB_DATA: dir(), SB_AGY: join(programs, "claude") }, dir());
+    expect(await q.done).toBe(1);
+    expect(JSON.parse(q.out()[0]!)).toMatchObject({ ok: false, why: expect.stringContaining("нет SB_CLAUDE") });
+    // без agy Host работает: сессии на аккаунтах Antigravity не запускаются
+    const r = main(["--check"], { SB_DATA: dir(), SB_CLAUDE: join(programs, "claude") }, dir());
+    expect(await r.done).toBe(0);
+    expect(JSON.parse(r.out()[0]!)).toMatchObject({ ok: true });
   });
 
   it("нет пропуска машины: код 1 и причина словами, в папке флота ничего не появилось — ядро не строилось, держатели не тронуты", async () => {
