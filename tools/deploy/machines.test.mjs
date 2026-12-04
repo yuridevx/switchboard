@@ -110,4 +110,7 @@ test("прогон без сборки: машина со службой на с
   assert.deepEqual(await standWait(call, ask, { wait: async () => {} }), { on: ["m1"], skipped: [] });
   assert.equal(n, 2);
   await assert.rejects(standWait(call, async () => ({ ok: true, result: state({ rev: 6 }) }), { wait: async () => {}, limit: -1 }), /не встали на сборку 41.*ревизия 7 не исполнена.*: m1$/);
+  // служба не на связи, прежний Host на связи — машину ждут, а не пропускают
+  const hostOnly = async (type) => (type === "fleet.list" ? { machines: [{ name: "h", online: true, keeper: false, build: 39 }] } : call(type));
+  await assert.rejects(standWait(hostOnly, async () => ({ ok: false }), { wait: async () => {}, limit: -1 }), /служба машины не отвечает.*: h$/);
 });

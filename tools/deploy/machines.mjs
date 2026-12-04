@@ -134,7 +134,7 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   return { build, back: catalog.stable, on, skipped, rev, parts, was: was.size, lost, failed };
 }
 
-/** Ждать, пока машины со службой на связи встанут на сборку, назначенную флоту, — когда прогон сборку не несёт: её назначили раньше, а
+/** Ждать, пока машины на связи встанут на сборку, назначенную флоту, — когда прогон сборку не несёт: её назначили раньше, а
  *  машина могла её ещё не исполнить (закрепление только что снято). Ревизия — последнего назначения в журнале флота, части — сборки из
  *  каталога. Сборка без частей — сверять нечем, ждать некого. Итог и отказ — как у rollWait. */
 export async function standWait(call, ask, opts = {}) {
@@ -143,7 +143,8 @@ export async function standWait(call, ask, opts = {}) {
   if (!files) return { on: [], skipped: [] };
   const pick = (f) => ({ print: f.print, build: f.build });
   const want = { rev: events[0]?.data?.rev ?? 0, host: pick(files.find((f) => f.name === "host.tgz")), keeper: pick(files.find((f) => f.name.startsWith("keeper-"))) };
-  const told = machines.filter((m) => m.keeper).map((m) => m.name);
+  // на связи — служба или Host, как у закреплённых: служба, подменяя себя, уходит со связи на секунды
+  const told = machines.filter((m) => m.keeper || m.online).map((m) => m.name);
   return rollWait(call, catalog.stable, told, {
     ...opts,
     late: async (name, row) => {
