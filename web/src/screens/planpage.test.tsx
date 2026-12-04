@@ -5,11 +5,13 @@
 import { strategyBill, strategyGet, strategySet, type PlanAccount } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { pdfText } from "../lib/pdf.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
@@ -26,8 +28,8 @@ const BILL = ["Invoice number ABCD1234-0001", "Date of issue December 1, 2026", 
 
 let mock: Mock;
 function page(part: "plan" | "accounts" = "plan") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={qc}><MemoryRouter><Accounts part={part} /></MemoryRouter></QueryClientProvider></MantineProvider>);
+  reads.clear(); // каждая отрисовка страницы теста читает заново
+  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter><Accounts part={part} /></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 /** Подменить ответ одного запроса, взяв за основу настоящий ответ мока. */
@@ -39,13 +41,10 @@ function remap(name: string, reply: (real: any) => unknown) {
 beforeEach(async () => {
   apiModule.connect();
   mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
+  await pageUp();
   localStorage.clear();
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
 const DAY = 24 * 60 * 60_000;
 /** Горизонт календаря страницы: с полуночи сегодня на 35 дней. */

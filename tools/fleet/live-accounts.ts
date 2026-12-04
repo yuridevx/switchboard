@@ -8,7 +8,7 @@
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 import { CLAUDE, GEMINI, isAccount } from "@sb/protocol";
-import { answerOf, check, TOOLS } from "./harness.mjs";
+import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn } from "./turn.mjs";
 
 const PROMPT = "Ответь одним словом: ok";
@@ -55,12 +55,12 @@ await check(async (t: any) => {
   let real: string[] = [];
   await t.step(`каталог ${WHO} по токену аккаунта: модели с семейством и окном`, async () => {
     real = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === KIND).map((k: any) => k.name);
-    if (!real.length) throw new Error(`у флота нет аккаунта ${WHO}: keys.set { name: почта, protocol: ${KIND}, value: … }`);
+    if (!real.length) throw new Failed(`у флота нет аккаунта ${WHO}: keys.set { name: почта, protocol: ${KIND}, value: … }`);
     models = (await t.must("keys.models", { name: KIND })).models;
     // у Antigravity модель сессий — модель пробных сессий харнеса (SB2_MODEL)
     cheap = KIND === GEMINI ? (process.env.SB2_MODEL ?? models[0]?.id ?? "") : (process.env.SB2_CLAUDE_MODEL ?? models.find((m) => /haiku/i.test(m.id))?.id ?? "");
-    if (!cheap) throw new Error("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
-    if (models.some((m) => !m.family || !m.window)) throw new Error("модель без семейства или окна: " + JSON.stringify(models.find((m) => !m.family || !m.window)));
+    if (!cheap) throw new Failed("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
+    if (models.some((m) => !m.family || !m.window)) throw new Failed("модель без семейства или окна: " + JSON.stringify(models.find((m) => !m.family || !m.window)));
     return `моделей ${models.length}, аккаунтов ${real.length}; сессии сценария — ${cheap}`;
   });
 
@@ -68,12 +68,12 @@ await check(async (t: any) => {
   await stepRest("ход без входа: сессия ответила на аккаунте, который выбрала машина; кэш разговора часовой", async () => {
     first = await open("acc", { key: CLAUDE, model: cheap });
     const row = await settled(first, "аккаунт и срок кэша", (r) => r.account && r.cache);
-    if (!real.includes(row.account)) throw new Error("аккаунт в строке: " + row.account);
-    if (row.answers) throw new Error(`ответила ${row.answers}, а в документе ${row.spec.model}`);
+    if (!real.includes(row.account)) throw new Failed("аккаунт в строке: " + row.account);
+    if (row.answers) throw new Failed(`ответила ${row.answers}, а в документе ${row.spec.model}`);
     const left = Math.round((row.cache.until - Date.now()) / 60_000);
-    if (left < 50 || left > 61) throw new Error(`час кэша: осталось ${left} мин — ждали около 60`);
+    if (left < 50 || left > 61) throw new Failed(`час кэша: осталось ${left} мин — ждали около 60`);
     const list = (await t.must("account.list", { to: machine })).accounts.find((a: any) => a.name === row.account);
-    if (!list?.ok || !list.limits.some((l: any) => l.name === "seven_day")) throw new Error("окна аккаунта из заголовков: " + JSON.stringify(list));
+    if (!list?.ok || !list.limits.some((l: any) => l.name === "seven_day")) throw new Failed("окна аккаунта из заголовков: " + JSON.stringify(list));
     return `${row.account}: кэш тёплый ещё ${left} мин; неделя ${Math.round(list.limits.find((l: any) => l.name === "seven_day").used * 100)} %`;
   });
 
@@ -108,18 +108,18 @@ await check(async (t: any) => {
       seen = a ? `ok ${a.ok}, причина ${a.why ?? "—"}` : "аккаунта в списке нет";
       return a?.ok === false && a;
     }, () => seen);
-    if (!out.why) throw new Error("аккаунт выбыл без причины");
+    if (!out.why) throw new Failed("аккаунт выбыл без причины");
     // своя метка в имени аккаунта: строка о нём — только своя
     let told: any;
     await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => (told = (await t.must("machine.journal", { to: machine, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS)), () => "строки нет");
-    if (told.word !== "bad_token") throw new Error("строка account.token о негодном аккаунте не та: " + JSON.stringify(told));
+    if (told.word !== "bad_token") throw new Failed("строка account.token о негодном аккаунте не та: " + JSON.stringify(told));
     const s = await open("hop", { key: KIND, model: cheap });
     const row = await settled(s, "аккаунт", (r) => r.account);
-    if (!real.includes(row.account)) throw new Error("сессия на " + row.account);
+    if (!real.includes(row.account)) throw new Failed("сессия на " + row.account);
     // вызов, который успел уйти на негодный аккаунт до пробы, кончился отказом 401 — и ход дошёл на годном. Такого вызова может и не быть:
     // ждать нечего — строки вызовов хода машина написала до его итога
     const tried = (await journal("call", s.callsign)).filter((l) => l.account === BOGUS);
-    if (tried.some((l) => l.status !== 401)) throw new Error("вызов на негодном аккаунте: " + JSON.stringify(tried.map((l) => l.status)));
+    if (tried.some((l) => l.status !== 401)) throw new Failed("вызов на негодном аккаунте: " + JSON.stringify(tried.map((l) => l.status)));
     return `${BOGUS}: ${out.why}; сессия на ${row.account}${tried.length ? `, после 401 на негодном` : ""}`;
   });
 
@@ -145,14 +145,14 @@ await check(async (t: any) => {
     const word = `first-${t.tag}`;
     await guest.turn(turn(say(word)));
     const row = await settled(guest, `ответ «${word}» на аккаунте «первым»`, (r) => said(r.result, word));
-    if (row.account !== firstAt) throw new Error(`тёплая сессия осталась на ${row.account}, «первым» стоит у ${firstAt}`);
+    if (row.account !== firstAt) throw new Failed(`тёплая сессия осталась на ${row.account}, «первым» стоит у ${firstAt}`);
     const why = await movedTo(guest, firstAt);
-    if (!why.includes("контроллер") || !why.includes("первым")) throw new Error("причины перехода «контроллер: режим „первым“» нет: " + why);
+    if (!why.includes("контроллер") || !why.includes("первым")) throw new Failed("причины перехода «контроллер: режим „первым“» нет: " + why);
     const fresh = await open("mode2", { key: CLAUDE, model: cheap });
     const on = (await settled(fresh, "аккаунт", (r) => r.account)).account;
-    if (on !== firstAt) throw new Error(`новая сессия на ${on}, «первым» стоит у ${firstAt}`);
+    if (on !== firstAt) throw new Failed(`новая сессия на ${on}, «первым» стоит у ${firstAt}`);
     const route = await routeOf(fresh);
-    if (route.candidates.find((c) => c.account === firstAt)?.mode !== "first") throw new Error("у кандидата нет режима «первым»: " + JSON.stringify(route.candidates));
+    if (route.candidates.find((c) => c.account === firstAt)?.mode !== "first") throw new Failed("у кандидата нет режима «первым»: " + JSON.stringify(route.candidates));
     return `${home} → ${firstAt}: ${why.split(" · ").at(-1)}; новая сессия — на нём же`;
   });
 
@@ -163,11 +163,11 @@ await check(async (t: any) => {
     const word = `off-${t.tag}`;
     await guest.turn(turn(say(word)));
     const row = await settled(guest, `ответ «${word}» на другом аккаунте`, (r) => said(r.result, word));
-    if (row.account === firstAt || !real.includes(row.account)) throw new Error(`ход кончился на ${row.account}, канал выключен у ${firstAt}`);
+    if (row.account === firstAt || !real.includes(row.account)) throw new Failed(`ход кончился на ${row.account}, канал выключен у ${firstAt}`);
     const calls = (await journal("call", guest.callsign)).filter((l) => l.account === firstAt).length;
-    if (calls !== spent) throw new Error(`аккаунтом с выключенным каналом сделано вызовов: ${calls - spent}`);
+    if (calls !== spent) throw new Failed(`аккаунтом с выключенным каналом сделано вызовов: ${calls - spent}`);
     const why = await movedTo(guest, row.account);
-    if (!why.includes("канал выключен")) throw new Error("причины перехода «канал выключен» нет: " + why);
+    if (!why.includes("канал выключен")) throw new Failed("причины перехода «канал выключен» нет: " + why);
     // режим возвращён: следующим шагам нужны оба аккаунта
     await channel(firstAt, { mode: "auto" });
     await t.must("account.list", { to: machine });
@@ -188,11 +188,11 @@ await check(async (t: any) => {
     await channel(to, { pull: true });
     const row = await t.wait(`${guest.callsign} на ${to}`, async () => { const r = await guest.row(); return r?.account === to && r; });
     const why = await movedTo(guest, to);
-    if (!why.includes("все сюда")) throw new Error("причины перехода «все сюда» нет: " + why);
+    if (!why.includes("все сюда")) throw new Failed("причины перехода «все сюда» нет: " + why);
     const word = `pull-${t.tag}`;
     await guest.turn(turn(say(word)));
     const after = await settled(guest, `ответ «${word}»`, (r) => said(r.result, word));
-    if (after.account !== to) throw new Error(`после «все сюда» ход кончился на ${after.account}, а не на ${to}`);
+    if (after.account !== to) throw new Failed(`после «все сюда» ход кончился на ${after.account}, а не на ${to}`);
     return `${from} → ${row.account}: все сюда`;
   });
 
@@ -207,7 +207,7 @@ await check(async (t: any) => {
     const s = await open("lim", { key: KIND, model: cheap });
     const full = (await settled(s, "аккаунт", (r) => r.account)).account;
     const keys = (await t.must("keys.list", {})).keys;
-    if (!tame(full, keys)) throw new Error(`аккаунт ${full} — не двойник: токен не трогаю`);
+    if (!tame(full, keys)) throw new Failed(`аккаунт ${full} — не двойник: токен не трогаю`);
     const base = keys.find((k: any) => k.name === full).base;
     // лимит кончится, когда в разговоре будет два ответа модели: после вызова команды, до ответа на её итог
     await t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-full-after-2`) });
@@ -218,14 +218,14 @@ await check(async (t: any) => {
     const reply = await s.turn(turn(TOOLS.command("echo 77"), say(word)));
     // ход дошёл: команда вернула своё число, ответ после неё дан
     const ran = answerOf(reply.records, TOOLS.command("").tool);
-    if (ran.refused || !ran.text.includes("77") || reply.end.stop !== "done" || !reply.has(word)) throw new Error(`итог хода: команда — ${ran.text.slice(0, 80)}, конец — ${JSON.stringify(reply.end).slice(0, 160)}`);
+    if (ran.refused || !ran.text.includes("77") || reply.end.stop !== "done" || !reply.has(word)) throw new Failed(`итог хода: команда — ${ran.text.slice(0, 80)}, конец — ${JSON.stringify(reply.end).slice(0, 160)}`);
     const row = await settled(s, `ответ «${word}»`, (r) => said(r.result, word));
-    if (row.account === full || !real.includes(row.account)) throw new Error(`ход кончился на аккаунте ${row.account}, лимит был у ${full}`);
+    if (row.account === full || !real.includes(row.account)) throw new Failed(`ход кончился на аккаунте ${row.account}, лимит был у ${full}`);
     await logged("call", s, `отказ 429 у ${full}`, (l) => l.account === full && l.status === 429);
     // человеку отказ виден строкой журнала в ленте; в разговоре модели — в репликах — его нет
     const talk = JSON.stringify((await s.records()).filter((r: any) => r.kind === "in" || r.kind === "out" || r.kind === "tool"));
     const leak = REFUSAL_WORDS.exec(talk);
-    if (leak) throw new Error("отказ лимита дошёл до разговора сессии: " + talk.slice(Math.max(0, leak.index - 80), leak.index + 80));
+    if (leak) throw new Failed("отказ лимита дошёл до разговора сессии: " + talk.slice(Math.max(0, leak.index - 80), leak.index + 80));
     return `${full}: 429 посреди хода → ${row.account}; команда хода: ${ran.text.trim().slice(0, 40)}`;
   });
 
@@ -243,29 +243,29 @@ await check(async (t: any) => {
       restore(name, bases[name]!, i + 1);
     }
     const cut = await hold.release({ fails: true });
-    if (cut.end.stop !== "error" || !String(cut.end.why ?? "").includes(`годных аккаунтов ${WHO} нет`)) throw new Error(`конец хода без годных аккаунтов: ${JSON.stringify(cut.end).slice(0, 240)}`);
+    if (cut.end.stop !== "error" || !String(cut.end.why ?? "").includes(`годных аккаунтов ${WHO} нет`)) throw new Failed(`конец хода без годных аккаунтов: ${JSON.stringify(cut.end).slice(0, 240)}`);
     const refused = (await logged("call", s, "отказ 401", (l) => l.status === 401)).filter((l) => l.status === 401).map((l) => l.account);
     // вызов прошёл лестницу: 401 — на аккаунтах, которые ещё не были выбиты пробой
-    if (refused.some((n) => !real.includes(n))) throw new Error(`строк вызова с отказом 401: ${JSON.stringify(refused)}`);
+    if (refused.some((n) => !real.includes(n))) throw new Failed(`строк вызова с отказом 401: ${JSON.stringify(refused)}`);
     // аккаунты вернулись: свежие токены, окна спрошены заново
     for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) });
     await t.must("account.list", { to: machine, fresh: true });
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
-    if (next.end.stop !== "done" || !next.has(word)) throw new Error(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
+    if (next.end.stop !== "done" || !next.has(word)) throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
     return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · после возврата ход дошёл`;
   });
 
   await stepRest("«/model слова» сообщением ставит модель, в разговор команда не уходит; несколько подходящих — отказ; у каждого семейства Claude модель ответа совпала с каталогом", async () => {
     const many = await t.call("message", { to: first.callsign, text: "/model claude" });
-    if (many.ok || many.error !== "many_models") throw new Error("«/model claude»: " + (many.ok ? "принята" : many.error));
+    if (many.ok || many.error !== "many_models") throw new Failed("«/model claude»: " + (many.ok ? "принята" : many.error));
     // по одной модели семейства — первая в каталоге; SB2_FAMILIES=Haiku,Sonnet сужает проверку
     const only = process.env.SB2_FAMILIES?.split(",");
     const firsts = models.filter((m, i) => models.findIndex((x) => x.family === m.family) === i && (!only || only.includes(m.family ?? "")));
     const drift: string[] = [];
     for (const [i, m] of firsts.entries()) {
       const set = await t.must("message", { to: first.callsign, text: `/model ${m.id}` });
-      if (!set.model || !set.model.startsWith(m.id)) throw new Error(`модель ${m.id}: ответ ${set.model}`);
+      if (!set.model || !set.model.startsWith(m.id)) throw new Failed(`модель ${m.id}: ответ ${set.model}`);
       // картина флота догоняет ответ запроса не сразу: документ сессии — когда в нём встала модель
       await t.wait(`модель ${set.model} в документе ${first.callsign}`, async () => (await first.row())?.spec.model === set.model);
       // слово хода своё у каждой модели: строка, в которой оно есть, догнала именно этот ход
@@ -274,23 +274,23 @@ await check(async (t: any) => {
       const after = await settled(first, `ответ «${word}»`, (r) => said(r.result, word));
       if (after.answers) drift.push(`${after.spec.model} → ${after.answers}`);
     }
-    if (drift.length) throw new Error("ответила не названная модель: " + drift.join("; "));
+    if (drift.length) throw new Failed("ответила не названная модель: " + drift.join("; "));
     return `совпали ${firsts.length} из ${firsts.length}: ${firsts.map((m) => m.id).join(", ")}`;
   });
 
   await stepProvider("модель провайдера из каталога: сессия на ключе флота отвечает моделью, названной в документе", async () => {
     const want = process.env.SB2_PROVIDER_KEY;
     const provider = (await t.must("keys.list", {})).keys.find((k: any) => k.protocol !== CLAUDE && (!want || k.name === want));
-    if (!provider) throw new Error(want ? `у флота нет ключа провайдера ${want}` : "у флота нет ключа провайдера");
+    if (!provider) throw new Failed(want ? `у флота нет ключа провайдера ${want}` : "у флота нет ключа провайдера");
     const list = (await t.must("keys.models", { name: provider.name })).models;
-    if (!list.length) throw new Error(`каталог ${provider.name} пуст`);
+    if (!list.length) throw new Failed(`каталог ${provider.name} пуст`);
     // модель выбирается сама из бесплатных моделей каталога («…-free», с названным видом API): платная тратит дневной предел ключа,
     // а с исчерпанным пределом провайдер не отдаёт и каталог. Бесплатных нет — первая из каталога. SB2_PROVIDER_MODEL — своя.
     const free = list.filter((m: any) => /-free$/.test(m.id) && m.protocol);
     const model = process.env.SB2_PROVIDER_MODEL ?? (free[0] ?? list[0]).id;
     const s = await open("prov", { key: provider.name, model });
     const row = await settled(s, "ответ", () => true);
-    if (row.account) throw new Error("у сессии провайдера в строке аккаунт Claude: " + row.account);
+    if (row.account) throw new Failed("у сессии провайдера в строке аккаунт Claude: " + row.account);
     return `${provider.name}/${model}: моделей в каталоге ${list.length}, бесплатных ${free.length}`;
   });
 });

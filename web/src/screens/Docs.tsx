@@ -19,7 +19,7 @@ import {
 const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
 import { Menu } from "@mantine/core";
 import { IconArrowLeft, IconArrowUpRight, IconChevronDown, IconChevronRight, IconHistory, IconHourglassEmpty, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLock, IconLockOpen, IconMap2, IconMarkdown, IconPhoto, IconRobot, IconSearch, IconSelector, IconTarget, IconX } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { newPath } from "../shell/NewSession.tsx";
@@ -37,7 +37,7 @@ import { useFleet } from "../store/fleet.ts";
 import { MdText, SourceToggle } from "./docs/md.tsx";
 import { Deck } from "./docs/deck.tsx";
 import { LogPage, LogRows, MapPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
-import { DocRow, EVERY, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, follow, onKey, overviewsOf, parentOf, sayOf, stateWord, useDocs, type FromPage, type Note, type Overview, type DocsCtx } from "./docs/shared.tsx";
+import { DocRow, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, follow, onKey, overviewsOf, parentOf, sayOf, stateWord, useDocs, type FromPage, type Note, type Overview, type DocsCtx } from "./docs/shared.tsx";
 
 /** Значки обзоров проекта в шапке структуры. */
 const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot };
@@ -275,7 +275,7 @@ function TextThumb({ v }: { v: Overview }) {
 }
 
 /** Обзор на месте документа: шапка — только место и имя. Ни замка, ни версий, ни вида для агента у обзора нет. */
-function OverviewPage({ v, bind, onNotes, side }: { v: Overview; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void; /** справа в шапке: на телефоне — кому идут слова человека */ side?: React.ReactNode }) {
+function OverviewPage({ v, bind, side }: { v: Overview; bind: (tell: ((m: object) => void) | null) => void; /** справа в шапке: на телефоне — кому идут слова человека */ side?: React.ReactNode }) {
   return (
     <>
       <PageHead up={[v.place]} title={v.title}>
@@ -283,7 +283,7 @@ function OverviewPage({ v, bind, onNotes, side }: { v: Overview; bind: (tell: ((
         <span className="grow" />
         {side}
       </PageHead>
-      {v.spec.view === "list" ? <Deck spec={v.spec} row={v} bind={bind} onNotes={onNotes} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : <LogPage row={v} />}
+      {v.spec.view === "list" ? <Deck spec={v.spec} row={v} bind={bind} /> : v.spec.view === "map" ? <MapPage row={v} /> : v.spec.view === "session" ? <SessionPage /> : <LogPage row={v} />}
     </>
   );
 }
@@ -444,8 +444,8 @@ function InfoView({ row }: { row: Entity }) {
  *  только то, что знает он один: какие слова уже сказаны и какие разговоры можно открыть. Комментарии человек пишет на
  *  странице; они копятся, а отправляет их экран — сессии, которую он выбрал. В шапке — теги, замок «целиком» и ещё два вида
  *  документа: версия для агента и связи с журналом. Прежняя версия открывается из журнала.
- *  bind — страница отдаёт экрану свой вход; onNotes — комментарии изменились. */
-function DocView({ row, bind, onNotes, back }: { row: Entity; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode }) {
+ *  bind — страница отдаёт экрану свой вход. */
+function DocView({ row, bind, back }: { row: Entity; bind: (tell: ((m: object) => void) | null) => void; /** возврат к рабочей сессии: на телефоне её ленты на экране нет */ back?: React.ReactNode }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -474,7 +474,6 @@ function DocView({ row, bind, onNotes, back }: { row: Entity; bind: (tell: ((m: 
       }
       else if (m.sb === "word" && m.id && m.word) { const p = said.find((s) => s.id === m.id); say([{ ...(p?.whole ? { doc: p.doc } : { part: m.id }), word: m.word }]); }
       else if (m.sb === "to") follow(now.current, m);
-      else if (m.sb === "notes") onNotes();
     };
     addEventListener("message", on);
     return () => removeEventListener("message", on);
@@ -554,7 +553,6 @@ function SessionPick({ value, project, onPick }: { value: string; project: strin
 export function Docs() {
   const { project, page: pageId, tag, "*": splat } = useParams() as { project?: string; page?: string; tag?: string; "*"?: string };
   const go = useNavigate();
-  const qc = useQueryClient();
   // телефон — главное место разбора: одна колонка, раздел открывается сразу разбором «Ждёт слова»
   const wide = useWide();
   const all = useCall(factoryGet, {});
@@ -570,7 +568,7 @@ export function Docs() {
   const def = fac.data?.factory?.def;
   // адрес страниц документов заводит служба документов при первом документе проекта: имя — по правилу договора
   const siteName = pick ? docsSite(pick) : "";
-  // реестр проекта экран берёт, когда открылся и когда в журнале появилась строка: своего опроса у реестра нет
+  // чтения документов, тикетов и базы сайта перечитываются по кадру «изменилось» их служб: опросов и своих «перечитай» у экрана нет
   const docs = useCall(docBook, pick && def ? { project: pick } : null);
   const has = (docs.data?.docs.length ?? 0) > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
@@ -581,23 +579,9 @@ export function Docs() {
   const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from && from !== picked) setPicked(from); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
   const chat = picked && sessions[picked] ? picked : site.data?.by;
-  const busy = chat ? sessions[chat]?.state === "busy" : false;
   const journal = useCall(docLog, pick && def ? { project: pick } : null);
-  const list = useTickets(pick && def ? pick : null, EVERY);
-  const drafts = useCall(siteDb, has ? { name: siteName, sql: NOTES_SQL } : null, { refetch: EVERY });
-  // документы перечитываются по событию: конец хода рабочей сессии и новая строка журнала проекта
-  const fresh = useCallback(() => { for (const k of ["doc.book", "doc.list", "doc.get", "doc.log", "doc.session", "site.db", "ticket.list"]) void qc.invalidateQueries({ queryKey: [k] }); }, [qc]);
-  useEffect(() => { if (!busy) fresh(); }, [busy, fresh]);
-  // единственный опрос документов: «что в журнале после строки, которую экран уже видел»; нового нет — строк ноль
-  const line = journal.data?.line;
-  const news = useCall(docLog, pick && def && line !== undefined ? { project: pick, after: line } : null, { refetch: EVERY });
-  const seen = useRef(0);
-  useEffect(() => {
-    const now = news.data?.line ?? 0;
-    if (line === undefined || now <= Math.max(line, seen.current)) return;
-    seen.current = now;
-    fresh();
-  }, [news.data, line, fresh]);
+  const list = useTickets(pick && def ? pick : null);
+  const drafts = useCall(siteDb, has ? { name: siteName, sql: NOTES_SQL } : null);
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
   const [menu, setMenu] = useState(false);
@@ -643,7 +627,6 @@ export function Docs() {
       // сессиям закреплённое доходит сверкой документов — своего сообщения о нём экран не шлёт
       say: (says) => void (async () => {
         if (!(await act(docSay, { project: pick ?? "", says }))) return;
-        fresh();
         page.current?.({ sb: "fresh" });
       })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
@@ -674,7 +657,6 @@ export function Docs() {
       }
       if (sent) await act(siteDb, { name: siteName, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
       sending.current = false;
-      fresh();
       page.current?.({ sb: "fresh" });
     })();
   }, [chat, notes]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -706,8 +688,8 @@ export function Docs() {
   const main = docs.data && !has ? <div className="hole">У проекта пока нет документов.</div>
     : docs.error ? <Failed error={docs.error} retry={() => void docs.refetch()} />
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
-    : view ? <OverviewPage key={view.id} v={view} bind={bind} onNotes={fresh} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
-    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} onNotes={fresh} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat]!.spec.name}</span></Link> : undefined} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
+    : view ? <OverviewPage key={view.id} v={view} bind={bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
+    : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat]!.spec.name}</span></Link> : undefined} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
     : <Place key={at} at={at} tickets={list.tickets} posts={def.posts} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (

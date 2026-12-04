@@ -96,7 +96,8 @@ export function useMyPrefs() {
   const q = useCall(prefsGet, {});
   const save = async (name: string, value: unknown) => {
     qc.setQueryData(["prefs.get", {}], (old: any) => ({ values: { ...(old?.values ?? {}), [name]: value } }));
-    await act(prefsSet, { name, value });
+    // отказ записи: незаписанное значение в кэше не остаётся — чтение берётся заново
+    if (!(await act(prefsSet, { name, value }))) await qc.invalidateQueries({ queryKey: [prefsGet.name] });
   };
   return { values: (q.data?.values ?? {}) as Record<string, unknown>, save };
 }

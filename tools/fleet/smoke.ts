@@ -1,7 +1,7 @@
 // Живая проверка флота: node tools/fleet/smoke.ts <флот> [устройство]
 // Зовёт по одному запросу каждого вида цели и сверяет картину флота, пришедшую по соединению страницы; шаг — имя запроса.
 import { ledgerRead, obsRecent, passes, peopleList, prefsGet, prefsSet, whoami, type InputOf, type OutputOf, type RequestDef } from "@sb/protocol";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 
 await check(async (t) => {
   /** Шаг — один запрос договора: его имя, ввод и что сказать об ответе. */
@@ -19,17 +19,17 @@ await check(async (t) => {
   await t.step("файлы страницы: файл с хэшем хранится год, главная перепроверяется", async () => {
     const home = await t.fetch(t.base + "/");
     const asset = /\/assets\/[^"']+\.js/.exec(await home.text())?.[0];
-    if (!asset) throw new Error("в главной странице нет файла из /assets/");
+    if (!asset) throw new Failed("в главной странице нет файла из /assets/");
     const main = home.headers.get("cache-control") ?? "";
     const hashed = (await t.fetch(t.base + asset, { method: "HEAD" })).headers.get("cache-control") ?? "";
-    if (!/immutable/.test(hashed) || !/max-age=31536000/.test(hashed)) throw new Error(`${asset}: cache-control «${hashed}» — ждали «хранить год, не перепроверять»`);
-    if (/immutable/.test(main) || !/must-revalidate|no-cache/.test(main)) throw new Error(`главная: cache-control «${main}» — ждали «перепроверять всегда»`);
+    if (!/immutable/.test(hashed) || !/max-age=31536000/.test(hashed)) throw new Failed(`${asset}: cache-control «${hashed}» — ждали «хранить год, не перепроверять»`);
+    if (/immutable/.test(main) || !/must-revalidate|no-cache/.test(main)) throw new Failed(`главная: cache-control «${main}» — ждали «перепроверять всегда»`);
     return `${asset} · ${hashed} · главная · ${main}`;
   });
   // картину проверке уже отдало соединение страницы — его держит обвязка; чьё: код — снимок картины называет, кому он пришёл
   await t.step("картина", async () => {
     const p = t.picture;
-    if (p.you?.addr !== me) throw new Error(`картина пришла не этому устройству: ${p.you?.addr ?? "никому"}, запросы шли от ${me}`);
+    if (p.you?.addr !== me) throw new Failed(`картина пришла не этому устройству: ${p.you?.addr ?? "никому"}, запросы шли от ${me}`);
     return `машин ${Object.keys(p.machines).length}, сессий ${Object.keys(p.sessions).length}`;
   });
 });
