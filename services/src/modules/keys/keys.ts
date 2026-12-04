@@ -3,7 +3,7 @@
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { ANTIGRAVITY, changedWhat, keyTail, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { accountLimits, accountList, ANTIGRAVITY, changedWhat, ladderRungs, orderAccounts, keyTail, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -228,6 +228,11 @@ const FIVE = WINDOWS.other.five;
 /** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, ручного порядка, плана подписок и подключений проектов.
  *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
 async function ladder(d: Db): Promise<Ladder> {
+  return (await seenAll(d)).ladder;
+}
+
+/** Аккаунты флота глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку аккаунтов страницы. */
+async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; ladder: Ladder }> {
   const [rows, seen, routes, spend, dead] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits"),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"),
@@ -243,7 +248,7 @@ async function ladder(d: Db): Promise<Ladder> {
       limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at }])),
     };
   }
-  return ladderOf(accounts, spend ? (JSON.parse(spend.names) as string[]) : undefined, routes.map(routeOf), Date.now());
+  return { accounts, ladder: ladderOf(accounts, spend ? (JSON.parse(spend.names) as string[]) : undefined, routes.map(routeOf), Date.now()) };
 }
 /** Записи ключей сменились: машины перечитывают ключи, страницы — свои чтения. */
 const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => changed(c, NAME, changedWhat("keys"));
@@ -444,6 +449,16 @@ export const keys: Module = {
       ]);
       await told(ctx);
       return {};
+    }),
+
+    /** Аккаунты флота в порядке траты: так их возьмёт новая сессия обычной модели без проекта — то же сравнение, что у посредника машины
+     *  (orderAccounts над строками лестницы), без тёплых сессий: их знает только машина. Аккаунты без этого канала — следом, по имени.
+     *  fresh — лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново. */
+    handle(accountList, async (i, ctx) => {
+      if (i.fresh) await changed(ctx, NAME, changedWhat("limits"), Date.now());
+      const { accounts, ladder: l } = await seenAll(db(ctx.env, ctx.fleet));
+      const first = orderAccounts(ladderRungs(l, "other")), names = [...first, ...l.accounts.map((a) => a.name).filter((n) => !first.includes(n))];
+      return { accounts: names.map((name) => { const a = accounts[name]!; return { name, kind: a.kind ?? CLAUDE, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: accountLimits(a, l.at) }; }) };
     }),
 
     /** Лестница аккаунтов флота — машине: одним ответом по всем аккаунтам, каналам и проектам. */

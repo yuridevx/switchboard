@@ -129,7 +129,7 @@ describe("аккаунты: время замера и срок токена", (
   });
   it("мок отдаёт время замера окон и срок токена в форме договора", async () => {
     const api = quiet();
-    const { accounts } = await api.call(accountList, { to: "@laptop" });
+    const { accounts } = await api.call(accountList, {});
     expect(accounts.length).toBeGreaterThan(0);
     for (const a of accounts) for (const l of a.limits) expect(typeof l.at).toBe("number");
     const claude = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);

@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter, Window } from "./meter.ts";
 
@@ -14,8 +14,6 @@ export type QueryPart = {
   settings?: Record<string, unknown>;
   /** добавка к системному промпту */
   append?: string;
-  /** адрес прокси модели на машине: хозяин один; харнесу его ставит движок — каждый по-своему */
-  proxy?: string;
   /** окно модели документа, токены: хозяин один — хозяин пары «провайдер · модель» */
   window?: number;
   /** плагины Claude Code — папки на диске: кусочки профиля, скилы документов проекта */
@@ -69,13 +67,11 @@ export interface SessionApi {
   readonly spec: Spec;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */
-  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** идущий ход: from — кто его начал (отправитель первого взятого сообщения), since — место записи разговора, с которой идут взятые им входящие; подмену Host переживает */ turn?: { from?: string; since: number }; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс, у поднимающегося — как его поднимают (названо до события starting): attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
+  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** разговор открыт с прошлым своей памятью харнеса (копия, перенос): чей это был разговор флота и до какого места он взят — пока процесс новой сессии ещё не поднят */ past?: { talk: string; upto?: number }; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** идущий ход: from — кто его начал (отправитель первого взятого сообщения), since — место записи разговора, с которой идут взятые им входящие; подмену Host переживает */ turn?: { from?: string; since: number }; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс, у поднимающегося — как его поднимают (названо до события starting): attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
   /** текст или блоки — в очередь ввода */
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
   sdk(name: string, ...args: unknown[]): Promise<unknown>;
-  /** вызов Host самим харнесом сессии (хук-команда): событие и ответ — в форме харнеса, их понимает только его движок */
-  hook(event: Record<string, unknown>): Promise<unknown>;
   stop(): Promise<void>;
   start(): Promise<void>;
   restart(): Promise<void>;
@@ -94,7 +90,9 @@ export interface SessionApi {
   cancel(id: string): Promise<boolean>;
   /** отметка в разговоре: событие, которое ведёт модуль */
   mark(m: MarkOf): void;
-  /** итог вызова модели этой сессии — его сообщает тот, кто вёл вызов к провайдеру: аккаунт встаёт в запись ответа модели */
+  /** итог удачного вызова модели этой сессии — его передаёт тот, кто слышит посредника: аккаунт (или ключ провайдера), которым вызов ушёл.
+   *  В запись ответа модели он встаёт, только когда связан с ответом однозначно: между двумя ответами итоги назвали один аккаунт и канал
+   *  с посредником не рвался; иначе аккаунт ответа не назван */
   called(c: { account?: string }): void;
 }
 
@@ -158,6 +156,10 @@ export interface Module {
   source?(ask: OpenAsk, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }>;
   /** окно счётчиков Host: take отдаёт окно и начинает новое — модуль зовёт его своим тактом. Ядро даёт take перед start; хозяин один */
   window?(take: () => Window): void;
+  /** строка сессии в снимке посреднику — то, что о сессии знает хозяин пары «провайдер · модель»: готовая пара и место, которое помнит Host.
+   *  Синхронно и из записи сессии: снимок уходит первым делом при открытии канала. Пара ещё не известна — undefined: сессии в снимке нет.
+   *  Хозяин один */
+  proxied?(s: SessionApi): { pair: ProxyPair; seat?: ProxySession["seat"] } | undefined;
   /** что модуль отдаёт другим модулям этого Host */
   api?: unknown;
   start?(host: HostApi): void | Promise<void>;
@@ -191,9 +193,11 @@ export interface HostApi {
   readonly build: number;
   readonly log: Logger;
   readonly signal: AbortSignal;
-  /** Секрет, с которым прокси машины пускает названного: сессию — по позывному, разовый запуск — по его номеру, харнес с общим входом — по имени харнеса.
-   *  Вне машины он ничего не открывает; от пропуска машины не зависит. */
-  secret(name: string): string;
+  /** Адрес двери посредника машины: туда идут вызовы моделей разовых запусков. Канала с посредником нет — отказ no_proxy. */
+  door(): string;
+  /** Строка сессии в снимке посреднику изменилась (пара, место): снимок уходит заново; обещание — посредник его применил.
+   *  Канала нет или посредник не ответил за предел — отказ словом. */
+  proxied(): Promise<void>;
   session(callsign: string): SessionApi | undefined;
   sessions(): SessionApi[];
   open(spec: Spec, opts: OpenOpts): Promise<SessionApi>;
@@ -202,7 +206,8 @@ export interface HostApi {
   /** Прошлое разговора текстом — тому, кто открывает его другим харнесом (OpenOpts.history); upto — до какого места включительно.
    *  Записей нет ни на машине, ни в истории флота — отказ no_history. */
   past(talk: string, upto?: number): Promise<string>;
-  /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение. from — от чьего имени (сессия этой машины) */
+  /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение, посреднику машины — по каналу с ним.
+   *  from — от чьего имени (сессия этой машины) */
   call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { from?: string; trace?: string }): Promise<OutputOf<D>>;
   /** кадр без ответа в соединение */
   emit(f: Frame): void;

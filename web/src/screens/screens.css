@@ -89,7 +89,6 @@
 .cp-acts { display: inline-flex; align-items: center; gap: 6px; }
 .cp-row { display: grid; grid-template-columns: 26px 84px minmax(120px, 1fr) 28px 70px 144px minmax(300px, auto) 26px; align-items: center; gap: 2px 12px; min-height: 32px; padding: 3px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .cp-name { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-weight: 600; }
-.cp-full { flex: none; color: var(--st-waiting); }
 .cp-num { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 .cp-num.orange { color: var(--st-waiting); } .cp-num.red { color: var(--st-failed); }
 .cp-left { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -15,8 +15,6 @@ export type Column = {
   channels: Partial<Record<Channel, ChannelUse>>;
   /** аккаунт стоит в плане подписок */
   led: boolean;
-  /** Claude ответил этой машине «аккаунт полон» */
-  full: boolean;
   /** до какого времени действует токен, мс */
   expires?: number;
   /** окна аккаунта; у недели канала — срок и черта темпа, итог правила машины */
@@ -47,10 +45,10 @@ export const limitTone = (used: number): "teal" | "orange" | "red" => (used > BA
 
 /** Вид аккаунта словом — заголовок его секции. */
 export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", gemini: "Gemini" };
-/** Вход не принят, а причины машина не назвала. */
+/** Вход не принят, а причины служба не назвала. */
 const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", gemini: "Google не принял вход" };
 
-/** Строки экрана аккаунтов: по ключу флота на аккаунт любого вида; числа, годность и порядок — от машины, которую спросили; негодный вход — в конце. */
+/** Строки экрана аккаунтов: по ключу флота на аккаунт любого вида; числа, годность и порядок — от службы ключей; негодный вход — в конце. */
 export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
   const at = (name: string) => { const i = accounts.findIndex((a) => a.name === name); return i < 0 ? accounts.length : i; };
   return keys.flatMap((k): Column[] => {
@@ -59,7 +57,7 @@ export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
     const bad = a && !a.ok;
     return [{
       name: k.name, kind, ok: !bad, ...(bad ? { why: a.why ?? REFUSED[kind] } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), led: !!k.strategy,
-      full: !!a?.full, ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
+      ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
     }];
   }).sort((x, y) => Number(y.ok) - Number(x.ok) || at(x.name) - at(y.name) || x.name.localeCompare(y.name));
 }

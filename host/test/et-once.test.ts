@@ -6,12 +6,11 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as proxy } from "../src/modules/proxy/proxy.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { CURSOR, KEEP, type Cursor, type Kept } from "../src/core/store.ts";
 import type { Held2 } from "../stand/held2.ts";
-import { callEnd, crashed, seed, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
+import { callEnd, crashed, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 const CS = "site@laptop";
 const PULT = "pult~yuri@example.com";
@@ -170,12 +169,11 @@ describe("эталон: agy — вопрос открыт, Host сменился
     s.services.handlers["keys.models"] = () => ({ models: [{ id: NEON, window: 1_000_000 }] });
     return s;
   };
-  const mods = () => [chat(), accounts(), proxy()];
+  const mods = () => [chat(), model()];
 
   // чьё: условие ведущей потока 5 к тикету 65 — «agy, вопрос открыт, смена Host → вопрос задан заново, ход не виснет»
   it("кусок с вопросом не подтверждён, пока вопрос открыт: новому Host он приходит снова — вопрос задан заново, ответ доходит agy один раз, ход кончается", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    seed(home, "host-accounts", { machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } });
     const st = keep(answering(await stand({ home, modules: mods() })));
     await st.open("site", { key: "gemini", model: NEON, mode: "ask" });
     const agy = st.agy(CS);

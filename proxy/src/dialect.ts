@@ -117,9 +117,6 @@ const gemini: Dialect = {
   },
 };
 
-/** Хук-команда agy предъявляет тот же секрет, что и его вызовы модели. */
-export const HOOK_SECRET = AGY_HARNESS;
-
 /** Двери по порядку: первая, узнавшая запрос, его и ведёт. Дверь Claude Code узнаёт любой путь — она последняя. */
 const DIALECTS: Dialect[] = [gemini, anthropic];
 

@@ -59,7 +59,7 @@ export function headersOf(req: IncomingMessage, route: Pick<Route, "token" | "ke
   return { ...out, "x-api-key": route.key ?? "", authorization: `Bearer ${route.key ?? ""}` };
 }
 
-export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rules; seen(c: Sent, r: Answered): Promise<Verdict>; send: Channel["send"]; clock: Timer; now(): number; log: Logger }): Carry {
+export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rules; seen(c: Sent, r: Answered): Promise<Verdict>; probed(account: string): void; send: Channel["send"]; clock: Timer; now(): number; log: Logger }): Carry {
   /** Версия Muse по серверу Meta: сервер — из адреса ключа. */
   const versions = new Map<string, Promise<string>>();
   /** Версия Muse: один запрос к каналу сервера из адреса ключа; не ответил — следующий вызов Meta спросит снова. */
@@ -220,6 +220,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           // провайдер не принял ключ: значение забыто — следующий вызов спросит службу
           if (up.status === 401 && route.name) o.keys.refused(route.name, keyTail(route.key!));
         }
+        // аккаунт ответил пробе: её окна уже у службы
+        if (who.run?.account) o.probed(who.run.account);
         if (verdict.act === "pass") {
           // принятый вызов разговора продлевает тёплую сессию; итог уходит Host с заголовками ответа — раньше записи ответа в разговоре
           if (up.status < 400 && door.texts && s && route.account) o.seats.touch(s.serial, route.account);

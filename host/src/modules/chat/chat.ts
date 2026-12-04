@@ -6,7 +6,7 @@ import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { findModels, kindOf, notice, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
-import type { AccountsApi } from "../accounts/contract.ts";
+import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { questions } from "./ask.ts";
 
@@ -210,7 +210,7 @@ export function make(): Module {
 
   /** «/model слова»: слова → модели одним правилом договора. Одна — она встаёт в документ; несколько или ни одной — отказ словом, документ прежний. */
   async function setModel(to: string, words: string, ctx: Ctx): Promise<{ model: string }> {
-    const api = host.module<AccountsApi>("host-accounts");
+    const api = host.module<ModelApi>(MODEL_MODULE);
     if (!api) throw new Refusal("no_accounts", "модуля аккаунтов нет в этом Host");
     if (!words) throw new Refusal("bad_input", "/model: назовите модель — часть имени, семейство или провайдера");
     const found = findModels(words, await api.offers());

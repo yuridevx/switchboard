@@ -7,8 +7,6 @@ export type Pair = {
   key: string; model: string; protocol: Protocol;
   /** окно контекста модели по каталогу, токены */
   window?: number;
-  /** адрес API провайдера; у аккаунтов Claude его нет */
-  base?: string;
   /** окружение и настройки сессии на этом ключе */
   env?: Record<string, string>;
   settings?: Record<string, unknown>;

@@ -199,10 +199,11 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     permissionMode: "bypassPermissions",
     ...o.options,
     allowDangerouslySkipPermissions: true,
-    // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках пропуск машины, а строку запуска читает любой пользователь компьютера
+    // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках секрет сессии, а строку запуска читает любой пользователь компьютера
     mcpServersDelivery: "initialize",
     cwd: o.cwd,
-    env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ...(o.proxy ? { ANTHROPIC_BASE_URL: o.proxy } : {}) },
+    // своего входа у процесса нет: вместо токена — секрет сессии, настоящий ключ ставит посредник машины
+    env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
     mcpServers: o.servers,
     ...(o.model ? { model: o.model } : {}),
     systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },

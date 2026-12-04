@@ -234,12 +234,15 @@ export function coreModule(k: Kernel): CoreModule {
         // хозяин ключа попросил перезапуск после хода
         if (s.restarts > asked) for (const key of keys) if (k.specOwner(key) === m) later.add(key);
       }
+      // проект — в строке сессии у посредника (подключение проекта к аккаунтам): правка не закончена, пока он не применил снимок
+      if (keys.includes("project") && s.state !== "stopped" && s.state !== "failed") await k.snapshot();
     } catch (e) {
       // хозяин ключа отказал применить правку: документ возвращает ядро — одной записью, одним правилом для любого хозяина; своё хозяин
       // вернул сам. Перевод не состоялся — прежние документ, номер разговора и история; прежний харнес поднимается снова на своём разговоре
-      const back = () => Object.assign(s.rec, before);
+      // посредник мог принять снимок с отказанной правкой: за откатом уходит снимок с прежним документом
+      const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()));
       if (moved) await s.renew(back).catch(() => {});
-      else s.edit(back, false);
+      else s.edit(back);
       throw e;
     }
     // режим и настройки живой сессии применяет её движок: сразу или — чего харнес не умеет на ходу — новым процессом после хода

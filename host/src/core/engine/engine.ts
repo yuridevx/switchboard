@@ -76,19 +76,19 @@ export type Wire = {
   act(method: CallMethod, args: unknown[]): Promise<unknown>;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом; чего он не знает — отказ словом */
   tune(t: Tuning): Promise<boolean>;
-  /** Харнес зовёт Host сам (хук-команда agy): событие в его форме → ответ в его форме. Харнес без таких вызовов метода не несёт. */
-  hook?(event: Record<string, unknown>): Promise<unknown>;
   /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
   fit(servers: Record<string, unknown>): Promise<Record<string, string>>;
 };
 
 /** Запуск, общий для харнесов: собран ядром из вкладов модулей. env — окружение процесса; servers — серверы инструментов по именам;
- *  append — добавка к системному промпту; proxy — адрес прокси модели на машине; model — имя модели для процесса; window — её окно, токены;
+ *  append — добавка к системному промпту; proxy — адрес двери посредника машины: туда харнес шлёт вызовы модели; secrets — секреты посредника
+ *  для этого запуска по имени, чей секрет (договор SecretId): секрет самой сессии — под её номером, остальные — те, что назвал движок;
+ *  model — имя модели для процесса; window — её окно, токены;
  *  free — «разрешено всё»;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
  *  points — точки хода сессии, сведённые ядром из точек модулей в одну пятёрку: как дать точку харнесу, знает движок. */
 export type Launching = {
-  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy?: string; model?: string; window?: number; free: boolean;
+  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; free: boolean;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
   elicit(request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
   points: ModulePoints;
@@ -96,6 +96,8 @@ export type Launching = {
 
 export type StartOpts = Launching & {
   callsign: string;
+  /** постоянный номер сессии: по нему посредник узнаёт её секрет и её вызовы */
+  serial: string;
   /** свой разговор харнеса и папка сессии */
   id: string; cwd: string;
   start: Launch;
@@ -132,6 +134,11 @@ export interface Engine {
   readonly version: string;
   /** умеет ли харнес копию своей памяти под новым номером; нет — запуск «копия» продолжает тот же разговор, и ядро не даёт вести его двум сессиям */
   readonly copies: boolean;
+  /** Чьи секреты посредника, кроме секрета самой сессии, нужны запуску этого харнеса (договор SecretId): ядро спрашивает их перед запуском. */
+  readonly secrets?: readonly string[];
+  /** Своя дверь харнеса на машине (события хуков agy): открыть до первого запуска и закрыть при остановке Host. */
+  open?(): Promise<void>;
+  close?(): void;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */
