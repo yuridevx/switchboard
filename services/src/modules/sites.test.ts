@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ok, type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
-import { placePage } from "./sites/contract.ts";
+import { dropPage, placePage } from "./sites/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
 
 const A = "a".repeat(64), B = "b".repeat(64), C = "c".repeat(64);
@@ -328,6 +328,19 @@ describe("сайты: база и панель", () => {
     await page(s, url, "/_sb/submit", {});
     const last = (await tickets()).find((t) => t.text?.includes("Теперь шаг на месте."))!;
     expect(last.to).toBe(CODER);
+  });
+
+  // чьё: факт — коробка CI, прогон 47333410656: две проверки положили первые документы одного проекта разом, вторая получила
+  // «UNIQUE constraint failed: sites.name» (тикет pmx6r0757-293)
+  it("первые страницы проекта, положенные разом: адрес один, на нём все страницы; убранные разом — убраны все", async () => {
+    const s = await fleet();
+    const pages = ["plan.html", "dodge.html", "roll.html", "block.html"];
+    await Promise.all(pages.map((path) => placePage(s.env, s.fleet, { name: "docs-site", project: "site", path, hash: A, size: 14, by: CS })));
+    const url = ((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url;
+    const status = async () => Promise.all(pages.map(async (path) => { const r = await page(s, url, `/${path}`); await r.text(); return r.status; }));
+    expect(await status()).toEqual([200, 200, 200, 200]);
+    await Promise.all(pages.slice(0, 3).map((path) => dropPage(s.env, s.fleet, "docs-site", path)));
+    expect(await status()).toEqual([404, 404, 404, 200]);
   });
 
   // чьё: слово пользователя 2 дек. — жёлтая метка «прочитал» и клавиша A в документах сняты; 3 дек. — «Да» секции «Жёлтого на
