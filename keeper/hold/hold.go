@@ -745,7 +745,9 @@ func (h *holder) attach(nc net.Conn) {
 		}
 	}
 	if word != "" {
+		h.leave(c) // до отказа: писатель соединения его больше не трогает и не закроет раньше слова
 		refuse(nc, word)
+		return
 	}
 	h.drop(c)
 }
@@ -800,6 +802,11 @@ func (h *holder) take(c *owner, t byte, b []byte) string {
 // drop — соединение больше не хозяин.
 func (h *holder) drop(c *owner) {
 	c.Close()
+	h.leave(c)
+}
+
+// leave — место хозяина свободно, соединение не тронуто.
+func (h *holder) leave(c *owner) {
 	h.mu.Lock()
 	if h.owner == c {
 		h.owner = nil
