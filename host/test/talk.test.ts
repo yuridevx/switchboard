@@ -123,7 +123,7 @@ describe("запись разговора", () => {
       { type: "user", uuid: "s1", isCompactSummary: true, message: { role: "user", content: "Summary:\nговорили о шапке сайта" } },
     ], "");
     // сводка — только суть, без обёртки харнеса
-    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
+    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" && r.what === "compact" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
     const p = st.proc("site@laptop");
     p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");

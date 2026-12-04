@@ -55,10 +55,10 @@ export const PART_WORD: Record<PartState, string> = { ask: "ждёт слова"
 export const HELD_WORD: Record<Held, string> = { code: "проверка кода", process: "фабрика", etalon: "эталон", number: "число" };
 
 /** Строка журнала документа: что с ним сделали и откуда это взялось. drew — положена версия (rev); offer — предложена часть;
- *  yes, drop — слово человека (no — «нет» прежних версий системы: остаётся строками истории); check — исход проверки; gone — документ убран.
+ *  yes, drop — слово человека; check — исход проверки; gone — документ убран.
  *  words — слова человека, с которых всё началось; session — разговор, в котором сессия положила документ. Любое изменение реестра
  *  проекта — строка журнала: по номеру последней строки видно, есть ли новое. */
-export const LogWhat = z.enum(["drew", "offer", "yes", "no", "drop", "check", "gone"]);
+export const LogWhat = z.enum(["drew", "offer", "yes", "drop", "check", "gone"]);
 export type LogWhat = z.infer<typeof LogWhat>;
 export const LogEntry = z.object({
   id: z.string(), at: z.number(), doc: z.string(), part: z.string().optional(), who: z.string(), what: LogWhat, text: z.string(),

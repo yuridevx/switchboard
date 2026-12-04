@@ -60,15 +60,25 @@ export const ToolRecord = z.object({ ...Base, kind: z.literal("tool"), id: z.str
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
-/** Событие разговора — не реплика. what: compact — сжатие (text — сводка, size — контекст после сжатия, токены); open — разговор открыт (харнесом harness, до записи upto,
- *  способом way; was — прежний харнес; from — исходный разговор копии; by — кто открыл); clear — очистка: харнес начал свой разговор заново, разговор флота тот же;
- *  answer — итог вопроса человеку (id — номер вопроса, by — кто ответил; asked — сам вопрос, ответ и откуда он дан: answer «cancelled» — ход снял вопрос). */
+/** Событие разговора — не реплика. У каждого вида what своя форма: поля чужого вида в отметке не стоят. */
 export const MARKS = ["compact", "open", "clear", "answer"] as const;
-export const MarkRecord = z.object({
-  ...Base, kind: z.literal("mark"), what: z.enum(MARKS), text: z.string().optional(), id: z.string().optional(), by: z.string().optional(),
-  harness: z.string().optional(), was: z.string().optional(), way: z.enum(["own", "memory", "history"]).optional(), upto: z.number().optional(), from: z.string().optional(),
-  size: z.number().optional(), asked: z.object({ q: z.unknown(), answer: z.unknown().optional(), via: z.literal("push").optional() }).optional(),
+const Mark = { ...Base, kind: z.literal("mark") };
+/** Сжатие: text — сводка, size — контекст после сжатия, токены. */
+export const CompactMark = z.object({ ...Mark, what: z.literal("compact"), text: z.string().optional(), size: z.number().optional() });
+/** Разговор открыт: харнесом harness, способом way (own — свой разговор харнеса, memory — из точки памяти, history — из записей флота), до записи upto;
+ *  was — прежний харнес; from — исходный разговор копии; by — кто открыл; text — подпись отката. */
+export const OpenMark = z.object({
+  ...Mark, what: z.literal("open"), harness: z.string(), way: z.enum(["own", "memory", "history"]), was: z.string().optional(),
+  upto: z.number().optional(), from: z.string().optional(), by: z.string().optional(), text: z.string().optional(),
 });
+/** Очистка: харнес начал свой разговор заново, разговор флота тот же. */
+export const ClearMark = z.object({ ...Mark, what: z.literal("clear") });
+/** Итог вопроса человеку: id — номер вопроса; by — кто ответил; asked — сам вопрос, ответ и откуда он дан: answer «cancelled» — ход снял вопрос. */
+export const AnswerMark = z.object({
+  ...Mark, what: z.literal("answer"), id: z.string(), by: z.string().optional(),
+  asked: z.object({ q: z.unknown(), answer: z.unknown().optional(), via: z.literal("push").optional() }),
+});
+export const MarkRecord = z.discriminatedUnion("what", [CompactMark, OpenMark, ClearMark, AnswerMark]);
 
 export const TalkRecord = z.discriminatedUnion("kind", [InRecord, OutRecord, ToolRecord, EndRecord, MarkRecord]);
 export type TalkRecord = z.infer<typeof TalkRecord>;
