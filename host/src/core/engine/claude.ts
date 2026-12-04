@@ -137,14 +137,17 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
     return (await p.fresh?.()) ?? [];
   };
   /** Тексты события — по одному на обработчик: точку спрашивают один раз на событие, каждый обработчик отдаёт свой текст;
-   *  текстов больше, чем обработчиков, — остаток идёт в последний. */
+   *  текстов больше, чем обработчиков, — остаток идёт в последний. Событие зовёт обработчик один раз: обработчик, который тексты
+   *  уже отдал, пришёл с новым событием — точку спрашивают заново, сколько бы обработчиков прошлого события ни дошло. */
   const spread = (event: string, names: PointName[], texts: () => Promise<string[]>) => {
-    let asked: Promise<string[]> | null = null, handed = 0;
+    let asked: Promise<string[]> | null = null;
+    const handed = new Set<number>();
     return Array.from({ length: SLOTS }, (_, n) => ({
       ...limit(...names),
       hooks: [async () => {
-        const all = await (asked ??= texts());
-        if (++handed === SLOTS) (asked = null), (handed = 0);
+        if (!asked || handed.has(n)) (asked = texts()), handed.clear();
+        handed.add(n);
+        const all = await asked;
         return added(event, n === SLOTS - 1 ? all.slice(n).join("\n\n") : all[n]);
       }],
     }));
