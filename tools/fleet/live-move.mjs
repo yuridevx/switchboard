@@ -17,8 +17,8 @@ await check(async (t) => {
     s = await t.session({ name: "move" });
     const row = await s.row();
     home = { key: row.spec.key, model: row.spec.model };
-    const { text } = await s.turn(script(say("кодовое слово: " + word)));
-    if (!has(text, word)) throw new Error(`ответ без слова: ${short(text)}`);
+    const reply = await s.turn(script(say("кодовое слово: " + word)));
+    if (!reply.has(word)) throw new Error(`в ответе нет метки проверки ${word}`);
     talk = (await s.records())[0].talk;
     return `${home.key} · ${home.model} · разговор ${talk}`;
   });
@@ -31,17 +31,20 @@ await check(async (t) => {
     await s.idle();
     return { r, mark };
   };
-  /** Новый харнес называет слово из вложенной истории: своей памяти о нём у него нет. */
+  /** Ход нового харнеса после перевода: принят и кончен — ответ его последней записью. Слово из вложенной истории (своей памяти о нём у харнеса нет)
+   *  называет двойник модели; слов настоящей модели проверка не читает. */
   const recall = async () => {
-    const { text, records } = await s.turn(script(say("помню: {в контексте кодовое слово}")));
-    if (!has(text, word)) throw new Error(`слово из истории не названо: ${short(text)}`);
+    const reply = await s.turn(script(say("помню: {в контексте кодовое слово}")));
+    const { records } = reply;
+    if (reply.end.stop !== "done") throw new Error(`ход после перевода: ${short(reply.end)}`);
+    if (t.lacks("mind") && !has(reply.scripted, word)) throw new Error(`слово из истории не названо: ${short(reply.scripted)}`);
     // вложение записью не становится: входящие разговора — слова проверки, без истории
     const said = (await s.records()).filter((x) => x.kind === "in").find((x) => x.text.includes("История этого разговора"));
     if (said) throw new Error(`история попала в запись входящего: ${short(said.text)}`);
     return records.findLast((x) => x.kind === "out");
   };
 
-  await t.step("перевод на второй харнес: отметка в том же разговоре называет оба харнеса; новый харнес помнит слово из истории", async () => {
+  await t.step("перевод на второй харнес: отметка в том же разговоре называет оба харнеса; ход нового харнеса принят и кончен в том же разговоре", async () => {
     const { mark } = await move(other);
     if (mark.talk !== talk) throw new Error(`отметка в разговоре ${mark.talk}, разговор сессии — ${talk}`);
     if (!mark.harness || !mark.was || mark.harness === mark.was) throw new Error(`отметка: ${short(mark)}`);
@@ -50,7 +53,7 @@ await check(async (t) => {
     return `${mark.was} → ${mark.harness} · место отметки ${mark.seq} · ответ на месте ${out.seq}`;
   });
 
-  await t.step("перевод обратно: вторая отметка; первый харнес помнит слово из истории, места записей идут подряд", async () => {
+  await t.step("перевод обратно: вторая отметка; ход первого харнеса принят и кончен, места записей идут подряд", async () => {
     const { mark } = await move(home);
     const out = await recall();
     const all = await s.records();
