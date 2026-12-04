@@ -405,6 +405,8 @@ export function coreModule(k: Kernel): Module {
       if (!own || (own.rec.spec.mode ?? "all") === l.mode) return;
       own.rec.spec = { ...own.rec.spec, mode: l.mode as Spec["mode"] };
       own.save();
+      // и картина: строка уходит сразу, состояния сессия при этом не меняет
+      own.sync();
     },
     state(view, state) {
       const s = k.sessions.get(view.callsign);

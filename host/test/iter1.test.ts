@@ -92,6 +92,17 @@ describe("ядро: открытие и документ", () => {
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
   });
 
+  // чьё: правило «без слепков» (слово пользователя 3 дек.) — картина не показывает прежний режим
+  it("режим сменили в самой сессии — строка с новым режимом уходит в картину сразу, состояние сессии прежнее", async () => {
+    st = await stand();
+    const { s, proc } = await st.open("site");
+    const before = st.link.rows(CS).length;
+    proc.send({ type: "system", subtype: "status", permissionMode: "plan" });
+    await until(() => st!.link.rows(CS).length > before, "строка сессии в картине");
+    expect(st.link.rows(CS).at(-1)!.row).toMatchObject({ state: "idle", spec: { mode: "plan" } });
+    expect([st.link.rows(CS).length - before, s.state]).toEqual([1, "idle"]);
+  });
+
   it("режим auto идёт в опции запуска; session.call: правила, сжатие; расхода аккаунта в проходе нет; у остановленной — отказ stopped", async () => {
     st = await stand();
     const { proc, q } = await st.open("site", { mode: "auto" });
