@@ -129,8 +129,12 @@ const row = (s: Stored): ObsRow => ({
   ...(s.dst ? { to: s.dst } : {}), ...(s.word ? { word: s.word } : {}), ...(s.why ? { why: s.why } : {}), ...(s.spans ? { spans: JSON.parse(s.spans) } : {}),
 });
 
-/** Строку о чужой машине видит только тот, кто до неё достаёт, и админ. */
-const visible = (who: Who) => (s: Pick<Stored, "dst">) => {
+/** Ошибку, пойманную на месте, видит её автор, админ и тот, кто достаёт до машины автора: одно правило для сводки и списка отказов. */
+const seesReport = (who: Who, author: string): boolean => who.admin || personOf(author) === who.person || who.machines.includes(machineOf(author) ?? "");
+
+/** Строку о чужой машине видит только тот, кто до неё достаёт, и админ; строку ошибки с места — по правилу отчёта. */
+const visible = (who: Who) => (s: Pick<Stored, "dst"> & Partial<Pick<Stored, "type" | "src">>) => {
+  if (s.type === REPORT) return seesReport(who, s.src!);
   if (who.admin || !s.dst) return true;
   const m = machineOf(s.dst);
   return !m || who.machines.includes(m);
@@ -204,7 +208,7 @@ export const obs: Module = {
         sessions: { total: seen.length, failed: seen.filter((s) => s.state === "failed").map((s) => s.callsign), waiting: seen.filter((s) => s.state === "waiting").length },
         refused: (got[0] as unknown as Pick<Stored, "dst">[]).filter(visible(ctx.who)).length,
         failures,
-        reports: (got[2] as unknown as { at: number; part: string; level: string; msg: string; who: string }[]).filter((r) => ctx.who.admin || personOf(r.who) === ctx.who.person || sees(machineOf(r.who) ?? "")),
+        reports: (got[2] as unknown as { at: number; part: string; level: string; msg: string; who: string }[]).filter((r) => seesReport(ctx.who, r.who)),
         hosts: (got[3] as unknown as { machine: string; data: string }[]).filter((h) => sees(h.machine)).map((h) => ({ ...(JSON.parse(h.data) as HostMetrics), machine: h.machine })),
         ...(watched ? { watched } : {}),
       };

@@ -1,0 +1,61 @@
+// Ответ провайдера на вызов аккаунтом: окна лимитов — службе ключей, вид отказа — в вердикт. Лимит или негодный вход — тот же вызов уходит
+// на следующий аккаунт; короткая пауза — один повтор на том же; остальное отдаётся программе модели как есть.
+// Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
+// не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
+import { GEMINI, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
+import type { Keys } from "./keys.ts";
+import type { Ladders } from "./ladder.ts";
+import { closed, FABLE, FIVE, read, refusalHeaders, WEEK, type Headers } from "./limits.ts";
+import { WHO, type Seats } from "./seats.ts";
+
+/** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
+export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
+/** Вызов аккаунтом: tail — версия значения, которой он ушёл; project — проект сессии; who — чей вызов, для строки журнала. */
+export type Sent = { account: string; kind: AccountKind; tail: string; project?: string; who: Record<string, unknown> };
+export type Answered = { status: number; headers: Headers; waited: boolean; line: Record<string, unknown> };
+
+/** Короткая пауза провайдера: ждём не дольше. */
+const THROTTLE_MAX_S = 60;
+const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]: "five_hour" };
+const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
+
+export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
+  return async function seen(c: Sent, r: Answered): Promise<Verdict> {
+    const t = o.now(), name = c.account, fresh = read(r.headers, t);
+    const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
+    if (r.status === 401) {
+      // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, и проектом сессии
+      line("token");
+      o.keys.refused(name, c.tail);
+      o.log.error("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${WHO[c.kind]} не принял вход аккаунта (401)` });
+      await o.ladder.report(name, fresh, { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}) } });
+      return { act: "next" };
+    }
+    if (r.status === 429 && c.kind === GEMINI) {
+      // Antigravity окно в отказе не называет: вызов уходит следующему аккаунту, окна этого спрашиваются запросом квоты
+      line("limit");
+      void o.quota(name);
+      return { act: "next" };
+    }
+    if (r.status === 429) {
+      const window = closed(r.headers), after = Number(r.headers["retry-after"]);
+      if (window) {
+        line(KIND[window.name]);
+        o.log.warn("account.closed", { account: name, ...c.who, kind: KIND[window.name], why: `${name}: ${LIMIT_WORD[window.name]} выбрано${window.resets ? ` — закрыто до ${clock(window.resets)}` : ""}` });
+        await o.ladder.report(name, { ...fresh, [window.name]: { used: 1, resets: window.resets, at: t } });
+        return { act: "next" };
+      }
+      if (after > 0 && after <= THROTTLE_MAX_S && !r.waited) {
+        line("throttle");
+        return { act: "wait", ms: after * 1000 };
+      }
+      line("concurrents");
+      const n = o.seats.filled(name);
+      o.log.warn("account.full", { account: name, ...c.who, flying: n, why: `${name}: аккаунт полон — провайдер отказал при ${n} вызовах разом; новые сессии идут на другие` });
+      return { act: "next" };
+    }
+    line(r.status === 529 ? "overloaded" : undefined);
+    o.ladder.heard(name, fresh, r.status < 400);
+    return { act: "pass" };
+  };
+}

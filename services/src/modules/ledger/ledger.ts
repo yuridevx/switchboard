@@ -1,5 +1,5 @@
 // Журнал флота: выкладки, входы, сбои частей.
-import { ledgerAdd, ledgerRead, type LedgerEvent, newId, type Who } from "@sb/protocol";
+import { kindOf, ledgerAdd, ledgerRead, type LedgerEvent, machineOf, newId, Refusal, type Who } from "@sb/protocol";
 import { type Env, type Module, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 import { PART_FAILS, partFailed } from "../obs/contract.ts";
@@ -42,9 +42,13 @@ export const ledger: Module = {
   name: NAME,
   handlers: [
     handle(ledgerAdd, async (i, ctx) => {
-      await record(ctx.env, ctx.fleet, { ...i, who: ctx.who.addr, trace: ctx.trace });
+      // сбой части объявляет только машина и только о себе: её имя — из пропуска, названное во вводе не читается
+      const fail = PART_FAILS.includes(i.what);
+      if (fail && kindOf(ctx.who.addr) !== "machine") throw new Refusal("forbidden", `${i.what} — только машине`);
+      const e = fail ? { ...i, machine: machineOf(ctx.who.addr)! } : i;
+      await record(ctx.env, ctx.fleet, { ...e, who: ctx.who.addr, trace: ctx.trace });
       // сбой части — ещё и в наблюдение: сводка здоровья и оповещение админам
-      if (PART_FAILS.includes(i.what)) ctx.after(partFailed(ctx.env, ctx.fleet, ctx, { what: i.what, who: ctx.who.addr, machine: i.machine, text: i.text }));
+      if (fail) ctx.after(partFailed(ctx.env, ctx.fleet, ctx, { what: e.what, who: ctx.who.addr, machine: e.machine, text: e.text }));
       return {};
     }),
     handle(ledgerRead, async (i, ctx) => {

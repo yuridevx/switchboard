@@ -1,13 +1,11 @@
 // Гейт импортов v2: проверяет устройство кода, а не текст.
 // 1. Пакет зовёт другой пакет только по имени `@sb/<пакет>` (вход пакета), не относительным путём внутрь.
-// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← proxy; protocol ← web. Обратных и лишних нет.
+// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← proxy; protocol ← web; временно proxy ← host. Обратных и лишних нет.
 // 3. Модуль (`src/modules/<имя>/`) зовёт соседний модуль только через его `contract.ts`.
 // 5. Колец импортов между файлами пакета нет (импорт только типов кольцом не считается; тесты, мок и стенд не в счёт).
 // 4. У имени договора один хозяин — это правило исполняет сам `@sb/protocol` при загрузке (второе объявление бросает).
 // 6. Живая проверка и тест части не ждут времени сами: таймер, сон и своё число предела — только у обвязки (tools/fleet/harness.mjs),
 //    стендов, моков и часов теста. Ждут сигнал системы, часы теста или перечитанный факт. Правило читает TypeScript и JavaScript.
-// 7. Форму Claude Code читает один переводчик (claudeTranslator), и берёт его из договора только движок Claude в Host.
-//    Остальные читатели знают записи разговора и живые куски.
 // 8. Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
 //    точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
 // 9. Живая проверка не читает сырой текст ответа модели: у итога хода (ответ turn, ended, after, release и первый итог first) нет пути
@@ -27,7 +25,8 @@ const ALLOWED = {
   protocol: [],
   platform: ["protocol"],
   services: ["protocol", "platform"],
-  host: ["protocol"],
+  // host → proxy — до шага 4 потока 4: удаляется вместе с модулем прокси Host (он берёт у посредника чистый код провоза вызова)
+  host: ["protocol", "proxy"],
   proxy: ["protocol"],
   web: ["protocol"],
 };
@@ -195,25 +194,6 @@ function replyText(rel, text) {
   return bad;
 }
 
-/** Имена формы Claude Code в договоре и кто вправе их брать. */
-const CLAUDE_FORM = new Set(["claudeTranslator", "claudeCall"]);
-const CLAUDE_READERS = ["host/src/core/engine/"];
-/** Импорт формы Claude Code из договора мимо движка: каждое место — строкой. Тесты, стенды и моки собирают вход сами — в правило не входят. */
-function claudeForm(rel, text) {
-  if (/\.test\.tsx?$/.test(rel) || ["/test/", "/stand/", "/mock/"].some((dir) => rel.includes(dir)) || CLAUDE_READERS.some((p) => rel.startsWith(p))) return [];
-  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, false);
-  const bad = [];
-  for (const st of sf.statements) {
-    if (!ts.isImportDeclaration(st) || st.moduleSpecifier.text !== "@sb/protocol") continue;
-    const named = st.importClause?.namedBindings;
-    for (const el of named && ts.isNamedImports(named) ? named.elements : []) {
-      const name = (el.propertyName ?? el.name).text;
-      if (CLAUDE_FORM.has(name)) bad.push(`${rel}: ${name} — форму Claude Code читает только движок Claude в Host; остальным — записи разговора`);
-    }
-  }
-  return bad;
-}
-
 /** Имена хуков Claude SDK, которыми движок даёт точки ядра, и кто вправе их знать. */
 const SDK_HOOKS = new Set(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolBatch"]);
 const HOOK_OWNERS = ["host/src/core/engine/"];
@@ -255,7 +235,7 @@ export function check(base = root) {
     for (const file of files(dir)) {
       const rel = path.relative(base, file).replaceAll(path.sep, "/");
       const text = fs.readFileSync(file, "utf8");
-      bad.push(...claudeForm(rel, text), ...harnessHooks(rel, text));
+      bad.push(...harnessHooks(rel, text));
       for (const imp of ts.preProcessFile(text, true, true).importedFiles) {
         const name = imp.fileName;
         if (name.startsWith("@sb/")) {

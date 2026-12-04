@@ -1,7 +1,7 @@
 // Общее у эталонов посредника: стенд на тест, сессии снимка, вызов двери.
 import { afterEach, expect } from "vitest";
-import { proxySecret, proxySessions, type ProxySession } from "@sb/protocol";
-import { FakeHost, stand, unmet, until, type Seen, type Stand } from "../stand/index.ts";
+import { proxyChanged, proxySecret, proxySessions, type Ladder, type LadderAccount, type LadderChannel, type ProxySession } from "@sb/protocol";
+import { FakeHost, stand, T0, unmet, until, type Seen, type Stand } from "../stand/index.ts";
 
 export const S1 = "s-0a1b2c3d-0000-4000-8000-000000000001", S2 = "s-0a1b2c3d-0000-4000-8000-000000000002";
 export const pair = { key: "claude", model: "claude-fable-5-2", protocol: "claude" as const };
@@ -11,7 +11,7 @@ const open: Stand[] = [];
 afterEach(async () => {
   for (const s of open.splice(0)) {
     await s.proxy.stop("конец теста");
-    s.tools.close();
+    s.close();
   }
   expect(unmet(), "тест не дождался").toEqual([]);
 });
@@ -45,3 +45,52 @@ export async function answer(s: Stand, n = 0, body = '{"ok":true}'): Promise<See
   q.res.writeHead(200, { "content-type": "application/json" }).end(body);
   return q;
 }
+
+/* ===== Вызовы моделей: аккаунты лестницы, вызов у двери, провайдер ===== */
+
+export const A = "a@fleet.test", B = "b@fleet.test";
+/** Аккаунт лестницы: факты канала — одни для всех каналов его вида; окна свежие — пробы он не просит. */
+export const rung = (name: string, c: Partial<LadderChannel> = {}, a: Partial<LadderAccount> = {}): LadderAccount => {
+  const fact: LadderChannel = { mode: "auto", pressure: 1, ...c }, kind = a.kind ?? "claude";
+  return { name, kind, tail: "AAAA", ok: true, seenAt: T0 * 2, ...a, channels: kind === "claude" ? { fable: fact, other: fact } : { gemini: fact, "3p": fact } };
+};
+/** Флот с такими аккаунтами: лестница на нынешний час и значения ключей — токен называет аккаунт и версию, адрес — поддельный провайдер. */
+export function fleetOf(s: Stand, accounts: LadderAccount[], routes: Ladder["routes"] = []): void {
+  s.fleet.ladder = { at: s.clock.now(), accounts, routes };
+  for (const a of accounts) s.fleet.values[a.name] = { value: `tok:${a.name}:${a.tail}`, protocol: a.kind, base: s.provider.base };
+}
+/** Стенд с Host на канале: флот с аккаунтами заведён до открытия канала — посредник читает лестницу и правила при открытии. */
+export async function model(accounts: LadderAccount[], sessions: ProxySession[] = [session(S1, "site@laptop")], routes: Ladder["routes"] = []) {
+  const s = await up();
+  fleetOf(s, accounts, routes);
+  const host = await FakeHost.open(s.data);
+  const { seats } = await host.call(proxySessions, { sessions });
+  const secrets = await Promise.all(sessions.map(async (x) => (await host.call(proxySecret, { who: x.serial })).secret));
+  return { s, host, seats, secret: secrets[0]!, secrets };
+}
+/** Вызов модели у двери посредника. */
+export const ask = (s: Stand, secret: string, init: RequestInit = {}, path = "/v1/messages") =>
+  fetch(s.proxy.door + path, { method: "POST", body: JSON.stringify({ model: pair.model, max_tokens: 8, messages: [{ role: "user", content: "привет" }] }), ...init, headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", ...init.headers } });
+/** Вызов номер n у провайдера: дождаться. */
+export const sent = (s: Stand, n = 0): Promise<Seen> => until(() => s.provider.seen[n], `вызов ${n + 1} у провайдера`);
+/** Каким аккаунтом пришёл вызов к провайдеру: имя — из токена. */
+export const by = (q: Seen): string => /^Bearer tok:(.+):/.exec(String(q.req.headers.authorization))?.[1] ?? String(q.req.headers.authorization);
+/** Провайдер отвечает на вызов номер n. */
+export async function reply(s: Stand, n = 0, status = 200, headers: Record<string, string> = {}, body = '{"type":"message"}'): Promise<Seen> {
+  const q = await sent(s, n);
+  q.res.writeHead(status, { "content-type": "application/json", ...headers }).end(body);
+  return q;
+}
+/** Кадры посредника этого имени, без поля type. */
+export const frames = (host: FakeHost, type: string) => host.frames.filter((f) => f.type === type).map(({ type: _type, ...f }) => f);
+/** Запросы посредника к службе этого имени. */
+export const asked = (s: Stand, type: string) => s.fleet.asked.filter((a) => a.type === type);
+const lines = (s: Stand, msg: string) => s.journal.filter((l) => l.msg === msg).length;
+/** Слово Host «изменилось» — и дождаться, пока посредник перечитал названное у службы. */
+export async function changed(s: Stand, host: FakeHost, what: "keys" | "rewrite"): Promise<void> {
+  const msg = what === "keys" ? "ladder.read" : "rules.read", was = lines(s, msg);
+  await host.call(proxyChanged, { what });
+  await until(() => lines(s, msg) > was, `посредник перечитал ${what}`);
+}
+/** Отказ 429 Claude с названным окном: пять часов выбраны до часа resets, мс. */
+export const fiveClosed = (resets: number) => ({ "anthropic-ratelimit-unified-representative-claim": "five_hour", "anthropic-ratelimit-unified-5h-reset": String(resets / 1000) });
