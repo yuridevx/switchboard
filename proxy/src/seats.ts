@@ -58,7 +58,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
   function move(s: ProxySession, to: string, why: string, extra: { held?: true; cut?: true } = {}): void {
     const from = all.get(s.serial)?.account;
     all.set(s.serial, { account: to, at: o.now(), ...(extra.held ? { held: true } : {}) });
-    say({ serial: s.serial, account: to, why, ...(extra.cut ? { cut: true } : {}) });
+    say({ serial: s.serial, account: to, why, ...(extra.cut ? { cut: true } : {}), ...(extra.held ? { held: true } : {}) });
     o.log.info(from && from !== to ? "account.moved" : "account.seated", { callsign: s.callsign, account: to, ...(from && from !== to ? { from } : {}), why: `${s.callsign}: ${from && from !== to ? `${from} → ` : ""}${to} · ${why}` });
   }
 
@@ -83,7 +83,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     if (bound && hot && pick.candidates.some((c) => c.account === bound)) {
       const up = seat!.held ? undefined : steerAccount(rungs, bound, warmNow, skip);
       // ждала и дождалась своего аккаунта: место то же, кадр — один
-      const back = () => seat!.waiting && (all.set(s.serial, { account: bound, at: seat!.at, ...(seat!.touched ? { touched: seat!.touched } : {}), ...(seat!.held ? { held: true } : {}) }), say({ serial: s.serial, account: bound, why: "аккаунт открылся" }));
+      const back = () => seat!.waiting && (all.set(s.serial, { account: bound, at: seat!.at, ...(seat!.touched ? { touched: seat!.touched } : {}), ...(seat!.held ? { held: true } : {}) }), say({ serial: s.serial, account: bound, ...(seat!.held ? { held: true as const } : {}), why: "аккаунт открылся" }));
       if (!up) return { account: bound, commit: () => void back() };
       return { account: up.account, commit: () => (decided(s, up.account, `контроллер: ${up.why}`, pick.candidates), move(s, up.account, `контроллер: ${up.why}`)) };
     }
@@ -122,7 +122,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       for (const s of sessions) if (s.seat && !all.has(s.serial)) all.set(s.serial, { account: s.seat.account, at: s.seat.at, ...(s.seat.held ? { held: true } : {}) });
       return sessions.map((s) => {
         const seat = all.get(s.serial);
-        return { serial: s.serial, ...(seat?.account ? { account: seat.account } : {}), ...(seat?.waiting && seat.wait ? { wait: seat.wait } : {}) };
+        return { serial: s.serial, ...(seat?.account ? { account: seat.account } : {}), ...(seat?.waiting && seat.wait ? { wait: seat.wait } : {}), ...(seat?.account && seat.held ? { held: true as const } : {}) };
       });
     },
     decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder) => decide(s, skipped, ladder)!,
@@ -164,7 +164,8 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         const rungs = rungsOf(s, ladder, t), channel = channelFor(s);
         const pullOf = (name: string) => ladder.accounts.find((a) => a.name === name)?.channels[channel]?.pull ?? 0;
         const pulled = rungs.map((r) => r.account).filter((n) => pullOf(n) > seat.at && openTo(rungs, n)).sort((x, y) => pullOf(y) - pullOf(x))[0];
-        if (pulled === seat.account) Object.assign(seat, { at: t, held: true });
+        // нажали на её же аккаунте: место то же, но теперь её держит человек — Host узнаёт это кадром
+        if (pulled === seat.account) (Object.assign(seat, { at: t, held: true }), say({ serial: s.serial, account: pulled, held: true, why: "все сюда" }));
         else if (pulled) move(s, pulled, "все сюда", { held: true, ...(cut(s.serial) ? { cut: true } : {}) });
         else if (ladder.accounts.find((a) => a.name === seat.account)?.channels[channel]?.mode === "off" && cut(s.serial)) say({ serial: s.serial, cut: true, why: "канал выключен" });
       }

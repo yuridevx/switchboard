@@ -64,7 +64,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   // секцию, что ждёт слова, человек читает с одного взгляда: длинной — замечание «длинно», сессия видит его при записи
   const shown = (s: Site, r: Entity): Entity => {
     const asks = s.parts.filter((x) => x.doc === r.id && x.state === "ask");
-    const long = asks.filter((x) => x.text.length > LINE_MAX).map((x) => ({ sign: "длинно", text: `секция ждёт слова текстом в ${x.text.length} знаков — человек такое не читает: рисунок и короткие подписи`, part: x.id }));
+    const long = asks.filter((x) => x.text.length > LINE_MAX).map((x) => ({ sign: "длинно" as const, text: `секция ждёт слова текстом в ${x.text.length} знаков — человек такое не читает: рисунок и короткие подписи`, part: x.id }));
     return asks.length ? { ...r, state: "ask", ...(long.length ? { notes: [...(r.notes ?? []), ...long] } : {}) } : r;
   };
 

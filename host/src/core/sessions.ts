@@ -390,7 +390,7 @@ export function coreModule(k: Kernel): Module {
     changed(f) {
       const c = changedKind(f.what);
       if (!c) return void k.log.warn("frame", { type: f.type, from: f.from, word: "bad_input", why: `кадр changed: what «${String(f.what)}» вне объявленных видов` });
-      k.changed(c);
+      k.changed(typeof f.at === "number" ? { ...c, at: f.at } : c);
     },
   };
 
