@@ -1266,9 +1266,6 @@ type ownerConn struct {
 	seqs  []int64 // номера полученных единиц по порядку приёма
 }
 
-// putFrame — кадр без номера.
-func putFrame(w io.Writer, t byte, data []byte) error { return hold.WriteFrame(w, t, data) }
-
 // putUnit — кадр с номером.
 func putUnit(w io.Writer, t byte, seq int64, data []byte) error {
 	_, err := w.Write(hold.AppendFrame(nil, t, seq, data))
@@ -1289,7 +1286,7 @@ func knock(t *testing.T, h heldFile, proto int) net.Conn {
 	}
 	c.SetDeadline(testDeadline(t))
 	key, _ := json.Marshal(wire.WireHoldKey{Proto: int64(proto), Key: h.Key})
-	putFrame(c, wire.WireHoldFrameKey, key)
+	hold.WriteFrame(c, wire.WireHoldFrameKey, key)
 	return c
 }
 

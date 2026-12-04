@@ -122,7 +122,7 @@ func TestGoldenCrashHolderResendsAfterAcked(t *testing.T) {
 				first.input(text(seq))
 			}
 			if c.First.Exit != 0 {
-				putFrame(first.c, 'c', nil)
+				hold.WriteFrame(first.c, 'c', nil)
 			}
 			take(first, c.First.Sent, c.First.Exit)
 			first.ack(c.First.AckSent)
@@ -140,7 +140,7 @@ func TestGoldenCrashHolderResendsAfterAcked(t *testing.T) {
 				}
 			}
 			if c.Second.Exit != 0 && c.First.Exit == 0 {
-				putFrame(second.c, 'c', nil)
+				hold.WriteFrame(second.c, 'c', nil)
 			}
 			take(second, c.Second.Sent, c.Second.Exit)
 			if !reflect.DeepEqual(second.seqs, append(append([]int64{}, c.Second.Sent...), tail(c.Second.Exit)...)) {
@@ -191,7 +191,7 @@ func TestGoldenInputCutOnlyWholeLinesReachProcess(t *testing.T) {
 	}
 	sent, _ = hex.DecodeString(g.Second.SentHex)
 	second.c.Write(sent)
-	putFrame(second.c, 'c', nil)
+	hold.WriteFrame(second.c, 'c', nil)
 	// прежний хозяин ничего не подтвердил: новый получает весь вывод процесса — всё, что дошло до его трубы
 	out, exit := second.read("")
 	if exit == nil || out != g.Pipe {
@@ -310,7 +310,7 @@ func TestInputFullRefusedAndKillStillPasses(t *testing.T) {
 	if greet.In == 0 || greet.In >= 40 {
 		t.Fatalf("принято строк %d: ждали больше нуля и меньше посланных", greet.In)
 	}
-	putFrame(second.c, 'k', nil)
+	hold.WriteFrame(second.c, 'k', nil)
 	if _, exit := second.read(""); exit == nil || exit.Signal == nil {
 		t.Fatalf("выход после «убей» при полной очереди ввода: %+v", exit)
 	}
@@ -322,13 +322,13 @@ func TestEvictedOwnerFrameNotApplied(t *testing.T) {
 	h, _, f := catHolder(t, "KEEPER_TEST_PROBE=take")
 	first, _ := attachHeld(t, h)
 	release := f.gate("take ")
-	putFrame(first.c, 'k', nil)
+	hold.WriteFrame(first.c, 'k', nil)
 	f.b.until(t, "держатель прочитал кадр прежнего хозяина", func() bool { return f.saidWith("take ") })
 	second, _ := attachHeld(t, h)
 	defer second.c.Close()
 	release()
 	second.input("жив\n")
-	putFrame(second.c, 'c', nil)
+	hold.WriteFrame(second.c, 'c', nil)
 	out, exit := second.read("")
 	if exit == nil || exit.Signal != nil || exit.Code == nil || *exit.Code != 0 || out != "жив\n" {
 		t.Fatalf("«убей» вытесненного хозяина применён: выход %+v, вывод %q", exit, out)
@@ -361,7 +361,7 @@ func TestTailUnitAndTooLargeLine(t *testing.T) {
 	t.Cleanup(func() { killHolders(home) })
 	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_APP=tail")
 	o, _ := attachHeld(t, h)
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	out, exit := o.read("")
 	if exit == nil || !strings.HasSuffix(out, "\nbye") || exit.Seq != 3 || !reflect.DeepEqual(o.seqs, []int64{1, 2, 3}) {
 		t.Fatalf("хвост без перевода строки: вывод %q, номера %v, выход %+v", out, o.seqs, exit)
@@ -537,7 +537,7 @@ func TestLockOnePerFolder(t *testing.T) {
 	}
 	o, _ := attachHeld(t, first)
 	o.quiet = true
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("нет кадра выхода")
 	}
@@ -583,13 +583,13 @@ func TestGoldenCrashKeeperOwnerSkipsSeenAndAcks(t *testing.T) {
 				conn.SetDeadline(testDeadline(t))
 				hold.ReadFrame(conn)
 				greet, _ := json.Marshal(map[string]any{"proto": 2, "pid": rec.Pid, "start": rec.Start, "acked": c.Second.Greet.Acked, "in": 0})
-				putFrame(conn, 'h', greet)
+				hold.WriteFrame(conn, 'h', greet)
 				for _, seq := range c.Second.Sent {
 					putUnit(conn, wire.WireHoldFrameOutput, seq, []byte(g.Crash.Units[seq-1].Text))
 				}
 				if c.Second.Exit != 0 {
 					x, _ := json.Marshal(map[string]any{"seq": c.Second.Exit, "code": 0, "signal": nil, "stderr": "", "left": 0})
-					putFrame(conn, 'x', x)
+					hold.WriteFrame(conn, 'x', x)
 				}
 				var got []int64
 				for len(got) == 0 || got[len(got)-1] != c.Second.Ack {

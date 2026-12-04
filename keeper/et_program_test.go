@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"switchboard/keeper/hold"
 	"testing"
 
 	"switchboard/keeper/wire"
@@ -57,7 +58,7 @@ func TestProgramOfLiveProcessStaysUntilItExits(t *testing.T) {
 		t.Fatal("папка программы, которую называет запись о живом процессе, удалена")
 	}
 	o, _ := attachHeld(t, h)
-	putFrame(o.c, wire.WireHoldFrameClose, nil)
+	hold.WriteFrame(o.c, wire.WireHoldFrameClose, nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("процесс сессии не отдал выход")
 	}

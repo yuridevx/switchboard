@@ -30,7 +30,7 @@ func TestSecondHostOnSameDataFolderRefusedLocked(t *testing.T) {
 		t.Fatalf("второй Host на занятой папке данных: состояние %+v, запусков %d: %s", v.Host, s.n("host_start"), journalText(s.home))
 	}
 	o, _ := attachHeld(t, first)
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("первый держатель не отдал выход")
 	}
@@ -86,7 +86,7 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 		t.Fatal("папка версии holder, из которой никто не идёт, осталась: " + journalText(s.home))
 	}
 	o, _ := attachHeld(t, sess)
-	putFrame(o.c, wire.WireHoldFrameClose, nil)
+	hold.WriteFrame(o.c, wire.WireHoldFrameClose, nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("процесс сессии не отдал выход")
 	}
