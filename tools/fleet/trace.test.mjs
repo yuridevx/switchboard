@@ -1,7 +1,7 @@
 // Эталоны следа красного шага: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseLine, render, tracesOf, trail } from "./trace.mjs";
+import { fileLines, parseLine, render, tracesOf, trail } from "./trace.mjs";
 
 const T = 1_796_112_000_000;
 const dealt = {
@@ -52,4 +52,18 @@ test("след словами: причина, запросы шага с исх
   assert.match(text, /  al-c7912c@devbox · idle · хвост: in end/);
   assert.match(text, /не прочитано: журнал машины devbox — offline/);
   assert.match(text, /services warn · оповещение о сбое \{"trace":"t0k5","sent":4\}$/);
+});
+
+// чьё: факт 4 дек. 2026 — красный «сверка картины идёт по часам флота» (ci 47334084093, коробка · windows): obs.health получил голый HTTP 500
+// от сервера разработки wrangler (ProxyWorker потерял соединение с Worker'ом и POST не повторил) — до нашего входа запрос не дошёл,
+// строки с его trace в журнале нет; причину называла одна строка самого wrangler, которой в следе не было
+test("ошибка сервера разработки в журнале части коробки идёт в след в окне шага — со временем строки перед ней; вне окна — нет", () => {
+  const err = "\x1b[31mX \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mError inside ProxyWorker (the affected request failed; the dev server continues): POST http://127.0.0.1:28748/call (failed after 1 attempt): internal error; reference = kajinr110sdnm7rp2j52636a\x1b[0m";
+  const row = (t) => `[sb2-services] ${JSON.stringify(line(t, "services", "запрос", { trace: "tother" }))}`;
+  const lines = fileLines([err, row(T - 60_000), err, "[wrangler:info] POST /call 200 OK (54ms)", row(T + 500), err, ""].join("\n"), "services");
+  // до первой строки журнала времени взять неоткуда — такой ошибки в строках нет
+  assert.deepEqual(lines.filter((l) => l.stand).map((l) => l.t), [T - 60_000, T + 500]);
+  const got = trail(dealt, lines);
+  assert.deepEqual(got.map((l) => [l.t, l.part, l.level, l.msg]), [[T + 500, "services", "error", "стенд: wrangler dev"]]);
+  assert.match(got[0].why, /^Error inside ProxyWorker .*POST http:\/\/127\.0\.0\.1:28748\/call \(failed after 1 attempt\): internal error/);
 });
