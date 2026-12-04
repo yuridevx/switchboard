@@ -1,6 +1,7 @@
 package hold
 
 import (
+	"os"
 	"os/exec"
 	"slices"
 	"sync"
@@ -74,13 +75,7 @@ func (t *Tree) Start(p Program) (int, func() (int, string), error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	std, null, err := p.files()
-	if err != nil {
-		return 0, nil, err
-	}
-	if null != nil {
-		defer null.Close()
-	}
+	std := []*os.File{p.Stdin, p.Stdout, p.Stderr}
 	var inherit []windows.Handle
 	for _, f := range std {
 		h := windows.Handle(f.Fd())

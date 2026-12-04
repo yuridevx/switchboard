@@ -32,7 +32,9 @@ func TestStartInRemovedGroupRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	mark := filepath.Join(t.TempDir(), "ran")
-	pid, _, err := tree.Start(Program{Argv: []string{"touch", mark}})
+	null, _ := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	defer null.Close()
+	pid, _, err := tree.Start(Program{Argv: []string{"touch", mark}, Stdin: null, Stdout: null, Stderr: null})
 	if !errors.Is(err, ErrNoGroup) {
 		t.Fatalf("запуск в убранной группе: процесс %d, ошибка %v, а должна быть no_group", pid, err)
 	}

@@ -93,7 +93,7 @@ func TestProgramBornInJob(t *testing.T) {
 	defer inW.Close()
 	defer outR.Close()
 	t.Setenv(kinEnv, "parent")
-	pid, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: inR, Stdout: outW})
+	pid, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: inR, Stdout: outW, Stderr: outW})
 	inR.Close()
 	outW.Close()
 	if err != nil {
@@ -142,7 +142,9 @@ func TestStartOutsideJobRefused(t *testing.T) {
 	defer func() { tree.job = 0; tree.close() }()
 	before := children(t)
 	t.Setenv(kinEnv, "parent")
-	pid, _, err := tree.Start(Program{Argv: []string{os.Args[0]}})
+	null, _ := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	defer null.Close()
+	pid, _, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: null, Stdout: null, Stderr: null})
 	if !errors.Is(err, ErrNoGroup) {
 		Kill(pid)
 		t.Fatalf("запуск с негодным заданием: процесс %d, ошибка %v, а должна быть no_group", pid, err)

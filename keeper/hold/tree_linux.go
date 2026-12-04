@@ -71,14 +71,8 @@ func (t *Tree) Start(p Program) (int, func() (int, string), error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	std, null, err := p.files()
-	if err != nil {
-		return 0, nil, err
-	}
-	if null != nil {
-		defer null.Close()
-	}
-	proc, err := os.StartProcess(path, p.Argv, &os.ProcAttr{Dir: p.Dir, Files: std[:],
+	std := []*os.File{p.Stdin, p.Stdout, p.Stderr}
+	proc, err := os.StartProcess(path, p.Argv, &os.ProcAttr{Dir: p.Dir, Files: std,
 		Sys: &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL, UseCgroupFD: true, CgroupFD: int(t.fd.Fd())}})
 	if err != nil {
 		if _, gone := os.Stat(filepath.Join(t.dir, "cgroup.procs")); gone != nil {

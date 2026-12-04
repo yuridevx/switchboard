@@ -24,28 +24,11 @@ const emptyWait = 5 * time.Second
 // снимает то же, что раньше (Linux — группу процесса, Windows — задание), а остальных только считает.
 const exitKillsAll = false
 
-// Program — что запустить в группе: команда, папка, ввод и вывод. Окружение — как у запускающего; нет ввода или вывода — пустое устройство.
+// Program — что запустить в группе: команда, папка, ввод и вывод. Окружение — как у запускающего.
 type Program struct {
 	Argv                  []string
 	Dir                   string
 	Stdin, Stdout, Stderr *os.File
-}
-
-// files — ввод и вывод программы по порядку; null — открытое для этого пустое устройство, закрывает его вызвавший.
-func (p Program) files() (std [3]*os.File, null *os.File, err error) {
-	std = [3]*os.File{p.Stdin, p.Stdout, p.Stderr}
-	for i, f := range std {
-		if f != nil {
-			continue
-		}
-		if null == nil {
-			if null, err = os.OpenFile(os.DevNull, os.O_RDWR, 0); err != nil {
-				return std, nil, err
-			}
-		}
-		std[i] = null
-	}
-	return std, null, nil
 }
 
 // End — программа вышла: снять и сосчитать. killed — группу уже сняли целиком (кадр «убей», предел): ждём «пусто» и считаем оставшихся —
