@@ -83,3 +83,15 @@ test("язык Antigravity: обмен входа отдаёт токен на �
     server.close();
   }
 });
+
+// чьё: факт — тикет 344, прогон CI 47361618051: двойник, закрывший простаивающее соединение по сроку, терял уже пришедший запрос службы
+test("двойник простаивающее соединение сам не закрывает: срока простоя в ответе нет", async () => {
+  const server = await serve(0);
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/v1/models`);
+    await r.text();
+    assert.equal(r.headers.get("keep-alive"), null);
+  } finally {
+    server.close();
+  }
+});
