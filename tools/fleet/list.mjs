@@ -70,7 +70,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок agy: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...AGY }, "коробка руками", QUIET, ["agy"]],
-  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY }, "коробка", QUIET, ["agy"]],
+  // идёт до волны: в первые секунды волны тихих сессия agy начинает ход раньше, чем получает инструменты флота и индекс документов
+  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY }, "коробка", ALONE, ["agy"]],
   // беда сессии стоит в её истории за своей записью: беды истории — строки журнала машины в ClickHouse
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2", "clickhouse"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
