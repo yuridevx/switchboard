@@ -1,7 +1,6 @@
 package hold
 
 import (
-	"bufio"
 	"os"
 	"os/exec"
 	"slices"
@@ -47,9 +46,8 @@ const (
 )
 
 // Settle — держатель, запущенный из задания флота, в нём не остаётся: иначе «убей» снял бы его вместе с запустившим. Процесс из задания
-// не выходит — вне задания рождается только новый: держатель запускает себя же вне задания, с теми же вводом и выводом ошибок, передаёт
-// его строку о себе запустившему и выходит с кодом 0; копия вышла без строки — с её кодом. Сюда возвращается только копия и держатель,
-// которому группа не названа.
+// не выходит — вне задания рождается только новый: держатель запускает себя же вне задания, с теми же вводом, выводом и выводом ошибок, и
+// выходит с кодом 0; строку о себе запустившему пишет копия. Сюда возвращается только копия и держатель, которому группа не названа.
 func Settle(base string) error {
 	if base == "" {
 		return nil
@@ -59,23 +57,10 @@ func Settle(base string) error {
 	if err != nil {
 		return noGroup(err)
 	}
-	r, w, err := os.Pipe()
-	if err != nil {
+	if _, err := spawn(me, windows.GetCommandLine(), nil, []*os.File{os.Stdin, os.Stdout, os.Stderr}, 0, windows.CREATE_BREAKAWAY_FROM_JOB); err != nil {
 		return noGroup(err)
 	}
-	pi, err := spawn(me, windows.GetCommandLine(), nil, []*os.File{os.Stdin, w, os.Stderr}, 0, windows.CREATE_BREAKAWAY_FROM_JOB)
-	if err != nil {
-		return noGroup(err)
-	}
-	w.Close()
-	if line, err := bufio.NewReader(r).ReadBytes('\n'); err == nil {
-		os.Stdout.Write(line)
-		os.Exit(0)
-	}
-	var code uint32 = 1
-	windows.WaitForSingleObject(pi.Process, windows.INFINITE)
-	windows.GetExitCodeProcess(pi.Process, &code)
-	os.Exit(int(code))
+	os.Exit(0)
 	return nil
 }
 
