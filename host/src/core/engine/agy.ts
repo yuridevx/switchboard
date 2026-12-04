@@ -8,7 +8,7 @@
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { AGY, ANTIGRAVITY, attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -56,13 +56,22 @@ process.stdin.on("data", (d) => (s += d)).on("end", async () => {
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
 const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
 
+/** Общий файл папки данных agy встаёт целиком: файл рядом и переименование. Папка одна на все сессии agy машины, и живая сессия читает
+ *  эти файлы на каждом вызове хука: читатель видит прежний файл или новый, обрезанного не бывает. Содержимое прежнее — файл не трогается. */
+function put(file: string, text: string, mode?: number): void {
+  if (existsSync(file) && readFileSync(file, "utf8") === text) return;
+  const part = `${file}.${process.pid}.part`;
+  writeFileSync(part, text, mode === undefined ? {} : { mode });
+  renameSync(part, file);
+}
+
 /** Файл хуков и скрипт хука в папке данных agy: door — дверь прокси машины для событий. Команда называет Node нынешнего Host: его держит сам Host. */
 function writeHooks(dir: string, door: string): void {
   const script = join(dir, "fleet-hook.mjs");
-  writeFileSync(script, HOOK_SCRIPT);
+  put(script, HOOK_SCRIPT);
   const one = { type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S };
   mkdirSync(join(dir, "config"), { recursive: true });
-  writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
+  put(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
 }
 
 /** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. Вместо токена в ней секрет,
@@ -102,7 +111,7 @@ function outputOf(u: { rawOutput?: unknown; content?: Array<{ content?: { type?:
 }
 
 /** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента. */
-function connect(hold: Hold, on: { note(method: string, params: any): void; ask(method: string, params: any): Promise<unknown>; orphan(result: any): void }) {
+function connect(hold: Hold, on: { note(method: string, params: any): void; ask(method: string, params: any): Promise<unknown>; orphan(reply: { result?: any; error?: { message?: unknown } }): void }) {
   const waits = new Map<string, { done(v: any): void; fail(e: Error): void }>();
   // номера запросов — со своей меткой соединения: процесс, переживший подмену Host, ещё ответит на запрос прежнего Host, и его номер
   // не должен совпасть с ждущим запросом нынешнего. Строковые номера agy возвращает как есть (опыт 3 дек. 2026, agy 1.5.22)
@@ -129,7 +138,7 @@ function connect(hold: Hold, on: { note(method: string, params: any): void; ask(
         if (m.error) w.fail(new Error(String(m.error.message ?? "ошибка agy")));
         else w.done(m.result);
         // ответ на запрос прежнего Host: процесс пережил его подмену посреди хода
-      } else if (m.result) on.orphan(m.result);
+      } else if (m.result || m.error) on.orphan(m);
     }
   });
   // процесса больше нет — ждать ответа некому
@@ -166,9 +175,8 @@ export function agyEngine(a: AgyOpts): Engine {
       if (bin === undefined) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
       const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
-      // файл — Host: пишется при каждом запуске, доступ — только владельцу
-      writeFileSync(login, JSON.stringify(loginOf(a.secret())), { mode: 0o600 });
-      chmodSync(login, 0o600);
+      // файл — Host: сверяется при каждом запуске, доступ — только владельцу
+      put(login, JSON.stringify(loginOf(a.secret())), 0o600);
       // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
       if (o.proxy) writeHooks(a.dir, `${o.proxy}/agy/hook`);
       const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), ...(o.proxy ? ["--cloud_code_endpoint", `${o.proxy}/agy/${encodeURIComponent(o.callsign)}`] : [])];
@@ -216,6 +224,8 @@ export function agyEngine(a: AgyOpts): Engine {
       };
       /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. */
       const called = new Set<string>();
+      /** вызовы хода, которые отклонил человек, и его причина: запись результата такого вызова несёт denied и why */
+      const denied = new Map<string, { why?: string }>();
       function tool(u: any): EngineRecord[] {
         const records: EngineRecord[] = [];
         if (typeof u.toolCallId !== "string") return records;
@@ -229,7 +239,8 @@ export function agyEngine(a: AgyOpts): Engine {
             records.push(...out());
           }
         }
-        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}) });
+        const no = u.status === "failed" ? denied.get(u.toolCallId) : undefined;
+        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
@@ -246,6 +257,7 @@ export function agyEngine(a: AgyOpts): Engine {
         busy = false;
         joined = false;
         called.clear();
+        denied.clear();
         pump();
       }
 
@@ -270,11 +282,19 @@ export function agyEngine(a: AgyOpts): Engine {
           if (busy) emit({ state: "busy" });
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
-          if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          if (pick) {
+            // отказ человека дошёл до agy своим вариантом: запись результата этого вызова назовёт его и причину
+            if (answer.behavior === "deny" && "by" in answer && typeof call.toolCallId === "string") denied.set(call.toolCallId, answer.why ? { why: answer.why } : {});
+            return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          }
           emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
           return { outcome: { outcome: "cancelled" } };
         },
-        orphan: (result) => { if (busy && typeof result.stopReason === "string") finish(result.stopReason, result.usage); },
+        // ход прежнего Host кончился: итогом — как свой; ошибкой — тоже как свой. Ошибка без подхваченного хода — не о ходе
+        orphan: ({ result, error }) => {
+          if (error) { if (joined) finish("error", undefined, String(error.message ?? "ошибка agy")); }
+          else if (busy && typeof result.stopReason === "string") finish(result.stopReason, result.usage);
+        },
       });
 
       /** Следующее сообщение — в ход: agy ведёт один ход разом, остальные ждут его конца. */

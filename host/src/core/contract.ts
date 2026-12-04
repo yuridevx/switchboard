@@ -105,7 +105,13 @@ export type Ctx = {
   signal: AbortSignal;
 };
 
-export type PermissionResult = { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
+/** Решение о вызове инструмента. Отказ: why — причина словами человека, который отклонил вызов; cancelled — вопрос снят остановкой хода,
+ *  человек не отвечал; ни того ни другого — отказал не человек (модуля вопросов нет или он упал), message — причина. Что сказать харнесу, знает его движок. */
+export type PermissionResult =
+  | { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] }
+  | { behavior: "deny"; cancelled: true }
+  | { behavior: "deny"; by: "human"; why?: string }
+  | { behavior: "deny"; message: string };
 export type DecideOpts = { tool: string; toolUseID: string; signal: AbortSignal; title?: string; description?: string; suggestions?: unknown[]; blockedPath?: string; decisionReason?: unknown };
 
 /** Модуль Host. У имени запроса, кадра и ключа документа один хозяин: два — Host не стартует. */
