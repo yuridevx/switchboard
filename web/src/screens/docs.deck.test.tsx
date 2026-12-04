@@ -7,7 +7,7 @@
 // странице, и сообщения «от страницы» идут от её окна.
 import { docBook, docSay, message, type Part, ticketList } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -19,23 +19,23 @@ vi.hoisted(() => {
 });
 
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { useUi } from "../common.tsx";
 import { Steps } from "../shell/Page.tsx";
 import { Shell } from "../shell/Shell.tsx";
-import { useFleet } from "../store/fleet.ts";
 import { Docs } from "./Docs.tsx";
 import { cardsOf } from "./docs/deck.tsx";
 
 let mock: Mock;
-let link: { close(): void } | null = null;
 const At = () => { const l = useLocation(); return <output data-testid="at">{l.pathname}</output>; };
 const at = () => screen.getByTestId("at").textContent;
 const DOCS = ["docs/:project?", "docs/:project/at/*", "docs/:project/page/:page", "docs/:project/tag/:tag"];
 function wrap(ui: ReactNode, to: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[to]}><At />{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
+  reads.clear(); // каждая отрисовка страницы теста читает заново
+  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}><At />{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 /** Экран «Документы» — теми же адресами, что в приложении. */
 const docs = (to: string) => wrap(
@@ -94,10 +94,7 @@ async function card(id: string) {
 beforeEach(async () => {
   apiModule.connect();
   mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт; связь остаётся — страница видит, как меняются сессии
-  await waitFor(() => new Promise<void>((done) => {
-    link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) });
-  }));
+  await pageUp();
   localStorage.clear();
   // значения устройства живут и в памяти страницы: чистка хранилища их не сбрасывает
   setLocal("docs.md.source", false);
@@ -106,7 +103,7 @@ beforeEach(async () => {
   setLocal("docs.sent.bot", {});
   useUi.setState({ inspector: false });
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
 describe("эталоны «Разбор карточками» — слово о карточке", () => {
   // чьё: тикет pmx6r0757-102 программы «качество по модулям»

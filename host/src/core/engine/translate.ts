@@ -50,6 +50,11 @@ const usageOf = (u: Record<string, any> | undefined): Usage | undefined => {
   return { in: u.input_tokens, out: u.output_tokens ?? 0, ...given({ cached: u.cache_read_input_tokens, written: u.cache_creation_input_tokens, ttl }) } as Usage;
 };
 
+/** Номера строк, которыми Claude Code размечает прочитанный файл: в записи результата чтения — текст файла без них. */
+const LINE_NUMBER = /^\s*\d+[→\t]/gm;
+/** Размечен ли текст: разметка начинается с первой строки; текст без неё (сообщение харнеса, таблица с числами) остаётся как есть. */
+const NUMBERED = /^\s*\d+[→\t]/;
+
 /* Служебные вставки Claude Code во вводе: это не реплики разговора. */
 const COMMAND = /<command-name>|<command-message>/;
 const STDOUT = /^\s*<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/;
@@ -78,8 +83,11 @@ const TASK_END: Record<string, "done" | "failed" | "stopped"> = { completed: "do
 const endOf = (status: unknown) => TASK_END[String(status)] ?? "gone";
 const over = (status: unknown) => !!status && status !== "running" && status !== "pending";
 
-/** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт. */
-export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now) {
+/** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
+ *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
+export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined) {
+  /** род вызова по его номеру — до его результата: по роду результат чтения отличается от вывода команды и поиска */
+  const kinds = new Map<string, Action>();
   /** Последняя запись ответа каждого потока (основной разговор — "", субагент — номер его вызова) ждёт конца вызова модели: итоговые токены вызова
    *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа; after — результаты
    *  инструментов, пришедшие до конца вызова (процесс исполняет инструмент, не дожидаясь конца ответа): они идут за записью, счёт у ответа один. */
@@ -113,7 +121,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       if (b.type === "text" && b.text) return [{ t: "text", text: b.text }];
       if (b.type === "thinking" && b.thinking) return [{ t: "think", text: b.thinking }];
       if ((b.type === "tool_use" || b.type === "server_tool_use" || b.type === "mcp_tool_use") && b.id && b.name) {
-        return [{ t: "call", id: b.id, tool: b.name, ...claudeCall(b.name, b.input ?? {}) }];
+        const call = claudeCall(b.name, b.input ?? {});
+        kinds.set(b.id, call.kind);
+        return [{ t: "call", id: b.id, tool: b.name, ...call }];
       }
       return [];
     });
@@ -131,9 +141,16 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   function user(m: any, key: string, under: { under?: string }, live: Live[]): EngineRecord[] {
     const content = m.message?.content;
     if (m.isCompactSummary) return [...release(key), ...mark(summaryText(resultText(content)) || undefined)];
-    const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] =>
-      b.type === "tool_result" && b.tool_use_id ? [{ kind: "tool", id: b.tool_use_id, text: resultText(b.content), ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...under }] : [],
-    );
+    const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] => {
+      if (b.type !== "tool_result" || !b.tool_use_id) return [];
+      const read = kinds.get(b.tool_use_id) === "read" && !b.is_error;
+      kinds.delete(b.tool_use_id);
+      const raw = resultText(b.content);
+      const text = read && NUMBERED.test(raw) ? raw.replace(LINE_NUMBER, "") : raw;
+      // отказ человека — по его решению об этом вызове; остальные ошибки — без него
+      const no = b.is_error ? denied(b.tool_use_id) : undefined;
+      return [{ kind: "tool", id: b.tool_use_id, text, ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}), ...under }];
+    });
     // вызов модели ещё идёт: результат ждёт за записью ответа — следующего её блока или конца вызова
     const open = held.get(key);
     if (results.length && open) return open.after.push(...mark(), ...results), [];
