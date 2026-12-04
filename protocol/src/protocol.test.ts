@@ -181,13 +181,14 @@ describe("инструменты: одна таблица для страниц�
   });
   // чьё: тикет «session.call: форма ответа по методу»
   it("session.call: у каждого метода входа — форма ответа; методов 17, сведений о разговоре и заголовка среди них нет", () => {
-    const methods = (contract.request("session.call")!.input as z.ZodObject<{ method: z.ZodEnum }>).shape.method.options;
+    const methods = Object.keys(CALL_REPLY) as SdkMethod[];
+    const input = contract.request("session.call")!.input;
     expect(methods).toHaveLength(17);
-    for (const method of methods) expect(CALL_REPLY[method as SdkMethod], method).toBeDefined();
+    for (const method of methods) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(true);
     for (const method of TOOL_METHODS) expect(methods).toContain(method);
-    for (const gone of ["renameSession", "getSessionInfo"]) expect(methods).not.toContain(gone);
+    for (const method of ["renameSession", "getSessionInfo"]) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(false);
     // семь действий без данных — одна пустая форма; у действия с данными пустой ответ форму не проходит
-    expect(methods.filter((m) => CALL_REPLY[m as SdkMethod].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "reload", "sideQuestion", "taskStop", "tasks"]);
+    expect(methods.filter((m) => CALL_REPLY[m].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "reload", "sideQuestion", "taskStop", "tasks"]);
   });
   // слово пользователя 16 нояб.: ping раз в 10 с у всех компонентов — молчаливый обрыв (сеть не подтверждает, закрытия нет) виден за 20 с
   it("молчаливый обрыв: ping каждые 10 с, pong держит соединение; без единого сообщения до следующего ping — «нет связи» и новое соединение", () => {
