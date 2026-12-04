@@ -65,6 +65,8 @@ const SCHEMA = [
   // о чём разговор сессии поста: последний выданный ей тикет и его предмет — по ним решается «заново» и свой предмет в очереди
   "CREATE TABLE IF NOT EXISTS talks (session TEXT PRIMARY KEY, n INTEGER NOT NULL, key TEXT)",
   // работа темы → этап цикла, на котором она стоит, круг и время входа на этап; у тикета без цикла строки нет
+  // тикет, который проверка вернула автору с замечаниями: строка уходит с первой записью автора (версия документа, сайт) или с его «сдал»
+  "CREATE TABLE IF NOT EXISTS returned (n INTEGER PRIMARY KEY)",
   "CREATE TABLE IF NOT EXISTS works (n INTEGER PRIMARY KEY, stage TEXT NOT NULL, round INTEGER NOT NULL, entered INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
@@ -288,6 +290,7 @@ async function bounce(env: Env, w: Outside, fleet: string, project: string, def:
   ]);
   const s = got[0]![0] as unknown as Stored | undefined;
   if (!s) return false;
+  if (outcome === "bad" && s.state !== "stop") await d.run("INSERT OR IGNORE INTO returned (n) VALUES (?)", n);
   await trail(env, w, fleet, project, s, s.state === "stop" ? "stop" : "back", FACTORY, text, { from });
   if (s.state === "stop") {
     await fell(env, w, fleet, project, def, s, FACTORY, now);
@@ -633,13 +636,14 @@ async function decide(env: Env, fleet: string, project: string, def: FactoryDef 
 
 /* ===== Проверяющие ===== */
 
-/** Что держит «сдал» сессии: событие работы «сдал» заводит свои проверки, потом читаются проверки тикета без итога. Ответ: open — их
- *  номера, stuck — номер вставшей; держать нечему — null. */
-async function checking(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, was: Stored, by: string, note: string, trace: string): Promise<{ open: number[]; stuck?: string } | null> {
+/** Что держит «сдал» сессии: событие работы «сдал» заводит свои проверки, потом читаются проверки тикета без итога. disagree — автор
+ *  не согласен с замечаниями и сдаёт то же самое: новых проверок события «сдал» нет. Ответ: open — их номера, stuck — номер вставшей;
+ *  держать нечему — null. */
+async function checking(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, was: Stored, by: string, note: string, trace: string, disagree: boolean): Promise<{ open: number[]; stuck?: string } | null> {
   const names = (def?.on ?? []).filter(holds).map((r) => r.name);
   if (!names.length) return null;
   const id = idOf(project, was.n);
-  await worked(env, w, fleet, { project, when: "done", author: by, key: id, text: `Сдан тикет ${id}: ${was.title}${note ? `\nЗаметка «сдал»: ${note}` : ""}\nТекст тикета и его заметки — ticket_list {"ticket":"${id}"}.`, trace });
+  if (!disagree) await worked(env, w, fleet, { project, when: "done", author: by, key: id, text: `Сдан тикет ${id}: ${was.title}${note ? `\nЗаметка «сдал»: ${note}` : ""}\nТекст тикета и его заметки — ticket_list {"ticket":"${id}"}.`, trace });
   const open = await db(env, fleet, project).all<{ n: number; state: TicketState }>(
     "SELECT c.n, c.state FROM parents p JOIN tickets c ON c.n = p.n WHERE p.parent = ? AND c.state <> 'done' AND c.rule IN (SELECT value FROM json_each(?)) ORDER BY c.n", was.n, JSON.stringify(names),
   );
@@ -824,13 +828,15 @@ export async function worked(env: Env, w: Outside, fleet: string, e: { project: 
   if (!a) return [];
   const post = postOf(a.def.posts, e.author)?.name;
   const rules = a.def.on.filter((r) => r.when === e.when && r.to !== post && (!r.kinds || (e.kind !== undefined && r.kinds.includes(e.kind))) && (!r.posts || (post !== undefined && r.posts.includes(post))));
-  if (!rules.length) return [];
   const d = db(env, fleet, e.project);
   const now = Date.now();
   const held = kindOf(e.author) === "session" ? await d.first<Pick<Stored, "n" | "by" | "rule" | "key">>("SELECT n, by, rule, key FROM tickets WHERE state = 'work' AND session = ? LIMIT 1", e.author) : null;
   // тикет с замечаниями проверки (его завела фабрика автору без тикета) держит проверки только своего предмета: другой документ,
   // положенный той же сессией, — не его работа, иначе чужие замечания вернут и поставят его
   const up = held && (e.when === "done" || !(held.by === FACTORY && !held.rule && held.key !== e.key)) ? held : null;
+  // автор положил запись после возврата с замечаниями: его «сдал» — уже не несогласие, сверка пойдёт заново
+  if (up && e.when !== "done") await d.run("DELETE FROM returned WHERE n = ?", up.n);
+  if (!rules.length) return [];
   const text = `${e.text}\nАвтор: ${e.author}.\nПрочитай названное сама и отдай замечания вердиктом: ticket_set {ticket, verdict: "done", problems: [{at — где, text — что не так, что сделать и зачем}]}; замечаний нет — verdict "done" без problems. Сама ничего не правь.`;
   const ids: string[] = [];
   for (const rule of rules) {
@@ -1073,7 +1079,7 @@ export const factory: Module = {
       // тикет проверки — тикет правила с событием работы: его «сдал» несёт замечания автору
       const rule = def?.on.find((r) => r.name === was.rule && r.when);
       if (i.problems && !(rule && i.verdict === "done")) throw new Refusal("bad_input", "problems — замечания проверяющего: их несёт только «сдал» тикета проверки");
-      const note = [i.note, i.problems && problemsText(rule!.name, i.problems)].filter(Boolean).join("\n");
+      let note = [i.note, i.problems && problemsText(rule!.name, i.problems)].filter(Boolean).join("\n");
       const { move, planned } = mover(ctx.env, ctx.fleet, project, def, was, by, now);
       /** Отказ, если пришедшему это с тикетом нельзя. */
       const no = (act: TicketAct) => {
@@ -1101,7 +1107,14 @@ export const factory: Module = {
         }
         // «сдал» сессии ждёт проверяющих её работы: сначала проверки события «сдал», потом — есть ли у тикета проверки без итога.
         // Проверка встала — тикет встаёт следом; идут — спит с отложенным «сдал»; тикет самой проверки никто не проверяет
-        const held = i.verdict === "done" && kindOf(by) === "session" && !rule ? await checking(ctx.env, w, ctx.fleet, project, def, was, by, note, ctx.trace) : null;
+        // «сдал» тикета, который проверка вернула с замечаниями, без новой записи автора: он не согласен — новой сверки нет, тикет закрыт;
+        // строка истории «disagree» считает такие закрытия — ложные замечания проверок
+        const disagree = i.verdict === "done" && kindOf(by) === "session" && !rule && !!(await d.first("DELETE FROM returned WHERE n = ? RETURNING n", n));
+        if (disagree) {
+          note = `не согласен${note ? `: ${note}` : ""}`;
+          ctx.after(trail(ctx.env, w, ctx.fleet, project, was, "disagree", by, note));
+        }
+        const held = i.verdict === "done" && kindOf(by) === "session" && !rule ? await checking(ctx.env, w, ctx.fleet, project, def, was, by, note, ctx.trace, disagree) : null;
         if (held?.stuck) ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: "stop", note: `проверка ${held.stuck} встала`, by }, now));
         else if (held) {
           s = await move("state = 'wait', target = ?, session = NULL, until = NULL, start = NULL", [by], "done", note);
