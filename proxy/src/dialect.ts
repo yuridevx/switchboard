@@ -2,9 +2,8 @@
 // и в какой форме сказать харнесу отказ самого прокси. Всё остальное — правила замены, выбор аккаунта, подстановка секрета, вердикт
 // на отказ провайдера и строка журнала — общее: диалект о нём не знает. Новый харнес — ещё одна запись в DIALECTS.
 import type { IncomingMessage } from "node:http";
-import { AGY as AGY_HARNESS } from "../../core/engine/agy.ts";
+import { AGY as AGY_HARNESS, type RuleScope as Scope } from "@sb/protocol";
 import { anthropicError } from "./muse/handle.ts";
-import type { Scope } from "./rules.ts";
 
 type Json = Record<string, any>;
 

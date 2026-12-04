@@ -2,7 +2,6 @@
 // модель просит поиск — результаты уходят ей, и то же сообщение Anthropic идёт дальше.
 import type { ServerResponse } from "node:http";
 import type { Readable } from "node:stream";
-import type { Clock } from "../../../core/clock.ts";
 import { responsesHeaders } from "./headers.ts";
 import { estimateTokens, toMetaRequest } from "./request.ts";
 import { runSearch, type Creds } from "./search.ts";
@@ -95,8 +94,11 @@ export function countTokens(res: ServerResponse, anth: Json, creds: Creds): void
   sendJson(res, 200, { input_tokens: estimateTokens(body) });
 }
 
-/** Вызов модели Meta. gap — что перевод не знает: строкой в журнал Host; clock — часы ядра для такта ping. Ответ — текст отказа, если вызов кончился отказом. */
-export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Clock): Promise<string | undefined> {
+/** Часы такта ping: их даёт тот, кто везёт вызов. */
+export type Ticker = { setInterval(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
+
+/** Вызов модели Meta. gap — что перевод не знает: строкой в журнал; clock — часы для такта ping. Ответ — текст отказа, если вызов кончился отказом. */
+export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Ticker): Promise<string | undefined> {
   /** Отказ — claude конвертом Anthropic; его текст — вызывающему, в строку журнала. */
   const refuse = (e: ReturnType<typeof anthropicError>, headers?: Record<string, string>): string => (sendJson(res, e.status, e.body, headers), e.body.error.message);
   let meta;

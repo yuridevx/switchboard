@@ -9,15 +9,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { READ_MS, Refusal, rewriteGet, within } from "@sb/protocol";
+import { compileRules as compile, READ_MS, Refusal, rewriteGet, within, type ProxyRule as Rule, type RuleHits as Hits, type RuleScope as Scope } from "@sb/protocol";
+import { bytesOf, countTokens, enter, HOOK_SECRET, messages, museVersion, refusalText, send, sendJson, type Entered } from "@sb/proxy";
 import type { Clock } from "../../core/clock.ts";
 import type { HostApi, Module } from "../../core/contract.ts";
 import type { AccountsApi, Answered, Route } from "../accounts/contract.ts";
-import { enter, HOOK_SECRET, type Entered } from "./dialect.ts";
-import { compile, type Hits, type Rule, type Scope } from "./rules.ts";
-import { countTokens, messages, sendJson } from "./muse/handle.ts";
-import { museVersion } from "./muse/headers.ts";
-import { bytesOf, refusalText, send } from "./upstream.ts";
 
 type Json = Record<string, any>;
 const refuse = (word: string, why?: string) => new Refusal(word, why);

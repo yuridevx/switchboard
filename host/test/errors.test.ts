@@ -6,7 +6,7 @@ import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
-import { toMetaRequest } from "../src/modules/proxy/muse/request.ts";
+import { toMetaRequest } from "@sb/proxy";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
 import { sdkKinds } from "../stand/pinned.ts";
 

@@ -1,59 +1,30 @@
-// Правила замены текста запроса к модели: где искать, для каких моделей, что искать (литерал или регулярка RE2), что править
+// Движок правил замены текста запроса к модели: где искать, для каких моделей, что искать (литерал или регулярка RE2), что править
 // (совпадение, строка, абзац, весь блок) и как (заменить, удалить). Правила идут по порядку, каждое — к выходу предыдущего.
+// Движок один на флот: им правит запросы посредник машины и им же проверяется правило на тексте (rules.test). Форма правила — ProxyRule.
 // Модель правил — museclaude; регулярки — re2js: линейное время на длинных промптах, без нативной сборки.
-// Формы тела запроса правила не знают: тексты по областям им подаёт диалект прокси (dialect.ts).
+// Формы тела запроса движок не знает: тексты по областям ему подаёт диалект посредника.
 import { RE2JS } from "re2js";
-
-/** Где лежит текст запроса — область, общая для харнесов: system — промпт и system-сообщения посреди разговора, user, assistant, tool_result — ответ инструмента. */
-export type Scope = "system" | "user" | "assistant" | "tool_result";
-export const SCOPES: Scope[] = ["system", "user", "assistant", "tool_result"];
-
-/**
- * Правило как хранит служба rewrite. on — выключено, только если false.
- * models — шаблоны имени модели запроса (* — любые знаки), пусто — все модели; icase — без учёта регистра.
- * replacement — для replace; у регулярки $1, ${имя} подставляют группы, $$ — знак $.
- */
-export type Rule = {
-  name: string;
-  on?: boolean;
-  scopes: string[];
-  models?: string[];
-  kind: "literal" | "regex";
-  icase?: boolean;
-  unit: "match" | "line" | "paragraph" | "block";
-  action: "replace" | "delete";
-  pattern: string;
-  replacement?: string;
-};
+import type { ProxyRule, RuleScope } from "./contracts/rewrite.ts";
 
 /** Сколько раз сработало правило — по имени. */
-export type Hits = Record<string, number>;
+export type RuleHits = Record<string, number>;
 
-type Compiled = { rule: Rule; re: RE2JS; models: RegExp[] | null; expand: boolean; rep: string };
+type Compiled = { rule: ProxyRule; re: RE2JS; models: RegExp[] | null; expand: boolean; rep: string };
 
-const PARAGRAPH = RE2JS.compile("\\n(?:[ \\t]*\\n)+");
-const LINE = RE2JS.compile("\\n");
+// разделители собираются при первом правиле, а не при загрузке договора: страница и Worker'ы, которым движок не нужен, re2js в сборку не берут
+let seps: { paragraph: RE2JS; line: RE2JS } | undefined;
+const sep = () => (seps ??= { paragraph: RE2JS.compile("\\n(?:[ \\t]*\\n)+"), line: RE2JS.compile("\\n") });
 
 /** Шаблон модели → проверка: * — любые знаки, остальное буквально, без учёта регистра. */
 const glob = (m: string) => new RegExp(`^${m.trim().toLowerCase().split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
 
-function compileOne(rule: Rule): Compiled {
+function compileOne(rule: ProxyRule): Compiled {
   if (!rule.pattern) throw new Error("нечего искать");
   if (!rule.scopes?.length) throw new Error("не выбрано, где искать");
   const source = rule.kind === "regex" ? rule.pattern : RE2JS.quote(rule.pattern);
   const re = RE2JS.compile(source, RE2JS.MULTILINE | (rule.icase ? RE2JS.CASE_INSENSITIVE : 0));
   const models = (rule.models ?? []).filter((m) => m.trim());
   return { rule, re, models: models.length ? models.map(glob) : null, expand: rule.kind === "regex", rep: rule.action === "replace" ? (rule.replacement ?? "") : "" };
-}
-
-/** Ошибка правила словами или пустая строка. */
-export function flawOf(rule: Rule): string {
-  try {
-    compileOne(rule);
-    return "";
-  } catch (e) {
-    return e instanceof Error ? e.message : String(e);
-  }
 }
 
 /** Куски «единица, разделитель, единица, …» по разделителю re. */
@@ -128,14 +99,14 @@ function edit(c: Compiled, text: string): [string, number] {
     case "block":
       return c.re.matcher(text).find() ? [unitReplacement(c, text), 1] : [text, 0];
     case "line":
-      return editUnits(c, split(text, LINE));
+      return editUnits(c, split(text, sep().line));
     case "paragraph":
-      return editUnits(c, split(text, PARAGRAPH));
+      return editUnits(c, split(text, sep().paragraph));
   }
 }
 
 /** Набор правил, готовый к работе. Выключенные и неверные правила не применяются; неверные — в flaws по имени. */
-export function compile(rules: Rule[]) {
+export function compileRules(rules: ProxyRule[]) {
   const ready: Compiled[] = [];
   const flaws: Record<string, string> = {};
   for (const rule of rules) {
@@ -147,7 +118,7 @@ export function compile(rules: Rule[]) {
     }
   }
   /** Один текст: правила его места и модели по порядку; hits копит срабатывания. */
-  function apply(scope: Scope, model: string, text: string, hits: Hits): string {
+  function apply(scope: RuleScope, model: string, text: string, hits: RuleHits): string {
     const id = model.toLowerCase();
     let out = text;
     for (const c of ready) {
@@ -163,8 +134,3 @@ export function compile(rules: Rule[]) {
   return { apply, flaws, empty: ready.length === 0 };
 }
 
-/** Проверка на одном тексте — для редактора: текст после правил и срабатывания. */
-export function applyRules(rules: Rule[], scope: Scope, text: string, model = ""): { after: string; hits: Hits } {
-  const hits: Hits = {};
-  return { after: compile(rules).apply(scope, model, text, hits), hits };
-}

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { capOf, procModel } from "../src/modules/accounts/pair.ts";
-import { encodeSignature, toMetaRequest } from "../src/modules/proxy/muse/request.ts";
+import { encodeSignature, toMetaRequest } from "@sb/proxy";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { seed, secretOf, stand, until, type Stand } from "../stand/index.ts";
 
@@ -373,7 +373,7 @@ void T0;
 describe("канал версии Meta", () => {
   // чьё: код — у ключа с адресом по умолчанию канал тот же, что был константой; дизайн «Проверка всех систем» — адрес выводится из адреса ключа
   it("адрес канала — на сервере из адреса ключа", async () => {
-    const { channelUrl } = await import("../src/modules/proxy/muse/headers.ts");
+    const { channelUrl } = await import("@sb/proxy");
     expect(channelUrl("https://api.meta.ai/v1")).toBe("https://api.meta.ai/muse-code/channels/muse-stable");
     expect(channelUrl("http://127.0.0.1:4100/v1")).toBe("http://127.0.0.1:4100/muse-code/channels/muse-stable");
   });

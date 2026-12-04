@@ -2,8 +2,8 @@
 // обход тела запроса Gemini — на входе диалекта. Источник свойств — нынешнее поведение кода: у каждого эталона пометка «чьё: код».
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
-import { enter } from "../src/modules/proxy/dialect.ts";
-import { compile, type Hits, type Rule, type Scope } from "../src/modules/proxy/rules.ts";
+import { compileRules as compile, type ProxyRule as Rule, type RuleHits as Hits, type RuleScope as Scope } from "@sb/protocol";
+import { enter } from "@sb/proxy";
 
 type Part = Partial<Rule> & Pick<Rule, "unit" | "action" | "pattern">;
 /** Правило области user; kind — литерал, если не сказано иное. */
