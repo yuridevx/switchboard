@@ -60,7 +60,7 @@ export function behind(state, row, want) {
 /** Довести новую сборку до машин флота. remake — части (host, keeper), которые собрать заново, хотя код не менялся.
  *  Итог: номер сборки и номер отката, ревизия назначения, части сборки; сколько сессий было, какие пропали и какие упали.
  *  Сборка не собралась, машина назвала сбой части или машины не встали за предел — ошибка с причиной; судьбу сессий решает тот, кто звал. */
-/** Закреплённые на другой сборке названы в итоге поимённо: на новую сборку они не встали, и шаг их не ждал. */
+/** Машины на связи, закреплённые на другой сборке, названы в итоге поимённо: на новую сборку они не встали, и шаг их не ждал. */
 export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   const call = fleetMust(fleet, device), ask = fleetCall(fleet, device);
   const catalog = await call("builds.list");
@@ -80,7 +80,8 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   // машину, закреплённую на другой сборке, тоже: ей назначена не эта
   const { told, rev } = await call("builds.deploy", { build });
   const waited = told.filter((m) => (catalog.pins[m] ?? build) === build);
-  const pinned = Object.entries(catalog.pins).filter(([, b]) => b !== build).map(([machine, b]) => ({ machine, build: b }));
+  // закреплённые на другой сборке — из машин, чья служба на связи: машина не на связи на сборку не встаёт и без закрепления
+  const pinned = told.filter((m) => (catalog.pins[m] ?? build) !== build).map((machine) => ({ machine, build: catalog.pins[machine] }));
   const want = { rev, ...parts };
   for (const end = Date.now() + ROLL_MS; ; await sleep(2000)) {
     const rows = (await call("fleet.list")).machines;

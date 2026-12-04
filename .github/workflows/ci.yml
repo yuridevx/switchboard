@@ -94,6 +94,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/programs
           key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'package-lock.json', 'protocol/src/contracts/services.ts') }}
+          # файлы ключа меняются чаще версий программ: берётся последний кэш, сборщик качает только версию, которой в нём нет
+          restore-keys: programs-${{ runner.os }}-
       # группа ОС коробки — записываемая пользователю раннера: в ней живут коробка и её Keeper, под ней держатель ведёт группы программ.
       # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
       - run: |
@@ -175,6 +177,8 @@ jobs:
         with:
           path: ${{ runner.temp }}/programs
           key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'package-lock.json', 'protocol/src/contracts/services.ts') }}
+          # файлы ключа меняются чаще версий программ: берётся последний кэш, сборщик качает только версию, которой в нём нет
+          restore-keys: programs-${{ runner.os }}-
       - run: node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
         env:
           SB2_PROGRAMS: ${{ runner.temp }}/programs
