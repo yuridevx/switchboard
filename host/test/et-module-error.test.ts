@@ -2,7 +2,7 @@
 // в этой сессии он выключен — в её строке картины виден как failed, его обработчики и точки больше не зовутся, запрос ему получает
 // отказ словом. В соседней сессии тот же модуль работает. Отказ словом (Refusal) — ответ модуля, а не его ошибка: модуль включён.
 // чьё: устав репозитория, закрытый список веток — «ошибка модуля — модуль выключен, в roster failed»; целевая архитектура, решение 9.
-// Форму «модуль failed» в строке сессии договор ещё не называет: эталон читает её в одном месте — failedIn; хозяин формы — поток 6.
+// Форма в строке сессии — поле договора modulesFailed: эталон читает его в одном месте — failedIn.
 import { afterEach, describe, expect, it } from "vitest";
 import { Refusal } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
@@ -38,8 +38,8 @@ function faulty() {
 
 /** Модули, которые последняя строка сессии, ушедшая в картину, называет сбойными. */
 const failedIn = (callsign: string): string[] => {
-  const row = st!.link.rows(callsign).at(-1)!.row as { modules?: Record<string, string> };
-  return Object.entries(row.modules ?? {}).filter(([, state]) => state === "failed").map(([name]) => name);
+  const row = st!.link.rows(callsign).at(-1)!.row as { modulesFailed?: string[] };
+  return row.modulesFailed ?? [];
 };
 const save = (to: string) => st!.request("points.save", { to });
 
@@ -53,7 +53,7 @@ describe("эталон перехода: ошибка модуля в работ
     expect(await save(A)).toMatchObject({ ok: false, error: "module_failed" });
     expect.soft(failedIn(A), "строка сессии A после ошибки модуля").toEqual([NAME]);
     const next = await save(A);
-    expect.soft([next.ok, typeof next.error], "следующий запрос модулю в сессии A").toEqual([false, "string"]);
+    expect.soft([next.ok, next.error], "следующий запрос модулю в сессии A").toEqual([false, "module_failed"]);
     expect.soft(f.calls.request[A], "обработчик в сессии A после ошибки не вызван").toBe(1);
     expect.soft([(await st.proc(A).point("UserPromptSubmit", prompt)).texts, f.calls.point[A] ?? 0], "точка модуля в сессии A").toEqual([[], 0]);
     // соседняя сессия: тот же модуль отвечает на запрос и на точку
@@ -72,7 +72,7 @@ describe("эталон перехода: ошибка модуля в работ
     expect.soft(failedIn(A), "строка сессии A после ошибки модуля").toEqual([NAME]);
     expect.soft([(await st.proc(A).point("UserPromptSubmit", prompt)).texts, f.calls.point[A]], "следующая точка модуля в сессии A").toEqual([[], 1]);
     const next = await save(A);
-    expect.soft([next.ok, typeof next.error, f.calls.request[A] ?? 0], "запрос модулю в сессии A").toEqual([false, "string", 0]);
+    expect.soft([next.ok, next.error, f.calls.request[A] ?? 0], "запрос модулю в сессии A").toEqual([false, "module_failed", 0]);
     expect(await save(B)).toMatchObject({ ok: true, result: { point: `p-${B}` } });
     expect((await st.proc(B).point("UserPromptSubmit", prompt)).texts).toEqual([`точка ${B}`]);
     expect(failedIn(B)).toEqual([]);
