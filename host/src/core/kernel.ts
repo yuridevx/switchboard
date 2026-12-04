@@ -684,8 +684,8 @@ export class Kernel {
     // один разговор харнеса — одна сессия: занятый продолжается только копией
     const holder = mem && (!copy || !this.engine(spec).copies) ? [...this.sessions.values()].find((x) => x.rec.sessionId === mem.id) : undefined;
     if (holder) throw new Refusal("conversation_taken", `разговор ${mem!.id} ведёт ${holder.callsign}`);
-    // заголовок до первого слова SDK: из документа, иначе начало первой задачи
-    const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);
+    // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
+    const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
     const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };

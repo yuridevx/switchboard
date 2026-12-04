@@ -217,7 +217,6 @@ export function coreModule(k: Kernel): Module {
       if (patch.title !== undefined) {
         // заголовок живёт в файле разговора: файла ещё нет — он встанет с первым процессом
         await sdk(view, "renameSession", patch.title).catch((e: unknown) => ctx.log.warn("title", { callsign: to, why: (e as Error).message }));
-        s.rec.title = patch.title;
       }
       const before = { spec: s.rec.spec, cwd: s.rec.cwd };
       s.rec.spec = { ...s.rec.spec, ...patch };

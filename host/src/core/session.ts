@@ -128,9 +128,15 @@ export class Session {
 
   // ───────────────────────── строка ─────────────────────────
 
+  /** Заголовок сессии: имя из документа, а у не названной в нём — заголовок записи. Хранится каждый в одном месте, строка и харнес берут отсюда. */
+  get title(): string | undefined {
+    return this.rec.spec.title ?? this.rec.title;
+  }
+
   /** Строка сессии в картине: поля ядра и вклады модулей. */
   row(): SessionRow {
-    const { serial, callsign, spec, by, since, last, error, title } = this.rec;
+    const { serial, callsign, spec, by, since, last, error } = this.rec;
+    const title = this.title;
     // ведущий пары — тот, у кого эта сессия записана ведомым
     const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
     return {
@@ -291,7 +297,7 @@ export class Session {
     this.run = run;
     try {
       run.wire = this.engine.start({
-        id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(rec.title ? { title: rec.title } : {}),
+        id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
         ...(rec.history ? { history: rec.history } : {}),
         ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
         ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
