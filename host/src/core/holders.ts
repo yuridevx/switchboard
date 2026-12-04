@@ -80,12 +80,15 @@ export class Hold extends EventEmitter {
   /** курсор хозяина: последний обработанный кусок. До приветствия — тот, что дало ядро; дальше его двигает ack */
   private cursor: HoldCursor | undefined;
   private lost = "";
+  /** процесс взят, только чтобы его снять: вывод никому не нужен — приветствие курсором не судится, куски не разбираются, выход отдаётся */
+  private reap: boolean;
 
-  constructor(id: string, file: Promise<HoldFile>, clock: Clock, cursor?: HoldCursor) {
+  constructor(id: string, file: Promise<HoldFile>, clock: Clock, cursor?: HoldCursor, reap = false) {
     super();
     this.id = id;
     this.clock = clock;
     this.cursor = cursor;
+    this.reap = reap;
     this.hello = new Promise((r) => (this.greeted = r));
     this.exited = new Promise((resolve) => {
       this.finish = (x) => {
@@ -140,9 +143,10 @@ export class Hold extends EventEmitter {
         const g = HoldGreet.safeParse(JSON.parse(utf8(data)));
         if (!g.success || g.data.proto !== HOLD.proto) return this.refuse("proto", `приветствие держателя не по договору: ${utf8(data)}`);
         if (g.data.pid !== f.pid || g.data.start !== f.start) return this.refuse("bad_key", `приветствие называет процесс ${g.data.pid} и старт ${g.data.start}, запись — ${f.pid} и ${f.start}`);
-        const adopted = holdAdopt(this.cursor, g.data);
+        const adopted = this.reap ? { start: g.data.start, seen: g.data.acked } : holdAdopt(this.cursor, g.data);
         if (adopted === "lost") return this.refuse("lost", `держатель подтвердил вывод по кусок ${g.data.acked}, а курсор хозяина — ${this.cursor?.start === g.data.start ? this.cursor.seen : "нет"}: обработанное потеряно`, true);
-        this.cursor = adopted;
+        // копия: курсор ядра меняет только ядро
+        this.cursor = { ...adopted };
         take = holdReader(g.data.acked);
         this.in = g.data.in;
         for (const b of this.waiting.splice(0)) sock.write(b);
@@ -158,7 +162,7 @@ export class Hold extends EventEmitter {
       if (was === "gap") return this.refuse("bad_seq", `единица вывода ${unit.seq} не следующая по порядку`, true);
       if (exit) this.exitSeq = exit.seq;
       // отвод — раньше stdout: читатель stdout получит кусок, о котором отвод уже знает
-      if (was === "take" && !exit && this.onUnit(unit.seq, unit.bytes) !== false) this.stdout.write(Buffer.from(unit.bytes));
+      if (was === "take" && !exit && !this.reap && this.onUnit(unit.seq, unit.bytes) !== false) this.stdout.write(Buffer.from(unit.bytes));
       // обработанное прежним Host пришло снова: подтверждается, как только дошла единица с номером курсора, — раньше подтверждение гонялось бы с повтором
       if (was === "skip" && unit.seq === seen) this.ack(seen);
       // выход, который прежний Host уже сохранил, процесса не возвращает: сессия узнаёт о нём так же
@@ -246,8 +250,8 @@ export class Holders {
 
   records = (): HoldSeen[] => this.api.records();
 
-  private keep(id: string, file: Promise<HoldFile>, cursor?: HoldCursor): Hold {
-    const h = new Hold(id, file, this.clock, cursor);
+  private keep(id: string, file: Promise<HoldFile>, cursor?: HoldCursor, reap = false): Hold {
+    const h = new Hold(id, file, this.clock, cursor, reap);
     this.held.add(h);
     void h.exited.then(() => this.held.delete(h));
     return h;
@@ -262,7 +266,8 @@ export class Holders {
     return this.keep(id, r?.file ? Promise.resolve(r.file) : Promise.reject(new Error(r?.off ? `${r.off.word} — ${r.off.why}` : "unknown_id")), cursor);
   }
 
-  connect = (file: HoldFile): Hold => this.keep(file.id, Promise.resolve(file));
+  /** Взять процесс, чтобы его снять: курсора нет и не нужен — выход придёт с номером, его подтверждает снявший. */
+  connect = (file: HoldFile): Hold => this.keep(file.id, Promise.resolve(file), undefined, true);
 
   close(): void {
     for (const h of this.held) h.detach();

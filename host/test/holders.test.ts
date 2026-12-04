@@ -76,8 +76,8 @@ const wire = async (): Promise<Wire> => {
   return w;
 };
 /** Клиент у держателя теста; что он отдал в stdout — в out. */
-const client = (file: HoldFile, o: { clock?: FakeClock; cursor?: { start: number; seen: number } } = {}) => {
-  const h = new Hold(file.id, Promise.resolve(file), o.clock ?? new FakeClock(), o.cursor);
+const client = (file: HoldFile, o: { clock?: FakeClock; cursor?: { start: number; seen: number }; reap?: boolean } = {}) => {
+  const h = new Hold(file.id, Promise.resolve(file), o.clock ?? new FakeClock(), o.cursor, o.reap);
   holds.push(h);
   const out: string[] = [];
   const units: Array<[number, string]> = [];
@@ -237,6 +237,24 @@ describe("клиент держателя: вывод, подтверждени�
     expect(await gap.h.exited).toMatchObject({ code: null, word: "bad_seq" });
     await until(() => b.got.length === 2, "«убей» у держателя");
     expect([b.said().at(-1), gap.out]).toEqual([F.kill, []]);
+  });
+
+  // чьё: замечание хозяйки клиента к тикету pmx6r0757-65 — снятие процесса без сессии не судит приветствие курсором
+  it("процесс взят, чтобы снять: держатель уже подтверждал вывод, курсора нет — не lost; куски не разбираются, выход приходит с номером и ждёт подтверждения", async () => {
+    const w = await wire();
+    const { h, out, units } = client(w.file, { reap: true });
+    await until(() => w.got.length === 1, "ключ у держателя");
+    w.greet({ acked: 5 });
+    await h.hello;
+    h.destroy();
+    await until(() => w.got.length === 2, "«убей» у держателя");
+    w.unit(6, "хвост\n");
+    w.exit({ seq: 7, code: null, signal: "SIGKILL", stderr: "", left: 0 });
+    expect(await h.exited).toMatchObject({ signal: "SIGKILL", seq: 7 });
+    expect([out, units, w.closed]).toEqual([[], [], false]);
+    h.ack(7);
+    await until(() => w.closed, "соединение закрыто хозяином");
+    expect(w.said().slice(1)).toEqual([F.kill, `${F.ack}7`]);
   });
 
   it("выход — последняя нумерованная единица: соединение живёт до подтверждения его номера; слово держателя и остаток группы — в выходе", async () => {
