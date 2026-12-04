@@ -95,7 +95,7 @@ export interface SessionApi {
   /** отметка в разговоре: событие, которое ведёт модуль */
   mark(m: MarkOf): void;
   /** итог вызова модели этой сессии — его сообщает тот, кто вёл вызов к провайдеру: аккаунт встаёт в запись ответа модели */
-  called(c: { account?: string; status: number; why?: string }): void;
+  called(c: { account?: string }): void;
 }
 
 export type Ctx = {

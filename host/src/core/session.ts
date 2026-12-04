@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
-import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
+import type { InputOpts, Module, SessionApi } from "./contract.ts";
 import type { CallMethod, Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
@@ -15,7 +15,6 @@ const STEP_MS = 30_000;
 const RESTART_MS = 6 * 3_600_000;
 const isBusy = (s: unknown) => s === "busy" || s === "waiting";
 
-export type { Launch };
 /** Один запуск процесса. wire — процесс у движка; seen — состояние от харнеса, пришедшее до готовности. */
 type Run = { wire: Wire; hold: Promise<Hold>; done: Promise<Exit>; opened: Promise<void>; ready: boolean; closing: boolean; seen?: SessionState };
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. */
@@ -50,7 +49,7 @@ export class Session {
    *  в том числе при новом Host */
   private waiting: Map<string, Waiting>;
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
-  private lastCall: { account?: string; status: number; why?: string } | undefined;
+  private lastCall: { account?: string } | undefined;
   private views = new Map<Module, SessionApi>();
 
   constructor(k: Kernel, rec: CoreRecord) {
@@ -625,11 +624,4 @@ export class Session {
     await this.stop();
     this.k.forget(this);
   }
-
-  /** Host уходит: соединение с держателем снимается ядром, процесс живёт. */
-  get running(): boolean {
-    return !!this.run;
-  }
 }
-
-export type { QueryPart };

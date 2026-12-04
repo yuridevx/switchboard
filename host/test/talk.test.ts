@@ -72,7 +72,7 @@ describe("запись разговора", () => {
     const caller: Module = { name: "stand-caller", start: (h) => void (host = h) };
     st = await stand({ modules: [chat(), caller] });
     await st.open("site");
-    const called = (account: string) => host.session("site@laptop")!.called({ account, status: 200 });
+    const called = (account: string) => host.session("site@laptop")!.called({ account });
     // ответ и конец его вызова: запись ответа встаёт, когда вызов кончился
     const answer = (n: number) => {
       st!.proc("site@laptop").send({ type: "assistant", uuid: `a${n}`, message: { id: `msg_${n}`, model: "claude-fable-5-2", content: [{ type: "text", text: `ответ ${n}` }] } });
