@@ -281,7 +281,7 @@ func fakeHost(mainTs string) {
 	case "session":
 		if !fileExists(filepath.Join(os.Getenv("SB_HOME"), "procs", sessID+".json")) {
 			me, _ := os.Executable()
-			if _, err := spawnHolder(os.Getenv("SB_HOLDER"), []string{"--id", sessID, "--owner", "host", "--", me, "app"}, os.Environ(), time.Hour); err != nil {
+			if _, err := spawnHolder(os.Getenv("SB_HOLDER"), []string{"--id", sessID, "--owner", "host", "--program", "claude,1," + me, "--", me, "app"}, os.Environ(), time.Hour); err != nil {
 				fmt.Fprintln(os.Stderr, "держатель сессии: "+err.Error())
 				os.Exit(1)
 			}

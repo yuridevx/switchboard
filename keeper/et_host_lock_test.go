@@ -70,8 +70,20 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 	if hostPart(k).State != "ready" || len(host.Programs) == 0 || host.Programs[0].Path != file("2") {
 		t.Fatalf("Host не встал под держателем новой версии: %+v: %s", host, journalText(s.home))
 	}
+	// ещё одна смена версии: одна и та же чистка оставляет папку, из которой идёт держатель сессии, и убирает папку, из которой не идёт никто
+	s.f.setPlan(plan("3"))
+	s.done()
+	if host, _ = heldOf(s.home, "host"); hostPart(k).State != "ready" || len(host.Programs) == 0 || host.Programs[0].Path != file("3") {
+		t.Fatalf("Host не встал под держателем версии 3: %+v: %s", host, journalText(s.home))
+	}
+	if s.n("cleanup_held") != 0 {
+		t.Fatal("чистка остановлена целиком, а не удержала одну папку: " + journalText(s.home))
+	}
 	if !fileExists(file("1")) || !alive(sess.Pid) {
 		t.Fatal("папка прежней версии holder удалена при живом держателе сессии из неё: " + journalText(s.home))
+	}
+	if fileExists(filepath.Dir(file("2"))) {
+		t.Fatal("папка версии holder, из которой никто не идёт, осталась: " + journalText(s.home))
 	}
 	o, _ := attachHeld(t, sess)
 	putFrame(o.c, wire.WireHoldFrameClose, nil)
@@ -84,7 +96,7 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 		t.Fatal("держатель сессии не вышел после подтверждённого выхода процесса")
 	}
 	s.done()
-	if fileExists(filepath.Dir(file("1"))) || !fileExists(file("2")) {
+	if fileExists(filepath.Dir(file("1"))) || !fileExists(file("3")) {
 		t.Fatal("папка прежней версии holder осталась после выхода её держателя — или убрана папка версии плана: " + journalText(s.home))
 	}
 }
