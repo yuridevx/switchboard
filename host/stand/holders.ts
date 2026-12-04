@@ -175,6 +175,8 @@ export class FakeHolders implements HolderApi {
   ops: Array<Record<string, unknown>> = [];
   /** запуски держателей */
   spawns: Array<{ id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
+  /** следующий процесс agy молчит на session/new: ответ — по его releaseNew() */
+  agyHoldNew = false;
   /** столько следующих spawn — процессы, которые не ответят на initialize */
   failInitNext = 0;
   /** метка нынешней загрузки: её несут записи новых держателей, с ней Host сверяет записи */
@@ -252,6 +254,8 @@ export class FakeHolders implements HolderApi {
     this.ops.push({ op: "spawn", id });
     if (s.command === AGY_BIN) {
       const a = await new FakeAgy(this, id, ++this.pids, { ...s, serial: s.id }).listen();
+      a.holdNew = this.agyHoldNew;
+      this.agyHoldNew = false;
       this.agys.set(id, a);
       signal();
       return a.file as HoldFile;

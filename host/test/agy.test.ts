@@ -83,6 +83,24 @@ describe("движок agy", () => {
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
     expect(s.rec.sessionId).toBe(agy.sid);
+    expect(st!.journal().filter((l) => l.msg === "agy.tools_late")).toEqual([]);
+  });
+
+  // чьё: факт опыта 4 дек. 2026 (agy 1.5.23, тикет «сессия agy не знает инструмент флота на первом ходу»): agy ждёт серверы инструментов
+  // в session/new не дольше 5 с и открывает разговор без них, сигнала о приходе инструментов в ACP нет
+  it("agy открывал разговор дольше предела ожидания серверов инструментов: сессия открыта, в журнале строка agy.tools_late со сроком", async () => {
+    await fleet();
+    st!.holders.agyHoldNew = true;
+    const opening = st!.open("site", GEMINI);
+    await until(() => st!.agy(CS)?.of("session/new").length === 1, "agy получил session/new");
+    st!.clock.advance(5_000);
+    st!.agy(CS).releaseNew();
+    const { s } = await opening;
+    await st!.agy(CS).settle();
+    expect(s.rec.sessionId).toBe(st!.agy(CS).sid);
+    expect(st!.journal().filter((l) => l.msg === "agy.tools_late").map((l) => [l.level, l.callsign, l.why])).toEqual([
+      ["warn", CS, "agy открывал разговор 5000 мс — дольше 5 с ожидания серверов инструментов: их инструменты дойдут до него после открытия, вызов до того он отклонит как unknown tool"],
+    ]);
   });
 
   // чьё: слово пользователя 2 дек. — «протокол записи истории универсальный»; дизайн «Gemini во флоте», эталон 2 «тот же ход записями от любого харнеса»
