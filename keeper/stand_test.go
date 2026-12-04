@@ -1110,6 +1110,20 @@ func (s *stand) reboot(k *ranKeeper) *stranger {
 	return &stranger{ln: ln, port: h.Port}
 }
 
+// fakeRecord — рычаг «запись-заготовка»: файл procs/<name>, написанный тестом, а не держателем. Номера процессов в ней — не процессы
+// стенда, поэтому файл убирается раньше уборки стенда: она снимает процессы записей и ждёт их выхода.
+func fakeRecord(t *testing.T, home, name string, v any) string {
+	t.Helper()
+	file := filepath.Join(home, "procs", name)
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	b, _ := json.Marshal(v)
+	if err := os.WriteFile(file, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(file) })
+	return file
+}
+
 // prevBoot — метка прежней загрузки ОС в записях после рычага reboot: нынешней она не равна.
 const prevBoot = "prev-boot"
 
@@ -1137,9 +1151,14 @@ func heldOf(home, id string) (heldFile, bool) {
 	return heldFile{}, false
 }
 
-// killHolders — убрать за стендом: держатели и их процессы; возврат — когда вышли: ОС отпускает файлы папки.
+// killHolders — убрать за стендом: держатели и их процессы; возврат — когда вышли: ОС отпускает файлы папки. Уборка трогает только
+// своё — записи, которые писал держатель стенда в эту загрузку: запись-заготовку тест кладёт рычагом fakeRecord, тот убирает её раньше;
+// запись прежней загрузки (рычаг reboot) пропускается — её процессы стенд уже снял, их номера ОС могла отдать чужим процессам.
 func killHolders(home string) {
 	for _, h := range heldFiles(home) {
+		if h.Boot != "" && h.Boot != hold.Boot() {
+			continue
+		}
 		for _, pid := range []int64{h.Pid, h.Holder} {
 			if p, err := os.FindProcess(int(pid)); err == nil {
 				p.Kill()
