@@ -118,6 +118,8 @@ describe("ядро Host", () => {
     expect(st.holders.procs.get("site@laptop")).toBe(proc);
     expect(proc.initializes).toBe(2);
     expect(holders.spawns).toHaveLength(1);
+    // запись о процессе сессии называет программу сессии: имя харнеса и версию SDK, файл — команда запуска
+    expect(holders.spawns[0]!.program).toEqual({ name: "claude", version: PINNED });
     expect(holders.ops.filter((o) => o.op === "attach")).toHaveLength(2);
     expect((st.sdk.last("site@laptop")!.options as any).resume).toBe(sessionId);
   });

@@ -197,9 +197,10 @@ function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unk
   };
 }
 
-export function claudeEngine(sdk: ClaudeSdk): Engine {
+export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
   return {
     harness: "claude",
+    version,
     copies: true,
 
     start(o: StartOpts): Wire {

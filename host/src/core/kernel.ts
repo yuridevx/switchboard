@@ -172,7 +172,7 @@ export class Kernel {
     this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), fetched: o.agyFetched ?? (async () => {}), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
-    this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
+    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy) };
     try {
       this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
     } catch (e) {
