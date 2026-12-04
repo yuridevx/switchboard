@@ -37,6 +37,24 @@ func (k *Keeper) installed(build int) (string, error) {
 	return dir, nil
 }
 
+// onDisk — всё, что цепочке нужно для запуска части, уже на диске: сборка и файл каждой её программы.
+func (k *Keeper) onDisk(t target) bool {
+	if _, err := k.installed(t.build); err != nil {
+		return false
+	}
+	for _, n := range t.needs {
+		if !fileExists(k.programFile(n)) {
+			return false
+		}
+	}
+	return true
+}
+
+// programFile — место файла программы этой версии в папке флота.
+func (k *Keeper) programFile(n need) string {
+	return filepath.Join(k.home, "programs", n.Name, n.Version, exe(n.Name))
+}
+
 // errNoLink — сборки нет на диске, а в плане нет ссылки: план с диска.
 var errNoLink = errors.New("сборки нет на диске и нет ссылки")
 
@@ -113,8 +131,8 @@ func (k *Keeper) program(n need, from []wire.WirePlanProgram) (string, error) {
 	if !files.Name(n.Name) || !files.Name(n.Version) {
 		return "", fmt.Errorf("download_failed: %s: имя и версия должны годиться в имя папки", what)
 	}
-	dir := filepath.Join(k.home, "programs", n.Name, n.Version)
-	path := filepath.Join(dir, exe(n.Name))
+	path := k.programFile(n)
+	dir := filepath.Dir(path)
 	if fileExists(path) {
 		return path, nil
 	}

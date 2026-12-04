@@ -126,7 +126,11 @@ func TestOnlyNodeVersionChangedHostRestartsOnNewNode(t *testing.T) {
 	}
 	h, _ := heldOf(s.home, "host")
 
+	first := s.f.hostPart("h1", 1, "ok", node1, claude, agy)
 	host := s.f.hostPart("h1", 1, "ok", node2, claude, agy)
+	if first["sha256"] != host["sha256"] {
+		t.Fatal("тот же код Host дал другой архив: вход теста не тот")
+	}
 	s.f.setPlan(s.f.partsPlan(2, keeper, host, node2, claude, agy))
 	s.done()
 	now, _ := heldOf(s.home, "host")
@@ -149,8 +153,8 @@ func TestOnlyNodeVersionChangedHostRestartsOnNewNode(t *testing.T) {
 	}() || s.lastLine("host_check") > s.lastLine("host_stop") {
 		t.Fatalf("проверка новым Node — раньше остановки прежнего Host: проверка строкой %d, остановка %d", s.lastLine("host_check"), s.lastLine("host_stop"))
 	}
-	if s.f.got(host["sha256"].(string)) != 1 {
-		t.Fatalf("тот же код Host скачан %d раз", s.f.got(host["sha256"].(string)))
+	if s.f.got(host["sha256"].(string)) != 1 || s.f.linked(host["sha256"]) != 1 {
+		t.Fatalf("тот же код Host скачан %d раз, ссылку просили %d раз", s.f.got(host["sha256"].(string)), s.f.linked(host["sha256"]))
 	}
 	named := map[string]string{}
 	for _, p := range now.Programs {
@@ -189,5 +193,57 @@ func TestAlienProgramLeavesPartAndNoVersionDir(t *testing.T) {
 	now, _ := heldOf(s.home, "host")
 	if p := hostPart(k); now.Pid != h.Pid || !alive(h.Pid) || p.State != "ready" || !strings.Contains(p.Why, "sha256") || s.n("host_stop") != 0 {
 		t.Fatalf("часть тронута: pid %d → %d, состояние %+v", h.Pid, now.Pid, p)
+	}
+	s.done()
+	if rev := stateOf(k).Rev; rev != 1 {
+		t.Fatalf("ревизия плана, который не встал, названа исполненной: %d", rev)
+	}
+}
+
+// Программа части не скачалась, Host ещё не работал: архив кода на диске, программы нет — тот же план ставит часть снова.
+func TestSamePlanRetriesProgramThatDidNotLand(t *testing.T) {
+	s := newStand(t)
+	me, _ := os.ReadFile(self())
+	node := s.f.program("node", "24.1.0")
+	s.f.locked(func() { s.f.fileCode[node["sha256"].(string)] = 503 })
+	s.f.setPlan(s.f.partsPlan(1, s.f.keeperPart("k1", 0, me), s.f.hostPart("h1", 1, "ok", node), node))
+	k := s.start()
+	s.until("отказ в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "download_failed") })
+	s.done()
+	if stateOf(k).Rev != 0 || s.n("host_start") != 0 {
+		t.Fatalf("программа не скачалась, а Host запущен %d раз, ревизия %d", s.n("host_start"), stateOf(k).Rev)
+	}
+	s.f.locked(func() { delete(s.f.fileCode, node["sha256"].(string)) })
+	s.done()
+	if !running(k, 1)() || stateOf(k).Rev != 1 || s.n("host_start") != 1 {
+		t.Fatalf("тот же план не поставил часть снова: %s", k.StateJSON())
+	}
+}
+
+// Файл Keeper из плана не встал: остальные части этот Keeper не трогает — Host прежний, ревизия не названа исполненной; свой отпечаток
+// Keeper называет прежний, рядом — причина.
+func TestFailedSelfUpdateLeavesOtherParts(t *testing.T) {
+	s := newStand(t)
+	was := []byte("прежний файл")
+	_, tn := keeperFile(t, was)
+	s.f.setPlan(s.f.partsPlan(1, s.f.keeperPart("k1", 0, was), s.f.hostPart("h1", 1, "ok")))
+	k := s.startWith(tn)
+	s.until("Host сборки 1 работает", running(k, 1))
+	s.done()
+	h, _ := heldOf(s.home, "host")
+
+	next, _ := os.ReadFile(self())
+	s.f.setPlan(s.f.partsPlan(2, s.f.keeperPart("k2", 2, next), s.f.hostPart("h2", 2, "ok")))
+	t.Setenv("KEEPER_TEST_VERSION", "7") // новый файл назовёт не ту сборку: проверка не пройдёт
+	s.planned()
+	s.until("keeper.failed в журнале флота", func() bool { return s.f.ledgerHas("keeper.failed", "check_failed") })
+	s.done()
+	now, _ := heldOf(s.home, "host")
+	kp, hp := partOf(k, "keeper"), hostPart(k)
+	if now.Pid != h.Pid || hp.Print != "h1" || s.n("host_start") != 1 || s.n("host_stop") != 0 {
+		t.Fatalf("Host тронут Keeper, который себя не подменил: pid %d → %d, часть %+v", h.Pid, now.Pid, hp)
+	}
+	if stateOf(k).Rev != 1 || kp.Print != "k1" || !strings.Contains(kp.Why, "check_failed") {
+		t.Fatalf("после отказа подмены: ревизия %d, часть keeper %+v", stateOf(k).Rev, kp)
 	}
 }

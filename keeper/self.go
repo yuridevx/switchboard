@@ -21,8 +21,8 @@ import (
 
 // selfUpdate — файл Keeper сборки build из плана; true — файл подменён, keeper выходит. Почему файл не встал, называет и ответ о состоянии.
 func (k *Keeper) selfUpdate(build int, f planFile) bool {
-	k.locked(func() { k.selfWhy = "" })
 	if f.Sha256 == k.selfSha || f.Sha256 != "" && !f.linked() { // свой файл тот же; план с диска — без ссылки: подмену принесёт план флота
+		k.locked(func() { k.selfWhy = "" })
 		return false
 	}
 	failed := func(why string) bool {
