@@ -40,7 +40,7 @@ describe("запись результата инструмента: движок
     expect((await st.request("answer", { to: CS, ask: "p-2", answer: "deny" }, PULT)).ok).toBe(true);
     expect(await second).toEqual({ behavior: "deny", message: REFUSAL });
     proc.send(result("p-2", REFUSAL, true));
-    await st.settle(CS);
+    await until(() => results().some((r) => r.id === "p-2"), "запись результата p-2");
     expect(results()).toEqual([
       { id: "p-1", text: `${REFUSAL} Reason: не надо`, error: true, denied: true, why: "не надо" },
       { id: "p-2", text: REFUSAL, error: true, denied: true },
@@ -66,7 +66,7 @@ describe("запись результата инструмента: движок
     proc.send(called("t-3", "Edit", { file_path: "/repo/a.ts", old_string: "a", new_string: "b" }));
     expect(await proc.hook("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/a.ts", old_string: "a", new_string: "b" } }, "t-3")).toMatchObject([{ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "тикет не взят" } }]);
     proc.send(result("t-3", "тикет не взят", true));
-    await st.settle(CS);
+    await until(() => results().some((r) => r.id === "t-3"), "запись результата t-3");
     expect(results()).toEqual([
       { id: "t-1", text: REFUSAL, error: true },
       { id: "t-2", text: "cancelled", error: true },
@@ -88,7 +88,7 @@ describe("запись результата инструмента: движок
     proc.send(result("c-1", "123\tтекст\n     1→стрелка"));
     proc.send(called("g-1", "Grep", { pattern: "b" }));
     proc.send(result("g-1", "10\tconst b = 2;"));
-    await st.settle(CS);
+    await until(() => results().some((r) => r.id === "g-1"), "запись результата g-1");
     expect(results()).toEqual([
       { id: "r-1", text: "export const a = 1;\n\nconst b = 2;" },
       { id: "r-2", text: "notebook\n7\tсемь" },
