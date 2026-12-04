@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { MARKS, MarkRecord, TalkRecord } from "./index.ts";
 
-// Образцы — отметки, как их пишет Host: ядро (open, clear), движок (compact), модуль разговора (answer).
+// Образцы — отметки, как их пишет Host: ядро (open, clear, dropped), движок (compact), модуль разговора (answer).
 const base = { talk: "t-1", seq: 3, at: 1_764_000_000_000, session: "site@laptop", kind: "mark" as const };
 const SAMPLES = {
   compact: { ...base, what: "compact", text: "говорили о шапке сайта", size: 9000 },
   open: { ...base, what: "open", harness: "claude", way: "own", was: "agy", upto: 2, from: "t-0", by: "pult~yuri@example.com", text: "Откат к «поправь шапку»" },
   clear: { ...base, what: "clear" },
   answer: { ...base, what: "answer", id: "q-1", by: "phone~yuri@example.com", asked: { q: { id: "q-1", kind: "question", text: "Какую ветку?" }, answer: "main", via: "push" } },
+  dropped: { ...base, what: "dropped", id: "m-1", from: "pult~yuri@example.com", text: "сделай срез", why: "отдано процессу, а он вышел, не взяв его в ход: исход неизвестен" },
 } as const;
 
 describe("отметка разговора: у каждого вида своя форма", () => {
@@ -19,6 +20,12 @@ describe("отметка разговора: у каждого вида своя
     const { asked: _asked, ...noAsked } = SAMPLES.answer;
     expect(TalkRecord.safeParse(noId).success).toBe(false);
     expect(TalkRecord.safeParse(noAsked).success).toBe(false);
+  });
+  it("снятое сообщение без номера, слов или причины схему не проходит", () => {
+    for (const key of ["id", "text", "why"] as const) {
+      const { [key]: _, ...rest } = SAMPLES.dropped;
+      expect(MarkRecord.safeParse(rest).success).toBe(false);
+    }
   });
   it("открытие без харнеса или способа схему не проходит", () => {
     const { harness: _h, ...noHarness } = SAMPLES.open;

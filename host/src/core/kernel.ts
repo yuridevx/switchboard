@@ -585,7 +585,8 @@ export class Kernel {
     this.log.warn("orphan_kill", { stop: true, serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
     const h = this.holders.connect(f);
     h.destroy();
-    const out = await waitOr<boolean>(this.clock, h.exited.then(() => true), KILL_MS, () => (this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }), false));
+    // выход подтверждается: держатель уходит сразу, а не ждёт хозяина до своего срока
+    const out = await waitOr<boolean>(this.clock, h.exited.then((x) => (x.seq !== undefined && h.ack(x.seq), true)), KILL_MS, () => (this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }), false));
     h.detach();
     return out;
   }
