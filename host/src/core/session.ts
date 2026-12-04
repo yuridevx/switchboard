@@ -495,7 +495,7 @@ export class Session {
       // ход прерван перед снятием: дальше — закрытие ввода
       if (run.closing === "turn") return this.close(run);
       // итог хода процесс шлёт раньше состояния «свободна», а конец хода записывается по состоянию: строка сессии, непрочитанное, зов человека.
-      // Операция «после хода» ждёт его; не назвал за ступень — срабатывает как есть
+      // Операция «после хода» ждёт его; не назвал за ступень и нового хода не начал — срабатывает как есть
       if (this.rec.after && isBusy(this.state)) this.arm("calm", STEP_MS, { t: "late", n: 0, what: "calm" });
     },
 
@@ -522,7 +522,8 @@ export class Session {
         this.save();
         return this.sync();
       }
-      if (ev.what === "calm") return void (rec.after && this.fire(rec.after));
+      // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
+      if (ev.what === "calm") return void (rec.after && !rec.turn && this.fire(rec.after));
       const run = this.run;
       if (!run || run.n !== ev.n) return;
       const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
