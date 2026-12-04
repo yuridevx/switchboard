@@ -127,7 +127,10 @@ export class Hold extends EventEmitter {
     if (this.over) return;
     const sock = net.connect(f.port, "127.0.0.1");
     this.sock = sock;
-    const late = this.clock.setTimeout(() => this.refuse("timeout", `нет приветствия за ${HOLD.greetMs / 1000} с`), HOLD.greetMs);
+    // срок приветствия идёт с подключения: он судит держателя, а не очередь самого Host — Host, занятый подъёмом десятков сессий,
+    // до сокета доходит позже, чем вызвал подключение. Не ответил за срок — процесс снимается: без хозяина он не остаётся, сессия начнёт начисто
+    let late: unknown;
+    sock.on("connect", () => (late = this.clock.setTimeout(() => this.refuse("timeout", `нет приветствия за ${HOLD.greetMs / 1000} с`, true), HOLD.greetMs)));
     sock.on("error", (e) => (this.lost = e.message));
     sock.on("close", () => {
       this.clock.clearTimeout(late);
