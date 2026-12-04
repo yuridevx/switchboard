@@ -17,10 +17,14 @@ const start = async (o: Parameters<typeof stand>[0] = {}) => {
   return st;
 };
 
-/** Строки всех файлов журнала машины, как они лежат на диске. */
+/** Строки всех файлов журнала машины, какими они уходят в историю: как лежат на диске, запись разговора — без src (он живёт только на машине). */
 const onDisk = (st: Stand): string[] => {
   const dir = join(st.home, "journal");
-  return readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean));
+  const sent = (l: string) => {
+    const { src: _, ...r } = JSON.parse(l) as { src?: unknown };
+    return JSON.stringify(r);
+  };
+  return readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map((l) => (TALK_FILE.test(f) ? sent(l) : l)));
 };
 /** Подделка истории флота: строки складываются по ключу таблицы — файл, начало пачки, номер строки; повтор пачки строк не добавляет. */
 const history = () => {
@@ -172,6 +176,23 @@ describe("журнал машины → история флота", () => {
     expect(sent.filter((f) => !TALK_FILE.test(f.file as string)).length).toBeGreaterThan(3);
     expect(ended).toBe(0);
     expect(journal).toBeGreaterThan(ended);
+  });
+
+  // чьё: договор записи разговора — src живёт только в файле разговора машины, в историю флота не едет
+  it("запись из куска вывода держателя: в файле разговора машины — с src, в историю флота ушла без него, остальные поля те же", async () => {
+    const st = await stand({ modules: [machine()] });
+    stands.push(st);
+    const ch = history();
+    st.services.handlers["log.write"] = ch.take;
+    await st.open("site", { model: "claude-fable-5-2" });
+    await st.turn("site@laptop");
+    await caughtUp(st, ch.rows);
+    const dir = join(st.home, "journal");
+    const onDisk = readdirSync(dir).filter((f) => TALK_FILE.test(f)).flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { src?: unknown }));
+    const sent = writes(st).filter((f) => TALK_FILE.test(f.file as string)).flatMap((f) => (f.lines as string[]).map((l) => JSON.parse(l) as { src?: unknown }));
+    expect(onDisk.filter((r) => r.src).length).toBeGreaterThan(0);
+    expect(sent.filter((r) => r.src)).toEqual([]);
+    expect(sent).toEqual(onDisk.map(({ src: _, ...r }) => r));
   });
 
   // чьё: тикет hosta-machine-9 — свой сбой назван своей строкой журнала. Файл, которого нет к чтению, — ссылка в никуда: в списке папки она есть
