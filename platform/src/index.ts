@@ -1,13 +1,12 @@
 // Вход платформы: адреса соединений, заведение флота и вход привязки для служб.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
-import { type PlatformApi, ROUTES } from "./contract.ts";
+import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, NAME, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
+import { type Audience, type PlatformApi, ROUTES } from "./contract.ts";
 import { type Drop, type Env, fleetStub, log, machineStub } from "./env.ts";
 
 export { FleetObject } from "./fleet.ts";
 export { MachineObject } from "./machine.ts";
 
-const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** Имя в списке заведённых флотов? Одно чтение ключа с пределом; негодное имя — нет без чтения.
@@ -98,12 +97,16 @@ export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
       if (!machine) return frame.id ? fail(frame.id, "bad_input", "адресат — сессия, машина или keeper") : null;
       return machineStub(env, fleet, machine).deliver(fleet, machine, frame);
     },
-    async broadcast(fleet, frame, role) {
-      const machines = await fleetStub(env, fleet).machines();
+    async broadcast(fleet, frame, to) {
       const { id: _id, ...rest } = frame;
-      const sent = await Promise.all(machines.map((m) => machineStub(env, fleet, m.name).push({ ...rest, to: role === "keeper" ? keeperAddr(m.name) : machineAddr(m.name) }, role)));
+      const pages = to.includes("page") ? await fleetStub(env, fleet).tell(rest) : 0;
+      const roles = (["host", "keeper"] as const).filter((r) => to.includes(r));
+      // только страницам — объекты машин и их список не трогаются
+      const machines = roles.length ? await fleetStub(env, fleet).machines() : [];
+      const sent = await Promise.all(machines.map(async (m) =>
+        (await Promise.all(roles.map((role) => machineStub(env, fleet, m.name).push({ ...rest, to: role === "keeper" ? keeperAddr(m.name) : machineAddr(m.name) }, role)))).some(Boolean)));
       const told = machines.filter((_, i) => sent[i]).map((m) => m.name);
-      log.info("рассылка машинам", { fleet, type: frame.type, trace: frame.trace, role, n: told.length, of: machines.length });
+      log.info("рассылка", { fleet, type: frame.type, trace: frame.trace, role: to.join(","), n: told.length, of: machines.length, pages });
       return told;
     },
     online: (fleet, person) => fleetStub(env, fleet).online(person),
@@ -137,8 +140,8 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   deliver(fleet: string, frame: Frame) {
     return platformApi(this.env).deliver(fleet, frame);
   }
-  broadcast(fleet: string, frame: Frame, role: "host" | "keeper") {
-    return platformApi(this.env).broadcast(fleet, frame, role);
+  broadcast(fleet: string, frame: Frame, to: Audience[]) {
+    return platformApi(this.env).broadcast(fleet, frame, to);
   }
   online(fleet: string, person: string) {
     return platformApi(this.env).online(fleet, person);

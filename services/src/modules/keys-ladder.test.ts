@@ -139,3 +139,70 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(of(said, A).channels.other!.until).toBeUndefined();
   });
 });
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — процент окна меняется почти с каждым вызовом модели: это измерение
+describe("окна аккаунта и кадр страницам", () => {
+  it("сменился только процент окна — кадра нет; сменился срок сброса — кадр страницам, машинам нет; закрытое окно открылось раньше срока — кадр и машинам", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    await limits(s, A, [{ name: "five_hour", used: 0.2, resets: T + HOUR, at: T }]);
+    s.pages();
+    await limits(s, A, [{ name: "five_hour", used: 0.6, resets: T + HOUR, at: T + 1 }]);
+    expect(s.pages()).toEqual([]);
+    await limits(s, A, [{ name: "five_hour", used: 1, resets: T + 2 * HOUR, at: T + 2 }]);
+    expect(s.sent("host")).toHaveLength(0);
+    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
+    await limits(s, A, [{ name: "five_hour", used: 0, resets: T + 2 * HOUR, at: T + 3 }]);
+    expect(s.sent("host")).toHaveLength(1);
+    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
+  });
+});
+
+// чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: account.list и «обновить лимиты» — запросы службы ключей
+describe("аккаунты флота для страницы — служба ключей", () => {
+  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; fable?: number; due?: number; pace?: number }> };
+  const list = async (s: Stand, fields: Record<string, unknown> = {}) => {
+    const r = await s.ask("account.list", fields);
+    expect(r).toMatchObject({ ok: true });
+    return (r.result as { accounts: Row[] }).accounts;
+  };
+
+  it("порядок — порядок траты новой сессии: тот же, что chooseAccount берёт первым над лестницей; у недели срок и темп; машинного поля full нет", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    // B недобирает сильнее: потрачено меньше при том же сроке — его возьмут первым
+    await limits(s, A, [{ name: "seven_day", used: 0.7, resets: T + 84 * HOUR, at: T - 1000 }]);
+    await limits(s, B, [{ name: "seven_day", used: 0.2, resets: T + 84 * HOUR, at: T - 1000 }]);
+    const got = await list(s);
+    expect(got.map((a) => a.name)).toEqual([B, A]);
+    expect(got[0]!.name).toBe(chooseAccount(ladderRungs(await ladder(s), "other"), {}).account);
+    const week = got[0]!.limits.find((l) => l.name === "seven_day")!;
+    expect(week).toMatchObject({ used: 0.2, resets: T + 84 * HOUR, due: T + 84 * HOUR });
+    expect(week.pace).toBeCloseTo(0.615, 2);
+    expect(got.every((a) => !("full" in a))).toBe(true);
+  });
+
+  it("вход аккаунта умер — ok: false с причиной, строка в конце; аккаунт без окон отдаёт неделю нетронутой со сроком в 168 часов", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    await limits(s, A, [], { dead: { tail: "aaaa" } });
+    const got = await list(s);
+    expect(got.map((a) => [a.name, a.ok])).toEqual([[B, true], [A, false]]);
+    expect(got[1]!.why).toBeTruthy();
+    expect(got[0]!.limits.find((l) => l.name === "seven_day")).toMatchObject({ used: 0, due: T + 168 * HOUR });
+  });
+
+  it("fresh: true — машинам уходит «изменилось: limits» с часом; без fresh — кадров нет", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    s.seen.broadcasts.length = 0;
+    await list(s);
+    expect(s.seen.broadcasts).toEqual([]);
+    await list(s, { fresh: true });
+    expect(s.sent("host").map((b) => b.frame)).toMatchObject([{ type: "changed", from: ".keys", what: "limits", at: T }]);
+  });
+});

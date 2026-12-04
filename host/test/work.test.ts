@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { make as work } from "../src/modules/work/work.ts";
@@ -50,9 +50,9 @@ const answer = (size: number) => ({
   type: "assistant", uuid: `a-${size}-${Math.random()}`, parent_tool_use_id: null,
   message: { model: FABLE, content: [{ type: "text", text: "готово" }], usage: { input_tokens: 2, cache_read_input_tokens: size - 6402, cache_creation_input_tokens: 6400, cache_creation: { ephemeral_1h_input_tokens: 6400, ephemeral_5m_input_tokens: 0 } } },
 });
-/** Стенд с хозяином пары: размер разговора сессии знает модуль аккаунтов. */
+/** Стенд с хозяином пары: размер разговора сессии знает модуль «модель сессии». */
 async function paired(): Promise<Stand> {
-  const s = await stand({ modules: [chat(), accounts(), work()], start: false });
+  const s = await stand({ modules: [chat(), model(), work()], start: false });
   s.services.handlers["keys.list"] = () => ({ keys: [] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000, protocol: "claude" }] });
   await s.kernel.start();
@@ -447,6 +447,28 @@ describe("дать работу сессии", () => {
     await until(() => big.proc.inputs.length === 4, "очистка и тикет");
     expect(inputsFrom(big.proc, 2)).toMatchObject([{ text: "/clear", priority: "later" }, { text: expect.stringContaining('ticket="site-3"'), priority: "later" }]);
     expect(big.proc.inputs.filter((i) => i.message.content === "/compact")).toHaveLength(1);
+  });
+
+  // чьё: замечание ведущей потока 5 к тикету «сжатие и очистка из модулей — действием движка»: команда харнесу процесса не требует
+  it("процесса в этот миг нет (упал, новый ещё не запущен): тикет «заново» кладёт «/clear» во ввод перед собой — оба уходят новому процессу после запуска", async () => {
+    st = await paired();
+    const { proc } = await st.open("site", { key: "claude", model: FABLE });
+    await st.turn("site@laptop", [answer(120_000)]);
+    // запуск нового процесса ждёт ответа посредника на снимок сессий: пока тест его держит, процесса у сессии нет
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const snaps = () => st!.proxy.calls.filter((f) => f.type === "proxy.sessions").length;
+    const before = snaps();
+    st.proxy.handlers["proxy.sessions"] = (f) => held.then(() => ({ seats: (f as unknown as { sessions: Array<{ serial: string }> }).sessions.map((x) => ({ serial: x.serial })) }));
+    const spawned = st.holders.spawns.length;
+    proc.exit(1);
+    await until(() => snaps() > before, "запуск ждёт посредника");
+    expect((await give(st, "site", "site-1", { clear: true })).ok).toBe(true);
+    expect(st.holders.spawns.length).toBe(spawned);
+    release();
+    const next = await until(() => (st!.proc("site@laptop") !== proc && st!.proc("site@laptop")?.inputs.length === 2 ? st!.proc("site@laptop") : undefined), "очистка и тикет у нового процесса");
+    expect(inputsFrom(next, 0)).toMatchObject([{ text: "/clear" }, { text: expect.stringContaining('ticket="site-1"') }]);
+    expect(lines(st).filter((l) => l.kind === "edge_skipped")).toEqual([]);
   });
 
   // эталон 27 — чьё: слово пользователя — пост говорит с человеком и берёт тикеты: ход с человеком не трогают

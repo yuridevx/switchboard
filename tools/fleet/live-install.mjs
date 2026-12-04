@@ -1,6 +1,7 @@
 // Живая проверка «установка службы машины»: node tools/fleet/live-install.mjs [флот] [устройство]
 // Машина ставится так, как её ставит человек: keeper install с приглашением — служба ОС этого флота; сборку Host служба берёт из каталога сама.
-// Снимается так же: keeper uninstall файлом из папки флота — служба, процессы флота и папка; после снятия машина ставится снова.
+// Снимается так же: keeper uninstall файлом из папки флота — служба, процессы флота и папка; снятая машина сама уходит из списка флота —
+// её пропуск отзывает себя, имя свободно; после снятия машина ставится снова.
 // Ставит службу в ОС этого компьютера, поэтому идёт только по SB2_INSTALL=1 (раннер CI) и только на флоте в коробке.
 // На Windows служба работает под текущим пользователем: его пароль — SB2_INSTALL_PASSWORD, службе он уходит строкой stdin.
 import { spawn } from "node:child_process";
@@ -8,10 +9,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fleetEnv } from "../dev.mjs";
-import { check, local, root } from "./harness.mjs";
+import { check, Failed, local, root } from "./harness.mjs";
 
 await check(async (t) => {
-  if (!local() || process.env.SB2_INSTALL !== "1") throw new Error("проверка ставит службу в ОС: только флот в коробке и SB2_INSTALL=1");
+  if (!local() || process.env.SB2_INSTALL !== "1") throw new Failed("проверка ставит службу в ОС: только флот в коробке и SB2_INSTALL=1");
   const win = process.platform === "win32";
   const machine = "svc" + t.tag;
   const build = (await t.must("builds.list", {})).stable;
@@ -43,20 +44,20 @@ await check(async (t) => {
   t.defer(`служба и машина ${machine}`, async (go) => {
     const r = installed ? await run(["uninstall", "--name", t.fleet], [], fs.existsSync(placed) ? placed : keeper) : { code: 0 };
     const revoked = [await go("revoke", { kid: again.kid }), await go("revoke", { kid: invite.kid })];
-    if (r.code !== 0) throw new Error(`машина не снята: ${r.out.split("\n").at(-1)}`);
+    if (r.code !== 0) throw new Failed(`машина не снята: ${r.out.split("\n").at(-1)}`);
     // отказ отзыва обвязка читает из ответа уборки
     return revoked.find((x) => x && x.ok === false && x.error !== "not_found") ?? revoked[1];
   });
 
   await t.step("keeper install принял приглашение и поставил службу ОС", async () => {
-    if (win && !process.env.SB2_INSTALL_PASSWORD) throw new Error("на Windows нужен SB2_INSTALL_PASSWORD — пароль пользователя службы");
+    if (win && !process.env.SB2_INSTALL_PASSWORD) throw new Failed("на Windows нужен SB2_INSTALL_PASSWORD — пароль пользователя службы");
     if (win) {
       // неверный пароль — отказ до приёма приглашения: то же приглашение ниже принимается
       const bad = await run(["install", "--base", fleetEnv.SB2_BASE], [invite.invite, process.env.SB2_INSTALL_PASSWORD + "-не-тот"]);
-      if (bad.code === 0 || !bad.out.includes("не принят ОС") || fs.existsSync(home)) throw new Error(`неверный пароль: код ${bad.code}, папка флота ${fs.existsSync(home)}: ${bad.out.split("\n").at(-1)}`);
+      if (bad.code === 0 || !bad.out.includes("не принят ОС") || fs.existsSync(home)) throw new Failed(`неверный пароль: код ${bad.code}, папка флота ${fs.existsSync(home)}: ${bad.out.split("\n").at(-1)}`);
     }
     const r = await run(["install", "--base", fleetEnv.SB2_BASE], [invite.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
-    if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    if (r.code !== 0) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
     installed = true;
     return `служба switchboard2-keeper-${t.fleet}, папка флота ~/.switchboard2/${t.fleet}`;
   });
@@ -76,32 +77,44 @@ await check(async (t) => {
 
   await t.step("скрипт на поставленной машине выполняется", async () => {
     const out = await t.node(machine, `console.log("sb2-" + ${JSON.stringify(t.tag)}, process.env.SB_MACHINE)`);
-    if (!out.includes("sb2-" + t.tag)) throw new Error(`вывод: ${out.slice(0, 80)}`);
+    if (!out.includes("sb2-" + t.tag)) throw new Failed(`вывод: ${out.slice(0, 80)}`);
     return out.trim();
   });
 
   await t.step("повтор установки поверх стоящей службы отказан, приглашение цело", async () => {
     const r = await run(["install", "--base", fleetEnv.SB2_BASE], [again.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
-    if (r.code === 0 || !r.out.includes("уже стоит")) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    if (r.code === 0 || !r.out.includes("уже стоит")) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
     return r.out.split("\n").at(-1);
   });
 
-  await t.step("keeper uninstall снял машину: процессов флота 0, папки флота нет", async () => {
+  await t.step("keeper uninstall снял машину: процессов флота 0, папки флота нет, в списке флота её нет, имя свободно", async () => {
     const pids = held();
-    if (pids.length < 2) throw new Error(`до снятия записей о процессах: ${pids.length / 2}`);
+    const rows = async () => (await t.must("fleet.list", {})).machines.map((m) => m.name);
+    const before = await rows();
+    const secret = fs.readFileSync(path.join(home, "machine.key"), "utf8").trim().split(":")[2];
+    if (!before.includes(machine)) throw new Failed(`до снятия машины ${machine} нет в списке флота`);
+    if (pids.length < 2) throw new Failed(`до снятия записей о процессах: ${pids.length / 2}`);
     const r = await run(["uninstall", "--name", t.fleet], [], placed);
-    if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    if (r.code !== 0) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
     const left = pids.filter(alive);
-    if (left.length || fs.existsSync(home)) throw new Error(`живых процессов ${left.length} (${left.join(", ")}), папка флота ${fs.existsSync(home) ? "осталась" : "удалена"}`);
-    if (!r.out.includes("данными Host")) throw new Error(`вывод не называет цену снятия: ${r.out}`);
-    if (win && !r.out.includes("ОС удалит его при перезагрузке")) throw new Error(`работающий файл не отдан ОС на удаление: ${r.out}`);
+    if (left.length || fs.existsSync(home)) throw new Failed(`живых процессов ${left.length} (${left.join(", ")}), папка флота ${fs.existsSync(home) ? "осталась" : "удалена"}`);
+    if (!r.out.includes("данными Host")) throw new Failed(`вывод не называет цену снятия: ${r.out}`);
+    if (win && !r.out.includes("ОС удалит его при перезагрузке")) throw new Failed(`работающий файл не отдан ОС на удаление: ${r.out}`);
     installed = false;
-    return `остановлено процессов ${pids.length}, папки нет`;
+    // уход из списка — делом снятия, без отзыва руками: запись машины ушла, её пропуска нет, имя принимает новое приглашение
+    const after = await rows();
+    if (!r.out.includes(`машина ${machine} ушла из списка флота`) || after.includes(machine) || after.length !== before.length - 1) throw new Failed(`записей машин ${before.length} → ${after.length}, ${machine} в списке: ${after.includes(machine)}; вывод: ${r.out}`);
+    if (!secret || r.out.includes(secret)) throw new Failed("вывод снятия несёт секрет");
+    const gone = await t.call("passes", { kids: [invite.kid] });
+    if (!gone.ok || gone.result.passes.length) throw new Failed(`пропуск снятой машины жив: ${JSON.stringify(gone).slice(0, 200)}`);
+    const free = await t.must("invite", { addr: "@" + machine });
+    t.defer(`приглашение ${free.kid}`, (go) => go("revoke", { kid: free.kid }));
+    return `остановлено процессов ${pids.length}, папки нет, записей машин ${before.length} → ${after.length}, имя ${machine} свободно`;
   });
 
   await t.step("после снятия машина ставится снова — тем приглашением, которому отказал повтор", async () => {
     const r = await run(["install", "--base", fleetEnv.SB2_BASE], [again.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
-    if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    if (r.code !== 0) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
     installed = true;
     await t.wait(`${machine}b на связи`, async () => (await t.must("fleet.list", {})).machines.find((m) => m.name === machine + "b")?.online);
     return `${machine}b на связи`;

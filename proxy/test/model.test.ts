@@ -67,6 +67,21 @@ describe("вызов модели", () => {
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 200 }]);
   });
 
+  // чьё: факт — случай 16 нояб.: 14 отказов провайдера в журнале машины без причины, человек видел только «Stop hook error»
+  it("отказ провайдера несёт его текст: сессия получает тот же статус и то же тело, итог вызова — статус и слова провайдера; на другой аккаунт вызов не уходит", async () => {
+    const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+    const said = "Meta rejected the request: 'required' is required to be supplied and to be an array including every key in properties.";
+    const body = JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: said } });
+    const res = ask(s, secret);
+    await reply(s, 0, 400, {}, body);
+    const r = await res;
+    expect([r.status, await r.text()]).toEqual([400, body]);
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: B, status: 400, why: said }]);
+    expect(s.journal.filter((l) => l.msg === "call" && l.status === 400)).toMatchObject([{ level: "warn", why: `вызов модели отклонён (400): ${said}` }]);
+    expect(s.provider.seen).toHaveLength(1);
+  });
+
   it("успешный ответ: окна уходят службе с ok, когда числа изменились, и не реже порога свежести", async () => {
     const { s, secret } = await model([rung(A)]);
     const call = async () => {
@@ -99,14 +114,19 @@ describe("вызов модели", () => {
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S2, account: B, status: 200 }, { serial: S1, account: A, status: 200 }]);
   });
 
-  it("обрыв канала с Host идущий вызов не рвёт, следующий идёт по последнему снимку", async () => {
+  // эталон перехода потока 7, дизайн host-s7 «Вызов переживает Host». чьё: совет потока 7, круг 2 — провайдер принял вызов, Host оборван,
+  // и только потом ответ: клиент получает ответ на тот же вызов, без повтора
+  it("обрыв канала с Host идущий вызов не рвёт и не повторяет, следующий идёт по последнему снимку", async () => {
     const { s, host, secret } = await model([rung(A)]);
     const res = ask(s, secret);
     const q = await sent(s, 0);
     host.drop();
     await until(() => s.journal.some((l) => l.msg === "channel" && /канал закрыт/.test(l.why ?? "")), "посредник увидел обрыв канала");
+    // обрыв принятый вызов не снял и второй раз к провайдеру не послал
+    expect([s.provider.seen.length, q.closed]).toEqual([1, false]);
     q.res.writeHead(200, { "content-type": "application/json" }).end('{"ok":1}');
     expect(await (await res).text()).toBe('{"ok":1}');
+    expect(s.provider.seen).toHaveLength(1);
     const next = ask(s, secret);
     await reply(s, 1);
     expect((await next).status).toBe(200);
@@ -168,11 +188,16 @@ describe("вызов модели", () => {
     expect(probe).toMatchObject([{ account: A }]);
     // лестница выше ставит B, но вызов пробы уходит названным аккаунтом
     const res = ask(s, probe[0]!.secret);
-    expect(by(await reply(s, 0, 200, WEEK))).toBe(A);
+    expect(by(await reply(s, 0, 200, { ...WEEK, "request-id": "req_probe" }))).toBe(A);
     expect((await res).status).toBe(200);
     await until(() => asked(s, "keys.limits").length === 1 && frames(host, "proxy.called").length, "окна пробы сообщены");
     expect(asked(s, "keys.limits")[0]!.input).toMatchObject({ name: A, ok: true, limits: [{ name: "seven_day", used: 0.4 }] });
     expect(frames(host, "proxy.called")).toMatchObject([{ run: probe[0]!.run, account: A, status: 200 }]);
+    // чьё: код — номер запроса провайдера стоит в строке вызова
+    expect(s.journal.filter((l) => l.msg === "call")).toMatchObject([{ probe: true, account: A, status: 200, req: "req_probe" }]);
+    // аккаунт ответил — проба кончена: следующее нажатие пробует его снова, не дожидаясь конца разового запуска
+    await host.call(proxyChanged, { what: "limits", at: T0 });
+    await until(() => frames(host, "proxy.probe").filter((f) => (f as { account: string }).account === A).length === 2, "вторая проба аккаунта");
   });
 
   it("остановка: идущий вызов модели дорабатывает до ответа", async () => {

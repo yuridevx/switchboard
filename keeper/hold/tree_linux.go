@@ -22,6 +22,9 @@ type Tree struct {
 	pgid int      // группа процессов программы: её снимает обычный выход
 }
 
+// groupEnv — переменная, которой Keeper называет держателю папку группы службы.
+const groupEnv = "SB_CGROUP"
+
 // Settle — держатель переносит себя в общую группу держателей под группой службы: иначе он остался бы в группе того, кто его запустил, и
 // погиб бы вместе с ней.
 func Settle(base string) error {
@@ -96,28 +99,47 @@ func (t *Tree) Start(p Program) (int, func() (int, string), error) {
 // Kill — снять группу целиком действием системы.
 func (t *Tree) Kill() { put(filepath.Join(t.dir, "cgroup.kill"), "1") }
 
-// empty — ждать от системы «группа пуста» (с подгруппами) не дольше d; возврат — сколько процессов осталось.
-func (t *Tree) empty(d time.Duration) int {
-	if f, err := os.Open(filepath.Join(t.dir, "cgroup.events")); err == nil {
-		defer f.Close()
-		limit := time.Now().Add(d)
-		b := make([]byte, 256)
-		for {
-			n, _ := f.ReadAt(b, 0)
-			if bytes.Contains(b[:n], []byte("populated 0")) || time.Until(limit) <= 0 {
-				break
-			}
-			// файл событий группы будит ожидание при каждой перемене
-			unix.Poll([]unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLPRI}}, int(time.Until(limit).Milliseconds())+1)
-		}
+// await — ждать от системы одно из слов в событиях группы (с подгруппами) не дольше d.
+func (t *Tree) await(d time.Duration, words ...string) {
+	f, err := os.Open(filepath.Join(t.dir, "cgroup.events"))
+	if err != nil {
+		return
 	}
+	defer f.Close()
+	limit := time.Now().Add(d)
+	b := make([]byte, 256)
+	for {
+		n, _ := f.ReadAt(b, 0)
+		for _, w := range words {
+			if bytes.Contains(b[:n], []byte(w)) {
+				return
+			}
+		}
+		if time.Until(limit) <= 0 {
+			return
+		}
+		// файл событий группы будит ожидание при каждой перемене
+		unix.Poll([]unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLPRI}}, int(time.Until(limit).Milliseconds())+1)
+	}
+}
+
+// empty — ждать от системы «группа пуста» не дольше d; возврат — сколько процессов осталось.
+func (t *Tree) empty(d time.Duration) int {
+	t.await(d, "populated 0")
 	return len(t.members())
 }
 
 // reap — обычный выход программы: снята её группа процессов; возврат — сколько процессов группы ОС вне её, они живут дальше.
+// Счёт идёт на замороженной группе: SIGKILL приходит процессу не сразу, и снятый самой программой перед выходом потомок ещё числится в
+// группе. «Заморожена» система отвечает, когда каждый процесс прошёл точку сигналов: получившие SIGKILL вышли, остальные стоят.
 func (t *Tree) reap() (left int) {
 	if t.pgid > 0 {
 		syscall.Kill(-t.pgid, syscall.SIGKILL)
+	}
+	freeze := filepath.Join(t.dir, "cgroup.freeze")
+	if put(freeze, "1") == nil {
+		t.await(emptyWait, "populated 0", "frozen 1")
+		defer put(freeze, "0")
 	}
 	for _, pid := range t.members() {
 		// /proc/<pid>/stat: «pid (имя) состояние родитель группа …» — имя может нести скобки и пробелы, поля считаются от последней скобки

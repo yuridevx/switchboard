@@ -73,6 +73,22 @@ describe("секрет сессии", () => {
     expect((await res).status).toBe(200);
   });
 
+  // чьё: факт опыта 4 дек. — claude при каждом старте процесса шлёт HEAD /api/hello без секрета и без номера сессии (тикет pmx6r0757-274)
+  it("проверка связи claude: HEAD /api/hello без секрета — 200 без тела, строк журнала 0, провайдер и сервер инструментов запроса не видели; другой метод и другой путь без секрета — отказ со строкой, где метод и путь", async () => {
+    const { s } = await live();
+    // строки двери: остальной журнал посредника — чтение лестницы и правил — идёт своим ходом
+    const doors = () => s.journal.filter((l) => l.msg === "door");
+    const hello = await fetch(`${s.proxy.door}/api/hello`, { method: "HEAD" });
+    expect([hello.status, await hello.text()]).toEqual([200, ""]);
+    expect(doors()).toEqual([]);
+    for (const [method, path] of [["GET", "/api/hello"], ["HEAD", "/v1/messages"], ["HEAD", "/api/hello?x=1"]] as const) {
+      expect((await fetch(s.proxy.door + path, { method })).status).toBe(403);
+      expect(doors().at(-1)).toMatchObject({ word: "unknown_session", method, path });
+    }
+    expect(doors()).toHaveLength(3);
+    expect([s.provider.seen, s.tools.seen]).toEqual([[], []]);
+  });
+
   it("корень секретов и файл двери открыты только владельцу", async () => {
     const s = await up();
     for (const file of [join(s.data, ROOT_FILE), join(s.data, PROXY_DOOR)]) {

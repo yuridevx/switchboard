@@ -1,5 +1,5 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { contract, z } from "@sb/protocol";
+import { contract, RECORD_SERVICE, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
@@ -91,6 +91,13 @@ describe("знание о флоте", () => {
     expect(RULES.length).toBeLessThanOrEqual(4096);
   });
 
+  // чьё: дизайн «Работа — тема одним циклом», слово пользователя 4 дек. («да на все, режь на тикеты»): справка называет тему, этапы, отыгрыш и обе меры
+  it("страница «Фабрика», раздел «Работа и циклы»: симптом по имени темы, этапы и исполнители, «вернул» с этапом, куски на круг, отыгрыш, мера-команда и мера-оценка, расписание", async () => {
+    const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/factory" }, "klaptop", SESSION)).result.contents[0].text as string;
+    const part = page.slice(page.indexOf("## Работа и циклы"), page.indexOf("## Страница как результат"));
+    for (const word of ['ticket_new {on: "имя темы", text}', "роль — пост", "совет — посты и порог", "проверка — команда без модели", 'verdict: "back", stage', "только на текущий круг", "код 75", "{since}", "wait — предел ожидания", "«Мера: N из M»", "первой строкой «Мера: N»", "запускает последний этап", "Сводящий цикл"]) expect(part, word).toContain(word);
+  });
+
   // чьё: слово пользователя 30 нояб. («делай» по «Документам»): сессия любого проекта знает, что закреплённому нельзя противоречить и как положить документ
   it("страница «Документы»: что в документе, как взять и положить файл, страница под 760 px, отказы замка, как писать; в инструкциях — doc_list и одна ссылка на страницу", async () => {
     const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/docs" }, "klaptop", SESSION)).result.contents[0].text as string;
@@ -158,7 +165,7 @@ describe("ответ инструмента — только нужное мод
   it("история записями: счёта токенов, аккаунта, разговора и сессии у записи модели нет; место, вид, текст, части ответа и итог на месте", () => {
     const base = { talk: "t-1", session: "site@laptop", at: 1 };
     const records = {
-      talk: "t-1", more: false,
+      talk: "t-1", cut: false,
       records: [
         { ...base, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
         { ...base, seq: 2, kind: "out", harness: "claude", model: "claude-opus-5-5", account: "a@example.com", project: "site", usage: { in: 3, out: 412, cached: 184_220 },
@@ -168,7 +175,7 @@ describe("ответ инструмента — только нужное мод
       ],
     };
     expect(lean(records)).toEqual({
-      talk: "t-1", more: false,
+      talk: "t-1", cut: false,
       records: [
         { at: 1, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
         { at: 1, seq: 2, kind: "out", model: "claude-opus-5-5", parts: [{ t: "text", text: "Смотрю пакеты." }, { t: "call", id: "t1", tool: "Bash", kind: "command", input: { command: "tshark -r dump.pcap" } }] },
@@ -176,6 +183,13 @@ describe("ответ инструмента — только нужное мод
         { at: 1, seq: 4, kind: "end", stop: "done", text: "готово", ms: 4200 },
       ],
     });
+  });
+
+  // чьё: код — какие поля записи служебные, знает договор разговора; сервер инструментов своего списка не держит
+  it("история записями: любое служебное поле из списка договора пропадает из ответа, источник записи (src) — в их числе", () => {
+    expect(RECORD_SERVICE).toContain("src");
+    const record = { ...Object.fromEntries(RECORD_SERVICE.map((k) => [k, { v: 1 }])), talk: "t-1", seq: 1, at: 1, kind: "in", id: "m1", text: "привет" };
+    expect(lean({ records: [record] })).toEqual({ records: [{ seq: 1, at: 1, kind: "in", id: "m1", text: "привет" }] });
   });
 
   // чьё: код — пустое вне событий разговора несёт смысл: «сессий нет», «сборка не назначена»

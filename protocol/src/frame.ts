@@ -123,7 +123,8 @@ export function newId(prefix = ""): string {
 
 export type AddrKind = "service" | "keeper" | "machine" | "session" | "person" | "device";
 
-const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+/** Правило имени: флот, машина, сессия, служба, устройство, проект. */
+export const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 const EMAIL = /^[^\s@~]+@[^\s@~]+\.[^\s@~]+$/;
 
 export function kindOf(a: unknown): AddrKind | null {
@@ -222,7 +223,7 @@ export function within<T>(p: Promise<T> | T, ms = CALL_MS, why: string | (() => 
 
 /** Запрос в сеть с пределом на весь вызов вместе с чтением тела: успел — итог read, нет — отказ timeout.
  *  В обоих исходах запрос снят (abort). */
-export function fetched<T>(f: typeof fetch, url: string, init: RequestInit, read: (res: Response) => Promise<T> | T, ms = CALL_MS, why = "нет ответа"): Promise<T> {
+export function fetched<T>(f: typeof fetch, url: string, init: RequestInit, read: (res: Response) => Promise<T> | T, ms = CALL_MS, why = "нет ответа", timer?: Timer): Promise<T> {
   const stop = new AbortController();
-  return within(f(url, { ...init, signal: stop.signal }).then(read), ms, why).finally(() => stop.abort());
+  return within(f(url, { ...init, signal: stop.signal }).then(read), ms, why, timer).finally(() => stop.abort());
 }

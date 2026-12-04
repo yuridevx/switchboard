@@ -41,7 +41,7 @@ export class Held2 implements HeldWire {
   /** Запись о процессе по договору. */
   get file(): ProcRecord {
     const p = this.p;
-    return { id: p.serial, owner: "host", proto: HOLD.proto, holder: p.pid + 100_000, pid: p.pid, start: this.start, boot: this.boot, port: p.port, key: p.key, programs: [] };
+    return { id: p.serial, owner: "host", proto: HOLD.proto, holder: p.pid + 100_000, pid: p.pid, start: this.start, boot: this.boot, port: p.port, key: p.key, programs: (p.program ? [{ ...p.program, path: p.command }] : []) as never };
   }
 
   private refuse(sock: net.Socket, word: keyof typeof HOLD_WORDS): void {
@@ -129,8 +129,11 @@ export class Held2 implements HeldWire {
     this.send();
   }
 
+  /** рычаг теста: столько процессов держатель назовёт оставшимися в группе ОС после снятия */
+  left = 0;
+
   exit(x: ExitInfo): void {
-    this.exitInfo = { seq: this.last + 1, code: x.code, signal: x.signal, stderr: x.stderr, ...(x.os_stop ? { os_stop: true } : {}), left: 0 };
+    this.exitInfo = { seq: this.last + 1, code: x.code, signal: x.signal, stderr: x.stderr, ...(x.os_stop ? { os_stop: true } : {}), left: this.left };
     this.send();
   }
 }

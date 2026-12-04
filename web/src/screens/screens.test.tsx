@@ -8,12 +8,15 @@ import {
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { dragRow, layRows } from "../test-drag.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { columns, limitTone, meterOf } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
 import { deviceLabel, keyBytes, pushStateOf, subscriptionFields } from "../lib/push.ts";
@@ -453,7 +456,7 @@ describe("архив", () => {
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0]!;
     const last = await api.call(sessionHistory, { talk, limit: 3 });
     expect(last.records.length).toBe(3);
-    expect(last.more).toBe(true);
+    expect(last.cut).toBe(true);
     const first = last.records[0]!.seq;
     const prev = await api.call(sessionHistory, { talk, limit: 3, before: first });
     expect(prev.records.map((r) => r.seq)).toEqual([first - 3, first - 2, first - 1]);
@@ -614,8 +617,8 @@ describe("наблюдение и журнал", () => {
 describe("экраны в отрисовке", () => {
   let mock: Mock;
   function page(ui: ReactNode, at = "/work") {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="/work/:callsign?" element={ui} /><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+    reads.clear(); // каждая отрисовка страницы теста читает заново
+    return render(<MantineProvider><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="/work/:callsign?" element={ui} /><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
   }
   beforeEach(async () => {
     localStorage.clear();
@@ -624,12 +627,9 @@ describe("экраны в отрисовке", () => {
     setLocal("work.view", "list");
     apiModule.connect();
     mock = apiModule.mock!;
-    // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-    await waitFor(() => new Promise<void>((done) => {
-      const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-    }));
+    await pageUp();
   });
-  afterEach(() => cleanup());
+  afterEach(() => (cleanup(), pageDown()));
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила замены читаются и пишутся у хозяина rewrite
   it("«Правила»: список — из rewrite.get, «Сохранить» пишет rewrite.set: перечитанный список равен форме", async () => {
@@ -646,6 +646,21 @@ describe("экраны в отрисовке", () => {
     await waitFor(() => expect(screen.queryByText("Есть несохранённые правки")).toBeNull());
     expect(save().disabled).toBe(true);
     expect((screen.getByLabelText("Правило «Номера карт» включено") as HTMLInputElement).checked).toBe(true);
+  });
+
+  // чьё: тикет pmx6r0757-409 — группу строк несёт сам список правил; жест её не видел, и строка никуда не падала
+  it("«Правила»: строка, перетащенная мышью на место первой, встаёт первой — и это несохранённая правка", async () => {
+    page(<ProxyRules />, "/settings/proxy");
+    await screen.findByLabelText("Правило «Номера карт» включено");
+    const box = document.querySelector(".dragbox") as HTMLElement;
+    const names = () => [...box.querySelectorAll("[data-drag-id] .grip")].map((g) => g.getAttribute("aria-label"));
+    const was = names();
+    expect(was).toHaveLength(3);
+    layRows();
+    await dragRow(box, box.querySelectorAll<HTMLElement>("[data-drag-id] .line")[2]!, 0);
+    vi.restoreAllMocks();
+    expect(names()).toEqual([was[2], was[0], was[1]]);
+    expect(screen.getByText("Есть несохранённые правки")).toBeTruthy();
   });
 
   /** Запросы страницы за тест: что и с чем она звала. */

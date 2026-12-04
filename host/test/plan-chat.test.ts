@@ -1,7 +1,7 @@
 // План тестов v2, разговор сессии: отказы словом, ответы на вопросы, вести и откат — свойства, которых не держал ни один тест.
 // Источник свойств — устав («система ловит», закрытый список веток) и код (помечено «чьё: код»).
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
@@ -68,6 +68,17 @@ describe("план v2: сообщения", () => {
     writeFileSync(join(st.dir, "release-NOTES.md"), "x");
     const r = await st.request("session.files", { to: CS, q: "notes" }, PULT);
     expect((r.result as { files: string[] }).files).toEqual(["release-NOTES.md"]);
+  });
+
+  // чьё: находка совета — список файлов папки, которой уже нет, выключал модуль разговора в сессии
+  it("файлы папки, которой уже нет: отказ словом bad_dir, модуль разговора в сессии включён", async () => {
+    st = await stand({ modules: [chat()] });
+    const cwd = join(st.dir, "ушла");
+    mkdirSync(cwd, { recursive: true });
+    await st.open("site", { cwd });
+    rmSync(cwd, { recursive: true });
+    expect(await st.request("session.files", { to: CS, q: "notes" }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
+    expect(row(CS).modulesFailed).toBeUndefined();
   });
 
   // чьё: код
@@ -225,19 +236,36 @@ describe("план v2: отказы отката", () => {
     expect(st.kernel.sessions.get(CS)!.rec.upto).toBeUndefined();
   });
 
-  // закрытый список: «процесс claude умер — один resume, второй сбой до готовности — failed»
-  it("процесс не поднялся на обрезанном разговоре — open_failed; дальше ветка сбоя процесса с той же обрезкой", async () => {
+  // факт: коробка · windows, 4 дек. — ведущая очистила ведомого сразу за его сжатием и получила busy через 30 с, хотя ход уже кончился
+  it("откат пришёл между итогом хода и состоянием «свободна» — хода ждать нечего: откат идёт, как только процесс назвал себя свободным", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     withTalk(st, SIX);
-    st.holders.failInitNext = 2;
+    await busy(CS);
+    st.proc(CS).play("interrupt", (m) => m.type === "result");
+    await until(() => (s as any).turns === 1, "итог хода принят");
+    // хода у процесса уже нет: на прерывание он итогом не ответит
+    st.proc(CS).noInterrupt = true;
+    const rewinding = st.request("session.rewind", { to: CS, upto: "h3" }, PULT);
+    await until(() => st!.proc(CS).interrupts === 1, "прерывание ушло");
+    st.proc(CS).play("interrupt", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    expect(await rewinding).toMatchObject({ ok: true, result: { gone: 2 } });
+    expect(s.rec.upto).toBe("a2");
+  });
+
+  // закрытый список: «процесс claude умер — один resume, второй сбой до готовности — failed»
+  it("процесс не поднялся на обрезанном разговоре — open_failed; записи сессии возвращена прежняя обрезка, один resume поднимает её на прежнем разговоре", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    withTalk(st, SIX);
+    st.holders.failInitNext = 1;
     const rewinding = st.request("session.rewind", { to: CS, upto: "h3" }, PULT);
     await until(() => st!.holders.spawns.length === 2 && st!.holders.procs.get(CS)?.initializes === 1, "новый процесс");
-    st.holders.procs.get(CS)!.exit(1, "упал до готовности");
-    expect(await rewinding).toMatchObject({ ok: false, error: "open_failed" });
-    await until(() => st!.holders.spawns.length === 3 && st!.holders.procs.get(CS)?.initializes === 1, "resume");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resumeSessionAt: "a2" });
-    st.holders.procs.get(CS)!.exit(1, "упал снова");
-    await until(() => s.state === "failed", "failed");
+    st.holders.procs.get(CS)!.exit(1, "No message found with message.uuid of: a2");
+    expect(await rewinding).toMatchObject({ ok: false, error: "open_failed" });
+    expect(s.rec.upto).toBeUndefined();
+    await until(() => st!.sdk.of(CS).length === 3 && s.state === "idle", "resume на прежнем разговоре");
+    expect((st.sdk.last(CS)!.options as any).resumeSessionAt).toBeUndefined();
   });
 });

@@ -38,6 +38,8 @@ export abstract class FakeHeld {
   readonly serial: string;
   readonly pid: number;
   readonly command: string;
+  /** программа сессии, как её назвал хозяин при запуске: имя харнеса и версия */
+  readonly program?: { name: string; version: string };
   readonly args: string[];
   readonly cwd?: string;
   readonly env: Record<string, string | undefined>;
@@ -60,14 +62,18 @@ export abstract class FakeHeld {
   port = 0;
   readonly wire: HeldWire;
   private server: net.Server | null = null;
+  /** все соединения держателя, не только хозяин: остановка закрывает каждое, а пришедшее после неё — сразу */
+  private socks = new Set<net.Socket>();
+  private closed = false;
   private lines = lineReader((x) => this.line(x));
 
-  constructor(k: HeldBy, id: string, pid: number, o: { command?: string; args?: string[]; cwd?: string; env?: Record<string, string | undefined>; key?: string; serial?: string; old?: boolean } = {}) {
+  constructor(k: HeldBy, id: string, pid: number, o: { command?: string; args?: string[]; cwd?: string; env?: Record<string, string | undefined>; key?: string; serial?: string; old?: boolean; program?: { name: string; version: string } } = {}) {
     this.holders = k;
     this.id = id;
     this.serial = o.serial ?? id;
     this.pid = pid;
     this.command = o.command ?? "claude";
+    this.program = o.program;
     this.args = o.args ?? [];
     this.cwd = o.cwd;
     this.env = o.env ?? {};
@@ -84,7 +90,12 @@ export abstract class FakeHeld {
 
   /** Держатель процесса: порт от ОС. */
   async listen(): Promise<this> {
-    this.server = net.createServer((sock) => this.wire.accept(sock));
+    this.server = net.createServer((sock) => {
+      if (this.closed) return void sock.destroy();
+      this.socks.add(sock);
+      sock.on("close", () => this.socks.delete(sock));
+      this.wire.accept(sock);
+    });
     await new Promise<void>((r) => this.server!.listen(0, "127.0.0.1", r));
     this.port = (this.server.address() as net.AddressInfo).port;
     return this;
@@ -174,7 +185,8 @@ export abstract class FakeHeld {
   }
 
   async close(): Promise<void> {
-    this.sock?.destroy();
+    this.closed = true;
+    for (const sock of this.socks) sock.destroy();
     if (this.server) await new Promise<void>((r) => this.server!.close(() => r()));
   }
 }

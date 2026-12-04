@@ -18,7 +18,7 @@ type JournalQuery = { part?: string; level?: "info" | "warn" | "error"; before?:
 const RANK = { info: 0, warn: 1, error: 2 };
 
 /** Строки журнала машины до before, новые первыми. Чтение не держит поток Host; остановка Host его обрывает. */
-async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; more: boolean }> {
+async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; cut: boolean }> {
   const limit = q.limit ?? 200;
   const before = q.before ?? Number.MAX_SAFE_INTEGER;
   const names = await readdir(dir).catch(() => [] as string[]);
@@ -50,7 +50,7 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
     }
     found.push(...lines.sort((a, b) => b.t - a.t));
   }
-  return { lines: found.slice(0, limit), more: found.length > limit };
+  return { lines: found.slice(0, limit), cut: found.length > limit };
 }
 
 /** Как часто Host отдаёт свои числа службе наблюдения. */
@@ -180,6 +180,12 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
     }
     for (const hash of waiting) await unlink(join(dir, hash));
   };
+  /** Запись разговора для истории флота: без src — источник записи у держателя нужен только ядру Host и живёт в файле разговора машины. */
+  const abroad = (line: string): string => {
+    if (!line.includes('"src"')) return line;
+    const { src: _, ...r } = JSON.parse(line) as TalkRecord;
+    return JSON.stringify(r);
+  };
   /** Отправка журнала: в полёте одна пачка, место файла сдвигается только после ответа службы. Отказ — строки ждут в файле, та же пачка уйдёт снова через минуту. */
   const ship = async () => {
     const places = host.store<Shipped>();
@@ -202,8 +208,9 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
           continue;
         }
         file = b.file;
-        if (b.lines.length && TALK_FILE.test(b.file)) await attach(b.lines);
-        if (b.lines.length) await asked(within(host.call(logWrite, { file: b.file, pos: b.pos, lines: b.lines }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
+        const talk = TALK_FILE.test(b.file);
+        if (b.lines.length && talk) await attach(b.lines);
+        if (b.lines.length) await asked(within(host.call(logWrite, { file: b.file, pos: b.pos, lines: talk ? b.lines.map(abroad) : b.lines }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
         else host.log.error("log_ship", { word: "line_too_long", why: `${b.file}: строка с места ${b.pos} длиннее пачки ${batch} байт — в историю флота не ушла, осталась в файле` });
         // остановка оборвала запрос: место прежнее, новая машина пришлёт пачку снова
         if (stopped) break;

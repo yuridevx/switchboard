@@ -74,6 +74,12 @@ export class FakeProc extends FakeHeld {
     }
   }
 
+  /** Ответить на initialize, на который процесс молчал (failInit): готовность называет тест. */
+  init(): void {
+    this.failInit = false;
+    this.write({ $: "initialized", pending: [] });
+  }
+
   /** Подождать служебную строку от SDK. */
   next(kind: Wire["$"]): Promise<Wire> {
     return new Promise((res) => {
@@ -110,7 +116,7 @@ export class FakeProc extends FakeHeld {
   ask(tool: string, input: Record<string, unknown>, toolUseID = `toolu_${++this.seq}`): Promise<any> {
     return new Promise((resolve) => {
       this.asks.set(toolUseID, { tool, input, resolve });
-      this.write({ $: "can_use_tool", tool, input, toolUseID });
+      this.write({ type: "control_request", request_id: toolUseID, $: "can_use_tool", tool, input, toolUseID });
     });
   }
 
@@ -118,7 +124,7 @@ export class FakeProc extends FakeHeld {
   askWith(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>, toolUseID = `toolu_${++this.seq}`): Promise<any> {
     return new Promise((resolve) => {
       this.asks.set(toolUseID, { tool, input, opts, resolve });
-      this.write({ $: "can_use_tool", tool, input, toolUseID, opts });
+      this.write({ type: "control_request", request_id: toolUseID, $: "can_use_tool", tool, input, toolUseID, opts });
     });
   }
 
@@ -132,7 +138,7 @@ export class FakeProc extends FakeHeld {
     const id = `h${++this.seq}`;
     return new Promise((resolve) => {
       this.waits.set(id, resolve);
-      this.write({ $: "hook", id, event, input: { hook_event_name: event, ...input }, toolUseID });
+      this.write({ type: "control_request", request_id: id, $: "hook", id, event, input: { hook_event_name: event, ...input }, toolUseID });
     });
   }
 
@@ -149,7 +155,7 @@ export class FakeProc extends FakeHeld {
     const id = `e${++this.seq}`;
     return new Promise((resolve) => {
       this.waits.set(id, resolve);
-      this.write({ $: "elicit", id, request });
+      this.write({ type: "control_request", request_id: id, $: "elicit", id, request });
     });
   }
 }
@@ -169,6 +175,8 @@ export class FakeHolders implements HolderApi {
   ops: Array<Record<string, unknown>> = [];
   /** запуски держателей */
   spawns: Array<{ id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
+  /** следующий процесс agy молчит на session/new: ответ — по его releaseNew() */
+  agyHoldNew = false;
   /** столько следующих spawn — процессы, которые не ответят на initialize */
   failInitNext = 0;
   /** метка нынешней загрузки: её несут записи новых держателей, с ней Host сверяет записи */
@@ -246,6 +254,8 @@ export class FakeHolders implements HolderApi {
     this.ops.push({ op: "spawn", id });
     if (s.command === AGY_BIN) {
       const a = await new FakeAgy(this, id, ++this.pids, { ...s, serial: s.id }).listen();
+      a.holdNew = this.agyHoldNew;
+      this.agyHoldNew = false;
       this.agys.set(id, a);
       signal();
       return a.file as HoldFile;

@@ -1,7 +1,7 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
 import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
-import { type Env, type Module, handle } from "../../env.ts";
+import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "analytics";
@@ -55,7 +55,7 @@ function talkRow(fleet: string, machine: string, line: string): string | null {
   if (!got.success) return null;
   const r = got.data;
   // текст записи — для поиска: слова реплики; у ответа модели — её текстовые части
-  const text = r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") : (r.text ?? "");
+  const text = r.kind === "out" ? r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n") : "text" in r ? (r.text ?? "") : "";
   const own = r.kind === "out" ? { project: r.project ?? "", harness: r.harness, model: r.model ?? "", account: r.account ?? "" } : { project: "", harness: "", model: "", account: "" };
   return JSON.stringify({ fleet, talk: r.talk, seq: r.seq, at: r.at / 1000, kind: r.kind, session: r.session, machine, ...own, text, data: JSON.stringify(r) });
 }
@@ -65,7 +65,7 @@ const PEOPLE = `((kind = 'in' AND position(JSONExtractString(data, 'from'), '~')
 /** Сколько бед сессии отдаёт один отрезок истории. */
 const TROUBLES = 200;
 
-type Segment = { talk: string; machine: string; session: string; records: TalkRecord[]; more: boolean };
+type Segment = { talk: string; machine: string; session: string; records: TalkRecord[]; cut: boolean };
 /** Отрезок разговора по местам записей, по порядку. Разговор называют сам или сессией — тогда берётся её последний разговор.
  *  before и after — места: записи раньше before, позже after; limit — сколько с конца отрезка. Записи, скрытые отметкой отката или очистки, не отдаются.
  *  machine и session — чей разговор: по ним вход проверяет доступ и находит беды сессии. */
@@ -76,7 +76,7 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
     ? await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND talk = {talk:String} ORDER BY seq DESC LIMIT 1 FORMAT JSON`, { fleet, talk: i.talk })
     : await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String} ORDER BY at DESC, seq DESC LIMIT 1 FORMAT JSON`, { fleet, session: i.session ?? "" });
   const { talk, machine = "", session = "" } = own[0] ?? {};
-  if (!talk) return { talk: "", machine: "", session: "", records: [], more: false };
+  if (!talk) return { talk: "", machine: "", session: "", records: [], cut: false };
   const params: Record<string, string> = { fleet, talk };
   // отметки отката и очистки разговора: что они скрывают, считает правило договора
   const marks = (await data(`SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND kind = 'mark' AND (JSONHas(data, 'upto') OR JSONExtractString(data, 'what') = 'clear') ORDER BY seq FORMAT JSON`, params)).map((r) => JSON.parse(r.data!) as TalkRecord);
@@ -89,7 +89,7 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
   const order = i.after !== undefined && i.before === undefined ? "ASC" : "DESC";
   const rows = await data(`SELECT data FROM ${TALK} FINAL WHERE ${where.join(" AND ")} ORDER BY seq ${order} LIMIT {limit:UInt32} FORMAT JSON`, { ...params, limit: String(limit + 1) });
   const records = rows.slice(0, limit).map((r) => JSON.parse(r.data!) as TalkRecord);
-  return { talk, machine, session, records: order === "ASC" ? records : records.reverse(), more: rows.length > limit };
+  return { talk, machine, session, records: order === "ASC" ? records : records.reverse(), cut: rows.length > limit };
 }
 
 /** Сообщение человека в разговоре сессии по его номеру: кто и что сказал — из самой записи истории, её пишет ядро Host, когда ход берёт сообщение.
@@ -205,9 +205,10 @@ export const analytics: Module = {
       return { prices: await prices(ctx.env, ctx.fleet) };
     }),
 
-    /** Запись заменяет цены целиком. */
+    /** Запись заменяет цены целиком; страницы узнают кадром «изменилось». Строки журнала и истории — измерения: кадра не дают. */
     handle(pricesSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO prices (one, value) VALUES (1, ?)", JSON.stringify(i.prices));
+      await changed(ctx, NAME);
       return {};
     }),
 
@@ -300,7 +301,7 @@ export const analytics: Module = {
         const seg = await readTalk(ctx.env, ctx.fetch, ctx.fleet, { ...(i.talk ? { talk: i.talk } : { session: i.to }), before: i.before, after: i.after, limit: i.limit, people: i.people });
         if (seg.talk) reach(seg.machine);
         const troubles = i.people ? [] : await troublesOf(ctx.env, ctx.fetch, ctx.fleet, seg, i.before === undefined);
-        return { talk: seg.talk, records: seg.records, more: seg.more, ...(troubles.length ? { troubles } : {}) };
+        return { talk: seg.talk, records: seg.records, cut: seg.cut, ...(troubles.length ? { troubles } : {}) };
       } catch (e) {
         if (e instanceof Refusal) throw e;
         throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
@@ -379,7 +380,7 @@ export const analytics: Module = {
         ...(r.session ? { session: String(r.session) } : {}), ...(r.account ? { account: String(r.account) } : {}), ...(Number(r.status) ? { status: Number(r.status) } : {}),
         ...(r.kind ? { kind: String(r.kind) } : {}), ...(r.text ? { text: String(r.text) } : {}), ...(r.data ? { data: JSON.parse(String(r.data)) as unknown } : {}),
       }));
-      return { lines, more: data.length > limit };
+      return { lines, cut: data.length > limit };
     }),
   ],
 };

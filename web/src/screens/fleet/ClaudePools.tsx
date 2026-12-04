@@ -7,7 +7,7 @@
 // Каналы вида и окна канала — таблицы договора; темп, недобор и порядок строк считает машина: страница их только рисует.
 import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, type Channel, type ChannelMode, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
-import { IconArrowMerge, IconArrowUp, IconBoxMultiple, IconCalendarWeek, IconChevronsUp, IconDiamond, IconDots, IconKeyOff, IconPower, IconScale, IconSparkles, IconUsers } from "@tabler/icons-react";
+import { IconArrowMerge, IconArrowUp, IconBoxMultiple, IconCalendarWeek, IconChevronsUp, IconDiamond, IconDots, IconKeyOff, IconPower, IconScale, IconSparkles } from "@tabler/icons-react";
 import { Fragment } from "react";
 import { KIND_WORD, limitTone, metersOf, type Column, type Meter } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
@@ -98,7 +98,7 @@ export function ClaudePools({ cols, projects, routes, admin, manual, actions, on
       <Fragment key={c.name}>
         <div className={`cp-row${c.ok ? "" : " bad"}${rest.length ? " top" : ""}`} data-account={c.name} data-kind={c.kind} data-pool={c.ok && c.led ? "plan" : "own"}>
           {c.ok && c.led ? <span /> : <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !list[i - 1]?.ok} onClick={() => onUp(c, list[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>}
-          <b className="cp-name trunc" title={c.name}>{short(c.name)}{c.full && <IconUsers size={12} className="cp-full" aria-label="Аккаунт полон: новые сессии идут на другие" />}</b>
+          <b className="cp-name trunc" title={c.name}>{short(c.name)}</b>
           {first
             ? <><Window c={c} m={first} now={now} />{levers(c, first)}</>
             : <span className="cp-bad">{typed(c) ? <Tooltip label="Заменить токен"><ActionIcon variant="light" color="red" size="sm" aria-label="Заменить токен" disabled={!admin} onClick={() => onToken(c)}><IconKeyOff size={15} /></ActionIcon></Tooltip> : <IconKeyOff size={15} aria-hidden />}{c.why}</span>}

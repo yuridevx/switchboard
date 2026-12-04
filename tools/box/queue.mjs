@@ -4,6 +4,7 @@
 // применяет его и возвращает первое. В репозиторий проверка не пишет: его в то же время правят соседние проверки.
 
 import { say, tool, turn } from "../fleet/turn.mjs";
+import { REPO } from "./github.mjs";
 
 /** Проект, папка кусочка с его определением, пост на две сессии, пост на одну и правило входа с адресом. */
 export const PROJECT = "queue", FOLDER = "queue", FOLDER_ONE = "queue-one", PAIR = "pair", DESK = "desk", GATE = "gate";
@@ -23,7 +24,8 @@ export function definition({ state, key, model, machines }, size = PAIR_SIZE) {
     project: PROJECT,
     posts: {
       [PAIR]: { title: "Двое", at, cwd: dir + "/pair", key, model, for: "5m", size },
-      [DESK]: { title: "Стол", at, cwd: dir + "/desk", key, model, for: "5m" },
+      // «Стол» сдаёт работу PR в репозиторий коробки: «сдал» с PR в заметке ждёт слияния
+      [DESK]: { title: "Стол", at, cwd: dir + "/desk", key, model, for: "5m", pr: REPO },
       [LANE]: { title: "Полоса", at, cwd: dir + "/lane", key, model, for: "5m", context: "thread" },
       [WATCH]: { title: "Надзиратель", at, cwd: dir + "/warden", key, model, for: "5m", context: "fresh" },
     },

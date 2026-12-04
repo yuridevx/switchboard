@@ -1,7 +1,6 @@
 // Полоса «Включить уведомления»: видна, пока на устройстве их можно включить и человек её не скрыл. Состояние проверяется при открытии.
 import { Button, CloseButton } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, isMock, sayError } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
@@ -28,7 +27,6 @@ export async function turnOnPush(): Promise<PushState> {
 }
 
 export function PushBar() {
-  const qc = useQueryClient();
   const [state, setState] = useState<PushState | null>(null);
   const [hidden, setHidden] = useLocal("pushBarHidden", false);
   useEffect(() => {
@@ -38,7 +36,7 @@ export function PushBar() {
   return (
     <div className="banner" role="status" style={{ display: "flex", alignItems: "center", gap: 10 }}>
       <span style={{ flex: 1, minWidth: 0 }}>{PUSH_WORD.off}</span>
-      <Button size="compact-xs" onClick={async () => { setState(await turnOnPush()); void qc.invalidateQueries({ queryKey: ["reach.devices"] }); }}>Включить</Button>
+      <Button size="compact-xs" onClick={async () => setState(await turnOnPush())}>Включить</Button>
       <CloseButton size="sm" aria-label="Скрыть" onClick={() => setHidden(true)} />
     </div>
   );

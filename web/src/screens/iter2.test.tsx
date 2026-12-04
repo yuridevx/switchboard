@@ -1,15 +1,17 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
 // архив (сессии без архива, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
-import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, lineKind, machineJournal, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
+import { accountList, buildsKeeper, CLAUDE, createApi, keeperState, lineKind, machineJournal, partRestart, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { columns } from "../lib/accounts.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
@@ -45,9 +47,9 @@ describe("выпуски: пачкой и по машинам", () => {
     const before = await api.call(keeperState, { to: ".keeper@laptop" });
     expect(before.host.state).toBe("running");
     expect(before).toMatchObject({ host: { pid: expect.any(Number) }, plan: before.build, pid: expect.any(Number) });
-    await api.call(hostRestart, { to: ".keeper@laptop" });
+    await api.call(partRestart, { to: ".keeper@laptop", part: "host" });
     expect((await api.call(keeperState, { to: ".keeper@laptop" })).host.state).toBe("updating");
-    await expect(api.call(hostRestart, { to: ".keeper@base2" })).rejects.toMatchObject({ word: "offline" });
+    await expect(api.call(partRestart, { to: ".keeper@base2", part: "host" })).rejects.toMatchObject({ word: "offline" });
   });
   // дизайн «Договор: три формы», блок 1 — вид строки считает одна функция договора, своего правила у мока нет
   it("мок: журнал машины по виду — тем же правилом договора: отказы — строки запроса с отказом, остановки — уровень error", async () => {
@@ -136,8 +138,8 @@ describe("аккаунты", () => {
     // чьё: код — строки экрана собирает columns из ключей и ответа машины
     // срок и темп машина называет у окна недели аккаунта
     const limits = [{ name: "five_hour", used: 0.1 }, { name: "seven_day", used: 0.3, due: T + 5000, pace: 0.4 }];
-    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, limits }), acc("gone@b.c")]);
-    expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, full: true, limits }]);
+    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { limits }), acc("gone@b.c")]);
+    expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, limits }]);
     // срок от стратегии в записи ключа — аккаунт ведёт план подписок
     expect(columns([key("p@b.c", { strategy: true })], [acc("p@b.c")])[0]!.led).toBe(true);
   });
@@ -148,7 +150,7 @@ describe("аккаунты", () => {
     // в моке «первым» нет ни у кого: последний в очереди получает его — и встаёт сверху
     expect(keys.every((k) => (k.channels?.other?.mode ?? "auto") === "auto")).toBe(true);
     // машина отвечает аккаунтами обоих видов: здесь — аккаунты Claude
-    const claude = async () => ({ accounts: (await api.call(accountList, { to: "@laptop" })).accounts.filter((a) => a.kind === CLAUDE) });
+    const claude = async () => ({ accounts: (await api.call(accountList, {})).accounts.filter((a) => a.kind === CLAUDE) });
     const last = (await claude()).accounts.at(-1)!.name;
     await api.call(keysSet, { name: last, protocol: CLAUDE, channels: { other: { mode: "first" } } });
     const r = await claude();
@@ -212,21 +214,16 @@ describe("люди", () => {
 });
 
 describe("экраны второй итерации в отрисовке", () => {
-  let mock: Mock;
   function page(ui: ReactNode, at = "/fleet/releases") {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+    reads.clear(); // каждая отрисовка страницы теста читает заново
+    return render(<MantineProvider><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
   }
   beforeEach(async () => {
     localStorage.clear();
     apiModule.connect();
-    mock = apiModule.mock!;
-    // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-    await waitFor(() => new Promise<void>((done) => {
-      const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-    }));
+    await pageUp();
   });
-  afterEach(() => cleanup());
+  afterEach(() => (cleanup(), pageDown()));
 
   it("«Выпуски»: вид «По машинам» — строка на машину; выбор галочкой открывает закрепление пачкой; вид «Сборки» помнится на устройстве", async () => {
     page(<Releases />);

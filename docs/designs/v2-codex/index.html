@@ -5,15 +5,15 @@
 /* раскладка: сверху карта потока одного вызова, ниже жизнь токена во времени, факты опытов, договор, эталоны, гейт, порядок */
 :root {
   --bg: #f4f6f5; --card: #ffffff; --fg: #18201d; --muted: #5f6b66; --line: #d5dbd8; --soft: #e9eeec;
-  --accent: #0f7a5c; --accent-soft: #d7efe6; --oai: #3a5bd9; --oai-soft: #e1e7fb; --warn: #a8620a; --warn-soft: #fbecd2; --code: #eef1ef; --chg: #fff3b0;
+  --accent: #0f7a5c; --accent-soft: #d7efe6; --oai: #3a5bd9; --oai-soft: #e1e7fb; --warn: #a8620a; --warn-soft: #fbecd2; --code: #eef1ef;
   --display: "Space Grotesk", "Segoe UI", sans-serif; --text: Inter, "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #121715; --card: #1a211e; --fg: #e6ece9; --muted: #95a39d; --line: #313b37; --soft: #222a27;
-  --accent: #58c4a2; --accent-soft: #1b3a30; --oai: #8ea4ff; --oai-soft: #222b4a; --warn: #f0b05c; --warn-soft: #40301a; --code: #202825; --chg: #4a4318; color-scheme: dark } }
+  --accent: #58c4a2; --accent-soft: #1b3a30; --oai: #8ea4ff; --oai-soft: #222b4a; --warn: #f0b05c; --warn-soft: #40301a; --code: #202825;color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #121715; --card: #1a211e; --fg: #e6ece9; --muted: #95a39d; --line: #313b37; --soft: #222a27;
-  --accent: #58c4a2; --accent-soft: #1b3a30; --oai: #8ea4ff; --oai-soft: #222b4a; --warn: #f0b05c; --warn-soft: #40301a; --code: #202825; --chg: #4a4318; color-scheme: dark }
+  --accent: #58c4a2; --accent-soft: #1b3a30; --oai: #8ea4ff; --oai-soft: #222b4a; --warn: #f0b05c; --warn-soft: #40301a; --code: #202825;color-scheme: dark }
 body { background: var(--bg); color: var(--fg); font: 400 15px/1.5 var(--text); padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .wrap { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 34px; }
 h1 { font: 600 30px/1.15 var(--display); margin: 0; text-wrap: balance; }
@@ -84,10 +84,6 @@ code { font: 400 13px var(--mono); background: var(--code); border-radius: 4px; 
 .arrow { align-self: center; color: var(--muted); font-size: 18px; flex: none; }
 .e pre { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .e .tag { font: 500 11px var(--text); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.chg { background: var(--chg); border-radius: 3px; }
-.step.chg, .e.chg, .num.chg { background: var(--chg); }
-.n.chg rect { fill: var(--chg); }
-.a.chg text { paint-order: stroke; stroke: var(--chg); stroke-width: 8px; stroke-linejoin: round; fill: var(--fg); }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; margin-top: 10px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 button { cursor: pointer; }
@@ -348,10 +344,9 @@ button { cursor: pointer; }
     const out = box.querySelector(".why") ?? box.parentElement.querySelector("#contract-why");
     const items = [...box.querySelectorAll("[data-x]")];
     const show = (el) => {
-      // четвёртое поле — метка правки архитектора: текст пояснения выделяется жёлтым
-      const [title, text, json, chg] = X[el.dataset.x] ?? [el.dataset.x, ""];
+      const [title, text, json] = X[el.dataset.x] ?? [el.dataset.x, ""];
       for (const i of items) i.classList.toggle("on", i === el);
-      out.innerHTML = `<b>${esc(title)}</b><p${chg ? `` : ""}>${esc(text)}</p>${json ? `<pre>${esc(json)}</pre>` : ""}`;
+      out.innerHTML = `<b>${esc(title)}</b><p>${esc(text)}</p>${json ? `<pre>${esc(json)}</pre>` : ""}`;
     };
     const svg = box.querySelector("svg");
     for (const el of items) {

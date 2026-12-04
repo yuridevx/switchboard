@@ -36,7 +36,7 @@ export function cardsOf(list: Part[]): Card[] {
     .flatMap(([doc, ps]) => Array.from({ length: Math.ceil(ps.length / CARD_MAX) }, (_, n) => ({ id: n ? `${doc}:${n + 1}` : doc, doc, parts: ps.slice(n * CARD_MAX, (n + 1) * CARD_MAX) })));
 }
 
-export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity; bind: (tell: ((m: object) => void) | null) => void; onNotes: () => void }) {
+export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (tell: ((m: object) => void) | null) => void }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -82,7 +82,6 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
   /** На карточке появился комментарий — готовое слово или свои слова у элемента: секция у агента; на карточке больше ничто
    *  не ждёт — разбор идёт дальше. part — секция, которую назвала страница; не назвала — сказано о карточке. */
   const said = (part?: string) => {
-    onNotes();
     if (!cur) return;
     const done = waits(cur).filter((s) => !part || s.id === part);
     if (!done.length) return;
@@ -159,7 +158,7 @@ export function Deck({ spec, row, bind, onNotes }: { spec: ListSpec; row: Entity
       const m = e.data as (FromPage & { h?: number; code?: string; new?: boolean; dx?: number; part?: string }) | null;
       if (!m || !frame.current || e.source !== frame.current.contentWindow) return;
       if (m.sb === "size" && m.h) setH(m.h);
-      else if (m.sb === "notes") (m.new ? live.current.said(m.part) : onNotes());
+      else if (m.sb === "notes" && m.new) live.current.said(m.part);
       else if (m.sb === "key" && m.code) live.current.key(m.code);
       else if (m.sb === "drag") live.current.lean(m.dx ?? 0);
       else if (m.sb === "drop") live.current.drop(m.dx ?? 0);

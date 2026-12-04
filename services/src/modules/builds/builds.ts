@@ -1,8 +1,8 @@
 // Выпуски: сборки по номеру и строка флота — какая сборка стоит и какие машины закреплены на другой. Сам ничего не собирает: собирает CI.
-// Сборка с частями называет файл каждой части машины по отпечатку кода и программы, которые нужны части host; файлы частей и программ
+// Сборка с частями называет файл каждой части машины по отпечатку кода и программы, на которых часть работает; файлы частей и программ
 // лежат в R2 по отпечатку содержимого — что уже лежит, второй раз не грузится. Сборка прежнего вида (без частей) лежит по номеру и имени.
-import { Refusal, buildsLink, buildsList, buildsUpload, buildsDeploy, buildsKeeper, buildsPlan, type BuildFile, type BuildProgram, type Plan } from "@sb/protocol";
-import { type Ctx, type Env, type Module, handle } from "../../env.ts";
+import { Refusal, buildsLink, buildsList, buildsUpload, buildsDeploy, buildsKeeper, buildsPlan, partOf, type BuildFile, type BuildProgram, type Plan } from "@sb/protocol";
+import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
 import { record } from "../ledger/contract.ts";
@@ -71,6 +71,7 @@ export const builds: Module = {
       if (!parted(i.files)) {
         // сборка прежнего вида: файлы — по номеру и имени, запись сразу
         await d.batch(write());
+        await changed(ctx, NAME);
         const links: Record<string, string> = {};
         for (const f of i.files) links[f.name] = await link(ctx.env, "PUT", fileKey(ctx.fleet, i.build, f.name));
         return { links };
@@ -83,7 +84,10 @@ export const builds: Module = {
       const known = (await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs")).filter((k) => needs.some((n) => n.name === k.name && n.version === k.version) && !given.some((g) => g.name === k.name && g.version === k.version && g.os === k.os && g.arch === k.arch));
       const content = [...new Set([...i.files, ...given, ...known].map((f) => f.sha256))];
       const links = await uploadLinks(ctx.env, content, (sha) => contentKey(ctx.fleet, sha));
-      if (!Object.keys(links).length) await d.batch(write());
+      if (!Object.keys(links).length) {
+        await d.batch(write());
+        await changed(ctx, NAME);
+      }
       return { links };
     }),
 
@@ -101,7 +105,8 @@ export const builds: Module = {
         rows = await d.batch([["UPDATE fleet SET stable = ? WHERE one = 1", i.build], next]);
       }
       const rev = (rows[1]![0] as unknown as { rev: number }).rev;
-      const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, "keeper");
+      const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, ["keeper"]);
+      await changed(ctx, NAME);
       await record(ctx.env, ctx.fleet, { what: "builds.deploy", who: ctx.who.addr, machine: i.machine, text: i.build === null ? "закрепление снято" : `сборка ${i.build}`, data: { build: i.build, told, rev }, trace: ctx.trace });
       return { told, rev };
     }),
@@ -144,14 +149,16 @@ export const builds: Module = {
       const plan: Plan = { build: b.build, host: await old(host), keeper: await old(keeper) };
       const arch = i.arch ?? "amd64";
       const known = await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs WHERE os = ? AND arch = ?", i.os, arch);
-      const needs = host.needs ?? [];
+      // части плана — всё, что собрал сборщик: Keeper этой системы и каждый архив части; списка имён частей здесь нет
+      const led = files.filter((f) => f.name.endsWith(".tgz") && partOf(f));
+      const needs = [...new Map(led.flatMap((f) => f.needs ?? []).map((n) => [n.name + " " + n.version, n])).values()];
       const programs = needs.map((n) => {
         const p = known.find((x) => x.name === n.name && x.version === n.version);
         if (!p) throw new Refusal("not_found", `программы ${n.name} ${n.version} под ${i.os} ${arch} нет в каталоге`);
         return { name: p.name, version: p.version, file: `${p.name}-${p.version}-${p.os}-${p.arch}.tgz`, sha256: p.sha256, size: p.size };
       });
-      const part = (name: "keeper" | "host", f: BuildFile, partNeeds: typeof needs) => ({ name, print: f.print!, build: f.build!, file: f.name, sha256: f.sha256, size: f.size, needs: partNeeds });
-      return { ...plan, rev: (revs![0] as unknown as { rev: number }).rev, parts: [part("keeper", keeper, []), part("host", host, needs)], programs };
+      const part = (f: BuildFile) => ({ name: partOf(f) as NonNullable<Plan["parts"]>[number]["name"], print: f.print!, build: f.build!, file: f.name, sha256: f.sha256, size: f.size, needs: f.needs ?? [] });
+      return { ...plan, rev: (revs![0] as unknown as { rev: number }).rev, parts: [keeper, ...led].map(part), programs };
     }),
 
     handle(buildsLink, async (i, ctx) => {

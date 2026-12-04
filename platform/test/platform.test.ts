@@ -5,8 +5,8 @@ import type { Frame, MachineRow, SessionRow } from "@sb/protocol";
 import { fleetStub, machineStub } from "../src/env.ts";
 import { ANYA, api, ask, boot, connect, E, hangUp, host, newFleet, OLEG, page, pass, redeem, row, trio, watcher, YURI } from "./kit.ts";
 
-afterEach(() => {
-  hangUp();
+afterEach(async () => {
+  await hangUp();
   vi.useRealTimers();
 });
 
@@ -383,8 +383,8 @@ describe("доставка", () => {
     await keeper("anya-pc", t.apc);
     // Аня достаёт до laptop Юры через проект site, но не владелец и не админ
     const ha = await host(t.fleet, "anya-pc", t.apc);
-    ha.send({ type: "host.restart", id: "r-1", to: ".keeper@laptop" });
-    expect(await ha.next((f) => f.type === "reply" && f.id === "r-1")).toMatchObject({ ok: false, error: "forbidden", why: "host.restart — только владельцу машины laptop или админу флота" });
+    ha.send({ type: "part.restart", part: "host", id: "r-1", to: ".keeper@laptop" });
+    expect(await ha.next((f) => f.type === "reply" && f.id === "r-1")).toMatchObject({ ok: false, error: "forbidden", why: "part.restart — только владельцу машины laptop или админу флота" });
     expect(await kl.sync()).toBe("pong");
     expect(got).toEqual([]);
     // запрос без этой пометки тем же путём проходит: «достаёт» хватает
@@ -392,13 +392,13 @@ describe("доставка", () => {
     ha.send({ type: "message", id: "r-2", to: "site@laptop", text: "z" });
     expect(await ha.next((f) => f.type === "reply" && f.id === "r-2")).toMatchObject({ ok: true });
     // владелец обеих машин
-    ha.send({ type: "host.restart", id: "r-3", to: ".keeper@anya-2" });
+    ha.send({ type: "part.restart", part: "host", id: "r-3", to: ".keeper@anya-2" });
     expect(await ha.next((f) => f.type === "reply" && f.id === "r-3")).toMatchObject({ ok: true, result: { restarted: true } });
     // админ флота — чужой машине
     const hl = await host(t.fleet, "laptop2", await pass(t.fleet, t.yuri, "@laptop2"));
-    hl.send({ type: "host.restart", id: "r-4", to: ".keeper@anya-pc" });
+    hl.send({ type: "part.restart", part: "host", id: "r-4", to: ".keeper@anya-pc" });
     expect(await hl.next((f) => f.type === "reply" && f.id === "r-4")).toMatchObject({ ok: true, result: { restarted: true } });
-    expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["host.restart", ".keeper@anya-2", "@anya-pc"], ["host.restart", ".keeper@anya-pc", "@laptop2"]]);
+    expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["part.restart", ".keeper@anya-2", "@anya-pc"], ["part.restart", ".keeper@anya-pc", "@laptop2"]]);
   });
 
   it("лента идёт зрителям по адресам; зритель ушёл — Host узнаёт", async () => {
@@ -433,10 +433,10 @@ describe("доставка", () => {
     const kl = await connect("/m/" + t.fleet + "/laptop", t.laptop, "keeper");
     const y = await page(t.fleet, t.yuri);
     await y.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.keeper === true || (f.type === "roster" && (f.machines as MachineRow[]).some((m) => m.keeper === true)));
-    expect(await api.broadcast(t.fleet, { type: "changed", what: "pref/proxy.rules", trace: "tb" }, "host")).toEqual(["laptop", "server"]);
+    expect(await api.broadcast(t.fleet, { type: "changed", what: "pref/proxy.rules", trace: "tb" }, ["host"])).toEqual(["laptop", "server"]);
     expect(await hl.next((f) => f.type === "changed")).toMatchObject({ what: "pref/proxy.rules", to: "@laptop", trace: "tb" });
     expect(await hs.next((f) => f.type === "changed")).toMatchObject({ to: "@server" });
-    expect(await api.broadcast(t.fleet, { type: "plan.changed" }, "keeper")).toEqual(["laptop"]);
+    expect(await api.broadcast(t.fleet, { type: "plan.changed" }, ["keeper"])).toEqual(["laptop"]);
     expect(await kl.next((f) => f.type === "plan.changed")).toMatchObject({ to: ".keeper@laptop" });
     // запрос keeper идёт его соединением, а не Host
     const waiting = api.deliver(t.fleet, { type: "keeper.state", id: "k-1", to: ".keeper@laptop" });

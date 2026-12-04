@@ -21,7 +21,15 @@ const DEF = (on: unknown[] = [CARD]) => ({
 });
 const AUTHOR = "design@laptop", CHECKER = "check@laptop", FREE = "talk@laptop";
 
-const applied = (def: unknown = DEF()) => appliedFleet(def);
+const CH = { CH_URL: "https://ch.test:8443/" };
+const applied = (def: unknown = DEF()) => appliedFleet(def, CH);
+/** Виды строк истории «ticket», которые записали службы. */
+const moves = (s: Stand): string[] =>
+  s.seen.net
+    .filter((n) => n.url.startsWith(CH.CH_URL) && String(n.init?.body ?? "").includes('"msg":"ticket"'))
+    .map((n) => (JSON.parse(String(n.init!.body)) as { kind: string }).kind);
+const REVIEW = { name: "review", when: "done", posts: ["design"], to: "check", title: "Сверка сданного", text: "Сверь сданное с дизайном" };
+const reviews = async (s: Stand) => (await all(s)).filter((t) => t.on === "review");
 const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
 const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown>) => s.ask(type, fields, "klaptop", callsign);
 const one = async (s: Stand, id: string) => ((await s.ask("ticket.list", { ticket: id })).result as { tickets: Ticket[] }).tickets[0]!;
@@ -160,5 +168,37 @@ describe("фабрика: проверяющие", () => {
     badDef.file.text = JSON.stringify({ project: "site", posts: { design: POST() }, on: [{ name: "x", to: "design", kinds: ["design"] }] });
     badDef.file.sha = "c2";
     expect(await badDef.s.ask("factory.apply", { project: "site", repo: "team/roles" })).toMatchObject({ ok: false, error: "bad_factory" });
+  });
+
+  // эталон 80 — чьё: слово пользователя (закреплённая секция «сдал ждёт проверяющих»: «сдаёт снова с пояснением, не меняя текста. Новой сверки нет, тикет закрыт; так считаем ложные замечания»)
+  it("80 · не согласен: возврат с замечаниями проверки «сдал» → «сдал» без новой записи — тикет закрыт, новых тикетов проверки 0, заметка «не согласен: …», строка истории disagree", async () => {
+    const { s } = await applied(DEF([REVIEW]));
+    const work = await make(s, "design", "Срез");
+    await as(s, AUTHOR, "ticket.set", { ticket: work, verdict: "done", note: "PR 7" });
+    const [review] = await reviews(s);
+    await as(s, CHECKER, "ticket.set", { ticket: review!.id, verdict: "done", problems: [PROBLEM] });
+    expect(await one(s, work)).toMatchObject({ state: "work", session: AUTHOR, returns: 1 });
+    expect(await as(s, AUTHOR, "ticket.set", { ticket: work, verdict: "done", note: "пороги — в пояснении узла" })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(await reviews(s)).toHaveLength(1);
+    const closed = await one(s, work);
+    expect(closed.state).toBe("done");
+    expect(closed.notes!.filter((n) => n.verdict === "done").at(-1)).toMatchObject({ by: AUTHOR, text: "не согласен: пороги — в пояснении узла" });
+    expect(moves(s).filter((k) => k === "disagree")).toHaveLength(1);
+  });
+
+  // эталон 81 — чьё: слово пользователя (та же секция: новая версия после замечаний — сверка заново)
+  it("81 · поправил: возврат с замечаниями → запись автора → «сдал» — новая сверка идёт, тикет ждёт её; несогласия в истории нет", async () => {
+    const { s } = await applied(DEF([REVIEW]));
+    const work = await make(s, "design", "Срез");
+    await as(s, AUTHOR, "ticket.set", { ticket: work, verdict: "done", note: "PR 7" });
+    const [first] = await reviews(s);
+    await as(s, CHECKER, "ticket.set", { ticket: first!.id, verdict: "done", problems: [PROBLEM] });
+    await put(s, AUTHOR, "plan", 2);
+    expect(await as(s, AUTHOR, "ticket.set", { ticket: work, verdict: "done", note: "узлы добавлены" })).toMatchObject({ ok: true, result: { state: "wait" } });
+    const again = (await reviews(s)).filter((t) => t.id !== first!.id);
+    expect(again).toHaveLength(1);
+    expect(await one(s, work)).toMatchObject({ state: "wait", after: [again[0]!.id] });
+    expect((await one(s, work)).notes!.filter((n) => n.verdict === "done").at(-1)!.text).toBe("узлы добавлены");
+    expect(moves(s)).not.toContain("disagree");
   });
 });

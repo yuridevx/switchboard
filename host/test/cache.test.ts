@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { seed, stand, until, type Stand } from "../stand/index.ts";
 
@@ -39,9 +39,9 @@ const ORCA = [{ id: "grok-4.5", window: 200_000, protocol: "openai" }];
 
 /** Стенд с хозяином пары: каталог Claude и провайдер orca; cache — срок кэша на ключе orca, минуты. */
 async function fleet(o: { home?: string; sessions?: Array<{ callsign: string; spec: Record<string, unknown> }>; cache?: number } = {}): Promise<void> {
-  st = await stand({ modules: [accounts()], ...(o.home ? { home: o.home } : {}), ...(o.sessions ? { sessions: o.sessions as never } : {}), start: false });
-  st.services.handlers["keys.list"] = () => ({ keys: [{ name: "orca", protocol: "openai", at: 1, tail: "tail" }] });
-  st.services.handlers["keys.value"] = () => ({ value: "sk-orca", protocol: "openai", base: "https://api.orca.example", ...(o.cache ? { cache: o.cache } : {}) });
+  st = await stand({ modules: [model()], ...(o.home ? { home: o.home } : {}), ...(o.sessions ? { sessions: o.sessions as never } : {}), start: false });
+  // срок кэша — настройка ключа в списке ключей флота: значения ключа Host не читает
+  st.services.handlers["keys.list"] = () => ({ keys: [{ name: "orca", protocol: "openai", at: 1, tail: "tail", base: "https://api.orca.example", ...(o.cache ? { cache: o.cache } : {}) }] });
   st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : ORCA });
   await st.kernel.start();
 }
@@ -50,7 +50,7 @@ const open = (spec: Record<string, unknown> = { key: "claude", model: FABLE }) =
 function before(at: number): { home: string; sessions: Array<{ callsign: string; spec: Record<string, unknown> }> } {
   const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
   const pair = { key: "claude", model: FABLE, protocol: "claude", window: 1_000_000 };
-  seed(home, "host-accounts", ({ sessions: { [CS]: { pair, cache: { at, size: 212_000, read: 205_598, ttl: 60 * MIN, model: FABLE } } } }));
+  seed(home, MODEL_MODULE, ({ sessions: { [CS]: { pair, cache: { at, size: 212_000, read: 205_598, ttl: 60 * MIN, model: FABLE } } } }));
   return { home, sessions: [{ callsign: CS, spec: { name: "site", cwd: join(home, "work"), key: "claude", model: FABLE } }] };
 }
 

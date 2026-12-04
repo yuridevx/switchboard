@@ -3,13 +3,13 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { attached, Refusal, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
-import type { ModulePoints, PointName, ToolCall } from "../contract.ts";
+import { attached, Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
+import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
-import { memoryFiles, memoryPlace } from "./memory.ts";
-import { formed, type CallMethod, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate } from "./translate.ts";
+import { memoryDrop, memoryFiles, memoryPlace } from "./memory.ts";
+import { formed, lineOwners, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { claudeCall, claudeTranslator as translate, isKept, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -24,9 +24,31 @@ const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", re
 /** Функции SDK о разговоре: id сессии и папку подставляет движок. */
 const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
 
+/** Сообщение памяти Claude: что из него нужно месту отката. */
+type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { content?: unknown } };
+/** Сообщение, к которому можно откатить: реплика человека или задача от сессии, а не ответ инструмента. */
+const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message!.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
+const textOf = (m: Said): string => {
+  const c = m.message?.content;
+  return typeof c === "string" ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
+};
+/** Место отката к сообщению at в основном разговоре (сообщения субагентов — не его часть); без at — весь разговор.
+ *  Память Claude кончается сообщением перед at; после сжатия она начинается со сводки — с сообщения до неё Claude разговор не поднимает
+ *  («No message found with message.uuid»): такое место — отказ словом, и в показе тоже. */
+function rewindPoint(all: Said[], at: string | undefined): Cut {
+  const said = all.filter((m) => !m.parent_tool_use_id);
+  const i = at ? said.findIndex((m) => m.uuid === at) : 0;
+  if (i < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+  if (at && !spoken(said[i]!)) throw new Refusal("bad_input", `${at} — не сообщение, а ответ инструмента`);
+  const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
+  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", `сообщение ${at} — до сжатия разговора: после сжатия память харнеса начинается со сводки, откатить можно к сообщению после него или очистить разговор`);
+  const text = at ? textOf(said[i]!) : "";
+  return { gone: said.slice(i).filter((m) => m.type !== "system").length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
+}
+
 /** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
  *  Ответ читается осторожно (?.): чего в нём нет, называет сверка с формой — именем поля. */
-const ACTIONS: Record<Exclude<CallMethod, "reload">, [sdk: string, reply: (r: any) => unknown]> = {
+const ACTIONS: Record<Exclude<SdkMethod, "reload" | "compact">, [sdk: string, reply: (r: any) => unknown]> = {
   interrupt: ["interrupt", () => ({})],
   mcpToggle: ["toggleMcpServer", () => ({})],
   mcpReconnect: ["reconnectMcpServer", () => ({})],
@@ -84,14 +106,26 @@ const STATUS_LABELS: Record<string, string> = {
 };
 const HIDDEN_STATUS = new Set(["Peer address"]);
 
-/** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины. */
-function translator(sent: (id: string) => boolean, now: () => number) {
-  const t = translate(sent, now);
+/** Слова, которыми Claude Code сам называет модели отказ человека: ими движок отвечает SDK на отклонённый вызов — они встают в текст результата. */
+const REFUSAL = "The user doesn't want to proceed with this tool use.";
+/** Решение о вызове в форме SDK: отказу нужен текст для модели. */
+const sdkAnswer = (r: PermissionResult): unknown =>
+  r.behavior === "allow" ? r : { behavior: "deny", message: "cancelled" in r ? "cancelled" : "by" in r ? (r.why ? `${REFUSAL} Reason: ${r.why}` : REFUSAL) : r.message };
+
+/** Память движка между кусками вывода: память переводчика и отказы человека, ждущие записи результата. v — номер формы. */
+type Kept = { v: 1; t: Translated; denied: Array<[string, { why?: string }]> };
+const EMPTY: Translated = { v: 1, held: [], kinds: [], compacted: null, refused: null };
+
+/** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины.
+ *  denied — отказ человека по номеру вызова. */
+function translator(sent: (id: string) => boolean, now: () => number, denied: (id: string) => { why?: string } | undefined, kept?: Translated) {
+  const t = translate(sent, now, denied, kept);
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
+  /** незнакомые виды, о которых строка журнала уже есть: вид приходит сотнями сообщений, строка — одна на вид и процесс */
+  const strange = new Set<string>();
   return {
-    /** Ядро прервало ход: его конец — «прерван», а не ошибка. */
-    interrupt: (): void => t.interrupt(),
+    keep: t.keep,
     step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[] } {
       const init = m?.type === "system" && m.subtype === "init";
       // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
@@ -101,8 +135,8 @@ function translator(sent: (id: string) => boolean, now: () => number) {
         lines.unshift({ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
       }
       const { records, live, unknown } = t.step(m);
-      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала
-      if (unknown) lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
+      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала, одна на вид
+      if (unknown && !strange.has(unknown)) strange.add(unknown), lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
       // режим сменили в самой сессии: имя режима — как в документе сессии
       const mode = typeof m?.permissionMode === "string" && !m.isReplay ? Object.keys(MODES).find((name) => MODES[name] === m.permissionMode) : undefined;
       return { records, live: mode ? [{ t: "mode", mode }, ...live] : live, lines };
@@ -180,21 +214,23 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
   return { resume: o.id, ...(o.start !== "attach" && o.upto ? { resumeSessionAt: o.upto } : {}) };
 }
 
-/** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой. */
-function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unknown> {
+/** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой.
+ *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
+function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>): Record<string, unknown> {
   return {
     permissionMode: "bypassPermissions",
     ...o.options,
     allowDangerouslySkipPermissions: true,
-    // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках пропуск машины, а строку запуска читает любой пользователь компьютера
+    // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках секрет сессии, а строку запуска читает любой пользователь компьютера
     mcpServersDelivery: "initialize",
     cwd: o.cwd,
-    env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ...(o.proxy ? { ANTHROPIC_BASE_URL: o.proxy } : {}) },
+    // своего входа у процесса нет: вместо токена — секрет сессии, настоящий ключ ставит посредник машины
+    env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
     mcpServers: o.servers,
     ...(o.model ? { model: o.model } : {}),
     systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },
     pathToClaudeCodeExecutable: bin,
-    canUseTool: o.decide,
+    canUseTool: decide,
     onElicitation: o.elicit,
     hooks: hooksOf(o.points),
   };
@@ -207,20 +243,116 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     copies: true,
 
     start(o: StartOpts): Wire {
-      const t = translator(o.sent, o.now);
+      // память прежнего Host — своей формы или никакой: чужую движок не подбирает, процесс снимается и сессия начинает начисто
+      const kept = o.kept as Kept | undefined;
+      const foreign = kept !== undefined && !(kept?.v === 1 && isKept(kept.t) && Array.isArray(kept.denied));
+      /** вызовы, которые отклонил человек, и его причина — до записи результата вызова: по ним запись результата несёт denied и why */
+      const denied = new Map<string, { why?: string }>(foreign ? [] : kept?.denied);
+      /** идущие вопросы о разрешении по номеру вызова: тот же вопрос, пришедший второй раз (кусок повторён, а процесс после подключения
+       *  назвал его ждущим), человеку второй раз не задаётся */
+      const deciding = new Map<string, Promise<unknown>>();
+      const decide = (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => {
+        const id = typeof opts.toolUseID === "string" ? opts.toolUseID : undefined;
+        const going = id ? deciding.get(id) : undefined;
+        if (going) return going;
+        const answer = o.decide(tool, input, opts).then((r) => {
+          if (r.behavior === "deny" && "by" in r && id) denied.set(id, r.why ? { why: r.why } : {});
+          return sdkAnswer(r);
+        });
+        if (id) deciding.set(id, answer), void answer.catch(() => {}).then(() => deciding.delete(id));
+        return answer;
+      };
+      const t = translator(o.sent, o.now, (id) => {
+        const no = denied.get(id);
+        denied.delete(id);
+        return no;
+      }, foreign ? undefined : kept?.t);
+      /** память движка между кусками, как её в последний раз отдали хранить */
+      let deniedStored = JSON.stringify([...denied]);
+      let translated: Translated | null = foreign ? null : (kept?.t ?? null);
+      const keep = (): Kept | null | undefined => {
+        const now = t.keep(), no = JSON.stringify([...denied]);
+        if (now === undefined && no === deniedStored) return undefined;
+        if (now !== undefined) translated = now;
+        deniedStored = no;
+        return translated || denied.size ? { v: 1, t: translated ?? EMPTY, denied: [...denied] } : null;
+      };
       /** свой разговор процесса: харнес может начать его заново */
       let current = o.id;
-      /** сообщение ввода в форме SDK: номер сообщения — uuid */
       /** история разговора, переведённого с другого харнеса: вложение в первое сообщение — блоком текста перед словами человека */
       let history = o.history;
+      /** строку ввода с сообщением узнаёт шлюз держателя — по номеру сообщения в ней */
+      const owners = lineOwners();
       const said = async function* (input: AsyncIterable<Input>) {
         for await (const { id, content: given, ...rest } of input) {
+          owners.expect(`"uuid":"${id}"`, id);
           const content = history ? [{ type: "text", text: attached(history) }, ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
           history = undefined;
           yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
         }
       };
-      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin), ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
+
+      // ───── куски вывода держателя: какой кусок дал какое сообщение SDK ─────
+      /** шаги без сообщения SDK: служебные куски и строки журнала движка */
+      const queue: Step[] = [];
+      let wake = () => {};
+      const emit = (s: Partial<Step>) => (queue.push({ records: [], live: [], lines: [], ...s }), wake());
+      /** куски, которые SDK ещё не отдал сообщением: номер и uuid сообщения в строке. Строка без uuid — служебная (запрос и ответ
+       *  управления, такт): сообщением SDK её не отдаёт, последствий у неё нет */
+      const pend: Array<{ seq: number; uuid?: string }> = [];
+      /** последний кусок, разобранный целиком: всё по него либо отдано сообщением, либо служебное */
+      let done = 0;
+      const drain = () => {
+        while (pend.length && pend[0]!.uuid === undefined) done = pend.shift()!.seq;
+      };
+      /** запросы программы, на которые Host ещё не ответил: номер запроса → кусок вывода с ним */
+      const asks = new Map<string, number>();
+      const tap = (seq: number, bytes: Uint8Array): void | false => {
+        let m: { type?: unknown; uuid?: unknown; request_id?: unknown } | undefined;
+        try {
+          m = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
+        } catch {
+          // не JSON: SDK такую строку сообщением не отдаст
+        }
+        const ask = m?.type === "control_request" && typeof m.request_id === "string" ? m.request_id : undefined;
+        // ответ на этот запрос держатель принял ещё при прежнем Host: SDK запрос не видит — второго исполнения и второго ответа нет
+        const repeat = ask !== undefined && o.answered(seq);
+        if (ask !== undefined && !repeat) asks.set(ask, seq);
+        pend.push({ seq, ...(!repeat && typeof m?.uuid === "string" ? { uuid: m.uuid } : {}) });
+        const was = done;
+        drain();
+        // служебный кусок без последствий подтверждается, как только прочитан: следующего сообщения не ждёт
+        if (done > was) emit({ upto: done });
+        if (repeat) return false;
+      };
+      const gate = async (seq: number, line: Uint8Array) => {
+        const id = owners.of(line);
+        if (id) o.mark(id, seq);
+        if (!asks.size) return;
+        const bytes = Buffer.from(line.buffer, line.byteOffset, line.byteLength);
+        if (!bytes.includes('"control_response"')) return;
+        let reply: { type?: unknown; response?: { request_id?: unknown } } | undefined;
+        try {
+          reply = JSON.parse(bytes.toString("utf8"));
+        } catch {
+          return;
+        }
+        const ask = reply?.type === "control_response" && typeof reply.response?.request_id === "string" ? reply.response.request_id : undefined;
+        const unit = ask === undefined ? undefined : asks.get(ask);
+        if (ask === undefined || unit === undefined) return;
+        asks.delete(ask);
+        o.answer(unit, seq);
+      };
+      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin, decide), ...launchOptions(o), spawnClaudeCodeProcess: (p: Parameters<StartOpts["hold"]>[0]) => {
+        const hold = o.hold(p);
+        hold.onUnit = tap;
+        hold.gate = gate;
+        if (foreign) {
+          emit({ lines: [{ level: "warn", msg: "engine.kept_foreign", word: "lost", why: "память движка при курсоре — не этой сборки: процесс снят, сессия начинает начисто" }] });
+          hold.destroy();
+        }
+        return hold;
+      } } });
 
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Step | null {
@@ -249,22 +381,44 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         return out;
       }
 
+      /** Сообщение SDK — шагом: кусок, из которого оно получено, и по какой кусок теперь разобрано всё. */
+      function taken(m: any): Step {
+        const at = typeof m?.uuid === "string" ? pend.findIndex((e) => e.uuid === m.uuid) : -1;
+        const seq = at < 0 ? undefined : pend[at]!.seq;
+        if (seq !== undefined) (pend.splice(0, at + 1), (done = seq), drain());
+        const out: Step = step(m) ?? { records: [], live: [], lines: [] };
+        // сообщение ушло процессу, а шлюз его строку не узнал: отметки «отдаётся» нет — после смены Host оно ушло бы второй раз
+        for (const id of out.taken ?? []) if (owners.waits(id)) out.lines.push({ level: "warn", msg: "input_unmarked", message: id, why: `сообщение ${id} взято ходом, а шлюз ввода его строку не узнал: отметки «отдаётся» у него не было` });
+        // кусок ленты память переводчика не меняет
+        const kept = m?.type === "stream_event" && m.event?.type !== "message_delta" ? undefined : keep();
+        return { ...out, ...(seq !== undefined ? { seq, upto: done } : {}), ...(kept !== undefined ? { keep: kept } : {}) };
+      }
+
       return {
+        // сообщение SDK берётся, только когда ядро разобрало прежний шаг; служебные куски идут между ними, не дожидаясь сообщения
         steps: (async function* () {
-          for await (const m of q) {
-            const s = step(m);
-            if (s) yield s;
+          const it = q[Symbol.asyncIterator]() as AsyncIterator<any>;
+          let next: Promise<{ r: IteratorResult<any> }> | undefined;
+          for (;;) {
+            while (queue.length) yield queue.shift()!;
+            next ??= it.next().then((r) => ({ r }));
+            const got = await Promise.race([next, new Promise<null>((r) => (wake = () => r(null)))]);
+            if (!got) continue;
+            next = undefined;
+            if (got.r.done) {
+              while (queue.length) yield queue.shift()!;
+              return;
+            }
+            yield taken(got.r.value);
           }
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),
-        interrupt: async () => {
-          t.interrupt();
-          await q.interrupt();
-        },
+        interrupt: () => q.interrupt(),
         close: () => q.close(),
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
-          if (name === "interrupt") t.interrupt();
+          // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт
+          if (name === "setModel") return q.setModel(args[0]);
           return q[name](...args);
         },
         async act(method, args) {
@@ -278,8 +432,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => run("reconnectMcpServer", m.name)));
             return formed(method, {});
           }
+          if (method === "restoreFiles") {
+            const r = ((await run("rewindFiles", args[0], { dryRun: args[1] === true })) ?? {}) as { canRewind?: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
+            return (r.canRewind === false ? { no: r.error ?? "снимка файлов нет" } : { files: r.filesChanged ?? [], plus: r.insertions ?? 0, minus: r.deletions ?? 0 }) satisfies Restored;
+          }
           const [name, reply] = ACTIONS[method];
-          if (method === "interrupt") t.interrupt();
           return formed(method, reply(await run(name, ...args)));
         },
         async tune({ mode, ...flags }) {
@@ -296,9 +453,12 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    memory: { files: memoryFiles, place: memoryPlace },
+    // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
+    order: (method) => `/${method}`,
+    memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
 
     ask(name, id, cwd, args, upto) {
+      if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
       if (!SESSION_FNS.has(name)) return undefined;
       const last = args.at(-1);
       const named = typeof last === "object" && last !== null;

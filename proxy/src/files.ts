@@ -6,14 +6,17 @@ import { join } from "node:path";
 import { READ_MS } from "@sb/protocol";
 
 const system = (...path: string[]) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", ...path);
-/** Список доступа ставится целиком: наследование снято, одна запись — пользователь процесса. Правка записей по одной (icacls /grant) оставила бы
- *  чужие явные записи: у файла в папке без наследуемых прав они есть с рождения — SYSTEM и администраторы. Путь идёт окружением, не текстом команды. */
-const OWNER_ONLY = "$s = New-Object System.Security.AccessControl.FileSecurity; $s.SetAccessRuleProtection($true, $false); $s.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'Allow'))); [System.IO.File]::SetAccessControl($env:SB_OWNED_FILE, $s)";
+/** Пользователь процесса, как его знает Windows: SID. У процесса он один на всю жизнь — спрашивается один раз. */
+let sid: string | undefined;
+const user = () => (sid ??= /S-1-[\d-]+/.exec(execFileSync(system("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", timeout: READ_MS }))![0]);
 
-/** Закрыть файл всем, кроме владельца. */
+/** Закрыть файл всем, кроме владельца. На Windows — два шага icacls: /reset снимает явные записи, /inheritance:r с /grant:r снимает
+ *  наследуемые и ставит одну — пользователя процесса. Одного второго шага мало: у файла в папке без наследуемых прав чужие явные записи
+ *  есть с рождения — SYSTEM и сеанс входа. Список целиком (icacls /restore) не годится: он просит привилегии восстановления, которых
+ *  у обычного пользователя нет. PowerShell тоже: его холодный старт на занятом компьютере дольше предела чтения. */
 export function ownerOnly(file: string): void {
   if (process.platform !== "win32") return void chmodSync(file, 0o600);
-  execFileSync(system("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", OWNER_ONLY], { stdio: "pipe", timeout: READ_MS, env: { ...process.env, SB_OWNED_FILE: file } });
+  for (const args of [["/reset"], ["/inheritance:r", "/grant:r", `*${user()}:F`]]) execFileSync(system("icacls.exe"), [file, ...args], { stdio: "pipe", timeout: READ_MS });
 }
 
 /** Кому открыт файл на Windows: строки списка доступа. */

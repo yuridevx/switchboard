@@ -123,7 +123,7 @@ describe("запись разговора", () => {
       { type: "user", uuid: "s1", isCompactSummary: true, message: { role: "user", content: "Summary:\nговорили о шапке сайта" } },
     ], "");
     // сводка — только суть, без обёртки харнеса
-    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
+    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" && r.what === "compact" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
     const p = st.proc("site@laptop");
     p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
@@ -133,6 +133,24 @@ describe("запись разговора", () => {
     p.send({ type: "result", subtype: "error_max_turns", is_error: true, errors: ["предел шагов хода"], session_id: "s" });
     await until(() => talk(st!).length === 4, "конец хода с ошибкой записан");
     expect(talk(st).slice(2)).toMatchObject([{ kind: "end", stop: "interrupted" }, { kind: "end", stop: "error", why: "предел шагов хода" }]);
+  });
+
+  // чьё: факт — коробка CI, прогон 47270766285, разговор talk-175b34: сообщение «сейчас» пришло процессу, когда он уже начал следующий ход
+  // из своей очереди; процесс снял этот ход сам, итог — error_during_execution с terminal_reason aborted_streaming и текстом [ede_diagnostic]
+  it("ход, снятый самим процессом ради сообщения «сейчас», кончается «прерван»: прерывание называет итог, а не счёт запросов ядра", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const p = st.proc("site@laptop");
+    p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
+    // один запрос прерывания — один итог от процесса
+    expect((await st.request("session.call", { to: "site@laptop", method: "interrupt" })).ok).toBe(true);
+    await until(() => talk(st!).length === 1, "конец прерванного хода записан");
+    // следующий ход процесс начал и снял сам: ядро о втором прерывании не просило
+    p.send({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"], session_id: "s" });
+    await until(() => talk(st!).length === 2, "конец снятого хода записан");
+    expect(p.interrupts).toBe(1);
+    expect(talk(st).map((r) => (r.kind === "end" ? [r.stop, r.why] : []))).toEqual([["interrupted", undefined], ["interrupted", undefined]]);
   });
 
   // эталон 4 дизайна: «отправка с места остановки» — чьё: слово пользователя 15 нояб. — «вся история в ClickHouse»; код — так едет журнал
@@ -208,6 +226,39 @@ describe("запись разговора", () => {
     expect(got.map((r) => (r.kind === "out" ? r.parts.map((p) => p.t).join() : r.kind))).toEqual(["think", "text"]);
     expect("usage" in got[0]!).toBe(false);
     expect(got[1]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+  });
+
+  // один счёт на ответ модели — чьё: факт живой проверки 4 дек. (dev-win: 13 вызовов через прокси, 14 записей со счётом): процесс исполняет
+  // инструмент, не дожидаясь конца ответа, и результат первого вызова приходит между блоками того же ответа
+  it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый, у последней записи ответа; результат стоит после своего вызова", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
+    const call = (n: number) => ({ type: "assistant", uuid: `a${n}`, message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "tool_use", id: `toolu_${n}`, name: "Bash", input: { command: `echo ${n}` } }] } });
+    const result = (n: number) => ({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: String(n) }] } });
+    proc.send(call(1));
+    proc.send(result(1));
+    proc.send(call(2));
+    proc.send(callEnd({ output_tokens: 57 }));
+    proc.send(result(2));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => (r.kind === "out" ? `call ${(r.parts[0] as { id: string }).id}` : r.kind === "tool" ? `tool ${r.id}` : r.kind))).toEqual(["call toolu_1", "tool toolu_1", "call toolu_2", "tool toolu_2"]);
+    expect(got.filter((r) => r.kind === "out" && r.usage).length).toBe(1);
+    expect(got[2]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+  });
+
+  // то же у одиночного вызова — чьё: факт записи настоящего движка 0.3.332 (сценарий interrupt: результат раньше конца вызова)
+  it("результат инструмента пришёл раньше конца вызова модели: счёт записи ответа — итоговый, а не из начала ответа", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: { input_tokens: 100, output_tokens: 1 }, content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "echo 1" } }] } });
+    proc.send({ type: "user", uuid: "u1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "1" }] } });
+    proc.send(callEnd({ output_tokens: 57 }));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => r.kind)).toEqual(["out", "tool"]);
+    expect(got[0]).toMatchObject({ usage: { in: 100, out: 57 } });
   });
 
   // дизайн, «Входящее»: служебные вставки харнеса — не реплики — чьё: код
@@ -507,8 +558,9 @@ describe("индекс записей разговора", () => {
     expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([7, 8, 9, 10, 11, 12].map((seq) => [id, seq]));
   });
 
-  // эталон (д): Host упал между записью входящего в файл и снятием его строки ввода — чьё: тикет
-  it("входящее, найденное в хвосте файла, снимает свою строку ввода: второй раз записью оно не станет", async () => {
+  // эталон (д): Host упал между записью входящего в файл и операцией базы — чьё: тикет pmx6r0757-65, пункт 5: достройка восстанавливает
+  // только указатели; строку ввода снимает операция с курсором, когда кусок вывода придёт снова, — запись он узнает по источнику
+  it("входящее, найденное в хвосте файла: достройка ставит указатель с источником записи, строку ввода не трогает", async () => {
     const { s, id, serial } = await turned();
     const first = talk(s)[0]!;
     s.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
@@ -516,9 +568,12 @@ describe("индекс записей разговора", () => {
     const uuid = ((await s.request("message", { to: CS, text: "ещё" })).result as { uuid: string }).uuid;
     expect(s.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
     const file = dayFile(s);
-    const next = await swap(s, () => appendFileSync(file, JSON.stringify({ ...first, seq: 7, id: uuid, text: "ещё" }) + "\n"));
-    expect(next.kernel.disk.inputs(serial)).toEqual([]);
+    const src = { start: 1_796_300_000_000, seq: 99, i: 0 };
+    const next = await swap(s, () => appendFileSync(file, JSON.stringify({ ...first, seq: 7, id: uuid, text: "ещё", src }) + "\n"));
+    expect(next.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
     expect(next.kernel.talk.find(id, uuid)).toBe(7);
+    expect(next.kernel.talk.from(id, src)).toMatchObject({ seq: 7, id: uuid });
+    expect(next.kernel.talk.from(id, { ...src, i: 1 })).toBeUndefined();
     expect(next.kernel.sessions.get(CS)!.rec.seq).toBe(7);
   });
 });

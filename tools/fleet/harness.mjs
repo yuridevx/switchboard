@@ -13,10 +13,11 @@
 //   — сессии, папки и устройства выдаёт обвязка и убирает их при любом исходе; запрос, задевающий общее, проходит только по объявленной дорожке;
 //   — первый красный шаг останавливает проверку: следующие шаги стоят на том, что создал упавший;
 //   — красный шаг несёт слово причины обвязки: «модель отказала» (так кончился ход), «провайдер» (в журнале машины — ответы 5xx на вызовы модели
-//     за время шага), «утверждение» (упало утверждение проверки), «причина не установлена». «Проверка» или «продукт» — вердикт разбора;
+//     за время шага), «утверждение» (упало утверждение проверки: throw new Failed(…) или assert), «причина не установлена». «Проверка» или «продукт» — вердикт разбора;
 //   — красный шаг оставляет дело — файл рядом со снимками: запросы шага с их trace, свои сессии с хвостом разговора, где стояли страницы.
 //     По trace и метке след шага в журналах частей собирает tools/fleet/trace.mjs.
 // Название, дорожку и метку проверке даёт список (live.mjs) при запуске; одна своя проверка запускается через него же, по названию.
+import { AssertionError } from "node:assert";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -26,7 +27,7 @@ import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } fro
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
-import { said, say, tool, turn as script } from "./turn.mjs";
+import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
 export const MACHINES = ["dev-win", "dev-lin"];
@@ -51,6 +52,9 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
 
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
+ *  late — ответ харнеса на вызов инструмента сервера, чьи инструменты до него ещё не дошли. agy ждёт серверы при открытии разговора не дольше 5 с
+ *  и открывает его без них; инструменты доходят после, сам он об этом не сообщает (опыт 4 дек. 2026, agy 1.5.23: ответ сервера на tools/list
+ *  позже 5 с — «unknown tool» на первом ходе, тот же вызов после ответа сервера исполнен). Claude Code ждёт серверы до первого хода сам.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
   claude: {
@@ -60,6 +64,7 @@ export const HARNESS = {
     search: (query, path) => tool("Grep", { pattern: query, path }),
     fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
     asks: (path, content) => tool("Write", { file_path: path, content }),
+    late: () => false,
   },
   agy: {
     command: (command) => tool("run_command", { toolSummary: "Команда проверки", CommandLine: command, WaitMsBeforeAsync: 3_600_000 }),
@@ -69,6 +74,7 @@ export const HARNESS = {
     fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
     // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
     asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+    late: (text) => text.startsWith("unknown tool:"),
   },
 };
 export const TOOLS = HARNESS[process.env.SB2_HARNESS ?? "claude"];
@@ -96,7 +102,7 @@ export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
 /** Запросы, которые задевают общее. fleet — общее для флота: такой проверке нужна дорожка «одна»; machine — программу машины: «шумная» или «одна». */
 const SHAKES = {
   "project.set": "fleet", "project.remove": "fleet", "people.set": "fleet", "people.remove": "fleet", "keys.set": "fleet", "keys.remove": "fleet", "strategy.set": "fleet", "strategy.bill": "fleet",
-  "github.setup": "fleet", "reach.bot": "fleet", "builds.deploy": "fleet", "host.restart": "machine",
+  "github.setup": "fleet", "reach.bot": "fleet", "builds.deploy": "fleet", "part.restart": "machine",
 };
 
 /** Отказ флота: слово и причина — как в ответе. */
@@ -123,6 +129,14 @@ export class Ended extends Error {
     this.stop = end.stop;
   }
 }
+/** Утверждение проверки не сошлось: проверка прочла флот и увидела не то, что утверждает. Им проверка и обвязка говорят «не то»;
+ *  признак утверждения один — AssertionError, поэтому assert из node:assert значит то же. Ошибка другого рода — брошенный fetch,
+ *  отказ запроса флота (Refused), ошибка страницы — не утверждение: по ней обвязка причину не называет. */
+export class Failed extends AssertionError {
+  constructor(words) {
+    super({ message: words });
+  }
+}
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
 export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
@@ -142,7 +156,7 @@ export function answerOf(records, tool, fits = () => true) {
   if (!call) {
     // вызова нет, потому что ход встал на отказе раньше: красный называет шаг сценария и слово отказа
     const no = refusedStep(records);
-    throw new Error(no ? `шаг ${no.k} отказан: ${no.text.split("\n")[0].slice(0, 160)} — вызова ${tool} после него нет` : `вызова ${tool} в разговоре нет`);
+    throw new Failed(no ? `шаг ${no.k} отказан: ${no.text.split("\n")[0].slice(0, 160)} — вызова ${tool} после него нет` : `вызова ${tool} в разговоре нет`);
   }
   const res = resultOf(records, call.id);
   return { call, text: res?.text ?? "", refused: !!res?.error };
@@ -177,7 +191,7 @@ export function kit(o) {
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
   const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
-  const tag = o.tag ?? newTag();
+  const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
   const deadline = clock.now() + budgetMs;
@@ -213,10 +227,15 @@ export function kit(o) {
     const tick = clock.setTimeout(w.res, REREAD_MS);
     waiters.add(w);
   });
-  /** Чужое ожидание (запрос флоту) — не дольше остатка бюджета. */
+  /** Чужое ожидание (запрос флоту) — не дольше остатка бюджета. Запрос — опрос идущего ожидания (t.wait): красный называет условие ожидания
+   *  и его последнее наблюдение, а запрос — следом: опрос отвечал весь шаг, и его имя одно выдавало бы себя за причину. */
   const within = (promise, what) => new Promise((res, rej) => {
-    if (over) return rej(new Waited(what, "ответа нет"));
-    const w = { res() {}, rej: () => (waiters.delete(w), rej(new Waited(what, "ответа нет"))) };
+    const late = () => {
+      const a = asked.at(-1);
+      return a ? new Waited(a.what, `${a.last ?? "ничего"}; шёл опрос — ${what}`) : new Waited(what, "ответа нет");
+    };
+    if (over) return rej(late());
+    const w = { res() {}, rej: () => (waiters.delete(w), rej(late())) };
     waiters.add(w);
     promise.then((v) => (waiters.delete(w), res(v)), (e) => (waiters.delete(w), rej(e)));
   });
@@ -292,9 +311,9 @@ export function kit(o) {
     if (stopped) return;
     stopped = true;
     bad++;
-    // слово причины: отказ модели назван концом хода; упавшее утверждение — оно само; ожидание вышло за бюджет или ход оборвала ошибка —
-    // слово ставит сбор дела по журналу машины
-    const cause = e instanceof Ended ? (e.stop === "refused" ? REFUSED : null) : e instanceof Waited ? null : ASSERTED;
+    // слово причины: отказ модели назван концом хода; упавшее утверждение — оно само; всё остальное (ожидание вышло за бюджет, ход оборвала
+    // ошибка, запрос проверки не дошёл до флота, флот отказал, страница бросила) — слово ставит сбор дела по журналу машины
+    const cause = e instanceof Ended && e.stop === "refused" ? REFUSED : e instanceof AssertionError ? ASSERTED : null;
     fallen = { step: label, why: words(e), cause, from: stepAt, to: clock.now(), calls: calls.slice(-40) };
   };
   /** Строка красного шага — в вывод и в журнал шагов: после сбора дела, со словом причины. */
@@ -453,6 +472,9 @@ export function kit(o) {
     const ended = (uuid, how) => endOf(uuid ? (all) => all.findIndex((r) => r.kind === "in" && r.id === uuid) : undefined, how);
     /** Итог хода за сообщением, которое ушло не через обвязку (его отправила страница): последнее входящее с этим текстом. */
     const after = (text, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.text.includes(text)), how);
+    /** Итог хода, который взял тикет: входящее с его номером в теге. Номер сверяется целиком, а не поиском в тексте: «queue-8» есть и в ключе
+     *  «queue-83dea9» чужого тикета — тогда итогом вышел бы его ход. */
+    const given = (ticket, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.tag?.kind === "ticket" && r.tag.ticket === ticket), how);
     const send = async (text, more) => {
       const sent = await must("message", { to: cs, text, ...more });
       if (!sent.uuid) throw new Error(`message: номера сообщения нет — ${JSON.stringify(sent).slice(0, 120)}`);
@@ -498,17 +520,17 @@ export function kit(o) {
           // ход кончился, а вызова в нём нет: ждать нечего — причину называет запись конца хода
           const end = after.find((r) => r.kind === "end");
           if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
-          if (end) throw new Error(`ход ${cs} кончился без вызова ${step.tool}`);
+          if (end) throw new Failed(`ход ${cs} кончился без вызова ${step.tool}`);
           seen += `, ${call ? "вызов сделан, записи результата ещё нет" : "вызова ещё нет"}`;
         }, () => seen);
         await must("session.stop", { to: cs });
         await wait(`${cs} остановлена`, async () => (await row())?.state === "stopped", () => seen);
         await must("session.start", { to: cs });
         await s.idle();
-        if (!res.error) throw new Error(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
+        if (!res.error) throw new Failed(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
         return String(res.text ?? "");
       },
-      ended, after,
+      ended, after, given,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
        *  Ответ — release(): отпустить и дождаться итога хода. */
       async hold(...then) {
@@ -573,11 +595,24 @@ export function kit(o) {
     return p;
   }
 
+  /* --- соединения страницы --- */
+  /** Кадр пришёл: ожидания перечитывают сразу. */
+  const wake = () => (frames++, [...waiters].forEach((w) => w.res()));
+  const feeds = [];
+  /** Своё соединение страницы рядом с соединением картины — ещё одна открытая страница того же устройства. frames — его кадры по порядку прихода;
+   *  каждый кадр будит ожидания проверки. Первый кадр — снимок картины: до него соединение флотом не принято, кадров «изменилось» оно не получит.
+   *  close() закрывает соединение; незакрытое закрывает уборка. */
+  function feed() {
+    const got = [];
+    const l = o.transport.open("page", { onFrame: (f) => (got.push(f), wake()) });
+    feeds.push(l);
+    return { frames: got, close: () => l.close() };
+  }
+
   /* --- начало и конец --- */
   /** Соединение картины: первый кадр — снимок. Человеку проверки нельзя быть на связи (away) — картины нет, строки читаются запросом. */
   async function ready() {
     if (o.away) return;
-    const wake = () => (frames++, [...waiters].forEach((w) => w.res()));
     link = o.transport.open("page", { onFrame: (f) => {
       const r = applyFrame(picture, f);
       // негодный кадр картины: картина прежняя, отказ — в журнал проверки
@@ -593,6 +628,11 @@ export function kit(o) {
   /** Дело красного шага — файл case-<метка>.json рядом со снимками: шаг и причина, окно времени, запросы шага с trace и исходом, свои сессии
    *  (строка и хвост разговора), где стояли страницы. Собирается до уборки: сессии ещё есть. Чтения флота — за один предел. */
   async function leaveCase() {
+    /** Последний отказ инструмента в разговоре своей сессии за время шага: имя инструмента и первая строка отказа. */
+    const refusal = (cs, all) => {
+      const no = all.findLast((r) => r.kind === "tool" && r.error && !r.under && r.at >= fallen.from);
+      return no && `отказ инструмента у ${cs}: ${callsOf(all).find((c) => c.id === no.id)?.tool ?? "инструмент"} — ${String(no.text ?? "").split("\n")[0].slice(0, 160)}`;
+    };
     const tail = (all) => all.filter(isRecord).slice(-8).map((r) => ({ seq: r.seq, kind: r.kind, ...(r.id ? { id: r.id } : {}), text: String(r.text ?? r.why ?? textOf([r])).slice(0, 160) }));
     // слово причины ещё не названо (ожидание вышло за бюджет, ход оборвала ошибка): одно чтение журнала машины на свою сессию —
     // строки вызовов модели с ответом 5xx за время шага. Текст ответа ради причины не разбирается
@@ -604,7 +644,8 @@ export function kit(o) {
       Promise.all(mine.map(async (cs) => {
         const h = await raw("session.watch", { to: cs, after: 0 });
         if (h.ok) await raw("session.unwatch", { to: cs });
-        return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events ?? []) } : { records: `${h.error} ${h.why ?? ""}`.trim() }) };
+        const no = h.ok && refusal(cs, (h.result.events ?? []).filter(isRecord));
+        return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events ?? []), ...(no ? { refusal: no } : {}) } : { records: `${h.error} ${h.why ?? ""}`.trim() }) };
       })),
       whereOnPages(),
       codes,
@@ -615,6 +656,8 @@ export function kit(o) {
     clock.clearTimeout(limit);
     const [sessions, pagesAt, failed = []] = got ?? [[{ error: `чтения дела не ответили за ${CASE_MS / 1000} с` }], ""];
     const status = [...new Set(failed.flat())].sort();
+    // шаг не дождался своего (не утверждение): отказ инструмента в разговоре его сессии — в причину; утверждение свой отказ называет само
+    if (!fallen.cause) for (const x of sessions) if (x.refusal) fallen.why += ` · ${x.refusal}`;
     fallen.cause ??= status.length ? `${PROVIDER} (${status.join(", ")})` : UNKNOWN;
     leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });
   }
@@ -622,6 +665,7 @@ export function kit(o) {
   /** Уборка: сначала сессии и прочее своё, потом папки — процессы сессий к тому времени папки отпустили. */
   async function cleanup() {
     clock.clearTimeout(timer);
+    for (const l of feeds) l.close();
     // окна со своим профилем — каждое свой браузер: закрытие уносит и его временный профиль
     for (const ctx of profiles.splice(0)) await ctx.close().catch(() => {});
     await browser?.close().catch(() => {});
@@ -644,7 +688,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

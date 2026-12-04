@@ -133,3 +133,34 @@ test("сырой текст ответа в проверке: поле text ит
   ]);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+// чьё: тикет plat-troubles-1 программы «качество по модулям» — образцы для тестов не едут в боевые сборки
+test("вход для тестов: боевой файл, который зовёт @sb/protocol/testing или папку protocol/testing, — правило красное; тест, стенд и мок — зелёные", () => {
+  const take = 'import { TROUBLE_SAMPLES } from "@sb/protocol/testing";\nexport const n = TROUBLE_SAMPLES.length;\n';
+  const base = tree({
+    "protocol/testing/index.ts": 'export * from "./troubles.ts";\n',
+    "protocol/testing/troubles.ts": "export const TROUBLE_SAMPLES = [];\n",
+    "protocol/src/index.ts": 'export * from "../testing/index.ts";\n',
+    "protocol/src/x.test.ts": 'import { TROUBLE_SAMPLES } from "../testing/index.ts";\nexport const n = TROUBLE_SAMPLES.length;\n',
+    "host/src/core/engine/claude.ts": take,
+    "web/src/chat/Feed.tsx": take,
+    "host/test/errors.test.ts": take,
+    "host/stand/sdk.ts": take,
+    "web/src/mock/fleet.ts": take,
+    "web/src/chat/errors.test.ts": take,
+  });
+  const why = "вход для тестов @sb/protocol/testing в боевом файле — его берут только тесты, стенды и моки";
+  assert.deepEqual(check(base).sort(), [`host/src/core/engine/claude.ts: ${why}`, `protocol/src/index.ts: ${why}`, `web/src/chat/Feed.tsx: ${why}`]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: устав — части пользуются друг другом только через контракт; вход пакета — то, что он объявил в exports
+test("вход пакета: объявленный в exports рядом с главным — годен; путь внутрь пакета мимо exports — правило красное", () => {
+  const base = tree({
+    "protocol/package.json": JSON.stringify({ name: "@sb/protocol", exports: { ".": "./src/index.ts", "./journal": "./src/journal.ts" } }),
+    "host/src/a.ts": 'import { dayFile } from "@sb/protocol/journal";\nimport { x } from "@sb/protocol";\n',
+    "host/src/b.ts": 'import { y } from "@sb/protocol/src/log.ts";\n',
+  });
+  assert.deepEqual(check(base), ["host/src/b.ts: импорт внутрь пакета @sb/protocol/src/log.ts — только объявленный вход @sb/protocol"]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

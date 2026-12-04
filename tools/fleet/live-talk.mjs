@@ -4,7 +4,7 @@
 // Части (SB2_PART): turn — ходы сессии со страницы (очередь, молния, файл, откат); live — живое в ленте (вопрос, фоновая команда, кольцо контекста,
 // ряд значков); screen — экран (очистка, границы, разрешение, пара, списки). Снимки шагов — dist/live/talk.
 import path from "node:path";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 import { say as answer, tool, turn } from "./turn.mjs";
 
 await check(async (t) => {
@@ -37,7 +37,7 @@ await check(async (t) => {
 
   await stepTurn("панель сессии после загрузки закрыта: кнопка открывает её и закрывает", async () => {
     const panel = page.locator('aside.insp[aria-label="Инспектор"]');
-    if (await panel.count()) throw new Error("панель справа открыта сама");
+    if (await panel.count()) throw new Failed("панель справа открыта сама");
     const button = opts.getByRole("button", { name: "Инспектор", exact: true });
     await button.click();
     await t.wait("панель сессии открыта", () => panel.isVisible());
@@ -50,13 +50,13 @@ await check(async (t) => {
     // следующий шаг прерывает ход молнией
     await s.hold();
     for (const name of ["Отправить следующим", "Отправить сейчас", "Прервать ход"]) await t.wait(`кнопка «${name}» во время хода`, () => page.getByRole("button", { name, exact: true }).isVisible());
-    if (await page.getByLabel("Когда взять сообщение").count()) throw new Error("меню срочности осталось");
+    if (await page.getByLabel("Когда взять сообщение").count()) throw new Failed("меню срочности осталось");
     await box.fill(turn(answer("очередь")));
     await box.press("Enter");
     const note = page.locator(".me-note").filter({ hasText: "в очереди" }).last();
     await t.wait("пометка «в очереди» у сообщения", () => note.isVisible());
     await t.wait("кнопка «Отменить» в пометке очереди", () => note.getByRole("button", { name: "Отменить" }).isVisible());
-    if (/после хода/.test(await note.innerText())) throw new Error("в пометке осталось «после хода»");
+    if (/после хода/.test(await note.innerText())) throw new Failed("в пометке осталось «после хода»");
     await shot("queued");
   });
 
@@ -91,7 +91,8 @@ await check(async (t) => {
     await page.getByRole("button", { name: "Откатить", exact: true }).click();
     await t.wait("страница шага отката закрыта", () => page.evaluate(() => !document.querySelector("[data-step]")));
     await t.wait("след отката в ленте: файлы возвращены", () => page.getByText(/Откат к «.+» · файлы возвращены: 1/).first().isVisible());
-    if (page.url() !== url) throw new Error(`адрес сменился: ${page.url()}`);
+    // шаг из адреса страница убирает вслед за закрытием страницы шага, не в том же такте
+    await t.wait("адрес экрана без шага отката", () => page.url() === url, () => "адрес: " + page.url());
     // текст откаченного сообщения страница возвращает в поле ввода вслед за откатом
     let typed = "";
     await t.wait("текст откаченного сообщения в поле ввода", async () => /второй/.test((typed = await box.inputValue())), () => "в поле ввода: " + JSON.stringify(typed.slice(0, 60)));
@@ -120,7 +121,7 @@ await check(async (t) => {
     await box.press("Enter");
     const card = page.locator(".feed-in .askcard[data-open]");
     await t.wait("карточка вопроса в ленте", () => card.first().isVisible());
-    if (await page.locator(".dock .askcard").count()) throw new Error("вопрос стоит над полем ввода");
+    if (await page.locator(".dock .askcard").count()) throw new Failed("вопрос стоит над полем ввода");
     await shot("ask");
     // у одного вопроса с одним выбором ответ уходит нажатием варианта: кнопки «Ответить» у такой карточки нет
     await card.getByRole("button", { name: "Синий", exact: true }).click();
@@ -169,8 +170,8 @@ await check(async (t) => {
 
   await stepLive("ряд под полем: значки действий на месте, «/ команды» нет; шапка без кнопок действий", async () => {
     for (const name of ["Фокус", "Инспектор", "Ещё", "Очистить"]) await t.wait(`значок «${name}» под полем ввода`, () => opts.getByRole("button", { name, exact: true }).isVisible());
-    if (await opts.getByText("/ команды").count()) throw new Error("кнопка «/ команды» осталась");
-    if (await page.locator(".conv-head").getByRole("button", { name: /Ещё|Инспектор/ }).count()) throw new Error("кнопки действий остались в шапке");
+    if (await opts.getByText("/ команды").count()) throw new Failed("кнопка «/ команды» осталась");
+    if (await page.locator(".conv-head").getByRole("button", { name: /Ещё|Инспектор/ }).count()) throw new Failed("кнопки действий остались в шапке");
   });
 
   await stepScreen("очистка страницей подтверждения: в ленте «Разговор очищен», адрес тот же", async () => {
@@ -179,7 +180,7 @@ await check(async (t) => {
     // подтверждает кнопка страницы шага: у значка под полем то же имя, и до появления страницы шага нажатие досталось бы ему
     await page.locator("[data-step]").getByRole("button", { name: "Очистить", exact: true }).click();
     await t.wait("строка «Разговор очищен» в ленте", () => page.getByText("Разговор очищен").first().isVisible());
-    if (page.url().replace(/\?do=.*$/, "") !== url) throw new Error("адрес сменился: " + page.url());
+    await t.wait("адрес экрана без шага очистки", () => page.url() === url, () => "адрес: " + page.url());
     await shot("cleared");
   });
 
@@ -266,7 +267,7 @@ await check(async (t) => {
     await page.goto(`${t.base}/#/work/${cs}`);
     const bar = page.getByRole("group", { name: "Пара" });
     await t.wait("два участника в шапке пары", () => bar.locator(".pm-who").nth(1).isVisible());
-    if ((await bar.locator(".pm-who").count()) !== 2) throw new Error("в шапке пары не два участника");
+    if ((await bar.locator(".pm-who").count()) !== 2) throw new Failed("в шапке пары не два участника");
     const who = bar.locator(`.pm-who[aria-label$="${wing.callsign}"]`);
     // выбрать ведомого: показана его сторона, адрес — его
     await who.click();
@@ -276,13 +277,13 @@ await check(async (t) => {
     // повторное нажатие на показанную сторону — обе рядом
     await who.click();
     await t.wait("второй разговор при «обе»", () => page.locator(".talk.pair .conv").nth(1).isVisible());
-    if ((await page.locator(".talk.pair .conv").count()) !== 2) throw new Error("при «обе» не два разговора");
+    if ((await page.locator(".talk.pair .conv").count()) !== 2) throw new Failed("при «обе» не два разговора");
     // инспектор стороны ведомого: его разговор и инспектор, ведущая остаётся участником шапки
     await page.locator(".talk.pair .conv").nth(1).locator(".composer-opts").getByRole("button", { name: "Инспектор" }).click();
     await t.wait("инспектор стороны ведомого", () => page.locator('aside.insp[aria-label="Инспектор"]').isVisible());
     await t.wait("разговор с инспектором", () => page.locator(".talk.with-insp").isVisible());
-    if ((await page.locator(".talk .conv").count()) !== 1) throw new Error("с инспектором показаны оба разговора");
-    if ((await bar.locator(".pm-who").count()) !== 2) throw new Error("вторая сторона пропала из шапки");
+    if ((await page.locator(".talk .conv").count()) !== 1) throw new Failed("с инспектором показаны оба разговора");
+    if ((await bar.locator(".pm-who").count()) !== 2) throw new Failed("вторая сторона пропала из шапки");
     await shot("pair-inspector");
     // закрытие инспектора возвращает обе стороны
     await page.locator(".composer-opts").getByRole("button", { name: "Инспектор" }).first().click();
@@ -299,7 +300,7 @@ await check(async (t) => {
     await t.wait("адрес страницы — раздел флота", () => page.evaluate(() => location.hash.startsWith("#/fleet")));
     await page.goto(`${t.base}/#/work`);
     await t.wait("«Работа» открыла последнюю сессию", () => page.evaluate((c) => location.hash.includes(c), cs));
-    if (await page.locator("nav.rail").getByText("Вам", { exact: true }).count()) throw new Error("пункт «Вам» остался");
+    if (await page.locator("nav.rail").getByText("Вам", { exact: true }).count()) throw new Failed("пункт «Вам» остался");
   });
 
 });

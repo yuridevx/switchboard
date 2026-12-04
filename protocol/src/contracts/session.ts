@@ -123,6 +123,11 @@ export const SessionRow = z.object({
   wait: z.number().optional(),
   /** ведущий пары — в строке ведомого */
   lead: Callsign.optional(),
+  /** ключи документа, чья правка вступит в силу после хода, с новым процессом — то же слово, что later в ответе session.update;
+   *  ничего не ждёт — поля нет. Ядро Host собирает его из отложенной операции записи сессии */
+  later: z.array(z.string()).min(1).optional(),
+  /** модули, выключенные ядром в этой сессии после своей ошибки; выключенных нет — поля нет. Не хранится: Host собирает из состояния ядра, после его перезапуска поля нет */
+  modulesFailed: z.array(z.string()).min(1).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
 
@@ -145,7 +150,7 @@ export type OpenCheck = z.infer<typeof OpenCheck>;
 
 export const sessionOpen = request("session.open", {
   owner: "host", target: "machine",
-  tool: "Открыть новую сессию Claude Code на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: открытая тобой сессия — твоя дочь, итоги её ходов по твоей задаче придут сами. to — машина вида @laptop. spec — документ сессии: name, cwd, key и model обязательны (key — провайдер: claude или имя ключа флота; model — точное имя из keys_models; свои key и model видны в fleet_list, в строке с твоим позывным). Проект не называй — дочь встанет в твой; другой проект — его номер из people_list. prompt — первая задача. mkdir — создать папку, если её нет; number — к имени первый свободный номер; pair — открыть вместе с ведомым <имя>-wing. source — открыть не с чистого листа, а с прошлым другого разговора: session — позывной сессии (или talk — номер разговора из talk_find); без move — копия со своим разговором, move — перенос на эту машину (прежняя сессию отпускает); upto — место записи, до которого взять разговор; point — точка архива, files: point — вернуть и файлы папки к ней; тогда в spec называют только то, что меняется. dry — только проверить папку. Ответ: callsign новой сессии. Отказы: key_required, model_required, no_model — нет провайдера или такой модели; no_project — проекта нет, в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
+  tool: "Открыть новую сессию Claude Code на машине и дать ей первую задачу. Бери, чтобы поручить работу отдельной сессии: открытая тобой сессия — твоя дочь, итоги её ходов по твоей задаче придут сами. to — машина вида @laptop. spec — документ сессии: name, cwd, key и model обязательны (key — провайдер: claude или имя ключа флота; model — точное имя из keys_models; свои key и model видны в fleet_list, в строке с твоим позывным). Проект не называй — дочь встанет в твой; другой проект — его номер из people_list. prompt — первая задача. mkdir — создать папку, если её нет; number — к имени первый свободный номер; pair — открыть вместе с ведомым <имя>-wing. source — открыть не с чистого листа, а с прошлым другого разговора: session — позывной сессии (или talk — номер разговора из talk_find); без move — копия со своим разговором, move — перенос на эту машину (прежняя сессию отпускает); upto — место записи, до которого взять разговор; point — точка архива, files: point — вернуть и файлы папки к ней; тогда в spec называют только то, что меняется. dry — только проверить папку. Ответ: callsign новой сессии; failed — сессия открыта, а что-то после этого не вышло (запуск процесса, доставка задачи, ведомый): причина словами — сессия есть и поднимается сама, заново её не открывай. Отказы: key_required, model_required, no_model — нет провайдера или такой модели; no_project — проекта нет, в отказе список «номер — имя»; name_taken — имя занято; bad_dir — папки нет.", example: {"to":"@server","spec":{"name":"coder","cwd":"~/projects/site","key":"claude","model":"claude-opus-5-5"},"prompt":"Собери срез 2 и пришли номер коммита"},
   input: z.object({
     /** spec — документ новой сессии; с source — только то, чем она отличается от документа источника */
     to: MachineAddr, spec: Spec.partial(), prompt: z.string().optional(),
@@ -159,8 +164,9 @@ export const sessionOpen = request("session.open", {
     /** открыть пару: ведомый <имя>-wing в той же папке */
     pair: z.boolean().optional(),
   }),
-  /** callsign — открытая сессия; check — ответ проверки (dry) */
-  output: z.object({ callsign: Callsign.optional(), wing: Callsign.optional(), check: OpenCheck.optional() }),
+  /** callsign — открытая сессия; check — ответ проверки (dry); failed — сессия открыта, а что-то после этого не вышло (запуск процесса,
+   *  доставка задачи, открытие ведомого): причина словами; сессия есть и поднимается сама */
+  output: z.object({ callsign: Callsign.optional(), wing: Callsign.optional(), check: OpenCheck.optional(), failed: z.string().optional() }),
 });
 
 export const sessionUpdate = request("session.update", {
@@ -254,7 +260,7 @@ export const Priority = z.enum(["now", "next"]);
 export type Priority = z.infer<typeof Priority>;
 
 export const message = request("message", {
-  owner: "host-chat", target: "session",
+  owner: "host-chat", target: "session", toPerson: "человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта",
   tool: "Написать сессии флота. Бери, чтобы дать задачу дочери, ответить соседу, сообщить новость. Человеку — reach_send. to — позывной вида site@laptop; text — сообщение; priority: next (по умолчанию) — после нынешнего шага адресата, now — прервать его ход; files — файлы из хранилища флота, каждый {name, hash, size}, как в ответе file_send: встанут в uploads/ папки адресата. Текст «/model слова» меняет модель адресата: слова — часть имени модели, семейство или провайдер. Ответ: uuid и queued — адресат занят, сообщение ждёт; model — «/model» поставило эту модель. Отказы: stopped — сессия остановлена: session_start; many_models — под слова подошло несколько моделей, в отказе список.", example: {"to":"coder@server","text":"Собери срез 2 и пришли номер коммита"},
   /** voice — человек сказал это голосом и слушает ответ; heard — последние слова ответа, которые он услышал, когда перебил. */
   input: z.object({ to: Callsign, text: z.string(), files: z.array(FileIn).optional(), priority: Priority.optional(), voice: Voice.optional() }),
@@ -322,10 +328,10 @@ export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", t
  *  files — вернуть и файлы к тому же моменту; dry — только посчитать. text — текст ушедшего сообщения: страница кладёт его в поле ввода. */
 export const sessionRewind = request("session.rewind", {
   owner: "host", target: "session",
-  tool: "Откатить разговор сессии к сообщению человека: upto — uuid этого сообщения, оно и всё после него уходит; без upto — разговор начинается заново. files: true — вернуть и файлы к тому же моменту. dry: true — только показать, что уйдёт. Ответ: cut — сколько записей уходит, files — какие файлы вернутся. Отказы: stopped; no_checkpoint — снимка файлов нет.", example: {"to":"site@laptop","upto":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b","dry":true},
+  tool: "Откатить разговор сессии к сообщению человека: upto — uuid этого сообщения, оно и всё после него уходит; без upto — разговор начинается заново. files: true — вернуть и файлы к тому же моменту. dry: true — только показать, что уйдёт. Ответ: gone — сколько записей уходит, files — какие файлы вернутся. Отказы: stopped; no_checkpoint — снимка файлов нет.", example: {"to":"site@laptop","upto":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b","dry":true},
   input: z.object({ to: Callsign, upto: z.string().optional(), files: z.boolean().optional(), dry: z.boolean().optional() }),
   /** nofiles — у показа: почему файлы к этому сообщению не вернуть (снимка нет); откат с файлами тогда отказывает словом */
-  output: z.object({ cut: z.number(), text: z.string().optional(), files: z.array(z.string()).optional(), plus: z.number().optional(), minus: z.number().optional(), nofiles: z.string().optional() }),
+  output: z.object({ gone: z.number(), text: z.string().optional(), files: z.array(z.string()).optional(), plus: z.number().optional(), minus: z.number().optional(), nofiles: z.string().optional() }),
 });
 export const sessionRead = request("session.read", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
@@ -338,10 +344,7 @@ export const answer = request("answer", {
 });
 
 /** Лента: события пачкой тем, кто смотрит сессию, — записи разговора и живые куски в порядке, в каком они случились. seq — место последней записи разговора. */
-export const sessionEvents = frame("session.events", {
-  owner: "host-chat",
-  payload: z.object({ callsign: Callsign, seq: z.number(), events: z.array(FeedEvent) }),
-});
+export const sessionEvents = frame<{ callsign: string; seq: number; events: FeedEvent[] }>("session.events", { owner: "host-chat" });
 
 /** Изменение строки сессии: Host → объект машины → картина флота. Строка идёт целиком и заменяет прежнюю; row null — сессии больше нет. */
 export const sessionState = frame("session.state", {

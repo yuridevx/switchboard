@@ -29,12 +29,12 @@ func TestFailedInstallIsRetriedBySamePlan(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(s.home, "plan.json"))
 	var saved plan
-	if json.Unmarshal(b, &saved) != nil || saved.Build != 2 || saved.Host.Sha256 == "" || saved.Keeper.Sha256 == "" || strings.Contains(string(b), "url") {
+	if json.Unmarshal(b, &saved) != nil || saved.Build != 2 || saved.Host.Sha256 == "" || saved.Keeper.Sha256 == "" || saved.Host.Url != "" || saved.Keeper.Url != "" {
 		t.Fatalf("plan.json — номер и хэши без ссылок: %s", b)
 	}
 }
 
-// Host в failed на сборке 1, план 2 не встал (архив не тот): host.build остаётся 1, номер неудачи — в причине и в поле plan; host.restart
+// Host в failed на сборке 1, план 2 не встал (архив не тот): host.build остаётся 1, номер неудачи — в причине и в поле plan; part.restart
 // поднимает сборку 1, а не отвечает «сборки 2 нет на диске».
 func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 	s := newStand(t)
@@ -51,11 +51,11 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 	if h["state"] != "failed" || h["build"] != float64(1) || res["plan"] != float64(2) || !strings.Contains(h["why"].(string), "Host 2") {
 		t.Fatalf("состояние после несостоявшейся установки: %v", res)
 	}
-	s.f.ask(map[string]any{"type": "host.restart", "id": "q2"})
+	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q2"})
 	// запрос поднял сборку 1; она падает дважды — третий failed: после него актор ничего не ждёт
 	s.until("перезапуск по запросу исполнен", func() bool { return s.n("host_failed") == 3 })
 	if n := s.n("host_start", "build", 1); n != 4 || s.n("host_start") != 4 {
-		t.Fatalf("host.restart не поднял сборку 1: её запусков %d, всех %d — ждали 4: %s", n, s.n("host_start"), journalText(s.home))
+		t.Fatalf("part.restart не поднял сборку 1: её запусков %d, всех %d — ждали 4: %s", n, s.n("host_start"), journalText(s.home))
 	}
 }
 
@@ -104,7 +104,7 @@ func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	}
 	// Keeper той сборки стартует со своим планом: он лёг на диск вместе с подменой, без ссылок
 	var saved plan
-	if b, _ := os.ReadFile(filepath.Join(s.home, "plan.json")); json.Unmarshal(b, &saved) != nil || saved.Build != 5 || saved.Keeper.URL != "" {
+	if b, _ := os.ReadFile(filepath.Join(s.home, "plan.json")); json.Unmarshal(b, &saved) != nil || saved.Build != 5 || saved.Keeper.Url != "" {
 		t.Fatalf("план без частей не передан новому Keeper: %+v", saved)
 	}
 }

@@ -2,9 +2,11 @@ package hold
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -28,26 +30,49 @@ func Boot() string {
 	return strconv.FormatInt(t.BootTime-int64(t.BootTimeBias), 10)
 }
 
-// Alive — у ОС есть процесс с этим номером, и он не вышел.
-func Alive(pid int) bool {
+// open — описатель процесса с этим номером, чтобы ждать его выход. У ОС три ответа, и третий не выдаётся ни за один из первых двух: описатель —
+// процесс есть (жив или вышел, а номер держит чей-то открытый описатель); 0 без ошибки — такого номера нет (ERROR_INVALID_PARAMETER —
+// единственный код, которым ОС это говорит: замер на Windows Server 2025, 1800 выходов процесса из задания); ошибка — ОС не ответила,
+// есть ли процесс: её слово и код идут вызывающему.
+func open(pid int) (windows.Handle, error) {
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		return false
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return 0, nil
 	}
-	defer windows.CloseHandle(h)
-	ev, _ := windows.WaitForSingleObject(h, 0)
-	return ev == uint32(windows.WAIT_TIMEOUT) // иначе вышел: номер держит чей-то открытый описатель
+	if err != nil {
+		return 0, osErr("OpenProcess", pid, err)
+	}
+	return h, nil
 }
 
-// WaitGone — процесс вышел за срок d.
-func WaitGone(pid int, d time.Duration) bool {
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
-	if err != nil {
-		return errors.Is(err, windows.ERROR_INVALID_PARAMETER) // такого номера нет
+// osErr — отказ ОС словом и кодом: по коду агент называет причину.
+func osErr(call string, pid int, err error) error {
+	var code syscall.Errno
+	errors.As(err, &code)
+	return fmt.Errorf("%s(pid %d): %w (код ОС %d)", call, pid, err, uintptr(code))
+}
+
+// Alive — у ОС есть процесс с этим номером, и он не вышел. Ошибка — ОС не ответила: это не «жив» и не «вышел».
+func Alive(pid int) (bool, error) {
+	gone, err := WaitGone(pid, 0)
+	return !gone && err == nil, err
+}
+
+// WaitGone — процесс вышел за срок d или такого номера нет. false без ошибки — не вышел за срок; ошибка — ОС не ответила, жив ли он.
+func WaitGone(pid int, d time.Duration) (bool, error) {
+	h, err := open(pid)
+	if h == 0 {
+		return err == nil, err
 	}
 	defer windows.CloseHandle(h)
-	ev, _ := windows.WaitForSingleObject(h, uint32(d.Milliseconds()))
-	return ev == windows.WAIT_OBJECT_0
+	switch ev, err := windows.WaitForSingleObject(h, uint32(d.Milliseconds())); ev {
+	case windows.WAIT_OBJECT_0:
+		return true, nil
+	case uint32(windows.WAIT_TIMEOUT):
+		return false, nil
+	default:
+		return false, osErr("WaitForSingleObject", pid, err)
+	}
 }
 
 // Terminate — остановить процесс средствами ОС: сигнала остановки в Windows нет — процесс завершается, его задание закрывается.

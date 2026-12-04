@@ -4,9 +4,11 @@ import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Ready, type Reply, type Transport } from "@sb/protocol";
+import { randomUUID } from "node:crypto";
+import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
+import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
-import { Kernel, StartError } from "../src/core/kernel.ts";
+import { Kernel, launchPrint, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
 import { Disk, type CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
@@ -17,11 +19,13 @@ import { FakeSdk, memoryDir, SDK_REPLIES, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 export { probe, type Says } from "./probe.ts";
 
-/** Секрет, с которым прокси стенда пускает вызов с таким номером разговора: сессии — секрет её позывного, разовому запуску — секрет его номера. */
-export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([...st.kernel.sessions.values()].find((s) => s.rec.sessionId === sid)?.callsign ?? sid);
-
+/** Пропуск машины стенда: до процессов сессий он доходить не должен. */
+export const MACHINE_PASS = "home:k00001:0123456789abcdef0123";
 export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, SDK_REPLIES, PINNED, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
+
+/** Отпечаток запуска сессии прежнего Host на стенде без модулей с вкладом в запуск: с ним запись сессии стенда совпадает с тем, что соберёт новый. */
+const EMPTY_PRINT = launchPrint({});
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
 export const callEnd = (usage: Record<string, unknown> = {}, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_delta", usage } });
@@ -139,6 +143,102 @@ export class FakeServices implements Transport {
   }
 }
 
+/** Поддельный посредник машины: канал по договору (protocol/src/contracts/proxy.ts), без двери и без ключей. Отвечает, как настоящий: ввод
+ *  сверяется схемой договора, результат обработчика теста — схемой результата. Что он помнит, как настоящий: последний снимок и места сессий —
+ *  место из снимка берётся только для сессии, о которой он не знает. Секрет — функция от того, чей он: один и тот же после любого перезапуска. */
+export class FakeProxy {
+  /** адрес двери, который Host отдаёт процессам сессий */
+  door = "http://127.0.0.1:9";
+  /** запросы Host по порядку */
+  calls: Frame[] = [];
+  /** последний снимок; null — снимка ещё не было */
+  sessions: ProxySession[] | null = null;
+  /** места сессий по номеру: их называет тест (seat) либо снимок */
+  seats = new Map<string, Omit<ProxySeat, "serial">>();
+  /** имя запроса → результат или отказ вместо обычного ответа; обещание — ответ ждёт теста */
+  handlers: Record<string, (f: Frame) => unknown> = {};
+  /** принимает ли соединения: false — посредник лежит */
+  up = true;
+  /** сколько раз Host открывал канал */
+  dials = 0;
+  private on: { frame(f: Frame): void; closed(why: string): void } | undefined;
+
+  static secretOf = (who: string): string => `${who}.stand-signature`;
+
+  dial: Dial = async (on) => {
+    if (!this.up) throw new Error("посредник стенда лежит");
+    this.dials++;
+    this.on = on;
+    signal();
+    const mine = on;
+    return { wire: { send: (f) => void this.take(mine, f), close: () => void (this.on === mine && (this.on = undefined)) }, door: this.door };
+  };
+
+  private answer(f: Frame): unknown {
+    if (f.type === "proxy.sessions") {
+      const sessions = (f as unknown as { sessions: ProxySession[] }).sessions;
+      this.sessions = sessions;
+      for (const serial of [...this.seats.keys()]) if (!sessions.some((s) => s.serial === serial)) this.seats.delete(serial);
+      for (const s of sessions) if (s.seat && !this.seats.has(s.serial)) this.seats.set(s.serial, { account: s.seat.account, ...(s.seat.held ? { held: true as const } : {}) });
+      return { seats: sessions.map((s) => ({ serial: s.serial, ...this.seats.get(s.serial) })) };
+    }
+    if (f.type === "proxy.secret") return { secret: FakeProxy.secretOf(String(f.who)) };
+    if (f.type === "proxy.run") {
+      const id = `r-${randomUUID()}`;
+      return { id, secret: FakeProxy.secretOf(id) };
+    }
+    return {};
+  }
+
+  private async take(on: NonNullable<FakeProxy["on"]>, f: Frame): Promise<void> {
+    this.calls.push(f);
+    signal();
+    let r: Reply;
+    try {
+      const def = contract.request(f.type);
+      const { type: _t, id: _i, ...fields } = f;
+      const input = def?.target === "proxy" ? def.input.safeParse(fields) : undefined;
+      if (!def || !input) r = fail(f.id!, "unknown_request", `${f.type} посредник не обслуживает`);
+      else if (!input.success) r = fail(f.id!, "bad_input", input.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
+      else {
+        const result = await (this.handlers[f.type]?.(f) ?? this.answer(f));
+        const out = def.output.safeParse(result);
+        if (!out.success) offSchema.push(`${def.name}: ${out.error.issues.map((i) => `${i.path.join(".") || "результат"}: ${i.message}`).join("; ")}`);
+        r = ok(f.id!, result);
+      }
+    } catch (e) {
+      const x = e as { word?: string; why?: string; message: string };
+      r = fail(f.id!, x.word ?? "module_failed", x.why ?? x.message);
+    }
+    // канал за время ответа мог оборваться: ответ в оборванное соединение не уходит
+    if (this.on === on) on.frame(r);
+    signal();
+  }
+
+  /** Кадр посредника в Host — по схеме договора. */
+  send<P>(def: CheckedFrameDef<P>, payload: P): void {
+    this.on?.frame({ type: def.name, ...(def.payload.parse(payload) as object) });
+  }
+  /** Посредник посадил сессию (или назвал ей ожидание) и сказал об этом Host кадром. */
+  seat(seat: ProxySeat): void {
+    const { serial, broken: _broken, why: _why, ...place } = seat;
+    this.seats.set(serial, { ...(place.account ? {} : this.seats.get(serial)), ...place });
+    this.on?.frame({ type: "proxy.seat", ...seat });
+  }
+  /** Обрыв канала: посредник упал или остановлен. */
+  drop(why = "посредник остановлен"): void {
+    const on = this.on;
+    this.on = undefined;
+    on?.closed(why);
+  }
+  get open(): boolean {
+    return !!this.on;
+  }
+  of(type: string): Frame[] {
+    return this.calls.filter((f) => f.type === type);
+  }
+}
+
 /** Номер сессии, которую стенд кладёт в базу до старта. */
 export { serialOf };
 
@@ -159,6 +259,8 @@ export type StandOptions = {
   home?: string;
   /** держатели — те же между перезапусками Host */
   holders?: FakeHolders;
+  /** посредник — тот же между перезапусками Host */
+  proxy?: FakeProxy;
   sdkVersion?: string;
   /** файл agy на машине; по умолчанию — файл стенда */
   agy?: () => string | undefined;
@@ -172,6 +274,7 @@ export type Stand = {
   holders: FakeHolders;
   link: FakeLink;
   services: FakeServices;
+  proxy: FakeProxy;
   clock: FakeClock;
   home: string;
   /** рабочая папка для сессий стенда */
@@ -203,13 +306,17 @@ export type Stand = {
 };
 
 /** Копия папки данных идущего Host — как её застал бы обрыв в этот момент. Базу снимает сама база (vacuum into): файл открытой базы
- *  не копируется. Единственное место, которое знает, как снять хранилище. */
+ *  не копируется. Обрыв посреди операции базы (шаг куска вывода: запись уже в файле разговора, операция не закрыта) — файл базы и её
+ *  журнал записи копией: незакрытую операцию база на копии не увидит, как после настоящего обрыва. Единственное место, которое
+ *  знает, как снять хранилище. */
 function snapshot(st: Stand): string {
   const to = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
   const store = join(st.home, "store");
   cpSync(st.home, to, { recursive: true, filter: (src) => src !== store });
   mkdirSync(join(to, "store"));
-  (st.kernel.disk as unknown as { db: { exec(sql: string): void } }).db.exec(`vacuum into '${join(to, "store", "host.db").replaceAll("'", "''")}'`);
+  const disk = st.kernel.disk as unknown as { db: { exec(sql: string): void }; inTx: boolean };
+  if (!disk.inTx) disk.db.exec(`vacuum into '${join(to, "store", "host.db").replaceAll("'", "''")}'`);
+  else for (const f of ["host.db", "host.db-wal"]) if (existsSync(join(store, f))) cpSync(join(store, f), join(to, "store", f));
   return to;
 }
 
@@ -237,7 +344,7 @@ export async function crashed(st: Stand, o: Pick<StandOptions, "modules" | "sdkV
     const each = () => void (crash() && list.splice(list.indexOf(each), 1));
     list.push(each);
   });
-  return stand({ ...rest, home, holders: st.holders });
+  return stand({ ...rest, home, holders: st.holders, proxy: st.proxy });
 }
 
 export async function stand(o: StandOptions = {}): Promise<Stand> {
@@ -247,7 +354,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   mkdirSync(dir, { recursive: true });
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
-    const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
+    const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, applied: EMPTY_PRINT, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
     const disk = new Disk(join(home, "store"));
     for (const r of recs) disk.saveRecord(r as CoreRecord);
     disk.close();
@@ -258,6 +365,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const api = holders.view();
   const link = new FakeLink();
   const services = new FakeServices();
+  const proxy = o.proxy ?? new FakeProxy();
   /** сколько сообщений ввода процесса уже взяли его ходы */
   let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
@@ -265,12 +373,12 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const exits: number[] = [];
   const said: Stand["said"] = [];
   let linked = false;
-  // у ключей документа «провайдер» и «модель» хозяин один — модуль аккаунтов; стенд без него ставит подделку: ключи приняты, модель уходит процессу как есть
+  // у ключей документа «провайдер» и «модель» и у строки снимка посреднику хозяин один — модуль «модель сессии»; стенд без него ставит подделку: ключи приняты, пара в снимке — из документа, модель уходит процессу как есть
   const given = o.modules ?? [];
   const free = ["key", "model"].filter((k) => !given.some((m) => m.spec?.[k]));
-  const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
+  const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}), proxied: (s) => ({ pair: { key: s.spec.key ?? "claude", model: s.spec.model ?? "stand-model", protocol: "claude" } }) };
   const kernel = new Kernel({
-    home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
+    home, machine, fleet: "home", base: "https://fleet.test", key: MACHINE_PASS, door: join(home, "door.json"), dial: proxy.dial, build: 1, sdkVersion: sdk.version,
     modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
@@ -282,8 +390,10 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     for (const f of [...crashing.get(st)!]) f();
   };
   const st: Stand = {
-    kernel, sdk, holders, link, services, clock, home, dir, exits, said,
+    kernel, sdk, holders, link, services, proxy, clock, home, dir, exits, said,
     cut() {
+      // Host исчез — исчезли и его слушатели: дверь событий движка закрыта, порт свободен новому Host
+      for (const e of Object.values((kernel as unknown as { engines: Record<string, { close?(): void }> }).engines)) e.close?.();
       api.cut();
       holders.cut();
     },

@@ -39,7 +39,7 @@ async function save(s: Stand, sid: string, as = "klaptop", point = "p1") {
   return p;
 }
 
-const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: { point: string }[]; more: boolean };
+const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: { point: string }[]; cut: boolean };
 
 describe("архив сессий", () => {
   it("точка в два шага: ссылки на недостающие блоки, затем запись; недогруженная точка не записывается", async () => {
@@ -73,10 +73,13 @@ describe("архив сессий", () => {
     expect(await live()).toEqual([true, true]);
     s.state.sessions = [{ ...(row(SERIAL_A) as object), state: "stopped" } as never];
     expect(await live()).toEqual([undefined, undefined]);
+    // номер сессии, клавшей точку, — в строке архива и у остановленной: по нему страница находит её строку в картине
+    expect([(await list(s, {})).sessions[0]!.serial, (await list(s, { sid: "s1" })).sessions[0]!.serial]).toEqual([SERIAL_A, SERIAL_A]);
     // строка архива без номера (точки до правки) и живая сессия без номера в картине: не совпадают
     await records(s.env, s.fleet, "archive", [], "laptop").run("DELETE FROM serials WHERE sid = ?", "s1");
     s.state.sessions = [row(SERIAL_A), row()];
     expect(await live()).toEqual([undefined, undefined]);
+    expect((await list(s, {})).sessions[0]).not.toHaveProperty("serial");
   });
 
   it("точка без постоянного номера сессии не проходит договор", async () => {
@@ -189,5 +192,24 @@ describe("архив: отказы словом", () => {
     const r = await s.ask("points.stats", { machine: "laptop" }, "koleg1");
     expect(r).toMatchObject({ ok: false, error: "forbidden" });
     expect(String(r.why)).toContain("laptop");
+  });
+});
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140)
+describe("архив: кадр страницам", () => {
+  it("шаг «каких блоков не хватает» кадра не даёт; записанная точка и удаление — по одному кадру от .archive; чтение и отказ — ни одного", async () => {
+    const s = stand();
+    const p = await pointOf("sid1");
+    const first = (await s.ask("points.put", p.put, "klaptop")).result as { upload: Record<string, string>; done: boolean };
+    expect(first.done).toBe(false);
+    expect(s.pages()).toEqual([]);
+    for (const [i, h] of p.hashes.entries()) await s.env.FILES.put(blockKey(s.fleet, "laptop", h), await gzip(p.parts[i]!));
+    expect(await s.ask("points.put", { ...p.put, commit: true }, "klaptop")).toMatchObject({ result: { done: true } });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".archive" }]);
+    await list(s, { sid: "sid1" });
+    expect(await s.ask("points.delete", { sid: "нет" })).toMatchObject({ ok: false });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("points.delete", { sid: "sid1" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".archive" }]);
   });
 });

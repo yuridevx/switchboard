@@ -4,8 +4,8 @@
 // Что разговор переехал целиком, видно за двойником модели: он называет число прошлого хода из запроса, который получил.
 // В конце — смена посреди хода: ход стоит на шаге сценария, пока проверка его не отпустит. Последней строкой — что о сменах записал журнал машины.
 // SB2_ENV=prod — прод; KEEP=1 — сессию не убирать.
-import { answerOf, check, TOOLS } from "./harness.mjs";
-import { said, say, turn as script } from "./turn.mjs";
+import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
+import { mark as latin, said, say, turn as script } from "./turn.mjs";
 
 const pairs = process.argv.slice(5);
 const doc = (s) => ({ key: s.slice(0, s.indexOf("/")), model: s.slice(s.indexOf("/") + 1) });
@@ -13,16 +13,16 @@ const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v
 const ECHO = TOOLS.command("").tool;
 
 await check(async (t) => {
-  if (pairs.length < 2) throw new Error("нужно: <флот> <устройство> <машина> <key/model> <key/model> …");
+  if (pairs.length < 2) throw new Failed("нужно: <флот> <устройство> <машина> <key/model> <key/model> …");
   let s;
   /** Метка хода n — своя случайная: по ней строка сессии узнаёт этот ход. */
-  const mark = (n) => `ход${n}x${t.tag}`;
+  const mark = (n) => latin(`n${n}x${t.tag}`);
   /** Ход n: команда печатает его число; ответ — метка хода и число прошлого хода. */
   const task = (n) => script(TOOLS.command(`echo ${n * 11}`), say(`${mark(n)}, прошлое число: {прошлый итог}`));
   /** Что напечатала команда хода — из записи её результата в ленте. */
   const echoed = (reply, want) => {
     const a = answerOf(reply.records, ECHO);
-    if (a.refused || !a.text.includes(want)) throw new Error(`команда хода не вернула «${want}»: ${short(a.text)}`);
+    if (a.refused || !a.text.includes(want)) throw new Failed(`команда хода не вернула «${want}»: ${short(a.text)}`);
     return a.text.trim();
   };
   /** Строка сессии, догнавшая ход: в начале его ответа — метка хода. Кто ответил не той моделью — отказ. */
@@ -31,7 +31,7 @@ await check(async (t) => {
       const x = await s.row();
       return said(x?.result ?? "", want) && x;
     });
-    if (r.answers) throw new Error(`ответила не та модель: ${r.answers}`);
+    if (r.answers) throw new Failed(`ответила не та модель: ${r.answers}`);
     return r;
   };
 
@@ -46,7 +46,7 @@ await check(async (t) => {
     // ход на новой модели принят и кончен, его команда исполнена
     const out = echoed(reply, String(n * 11));
     // разговор переехал целиком: двойник называет число прошлого хода из запроса, который получил. Слов настоящей модели проверка не читает
-    if (t.lacks("mind") && !reply.scripted.includes(String((n - 1) * 11))) throw new Error(`в ответе нет числа прошлого хода ${(n - 1) * 11}: ${short(reply.scripted)}`);
+    if (t.lacks("mind") && !reply.scripted.includes(String((n - 1) * 11))) throw new Failed(`в ответе нет числа прошлого хода ${(n - 1) * 11}: ${short(reply.scripted)}`);
     const r = await settled(mark(n));
     // окно, которое считает живой процесс: должно совпасть с окном каталога
     const w = await t.call("session.call", { to: s.callsign, method: "contextUsage" });
@@ -57,10 +57,10 @@ await check(async (t) => {
   const target = pairs.find((p) => p !== pairs.at(-1));
   await t.step(`посреди хода ${pairs.at(-1)} → ${target}`, async () => {
     // ход стоит на команде, пока проверка его не отпустит: смена приходит именно посреди хода
-    const hold = await s.hold(say(mark("посреди")));
+    const hold = await s.hold(say(mark("mid")));
     await t.must("session.update", { to: s.callsign, patch: doc(target) });
     const reply = await hold.release();
-    await settled(mark("посреди"));
+    await settled(mark("mid"));
     return `смена принята · команда хода: ${echoed(reply, "отпущено")}`;
   });
 

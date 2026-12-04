@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"switchboard/keeper/hold"
 	"testing"
 	"time"
 )
@@ -175,7 +176,7 @@ func TestHostRestartOnRequest(t *testing.T) {
 	if pid == nil || pid == float64(0) || st["plan"] != float64(1) {
 		t.Fatalf("в состоянии нет pid Host или сборки плана: %v", st)
 	}
-	if r := s.f.ask(map[string]any{"type": "host.restart", "id": "q1"}); r["ok"] != true {
+	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"}); r["ok"] != true {
 		t.Fatalf("ответ: %v", r)
 	}
 	s.until("Host запущен заново", func() bool { return s.n("host_restart") > 0 })
@@ -486,7 +487,7 @@ func TestHolderProtocol(t *testing.T) {
 	if out, _ := o.read("echo раз"); !strings.Contains(out, "echo раз") {
 		t.Fatalf("эхо: %q", out)
 	}
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	out, exit := o.read("")
 	if exit == nil || exit.Code == nil || *exit.Code != 0 || !strings.Contains(out, "bye") {
 		t.Fatalf("выход: %+v, вывод %q", exit, out)
@@ -515,7 +516,7 @@ func TestHolderOwnerReplacedAndKill(t *testing.T) {
 	if _, err := first.c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
 		t.Fatalf("прежний хозяин не вытеснен: %v", err)
 	}
-	putFrame(second.c, 'k', nil)
+	hold.WriteFrame(second.c, 'k', nil)
 	_, exit := second.read("")
 	if exit == nil || exit.Signal == nil || *exit.Signal != "SIGKILL" {
 		t.Fatalf("выход после «убей»: %+v", exit)
@@ -554,8 +555,8 @@ func TestUnpackRefusesPathOutside(t *testing.T) {
 	}
 }
 
-// Упавший Host поднимается запросом host.restart, и счёт падений сброшен: следующее падение снова даёт один перезапуск, а не сразу failed.
-// Источник: устав — «второе падение — failed, дальше решает агент»; договор host.restart — «упавший — поднять».
+// Упавший Host поднимается запросом part.restart, и счёт падений сброшен: следующее падение снова даёт один перезапуск, а не сразу failed.
+// Источник: устав — «второе падение — failed, дальше решает агент»; договор part.restart — «упавший — поднять».
 func TestHostRestartRaisesFailedAndResetsCrashCount(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "crash", nil))
@@ -564,7 +565,7 @@ func TestHostRestartRaisesFailedAndResetsCrashCount(t *testing.T) {
 	if n := s.n("host_start"); n != 2 {
 		t.Fatalf("запусков Host до failed %d, ждали 2", n)
 	}
-	if r := s.f.ask(map[string]any{"type": "host.restart", "id": "q1"}); r["ok"] != true {
+	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"}); r["ok"] != true {
 		t.Fatalf("ответ: %v", r)
 	}
 	// запрос поднял Host (третий запуск); он упал — один перезапуск (четвёртый); упал снова — failed: после этой строки актор ничего не ждёт
@@ -575,7 +576,7 @@ func TestHostRestartRaisesFailedAndResetsCrashCount(t *testing.T) {
 }
 
 // Перезапуск Host по запросу не трогает держателей сессий: процесс сессии и его держатель те же, Host — новый процесс той же сборки.
-// Источник: договор host.restart — «сессии живут в держателях»; устав — «Keeper … сессии не останавливает».
+// Источник: договор part.restart — «сессии живут в держателях»; устав — «Keeper … сессии не останавливает».
 func TestHostRestartKeepsSessionHolders(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "session", nil))
@@ -584,7 +585,7 @@ func TestHostRestartKeepsSessionHolders(t *testing.T) {
 	s.until("держатель сессии", func() bool { return s.f.saidHas("session") })
 	sess, _ := heldOf(s.home, sessID)
 	old, _ := heldOf(s.home, "host")
-	if r := s.f.ask(map[string]any{"type": "host.restart", "id": "q1"}); r["ok"] != true {
+	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"}); r["ok"] != true {
 		t.Fatalf("ответ: %v", r)
 	}
 	s.until("Host запущен заново", func() bool { return s.n("host_restart") > 0 })

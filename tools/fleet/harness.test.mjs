@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, dropTicket, kit, textOf } from "./harness.mjs";
+import { ALONE, answerOf, dropTicket, Failed, kit, textOf } from "./harness.mjs";
+import { causes } from "./steps.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
 const turnOf = () => new Promise((r) => setImmediate(r));
@@ -17,7 +18,10 @@ const turnOf = () => new Promise((r) => setImmediate(r));
  *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. */
 function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {}) {
   const calls = [], sessions = {}, history = {}, files = new Set(), held = [];
-  let onFrame = () => {}, rev = 0, n = 0, closed = false;
+  const links = new Set();
+  /** Кадр всем открытым соединениям страницы. */
+  const onFrame = (f) => { for (const l of links) l(f); };
+  let rev = 0, n = 0, closed = false;
   const push = (cs, row) => {
     if (row === null) delete sessions[cs];
     else sessions[cs] = { ...sessions[cs], ...row };
@@ -84,7 +88,7 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {
     },
     "session.start": (f) => (push(f.to, { state: "idle" }), {}),
     "project.set": () => ({}),
-    "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), more: false }),
+    "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), cut: false }),
     whoami: () => ({ person: "~t@box.test" }),
     invite: () => ({ kid: "k1", invite: "box:k1:secret" }),
     revoke: () => ({}),
@@ -95,12 +99,12 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {
       return on[f.type] ? { type: "reply", id: f.id, ok: true, result: on[f.type](f) } : { type: "reply", id: f.id, ok: false, error: "unknown_type", why: f.type };
     },
     open(_role, opts) {
-      onFrame = opts.onFrame;
-      queueMicrotask(() => onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "~t@box.test", admin: true }, machines: [{ name: "m1", owner: "~t@box.test", online: true, since: 0 }], sessions: Object.values(sessions) }));
-      return { send() {}, close: () => (closed = true) };
+      links.add(opts.onFrame);
+      queueMicrotask(() => opts.onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "~t@box.test", admin: true }, machines: [{ name: "m1", owner: "~t@box.test", online: true, since: 0 }], sessions: Object.values(sessions) }));
+      return { send() {}, close: () => (links.delete(opts.onFrame), (closed = true)) };
     },
   };
-  return { transport, calls, sessions, history, push, sent: (type) => calls.filter((c) => c.type === type), closed: () => closed };
+  return { transport, calls, sessions, history, push, tell: onFrame, links, sent: (type) => calls.filter((c) => c.type === type), closed: () => closed };
 }
 
 /** Обвязка на поддельном флоте: строки вывода и строки журнала — в массивы. */
@@ -140,6 +144,30 @@ test("ход короче опроса: ход прошёл раньше отв�
   assert.equal(s.clock.now(), new FakeClock().now()); // ни одного ожидания по времени
 });
 
+// чьё: факт 4 дек. 2026 — прогон 47402277854: шаг «слияние PR» искал ход тикета queue-8 по тексту входящего и взял ход тикета queue-7 с ключом «queue-83dea9»
+test("итог хода тикета: номер сверяется по тегу входящего — ход чужого тикета, в ключе которого этот номер начинается, не берётся", async () => {
+  const s = stand();
+  let got;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "rw" });
+    const cs = "rw-abc123@m1", talk = s.history[cs];
+    const turnOfTicket = (ticket, key, answer) => talk.push(
+      { kind: "in", text: `Тикет ${ticket}, ключ ${key}`, tag: { kind: "ticket", ticket, key } },
+      { kind: "out", harness: "claude", parts: [{ t: "text", text: answer }] }, { kind: "end", stop: "done", text: answer });
+    turnOfTicket("queue-7", "queue-83dea9", "чужой");
+    await t.step("ход тикета queue-8", async () => {
+      const waiting = x.given("queue-8");
+      // сессия свободна, хода тикета ещё нет: ожидание стоит, пока запись его входящего не появится
+      for (let i = 0; i < 5; i++) await turnOf();
+      turnOfTicket("queue-8", "", "свой");
+      s.push(cs, { state: "idle" });
+      got = await waiting;
+    });
+  }), 2000);
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(textOf(got.records), "свой");
+});
+
 // чьё: слово пользователя 2 нояб. — у всех операций предел и штатная остановка (эталон «Бюджет вышел»)
 test("бюджет вышел: одна красная строка с «ждал» и «видел», уборка сделана, код выхода 1", async () => {
   const s = stand({ mode: "never" });
@@ -153,6 +181,46 @@ test("бюджет вышел: одна красная строка с «жда�
   assert.deepEqual(s.sent("session.remove").map((c) => c.to), ["rw-abc123@m1"]);
   assert.equal(s.closed(), true);
   assert.equal(Object.keys(s.sessions).length, 0);
+});
+
+// чьё: факт 5 дек. 2026 — прогоны 47398854795 и 47427558669: шаг «пара: ведущая сжимает и откатывает ведомого» ждал очистки ведомого до конца
+// бюджета, опрос отвечал ok за 10–30 мс, а красный сказал «ждал: ответ на session.watch · видел: ответа нет» — и причиной сочли запрос без ответа
+test("бюджет вышел посреди опроса ожидания: красная строка называет условие ожидания и последнее наблюдение, запрос опроса — следом", async () => {
+  const s = stand();
+  // опрос отвечает, пока часы стоят; запрос, который в полёте на конец бюджета, ответа не даёт
+  const call = s.transport.call;
+  let polls = 0;
+  s.transport.call = (f) => (f.type === "whoami" && ++polls > 2 ? new Promise(() => {}) : call(f));
+  const code = await s.finish(s.t.run(async (t) => {
+    await t.step("ведомый очищен", () => t.wait("очистка ведомого", async () => void (await t.must("whoami")), () => `отметки очистки нет, опросов ${polls}`));
+  }), 5000);
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ ведомый очищен · причина не установлена · ждал: очистка ведомого · видел: отметки очистки нет, опросов 2; шёл опрос — ответ на whoami · бюджет 5 с вышел"]);
+});
+
+// чьё: тот же факт — настоящей причиной был отказ busy инструменту session_rewind ведущей: он стоял в её разговоре, а в красной строке его не было
+test("шаг не дождался своего, а в разговоре его сессии за время шага — отказ инструмента: отказ стоит в причине и в деле; отказ до шага — нет", async () => {
+  const run = async (at) => {
+    const s = stand({ mode: "never" });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "lead" });
+      await t.step("ведущая откатывает ведомого", async () => {
+        const waiting = x.turn("откати");
+        for (let i = 0; i < 5; i++) await turnOf();
+        const base = { talk: "t", seq: 9, session: x.callsign, at: at(s.clock.now()) };
+        s.history[x.callsign].push({ ...base, kind: "out", harness: "claude", parts: [{ t: "call", id: "c1", tool: "mcp__fleet__session_rewind", kind: "tool", input: {} }] },
+          { ...base, kind: "tool", id: "c1", text: "busy: сессия занята\nподробности", error: true });
+        await waiting;
+      });
+    }), 5000);
+    return s;
+  };
+  const inside = await run((now) => now);
+  const told = " · отказ инструмента у lead-abc123@m1: mcp__fleet__session_rewind — busy: сессия занята";
+  assert.deepEqual(inside.out, ["✗ ведущая откатывает ведомого · причина не установлена · ждал: итог хода lead-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел" + told]);
+  assert.equal(inside.cases[0].sessions[0].refusal, told.slice(3));
+  const before = await run((now) => now - 1);
+  assert.deepEqual(before.out, ["✗ ведущая откатывает ведомого · причина не установлена · ждал: итог хода lead-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел"]);
 });
 
 /** Поддельная страница: вход принят сразу; её элемент не виден и нажатие на него не кончается; на вопрос «где стоишь» отвечает where;
@@ -206,7 +274,7 @@ test("первый красный останавливает: из пяти ша
     await t.session({ name: "rw" });
     for (const n of [1, 2, 3, 4, 5]) await t.step("шаг " + n, async () => {
       ran.push(n);
-      if (n === 2) throw new Error("файл пуст\n    at стек не печатается");
+      if (n === 2) throw new Failed("файл пуст\n    at стек не печатается");
     });
   }));
   assert.equal(code, 1);
@@ -220,7 +288,7 @@ test("общее — только по объявлению: тихая пров
   const quiet = stand();
   assert.equal(await quiet.finish(quiet.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 1);
   assert.equal(quiet.sent("project.set").length, 0);
-  assert.match(quiet.out[0], /^✗ завести проект · утверждение · запрос project\.set трясёт флот: объявите проверке дорожку «одна»/);
+  assert.match(quiet.out[0], /^✗ завести проект · причина не установлена · запрос project\.set трясёт флот: объявите проверке дорожку «одна»/);
   const alone = stand({ kit: { lane: ALONE } });
   assert.equal(await alone.finish(alone.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 0);
   assert.equal(alone.sent("project.set").length, 1);
@@ -230,13 +298,13 @@ test("общее — только по объявлению: тихая пров
 test("проверка не запустилась: до первого шага нет нужного — красный с названием недостающего, код 1; отказ флота — словом", async () => {
   const s = stand();
   const code = await s.finish(s.t.run(async () => {
-    throw new Error("на машине m1 нет сведённого кусочка с памятью");
+    throw new Failed("на машине m1 нет сведённого кусочка с памятью");
   }));
   assert.equal(code, 1);
   assert.deepEqual(s.out, ["✗ проверка не запустилась · утверждение · на машине m1 нет сведённого кусочка с памятью"]);
   const refused = stand();
   await refused.finish(refused.t.run((t) => t.must("keys.models", { name: "нет" })));
-  assert.deepEqual(refused.out, ["✗ проверка не запустилась · утверждение · keys.models: unknown_type keys.models"]);
+  assert.deepEqual(refused.out, ["✗ проверка не запустилась · причина не установлена · keys.models: unknown_type keys.models"]);
 });
 
 // чьё: слово пользователя 15 нояб. — наблюдаемость первой (эталон «Строка шага»)
@@ -246,7 +314,7 @@ test("строка шага: три шага, последний красный 
     await t.step("первый", async () => "заметка");
     await t.step("второй", async () => {});
     await t.step("третий", async () => {
-      throw new Error("не сошлось");
+      throw new Failed("не сошлось");
     });
   }));
   assert.deepEqual(s.lines.map(({ t, ...l }) => l), [
@@ -335,7 +403,9 @@ test("метка в ответе: находится без учёта реги�
   assert.equal(code, 0);
   assert.equal(textOf(reply.records), "СерверE1B268."); // модель начала с заглавной и поставила точку; метка — внутри слова, другим регистром
   assert.equal(reply.has(), true); // метка проверки
-  assert.equal(reply.has("ВЕРe1"), true); // переданная метка
+  assert.equal(reply.has("E1b2"), true); // переданная метка
+  // факт — полный живой список 47177375523 (3 дек.): на просьбу «слово-afe555» модель ответила «slovo-afe555»; кириллическую метку сверка не берёт
+  assert.throws(() => reply.has("серверe1b268"), /только латиница, цифры и дефис/);
   assert.equal(reply.has("abc123"), false);
   assert.throws(() => reply.scripted, /текст ответа настоящей модели проверка не читает/);
   const box = stand({ kit: { lacks: (what) => what === "mind" } });
@@ -366,6 +436,38 @@ test("конец хода — отказ модели или ошибка: ша�
   assert.deepEqual(err.out, ["✗ ход · провайдер (503) · ошибка хода rw-abc123@m1: вызов модели отклонён (503)"]);
   assert.deepEqual(err.sent("machine.journal").map((c) => [c.to, c.session]), [["@m1", cs]]);
   assert.equal(err.cases[0].cause, "провайдер (503)");
+});
+
+// чьё: факт 3 дек. 2026 — за день 4 красных, все «утверждение», а родов три: ответ модели не тот, пустая страница на смене версии служб,
+// сетевой отказ запроса самой проверки («база сайта одна · fetch failed»); слово тикета — «утверждение» только у упавшего утверждения
+test("слово «утверждение» — только у упавшего утверждения: брошенный fetch и отказ флота — «причина не установлена», отказ модели — своё слово; итог считает их раздельно", async () => {
+  const red = async (label, fn) => {
+    const s = stand();
+    assert.equal(await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "rw" });
+      await t.step(label, () => fn(t, x));
+    })), 1);
+    return s;
+  };
+  // запрос самой проверки не дошёл: fetch бросил TypeError — проверка ничего не утверждала; слова ошибки остаются в строке шага
+  const net = await red("база сайта одна", () => { throw new TypeError("fetch failed"); });
+  assert.deepEqual(net.out, ["✗ база сайта одна · причина не установлена · fetch failed"]);
+  assert.equal(net.cases[0].cause, "причина не установлена");
+  // по ней, как по вышедшему ожиданию, читается журнал машины: 5xx за время шага назвал бы «провайдер»
+  assert.equal(net.sent("machine.journal").length, 1);
+  // утверждение проверки и assert из node:assert — один признак
+  const own = await red("ответ тот", () => { throw new Failed("в ответе нет метки"); });
+  assert.deepEqual(own.out, ["✗ ответ тот · утверждение · в ответе нет метки"]);
+  assert.equal(own.sent("machine.journal").length, 0);
+  const node = await red("строк две", () => assert.equal(1, 2, "строк: 1"));
+  assert.deepEqual(node.out, ["✗ строк две · утверждение · строк: 1"]);
+  // флот отказал запросу проверки — не утверждение
+  const no = await red("запрос принят", (t) => t.must("нет.такого", {}));
+  assert.deepEqual(no.out, ["✗ запрос принят · причина не установлена · нет.такого: unknown_type нет.такого"]);
+  const model = await red("сказанное голосом", (_t, x) => x.turn("конец refused: не могу помочь с этим"));
+  assert.equal(model.lines[0].cause, "модель отказала");
+  // итог прогона («красных шагов 5: …») — счёт по словам строк шагов
+  assert.equal(causes([net, own, node, no, model].flatMap((s) => s.lines)), "причина не установлена 2 · утверждение 2 · модель отказала 1");
 });
 
 // чьё: дизайн «Правило живых проверок», правило 6 — проверки, которые сами ждут отказ или ошибку («ошибки на виду», «годных аккаунтов нет»)
@@ -468,5 +570,30 @@ test("уборка тикета терпит «уже закрыт»: в убо�
   assert.equal(await body.finish(body.t.run(async (t) => {
     await t.step("тикет снят в шаге", () => t.must("ticket.set", { ticket: "tk-1", drop: true }));
   })), 1);
-  assert.deepEqual(body.out, ["✗ тикет снят в шаге · утверждение · ticket.set: bad_state тикет"]);
+  assert.deepEqual(body.out, ["✗ тикет снят в шаге · причина не установлена · ticket.set: bad_state тикет"]);
+});
+
+// чьё: дизайн «Страница узнаёт об изменении», шаг 6 — проверка ждёт кадр «изменилось» на своём втором соединении страницы, а не время
+test("своё соединение страницы: кадр будит ожидание без хода часов; закрытое кадров не получает; незакрытое закрывает уборка", async () => {
+  const s = stand();
+  let first, second;
+  const code = await s.finish(s.t.run(async (t) => {
+    first = t.feed();
+    await t.step("снимок и кадр", async () => {
+      await t.wait("снимок картины", () => first.frames[0]?.type === "roster");
+      queueMicrotask(() => s.tell({ type: "changed", from: ".prefs" }));
+      await t.wait("кадр «изменилось»", () => first.frames.some((f) => f.type === "changed" && f.from === ".prefs"));
+    });
+    await t.step("закрыто и открыто заново", async () => {
+      first.close();
+      second = t.feed();
+      await t.wait("снимок на новом соединении", () => second.frames[0]?.type === "roster");
+      s.tell({ type: "changed", from: ".sites" });
+    });
+  }));
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(s.clock.now(), new FakeClock().now());
+  assert.deepEqual(first.frames.map((f) => f.type), ["roster", "changed"]);
+  assert.deepEqual(second.frames.map((f) => f.type), ["roster", "changed"]);
+  assert.equal(s.links.size, 0);
 });

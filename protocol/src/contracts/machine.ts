@@ -1,44 +1,13 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState } from "../wire.ts";
+import { KeeperState, MachinePart } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
-/* ===== Аккаунты (host-accounts) ===== */
+/* ===== Модель сессии (host-model) ===== */
 
-/** Окно лимита аккаунта Claude, как его назвал последний ответ Claude этой машине. Доли 0..1; resets и at — мс.
- *  Имена: seven_day — неделя, seven_day_overage_included — окно Fable, five_hour — пять часов.
- *  У недели: fable — сколько из неё потратил Fable. */
-export const Limit = z.object({
-  name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
-  /** У недели канала — итог правила машины, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
-   *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает. */
-  due: z.number().optional(), pace: z.number().optional(),
-});
-/** Имя окна лимита словами — для строк журнала машины. */
-export const LIMIT_WORD: Record<string, string> = {
-  seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
-  "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT",
-};
-/** Аккаунт глазами машины: имя — его почта, она же имя ключа флота; kind — вид: claude или gemini. Числа — только из ответов провайдера машинам флота.
- *  Настройки аккаунта — режимы каналов, план, окно — называет только список ключей (keys.list). */
-export const Account = z.object({
-  name: z.string(), kind: z.string().optional(),
-  /** токен принят; нет — why называет причину */
-  ok: z.boolean(),
-  why: z.string().optional(),
-  limits: z.array(Limit),
-  /** Claude ответил «аккаунт полон»: новые и остывшие сессии его пропускают, пока вызовов на нём не станет меньше */
-  full: z.boolean().optional(),
-});
-export type Account = z.infer<typeof Account>;
-
-export const accountList = request("account.list", {
-  owner: "host-accounts", target: "machine", tool: "Аккаунты Claude флота через эту машину, в порядке траты — сверху тот, кого возьмёт новая сессия; у аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает). Окна лимитов — общие для флота (последние ответы Claude любой машине; аккаунт без свежих чисел машина пробует сама), принят ли токен этой машиной, полон ли аккаунт. Аккаунт с двумя выключенными каналами машина не спрашивает: его числа — последние известные. fresh: true — спросить окна у Claude заново у каждого включённого аккаунта, и у закрытого: после ручного сброса лимитов. Какая сессия на каком аккаунте — поле account её строки; режимы каналов аккаунта, план и порядок — в keys_list.", example: { to: "@laptop" }, reads: true,
-  input: toMachine.extend({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
-});
 export const keyCheck = request("key.check", {
-  owner: "host-proxy", target: "machine",
+  owner: "host-model", target: "machine",
   input: z.object({ to: MachineAddr, name: z.string() }), output: z.object({ ok: z.boolean(), word: z.string() }),
 });
 
@@ -154,7 +123,7 @@ export const machineDirs = request("machine.dirs", {
 });
 export const JournalLine = z.object({ t: z.number(), part: z.string(), level: z.enum(["info", "warn", "error"]), msg: z.string() }).loose();
 export const machineJournal = request("machine.journal", {
-  owner: "host-machine", target: "machine", tool: "Журнал машины: строки Host, Keeper и держателей, новые первыми. part — чей (host, keeper), level — info, warn или error, session — только об этой сессии, before и since — время в мс, limit — сколько строк. Ответ: lines и more.", example: {"to":"@laptop","level":"warn","limit":50}, reads: true,
+  owner: "host-machine", target: "machine", tool: "Журнал машины: строки Host, Keeper и держателей, новые первыми. part — чей (host, keeper), level — info, warn или error, session — только об этой сессии, before и since — время в мс, limit — сколько строк. Ответ: lines и cut — true, когда ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"to":"@laptop","level":"warn","limit":50}, reads: true,
   input: z.object({
     to: MachineAddr, part: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), before: z.number().optional(), limit: z.number().optional(),
     /** только строки этого сквозного номера запроса; имя trace занято конвертом */ of: z.string().optional(),
@@ -162,7 +131,7 @@ export const machineJournal = request("machine.journal", {
     /** не раньше этого времени, мс */ since: z.number().optional(),
     /** вид строки: stop — остановки и сбои, refuse — отказы запросам, note — остальное */ kind: z.enum(["stop", "refuse", "note"]).optional(),
   }),
-  output: z.object({ lines: z.array(JournalLine), more: z.boolean() }),
+  output: z.object({ lines: z.array(JournalLine), cut: z.boolean() }),
 });
 
 /** Числа Host за минуту: сессии по состояниям, очередь ввода, время ответа провайдера (до первых заголовков), сбои и возобновления процессов. */
@@ -194,14 +163,15 @@ export const keeperState = request("keeper.state", {
   output: KeeperState,
 });
 
-/** Перезапустить Host той же сборки: остановить и запустить; упавший — поднять. Сессии живут в держателях. Только владелец машины или админ. */
-export const hostRestart = request("host.restart", {
-  owner: "keeper", target: "keeper", ownerOnly: true, tool: "Перезапустить Host машины: to — keeper вида .keeper@laptop. Сессии не останавливаются.", example: {"to":".keeper@laptop"},
-  input: z.object({ to: KeeperAddr }), output: Done,
+/** Перезапустить часть машины той же сборки: остановить и запустить; упавшую — поднять. Сессии живут в держателях. Себя Keeper так не
+ *  перезапускает: его ведёт служба ОС. Части нет в плане машины — not_found. Только владелец машины или админ. */
+export const partRestart = request("part.restart", {
+  owner: "keeper", target: "keeper", ownerOnly: true, tool: "Перезапустить часть машины: to — keeper вида .keeper@laptop, part — host или proxy. Упавшую часть (failed) поднимает. Сессии не останавливаются.", example: {"to":".keeper@laptop","part":"host"},
+  input: z.object({ to: KeeperAddr, part: MachinePart.exclude(["keeper"]) }), output: Done,
 });
 
 /** «Спроси план»: служба выпусков → Keeper, без данных. */
-export const planChanged = frame("plan.changed", { owner: "builds", payload: z.object({}) });
+export const planChanged = frame<{}>("plan.changed", { owner: "builds" });
 /** Виды «изменилось»: что перечитывает машина и какая служба это шлёт. named — у вида есть имя: проект.
  *  Строка таблицы — один вид одного хозяина: служба перестала слать — строка удаляется, функции ниже не меняются. */
 export const CHANGED = {
@@ -213,10 +183,12 @@ export const CHANGED = {
   repos: { owner: "github", named: false },
   /** правила переписывания запросов к моделям */
   rewrite: { owner: "rewrite", named: false },
+  /** человек нажал «обновить лимиты»: кадр несёт час нажатия at — посредник машины пробует аккаунты, чьи окна старше него */
+  limits: { owner: "keys", named: false },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];
-export type Changed = { kind: ChangedKind; name?: string };
+export type Changed = { kind: ChangedKind; name?: string; /** час события, мс: у вида limits */ at?: number };
 /** Поле what кадра changed: вид или «вид/имя». Службы строят его этой функцией, Host разбирает парной changedKind. */
 export function changedWhat(kind: NamedKind, name: string): string;
 export function changedWhat(kind: Exclude<ChangedKind, NamedKind>): string;
@@ -234,5 +206,5 @@ export function changedKind(what: unknown): Changed | null {
   return name === undefined ? { kind: kind as ChangedKind } : { kind: kind as ChangedKind, name };
 }
 /** «Изменилось»: служба сменила свои записи. Машинам кадр идёт с what — Host перечитывает названное;
- *  страницам — без what: чьи записи, говорит адрес from (serviceOf). */
-export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional() }) });
+ *  страницам — без what: чьи записи, говорит адрес from (serviceOf). at — час события, мс: его несёт вид limits. */
+export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional(), at: z.number().optional() }) });

@@ -193,7 +193,7 @@ func send(ctx context.Context, c *websocket.Conn, b []byte) {
 // frame — кадр от флота: plan.changed — спросить план; keeper.state — ответ состоянием; незнакомый запрос — отказ словом.
 func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 	t0 := time.Now()
-	var f struct{ Type, ID, From, Trace string }
+	var f struct{ Type, ID, From, Trace, Part string }
 	json.Unmarshal(b, &f)
 	reply := func(r map[string]any) {
 		ms := time.Since(t0).Milliseconds()
@@ -217,9 +217,14 @@ func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 		if f.ID != "" {
 			reply(map[string]any{"ok": true, "result": k.State()})
 		}
-	case "host.restart":
-		k.askRestart()
-		if f.ID != "" {
+	case "part.restart":
+		word, why := k.askRestart(f.Part)
+		if f.ID == "" {
+			break
+		}
+		if word != "" {
+			reply(map[string]any{"ok": false, "error": word, "why": why})
+		} else {
 			reply(map[string]any{"ok": true, "result": map[string]any{}})
 		}
 	case "reply", "":

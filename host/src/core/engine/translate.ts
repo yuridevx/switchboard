@@ -2,7 +2,7 @@
 // Форму сообщений Claude Code знает только движок: этот файл — его часть, зовёт его движок на живых сообщениях процесса.
 // Место записи в разговоре, время и позывной ставит ядро Host.
 import { LIMIT_WORD, modelName, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
-import { kindOf, named } from "./troubles.ts";
+import { aborted, kindOf, named } from "./troubles.ts";
 
 type Input = Record<string, unknown>;
 type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: Input; tool_use_id?: string; content?: unknown; is_error?: boolean };
@@ -50,6 +50,11 @@ const usageOf = (u: Record<string, any> | undefined): Usage | undefined => {
   return { in: u.input_tokens, out: u.output_tokens ?? 0, ...given({ cached: u.cache_read_input_tokens, written: u.cache_creation_input_tokens, ttl }) } as Usage;
 };
 
+/** Номера строк, которыми Claude Code размечает прочитанный файл: в записи результата чтения — текст файла без них. */
+const LINE_NUMBER = /^\s*\d+[→\t]/gm;
+/** Размечен ли текст: разметка начинается с первой строки; текст без неё (сообщение харнеса, таблица с числами) остаётся как есть. */
+const NUMBERED = /^\s*\d+[→\t]/;
+
 /* Служебные вставки Claude Code во вводе: это не реплики разговора. */
 const COMMAND = /<command-name>|<command-message>/;
 const STDOUT = /^\s*<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/;
@@ -78,15 +83,30 @@ const TASK_END: Record<string, "done" | "failed" | "stopped"> = { completed: "do
 const endOf = (status: unknown) => TASK_END[String(status)] ?? "gone";
 const over = (status: unknown) => !!status && status !== "running" && status !== "pending";
 
-/** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт. */
-export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now) {
+/** Память переводчика между сообщениями — то, от чего зависят записи следующих: придержанные записи ответов (held), род вызовов до их
+ *  результата (kinds), граница сжатия без сводки (compacted), причина отказа модели до конца хода (refused). v — номер формы. */
+export type Kept = { v: 1; held: Array<[string, Held]>; kinds: Array<[string, Action]>; compacted: { size?: number } | null; refused: string | null };
+type Held = { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[] };
+/** Память переводчика этой формы? Чужую (её писала другая сборка) переводчик не берёт. */
+export const isKept = (x: unknown): x is Kept => {
+  const k = x as Kept | null;
+  return !!k && typeof k === "object" && k.v === 1 && Array.isArray(k.held) && Array.isArray(k.kinds) && k.held.every((h) => Array.isArray(h) && typeof h[0] === "string" && h[1]?.rec?.kind === "out" && Array.isArray(h[1].after));
+};
+
+/** Переводчик одного разговора. sent — номера сообщений, которые ядро Host само положило во ввод: их запись ведёт ядро. now — часы того, кто зовёт.
+ *  denied — отклонил ли человек вызов с этим номером и с какой причиной: решение человека знает движок, текст результата о нём не спрашивают. */
+export function claudeTranslator(sent: (id: string) => boolean = () => false, now: () => number = Date.now, denied: (id: string) => { why?: string } | undefined = () => undefined, kept?: Kept) {
+  /** род вызова по его номеру — до его результата: по роду результат чтения отличается от вывода команды и поиска */
+  const kinds = new Map<string, Action>(kept?.kinds);
   /** Последняя запись ответа каждого потока (основной разговор — "", субагент — номер его вызова) ждёт конца вызова модели: итоговые токены вызова
-   *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа. */
-  const held = new Map<string, { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }> }>();
+   *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа; after — результаты
+   *  инструментов, пришедшие до конца вызова (процесс исполняет инструмент, не дожидаясь конца ответа): они идут за записью, счёт у ответа один. */
+  const held = new Map<string, Held>(kept?.held);
   /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
-  let compacted: { size?: number } | null = null;
-  let refused: string | null = null;
-  let interrupted = false;
+  let compacted: { size?: number } | null = kept?.compacted ?? null;
+  let refused: string | null = kept?.refused ?? null;
+  /** память, как её в последний раз отдали хранить: строкой — по ней видно, изменилась ли */
+  let stored = kept ? JSON.stringify(kept) : "";
   /** фоновые работы, о которых сказано зрителям: по набору от SDK видно, какая кончилась молча */
   const background = new Set<string>();
   const known = new Set<string>();
@@ -103,7 +123,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     if (!h) return [];
     held.delete(key);
     const usage = usageOf(final ? { ...h.first, ...given(final) } : h.first);
-    return [usage ? { ...h.rec, usage } : h.rec];
+    return [usage ? { ...h.rec, usage } : h.rec, ...h.after];
   };
   const releaseAll = (): EngineRecord[] => [...held.keys()].flatMap((k) => release(k));
 
@@ -113,7 +133,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       if (b.type === "text" && b.text) return [{ t: "text", text: b.text }];
       if (b.type === "thinking" && b.thinking) return [{ t: "think", text: b.thinking }];
       if ((b.type === "tool_use" || b.type === "server_tool_use" || b.type === "mcp_tool_use") && b.id && b.name) {
-        return [{ t: "call", id: b.id, tool: b.name, ...claudeCall(b.name, b.input ?? {}) }];
+        const call = claudeCall(b.name, b.input ?? {});
+        kinds.set(b.id, call.kind);
+        return [{ t: "call", id: b.id, tool: b.name, ...call }];
       }
       return [];
     });
@@ -122,19 +144,29 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     const id = String(m.message?.id ?? m.uuid ?? "");
     const was = held.get(key);
     // тот же вызов модели следующим сообщением: счёт токенов уходит с последней его записью; другой вызов — прежний отдан как есть
-    const before = was && was.id === id ? (held.delete(key), [was.rec]) : release(key);
+    const before = was && was.id === id ? (held.delete(key), [was.rec, ...was.after]) : release(key);
     const model = typeof m.message?.model === "string" && m.message.model !== "<synthetic>" ? { model: m.message.model as string } : {};
-    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under } });
+    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [] });
     return [...mark(), ...before];
   }
 
   function user(m: any, key: string, under: { under?: string }, live: Live[]): EngineRecord[] {
     const content = m.message?.content;
     if (m.isCompactSummary) return [...release(key), ...mark(summaryText(resultText(content)) || undefined)];
-    const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] =>
-      b.type === "tool_result" && b.tool_use_id ? [{ kind: "tool", id: b.tool_use_id, text: resultText(b.content), ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...under }] : [],
-    );
-    if (results.length) return [...release(key), ...mark(), ...results];
+    const results: EngineRecord[] = (Array.isArray(content) ? (content as Block[]) : []).flatMap((b): EngineRecord[] => {
+      if (b.type !== "tool_result" || !b.tool_use_id) return [];
+      const read = kinds.get(b.tool_use_id) === "read" && !b.is_error;
+      kinds.delete(b.tool_use_id);
+      const raw = resultText(b.content);
+      const text = read && NUMBERED.test(raw) ? raw.replace(LINE_NUMBER, "") : raw;
+      // отказ человека — по его решению об этом вызове; остальные ошибки — без него
+      const no = b.is_error ? denied(b.tool_use_id) : undefined;
+      return [{ kind: "tool", id: b.tool_use_id, text, ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}), ...under }];
+    });
+    // вызов модели ещё идёт: результат ждёт за записью ответа — следующего её блока или конца вызова
+    const open = held.get(key);
+    if (results.length && open) return open.after.push(...mark(), ...results), [];
+    if (results.length) return [...mark(), ...results];
     // своё сообщение ядро записывает само; служебные вставки харнеса — не реплики
     if (m.isSynthetic || m.isMeta || (typeof m.uuid === "string" && sent(m.uuid))) return mark();
     const text = resultText(content);
@@ -227,9 +259,15 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   }
 
   return {
-    /** Ядро прервало ход: его конец — «прерван», а не ошибка. */
-    interrupt(): void {
-      interrupted = true;
+    /** Память переводчика, если она изменилась с прошлого раза: undefined — прежняя; null — памяти больше нет. Зовут после сообщения,
+     *  которое могло её тронуть: кусок ленты (delta) её не меняет. */
+    keep(): Kept | null | undefined {
+      const empty = !held.size && !kinds.size && !compacted && refused === null;
+      const now: Kept = { v: 1, held: [...held], kinds: [...kinds], compacted, refused };
+      const text = empty ? "" : JSON.stringify(now);
+      if (text === stored) return undefined;
+      stored = text;
+      return empty ? null : (JSON.parse(text) as Kept);
     },
     /** Что одно сообщение дало флоту: записи разговора и живые куски ленты. unknown — вид сообщения, которому места нет ни здесь,
      *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. */
@@ -261,9 +299,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         if (i.status === "allowed_warning") live.push({ t: "note", what: "limit", text: i.rateLimitType ? (LIMIT_WORD[i.rateLimitType] ?? String(i.rateLimitType)) : "", ...(i.resetsAt ? { at: i.resetsAt * 1000 } : {}) });
       } else if (m.type === "result") {
         const failed = m.is_error === true || (typeof m.subtype === "string" && m.subtype !== "success");
-        const stop = interrupted ? "interrupted" : refused !== null ? "refused" : failed ? "error" : "done";
+        // прерванный ход называет сам итог: процесс снимает ход и без просьбы ядра, а просьба ядра может застать уже следующий ход
+        const stop = aborted(m) ? "interrupted" : refused !== null ? "refused" : failed ? "error" : "done";
         const why = stop === "error" ? String((Array.isArray(m.errors) && m.errors[0]) || m.subtype || "ошибка хода") : stop === "refused" ? refused || undefined : undefined;
-        interrupted = false;
         refused = null;
         live.push({ t: "status", compacting: false, thinking: null });
         records = [...releaseAll(), ...mark(), { kind: "end", stop, ...(typeof m.result === "string" && m.result ? { text: m.result as string } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];

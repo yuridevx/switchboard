@@ -1,7 +1,7 @@
 // Живая проверка истории разговоров: node tools/fleet/live-history.mjs [флот] [устройство] [машина]
 // Ход сессии с вызовом инструмента доходит до истории в ClickHouse записями: слово хода находится поиском по истории (talk.find),
 // записи хода стоят в истории разговора, а расход сессии считается из тех же записей. Идёт путём машины: файл разговора журнала → отправка журнала → таблица истории.
-import { answerOf, check, TOOLS } from "./harness.mjs";
+import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
@@ -16,25 +16,25 @@ await check(async (t) => {
   await t.step("ход с командой: записи хода — в истории разговора, слово хода находится поиском", async () => {
     const reply = await s.turn(script(TOOLS.command(`echo ${word}`), say("готово")));
     const ran = answerOf(reply.records, TOOLS.command("").tool);
-    if (ran.refused || !ran.text.includes(word)) throw new Error(`команда хода не вернула слово: ${ran.text.slice(0, 200)}`);
+    if (ran.refused || !ran.text.includes(word)) throw new Failed(`команда хода не вернула слово: ${ran.text.slice(0, 200)}`);
     // история догнала конец хода: в ней его входящее, вызов команды, её результат со словом и конец — сколько ещё записей дала модель, не предмет шага
     const h = await s.history(reply.end.seq);
     talk = h.talk;
     const got = (kind, fits = () => true) => h.records.some((r) => r.kind === kind && fits(r));
-    if (!got("in") || !got("out", (r) => r.parts.some((p) => p.t === "call" && p.id === ran.call.id)) || !got("tool", (r) => r.id === ran.call.id && String(r.text).includes(word)) || !got("end", (r) => r.seq === reply.end.seq)) throw new Error(`записей хода в истории нет: ${h.records.map((r) => r.kind).join(" ")}`);
+    if (!got("in") || !got("out", (r) => r.parts.some((p) => p.t === "call" && p.id === ran.call.id)) || !got("tool", (r) => r.id === ran.call.id && String(r.text).includes(word)) || !got("end", (r) => r.seq === reply.end.seq)) throw new Failed(`записей хода в истории нет: ${h.records.map((r) => r.kind).join(" ")}`);
     let seen = [];
     const hit = await t.wait("разговор со словом хода найден поиском по истории", async () => {
       seen = (await t.must("talk.find", { q: word, session: s.callsign })).talks;
-      return seen.find((x) => x.talk === talk && x.hit && said(x.hit.text, word));
+      return seen.find((x) => x.talk === talk && x.hit && said(x.hit.text, t.tag));
     }, () => `нашлось разговоров: ${seen.length}${seen[0] ? `, записей ${seen[0].records}` : ""}`);
-    if (hit.session !== s.callsign) throw new Error(`разговор записан на ${hit.session}, а ход шёл в ${s.callsign}`);
+    if (hit.session !== s.callsign) throw new Failed(`разговор записан на ${hit.session}, а ход шёл в ${s.callsign}`);
     return `разговор ${hit.talk} · записей ${hit.records} · слово — в записи ${hit.hit.seq}`;
   });
 
   await t.step("расход сессии считается из записей ответа модели: вызовов в расходе столько, сколько в разговоре записей ответа со счётом", async () => {
     // отдельной таблицы вызовов нет — расход читает те же записи; сколько ответов дала модель, говорит разговор, а не сценарий
     const counted = (await s.records()).filter((r) => r.kind === "out" && r.usage).length;
-    if (!counted) throw new Error("в разговоре нет записи ответа со счётом токенов");
+    if (!counted) throw new Failed("в разговоре нет записи ответа со счётом токенов");
     const day = (shift) => new Date(Date.now() + shift * 86_400_000).toISOString().slice(0, 10);
     let seen = "строки расхода сессии нет";
     const mine = await t.wait(`расход ${s.callsign}: вызовов ${counted}`, async () => {
@@ -53,8 +53,8 @@ await check(async (t) => {
     const moved = await s.turn(script(say(`переехала ${word}`)));
     // история догнала конец хода после переезда: он дописан в тот же разговор
     const now = await s.history(moved.end.seq);
-    if (now.talk !== talk) throw new Error(`после переезда разговор другой: ${now.talk}, был ${talk}`);
-    if (now.records[0]?.seq !== 1 || !now.records.some((r) => r.kind === "in" && r.seq === 1)) throw new Error(`начало разговора после переезда не читается: первая запись — место ${now.records[0]?.seq}`);
+    if (now.talk !== talk) throw new Failed(`после переезда разговор другой: ${now.talk}, был ${talk}`);
+    if (now.records[0]?.seq !== 1 || !now.records.some((r) => r.kind === "in" && r.seq === 1)) throw new Failed(`начало разговора после переезда не читается: первая запись — место ${now.records[0]?.seq}`);
     return `разговор ${now.talk} · записей ${now.records.length}, ход после переезда кончен на месте ${moved.end.seq}`;
   });
 

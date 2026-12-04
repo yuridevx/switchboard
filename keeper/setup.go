@@ -5,7 +5,7 @@ package main
 // keeper.json — адрес флота и имя машины из ответа; файл keeper — в папке флота; служба ОС этого флота.
 // Порядок: всё, что можно проверить, — до приёма приглашения: отказ словом, приглашение цело, на диске и в ОС ничего нового. Служба не
 // встала после приёма — записанное этим запуском убирается.
-// Снятие машины: keeper uninstall --name <флот> — служба, процессы флота и папка флота вместе с данными Host.
+// Снятие машины: keeper uninstall --name <флот> — служба, процессы флота, уход из списка флота и папка флота вместе с данными Host.
 import (
 	"bufio"
 	"context"
@@ -26,6 +26,9 @@ import (
 
 // redeemWait — ответ флота на приглашение: приглашение гасится до ответа, опоздавший ответ — потерянное приглашение.
 const redeemWait = 30 * time.Second
+
+// leaveWait — ответ флота на уход машины при снятии.
+const leaveWait = 30 * time.Second
 
 type installFlags struct {
 	base string
@@ -207,8 +210,9 @@ func ownHome(home, fleet string) error {
 	return nil
 }
 
-// uninstall — машина снята целиком: служба остановлена и убрана → процессы флота остановлены → папка флота удалена вместе с данными Host.
-// Отказ на шаге — словом, дальше не идёт; повтор команды доводит до конца.
+// uninstall — машина снята целиком: служба остановлена и убрана → процессы флота остановлены → машина ушла из списка флота → папка флота
+// удалена вместе с данными Host. Отказ на шаге — словом, дальше не идёт; повтор команды доводит до конца. Уход из списка снятие не держит:
+// флот недоступен или отказал — снятие идёт дальше, вывод называет машину, которая осталась в списке, и чем её убрать.
 func uninstall(fleet string, svc service, out io.Writer) error {
 	home, err := homeDir(fleet)
 	if err != nil {
@@ -228,16 +232,44 @@ func uninstall(fleet string, svc service, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("служба убрана, папка флота %s не тронута: %w", home, err)
 	}
+	gone := leave(home)
 	left, err := removeHome(home, fleet)
 	if err != nil {
-		return fmt.Errorf("служба убрана, процессов флота остановлено %d, папка флота %s удалена не вся: %w", n, home, err)
+		return fmt.Errorf("служба убрана, процессов флота остановлено %d, %s; папка флота %s удалена не вся: %w", n, gone, home, err)
 	}
 	fmt.Fprintf(out, "машина флота %s снята: служба %s убрана, процессов флота остановлено %d, папка %s удалена целиком — с данными Host: разговоры и настройки сессий этой машины не вернуть\n",
 		fleet, serviceName(fleet), n, home)
+	fmt.Fprintln(out, gone)
 	if left != "" {
 		fmt.Fprintf(out, "работающий файл keeper перенесён в %s — ОС удалит его при перезагрузке\n", left)
 	}
 	return nil
+}
+
+// leave — флот узнал об уходе машины: её пропуск отзывает сам себя — тем же запросом revoke, которым пропуск отзывает человек; флот
+// убирает машину из списка и освобождает её имя. Пропуск идёт только заголовком запроса; в запросе и в ответе снятия — его номер.
+// Возврат — строка вывода: машина ушла или осталась в списке — с причиной как есть и тем, чем её убрать. Повторов нет.
+func leave(home string) string {
+	key, _ := machineKey(home)
+	c, _ := readConf(home)
+	p := strings.Split(key, ":")
+	if len(p) != 3 || c.Base == "" {
+		return fmt.Sprintf("пропуска машины или адреса флота в папке %s нет — флоту об уходе машины %s не сообщено: если она осталась в списке флота, её убирает отзыв её пропуска (revoke)", home, c.Machine)
+	}
+	kid := p[1]
+	var r reply
+	ctx, cancel := context.WithTimeout(context.Background(), leaveWait)
+	defer cancel()
+	err := postCall(ctx, c.Base, key, map[string]any{"type": "revoke", "id": "r" + newID(), "trace": "t" + newID(), "kid": kid}, &r)
+	switch {
+	case err == nil && r.OK:
+		return fmt.Sprintf("машина %s ушла из списка флота: пропуск %s отозван", c.Machine, kid)
+	case err == nil && r.Error == "bad_key":
+		return fmt.Sprintf("пропуск %s машины %s уже отозван: в списке флота её нет", kid, c.Machine)
+	case err == nil:
+		err = fmt.Errorf("%s %s", r.Error, r.Why)
+	}
+	return fmt.Sprintf("машина %s осталась в списке флота — флот об её уходе не узнал: %v; убрать её — отозвать пропуск: revoke {kid: %q}", c.Machine, err, kid)
 }
 
 // stopHeld — процессы флота на машине остановлены: каждый живой держатель получает «убей» — он снимает группу ОС своего процесса целиком —
@@ -317,8 +349,17 @@ func heldRecords(dir string) ([]wire.WireProcRecord, error) {
 		if !now {
 			why = fmt.Sprintf("запись прежнего протокола держателя (%d), её процесс или держатель жив", r.Proto)
 		}
-		if hold.Alive(int(r.Pid)) || (!now && hold.Alive(int(r.Holder))) {
-			return nil, fmt.Errorf("запись %s: %s — id %s, pid %d, держатель %d: останови их руками и повтори", e.Name(), why, r.Id, r.Pid, r.Holder)
+		for _, pid := range []int64{r.Pid, r.Holder} {
+			if pid == r.Holder && now {
+				continue // держатель нынешнего протокола мёртв: это сказал замок записи
+			}
+			alive, err := hold.Alive(int(pid))
+			if err != nil {
+				return nil, fmt.Errorf("запись %s: ОС не ответила, жив ли процесс записи — id %s, pid %d, держатель %d: %w", e.Name(), r.Id, r.Pid, r.Holder, err)
+			}
+			if alive {
+				return nil, fmt.Errorf("запись %s: %s — id %s, pid %d, держатель %d: останови их руками и повтори", e.Name(), why, r.Id, r.Pid, r.Holder)
+			}
 		}
 	}
 	return rs, nil
@@ -344,7 +385,9 @@ func killHeld(r wire.WireProcRecord) error {
 	if h.exit.Left > 0 {
 		return fmt.Errorf("после «убей» в его группе ОС осталось процессов: %d", h.exit.Left)
 	}
-	if !hold.WaitGone(int(r.Holder), heldWait) {
+	if gone, err := hold.WaitGone(int(r.Holder), heldWait); err != nil {
+		return fmt.Errorf("ОС не ответила, вышел ли держатель: %w", err)
+	} else if !gone {
 		return fmt.Errorf("держатель не вышел за %v", heldWait)
 	}
 	return nil

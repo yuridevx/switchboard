@@ -17,11 +17,11 @@ export const SAY: Record<string, string> = {
   stopped: "Остановлено", sdk_error: "Ошибка Claude", model_refused: "Провайдер не принял модель", waiting: "Сессия ждёт ответа", not_text: "Нужен текст",
   // аккаунты и ключи
   led: "Аккаунт ведёт план", bad_bill: "Счёт не распознан",
-  no_account: "Нет годного аккаунта", no_accounts: "Аккаунтов нет", bad_code: "Код не подошёл", catalog_failed: "Каталог моделей не получен", key_required: "Назовите провайдера", model_required: "Назовите модель", no_model: "Такой модели у провайдера нет", many_models: "Подходит несколько моделей",
+  no_account: "Нет годного аккаунта", no_proxy: "Посредник машины не на связи", no_accounts: "Аккаунтов нет", bad_code: "Код не подошёл", catalog_failed: "Каталог моделей не получен", key_required: "Назовите провайдера", model_required: "Назовите модель", no_model: "Такой модели у провайдера нет", many_models: "Подходит несколько моделей",
   account_dir_busy: "Папка аккаунта занята", slot_dir_busy: "Папка входа занята", refresh_locked: "Вход обновляется другим процессом", no_key: "Такого ключа нет", rate_limit: "Лимит исчерпан",
   upstream: "Провайдер модели отказал", muse_version: "Версия Muse не получена", rules_unavailable: "Правила прокси не прочитаны", bad_rule: "Правило не разобрано", check_failed: "Проверка не прошла",
   // профили, точки, архив
-  no_profile: "Такого кусочка нет", bad_profile: "Кусочек не собирается", no_file: "Такого файла нет", no_index: "В папке нет index.html", no_sites: "У флота нет адреса сайтов", no_site: "Такого сайта нет", taken: "Адрес занят", bad_sql: "Запрос SQL не прошёл",not_self: "Только в свою ленту", bad_file: "Файл пришёл не тот", no_files: "Файлы на машине не работают", missing: "В архиве этого нет", bad_point: "Точка не подходит", not_owner: "Это не ваша сессия",
+  no_profile: "Такого кусочка нет", bad_profile: "Кусочек не собирается", no_file: "Такого файла нет", not_merged: "PR ещё не слит", no_pr: "Такого PR нет", no_index: "В папке нет index.html", no_sites: "У флота нет адреса сайтов", no_site: "Такого сайта нет", taken: "Адрес занят", bad_sql: "Запрос SQL не прошёл",not_self: "Только в свою ленту", bad_file: "Файл пришёл не тот", no_files: "Файлы на машине не работают", missing: "В архиве этого нет", bad_point: "Точка не подходит", not_owner: "Это не ваша сессия",
   changed: "В архиве уже другое", blocks_missing: "Блоки точки не загружены", no_links: "Ссылки на блоки не получены", store_failed: "Хранилище не ответило", records_failed: "Записи не ответили",
   no_search: "Поиск недоступен", analytics_unavailable: "Аналитика недоступна",
   // документы
@@ -31,7 +31,7 @@ export const SAY: Record<string, string> = {
   no_shell: "Такой оболочки нет", no_run: "Такого запуска нет",
   // связь с людьми, GitHub
   no_vapid: "Уведомления не настроены у флота", no_telegram: "Бот Telegram не подключён", no_topics: "В группе выключены темы", not_linked: "Чат не привязан",
-  github_failed: "GitHub отказал", no_app: "Приложение GitHub не создано", not_installed: "Приложение GitHub не установлено",
+  github_failed: "GitHub отказал", no_app: "Приложение GitHub не создано", not_installed: "Приложение GitHub не установлено", no_permission: "Приложению GitHub не выдано право",
   // тикеты и работа сессии
   no_ticket: "Такого тикета нет", no_term: "Не назван срок работы", bad_state: "Тикет уже в другом состоянии", not_giver: "Этому посту работу раздают другие", not_yours: "Шаг ведёт другая сессия", unread: "К тикету пришли заметки", no_session: "Такой сессии нет", failed: "Сессия остановилась со сбоем",
   no_dest: "Такого исполнителя нет", bad_factory: "Определение не принято", no_factory: "У проекта нет определения", no_rule: "Такого правила входа нет", bad_signature: "Подпись события не сошлась",

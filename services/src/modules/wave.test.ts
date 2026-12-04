@@ -533,7 +533,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     // ни один из токенов входа в список не попадает
     expect(JSON.stringify(list)).not.toContain("rt-");
     expect(JSON.stringify(list)).not.toContain(access(exp, "a1"));
-    expect(s.seen.broadcasts.map((b) => (b.frame as { what?: string }).what)).toEqual(["keys"]);
+    expect(s.sent("host").map((b) => (b.frame as { what?: string }).what)).toEqual(["keys"]);
     auth(s, () => Response.json({ error: { code: "refresh_token_expired", message: "Your refresh token has expired" } }, { status: 401 }));
     expect(await s.ask("keys.set", { name: "gpt2", protocol: "chatgpt", value: "rt-dead" })).toMatchObject({ ok: false, error: "bad_token", why: expect.stringContaining("refresh_token_expired") });
     expect(await s.ask("keys.value", { name: "gpt2" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
@@ -561,7 +561,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     expect((await value(s)).result).toMatchObject({ value: access(far, "a3") });
     expect(asked(s).map((a) => a.refresh_token)).toEqual(["rt-0", "rt-1", "rt-2"]);
     // «ключи изменились» ушло один раз — при записи ключа человеком
-    expect(s.seen.broadcasts).toHaveLength(1);
+    expect(s.sent("host")).toHaveLength(1);
   });
 
   // чьё: карточка svca-keys-1 совета 3 дек. — все машины приходят за значением в один час
@@ -723,11 +723,11 @@ describe("журнал флота: чтение вперёд", () => {
       vi.setSystemTime(t);
       await s.ask("ledger.add", { what }, "klaptop");
     }
-    const read = async (f: Record<string, unknown>) => ((await s.ask("ledger.read", f)).result as { events: LedgerEvent[]; more: boolean });
+    const read = async (f: Record<string, unknown>) => ((await s.ask("ledger.read", f)).result as { events: LedgerEvent[]; cut: boolean });
     expect((await read({})).events.map((e) => e.what)).toEqual(["c", "b", "a"]);
     expect((await read({ after: 1000 })).events.map((e) => e.what)).toEqual(["b", "c"]);
-    expect(await read({ after: 3000 })).toEqual({ events: [], more: false });
-    expect(await read({ after: 0, limit: 2 })).toMatchObject({ events: [{ what: "a" }, { what: "b" }], more: true });
+    expect(await read({ after: 3000 })).toEqual({ events: [], cut: false });
+    expect(await read({ after: 0, limit: 2 })).toMatchObject({ events: [{ what: "a" }, { what: "b" }], cut: true });
   });
 });
 
@@ -753,7 +753,7 @@ async function save(s: Stand, p: Put, as = "klaptop") {
   return { hashes, machine };
 }
 const has = async (s: Stand, machine: string, hash: string) => !!(await s.env.FILES.head(blockKey(s.fleet, machine, hash)));
-const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; more: boolean };
+const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; cut: boolean };
 
 describe("архив: уборка блоков", () => {
   it("удалённая точка уносит свои блоки; блок, на который ссылается другая точка, остаётся", async () => {
@@ -911,9 +911,14 @@ describe("наблюдение: оповещение о сбоях", () => {
     expect(pushes(s)).toHaveLength(1);
     await s.ask("ledger.add", { what: "keeper.failed", machine: "laptop", text: "самоподмена не удалась" }, "klaptop");
     expect(pushes(s)).toHaveLength(2);
-    // обычное событие журнала никого не зовёт
+    // сбой любой части машины по договору — не список двух имён: посредник зовёт так же
+    await s.ask("ledger.add", { what: "proxy.failed", machine: "laptop", text: "Посредник 12 — порт занят" }, "klaptop");
+    expect(pushes(s)).toHaveLength(3);
+    expect((await s.ask("ledger.add", { what: "proxy.failed", machine: "laptop" }, "kanya1")).error).toBe("forbidden");
+    // обычное событие журнала никого не зовёт: слово с «.failed» не части — тоже
     await s.ask("ledger.add", { what: "host.updated", machine: "laptop" }, "klaptop");
-    expect(pushes(s)).toHaveLength(2);
+    await s.ask("ledger.add", { what: "session.failed", machine: "laptop" }, "klaptop");
+    expect(pushes(s)).toHaveLength(3);
   });
 
   it("сбой части объявляет только машина и только о себе: человеку — отказ без оповещения, названная соседка не читается", async () => {

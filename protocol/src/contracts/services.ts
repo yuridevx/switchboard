@@ -1,7 +1,7 @@
 // Службы: выпуски, журнал флота, архив сессий, связь с людьми, настройки, ключи флота, GitHub, аналитика, наблюдение.
 import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../define.ts";
 import { Hash, Spec } from "./session.ts";
-import { HostMetrics, Limit } from "./machine.ts";
+import { HostMetrics } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule, RuleScope } from "./rewrite.ts";
 import { Plan, ProgramName, Serial } from "../wire.ts";
@@ -9,10 +9,17 @@ import { Plan, ProgramName, Serial } from "../wire.ts";
 /* ===== Выпуски (builds) ===== */
 
 /** Файл сборки. Файл части машины (сборка с частями) называет ещё отпечаток кода части (print) и сборку, в которой он собран (build):
- *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, которые нужны части host.
- *  Имя говорит, чей файл: host.tgz — часть host, keeper-<ос>-<процессор>[.exe] — часть keeper под свою систему. */
+ *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, на которых часть работает.
+ *  Имя говорит, чей файл: <часть>.tgz — архив части, которую Keeper ведёт процессом, keeper-<ос>-<процессор>[.exe] — часть keeper под
+ *  свою систему. */
 export const BuildFile = z.object({ name: z.string(), sha256: Hash, size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
 export type BuildFile = z.infer<typeof BuildFile>;
+/** Часть машины, чей это файл сборки: keeper-… — keeper; архив <часть>.tgz, который называет свои программы, — эта часть. Архив без
+ *  программ запустить не на чем — частью плана он не называется (посредник сборок до того, как каталог стал класть его в план). */
+export const partOf = (f: Pick<BuildFile, "name" | "needs">): string | undefined =>
+  f.name.startsWith("keeper-") ? "keeper" : f.name.endsWith(".tgz") && f.needs ? f.name.slice(0, -".tgz".length) : undefined;
+/** Слово сбоя части в журнале флота: его пишет машина с причиной, по нему зовут админов и кончают ожидание выкладки. */
+export const failWord = (part: string): string => part + ".failed";
 /** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
 export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Hash, size: z.number() });
 export type BuildProgram = z.infer<typeof BuildProgram>;
@@ -72,10 +79,10 @@ export const ledgerAdd = request("ledger.add", {
   input: z.object({ what: z.string(), machine: z.string().optional(), callsign: z.string().optional(), text: z.string().optional(), data: z.unknown().optional() }), output: Done,
 });
 export const ledgerRead = request("ledger.read", {
-  owner: "ledger", target: "service", tool: "Журнал флота: выкладки, входы, сбои частей. what — начало имени события, machine — только по машине.", example: {"what":"session.","limit":50}, reads: true,
+  owner: "ledger", target: "service", tool: "Журнал флота: выкладки, входы, сбои частей. what — начало имени события, machine — только по машине. cut: true — ответ упёрся в limit: дальше читай с before — временем последнего события.", example: {"what":"session.","limit":50}, reads: true,
   // after — события новее этого времени, от старых к новым: подтягивание новых без перечитывания
   input: z.object({ before: z.number().optional(), after: z.number().optional(), limit: z.number().optional(), what: z.string().optional(), machine: z.string().optional() }),
-  output: z.object({ events: z.array(LedgerEvent), more: z.boolean() }),
+  output: z.object({ events: z.array(LedgerEvent), cut: z.boolean() }),
 });
 
 /* ===== Архив сессий (archive) ===== */
@@ -91,6 +98,9 @@ export const ArchSession = z.object({
   talk: z.string().optional(),
   /** сессия, которая клала последнюю точку, сейчас есть на машине и не остановлена: сверка по её постоянному номеру */
   live: z.boolean().optional(),
+  /** постоянный номер сессии Host, которая клала последнюю точку: по нему страница находит строку этой сессии в картине, чтобы адресовать действия;
+   *  «идёт» он не решает — это live. У записи архива без номера поля нет */
+  serial: Serial.optional(),
   /** владелец машины: удалить сессию архива может он и админ */
   owner: z.string().optional(),
 });
@@ -123,9 +133,9 @@ export const pointsPut = request("points.put", {
 });
 export const pointsList = request("points.list", {
   owner: "archive", target: "service",
-  tool: "Реестр точек архива: сессии с точками, новые первыми. machine — только эта машина; sid или talk — точки одной сессии (talk — разговор флота); since — не старше этого времени. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
+  tool: "Реестр точек архива: сессии с точками, новые первыми. machine — только эта машина; sid или talk — точки одной сессии (talk — разговор флота); since — не старше этого времени. cut: true — ответ упёрся в limit: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
   input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
-  output: z.object({ sessions: z.array(ArchSession), points: z.array(ArchPoint).optional(), more: z.boolean() }),
+  output: z.object({ sessions: z.array(ArchSession), points: z.array(ArchPoint).optional(), cut: z.boolean() }),
 });
 /** Обзор архива по машинам, до которых человек достаёт: сколько в нём лежит и когда линии точек редели в последний раз. */
 export const ArchStats = z.object({ sessions: z.number(), points: z.number(), blocks: z.number(), bytes: z.number(), sweep: z.object({ at: z.number(), points: z.number(), blocks: z.number() }).optional() });
@@ -166,7 +176,7 @@ export const reachSubscribe = request("reach.subscribe", {
 });
 export const reachDevices = request("reach.devices", { owner: "reach", target: "service", input: Empty, output: z.object({ devices: z.array(DeviceRow) }) });
 /** device — номер устройства из reach.devices. Поле id здесь не работает: это имя занято конвертом кадра. */
-export const reachRemove = request("reach.remove", { owner: "reach", target: "service", input: z.object({ id: z.string().optional(), device: z.string() }), output: Done });
+export const reachRemove = request("reach.remove", { owner: "reach", target: "service", input: z.object({ device: z.string() }), output: Done });
 /** Код привязки чата Telegram: человек шлёт его боту, чат становится его устройством. */
 export const reachTelegram = request("reach.telegram", { owner: "reach", target: "service", input: Empty, output: z.object({ code: z.string(), bot: z.string() }) });
 /** Бот Telegram флота: токен хранится в записях флота, вебхук ставится на адрес этого флота. token null — отключить. Без полей — состояние. */
@@ -239,6 +249,12 @@ export const WINDOWS: Record<Channel, { five: string; week: string; cap?: { name
 };
 /** Канал словами — одно на флот. */
 export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные", gemini: "Gemini", "3p": "Claude и GPT" };
+/** Имя окна лимита словами — для строк журнала: строится из таблицы окон. У аккаунта Claude окна общие для его каналов — без имени канала;
+ *  свой потолок канала и окна каналов Antigravity называют канал. */
+export const LIMIT_WORD: Record<string, string> = Object.fromEntries(KINDS.flatMap((kind) => KIND_CHANNELS[kind].flatMap((ch) => {
+  const w = WINDOWS[ch], of = kind === CLAUDE ? "" : ` ${CHANNEL_WORD[ch]}`;
+  return [[w.week, `неделя${of}`], [w.five, `пять часов${of}`], ...(w.cap ? [[w.cap.name, `окно ${CHANNEL_WORD[ch]}`]] : [])];
+})));
 /** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
 export const channelOf = (model?: string | null, kind: AccountKind = CLAUDE): Channel =>
   kind === GEMINI ? (/^gemini/i.test(model ?? "") ? "gemini" : "3p") : /fable/i.test(model ?? "") ? "fable" : "other";
@@ -263,9 +279,17 @@ export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Версия значения ключа — его хвост: так её называют список ключей и лестница (tail), и так же её считает машина по значению, которым ушёл вызов. */
 export const keyTail = (value: string): string => value.slice(-4);
+/** Окно лимита аккаунта, как его назвал последний ответ провайдера любой машине флота. Доли 0..1; resets и at — мс.
+ *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD). У недели: fable — сколько из неё потратил Fable;
+ *  у недели канала — итог правила службы, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
+ *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает. */
+export const Limit = z.object({
+  name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
+  due: z.number().optional(), pace: z.number().optional(),
+});
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
-  name: z.string(), protocol: z.string(), base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
+  name: z.string(), protocol: Protocol, base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
   /** у аккаунта: режимы каналов его вида; канал не назван — по счёту */
   channels: Channels.optional(),
   /** аккаунт Claude стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут раньше аккаунта вне плана */
@@ -552,6 +576,40 @@ export function ladderRungs(ladder: Ladder, channel: Channel, project?: string):
     }];
   });
 }
+/* ===== Аккаунты флота для страницы и сессий: окна, срок и темп — итог правила службы ===== */
+
+/** Аккаунт флота: имя — его почта, она же имя ключа флота; kind — вид: claude или gemini. Числа — только из ответов провайдера машинам флота.
+ *  Настройки аккаунта — режимы каналов, план, окно — называет только список ключей (keys.list). */
+export const Account = z.object({
+  name: z.string(), kind: z.string().optional(),
+  /** вход принят; нет — why называет причину */
+  ok: z.boolean(),
+  why: z.string().optional(),
+  limits: z.array(Limit),
+});
+export type Account = z.infer<typeof Account>;
+
+/** Окна аккаунта наружу: живые и недели каналов — у недели срок и темп; у недели, в которой у канала свой потолок, — сколько из неё этот канал потратил (fable). */
+export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
+  const weeks = new Map(kindChannels(a).map((ch) => [WINDOWS[ch].week, ch]));
+  const capped = kindChannels(a).map((ch) => WINDOWS[ch]).find((w) => w.cap);
+  return [...new Set([...weeks.keys(), ...Object.keys(a.limits).filter((n) => liveWindow(a, n, now))])].map((n) => {
+    const w = liveWindow(a, n, now), ch = weeks.get(n);
+    return {
+      name: n, used: w?.used ?? 0, ...(w?.resets ? { resets: w.resets } : {}), ...(w ? { at: w.at } : {}),
+      ...(capped?.cap && n === capped.week ? { fable: capped.cap.share * (liveWindow(a, capped.cap.name, now)?.used ?? 0) } : {}),
+      ...(ch ? { due: channelDue(a, ch, now), pace: channelPace(a, ch, now) } : {}),
+    };
+  });
+}
+
+/** Аккаунты флота в порядке траты — так их возьмёт новая сессия обычной модели без проекта. fresh — человек сбросил лимиты у провайдера:
+ *  служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново; новые числа — к следующему вопросу. */
+export const accountList = request("account.list", {
+  owner: "keys", target: "service", tool: "Аккаунты флота в порядке траты — сверху тот, кого возьмёт новая сессия; у недели аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает). Окна лимитов — общие для флота: последние ответы провайдера любой машине. ok: false — вход не принят, why — причина. fresh: true — лимиты сброшены у провайдера: машины пробуют аккаунты заново, новые числа — к следующему вопросу.", example: {}, reads: true,
+  input: z.object({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
+});
+
 /** probe — проба: ничего не удаляет, отвечает, какие сессии сейчас идут на ключе. */
 export const keysRemove = request("keys.remove", {
   owner: "keys", target: "service", admin: true,
@@ -560,7 +618,7 @@ export const keysRemove = request("keys.remove", {
 /** Значение ключа — только машине. until — когда спросить значение снова, мс: есть у ключа, чьё значение стареет (токен доступа аккаунта ChatGPT). */
 export const keysValue = request("keys.value", {
   owner: "keys", target: "service", machineOnly: true,
-  input: z.object({ name: z.string() }), output: z.object({ value: z.string(), protocol: z.string(), base: z.string().optional(), until: z.number().optional(), ...KeyOpts }),
+  input: z.object({ name: z.string() }), output: z.object({ value: z.string(), protocol: Protocol, base: z.string().optional(), until: z.number().optional(), ...KeyOpts }),
 });
 
 /* ===== План подписок (strategy) ===== */
@@ -670,9 +728,9 @@ export type LogRow = z.infer<typeof LogRow>;
 /** Чтение истории из ClickHouse, новые первыми. msg — имя строки или его начало: call — вызов модели, route — решение о выборе аккаунта, account. — события аккаунтов. */
 export const logQuery = request("log.query", {
   owner: "analytics", target: "service",
-  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс.", example: {"msg":"call","limit":20}, reads: true,
+  tool: "История флота из ClickHouse — строки журналов всех машин, новые первыми. msg — имя строки или его начало (call — вызовы модели, route — выбор аккаунта со счётом кандидатов, account. — события аккаунтов: переход, полон, окно закрыто, токен не годен, рычаг повёрнут); machine, session (позывной), account (почта), level; since и before — время, мс. cut: true — ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"msg":"call","limit":20}, reads: true,
   input: z.object({ msg: z.string().optional(), machine: z.string().optional(), session: z.string().optional(), account: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), since: z.number().optional(), before: z.number().optional(), limit: z.number().optional() }),
-  output: z.object({ lines: z.array(LogRow), more: z.boolean() }),
+  output: z.object({ lines: z.array(LogRow), cut: z.boolean() }),
 });
 
 /* ===== Наблюдение (obs) ===== */
@@ -693,11 +751,10 @@ export const ObsRow = z.object({
 });
 export type ObsRow = z.infer<typeof ObsRow>;
 export const obsRecent = request("obs.recent", {
-  owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace.", example: {"limit":20}, reads: true,
-  // of — строки одного запроса по его trace. Поле trace здесь не работает: это имя занято конвертом кадра.
-  // name — имя запроса. Поле type здесь не работает: это имя занято конвертом кадра.
-  input: z.object({ type: z.string().optional(), name: z.string().optional(), trace: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
-  output: z.object({ rows: z.array(ObsRow), more: z.boolean() }),
+  owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace. cut: true — ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"limit":20}, reads: true,
+  // of — строки одного запроса по его trace; name — имя запроса
+  input: z.object({ name: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
+  output: z.object({ rows: z.array(ObsRow), cut: z.boolean() }),
 });
 export const obsStats = request("obs.stats", {
   owner: "obs", target: "service", tool: "Отказы флота за период: число по именам запросов и по времени.", example: {"since":1794700000000,"until":1794786400000}, reads: true,

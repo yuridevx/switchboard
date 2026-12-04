@@ -306,11 +306,11 @@ describe("мок отвечает в формах Host", () => {
     const places = all.records.map((r) => r.seq);
     expect(places).toEqual(places.map((_, i) => i + 1));
     const tail = await api.call(sessionHistory, { to: "docs@laptop", limit: 5 });
-    expect([tail.records.map((r) => r.seq), tail.more]).toEqual([places.slice(-5), true]);
+    expect([tail.records.map((r) => r.seq), tail.cut]).toEqual([places.slice(-5), true]);
     const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0]!.seq });
     expect(prev.records.map((r) => r.seq)).toEqual(places.slice(-10, -5));
     const next = await api.call(sessionHistory, { to: "docs@laptop", after: 3, limit: 4 });
-    expect([next.records.map((r) => r.seq), next.more]).toEqual([[4, 5, 6, 7], true]);
+    expect([next.records.map((r) => r.seq), next.cut]).toEqual([[4, 5, 6, 7], true]);
     expect((await api.call(sessionHistory, { to: "docs@laptop", after: places.at(-1)! })).records).toEqual([]);
     // машина base2 не на связи: разговор её сессии читается
     expect(m.state.machines.base2!.online).toBe(false);

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -226,14 +225,7 @@ func TestNameAndHome(t *testing.T) {
 
 // oldRecord — запись о процессе, как её писал держатель прежнего протокола: ни номера протокола, ни метки загрузки, ни замка.
 func oldRecord(t *testing.T, home, id string, pid int) string {
-	file := filepath.Join(home, "procs", id+".json")
-	os.MkdirAll(filepath.Dir(file), 0o700)
-	text := fmt.Sprintf(`{"id":%q,"owner":"host","pid":%d,"holder":%d,"port":1,"key":"k"}`, id, pid, pid)
-	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Remove(file) }) // раньше уборки стенда: она снимает процессы записей, а в этой может стоять сам тест
-	return file
+	return fakeRecord(t, home, id+".json", map[string]any{"id": id, "owner": "host", "pid": pid, "holder": pid, "port": 1, "key": "k"})
 }
 
 // deadPid — номер процесса, который уже вышел.
@@ -263,9 +255,20 @@ func TestUninstallRemovesMachine(t *testing.T) {
 	if len(held) != 3 || !strings.Contains(out.String(), "остановлено 2") || !strings.Contains(out.String(), "данными Host") {
 		t.Fatalf("записей до снятия %d, вывод: %s", len(held), out.String())
 	}
+	// флот получил уход машины её пропуском: отзыв своего номера; секрет пропуска — только заголовком, в теле и в выводе его нет
+	kid, secret := strings.Split(testKey, ":")[1], strings.Split(testKey, ":")[2]
+	if len(s.f.revokes) != 1 || s.f.revokes[0]["auth"] != "Bearer "+testKey || s.f.revokes[0]["body"].(map[string]any)["kid"] != kid {
+		t.Fatalf("отзывы пропуска у флота: %v", s.f.revokes)
+	}
+	if body, _ := json.Marshal(s.f.revokes[0]["body"]); strings.Contains(string(body), secret) || strings.Contains(out.String(), secret) {
+		t.Fatalf("секрет пропуска вне заголовка: тело %s, вывод %s", body, out.String())
+	}
+	if !strings.Contains(out.String(), "машина win ушла из списка флота: пропуск "+kid+" отозван") {
+		t.Fatalf("вывод не называет уход из списка: %s", out.String())
+	}
 	for _, h := range held {
-		if h.ID != "stale" && (hold.Alive(h.Pid) || hold.Alive(h.Holder)) {
-			t.Fatalf("процесс флота %s жив после снятия: pid %d, держатель %d", h.ID, h.Pid, h.Holder)
+		if h.Id != "stale" && (alive(h.Pid) || alive(h.Holder)) {
+			t.Fatalf("процесс флота %s жив после снятия: pid %d, держатель %d", h.Id, h.Pid, h.Holder)
 		}
 	}
 	if fileExists(s.home) {
@@ -299,15 +302,51 @@ func TestUninstallRefusesThenFinishes(t *testing.T) {
 	}
 }
 
+// Флот отказал уходу машины или недоступен: снятие дошло до конца — папки нет, ошибки нет; вывод называет машину, номер её пропуска,
+// причину как есть и чем её убрать. Повтора нет: запрос один. Пропуск уже отозван (bad_key) — машины в списке нет, вывод так и говорит.
+func TestUninstallFinishesWhenFleetRefuses(t *testing.T) {
+	kid := strings.Split(testKey, ":")[1]
+	for _, c := range []struct {
+		name  string
+		reply map[string]any
+		down  bool
+		asks  int
+		want  []string
+	}{
+		{"флот отказал", map[string]any{"ok": false, "error": "forbidden", "why": "чужой пропуск отзывает админ флота"}, false, 1,
+			[]string{"машина win осталась в списке флота", "forbidden чужой пропуск отзывает админ флота", "revoke {kid: \"" + kid + "\"}"}},
+		{"флот недоступен", nil, true, 0, []string{"машина win осталась в списке флота", "revoke {kid: \"" + kid + "\"}"}},
+		{"пропуск уже отозван", map[string]any{"ok": false, "error": "bad_key"}, false, 1, []string{"пропуск " + kid + " машины win уже отозван"}},
+	} {
+		s := newStand(t)
+		t.Setenv("SB_HOME", s.home)
+		s.f.revoke = c.reply
+		if c.down {
+			s.f.srv.Close()
+		}
+		var out bytes.Buffer
+		if err := uninstall("home", &fakeService{}, &out); err != nil {
+			t.Fatalf("%s: снятие остановилось: %v", c.name, err)
+		}
+		if fileExists(s.home) || len(s.f.revokes) != c.asks {
+			t.Fatalf("%s: папка флота %v, запросов ухода %d", c.name, fileExists(s.home), len(s.f.revokes))
+		}
+		for _, w := range c.want {
+			if !strings.Contains(out.String(), w) {
+				t.Fatalf("%s: в выводе нет %q: %s", c.name, w, out.String())
+			}
+		}
+		if strings.Contains(out.String(), strings.Split(testKey, ":")[2]) || (c.name != "пропуск уже отозван" && strings.Contains(out.String(), "ушла из списка")) {
+			t.Fatalf("%s: вывод: %s", c.name, out.String())
+		}
+	}
+}
+
 // Держатель нынешнего договора убит, а его процесс жив: отказ с id и pid, запись и папка на месте.
 func TestUninstallRefusesOnOrphanProcess(t *testing.T) {
 	s := newStand(t)
 	t.Setenv("SB_HOME", s.home)
-	b, _ := json.Marshal(wire.WireProcRecord{Proto: wire.WireHoldProto, Id: "orphan", Owner: "host", Pid: int64(os.Getpid()), Holder: int64(deadPid(t)), Boot: hold.Boot(), Start: 1})
-	file := filepath.Join(s.home, "procs", "orphan.json")
-	os.MkdirAll(filepath.Dir(file), 0o700)
-	os.WriteFile(file, b, 0o600)
-	t.Cleanup(func() { os.Remove(file) }) // раньше уборки стенда: она снимает процессы записей, а в этой — сам тест
+	file := fakeRecord(t, s.home, "orphan.json", wire.WireProcRecord{Proto: wire.WireHoldProto, Id: "orphan", Owner: "host", Pid: int64(os.Getpid()), Holder: int64(deadPid(t)), Boot: hold.Boot(), Start: 1})
 	err := uninstall("home", &fakeService{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "id orphan") || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
 		t.Fatalf("отказ: %v", err)

@@ -2,7 +2,6 @@
 import { invite, peopleList, peopleRemove, peopleSet, projectSet, type PersonRow } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
-import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
@@ -21,8 +20,7 @@ export function reachOf(p: PersonRow, everyone: PersonRow[], machines: Array<{ n
 }
 
 export function People() {
-  const qc = useQueryClient();
-  const list = useCall(peopleList, {}, { refetch: 20_000 });
+  const list = useCall(peopleList, {});
   const admin = useFleet((f) => !!f.you?.admin);
   const me = useFleet((f) => f.you?.person);
   const machines = useFleet((f) => f.machines);
@@ -32,7 +30,6 @@ export function People() {
   const [made, setMade] = useState("");
   const [name, setName] = useState<{ person: string; name: string } | null>(null);
   const [more, setMore] = useState<{ person: string; kind: "device" | "machine"; name: string } | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["people.list"] });
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
   const projects = list.data?.projects ?? [];
   const everyone = list.data?.people ?? [];
@@ -40,7 +37,7 @@ export function People() {
   const inviteNew = async () => {
     // fresh: человек уже во флоте — отказ словом, а не второе приглашение
     const r = await act(invite, { addr: `${device}~${mail.trim().toLowerCase()}`, fresh: true });
-    if (r) { await refresh(); setMade(r.invite); setMail(""); }
+    if (r) { setMade(r.invite); setMail(""); }
   };
   return (
     <Stack>
@@ -57,10 +54,10 @@ export function People() {
                 {projects.map((pr) => (
                   <Table.Td key={pr.id} ta="center" data-l={pr.name}>
                     <Checkbox style={{ display: "inline-block" }} aria-label={`${p.name ?? p.person} в проекте ${pr.name}`} disabled={!admin} checked={p.projects.includes(pr.id)}
-                      onChange={async (e) => (await act(peopleSet, { person: p.person, projects: e.currentTarget.checked ? [...p.projects, pr.id] : p.projects.filter((x) => x !== pr.id) })) && refresh()} />
+                      onChange={async (e) => (await act(peopleSet, { person: p.person, projects: e.currentTarget.checked ? [...p.projects, pr.id] : p.projects.filter((x) => x !== pr.id) }))} />
                   </Table.Td>
                 ))}
-                <Table.Td ta="center" data-l="Админ"><Switch style={{ display: "inline-block" }} aria-label={`${p.name ?? p.person} — админ`} disabled={!admin || p.person === me} checked={p.admin} onChange={async (e) => (await act(peopleSet, { person: p.person, admin: e.currentTarget.checked })) && refresh()} /></Table.Td>
+                <Table.Td ta="center" data-l="Админ"><Switch style={{ display: "inline-block" }} aria-label={`${p.name ?? p.person} — админ`} disabled={!admin || p.person === me} checked={p.admin} onChange={async (e) => (await act(peopleSet, { person: p.person, admin: e.currentTarget.checked }))} /></Table.Td>
                 <Table.Td data-l="Достаёт до машин"><Group gap={4}>{reachOf(p, everyone, Object.values(machines)).map((m) => <Badge key={m} variant={machines[m]?.owner === p.person ? "light" : "default"} color={machines[m]?.owner === p.person ? "teal" : undefined} className="mono" title={machines[m]?.owner === p.person ? "его машина" : "через общий проект"}>{m}</Badge>)}</Group></Table.Td>
                 <Table.Td data-l="Устройства">
                   <Group gap={4}>
@@ -77,7 +74,7 @@ export function People() {
                       <Menu.Dropdown>
                         <Menu.Item onClick={() => setName({ person: p.person, name: p.name ?? "" })}>Назвать…</Menu.Item>
                         <Menu.Item onClick={() => setMore({ person: p.person, kind: "device", name: "phone" })}>Пригласить устройство или машину…</Menu.Item>
-                        {p.person !== me && <Menu.Item color="red" onClick={() => confirmDanger({ title: `Удалить ${p.name ?? personWord(p.person)} из флота?`, body: "Его пропуска будут отозваны, соединения закрыты. Машины, которыми он владеет, уйдут из флота вместе с ним.", confirm: "Удалить", onConfirm: async () => (await act(peopleRemove, { person: p.person }, "Человек удалён из флота")) && refresh() })}>Удалить из флота…</Menu.Item>}
+                        {p.person !== me && <Menu.Item color="red" onClick={() => confirmDanger({ title: `Удалить ${p.name ?? personWord(p.person)} из флота?`, body: "Его пропуска будут отозваны, соединения закрыты. Машины, которыми он владеет, уйдут из флота вместе с ним.", confirm: "Удалить", onConfirm: async () => (await act(peopleRemove, { person: p.person }, "Человек удалён из флота")) })}>Удалить из флота…</Menu.Item>}
                       </Menu.Dropdown>
                     </Menu>
                   )}
@@ -93,7 +90,7 @@ export function People() {
           <TextInput label="Его устройство" className="mono" value={device} onChange={(e) => setDevice(e.currentTarget.value.toLowerCase())} w={120} />
           <Button disabled={!/^\S+@\S+\.\S+$/.test(mail.trim()) || known || !/^[a-z0-9][a-z0-9_-]*$/.test(device)} onClick={() => void inviteNew()}>Пригласить</Button>
           <TextInput label="Новый проект" placeholder="название" value={project} onChange={(e) => setProject(e.currentTarget.value)} w={200} />
-          <Button variant="default" disabled={!project.trim()} onClick={async () => { const id = "p" + Date.now().toString(36); if (await act(projectSet, { project: id, name: project.trim() }, "Проект создан")) { await refresh(); setProject(""); } }}>Создать проект</Button>
+          <Button variant="default" disabled={!project.trim()} onClick={async () => { const id = "p" + Date.now().toString(36); if (await act(projectSet, { project: id, name: project.trim() }, "Проект создан")) setProject(""); }}>Создать проект</Button>
         </Group>
       )}
       <Page opened={!!made} onClose={() => setMade("")} title="Приглашение" name="link"><InviteLink invite={made} /><Button mt="md" style={{ alignSelf: "flex-start" }} onClick={() => setMade("")}>Готово</Button></Page>
@@ -102,7 +99,7 @@ export function People() {
           <Stack gap="sm">
             <SegmentedControl value={more.kind} onChange={(v) => setMore({ ...more, kind: v as "device" | "machine", name: v === "machine" ? "" : "phone" })} data={[{ value: "device", label: "Устройство" }, { value: "machine", label: "Машина" }]} aria-label="Что приглашаем" />
             <TextInput label={more.kind === "machine" ? "Имя машины" : "Имя устройства"} className="mono" value={more.name} onChange={(e) => setMore({ ...more, name: e.currentTarget.value.toLowerCase() })} autoFocus />
-            <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(more.name)} onClick={async () => { const r = await act(invite, inviteFor(more.person, more.kind, more.name)); if (r) { await refresh(); setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
+            <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(more.name)} onClick={async () => { const r = await act(invite, inviteFor(more.person, more.kind, more.name)); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
           </Stack>
         )}
       </Page>
@@ -110,7 +107,7 @@ export function People() {
         {name && (
           <Stack gap="sm">
             <TextInput aria-label="Имя" value={name.name} onChange={(e) => setName({ ...name, name: e.currentTarget.value })} autoFocus />
-            <Button onClick={async () => { if (await act(peopleSet, { person: name.person, name: name.name.trim() }, "Имя сохранено")) { await refresh(); setName(null); } }}>Сохранить</Button>
+            <Button onClick={async () => { if (await act(peopleSet, { person: name.person, name: name.name.trim() }, "Имя сохранено")) setName(null); }}>Сохранить</Button>
           </Stack>
         )}
       </Page>

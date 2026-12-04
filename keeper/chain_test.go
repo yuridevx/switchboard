@@ -5,10 +5,12 @@ package main
 // слово из закрытого списка (keeper-keeper-3). Тест ждёт события стенда; срок, который проверяется, задаёт сам.
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,7 +122,7 @@ func TestEvictedKeeperDoesNotStartSecondHost(t *testing.T) {
 	if p := hostPart(k); p.State != "failed" || !strings.Contains(p.Why, "выход Host не подтверждён") || !alive(h.Pid) || s.n("host_start") != 1 {
 		t.Fatalf("после вытеснения: %+v, запусков %d", stateOf(k), s.n("host_start"))
 	}
-	s.f.ask(map[string]any{"type": "host.restart", "id": "q1"})
+	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"})
 	s.until("запрос перезапуска отказал", func() bool { return s.n("host_failed") == 2 })
 	now, _ := heldOf(s.home, "host")
 	if p := hostPart(k); p.State != "failed" || !strings.Contains(p.Why, "выход Host не подтверждён") || now.Pid != h.Pid || !alive(h.Pid) || s.n("host_start") != 1 {
@@ -168,9 +170,7 @@ func TestLiveHostWithoutHolderIsNotReplaced(t *testing.T) {
 	t.Cleanup(func() { live.Process.Kill(); live.Wait() })
 	rec := wire.WireProcRecord{Id: "host", Owner: "keeper", Proto: wire.WireHoldProto, Holder: int64(dead.Process.Pid), Pid: int64(live.Process.Pid),
 		Start: 1796300000000, Boot: hold.Boot(), Port: 1, Key: "00", Programs: []wire.WireProcRecordProgramsItem{}}
-	b, _ := json.Marshal(rec)
-	os.MkdirAll(filepath.Join(s.home, "procs"), 0o700)
-	os.WriteFile(filepath.Join(s.home, "procs", "host.json"), b, 0o600)
+	fakeRecord(t, s.home, "host.json", rec)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("failed: выход не подтверждён", partIs(k, "failed"))
@@ -189,7 +189,7 @@ func TestLeavingHolderIsAwaitedNotFailed(t *testing.T) {
 	k := s.start()
 	s.until("Host сборки 1 готов", partIs(k, "ready"))
 	old, _ := heldOf(s.home, "host")
-	s.f.ask(map[string]any{"type": "host.restart", "id": "q1"})
+	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"})
 	s.until("держатель прежнего Host уходит", func() bool { return s.f.saidWith("leave") })
 	gone(t, "прежний Host", old.Pid)
 	if now, _ := heldOf(s.home, "host"); now.Holder != old.Holder || hostPart(k).State != "stopping" || s.n("host_start") != 1 {
@@ -200,6 +200,94 @@ func TestLeavingHolderIsAwaitedNotFailed(t *testing.T) {
 	now, _ := heldOf(s.home, "host")
 	if !running(k, 1)() || now.Holder == old.Holder || s.n("host_start") != 2 || s.n("host_failed") != 0 {
 		t.Fatalf("после ухода держателя: запись %+v, запусков %d, сбоев %d", now, s.n("host_start"), s.n("host_failed"))
+	}
+}
+
+// osSilent — рычаг «ОС не отвечает, вышел ли процесс»: на вопрос о процессе, который назвал тест, Keeper получает отказ ОС со словом и
+// кодом; asked — сколько раз он о нём спросил. Об остальных процессах отвечает ОС. Молчит ОС об одном процессе — названном последним:
+// номер вышедшего процесса Windows отдаёт новому, и прежний номер в списке заглушил бы вопрос о живом держателе следующих кругов.
+func osSilent(t *testing.T) (silent func(pid int64), asked func() int) {
+	var mu sync.Mutex
+	mute, n, real := 0, 0, osGone
+	osGone = func(pid int, d time.Duration) (bool, error) {
+		mu.Lock()
+		quiet := pid == mute
+		if quiet {
+			n++
+		}
+		mu.Unlock()
+		if !quiet {
+			return real(pid, d)
+		}
+		return false, fmt.Errorf("OpenProcess(pid %d): Access is denied. (код ОС 5)", pid)
+	}
+	t.Cleanup(func() { osGone = real })
+	return func(pid int64) { mu.Lock(); mute = int(pid); mu.Unlock() }, func() int { mu.Lock(); defer mu.Unlock(); return n }
+}
+
+// Часть остановлена, кадр выхода получен, запись её держателя ещё на диске: выход подтверждён держателем — об этом процессе ОС не
+// спрашивают, и её отказ ответить запуску не мешает. Двадцать перезапусков подряд — двадцать запусков, сбоев нет.
+func TestExitFrameConfirmsExitWithoutAskingOS(t *testing.T) {
+	s := newStand(t)
+	t.Setenv("KEEPER_TEST_SAID", s.f.srv.URL+"/said")
+	t.Setenv("KEEPER_TEST_PROBE", "leave")
+	silent, asked := osSilent(t)
+	leaving := func() (n int) {
+		s.f.locked(func() {
+			for _, w := range s.f.said {
+				if strings.HasPrefix(w, "leave") {
+					n++
+				}
+			}
+		})
+		return n
+	}
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("Host сборки 1 готов", partIs(k, "ready"))
+	const rounds = 20
+	for i := 1; i <= rounds; i++ {
+		old, _ := heldOf(s.home, "host")
+		silent(old.Pid)
+		release := s.f.gate("leave")
+		s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": fmt.Sprintf("q%d", i)})
+		s.until("держатель прежнего Host отдал выход и стоит перед уборкой записи", func() bool { return leaving() == i })
+		if now, _ := heldOf(s.home, "host"); now.Holder != old.Holder {
+			t.Fatalf("круг %d: записи уходящего держателя нет на диске: %+v", i, now)
+		}
+		release()
+		s.until("Host запущен заново", func() bool {
+			if s.n("host_failed") != 0 { // сбой перезапуска — событие: до срока пакета его не ждём
+				t.Fatalf("круг %d: перезапуск не прошёл: %s", i, journalText(s.home))
+			}
+			return s.n("host_start") == i+1 && running(k, 1)()
+		})
+	}
+	if s.n("host_failed") != 0 || asked() != 0 {
+		t.Fatalf("после %d перезапусков: сбоев %d, вопросов ОС о вышедшем процессе %d: %s", rounds, s.n("host_failed"), asked(), journalText(s.home))
+	}
+}
+
+// Кадра выхода нет, а ОС не отвечает, вышел ли процесс записи: это не «жив» и не «вышел» — failed со словом и кодом ошибки ОС, второго
+// процесса части нет.
+func TestSilentOSIsRefusedWithItsWord(t *testing.T) {
+	s := newStand(t)
+	silent, asked := osSilent(t)
+	k := s.start()
+	s.until("плана нет", func() bool { return s.n("plan_none") > 0 })
+	dead := exec.Command(self(), "version")
+	if dead.Run() != nil {
+		t.Fatal("процесс стенда не запущен")
+	}
+	rec := wire.WireProcRecord{Id: "host", Owner: "keeper", Proto: wire.WireHoldProto, Holder: int64(dead.Process.Pid), Pid: int64(dead.Process.Pid),
+		Start: 1796300000000, Boot: hold.Boot(), Port: 1, Key: "00", Programs: []wire.WireProcRecordProgramsItem{}}
+	silent(rec.Pid)
+	fakeRecord(t, s.home, "host.json", rec)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("failed: выход не подтверждён", partIs(k, "failed"))
+	if p := hostPart(k); !strings.Contains(p.Why, "ОС не ответила, вышел ли он") || !strings.Contains(p.Why, "код ОС 5") || asked() != 1 || s.n("host_start") != 0 {
+		t.Fatalf("при молчании ОС: %+v, вопросов %d, запусков %d", stateOf(k), asked(), s.n("host_start"))
 	}
 }
 
@@ -221,7 +309,7 @@ func TestPartStateWordTable(t *testing.T) {
 				t.Fatalf("переход %s → %s: не слово договора", state, to)
 			}
 		}
-		k := &Keeper{host: host{state: state}}
+		k := &Keeper{parts: map[string]*part{"host": {name: "host", state: state}}}
 		if s := k.State(); s.Host.State != word || len(s.Parts) != 2 || s.Parts[1].State != state || s.Parts[1].Name != "host" || s.Parts[0].Name != "keeper" {
 			t.Fatalf("ответ о состоянии %s: %+v", state, s)
 		}

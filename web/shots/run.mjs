@@ -23,6 +23,14 @@ const click = (text) => async (p) => void (await p.getByText(text, { exact: true
 const tab = (text) => async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); await p.getByText(text, { exact: true }).first().click(); };
 const key = (k) => async (p) => void (await p.keyboard.press(k));
 
+/** Разговор site@laptop в архиве после запросов флоту: на широком экране раскрыта его последняя точка. */
+const archiveAfter = (frames) => async (p) => {
+  await p.evaluate(async (fs) => { for (const [i, f] of fs.entries()) await window.__mock.transport.call({ id: "shot" + i, ...f }); }, frames);
+  await p.evaluate(() => void (location.hash = "#/archive/talk-site@laptop"));
+  await p.locator(".pane-head").getByText("site@laptop").first().waitFor();
+  await p.locator(".insp .timeline .pt").first().click({ timeout: 1500 }).catch(() => {});
+};
+
 /** имя, путь, действия после загрузки, только широкий или только узкий */
 const SHOTS = [
   ["inbox", "/inbox"],
@@ -55,6 +63,7 @@ const SHOTS = [
   ["session-inspector-files", "/work/site@laptop", tab("Файлы"), "wide"],
   ["session-inspector-log", "/work/hotfix@laptop", click("Почему"), "wide"],
   ["session-deny", "/work/deploy@server", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("Отклонить", { exact: true }).click())],
+  ["session-denied", "/work/deploy@server", async (p) => { const card = p.locator(".askcard:not(.inline)"); await card.getByText("Отклонить", { exact: true }).click(); await card.getByPlaceholder("Почему нельзя").fill("не трогай dist"); await card.getByText("Отклонить", { exact: true }).click(); await p.locator("button.tool").last().click(); await p.getByText("Отклонено: не трогай dist").first().waitFor({ timeout: 20_000 }); }],
   ["session-commands", "/work/docs@laptop", async (p) => void (await p.getByLabel("Сообщение сессии").fill("/"))],
   ["inbox-answered", "/inbox/site-tests@laptop", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("release/2.4", { exact: true }).click())],
   ["machine-offline", "/machine/base2"],
@@ -66,11 +75,15 @@ const SHOTS = [
   ["archive-branch", "/archive/talk-site@laptop", async (p) => { await p.waitForTimeout(900); }],
   ["fleet-releases-rollout", "/fleet/releases", async (p) => { await p.getByText("Сборки", { exact: true }).click(); await p.getByText("Откатить флот сюда").first().click(); await p.getByRole("button", { name: "Откатить флот", exact: true }).click(); await p.waitForTimeout(1800); }],
   ["settings-passes-confirm", "/settings/passes", async (p) => void (await p.getByRole("button", { name: "Отозвать" }).nth(1).click())],
-  ["archive-live", "/archive", async (p) => { await p.getByLabel("Поиск по архиву").fill("шапка"); await p.waitForTimeout(500); await p.locator(".pane.list .row").first().click(); await p.waitForTimeout(600); }],
+  ["archive-live", "/work", archiveAfter([])],
   ["new-session", "/work", key("n")],
   ["new-session-more", "/work", async (p) => { await p.keyboard.press("n"); await p.getByText("Модель, аккаунт, кусочки, проект").click(); }],
   ["palette", "/inbox", async (p) => { await p.keyboard.press("Control+k"); await p.keyboard.type("site"); }, "wide"],
   ["keys", "/inbox", key("Shift+?"), "wide"],
+  // сессия остановлена, но стоит на машине: «идёт» нет, путь в разговор и откат остались
+  ["archive-stopped", "/work", archiveAfter([{ type: "session.stop", to: "site@laptop" }])],
+  // сессия убрана, позывной заняла другая: запись архива не её — действий живой сессии нет
+  ["archive-taken", "/work", archiveAfter([{ type: "session.remove", to: "site@laptop" }, { type: "session.open", to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-fable-5-2" } }])],
   ["archive", "/archive"],
   ["archive-search", "/archive", async (p) => { await p.getByLabel("Поиск по архиву").fill("шапка"); await p.waitForTimeout(500); }],
   ["archive-hit", "/archive", async (p) => { await p.getByLabel("Поиск по архиву").fill("шапка"); await p.waitForTimeout(600); await p.locator(".pane.list .row").first().click({ force: true }); await p.waitForTimeout(1200); }],
@@ -89,6 +102,8 @@ const SHOTS = [
   ["factory-sparse", "/factory/research"],
   ["factory-backlog", "/factory/infra/backlog"],
   ["factory-inputs", "/factory/infra/inputs"],
+  ["factory-map", "/factory/infra/map"],
+  ["factory-map-stage", "/factory/infra/map", async (p) => void (await p.locator('[data-node="stage:code/build"]').click())],
   ["factory-ticket", "/factory/infra/t/infra-41"],
   ["factory-ticket-stop", "/factory/infra/t/infra-39"],
   ["factory-new", "/factory/infra/new"],

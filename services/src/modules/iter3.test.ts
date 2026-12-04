@@ -22,7 +22,7 @@ async function save(s: Stand, sid: string, point: string, text: { uuid: string; 
   if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), await gzip(new TextEncoder().encode(body)));
   if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
 }
-const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; more: boolean };
+const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; cut: boolean };
 /** Время записи задаёт тест: часы стоят на at. */
 const at = (ms: number) => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -49,7 +49,7 @@ describe("архив: каталог и обзор", () => {
     expect((await list(s, { before: mid })).sessions.map((x) => x.sid)).toEqual(["s-a"]);
     const one = await list(s, { limit: 1 });
     expect(one.sessions).toHaveLength(1);
-    expect(one.more).toBe(true);
+    expect(one.cut).toBe(true);
     // Аня не достаёт до машины Олега: его сессии в её каталоге нет, а запрос по его машине — отказ
     expect((await list(s, {}, "kanya1")).sessions.map((x) => x.sid)).toEqual(["s-b", "s-a"]);
     expect(await s.ask("points.list", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });

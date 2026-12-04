@@ -109,10 +109,10 @@ export function useTalk(callsign: string): Talk {
           const seg = placed(r.records, r.troubles);
           // до первого отрезка в ленте могут стоять только свои строки страницы
           change((l) => (first ? [...seg, ...l] : [...l, ...seg]));
-          if (first) setMore(r.more);
+          if (first) setMore(r.cut);
           last = Math.max(last ?? 0, r.records.at(-1)?.seq ?? 0);
           setError(null);
-          rest = !first && r.more && r.records.length > 0;
+          rest = !first && r.cut && r.records.length > 0;
         }
       } catch (e) {
         if (alive) setError(e);
@@ -121,6 +121,8 @@ export function useTalk(callsign: string): Talk {
     /** Подписка с места последней записи: записи после него и снимок живого — очередь ввода и идущие работы.
      *  gap — следующей записи у машины уже нет: её дочитывает история, подписка идёт с нового места; не дочитала — лента идёт с места машины. */
     const watch = async (again = true): Promise<void> => {
+      // с сессии ушли, пока читалась история: подписка осталась бы у машины за страницей, которая её не смотрит
+      if (!alive) return;
       const from = last;
       const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
       if (!r || !alive) return;
@@ -176,7 +178,7 @@ export function useTalk(callsign: string): Talk {
     if (first === undefined) return;
     void act(sessionHistory, { to: callsign, before: first, limit: HISTORY }).then((r) => {
       if (!r) return;
-      setMore(r.more);
+      setMore(r.cut);
       change((l) => [...placed(r.records, r.troubles), ...l]);
     });
   }, [callsign, change]);

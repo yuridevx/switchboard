@@ -1,5 +1,5 @@
 // Package hold — держатель: держит один процесс, его ввод и вывод и переживает своего хозяина. Договор — protocol/src/wire.ts, его Go — пакет
-// keeper/wire. Два входа одного кода: команда `keeper hold` и программа keeper/holder.
+// keeper/wire. Вход — программа keeper/holder.
 //
 //	hold --id <id> --owner keeper|host [--cwd <папка>] [--detach-children] [--program имя,версия,путь]… [--lock <файл>] -- <команда>…
 //
@@ -37,7 +37,7 @@ import (
 )
 
 // Version — версия программы держателя в записи о процессе: её ставит сборка программы holder (-ldflags
-// "-X switchboard/keeper/hold.Version=…") — отпечаток кода держателя; вход `keeper hold` — номер сборки Keeper.
+// "-X switchboard/keeper/hold.Version=…") — отпечаток кода держателя.
 var Version = "0"
 
 // ExitWait — сколько держатель ждёт хозяина после выхода процесса.
@@ -229,7 +229,7 @@ func (h *holder) line(kind, ev string, kv ...any) { h.j.Write(h.record(kind, ev,
 
 func (h *holder) serve() error {
 	// первым шагом, до строки о себе: держатель уходит из группы ОС того, кто его запустил
-	group := os.Getenv("SB_CGROUP")
+	group := os.Getenv(groupEnv)
 	if err := Settle(group); err != nil {
 		return err
 	}
@@ -745,7 +745,9 @@ func (h *holder) attach(nc net.Conn) {
 		}
 	}
 	if word != "" {
+		h.leave(c) // до отказа: писатель соединения его больше не трогает и не закроет раньше слова
 		refuse(nc, word)
+		return
 	}
 	h.drop(c)
 }
@@ -800,6 +802,11 @@ func (h *holder) take(c *owner, t byte, b []byte) string {
 // drop — соединение больше не хозяин.
 func (h *holder) drop(c *owner) {
 	c.Close()
+	h.leave(c)
+}
+
+// leave — место хозяина свободно, соединение не тронуто.
+func (h *holder) leave(c *owner) {
 	h.mu.Lock()
 	if h.owner == c {
 		h.owner = nil

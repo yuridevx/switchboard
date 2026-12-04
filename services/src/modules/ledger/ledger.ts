@@ -2,7 +2,7 @@
 import { kindOf, ledgerAdd, ledgerRead, type LedgerEvent, machineOf, newId, Refusal, type Who } from "@sb/protocol";
 import { type Env, type Module, handle } from "../../env.ts";
 import { records } from "../../records.ts";
-import { PART_FAILS, partFailed } from "../obs/contract.ts";
+import { failedPart, partFailed } from "../obs/contract.ts";
 
 const NAME = "ledger";
 const SCHEMA = [
@@ -43,12 +43,12 @@ export const ledger: Module = {
   handlers: [
     handle(ledgerAdd, async (i, ctx) => {
       // сбой части объявляет только машина и только о себе: её имя — из пропуска, названное во вводе не читается
-      const fail = PART_FAILS.includes(i.what);
+      const fail = failedPart(i.what);
       if (fail && kindOf(ctx.who.addr) !== "machine") throw new Refusal("forbidden", `${i.what} — только машине`);
       const e = fail ? { ...i, machine: machineOf(ctx.who.addr)! } : i;
       await record(ctx.env, ctx.fleet, { ...e, who: ctx.who.addr, trace: ctx.trace });
       // сбой части — ещё и в наблюдение: сводка здоровья и оповещение админам
-      if (fail) ctx.after(partFailed(ctx.env, ctx.fleet, ctx, { what: e.what, who: ctx.who.addr, machine: e.machine, text: e.text }));
+      if (fail) ctx.after(partFailed(ctx.env, ctx.fleet, ctx, { part: fail, what: e.what, who: ctx.who.addr, machine: e.machine, text: e.text }));
       return {};
     }),
     handle(ledgerRead, async (i, ctx) => {
@@ -60,7 +60,7 @@ export const ledger: Module = {
       if (i.what) (where.push("substr(what, 1, length(?)) = ?"), params.push(i.what, i.what));
       if (i.machine) (where.push("machine = ?"), params.push(i.machine));
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY ${forward ? "at ASC, id ASC" : "at DESC, id DESC"} LIMIT ?`, ...params, limit + 1);
-      return { events: got.slice(0, limit).filter(visible(ctx.who)).map(event), more: got.length > limit };
+      return { events: got.slice(0, limit).filter(visible(ctx.who)).map(event), cut: got.length > limit };
     }),
   ],
 };

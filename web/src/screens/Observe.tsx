@@ -4,11 +4,11 @@ import { BarChart } from "@mantine/charts";
 import { Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconSearch } from "@tabler/icons-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, sayError, sayWord } from "../api.ts";
 import { journalWord } from "../lib/journal.ts";
-import { Failed, partWord, useCall, useWide } from "../common.tsx";
+import { Failed, partWord, useCall, useSpanCall, useWide } from "../common.tsx";
 import { hostLine, HostSeries, SERIES_PERIODS } from "../lib/metrics.tsx";
 import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
@@ -104,7 +104,7 @@ function Ledger() {
     try {
       const r = await api.call(ledgerRead, { limit: 80, ...(machine ? { machine } : {}), ...input });
       setEvents(mergeLedger(fresh ? [] : live.current, r.events));
-      if (!input.after) setMore(r.more);
+      if (!input.after) setMore(r.cut);
       setError(null);
     } catch (e) {
       if (!input.after) setError(e);
@@ -170,7 +170,7 @@ function MachineLog() {
   const filter = { ...(level ? { level: level as "warn" | "error" } : {}), ...(kind ? { kind: kind as "stop" | "refuse" | "note" } : {}), ...(trace ? { of: trace } : {}), ...(session ? { session } : {}) };
   const j = useCall(machineJournal, machine ? { to: "@" + machine, limit: 80, ...filter } : null);
   const [more, setMore] = useState(false);
-  useEffect(() => (setOlder([]), setMore(j.data?.more ?? false)), [j.data]);
+  useEffect(() => (setOlder([]), setMore(j.data?.cut ?? false)), [j.data]);
   const set = (k: string, v: string | null) => setSp((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
   const lines = [...(j.data?.lines ?? []), ...older];
   const earlier = async () => {
@@ -179,7 +179,7 @@ function MachineLog() {
     try {
       const r = await api.call(machineJournal, { to: "@" + machine, limit: 80, before, ...filter });
       setOlder([...older, ...r.lines]);
-      setMore(r.more);
+      setMore(r.cut);
     } catch (e) {
       setMore(false);
       notifications.show({ title: `Не получилось: machine.journal · @${machine}`, message: sayError(e), color: "red", autoClose: 7000 });
@@ -216,8 +216,7 @@ function Series() {
   const machine = sp.get("m") ?? names[0] ?? null;
   const [period, setPeriod] = useState("24h");
   const span = SERIES_PERIODS.find(([id]) => id === period)![2];
-  const range = useMemo(() => { const until = Math.ceil(Date.now() / 60_000) * 60_000; return { until, since: until - span }; }, [span]);
-  const stats = useCall(obsStats, range, { refetch: 60_000 });
+  const stats = useSpanCall(obsStats, span, {}, { refetch: 60_000 });
   const long = span > 24 * 3_600_000;
   return (
     <Stack gap="sm">
@@ -239,8 +238,7 @@ function Series() {
 function Health() {
   const go = useNavigate();
   const wide = useWide();
-  const range = useMemo(() => ({ until: Date.now(), since: Date.now() - 2 * 3_600_000 }), []);
-  const stats = useCall(obsStats, range, { refetch: 15_000 });
+  const stats = useSpanCall(obsStats, 2 * 3_600_000, {}, { refetch: 15_000 });
   // сводка здоровья — одним запросом: машины, отказы за час, сбои частей и ошибки, пойманные на месте
   const h = useCall(obsHealth, {}, { refetch: 15_000 });
   const d = h.data;

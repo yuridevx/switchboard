@@ -9,11 +9,10 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { HISTORY_HEAD, ok, visible, type TalkRecord } from "@sb/protocol";
 import { sha256 } from "../src/modules/files/contract.ts";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
-import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { seed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
+import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 const servers: Server[] = [];
@@ -72,15 +71,35 @@ async function blobs(fixed?: Buffer): Promise<{ url: string; seen: Array<{ metho
 const G1 = "g1@example.com";
 const GEMINI = { key: "gemini", model: "gemini-4-neon-high" };
 
-/** Стенд с аккаунтом Antigravity в записи машины и у служб, каталогом провайдера gemini; модули чата, аккаунтов, прокси и точек. */
+/** Стенд с аккаунтом Antigravity у служб, каталогом провайдера gemini; модули чата, «модель сессии» и точек. */
 async function geminiStand(): Promise<Stand> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  seed(home, "host-accounts", ({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
-  const s = await stand({ home, modules: [chat(), accounts(), proxy(), points()] });
+  const s = await stand({ home, modules: [chat(), model(), points()] });
   s.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: GEMINI.model, window: 1_000_000 }] });
   return s;
 }
+
+describe("снятие сессии и посредник", () => {
+  // чьё: тикет pmx6r0757-261, п. 1 (дизайн «посредник — часть машины», блок «канал»): снятие считается законченным только после ответа посредника на снимок
+  it("session.remove не отвечает, пока посредник не ответил на снимок без этой сессии", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    const serial = s.rec.serial;
+    let release!: () => void, seen = 0, replied = false;
+    const held = new Promise<void>((r) => (release = r));
+    st.proxy.handlers["proxy.sessions"] = async (f: any) => {
+      if (!f.sessions.some((x: any) => x.serial === serial)) (seen++, await held);
+      return { seats: f.sessions.map((x: any) => ({ serial: x.serial })) };
+    };
+    const done = st.request("session.remove", { to: CS }, PULT).then((r) => ((replied = true), r));
+    await until(() => seen > 0, "снимок без сессии у посредника");
+    expect(replied).toBe(false);
+    release();
+    expect((await done).ok).toBe(true);
+    expect(st.kernel.sessions.has(CS)).toBe(false);
+  });
+});
 
 describe("копия своей памятью харнеса", () => {
   // чьё: код — копия сессии этой машины (sessions.ts, openFrom и keptUpto); дизайн «Gemini во флоте: один разговор, любые харнесы», эталон 10
@@ -291,11 +310,9 @@ describe("открытие из точки архива", () => {
     expect(readFileSync(join(back, "a.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("v2 — правка до точки\n");
     // память точки — в месте, которое назвал движок для новой папки
     expect(readFileSync(join(memoryDir(back), `${sid}.jsonl`), "utf8")).toBe(text);
-    // чьё: код — «прежние копии того же разговора в памяти других папок уходят в сторону: харнес находит разговор по номеру во всех папках и взял бы старую» (engine/memory.ts, memoryPlace)
-    expect(existsSync(memory)).toBe(false);
-    const aside = readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(`${sid}.jsonl.aside-`));
-    expect(aside).toHaveLength(1);
-    expect(readFileSync(join(memoryDir(s.rec.cwd), aside[0]!), "utf8")).toBe(later);
+    // чьё: тикет pmx6r0757-63, изменение 5 — прежние копии того же разговора в памяти других папок удаляются: харнес находит разговор
+    // по номеру во всех папках и взял бы старую (engine/memory.ts, memoryPlace)
+    expect(readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(sid))).toEqual([]);
     const raised = st.kernel.sessions.get(CS)!;
     await until(() => raised.state === "idle", "поднятая сессия готова");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
@@ -316,7 +333,7 @@ describe("открытие из точки архива", () => {
       { talk: "t-old", seq: 5, at: 5, session: "docs@server", kind: "out", harness: "claude", model: "claude-fable-5-2", parts: [{ t: "text", text: "Запомнил ЯШМА" }] },
       { talk: "t-old", seq: 6, at: 6, session: "docs@server", kind: "end", stop: "done" },
     ];
-    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: said.filter((r) => r.talk === f.talk), more: false });
+    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: said.filter((r) => r.talk === f.talk), cut: false });
     // точку сняла сессия Claude Code: в документе ключа нет
     st.services.handlers["points.get"] = (f) => ({
       session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },

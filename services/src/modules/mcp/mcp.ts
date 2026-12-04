@@ -1,7 +1,7 @@
 // Сервер MCP флота: один для сессий флота и внешнего Claude. Инструмент — запрос договора с описанием для модели;
 // вызов идёт тем же входом, что POST /call. Своих инструментов и состояния нет.
 // Вход — Bearer пропуска (у сессии флота — пропуск машины и позывной в x-sb-as); без живого пропуска — 401 со ссылкой на метаданные входа OAuth.
-import { contract, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
+import { contract, forModel, type Frame, kindOf, machineOf, newId, parsePass, READ_MS, type RequestDef, stopwatch, TOOLS_BUDGET, toolText, within, z } from "@sb/protocol";
 import type { Deps, Env } from "../../env.ts";
 import { bearer, call, type handlersOf } from "../../entrance.ts";
 import { log, outbound } from "../../env.ts";
@@ -54,23 +54,19 @@ const OPAQUE = /^[A-Za-z0-9+/_=-]{200,}$/;
 const SERVICE = new Set(["signature", "usage", "modelUsage", "stop_details", "stop_sequence", "stop_reason", "session_id", "parent_agent_id", "parent_tool_use_id", "iterations", "requestId", "context_management", "container", "caller"]);
 const EVENT_TYPES = new Set(["assistant", "user", "result", "system"]);
 const isEvent = (v: Record<string, unknown>) => typeof v.type === "string" && EVENT_TYPES.has(v.type) && ("message" in v || "subtype" in v || "uuid" in v);
-/** Служебные поля записи разговора: счёт токенов, аккаунт и проект вызова — для расхода; разговор, сессию и харнес читатель уже назвал запросом.
- *  Место записи (seq) остаётся — по нему историю листают. */
-const RECORD_SERVICE = new Set(["usage", "account", "project", "talk", "session", "harness"]);
-const isRecord = (v: Record<string, unknown>) => typeof v.kind === "string" && typeof v.seq === "number" && typeof v.talk === "string";
 const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) ? !v.length : typeof v === "object" && !Object.keys(v as object).length);
 
 /** Ответ инструмента — только нужное модели. Одна чистка на любой инструмент; страница ходит мимо сервера инструментов и получает ответ целиком.
- *  Везде: непрозрачные строки (кроме файлов, которые скрипт вернул сам, — поле base64). В событиях разговора: служебные поля, пустое и блоки размышлений без текста. */
+ *  Везде: непрозрачные строки (кроме файлов, которые скрипт вернул сам, — поле base64). В событиях разговора: служебные поля, пустое и блоки размышлений без текста.
+ *  Запись разговора — без служебных полей: какие они, знает договор разговора. */
 export function lean(v: unknown, inEvent = false, key = ""): unknown {
   if (typeof v === "string") return key !== "base64" && OPAQUE.test(v) ? undefined : v;
   if (Array.isArray(v)) return v.map((x) => lean(x, inEvent)).filter((x) => x !== undefined && !(inEvent && (empty(x) || ((x as { type?: string }).type === "thinking" && !(x as { thinking?: string }).thinking))));
   if (!v || typeof v !== "object") return v;
   const event = inEvent || isEvent(v as Record<string, unknown>);
-  const record = isRecord(v as Record<string, unknown>);
   const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(v)) {
-    if ((event && SERVICE.has(k)) || (record && RECORD_SERVICE.has(k))) continue;
+  for (const [k, x] of Object.entries(forModel(v as Record<string, unknown>))) {
+    if (event && SERVICE.has(k)) continue;
     const y = lean(x, event, k);
     if (y === undefined || (event && empty(y))) continue;
     out[k] = y;

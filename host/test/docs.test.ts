@@ -444,6 +444,18 @@ describe("документ — один файл на диске сессии", 
   });
 
   // чьё: решение совета группы «службы А» 3 дек. (svca-docs-1, часть Host): основание едет службе, её отказ — сессии
+  // чьё: журнал прода — doc.take с папкой, которую не завести (EACCES на mkdir), выключал модуль документов в сессии до перезапуска Host
+  it("взять в папку, которую не завести: отказ словом bad_dir, модуль документов в сессии включён — следующий doc.take проходит", async () => {
+    const m = await machine();
+    const V = "<!doctype html><title>Режим хвоста</title>";
+    m.blobs.set(sha(V), Buffer.from(V));
+    m.st.services.handlers["doc.get"] = () => ({ doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(V), rev: 4 }, md: "", total: 0 });
+    writeFileSync(join(m.st.dir, "занято"), "файл на месте папки");
+    expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "занято/ref" }, CS)).toMatchObject({ ok: false, error: "bad_dir" });
+    expect((m.st.link.rows(CS).at(-1)!.row as { modulesFailed?: string[] }).modulesFailed).toBeUndefined();
+    expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, CS)).toMatchObject({ ok: true, result: { path: "drafts/d-grace.html", rev: 4 } });
+  });
+
   it("положить с основанием: base из doc.take уходит службе в doc.store; отказ службы stale доходит до сессии словом и с подсказкой", async () => {
     const m = await machine();
     const V = "<!doctype html><title>Режим хвоста</title><p>версия 4</p>";

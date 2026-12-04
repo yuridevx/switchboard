@@ -90,13 +90,12 @@ function Tree({ nodes }: { nodes: TreeNode[] }) {
 
 /** Репозитории кусочков флота и состояние их клонов на машине. */
 function Repos({ machine, clones, pieces, onClose }: { machine: string | null; clones: RepoClone[]; pieces: Piece[]; onClose: () => void }) {
-  const qc = useQueryClient();
   const sessions = useFleet((f) => f.sessions);
   const admin = useFleet((f) => !!f.you?.admin);
   const repos = useCall(reposGet, {});
   const [add, setAdd] = useState("");
   const list = repos.data?.repos ?? [];
-  const save = async (next: string[]) => (await act(reposSet, { repos: next }, "Список сохранён, машины сведут клоны")) && qc.invalidateQueries({ queryKey: [reposGet.name] });
+  const save = async (next: string[]) => (await act(reposSet, { repos: next }, "Список сохранён, машины сведут клоны"));
   const valid = /^[\w.-]+\/[\w.-]+$/.test(add.trim()) && !list.includes(add.trim());
   return (
     <Stack gap="xs">

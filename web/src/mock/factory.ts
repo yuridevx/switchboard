@@ -133,6 +133,15 @@ export function factoryHandlers(c: MockCtx): H {
         const count = (state: Row["state"]) => here.filter((t) => t.state === state).length;
         return [line, { work: [...new Set(here.filter((t) => t.state === "work" && t.session).map((t) => t.session!))], ready: count("ready"), wait: count("wait"), triage: tickets.some((t) => t.on && t.key === line && t.state !== "done") }];
       }));
+    /** Счёт работ тем по этапам: цикл → этап → число открытых работ; цикл называет правило работы. */
+    function stages(): FactoryState["stages"] {
+      const out: FactoryState["stages"] = {};
+      for (const t of tickets) {
+        const cycle = t.stage && t.state !== "done" ? def.on.find((r) => r.name === t.on)?.cycle : undefined;
+        if (cycle !== undefined) (out[cycle] ??= {})[t.stage!] = (out[cycle]![t.stage!] ?? 0) + 1;
+      }
+      return out;
+    }
     /** Главный блокер: тикет, итога которого ждёт больше всего спящих. */
     function blocker(): FactoryState["blocker"] {
       const n = new Map<string, number>();
@@ -140,7 +149,7 @@ export function factoryHandlers(c: MockCtx): H {
       const top = [...n].sort((a, b) => b[1] - a[1] || num(a[0]) - num(b[0]))[0];
       return top && { id: top[0], title: byId(top[0])!.title, waiting: top[1] };
     }
-    const state = (): FactoryState => { const top = blocker(); return { project, ...fac, def, load: load(), ...(top ? { blocker: top } : {}), next }; };
+    const state = (): FactoryState => { const top = blocker(); return { project, ...fac, def, load: load(), stages: stages(), ...(top ? { blocker: top } : {}), next }; };
 
     return {
       project, fac, tickets, state, actsOf, view,
@@ -255,6 +264,31 @@ export function factoryHandlers(c: MockCtx): H {
         backup: { title: "Хранитель копий", at: "@base2", cwd: "~/ops", key: "claude", model: "claude-opus-5-5", pieces: [`${REPO}/roles/keeper`], for: "1d" },
         coders: { title: "Кодеры служб", at: "@server", cwd: "~/ops", key: "claude", model: "claude-opus-5-5", pieces: [`${REPO}/roles/coder`], for: "8h", size: 2, check: { run: "sh checks/gate.sh {id}", for: "20m" } },
         postmortem: { title: "Разбор сбоев", at: "@server", cwd: "~/ops", key: "claude", model: "claude-opus-5-5", pieces: [`${REPO}/roles/analyst`], for: "4h" },
+        "council-neon": { title: "Совет · Neon", at: "@server", cwd: "~/ops", key: "gemini", model: "gemini-4-neon-high", for: "1h" },
+        "council-astra": { title: "Совет · Astra", at: "@server", cwd: "~/ops", key: "chatgpt", model: "gpt-6.2-astra", for: "1h" },
+        "council-fable": { title: "Совет · Fable", at: "@server", cwd: "~/ops", key: "claude", model: "claude-fable-5-2", for: "1h" },
+      },
+      // циклы работ — по примеру дизайна «работа — тема одним циклом»: большая работа с советом, малая, с оценкой и сводящий
+      cycles: {
+        code: { title: "Цикл кода", rounds: 3, stages: [
+          { name: "find", title: "Поиск проблем", post: "postmortem", text: "Сведи симптомы к причинам." },
+          { name: "design", title: "Дизайн решения", post: "postmortem", text: "Одно решение на причину; сессии дизайна — куском." },
+          { name: "agree", title: "Совет", council: { posts: ["council-neon", "council-astra", "council-fable"], pass: 2 }, back: "design", text: "Решает ли дизайн причину самым простым способом?" },
+          { name: "build", title: "Код кусками", post: "postmortem", text: "Куски кодерам — только на этот круг." },
+          { name: "check", title: "Проверка числом", check: true, in: "1h", wait: "3d", back: "find" },
+        ] },
+        fix: { title: "Малая работа", rounds: 3, stages: [
+          { name: "do", title: "Причина и правка", post: "postmortem" },
+          { name: "check", title: "Проверка числом", check: true, in: "1h", wait: "3d" },
+        ] },
+        judge: { title: "Работа с оценкой", rounds: 3, stages: [
+          { name: "do", title: "Причина и правка", post: "postmortem" },
+          { name: "check", title: "Оценка по рубрике", post: "backup", back: "do" },
+        ] },
+        reconcile: { title: "Сводящий цикл", rounds: 2, stages: [
+          { name: "fix", title: "Свести", post: "postmortem", text: "По каждому расхождению: код отстал — куски; дизайн устарел — правка дизайна; мёртв — снять." },
+          { name: "check", title: "Сверка", post: "backup", back: "fix" },
+        ] },
       },
       on: [
         { name: "disk", title: "Место на дисках", every: "10m", to: "nightcheck", key: "disk", check: { at: "@server", run: "node checks/disk.mjs", for: "60s" } },
@@ -262,11 +296,18 @@ export function factoryHandlers(c: MockCtx): H {
         { name: "alerts", title: "Тревоги мониторинга", hook: true, to: "postmortem" },
         { name: "model", title: "Ответила не та модель", to: "nightcheck" },
         { name: "stop", title: "Тикет встал", to: "nightcheck" },
+        { name: "tests", title: "Работа: тесты и живые проверки", cycle: "code", every: "6h", check: { at: "@server", run: "node checks/measure.mjs red-main --since {since} --min 20 --or-after 24h", for: "60s" } },
+        { name: "dups", title: "Работа: мажорные дубликаты", cycle: "judge", cron: "0 6 * * 1", text: "Мажорный дубликат — одно независимо реализованное правило в двух и более местах. Назови число групп, ревизию и места каждой группы. Цель: 0." },
+        { name: "fixed", title: "Работа: дизайны сведены", cycle: "reconcile", cron: "0 8 * * *", tz: "Europe/Kyiv", text: "Принятые дизайны и закреплённые секции против кода: воплощён, совпадает, жив." },
       ],
       kinds: [], places: [], tags: [], asks: [],
     },
-    next: { disk: T + 4 * MIN, retro: T + 4 * DAY },
+    next: { disk: T + 4 * MIN, retro: T + 4 * DAY, tests: T + 2 * HOUR, dups: T + 3 * DAY, fixed: T + 9 * HOUR },
     fill(add) {
+      // работы тем: стоят на этапах своих циклов; исполнитель — пост этапа
+      add(45, "Работа: тесты и живые проверки", "postmortem", "wait", { target: "postmortem@server", ran: "postmortem@server", by: FACTORY, on: "tests", key: "tests", stage: "build", round: 2, entered: T - 3 * HOUR, after: ["infra-58"], since: T - 26 * HOUR, moved: T - 3 * HOUR, text: "Мера: красные от мигающих шагов на запуски главной ветки — 33 из 144, цель 0." });
+      add(46, "Работа: дизайны сведены", "backup", "ready", { by: FACTORY, on: "fixed", key: "fixed", stage: "check", round: 0, entered: T - 40 * MIN, since: T - 40 * MIN });
+      add(47, "Работа: мажорные дубликаты", "postmortem", "wait", { target: "postmortem@server", ran: "postmortem@server", start: T + 30 * MIN, by: FACTORY, on: "dups", key: "dups", stage: "do", round: 1, entered: T - 2 * HOUR, since: T - 5 * HOUR, moved: T - 2 * HOUR });
       // пост «Оператор»: его сессия занята тикетом, отданным ей по позывному; в очереди — находка правила и вставший тикет
       add(43, "Предел запросов на входе", "nightcheck@server", "work", { session: "nightcheck@server", since: T - 35 * MIN, until: T + 85 * MIN, term: 2 * HOUR, text: "Вход отдаёт 502 под нагрузкой. Готово: план с числами нагрузки и порогом, подтверждённым журналом." });
       add(49, "Место на дисках", "nightcheck", "ready", { by: FACTORY, on: "disk", key: "disk", since: T - 6 * MIN, text: "проверка «node checks/disk.mjs» не прошла: код 1\n/var занят на 91 %", notes: [note(1, FACTORY, "проверка «node checks/disk.mjs» не прошла: код 1\n/var занят на 92 %")] });
@@ -406,13 +447,13 @@ export function factoryHandlers(c: MockCtx): H {
     },
   });
 
-  /* ===== Switchboard: пост кодеров с линиями — местами под «Host»; две линии в работе, одна ждёт разбора, на одном тикете спят двенадцать ===== */
+  /* ===== Switchboard: пост кодеров и пост разбора с одним корнем линий — местами под «Host»; две линии в работе, две ждут разбора, на одном тикете спят двенадцать ===== */
   const sbFloor = floor({
     project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 22,
     def: {
       project: "sb", call: [ME],
-      posts: { code: { title: "Кодеры", at: "@laptop", cwd: "~/projects/switchboard", key: "claude", model: "claude-fable-5-2", for: "1d", size: 2, context: "thread", lineRoot: "host" } },
-      on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }, { name: "findings", title: "Разбор находок линии", to: "show@laptop" }],
+      posts: { code: { title: "Кодеры", at: "@laptop", cwd: "~/projects/switchboard", key: "claude", model: "claude-fable-5-2", for: "1d", size: 2, context: "thread", lineRoot: "host" }, triage: { title: "Разбор", at: "@laptop", cwd: "~/projects/switchboard", key: "claude", model: "claude-opus-5-5", for: "2h", context: "fresh", lineRoot: "host" } },
+      on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }, { name: "findings", title: "Разбор находок линии", to: "triage" }],
       kinds: SB_KINDS, places: SB_PLACES, tags: SB_TAG_DEFS, asks: ["Как идёт запрос"],
     },
     next: {},
@@ -425,8 +466,9 @@ export function factoryHandlers(c: MockCtx): H {
       // двенадцать спящих ждут одного решения: счёт по линиям — «ждёт», главный блокер — одной строкой
       const asleep = ["host/core", "host/core", "host/core", "host/core", "host/core", "host/chat", "host/chat", "host/chat", "host/chat", "host/proxy", "host/proxy", "host/proxy"];
       asleep.forEach((key, i) => add(10 + i, `Эталон ${key.slice(5)} · ${i + 1}`, "code", "wait", { key, after: ["sb-1"], since: T - (40 - i) * HOUR, moved: T - 2 * DAY }));
-      // находки линии accounts ждут разбора: открытый тикет правила входа с ключом ровно этой линии
-      add(22, "Разбор находок линии", "show@laptop", "ready", { by: FACTORY, on: "findings", key: "host/accounts", since: T - 3 * HOUR });
+      // находки линий accounts и «ядро» ждут разбора: открытый тикет правила входа с ключом ровно этой линии — у поста разбора с тем же корнем
+      add(22, "Разбор находок линии", "triage", "ready", { by: FACTORY, on: "findings", key: "host/accounts", since: T - 3 * HOUR });
+      add(23, "Разбор находок линии", "triage", "work", { by: FACTORY, on: "findings", key: "host/core", session: "triage@laptop", since: T - 20 * MIN, until: T + 100 * MIN });
     },
   });
 

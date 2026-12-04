@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
+import { Callsign, CHANNELS, Device, type Entity, KeeperAddr, type KeyRow, LIMIT_WORD, MachineAddr, type Note, type Part, Person, WINDOWS } from "./index.ts";
+import { LogEntry } from "./contracts/docs.ts";
 import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -10,6 +12,39 @@ describe("protocol", () => {
     expect(machineOf("site@laptop")).toBe("laptop");
     expect(machineOf("~a@b.c")).toBeNull();
     expect(personOf("pult~a@b.c")).toBe("~a@b.c");
+  });
+  // чьё: карточка «одна грамматика адреса» — схема адреса спрашивает вид у kindOf, своей регулярки у неё нет
+  it("схемы адресов и kindOf согласны: строку принимает ровно схема её вида", () => {
+    const schemas = { session: Callsign, machine: MachineAddr, keeper: KeeperAddr, person: Person, device: Device };
+    const rows = [
+      "site@laptop", "Site_2@win-1", "a@b", "@laptop", "@win-1", ".keeper@laptop", ".keeper@w", "~a@b.c", "~yuri@mail.example.com", "pult~a@b.c", "phone-2~a@b.c",
+      ".archive", "phone", "", "x@", "@", ".x@w", "~a@b", "pult~a@b", "si te@laptop", "site@lap top", "-site@laptop", "~a b@c.d", "site@" + "m".repeat(64),
+    ];
+    expect(rows.length).toBeGreaterThanOrEqual(20);
+    for (const row of rows)
+      for (const [kind, schema] of Object.entries(schemas)) expect(schema.safeParse(row).success, `«${row}» как ${kind}`).toBe(kindOf(row) === kind);
+    // в таблице есть строки каждого вида схем и строки, которые не принимает ни одна
+    expect(new Set(rows.map(kindOf))).toEqual(new Set([...Object.keys(schemas), "service", null]));
+  });
+  // чьё: код — слова окон те же, что были записаны второй таблицей
+  it("слова окон лимита строятся из таблицы окон каналов: у каждого окна есть слово", () => {
+    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap!.name] : [])]);
+    for (const name of names) expect(LIMIT_WORD[name], name).toBeTruthy();
+    expect(LIMIT_WORD).toEqual({
+      seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
+      "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT",
+    });
+  });
+  it("перечни договора: имя вне перечня не собирается (проверяет tsc)", () => {
+    // @ts-expect-error вид ключа — перечень видов API
+    const protocol: KeyRow["protocol"] = "claud";
+    // @ts-expect-error признак замечания — перечень
+    const sign: Note["sign"] = "шум";
+    // состояние части и состояние документа — один перечень: присваиваются в обе стороны
+    const part: Part["state"] = "ask" as Entity["state"], doc: Entity["state"] = "ask" as Part["state"];
+    expect([protocol, sign, part, doc].length).toBe(4);
+    expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
+    expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
   });
   it("пропуск: флот, номер, секрет", () => {
     expect(parsePass("home:k8f3a2:0123456789abcdef0123")).toEqual({ fleet: "home", kid: "k8f3a2", secret: "0123456789abcdef0123" });
@@ -139,10 +174,12 @@ describe("инструменты: одна таблица для страниц�
     for (const gone of ["account.login", "account.code", "account.remove", "slot.set", "slot.swap"]) expect(contract.request(gone)).toBeUndefined();
     const call = contract.request("session.call")!;
     for (const method of ["models", "usage"]) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(false);
-    // аккаунт глазами машины: имя, вид, окна из ответов провайдера, у недели — срок и темп траты; очередей и настроек аккаунта в ответе нет —
-    // режимы каналов называет список ключей; срока и темпа на уровне аккаунта нет
+    // аккаунт флота — запрос службы ключей, без выбора машины: имя, вид, окна из ответов провайдера, у недели — срок и темп траты; очередей и настроек аккаунта в ответе нет —
+    // режимы каналов называет список ключей; срока и темпа на уровне аккаунта нет; машинного «полон» (full) нет
     const account = { name: "a@b.c", kind: "claude", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1, due: 2, pace: 0.5 }] };
-    expect(accountList.output.parse({ accounts: [{ ...account, due: 2, pace: 0.5, channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
+    expect(accountList.output.parse({ accounts: [{ ...account, due: 2, pace: 0.5, full: true, channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
+    expect(accountList).toMatchObject({ owner: "keys", target: "service" });
+    expect(accountList.input.parse({ to: "@laptop", fresh: true })).toEqual({ fresh: true });
     // у окна лимита запаса недели больше нет
     expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
     const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } }, strategy: true };
@@ -339,6 +376,14 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
+  });
+});
+
+describe("журнал документов: слова строки", () => {
+  const row = (what: string) => ({ id: "log-1", at: 1, doc: "d", who: "~a@b.c", what, text: "т" });
+  it("строка каждого слова журнала проходит схему; «no» прежних версий — нет", () => {
+    for (const what of ["drew", "offer", "yes", "drop", "check", "gone"]) expect(LogEntry.safeParse(row(what)).success, what).toBe(true);
+    expect(LogEntry.safeParse(row("no")).success).toBe(false);
   });
 });
 

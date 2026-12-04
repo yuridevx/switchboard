@@ -1,7 +1,7 @@
 // Объект флота: кто пришёл, люди, проекты, пропуска и картина флота.
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
-import { SessionRow } from "./session.ts";
-import { Hello, HelloOk } from "../wire.ts";
+import { SessionRow, SessionState } from "./session.ts";
+import { Hello, type HelloOk } from "../wire.ts";
 
 export const PassRow = z.object({
   kid: z.string(),
@@ -84,12 +84,12 @@ export const peopleRemove = request("people.remove", {
 });
 export const projectSet = request("project.set", {
   owner: "fleet", target: "fleet", admin: true,
-  /** project — номер проекта. Поле id здесь не работает: это имя занято конвертом кадра. */
-  input: z.object({ id: z.string().optional(), project: Name, name: z.string(), members: z.array(Person).optional() }), output: Done,
+  /** project — номер проекта. */
+  input: z.object({ project: Name, name: z.string(), members: z.array(Person).optional() }), output: Done,
 });
 export const projectRemove = request("project.remove", {
   owner: "fleet", target: "fleet", admin: true,
-  input: z.object({ id: z.string().optional(), project: Name }), output: Done,
+  input: z.object({ project: Name }), output: Done,
 });
 
 /* ===== Картина флота ===== */
@@ -120,7 +120,7 @@ export type SessionBrief = z.infer<typeof SessionBrief>;
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
   tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занята), ask (ждущий вопрос и его номер). full: true — полные строки с документом. machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed.", example: {"state":"busy"}, reads: true,
-  input: z.object({ machine: Name.optional(), project: z.string().optional(), state: z.string().optional(), /** полные строки сессий: документ, вопрос целиком, начало последнего ответа */ full: z.boolean().optional() }),
+  input: z.object({ machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(), /** полные строки сессий: документ, вопрос целиком, начало последнего ответа */ full: z.boolean().optional() }),
   output: z.object({ machines: z.array(MachineRow), sessions: z.array(z.union([SessionRow, SessionBrief])), people: z.array(z.object({ person: Person, name: z.string().optional(), devices: z.array(z.string()) })) }),
 });
 
@@ -145,14 +145,11 @@ export const rosterDelta = frame("roster.delta", {
   }),
 });
 
-/** Первое сообщение соединения. role: page — к объекту флота; host, keeper, watch — к объекту машины. */
-export const hello = frame("hello", {
-  owner: "fleet",
-  payload: Hello.omit({ type: true }),
-});
+/** Первое сообщение соединения. role: page — к объекту флота; host, keeper, watch — к объекту машины. Приёмник сверяет его схемой: это вход во флот. */
+export const hello = frame("hello", { owner: "fleet", payload: Hello });
 
 /** Зритель ушёл: объект машины → Host, когда у адреса не осталось соединений с этой машиной. from — адрес зрителя. */
-export const watcherGone = frame("watcher.gone", { owner: "platform", payload: z.object({}) });
+export const watcherGone = frame<{ from: string }>("watcher.gone", { owner: "platform" });
 
 /** Соединение с объектом машины принято: ответ на hello ролям host, keeper и watch. Странице ответом служит roster. */
-export const helloOk = frame("hello.ok", { owner: "platform", payload: HelloOk.omit({ type: true }) });
+export const helloOk = frame<Omit<z.infer<typeof HelloOk>, "type">>("hello.ok", { owner: "platform" });

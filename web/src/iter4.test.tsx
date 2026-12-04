@@ -122,14 +122,14 @@ describe("архив: найденная запись и сводка", () => {
 describe("аккаунты: время замера и срок токена", () => {
   const acc = (limits: Account["limits"]): Account => ({ name: "a@b.c", ok: true, limits });
   it("числа аккаунта — от машины, которую спросил экран; срок токена — от ключа флота", () => {
-    const key = { name: "a@b.c", protocol: CLAUDE, at: T, tail: "…", expires: T + 1 };
+    const key = { name: "a@b.c", protocol: CLAUDE, at: T, tail: "…", expires: T + 1 } as const;
     const [c] = columns([key], [acc([{ name: "seven_day", used: 0.2, at: T }])]);
     expect(c!.limits).toEqual([{ name: "seven_day", used: 0.2, at: T }]);
     expect(c!.expires).toBe(T + 1);
   });
   it("мок отдаёт время замера окон и срок токена в форме договора", async () => {
     const api = quiet();
-    const { accounts } = await api.call(accountList, { to: "@laptop" });
+    const { accounts } = await api.call(accountList, {});
     expect(accounts.length).toBeGreaterThan(0);
     for (const a of accounts) for (const l of a.limits) expect(typeof l.at).toBe("number");
     const claude = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);

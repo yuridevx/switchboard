@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -40,6 +41,29 @@ func init() {
 		fmt.Println(child.Process.Pid)
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
+	case "host": // как Host: обычный потомок и потомок-держатель, который уходит из задания запустившего
+		for _, kin := range []string{"child", "settler"} {
+			c := exec.Command(os.Args[0])
+			c.Env = append(os.Environ(), kinEnv+"="+kin)
+			c.Stdout = os.Stdout
+			c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS} // без консоли: иначе в задании числился бы и conhost потомка
+			if err := c.Start(); err != nil {
+				fmt.Println("сбой запуска потомка:", err)
+				os.Exit(3)
+			}
+			if kin == "child" {
+				fmt.Println(c.Process.Pid)
+			}
+		}
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "settler": // называет себя после Settle: номер — того процесса, что остался жить
+		if err := Settle(os.Getenv(groupEnv)); err != nil {
+			fmt.Println("сбой ухода из задания:", err)
+			os.Exit(3)
+		}
+		fmt.Println(os.Getpid(), os.Getenv(groupEnv) == "")
+		fallthrough
 	case "child":
 		r, w, _ := os.Pipe() // живёт, пока его не снимут
 		defer w.Close()
@@ -115,8 +139,10 @@ func TestProgramBornInJob(t *testing.T) {
 	if left := tree.End(true); left != 0 {
 		t.Fatalf("после снятия в задании осталось %d", left)
 	}
-	if !WaitGone(pid, kinLimit) || !WaitGone(child, kinLimit) {
-		t.Fatalf("после снятия задания живы: программа %v, потомок %v", Alive(pid), Alive(child))
+	for _, p := range []int{pid, child} {
+		if gone, err := WaitGone(p, kinLimit); !gone {
+			t.Fatalf("после снятия задания процесс %d не вышел: %v", p, err)
+		}
 	}
 }
 
@@ -150,9 +176,128 @@ func TestStartOutsideJobRefused(t *testing.T) {
 		t.Fatalf("запуск с негодным заданием: процесс %d, ошибка %v, а должна быть no_group", pid, err)
 	}
 	for pid := range children(t) {
-		if !before[pid] && Alive(int(pid)) {
+		if alive, _ := Alive(int(pid)); !before[pid] && alive {
 			Kill(int(pid))
 			t.Fatalf("после отказа (%v) остался процесс %d", err, pid)
 		}
+	}
+}
+
+// hostTree — программа «как Host» в задании: возврат — её номер, номер обычного потомка, номер потомка-держателя после Settle, ожидание выхода
+// и её ввод: закрыт — программа выходит сама.
+func hostTree(t *testing.T, tree *Tree) (pid, plain, settler int, wait func() (int, string), stdin *os.File) {
+	inR, inW, _ := os.Pipe()
+	outR, outW, _ := os.Pipe()
+	t.Cleanup(func() { inW.Close(); outR.Close() })
+	t.Setenv(kinEnv, "host")
+	t.Setenv(groupEnv, "") // группу программе называет запуск (--detach-children) в окружении держателя — после эталона его вернуть
+	pid, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: inR, Stdout: outW, Stderr: outW})
+	inR.Close()
+	outW.Close()
+	if err != nil {
+		tree.End(true)
+		t.Fatalf("запуск: %v", err)
+	}
+	r := bufio.NewReader(outR)
+	first, _ := r.ReadString(0x0A)
+	second, _ := r.ReadString(0x0A)
+	var clean bool
+	if _, err := fmt.Sscan(first+second, &plain, &settler, &clean); err != nil || !clean {
+		Kill(settler)
+		tree.End(true)
+		t.Fatalf("потомки не назвали себя или метка ухода досталась дальше: %q %q", first, second)
+	}
+	t.Cleanup(func() { Kill(settler) })
+	return pid, plain, settler, wait, inW
+}
+
+// Задание отпускает (--detach-children): держатель-потомок после Settle жив и в задании не числится, обычный потомок числится; «убей»
+// снимает программу и обычного потомка — left 0, держатель живёт. Источник: тикет pmx6r0757-382 — потомок Host держал папку флота после
+// снятия Host, потому что задание отпускало всех. Задание выход не разрешает никому: иначе из него выходят и потомки программ
+// MSYS (замер тикета pmx6r0757-351: потомок sh из Git for Windows в задании с разрешённым выходом не числится и переживает «убей»).
+func TestSettledHolderLeavesJob(t *testing.T) {
+	tree, err := NewTree("", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	err = windows.QueryInformationJobObject(tree.job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+	if err != nil || info.BasicLimitInformation.LimitFlags&(windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK|windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) != 0 {
+		tree.End(true)
+		t.Fatalf("задание разрешает выход при запуске: признаки %#x, ошибка %v", info.BasicLimitInformation.LimitFlags, err)
+	}
+	pid, plain, settler, wait, _ := hostTree(t, tree)
+	if in := jobPids(t, tree.job); !in[pid] || !in[plain] || in[settler] {
+		tree.End(true)
+		t.Fatalf("в задании %v; программа %d и обычный потомок %d должны числиться, держатель %d — нет", in, pid, plain, settler)
+	}
+	tree.Kill()
+	wait()
+	if left := tree.End(true); left != 0 {
+		t.Fatalf("после снятия в задании осталось %d", left)
+	}
+	if gone, err := WaitGone(plain, kinLimit); !gone {
+		t.Fatalf("обычный потомок %d пережил снятие задания: %v", plain, err)
+	}
+	if alive, err := Alive(settler); !alive {
+		t.Fatalf("держатель %d снят вместе с заданием запустившего: %v", settler, err)
+	}
+}
+
+// Группа не названа (программа без --detach-children): Settle работает как есть — держатель остаётся в задании тем же процессом и снимается
+// вместе с ним.
+func TestSettleStaysWhenJobForbids(t *testing.T) {
+	tree, err := NewTree("", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, plain, settler, wait, _ := hostTree(t, tree)
+	if in := jobPids(t, tree.job); !in[pid] || !in[plain] || !in[settler] {
+		tree.End(true)
+		t.Fatalf("в задании %v; программа %d, потомок %d и держатель %d должны числиться все", in, pid, plain, settler)
+	}
+	tree.Kill()
+	wait()
+	if left := tree.End(true); left != 0 {
+		t.Fatalf("после снятия в задании осталось %d", left)
+	}
+	if gone, err := WaitGone(settler, kinLimit); !gone {
+		t.Fatalf("держатель %d пережил снятие задания, из которого не выходил: %v", settler, err)
+	}
+}
+
+// Задание отпускает (--detach-children), программа вышла сама: обычный потомок остался — он в left — и живёт после закрытия задания, как на
+// Linux: обычный выход Host его потомков не снимает (скрипты shell_run переживают смену сборки Host). Источник: условие приёмки тикета
+// pmx6r0757-382 — снятие потомства обычным выходом включается одним местом, exitKillsAll.
+func TestPlainExitLeavesKin(t *testing.T) {
+	tree, err := NewTree("", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, plain, _, wait, stdin := hostTree(t, tree)
+	t.Cleanup(func() { Kill(plain) })
+	// второй описатель задания: по нему видно задание после End, а закрытие последнего описателя — в руках эталона
+	var job windows.Handle
+	me := windows.CurrentProcess()
+	if err := windows.DuplicateHandle(me, tree.job, me, &job, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		tree.End(true)
+		t.Fatal(err)
+	}
+	stdin.Close()
+	wait()
+	// точного числа эталон не требует: рядом с потомком в задании ещё миг числится conhost вышедшей программы
+	if left, in := tree.End(false), jobPids(t, job); left < 1 || !in[plain] {
+		windows.TerminateJobObject(job, 1)
+		windows.CloseHandle(job)
+		t.Fatalf("после обычного выхода осталось %d, в задании %v, а обычный потомок %d должен числиться", left, in, plain)
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	err = windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+	windows.CloseHandle(job)
+	if err != nil || info.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE != 0 {
+		t.Fatalf("задание после обычного выхода всё ещё снимает оставшихся при закрытии: признаки %#x, ошибка %v", info.BasicLimitInformation.LimitFlags, err)
+	}
+	if alive, err := Alive(plain); !alive {
+		t.Fatalf("обычный потомок %d снят закрытием задания: %v", plain, err)
 	}
 }

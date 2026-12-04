@@ -21,7 +21,9 @@ jobs:
           - { os: windows-latest, part: proxy }
           - { os: windows-latest, part: keeper }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    # предел работы больше подготовки и предела команды вместе: подготовка на Windows — до 2 минут, предел команды — 4 (tools/test/run.mjs).
+    # Иначе зависшую команду снимает работа, а не её предел, и срок тестов Go не успевает напечатать стеки
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -160,10 +162,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # кэш Go у коробки свой: сборщик собирает Keeper с -trimpath, а общий кэш setup-go сохранён один раз (ключ — go.sum), не обновляется
+      # и этой сборки не несёт — Keeper компилировался с нуля в каждой доле, 22–26 с, на медленном раннере до 160 с.
+      # Ключ — код Keeper: изменился — кэш сохраняется заново поверх последнего
       - uses: actions/setup-go@v5
         with:
           go-version-file: keeper/go.mod
-          cache-dependency-path: keeper/go.sum
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\go-build
+            ~\go\pkg\mod
+          key: go-box-${{ runner.os }}-${{ hashFiles('keeper/**') }}
+          restore-keys: go-box-${{ runner.os }}-
       - uses: actions/cache@v4
         id: deps
         with:

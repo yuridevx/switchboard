@@ -81,9 +81,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     }
     // from и to у запроса службы — поля ввода (период отчёта); отправителя кадра вход ставит сам
     const { type: _t, id: _i, trace: _r, ...fields } = f;
-    // сообщение человеку или устройству — не запрос сессии: подсказка вместо «ввод не по схеме»
-    if (def.name === "message" && (kindOf(fields.to) === "person" || kindOf(fields.to) === "device"))
-      throw new Refusal("not_session", `${String(fields.to)} — человек, а не сессия: человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта`);
+    // запрос сессии на адрес человека или устройства: подсказка из определения запроса вместо «ввод не по схеме»
+    if (def.toPerson && (kindOf(fields.to) === "person" || kindOf(fields.to) === "device"))
+      throw new Refusal("not_session", `${String(fields.to)} — человек, а не сессия: ${def.toPerson}`);
     const parsed = def.input.safeParse(fields);
     if (!parsed.success) throw new Refusal("bad_input", parsed.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
     const input = parsed.data as Record<string, unknown>;

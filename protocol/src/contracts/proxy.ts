@@ -34,11 +34,12 @@ export const ProxySession = z.object({
   seat: z.object({ account: z.string(), at: z.number(), held: z.literal(true).optional() }).optional(),
 });
 export type ProxySession = z.infer<typeof ProxySession>;
-/** Место сессии на аккаунте: account — посажена или переведена; wait — годных аккаунтов нет до этого часа, мс; cut — её вызов оборван при переводе;
+/** Место сессии на аккаунте: account — посажена или переведена; wait — годных аккаунтов нет до этого часа, мс; broken — её вызов оборван при переводе;
+ *  held — на этот аккаунт её перевёл человек («все сюда»): Host помнит это и возвращает в снимке (seat.held) посреднику, который о сессии не знает;
  *  why — причина словами для строки сессии и ленты. Ничего не названо — места ещё нет: сессия не делала вызова.
  *  Будит только посредник: ожидание кончилось или вызов оборван переводом — он шлёт место, Host пишет сессии «Продолжай». Условие совета (Astra):
- *  «Продолжай» ровно один раз и только прерванному ходу — после cut и после ожидания, которое застало ход; простаивающей сессии — нет. */
-export const ProxySeat = z.object({ serial: Serial, account: z.string().optional(), wait: z.number().optional(), cut: z.literal(true).optional(), why: z.string().optional() });
+ *  «Продолжай» ровно один раз и только прерванному ходу — после broken и после ожидания, которое застало ход; простаивающей сессии — нет. */
+export const ProxySeat = z.object({ serial: Serial, account: z.string().optional(), wait: z.number().optional(), broken: z.literal(true).optional(), held: z.literal(true).optional(), why: z.string().optional() });
 export type ProxySeat = z.infer<typeof ProxySeat>;
 
 /* ===== Запросы Host → посредник ===== */
