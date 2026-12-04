@@ -52,6 +52,9 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
 
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
+ *  late — ответ харнеса на вызов инструмента сервера, чьи инструменты до него ещё не дошли. agy ждёт серверы при открытии разговора не дольше 5 с
+ *  и открывает его без них; инструменты доходят после, сам он об этом не сообщает (опыт 4 дек. 2026, agy 1.5.23: ответ сервера на tools/list
+ *  позже 5 с — «unknown tool» на первом ходе, тот же вызов после ответа сервера исполнен). Claude Code ждёт серверы до первого хода сам.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
   claude: {
@@ -61,6 +64,7 @@ export const HARNESS = {
     search: (query, path) => tool("Grep", { pattern: query, path }),
     fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
     asks: (path, content) => tool("Write", { file_path: path, content }),
+    late: () => false,
   },
   agy: {
     command: (command) => tool("run_command", { toolSummary: "Команда проверки", CommandLine: command, WaitMsBeforeAsync: 3_600_000 }),
@@ -70,6 +74,7 @@ export const HARNESS = {
     fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
     // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
     asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+    late: (text) => text.startsWith("unknown tool:"),
   },
 };
 export const TOOLS = HARNESS[process.env.SB2_HARNESS ?? "claude"];
