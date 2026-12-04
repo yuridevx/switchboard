@@ -373,8 +373,12 @@ type fleet struct {
 	conn    *websocket.Conn
 	replies chan map[string]any
 	// как отвечает
-	closeWith  string // закрыть новое соединение этим словом
-	pongs      int    // сколько ping подтвердить pong; дальше вместо pong — кадр: соединение есть, но сеть его не подтверждает. -1 — все
+	closeWith  string        // закрыть новое соединение этим словом вместо hello.ok
+	dialCode   int           // на следующее подключение — этот код ответа вместо соединения, один раз
+	helloHold  chan struct{} // придержать hello.ok следующего соединения, пока канал не закрыт
+	knocks     int           // сколько раз к флоту подключались, считая отказанные
+	welcomed   int           // сколько hello.ok флот отправил
+	pongs      int           // сколько ping подтвердить pong; дальше вместо pong — кадр: соединение есть, но сеть его не подтверждает. -1 — все
 	planRefuse string
 	planHold   chan struct{}            // придержать ответ на следующий вопрос о плане, пока канал не закрыт
 	fileCode   map[string]int           // на путь этого файла сборки — код ответа вместо файла
@@ -474,6 +478,7 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"type": "reply", "id": in["id"], "ok": true, "trace": in["trace"]}
 	switch in["type"] {
 	case "builds.plan":
+		in["welcomed"] = f.welcomed // сколько соединений флот принял к этому вопросу
 		f.asks = append(f.asks, in)
 		hold, f.planHold = f.planHold, nil
 		if f.planRefuse != "" {
@@ -507,6 +512,16 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 
 // holdPlan — рычаг «два плана наоборот»: ответ на следующий вопрос о плане придержан, в нём — план флота на момент вопроса. Возврат
 // отпускает ответ: тест зовёт его после ответа на более поздний вопрос — старый план приходит Keeper позже нового.
+// holdHello — придержать hello.ok следующего соединения: Keeper представился, а флот его ещё не принял.
+func (f *fleet) holdHello() (release func()) {
+	ch := make(chan struct{})
+	f.locked(func() { f.helloHold = ch })
+	var once sync.Once
+	release = func() { once.Do(func() { close(ch) }) }
+	f.t.Cleanup(release)
+	return release
+}
+
 func (f *fleet) holdPlan() (release func()) {
 	ch := make(chan struct{})
 	f.locked(func() { f.planHold = ch })
@@ -540,6 +555,16 @@ func (f *fleet) got(name string) int {
 }
 
 func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.knocks++
+	code := f.dialCode
+	f.dialCode = 0
+	f.mu.Unlock()
+	if code != 0 {
+		http.Error(w, "", code) // отказ кодом, без слова
+		f.b.ring()
+		return
+	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -556,10 +581,8 @@ func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.hellos = append(f.hellos, hello)
 	f.conns = append(f.conns, view)
-	word := f.closeWith
-	if word == "" {
-		f.conn = c
-	}
+	var hold chan struct{}
+	hold, f.helloHold = f.helloHold, nil
 	f.mu.Unlock()
 	f.b.ring()
 	// чтение кончилось — соединения у флота больше нет: кадр в закрытое соединение пропал бы молча
@@ -572,10 +595,24 @@ func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
 		})
 		f.b.ring()
 	}()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	var word string
+	f.locked(func() { word = f.closeWith })
 	if word != "" {
 		c.Close(websocket.StatusPolicyViolation, word)
 		return
 	}
+	// соединение принято: hello.ok — и только теперь оно у флота есть
+	f.locked(func() { f.welcomed++ }) // счёт — до кадра: вопрос о плане приходит уже после него
+	c.Write(context.Background(), websocket.MessageText, []byte(`{"type":"hello.ok","addr":".keeper@laptop"}`))
+	f.locked(func() { f.conn = c })
+	f.b.ring()
 	for {
 		_, b, err := c.Read(context.Background())
 		if err != nil {
