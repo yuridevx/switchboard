@@ -23,7 +23,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -229,6 +228,11 @@ func (h *holder) record(kind, ev string, kv ...any) []byte {
 func (h *holder) line(kind, ev string, kv ...any) { h.j.Write(h.record(kind, ev, kv...)) }
 
 func (h *holder) serve() error {
+	// первым шагом, до строки о себе: держатель уходит из группы ОС того, кто его запустил
+	group := os.Getenv("SB_CGROUP")
+	if err := Settle(group); err != nil {
+		return err
+	}
 	if h.spec.lock != "" {
 		l, err := lockFile(h.spec.lock)
 		if err != nil {
@@ -265,18 +269,19 @@ func (h *holder) serve() error {
 	}
 	outR, outW, _ := os.Pipe()
 	errR, errW, _ := os.Pipe()
-	cmd := exec.Command(h.spec.cmd[0], h.spec.cmd[1:]...)
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = h.spec.cwd, stdin, outW, errW
-	h.tree = NewTree(cmd, h.spec.detach)
-	err = cmd.Start()
+	// группа ОС программы — до запуска: создать её нельзя — программа не запущена
+	if h.tree, err = NewTree(group, strings.TrimSuffix(wire.WireProcFileLock(h.rec), ".lock"), h.spec.detach); err != nil {
+		return err
+	}
+	pid, wait, err := h.tree.Start(Program{Argv: h.spec.cmd, Dir: h.spec.cwd, Stdin: stdin, Stdout: outW, Stderr: errW})
 	stdin.Close()
 	outW.Close()
 	errW.Close()
 	if err != nil {
+		h.tree.End(true)
 		return err
 	}
-	h.tree.Adopt(cmd.Process)
-	h.rec.Pid, h.rec.Port, h.rec.Key = int64(cmd.Process.Pid), int64(ln.Addr().(*net.TCPAddr).Port), hex.EncodeToString(key)
+	h.rec.Pid, h.rec.Port, h.rec.Key = int64(pid), int64(ln.Addr().(*net.TCPAddr).Port), hex.EncodeToString(key)
 	h.rec.Programs = append(programs{{Name: wire.WireProgramNameHolder, Version: Version, Path: me}}, h.spec.programs...)
 	// сигнал слушается до строки о себе: кто её прочитал, может его прислать
 	sig := make(chan os.Signal, 1)
@@ -284,12 +289,12 @@ func (h *holder) serve() error {
 	go h.signals(sig)
 	b, _ := json.Marshal(h.rec)
 	if err := files.Write(filepath.Join(h.dir, wire.WireProcFileRecord(h.rec)), b); err != nil {
-		h.tree.Kill()
+		h.tree.End(true)
 		return err
 	}
 	defer h.forget()
 	// в журнал — имя программы, а не строка запуска: в её аргументах бывает пропуск
-	h.line("note", "hold", "pid", cmd.Process.Pid, "program", filepath.Base(h.spec.cmd[0]))
+	h.line("note", "hold", "pid", pid, "program", filepath.Base(h.spec.cmd[0]))
 	os.Stdout.Write(append(b, '\n'))
 	os.Stdout.Close()
 
@@ -301,23 +306,24 @@ func (h *holder) serve() error {
 	go func() { defer pipes.Done(); lastErr <- h.readErr(errR) }()
 	go h.accept(ln)
 
-	state, _ := cmd.Process.Wait()
+	code, by := wait()
 	h.mu.Lock()
 	h.ended = true
+	killed := h.killed
 	h.mu.Unlock()
-	h.tree.Reap() // процесс вышел — его потомки тоже: иначе они держали бы трубы вывода
-	h.unlock()    // замок свободен раньше кадра выхода: следующий запуск не ждёт, пока этот держатель дождётся хозяина
+	left := h.tree.End(killed) // процесс вышел — снятое не держит трубы вывода; оставшиеся сосчитаны
+	h.unlock()                 // замок свободен раньше кадра выхода: следующий запуск не ждёт, пока этот держатель дождётся хозяина
 	alone := make(chan struct{})
 	go h.lonely(alone)
 	go func() {
 		h.drain(&pipes, outR, errR)
-		x := h.exitOf(state, <-lastErr)
+		x := h.exitOf(code, by, left, <-lastErr)
 		h.mu.Lock()
 		x.Seq = h.last + 1
 		h.exit = &x
 		h.cond.Broadcast()
 		h.mu.Unlock()
-		h.line("note", "held_exit", "code", x.Code, "signal", x.Signal)
+		h.line("note", "held_exit", "code", x.Code, "signal", x.Signal, "left", x.Left)
 	}()
 	select {
 	case <-h.over:
@@ -450,23 +456,20 @@ func (h *holder) drain(pipes *sync.WaitGroup, outR, errR *os.File) {
 	}
 }
 
-func (h *holder) exitOf(state *os.ProcessState, stderr string) wire.WireHoldExit {
-	x := wire.WireHoldExit{Stderr: stderr}
+// exitOf — кадр выхода: код или сигнал программы, сколько процессов осталось в её группе ОС, хвост stderr.
+func (h *holder) exitOf(code int, sig string, left int, stderr string) wire.WireHoldExit {
+	x := wire.WireHoldExit{Stderr: stderr, Left: int64(left)}
 	h.mu.Lock()
 	killed := h.killed
 	x.Word = h.word
 	h.mu.Unlock()
-	sig := ""
-	if state != nil {
-		sig = signalOf(state)
-	}
 	if sig == "" && killed {
 		sig = "SIGKILL"
 	}
 	if sig != "" {
 		x.Signal = &sig
-	} else if state != nil {
-		c := int64(state.ExitCode())
+	} else {
+		c := int64(code)
 		x.Code = &c
 	}
 	if sig == "SIGTERM" {
@@ -496,7 +499,7 @@ func (h *holder) signals(sig chan os.Signal) {
 	}
 }
 
-// kill — держатель снимает дерево процесса; вышедший процесс не трогает: номер его группы мог занять другой. Зовётся под мьютексом.
+// kill — держатель снимает группу ОС процесса целиком; после выхода процесса она уже сосчитана и убрана. Зовётся под мьютексом.
 func (h *holder) kill() {
 	if !h.ended {
 		h.killed = true

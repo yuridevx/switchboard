@@ -32,3 +32,6 @@ func waitGone(pid int) {
 func ownSession(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
+
+// standGroup — на Windows группу ОС держателю называть не нужно: задание он создаёт сам.
+func standGroup() (string, func()) { return "", func() {} }

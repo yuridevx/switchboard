@@ -1,0 +1,156 @@
+//go:build windows
+
+package hold
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Эталоны задания Windows. Свойство: программа и потомок, запущенный её первым же действием, числятся в задании — потомков вне задания не
+// бывает; задание создать нельзя или программа в него не вошла — ErrNoGroup, программа не сделала ни шага. Источник: тикет шага 2 потока 3
+// и задача качества keeper-tree-1.
+
+const (
+	kinEnv   = "SB_TREE_TEST"
+	kinLimit = 20 * time.Second
+)
+
+// Подставная программа — сам файл теста: первым действием запускает потомка, называет его номер и ждёт конца ввода.
+func init() {
+	switch os.Getenv(kinEnv) {
+	case "parent":
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), kinEnv+"=child")
+		if err := child.Start(); err != nil {
+			fmt.Println("сбой запуска потомка:", err)
+			os.Exit(3)
+		}
+		fmt.Println(child.Process.Pid)
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "child":
+		r, w, _ := os.Pipe() // живёт, пока его не снимут
+		defer w.Close()
+		r.Read(make([]byte, 1))
+		os.Exit(0)
+	}
+}
+
+// jobPids — номера процессов, которые числятся в задании.
+func jobPids(t *testing.T, job windows.Handle) map[int]bool {
+	var list struct {
+		Assigned, InList uint32
+		Pids             [64]uintptr
+	}
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil); err != nil {
+		t.Fatalf("список процессов задания: %v", err)
+	}
+	in := map[int]bool{}
+	for _, p := range list.Pids[:list.InList] {
+		in[int(p)] = true
+	}
+	return in
+}
+
+// children — номера процессов, чей родитель — этот тест.
+func children(t *testing.T) map[uint32]bool {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(snap)
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	me, got := uint32(os.Getpid()), map[uint32]bool{}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if e.ParentProcessID == me {
+			got[e.ProcessID] = true
+		}
+	}
+	return got
+}
+
+// Программа в задании до своего первого шага: она и её первый потомок числятся в задании; «убей» снимает обоих, задание пусто — left 0.
+func TestProgramBornInJob(t *testing.T) {
+	tree, err := NewTree("", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inR, inW, _ := os.Pipe()
+	outR, outW, _ := os.Pipe()
+	defer inW.Close()
+	defer outR.Close()
+	t.Setenv(kinEnv, "parent")
+	pid, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: inR, Stdout: outW})
+	inR.Close()
+	outW.Close()
+	if err != nil {
+		tree.End(true)
+		t.Fatalf("запуск: %v", err)
+	}
+	line, _ := bufio.NewReader(outR).ReadString('\n')
+	child, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		tree.End(true)
+		t.Fatalf("программа не назвала потомка: %q", line)
+	}
+	if in := jobPids(t, tree.job); !in[pid] || !in[child] {
+		tree.End(true)
+		t.Fatalf("в задании %v; программа %d, её потомок %d — должны числиться оба", in, pid, child)
+	}
+	tree.Kill()
+	wait()
+	if left := tree.End(true); left != 0 {
+		t.Fatalf("после снятия в задании осталось %d", left)
+	}
+	if !WaitGone(pid, kinLimit) || !WaitGone(child, kinLimit) {
+		t.Fatalf("после снятия задания живы: программа %v, потомок %v", Alive(pid), Alive(child))
+	}
+}
+
+// Задание создать нельзя — ErrNoGroup.
+func TestNoJobNoGroup(t *testing.T) {
+	real := createJob
+	defer func() { createJob = real }()
+	createJob = func(*windows.SecurityAttributes, *uint16) (windows.Handle, error) {
+		return 0, windows.ERROR_ACCESS_DENIED
+	}
+	if _, err := NewTree("", "", false); !errors.Is(err, ErrNoGroup) {
+		t.Fatalf("ошибка %v, а должна быть no_group", err)
+	}
+}
+
+// Программа в задание не вошла (задания к запуску уже нет) — ErrNoGroup, её процесса нет: она не сделала ни шага.
+func TestStartOutsideJobRefused(t *testing.T) {
+	tree, err := NewTree("", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	windows.CloseHandle(tree.job)
+	defer func() { tree.job = 0; tree.close() }()
+	before := children(t)
+	t.Setenv(kinEnv, "parent")
+	pid, _, err := tree.Start(Program{Argv: []string{os.Args[0]}})
+	if !errors.Is(err, ErrNoGroup) {
+		Kill(pid)
+		t.Fatalf("запуск с негодным заданием: процесс %d, ошибка %v, а должна быть no_group", pid, err)
+	}
+	for pid := range children(t) {
+		if !before[pid] && Alive(int(pid)) {
+			Kill(int(pid))
+			t.Fatalf("после отказа (%v) остался процесс %d", err, pid)
+		}
+	}
+}
