@@ -1,7 +1,7 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модули аккаунтов, прокси и чата, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -182,8 +182,8 @@ describe("движок agy", () => {
 
   // чьё: факт 2 дек. — с refresh-токеном agy обновляет вход мимо прокси и ломается; устав — вход человека не трогаем. Дизайн «Gemini во флоте», эталон 16
   // чьё: факт 3 дек. — на Windows-машине дев-флота без файла session/new отвечает «Authentication required», с файлом открывает разговор: файл кладётся на любой ОС
-  // чьё: решение совета 3 дек. (дизайн «Пропуск машины не виден соседям») — в записи входа секрет Host для agy; файл — Host: пишется при каждом запуске
-  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; вместо токена — секрет Host, файл пишется при каждом запуске", async () => {
+  // чьё: решение совета 3 дек. (дизайн «Пропуск машины не виден соседям») — в записи входа секрет Host для agy; файл — Host: каждый запуск сверяет его
+  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; вместо токена — секрет Host, чужой текст в файле запуск заменяет", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const login = join(st!.home, "agy", "antigravity-cli", "antigravity-oauth-token");
@@ -199,6 +199,21 @@ describe("движок agy", () => {
     // секрета нет ни в строке запуска agy, ни в строке запуска хука
     const hooks = readFileSync(join(st!.home, "agy", "config", "hooks.json"), "utf8");
     for (const line of [JSON.stringify(st!.agy(CS).args), JSON.stringify(st!.agy("other@laptop").args), hooks]) expect(line).not.toContain(st!.kernel.secret("agy"));
+  });
+
+  // чьё: факт 3 дек. — коробка CI, прогон 47193849206: запуск второй сессии agy переписал запись входа, пока первая её читала, —
+  // первая получила «Authentication required» на session/new. Папка данных общая: файлы в ней запуск соседа не трогает
+  it("запуск второй сессии не трогает файлы папки данных, которые читает первая: запись входа, файл хуков и скрипт хука — те же файлы с тем же временем записи", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const dir = join(st!.home, "agy");
+    const files = [join(dir, "antigravity-cli", "antigravity-oauth-token"), join(dir, "config", "hooks.json"), join(dir, "fleet-hook.mjs")];
+    const stamp = () => files.map((f) => { const s = statSync(f, { bigint: true }); return `${s.ino}:${s.mtimeNs}:${s.size}`; });
+    const before = stamp();
+    await st!.open("other", GEMINI);
+    expect(st!.agy("other@laptop").requests.map((x) => x.method)).toContain("session/new");
+    expect(stamp()).toEqual(before);
+    expect(readdirSync(join(dir, "antigravity-cli")).filter((f) => f.endsWith(".part"))).toEqual([]);
   });
 
   // чьё: устав — «процесс claude умер — один resume»

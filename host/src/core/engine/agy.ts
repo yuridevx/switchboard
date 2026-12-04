@@ -8,7 +8,7 @@
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { AGY, ANTIGRAVITY, attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -56,13 +56,22 @@ process.stdin.on("data", (d) => (s += d)).on("end", async () => {
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
 const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
 
+/** Файл папки данных agy: папка общая на все сессии agy этого Host, и файл в ней в любой миг читает процесс соседней сессии. Запись поверх
+ *  сначала обрезает файл: сосед читал пустую запись входа и отвечал «Authentication required» (коробка CI 3 дек.: запуск второй сессии
+ *  за 27 мс до session/new первой). Поэтому файл с тем же текстом не трогается, а новый текст встаёт переименованием — целиком. */
+function put(file: string, text: string, mode?: number): void {
+  if (existsSync(file) && readFileSync(file, "utf8") === text) return;
+  writeFileSync(`${file}.part`, text, { mode });
+  renameSync(`${file}.part`, file);
+}
+
 /** Файл хуков и скрипт хука в папке данных agy: door — дверь прокси машины для событий. Команда называет Node нынешнего Host: его держит сам Host. */
 function writeHooks(dir: string, door: string): void {
   const script = join(dir, "fleet-hook.mjs");
-  writeFileSync(script, HOOK_SCRIPT);
+  put(script, HOOK_SCRIPT);
   const one = { type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S };
   mkdirSync(join(dir, "config"), { recursive: true });
-  writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
+  put(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
 }
 
 /** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. Вместо токена в ней секрет,
@@ -165,10 +174,8 @@ export function agyEngine(a: AgyOpts): Engine {
       const bin = a.bin() ?? (o.start === "attach" ? "" : undefined);
       if (bin === undefined) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
-      const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
-      // файл — Host: пишется при каждом запуске, доступ — только владельцу
-      writeFileSync(login, JSON.stringify(loginOf(a.secret())), { mode: 0o600 });
-      chmodSync(login, 0o600);
+      // файл — Host: каждый запуск сверяет его с секретом Host, доступ — только владельцу
+      put(join(a.dir, "antigravity-cli", "antigravity-oauth-token"), JSON.stringify(loginOf(a.secret())), 0o600);
       // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
       if (o.proxy) writeHooks(a.dir, `${o.proxy}/agy/hook`);
       const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), ...(o.proxy ? ["--cloud_code_endpoint", `${o.proxy}/agy/${encodeURIComponent(o.callsign)}`] : [])];
