@@ -74,6 +74,12 @@ export class FakeProc extends FakeHeld {
     }
   }
 
+  /** Ответить на initialize, на который процесс молчал (failInit): готовность называет тест. */
+  init(): void {
+    this.failInit = false;
+    this.write({ $: "initialized", pending: [] });
+  }
+
   /** Подождать служебную строку от SDK. */
   next(kind: Wire["$"]): Promise<Wire> {
     return new Promise((res) => {
