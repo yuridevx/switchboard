@@ -1,6 +1,6 @@
 // Эталоны машины дизайна «Ошибки на виду»: беда сессии — строка журнала машины с причиной, и она уходит в ленту сессии.
 // Источник свойства — над каждым эталоном.
-import { TROUBLE_SAMPLES } from "@sb/protocol";
+import { TROUBLE_SAMPLES } from "@sb/protocol/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";

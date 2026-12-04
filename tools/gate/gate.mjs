@@ -13,6 +13,8 @@
 //    двойником модели. Правило видит устройство вызова: поле text у итога хода и сборщик текста textOf в файле проверки.
 // 10. Живая проверка не ждёт страницу ожиданием Playwright (waitFor, waitForFunction, waitForEvent, waitForURL…, expect): у такого
 //    ожидания нет имени, и красный шаг не называет, чего страница не показала. Состояние страницы ждёт t.wait обвязки — с именем.
+// 11. Вход пакета договора для тестов (`@sb/protocol/testing`, папка protocol/testing/) берут только тесты, стенды и моки:
+//    боевой файл его не зовёт — образцы для тестов в сборки Host, служб и страницы не едут.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -90,6 +92,10 @@ const LIVE = [/^tools\/fleet\/live-[^/]+\.(mjs|ts)$/, /^tools\/fleet\/smoke\.ts$
 const PART = [/^(protocol|platform|services|host|proxy|web)\/.*\.test\.tsx?$/, /^(host|proxy|platform)\/test\/.*\.tsx?$/];
 const STAND = [/^host\/stand\//, /^proxy\/stand\//, /^platform\/test\/kit\.ts$/, /^services\/test\/stand\.ts$/, /^web\/src\/mock\//, /^web\/src\/test-clock\.ts$/];
 /** Вызовы, у которых поле timeout — предел ожидания: ожидание элемента или условия и предел самого теста. */
+/** Вход пакета договора для тестов и те, кто вправе его брать: тесты частей, стенды и моки. */
+const TESTING = "@sb/protocol/testing", TESTING_DIR = "protocol/testing/";
+const forTests = (rel) => [...PART, ...STAND].some((re) => re.test(rel));
+
 const WAITS = /^(waitFor\w*|waitUntil|findBy\w+|findAllBy\w+|test|it)$/;
 
 /** Вызовы таймера и свои числа предела в файлах, которые ждут только сигнал: каждое место — строкой с файлом и номером строки.
@@ -247,6 +253,11 @@ export function check(base = root) {
       bad.push(...harnessHooks(rel, text));
       for (const imp of ts.preProcessFile(text, true, true).importedFiles) {
         const name = imp.fileName;
+        if (name === TESTING) {
+          if (!forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);
+          if (pkg !== "protocol" && !ALLOWED[pkg].includes("protocol")) bad.push(`${rel}: ${pkg} не может зависеть от protocol`);
+          continue;
+        }
         if (name.startsWith("@sb/")) {
           const target = name.slice(4).split("/")[0];
           // вход пакета — то, что он сам объявил в exports своего package.json: главный и названные рядом (файловая часть договора — «@sb/protocol/journal»)
@@ -262,6 +273,7 @@ export function check(base = root) {
           bad.push(`${rel}: относительный импорт в чужой пакет ${toRel} — зови @sb/${toPkg}`);
           continue;
         }
+        if (toRel.startsWith(TESTING_DIR) && !rel.startsWith(TESTING_DIR) && !forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);
         const a = moduleOf(pkg, file), b = moduleOf(pkg, to);
         // список модулей (src/modules/index.ts) и тесты пакета собирают модули целиком — это их дело
         const assembles = rel === pkg + "/src/modules/index.ts" || rel.startsWith(pkg + "/test/") || /\.test\.tsx?$/.test(rel);
