@@ -27,7 +27,7 @@ import { type Ctx, type Env, type Module, type Outside, handle } from "../../env
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, next, on, set } from "../clock/contract.ts";
-import { file, fleetRepos } from "../github/contract.ts";
+import { file, fleetRepos, merged } from "../github/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import { lineKey, lineOf, linesOf } from "./lines.ts";
 
@@ -585,6 +585,8 @@ function barred(id: string, was: Pick<Stored, "state" | "session">, by: string, 
   if (was.state === "work" && !(kindOf(by) === "session" && was.session === by)) return new Refusal("bad_state", `тикет ${id} — work: тикет в работе передаёт сессия, которая его ведёт; остальным — тикет в очереди, спящий или вставший`);
   return null;
 }
+/** PR в заметке сдачи: «PR #340» или адрес …/pull/340. */
+const PR = /\bPR\s*#(\d+)|\/pull\/(\d+)/gi;
 const ACTS: TicketAct[] = ["verdict", "resume", "drop", "assign"];
 
 /** Правки одного тикета от одного автора. Каждая проходит, только если тикет всё ещё в том же состоянии; заметка — той же пачкой.
@@ -1038,6 +1040,11 @@ export const factory: Module = {
             ctx.after(trail(ctx.env, w, ctx.fleet, project, was, "unread", by, "", { notes: fresh.length }));
             throw new Refusal("unread", `к тикету ${i.ticket} пришли заметки, которых ты ещё не видела. Учти их и сдай снова.\n${pack(i.ticket, fresh)}`);
           }
+        }
+        // «сдал» сессии поста, который сдаёт работу PR: каждый PR, названный в заметке сдачи, слит — иначе тикет сдан, а работа в main не попала
+        const repo = i.verdict === "done" && kindOf(by) === "session" && !rule ? def && postOf(def.posts, by)?.post.pr : undefined;
+        if (repo) for (const pr of new Set([...note.matchAll(PR)].map((m) => Number(m[1] ?? m[2])))) {
+          if (!(await merged(ctx, repo, pr))) throw new Refusal("not_merged", `PR #${pr} не слит — усыпи тикет до слияния`);
         }
         // «сдал» сессии ждёт проверяющих её работы: сначала проверки события «сдал», потом — есть ли у тикета проверки без итога.
         // Проверка встала — тикет встаёт следом; идут — спит с отложенным «сдал»; тикет самой проверки никто не проверяет

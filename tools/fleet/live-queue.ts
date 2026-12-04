@@ -11,8 +11,9 @@
 //    он у той же сессии, а встав второй раз, ждёт человека.
 // 7. Предмет: у поста «по предмету» тикет того же предмета идёт в тот же разговор, перед тикетом другого предмета разговор начинается заново.
 // 8. Уборка сессии: определение без второй сессии поста (соседняя папка кусочка) останавливает её; её тикет в работе возвращается в очередь и уходит первой.
+// 9. Слияние PR: пост сдаёт работу PR — «сдал» с открытым PR в заметке отказан (not_merged), тикет в работе; со слитым — принят.
 // Шаги сессий — сценарии хода (tools/fleet/turn.mjs). Проверка ждёт состояние тикета, а не время: что сессия занята, держит её же шаг без вердикта.
-import { REPO } from "../box/github.mjs";
+import { PR_MERGED, PR_OPEN, REPO } from "../box/github.mjs";
 import { DESK, FOLDER, FOLDER_ONE, GATE, LANE, PAIR, PAIR_SIZE, POSTS, PROJECT, WATCH } from "../box/queue.mjs";
 import { answerOf, check, dropTicket } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
@@ -148,6 +149,21 @@ await check(async (t) => {
     // отказ вердикта не записал: вердикт у тикета один — принятый
     if (verdict(closed)?.by !== desk || verdict(closed)?.text !== "второй" || notes.filter((n) => n.verdict).length !== 1 || !notes.some((n) => n.by === ".hooks" && n.text === "second")) throw new Error(`вердикт не тот: ${JSON.stringify(notes.map((n) => [n.by, n.verdict, n.text.slice(0, 30)]))}`);
     return `${e}: первый «сдал» — отказ unread с заметкой входа, тикет в работе; «сдал» следующим ходом принят`;
+  });
+
+  await t.step("слияние PR: «сдал» поста, который сдаёт работу PR, с открытым PR в заметке отказан; со слитым — принят", async () => {
+    // «сдал» с отказом — последний вызов хода; фоновая работа до него держит тикет в работе без напоминания
+    const e = await make(DESK, "Работа с PR", { text: turn(tool("Bash", { command: "sleep 600", run_in_background: true }), tool(SET, { ticket: "{id}", verdict: "done", note: `PR #${PR_OPEN} открыт` }), say("отказано")) });
+    await busy(e);
+    const post = owned.get(desk);
+    const first = answerOf((await post.after(e)).records, "ticket_set");
+    if (!first.refused || !first.text.includes("not_merged") || !first.text.includes(`PR #${PR_OPEN} не слит`)) throw new Error(`«сдал» с открытым PR не отказан: ${first.text.slice(0, 300)}`);
+    const kept = await one(e);
+    if (kept.state !== "work" || kept.session !== desk || (kept.notes ?? []).some((n) => n.verdict)) throw new Error(`после отказа тикет — ${kept.state}${kept.session ? ` у ${kept.session}` : ""}`);
+    const second = answerOf((await post.turn(done(`PR #${PR_MERGED} слит`, e))).records, "ticket_set");
+    if (second.refused) throw new Error(`«сдал» со слитым PR не принят: ${second.text.slice(0, 300)}`);
+    await reach(e, "«сдал» со слитым PR принят", (x) => x.state === "done");
+    return `${e}: PR #${PR_OPEN} открыт — отказ not_merged, тикет в работе; PR #${PR_MERGED} слит — сдан`;
   });
 
   await t.step("ожидание тикета: сессия усыпляет свой тикет до итога чужого и берёт следующий; итог будит спящий — он идёт той же сессии", async () => {
