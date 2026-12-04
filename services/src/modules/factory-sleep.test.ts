@@ -270,3 +270,34 @@ describe("фабрика: круг ожидания", () => {
     expect(await one(s, b)).toMatchObject({ state: "wait", after: [a] });
   });
 });
+
+describe("фабрика: итог тикета заведшей сессии", () => {
+  /** Итоги, ушедшие сессии сообщением: кому и текст. */
+  const told = (s: Stand) => sent(s, "notice").map((f) => ({ to: f.to, kind: f.kind, text: f.text as string }));
+  // эталон 76 — чьё: слово владельца 5 дек. 2026 («да в фабрику разрешаю»); факт — code-s1-contract завела тикеты 98–120 не со своего тикета: ни один итог ей не пришёл
+  it("76 · тикет без родителя: «сдал», «вернул» и «стоп» приходят заведшей сессии сообщением result — номер, название, вердикт, заметка; с родителем, себе и от человека — не шлётся", async () => {
+    const { s } = await applied();
+    // cto без тикета в работе заводит тикет кодерам: родителя нет
+    const t = await makeAs(s, "cto@laptop", "coders", "Срез 2");
+    expect((await one(s, t)).parent).toBeUndefined();
+    await as(s, "coders@laptop", "ticket.set", { ticket: t, verdict: "back", note: "нет входных данных" });
+    expect(told(s)).toEqual([{ to: "cto@laptop", kind: "result", text: `Тикет ${t}: Срез 2\n${t} возвращён: нет входных данных` }]);
+    await as(s, "coders@laptop", "ticket.set", { ticket: t, verdict: "done", note: "PR #7 слит" });
+    expect(told(s).at(-1)).toEqual({ to: "cto@laptop", kind: "result", text: `Тикет ${t}: Срез 2\n${t} сдан: PR #7 слит` });
+    const stuck = await makeAs(s, "cto@laptop", "coders", "Срез 3");
+    await as(s, "coders@laptop", "ticket.set", { ticket: stuck, verdict: "stop", note: "какой ключ брать?" });
+    expect(told(s).at(-1)).toEqual({ to: "cto@laptop", kind: "result", text: `Тикет ${stuck}: Срез 3\n${stuck} встал: какой ключ брать?` });
+    expect(told(s).length).toBe(3);
+    // с родителем итог лёг в него заметкой; тикет самой себе и тикет человека сообщения не дают
+    const up = await make(s, "cto", "Двенадцатый");
+    const child = await makeAs(s, "cto@laptop", "coders", "Блокер");
+    expect(await one(s, child)).toMatchObject({ parent: up });
+    await as(s, "coders@laptop", "ticket.set", { ticket: child, verdict: "done" });
+    await as(s, "cto@laptop", "ticket.set", { ticket: up, verdict: "done" });
+    s.state.sessions = [{ callsign: "coders@laptop", state: "idle", spec: { name: "coders", cwd: "~/work/coders", project: "site" }, by: "~yuri@example.com", since: 1 }];
+    const own = ((await as(s, "coders@laptop", "ticket.new", { project: "site", to: "coders@laptop", for: "1h", title: "Себе" })).result as { id: string }).id;
+    expect(await one(s, own)).toMatchObject({ state: "work", session: "coders@laptop" });
+    await as(s, "coders@laptop", "ticket.set", { ticket: own, verdict: "done" });
+    expect(told(s).length).toBe(3);
+  });
+});

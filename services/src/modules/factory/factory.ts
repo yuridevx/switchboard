@@ -291,7 +291,16 @@ async function bounce(env: Env, w: Outside, fleet: string, project: string, def:
   return true;
 }
 
-/** Итог тикета — тем, кому он нужен: тикету, с которого этот заведён, и тикетам, которые его ждут; каждому — одна заметка. Ждущий,
+/** Итог тикета без родителя — сессии, которая его завела, одним сообщением, как итог хода ведомого: у неё нет тикета, куда он лёг бы
+ *  заметкой. Не зовём саму исполнительницу, человека (он видит страницу) и автора события правила (ему замечания идут своим путём).
+ *  Сессии уже нет — строка журнала. */
+async function tell(w: Outside, fleet: string, project: string, s: Stored, text: string): Promise<void> {
+  if (s.rule || kindOf(s.by) !== "session" || s.by === s.session || s.by === s.dest || s.by === runOf(s)?.s) return;
+  const r = await toMachine(w, fleet, newId("t"), { type: "notice", to: s.by, kind: "result", text: `Тикет ${idOf(project, s.n)}: ${s.title}\n${text}` });
+  if (!r.ok) w.log.warn("итог тикета заведшей сессии не ушёл", { module: NAME, fleet, project, ticket: idOf(project, s.n), to: s.by, why: r.why });
+}
+
+/** Итог тикета — тем, кому он нужен: сессии, которая завела его не с тикета, тикету, с которого этот заведён, и тикетам, которые его ждут; каждому — одна заметка. Ждущий,
  *  у которого итог есть у всех названных, просыпается; ждущий с отложенным «сдал» закрывается словом своей сессии, а не «чистый» исход
  *  возвращает или ставит его сразу. Ответ — есть ли что раздать. */
 async function report(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, s: Stored, text: string, now: number, outcome: Outcome = "clean"): Promise<boolean> {
@@ -301,7 +310,9 @@ async function report(env: Env, w: Outside, fleet: string, project: string, def:
     ["DELETE FROM waits WHERE blocker = ? RETURNING n", s.n],
   ]);
   const waiting = (got[1] as unknown as { n: number }[]).map((x) => x.n);
-  const to = [...new Set([...(got[0] as unknown as { n: number }[]).map((x) => x.n), ...waiting])];
+  const parents = (got[0] as unknown as { n: number }[]).map((x) => x.n);
+  if (!parents.length) await tell(w, fleet, project, s, text);
+  const to = [...new Set([...parents, ...waiting])];
   if (!to.length) return false;
   await d.batch(to.map((n): Op => ["INSERT INTO notes (n, at, by, verdict, text) VALUES (?, ?, ?, NULL, ?)", n, now, FACTORY, text]));
   let woke = false;
@@ -538,6 +549,8 @@ async function settle(env: Env, w: Outside, fleet: string, project: string, def:
     await report(env, w, fleet, project, def, s, `${id} встал: ${s.why ?? ""}`, now, "fell");
   }
   if (s.state === "done" && was?.state !== "done") await report(env, w, fleet, project, def, s, `${id} ${s.dropped ? "снят" : "сдан"}${note ? `: ${note}` : ""}`, now, bad ? "bad" : "clean");
+  // возврат в очередь — тоже вердикт: родительскому тикету он не итог, а заведшая сессия иначе о нём не узнает
+  if (move === "back" && s.state === "ready" && !(await db(env, fleet, project).first("SELECT 1 FROM parents WHERE n = ?", s.n))) await tell(w, fleet, project, s, `${id} возвращён${note ? `: ${note}` : ""}`);
   await run(env, w, fleet, project, trace);
 }
 
