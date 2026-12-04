@@ -52,6 +52,8 @@ export function fileDial(file: string): Dial {
 export type ProxyLink = {
   /** Адрес двери вызовов посредника; канала нет — undefined. */
   door(): string | undefined;
+  /** Канал открыт: исполняется сразу, если он есть, иначе — когда откроется. После обрыва — новое ожидание. */
+  open(): Promise<void>;
   /** Первая попытка открыть канал кончилась: открыт он или нет — говорит door(). */
   tried: Promise<void>;
   /** Запрос договора посреднику с пределом. Канала нет — отказ no_proxy. */
@@ -66,12 +68,15 @@ export function proxyLink(o: { dial: Dial; clock: Clock; log: Logger; opened(): 
   /** причина, с которой канал не открывается: строка журнала — на перемену, а не на каждую попытку */
   let down = "";
   const pending = new Map<string, (r: Reply) => void>();
+  let up = () => {};
+  let open = new Promise<void>((r) => (up = r));
   let first = () => {};
   const tried = new Promise<void>((r) => (first = r));
 
   function lost(why: string): void {
     wire = null;
     door = undefined;
+    open = new Promise<void>((r) => (up = r));
     for (const [id, done] of [...pending]) done({ type: "reply", id, ok: false, error: "no_proxy", why: `канал с посредником оборвался: ${why}` });
     if (stopped) return;
     o.log.warn("proxy_closed", { why: `канал с посредником закрыт: ${why} — вызовы сессий идут, Host подключается заново` });
@@ -93,6 +98,7 @@ export function proxyLink(o: { dial: Dial; clock: Clock; log: Logger; opened(): 
       door = mine.door;
       down = "";
       o.log.info("proxy_open", { why: `канал с посредником открыт, дверь ${door}` });
+      up();
       o.opened();
     } catch (e) {
       const why = (e as Error).message;
@@ -107,6 +113,7 @@ export function proxyLink(o: { dial: Dial; clock: Clock; log: Logger; opened(): 
 
   return {
     door: () => door,
+    open: () => open,
     tried,
     async call(def, input) {
       const w = wire;
