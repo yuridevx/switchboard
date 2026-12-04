@@ -90,8 +90,6 @@ function translator(sent: (id: string) => boolean, now: () => number) {
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
   return {
-    /** Ядро прервало ход: его конец — «прерван», а не ошибка. */
-    interrupt: (): void => t.interrupt(),
     step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[] } {
       const init = m?.type === "system" && m.subtype === "init";
       // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
@@ -257,14 +255,10 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
           }
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),
-        interrupt: async () => {
-          t.interrupt();
-          await q.interrupt();
-        },
+        interrupt: () => q.interrupt(),
         close: () => q.close(),
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
-          if (name === "interrupt") t.interrupt();
           return q[name](...args);
         },
         async act(method, args) {
@@ -279,7 +273,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             return formed(method, {});
           }
           const [name, reply] = ACTIONS[method];
-          if (method === "interrupt") t.interrupt();
           return formed(method, reply(await run(name, ...args)));
         },
         async tune({ mode, ...flags }) {
