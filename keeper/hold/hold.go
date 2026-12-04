@@ -229,7 +229,7 @@ func (h *holder) line(kind, ev string, kv ...any) { h.j.Write(h.record(kind, ev,
 
 func (h *holder) serve() error {
 	// первым шагом, до строки о себе: держатель уходит из группы ОС того, кто его запустил
-	group := os.Getenv("SB_CGROUP")
+	group := os.Getenv(groupEnv)
 	if err := Settle(group); err != nil {
 		return err
 	}

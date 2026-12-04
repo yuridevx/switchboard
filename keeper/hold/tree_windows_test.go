@@ -58,11 +58,11 @@ func init() {
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	case "settler": // называет себя после Settle: номер — того процесса, что остался жить
-		if err := Settle(""); err != nil {
+		if err := Settle(os.Getenv(groupEnv)); err != nil {
 			fmt.Println("сбой ухода из задания:", err)
 			os.Exit(3)
 		}
-		fmt.Println(os.Getpid(), os.Getenv(settledEnv) == "")
+		fmt.Println(os.Getpid(), os.Getenv(groupEnv) == "")
 		fallthrough
 	case "child":
 		r, w, _ := os.Pipe() // живёт, пока его не снимут
@@ -190,6 +190,7 @@ func hostTree(t *testing.T, tree *Tree) (pid, plain, settler int, wait func() (i
 	outR, outW, _ := os.Pipe()
 	t.Cleanup(func() { inW.Close(); outR.Close() })
 	t.Setenv(kinEnv, "host")
+	t.Setenv(groupEnv, "") // группу программе называет запуск (--detach-children) в окружении держателя — после эталона его вернуть
 	pid, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: inR, Stdout: outW, Stderr: outW})
 	inR.Close()
 	outW.Close()
@@ -212,11 +213,18 @@ func hostTree(t *testing.T, tree *Tree) (pid, plain, settler int, wait func() (i
 
 // Задание отпускает (--detach-children): держатель-потомок после Settle жив и в задании не числится, обычный потомок числится; «убей»
 // снимает программу и обычного потомка — left 0, держатель живёт. Источник: тикет pmx6r0757-382 — потомок Host держал папку флота после
-// снятия Host, потому что задание отпускало всех.
+// снятия Host, потому что задание отпускало всех. Задание выход не разрешает никому: иначе из него выходят и потомки программ
+// MSYS (замер тикета pmx6r0757-351: потомок sh из Git for Windows в задании с разрешённым выходом не числится и переживает «убей»).
 func TestSettledHolderLeavesJob(t *testing.T) {
 	tree, err := NewTree("", "", true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	err = windows.QueryInformationJobObject(tree.job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+	if err != nil || info.BasicLimitInformation.LimitFlags&(windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK|windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) != 0 {
+		tree.End(true)
+		t.Fatalf("задание разрешает выход при запуске: признаки %#x, ошибка %v", info.BasicLimitInformation.LimitFlags, err)
 	}
 	pid, plain, settler, wait, _ := hostTree(t, tree)
 	if in := jobPids(t, tree.job); !in[pid] || !in[plain] || in[settler] {
@@ -236,7 +244,8 @@ func TestSettledHolderLeavesJob(t *testing.T) {
 	}
 }
 
-// Задание выход не разрешает: Settle работает как есть — держатель остаётся в задании тем же процессом и снимается вместе с ним.
+// Группа не названа (программа без --detach-children): Settle работает как есть — держатель остаётся в задании тем же процессом и снимается
+// вместе с ним.
 func TestSettleStaysWhenJobForbids(t *testing.T) {
 	tree, err := NewTree("", "", false)
 	if err != nil {
