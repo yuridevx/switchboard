@@ -66,7 +66,8 @@ export const KeeperState = z.object({
   plan: z.int().optional(),
   pid: z.int().optional(),
   parts: z.array(MachinePartStatus).optional(),
-  /** rev последнего плана, который Keeper прошёл до конца: что из него встало, говорят parts */
+  /** rev последнего плана, все части которого встали при этом запуске Keeper: Host этого плана сказал «готов». После перезапуска Keeper
+   *  её нет, пока он не исполнит план снова */
   rev: z.int().optional(),
 });
 

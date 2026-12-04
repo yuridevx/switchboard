@@ -31,7 +31,8 @@ export const buildsDeploy = request("builds.deploy", {
 /** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма — в договоре машины (wire.ts). */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional() }),
+  // parts — Keeper читает план с частями: признак живой, в самом вопросе. Читает его каталог шага 4 потока 2 (тикет pmx6r0757-53)
+  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional(), parts: z.boolean().optional() }),
   output: Plan.nullable(),
 });
 
