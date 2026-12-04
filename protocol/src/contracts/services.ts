@@ -8,14 +8,13 @@ import { Plan, ProgramName, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
 
-const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 /** Файл сборки. Файл части машины (сборка с частями) называет ещё отпечаток кода части (print) и сборку, в которой он собран (build):
  *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, которые нужны части host.
  *  Имя говорит, чей файл: host.tgz — часть host, keeper-<ос>-<процессор>[.exe] — часть keeper под свою систему. */
-export const BuildFile = z.object({ name: z.string(), sha256: z.string(), size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
+export const BuildFile = z.object({ name: z.string(), sha256: Hash, size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
 export type BuildFile = z.infer<typeof BuildFile>;
 /** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
-export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Sha256, size: z.number() });
+export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Hash, size: z.number() });
 export type BuildProgram = z.infer<typeof BuildProgram>;
 /** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки с частями. */
 export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()), parts: z.array(BuildFile).optional() });
@@ -51,7 +50,7 @@ export const buildsPlan = request("builds.plan", {
 /** Ссылка на файл плана с частями — файл части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
 export const buildsLink = request("builds.link", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ sha256: Sha256 }),
+  input: z.object({ sha256: Hash }),
   output: z.object({ url: z.string() }),
 });
 

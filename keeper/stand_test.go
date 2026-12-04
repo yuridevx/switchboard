@@ -842,9 +842,15 @@ func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[
 	old := func(p map[string]any) map[string]any {
 		return map[string]any{"url": f.srv.URL + "/files/" + p["sha256"].(string), "sha256": p["sha256"]}
 	}
-	node := f.put(nodeArchive()) // программа node стенда — в каждом плане: её называет часть host, которой тест node не дал
-	node["name"], node["version"] = "node", "1"
-	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": append(programs, node)}
+	// программа node стенда — в плане, когда её называет часть host: тест своей node части не дал
+	for _, n := range host["needs"].([]any) {
+		if need := n.(map[string]any); need["name"] == "node" && need["version"] == "1" {
+			node := f.put(nodeArchive())
+			node["name"], node["version"] = "node", "1"
+			programs = append(programs, node)
+		}
+	}
+	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": programs}
 }
 
 // linked — сколько раз просили ссылку по этому отпечатку.

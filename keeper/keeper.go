@@ -380,7 +380,15 @@ func (k *Keeper) run(p plan) bool {
 		if k.selfUpdate(p.Build, p.Keeper) {
 			return true
 		}
-		k.fault("plan_old", "build", p.Build, "why", "план без частей: Keeper этой сборки исполняет только планы с частями — части машины не тронуты")
+		why := "план без частей: Keeper этой сборки исполняет только планы с частями — части машины не тронуты"
+		k.locked(func() {
+			if k.selfWhy != "" && !k.selfWaits {
+				// Keeper сборок до команды check новым файлом не встаёт: возврат на такую сборку этим путём невозможен
+				why += "; свой файл на Keeper этой сборки не подменён (" + k.selfWhy + ") — Keeper без команды check так не ставится, возврат на такую сборку невозможен"
+			}
+		})
+		k.fault("plan_old", "build", p.Build, "why", why)
+		k.ledger("host.failed", fmt.Sprintf("сборка %d — %s", p.Build, why), map[string]any{"build": p.Build})
 		return false
 	}
 	// остальное встало; Host этой цели запущен: уже сказал «готов» — ревизия исполнена, ещё нет — её назовёт его «готов» (said).

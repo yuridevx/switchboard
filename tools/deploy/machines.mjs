@@ -58,6 +58,7 @@ export function behind(state, row, want) {
 /** Довести новую сборку до машин флота. remake — части (host, keeper), которые собрать заново, хотя код не менялся.
  *  Итог: номер сборки и номер отката, ревизия назначения, части сборки; сколько сессий было, какие пропали и какие упали.
  *  Сборка не собралась, машина назвала сбой части или машины не встали за предел — ошибка с причиной; судьбу сессий решает тот, кто звал. */
+/** Закреплённые на другой сборке названы в итоге поимённо: на новую сборку они не встали, и шаг их не ждал. */
 export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   const call = fleetMust(fleet, device), ask = fleetCall(fleet, device);
   const catalog = await call("builds.list");
@@ -77,6 +78,7 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   // машину, закреплённую на другой сборке, тоже: ей назначена не эта
   const { told, rev } = await call("builds.deploy", { build });
   const waited = told.filter((m) => (catalog.pins[m] ?? build) === build);
+  const pinned = Object.entries(catalog.pins).filter(([, b]) => b !== build).map(([machine, b]) => ({ machine, build: b }));
   const want = { rev, ...parts };
   for (const end = Date.now() + ROLL_MS; ; await sleep(2000)) {
     const rows = (await call("fleet.list")).machines;
@@ -100,11 +102,11 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
     failed = [...was.keys()].filter((c) => now.get(c) === "failed" && was.get(c) !== "failed");
     if (!lost.length || Date.now() > end) break;
   }
-  return { build, back: catalog.stable, told, rev, parts, was: was.size, lost, failed };
+  return { build, back: catalog.stable, told, waited, pinned, rev, parts, was: was.size, lost, failed };
 }
 
 /** Итог шага одной строкой. */
-export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}; Host сборки ${r.parts.host.build}, Keeper сборки ${r.parts.keeper.build}) на ${r.told.join(", ") || "ни одной: служб машин на связи нет"}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
+export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}; Host сборки ${r.parts.host.build}, Keeper сборки ${r.parts.keeper.build}) на ${r.waited.join(", ") || "ни одной: служб машин на связи нет"}${r.pinned.length ? `; закреплены на другой сборке и не тронуты: ${r.pinned.map((p) => `${p.machine} — ${p.build}`).join(", ")}` : ""}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [fleet, device] = process.argv.slice(2);

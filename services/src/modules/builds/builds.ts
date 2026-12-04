@@ -62,7 +62,7 @@ export const builds: Module = {
     }),
 
     handle(buildsUpload, async (i, ctx) => {
-      for (const f of i.files) if (f.print !== undefined && (f.build === undefined || !/^[0-9a-f]{64}$/.test(f.sha256))) throw new Refusal("bad_input", `файл части ${f.name}: нужны сборка, где он собран, и sha256 содержимого`);
+      for (const f of i.files) if (f.print !== undefined && f.build === undefined) throw new Refusal("bad_input", `файл части ${f.name}: нужна сборка, где он собран`);
       // сборка, её отпечаток и новые программы — одной записью
       await db(ctx.env, ctx.fleet).batch([
         ["INSERT OR REPLACE INTO builds (build, at, sha, note, files) VALUES (?, ?, ?, ?, ?)", i.build, Date.now(), i.commit ?? null, i.note ?? null, JSON.stringify(i.files)],
