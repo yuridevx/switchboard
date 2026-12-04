@@ -96,7 +96,14 @@ jobs:
       - run: |
           file=$(node tools/box/agy.mjs "$RUNNER_TEMP/agy")
           echo "SB2_BOX_AGY=$file" >> "$GITHUB_ENV"
-      - run: node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
+      # группа ОС коробки — записываемая пользователю раннера: в ней живут коробка и её Keeper, под ней держатель ведёт группы программ.
+      # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
+      - run: |
+          sudo mkdir /sys/fs/cgroup/sb-box
+          sudo chown -R "$USER" /sys/fs/cgroup/sb-box
+          echo $$ | sudo tee /sys/fs/cgroup/sb-box/cgroup.procs
+          cat /proc/self/cgroup
+          node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
         env:
           SB2_BOX_CH: http://default:box@127.0.0.1:8123
           SB2_SHARD: ${{ matrix.shard }}

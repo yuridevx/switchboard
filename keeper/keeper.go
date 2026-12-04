@@ -32,6 +32,7 @@ type Options struct {
 	// старт; замер шага 1 на дев-флоте: от запуска процесса до «готов» не больше 475 мс.
 	Ready time.Duration
 	Self  func() (string, error)
+	Group string // папка группы ОС Keeper; пусто — своя, из /proc/self/cgroup
 }
 
 func (o *Options) defaults() {
@@ -47,6 +48,9 @@ func (o *Options) defaults() {
 	}
 	if o.Self == nil {
 		o.Self = os.Executable
+	}
+	if o.Group == "" {
+		o.Group = ownGroup()
 	}
 }
 
@@ -158,6 +162,7 @@ func (k *Keeper) Run() {
 		}
 		k.selfSha, _ = fileSha(me)
 	}
+	k.sweepGroups()
 	saved, ok := k.savedPlan()
 	if ok {
 		k.next = &saved
