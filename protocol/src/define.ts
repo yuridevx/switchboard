@@ -35,10 +35,16 @@ export interface RequestDef<I = unknown, O = unknown> {
   output: z.ZodType<O>;
 }
 
+/** Кадр договора: имя, хозяин и форма — тип P. Схемы у кадра нет: его шлёт своя часть, приёмник форму не сверяет. */
 export interface FrameDef<P = unknown> {
   kind: "frame";
   name: string;
   owner: string;
+  /** форма кадра — только тип, значения нет */
+  readonly form?: P;
+}
+/** Кадр с границы доверия: приёмник сверяет его схемой payload. Схема есть только у кадра, чей приёмник её зовёт. */
+export interface CheckedFrameDef<P = unknown> extends FrameDef<P> {
   payload: z.ZodType<P>;
 }
 
@@ -60,7 +66,9 @@ export function request<I, O>(
   return add({ kind: "request", name, ...d });
 }
 
-export function frame<P>(name: string, d: { owner: string; payload: z.ZodType<P> }): FrameDef<P> {
+export function frame<P>(name: string, d: { owner: string; payload: z.ZodType<P> }): CheckedFrameDef<P>;
+export function frame<P>(name: string, d: { owner: string }): FrameDef<P>;
+export function frame<P>(name: string, d: { owner: string; payload?: z.ZodType<P> }): FrameDef<P> {
   return add({ kind: "frame", name, ...d });
 }
 
