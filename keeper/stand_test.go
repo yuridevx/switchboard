@@ -364,8 +364,8 @@ type fleet struct {
 	srv   *httptest.Server
 	b     *bell
 	mu    sync.Mutex
-	plan  any // ответ builds.plan; nil — null
-	revs  int // ревизия последнего плана стенда
+	plan  any               // ответ builds.plan; nil — null
+	revs  int               // ревизия последнего плана стенда
 	names map[string]string // отпечаток архива Host → имя, которым его называет тест
 	files map[string][]byte
 	// что видел флот

@@ -67,7 +67,9 @@ func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	target, tn := keeperFile(t, was)
 	next, _ := os.ReadFile(self())
 	old := func(keeper []byte) map[string]any {
-		s.f.locked(func() { s.f.files["keeper-old"], s.f.files["host-old"] = keeper, tgz(map[string]string{"src/main.ts": "ok\n"}) })
+		s.f.locked(func() {
+			s.f.files["keeper-old"], s.f.files["host-old"] = keeper, tgz(map[string]string{"src/main.ts": "ok\n"})
+		})
 		return map[string]any{"build": 5, "host": map[string]any{"url": s.f.srv.URL + "/files/host-old", "sha256": sha(s.f.files["host-old"])},
 			"keeper": map[string]any{"url": s.f.srv.URL + "/files/keeper-old", "sha256": sha(keeper)}}
 	}

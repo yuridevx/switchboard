@@ -60,7 +60,7 @@ func (k *Keeper) programFile(n need) string {
 var errNoLink = errors.New("файла нет на диске, и ссылку взять неоткуда")
 
 // installHost — сборка плана готова на диске: что лежит с нужным отпечатком, не качается; иначе архив потоком на диск, сверка, распаковка,
-// npm ci. План без sha256 архива не исполняется: метка на диске сверяется только с ним. Архив на диске не остаётся.
+// План без sha256 архива не исполняется: метка на диске сверяется только с ним. Архив на диске не остаётся.
 func (k *Keeper) installHost(build int, f planFile) (string, error) {
 	if f.Sha256 == "" {
 		return "", fmt.Errorf("download_failed: в плане нет sha256 архива Host %d", build)

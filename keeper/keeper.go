@@ -23,7 +23,7 @@ import (
 
 // Options — пределы; ноль — как в работе.
 type Options struct {
-	Stop       time.Duration // выход Host после «закрой ввод» и после «убей», npm ci сборки, проверка нового файла keeper
+	Stop       time.Duration // выход Host после «закрой ввод» и после «убей», проверка нового файла keeper
 	Check      time.Duration // ответ проверки новой сборки Host (--check) до остановки прежней
 	PlanWait   time.Duration // ответ флота на вопрос о плане
 	Ping       time.Duration // ping соединения; нет ответа к следующему — соединение мёртвое
