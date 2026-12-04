@@ -75,6 +75,13 @@ test("доли: каждая выбранная строка попадает р
 });
 
 // чьё: решение ведущей 3 дек. — модель проверок движка agy меняется одной настройкой; незаданная переменная CI приходит пустой строкой
+// чьё: факт — 10 зелёных запусков main 4 дек.: в одной доле с «выкладкой сборки» «часы флота» кончались через 189–194 с от начала списка,
+// потому что подмена Host начинает минуту первого числа машины заново; работа этой доли — до 300 с при пределе 420
+test("коробка Linux, две доли: «часы флота» идут не в той доле, где «выкладка сборки» подменяет Host", () => {
+  const share = (name) => [1, 2].find((shard) => names(select(list, { place: BOX, shard, shards: 2, lacks: boxLacks })).includes(name));
+  assert.notEqual(share("часы флота"), share("выкладка сборки"));
+});
+
 test("модель движка agy: из SB2_AGY_MODEL; пустая строка — умолчание, а не имя модели", async () => {
   const { execFileSync } = await import("node:child_process");
   const models = (value) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
