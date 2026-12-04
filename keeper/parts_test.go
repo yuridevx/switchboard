@@ -63,7 +63,7 @@ func TestPartFallenDuringPlanStillNamesRevision(t *testing.T) {
 	k := s.start()
 	s.until("Host готов, посредник взял порт и ещё не «готов»", func() bool { return partIs(k, "ready")() && s.f.saidN("proxy ") == 1 })
 	host, asks := hostPart(k), s.f.asksN()
-	hold.Kill(host.Pid)
+	hold.Kill(int(host.Pid))
 	s.until("Keeper увидел выход Host", func() bool { return hostPart(k).Pid != host.Pid })
 	release()
 	s.until("ревизия плана исполнена", func() bool { return stateOf(k).Rev == p["rev"].(int) })

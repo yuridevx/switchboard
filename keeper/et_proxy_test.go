@@ -97,7 +97,7 @@ func TestHostChangeAndFallLeaveProxyAlone(t *testing.T) {
 	s, k, port := proxyStand(t)
 	proxy, host1 := partOf(k, wire.WireMachinePartProxy), hostPart(k)
 	call, pid := callProxy(t, port)
-	if pid != proxy.Pid || proxy.Build != 1 || host1.Pid == proxy.Pid {
+	if int64(pid) != proxy.Pid || proxy.Build != 1 || host1.Pid == proxy.Pid {
 		t.Fatalf("посредник в состоянии Keeper: %+v, а на порту отвечает pid %d", proxy, pid)
 	}
 	same := func(when string) {
@@ -118,7 +118,7 @@ func TestHostChangeAndFallLeaveProxyAlone(t *testing.T) {
 	}
 	s.planned() // барьер: план со сменой Host исполнен целиком
 	same("смена Host")
-	hold.Kill(host2.Pid)
+	hold.Kill(int(host2.Pid))
 	s.until("Host поднят после падения", func() bool { h := hostPart(k); return h.State == "ready" && h.Pid != 0 && h.Pid != host2.Pid })
 	same("падение Host")
 }
@@ -159,7 +159,7 @@ func TestProxyChangeLeavesHostAlone(t *testing.T) {
 	s.planned() // барьер: план со сменой посредника исполнен целиком
 	same("смена посредника")
 	now := partOf(k, wire.WireMachinePartProxy)
-	if _, pid := callProxy(t, port); pid != now.Pid || now.Pid == proxy.Pid {
+	if _, pid := callProxy(t, port); int64(pid) != now.Pid || now.Pid == proxy.Pid {
 		t.Fatalf("после смены посредника: часть %+v, на порту pid %d", now, pid)
 	}
 }
