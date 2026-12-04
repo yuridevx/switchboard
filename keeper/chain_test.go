@@ -203,14 +203,15 @@ func TestLeavingHolderIsAwaitedNotFailed(t *testing.T) {
 	}
 }
 
-// osSilent — рычаг «ОС не отвечает, вышел ли процесс»: на вопрос о процессах, которые назовёт тест, Keeper получает отказ ОС со словом и
-// кодом; asked — сколько раз он о них спросил. Об остальных процессах отвечает ОС.
+// osSilent — рычаг «ОС не отвечает, вышел ли процесс»: на вопрос о процессе, который назвал тест, Keeper получает отказ ОС со словом и
+// кодом; asked — сколько раз он о нём спросил. Об остальных процессах отвечает ОС. Молчит ОС об одном процессе — названном последним:
+// номер вышедшего процесса Windows отдаёт новому, и прежний номер в списке заглушил бы вопрос о живом держателе следующих кругов.
 func osSilent(t *testing.T) (silent func(pid int64), asked func() int) {
 	var mu sync.Mutex
-	pids, n, real := map[int]bool{}, 0, osGone
+	mute, n, real := 0, 0, osGone
 	osGone = func(pid int, d time.Duration) (bool, error) {
 		mu.Lock()
-		quiet := pids[pid]
+		quiet := pid == mute
 		if quiet {
 			n++
 		}
@@ -221,7 +222,7 @@ func osSilent(t *testing.T) (silent func(pid int64), asked func() int) {
 		return false, fmt.Errorf("OpenProcess(pid %d): Access is denied. (код ОС 5)", pid)
 	}
 	t.Cleanup(func() { osGone = real })
-	return func(pid int64) { mu.Lock(); pids[int(pid)] = true; mu.Unlock() }, func() int { mu.Lock(); defer mu.Unlock(); return n }
+	return func(pid int64) { mu.Lock(); mute = int(pid); mu.Unlock() }, func() int { mu.Lock(); defer mu.Unlock(); return n }
 }
 
 // Часть остановлена, кадр выхода получен, запись её держателя ещё на диске: выход подтверждён держателем — об этом процессе ОС не
@@ -255,7 +256,12 @@ func TestExitFrameConfirmsExitWithoutAskingOS(t *testing.T) {
 			t.Fatalf("круг %d: записи уходящего держателя нет на диске: %+v", i, now)
 		}
 		release()
-		s.until("Host запущен заново", func() bool { return s.n("host_start") == i+1 && running(k, 1)() })
+		s.until("Host запущен заново", func() bool {
+			if s.n("host_failed") != 0 { // сбой перезапуска — событие: до срока пакета его не ждём
+				t.Fatalf("круг %d: перезапуск не прошёл: %s", i, journalText(s.home))
+			}
+			return s.n("host_start") == i+1 && running(k, 1)()
+		})
 	}
 	if s.n("host_failed") != 0 || asked() != 0 {
 		t.Fatalf("после %d перезапусков: сбоев %d, вопросов ОС о вышедшем процессе %d: %s", rounds, s.n("host_failed"), asked(), journalText(s.home))
