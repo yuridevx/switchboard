@@ -1,7 +1,6 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
 import { KeeperState } from "../wire.ts";
-import { ProxyRule, RuleScope } from "./rewrite.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -41,16 +40,6 @@ export const accountList = request("account.list", {
 export const keyCheck = request("key.check", {
   owner: "host-proxy", target: "machine",
   input: z.object({ to: MachineAddr, name: z.string() }), output: z.object({ ok: z.boolean(), word: z.string() }),
-});
-
-/* ===== Правила прокси модели (host-proxy) ===== */
-
-/** Проверка правил на тексте тем же движком, что у прокси: страница движок не повторяет. Без rules — правила флота как есть.
- *  flaws — ошибки правил по имени (негодная регулярка); hits — сколько раз сработало каждое. */
-export const rulesTest = request("rules.test", {
-  owner: "host-proxy", target: "machine",
-  input: z.object({ to: MachineAddr, text: z.string(), scope: RuleScope.optional(), model: z.string().optional(), rules: z.array(ProxyRule.partial().extend({ name: z.string() })).optional() }),
-  output: z.object({ after: z.string(), hits: z.record(z.string(), z.number()), flaws: z.record(z.string(), z.string()) }),
 });
 
 /* ===== Профили (host-profiles) ===== */
