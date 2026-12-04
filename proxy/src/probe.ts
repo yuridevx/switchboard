@@ -4,7 +4,7 @@
 // Аккаунт Antigravity называет окна только ответом на запрос квоты: его посредник шлёт сам, токеном аккаунта; лимит запрос не тратит.
 // Когда: обход раз в ROUND_MS и слово Host «обновить лимиты» (тогда — аккаунты, чьи окна старше часа нажатия).
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, GEMINI, LIMIT_WORD, proxyProbe, READ_MS, RUN_MS, within, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, GEMINI, LIMIT_WORD, proxyProbe, fetched, READ_MS, RUN_MS, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
 import { say } from "./fleet.ts";
@@ -30,13 +30,15 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
     going.add(name);
     try {
       const key = await o.keys.take(name), t = o.now();
-      const res = await within(fetch(`${(key.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${key.value}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) }), READ_MS, `Antigravity не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
-      if (res.status === 401) {
+      type Quota = { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
+      // предел — на весь запрос вместе с телом; к пределу и после ответа запрос снят
+      const { status, body: j } = await fetched(fetch, `${(key.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${key.value}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) },
+        async (res) => ({ status: res.status, body: res.ok ? ((await res.json()) as Quota) : undefined }), READ_MS, `Antigravity не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
+      if (status === 401) {
         o.keys.refused(name, key.tail);
         return await o.ladder.report(name, {}, { dead: { tail: key.tail } });
       }
-      if (!res.ok) throw new Error(`Antigravity ответил о квоте ${res.status}`);
-      const j = (await res.json()) as { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
+      if (!j) throw new Error(`Antigravity ответил о квоте ${status}`);
       const fresh: Record<string, LimitWindow> = {};
       for (const b of (j.groups ?? []).flatMap((g) => g.buckets ?? [])) {
         if (typeof b.bucketId !== "string" || typeof b.remainingFraction !== "number") continue;
