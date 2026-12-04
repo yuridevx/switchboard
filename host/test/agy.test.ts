@@ -3,10 +3,12 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ANTIGRAVITY } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
+import { hookScript } from "../src/core/engine/agy.ts";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
@@ -492,6 +494,35 @@ describe("движок agy: точки хода хуками agy", () => {
       expect(c.endsWith(` ${door}`)).toBe(true);
     }
     expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
+  });
+
+  // чьё: устав — «у всех операций должен быть лимит»: запрос хука в дверь — под пределом вместе с телом ответа
+  it.each([
+    ["заголовки не пришли", false],
+    ["заголовки пришли, тело не дочитано", true],
+  ])("хук-команда, дверь молчит (%s) до предела хука: команда вышла сама с пустым ответом", async (_name, headers) => {
+    const silent = createServer((req, res) => {
+      if (headers) res.writeHead(200, { "content-type": "application/json" }), res.write('{"decision":');
+      req.resume();
+    });
+    await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "sb2-hook-")), script = join(dir, "fleet-hook.mjs");
+      mkdirSync(join(dir, "antigravity-cli"));
+      writeFileSync(join(dir, "antigravity-cli", "antigravity-oauth-token"), JSON.stringify({ token: { access_token: "secret" } }));
+      // предел хука здесь — 50 мс: его отсчитывает сама команда, тест ждёт её выход
+      writeFileSync(script, hookScript(50));
+      const child = spawn(process.execPath, [script, `http://127.0.0.1:${(silent.address() as { port: number }).port}/agy/hook`], { stdio: ["pipe", "pipe", "inherit"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stdin.end('{"hook_event_name":"Stop"}');
+      const code = await new Promise<number | null>((r) => child.on("close", r));
+      expect(code).toBe(0);
+      expect(out).toBe("{}");
+    } finally {
+      silent.closeAllConnections();
+      await new Promise((r) => silent.close(r));
+    }
   });
 
   // чьё: находка совета к дизайну «Host и Keeper на диске» — Node приходит планом и лежит по версии, прежняя версия уходит с диска;
