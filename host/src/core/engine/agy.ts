@@ -224,6 +224,8 @@ export function agyEngine(a: AgyOpts): Engine {
       };
       /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. */
       const called = new Set<string>();
+      /** вызовы хода, которые отклонил человек, и его причина: запись результата такого вызова несёт denied и why */
+      const denied = new Map<string, { why?: string }>();
       function tool(u: any): EngineRecord[] {
         const records: EngineRecord[] = [];
         if (typeof u.toolCallId !== "string") return records;
@@ -237,7 +239,8 @@ export function agyEngine(a: AgyOpts): Engine {
             records.push(...out());
           }
         }
-        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}) });
+        const no = u.status === "failed" ? denied.get(u.toolCallId) : undefined;
+        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
@@ -254,6 +257,7 @@ export function agyEngine(a: AgyOpts): Engine {
         busy = false;
         joined = false;
         called.clear();
+        denied.clear();
         pump();
       }
 
@@ -278,7 +282,11 @@ export function agyEngine(a: AgyOpts): Engine {
           if (busy) emit({ state: "busy" });
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
-          if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          if (pick) {
+            // отказ человека дошёл до agy своим вариантом: запись результата этого вызова назовёт его и причину
+            if (answer.behavior === "deny" && "by" in answer && typeof call.toolCallId === "string") denied.set(call.toolCallId, answer.why ? { why: answer.why } : {});
+            return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          }
           emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
           return { outcome: { outcome: "cancelled" } };
         },
