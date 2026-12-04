@@ -142,7 +142,7 @@ func (k *Keeper) program(n need, from []wire.WirePlanProgram) (string, error) {
 	var f planFile
 	for _, p := range from {
 		if p.Name == n.Name && p.Version == n.Version {
-			f = planFile{Sha256: p.Sha256, ask: true}
+			f = asked(p.Sha256)
 		}
 	}
 	if f.Sha256 == "" {
@@ -208,9 +208,9 @@ func (k *Keeper) askLink(what, sha string) (string, error) {
 // fetch — файл по ссылке потоком в dst, sha256 считается на лету. Предел — на простой потока, а не на весь файл. Не скачался или отпечаток
 // не сошёлся — файла на диске нет. В ошибке нет ссылки: её подпись — секрет.
 func (k *Keeper) fetch(what string, f planFile, dst string) error {
-	if f.URL == "" {
+	if f.Url == "" {
 		var err error
-		if f.URL, err = k.askLink(what, f.Sha256); err != nil {
+		if f.Url, err = k.askLink(what, f.Sha256); err != nil {
 			return err
 		}
 	}
@@ -218,7 +218,7 @@ func (k *Keeper) fetch(what string, f planFile, dst string) error {
 	defer cancel()
 	idle := time.AfterFunc(k.o.Download, cancel)
 	defer idle.Stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.Url, nil)
 	if err != nil {
 		return fmt.Errorf("download_failed: GET %s: ссылка не разобрана", what)
 	}
