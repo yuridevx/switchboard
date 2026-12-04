@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, type ChatApi, WINDOW_MS } from "../src/modules/chat/chat.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { crashed, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
+/** прежний Host после подмены: держатели у него общие с новым, останавливается вторым */
+let old: Stand | undefined;
 afterEach(async () => {
   await st?.stop();
-  st = undefined;
+  await old?.stop();
+  st = old = undefined;
 });
 
 const PULT = "pult~yuri@example.com";
@@ -162,6 +165,56 @@ describe("chat", () => {
     await take(2);
     expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с" });
     await end();
+  });
+
+  // чьё: тикет «слово человека не переживает свой ход» (совет группы «модули Host Б»): процесс вышел посреди хода — записи конца хода нет,
+  // следующий ход не считается ходом человека с прежними словами
+  it("ход начал человек, процесс убит и поднят, следующий ход начат не человеком: слова человека в нём нет, ход — не человека", async () => {
+    const m = chat();
+    st = await stand({ modules: [m] });
+    const api = m.api as ChatApi;
+    const CS = "site@laptop";
+    const { s, proc } = await st.open("site");
+    await st.request("message", { to: CS, text: "закреплённое правь: хвост — 3 с" }, PULT);
+    await until(() => proc.inputs.length === 1, "сообщение во вводе");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => api.word(CS) !== null, "ход взял сообщение человека");
+    expect(api.human(CS)).toBe(true);
+
+    proc.exit(1, "упал");
+    await until(() => st!.holders.spawns.filter((x) => x.id === CS).length === 2 && s.state === "idle", "процесс поднят");
+    const next = st.proc(CS);
+    await st.request("message", { to: CS, text: "тикет: поправь закреплённое" }, "docs@server");
+    await until(() => next.inputs.length === 1, "сообщение сессии во вводе");
+    next.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    next.send({ type: "assistant", uuid: "b0", user_message_uuids: [next.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => st!.talk().some((r) => r.kind === "in" && r.from === "docs@server"), "ход взял сообщение сессии");
+    expect(api.word(CS)).toBeNull();
+    expect(api.human(CS)).toBe(false);
+  });
+
+  // чьё: тот же тикет: слова человека — из записи входящего, которую несёт ядро; подмену Host они переживают вместе с очередью ввода
+  it("сообщение человека принято, Host подменён, ход его взял: слово человека несёт его слова", async () => {
+    const CS = "site@laptop";
+    const first = await stand({ modules: [chat()] });
+    const { proc } = await first.open("site");
+    await first.request("message", { to: CS, text: "да, хвост — 3 с" }, PULT);
+    await until(() => proc.inputs.length === 1, "сообщение во вводе");
+    // обрыв — после того как держатель получил подтверждения: неподтверждённое он отдал бы новому хозяину заново
+    await until(() => proc.buffered === 0, "вывод подтверждён хозяином");
+    const m = chat();
+    st = await crashed(first, { modules: [m] });
+    old = first;
+    const api = m.api as ChatApi;
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "idle", "сессия подхвачена новым Host");
+    expect(api.word(CS)).toBeNull();
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => api.word(CS) !== null, "ход взял сообщение человека");
+    expect(api.word(CS)).toEqual({ who: PULT, words: "да, хвост — 3 с" });
+    expect(api.human(CS)).toBe(true);
   });
 
   it("у остановленной сессии сообщение — отказ stopped", async () => {
