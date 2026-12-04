@@ -171,6 +171,9 @@ describe("выпуски: части и программы", () => {
     expect([old.build, old.rev, old.parts, old.programs]).toEqual([412, undefined, undefined, undefined]);
     expect(old.host.url).toContain(`/builds/${s.fleet}/412/host.tgz?`);
     expect((await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result).toMatchObject({ build: 500, parts: [{ name: "keeper" }, { name: "host" }] });
+    // след перехода — в журнале флота: по строке на вопрос без поля, вопрос с полем следа не оставляет
+    const trail = ((await s.ask("ledger.read", { what: "builds.plan" })).result as { events: LedgerEvent[] }).events;
+    expect(trail).toMatchObject([{ machine: "laptop", text: "Keeper машины не читает части: вместо сборки 500 отдан план сборки 412", data: { build: 500, given: 412 } }]);
     await s.ask("builds.deploy", { build: 411, machine: "laptop" });
     for (const q of [{}, { parts: true }]) {
       const pinned = (await s.ask("builds.plan", { os: "linux", ...q }, "klaptop")).result as PlanView;

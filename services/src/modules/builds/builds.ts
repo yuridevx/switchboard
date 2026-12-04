@@ -116,8 +116,10 @@ export const builds: Module = {
       if (!b) throw new Refusal("not_found", `сборки ${build} нет в каталоге`);
       if (parted(filesOf(b)) && !i.parts) {
         // Keeper частей не читает: ему — новейшая сборка без частей, как она записана; её Keeper спросит уже с частями
-        b = await d.first<Stored>(`SELECT * FROM builds WHERE files NOT LIKE '%"print"%' ORDER BY build DESC LIMIT 1`);
+        b = await d.first<Stored>("SELECT * FROM builds WHERE NOT EXISTS (SELECT 1 FROM json_each(builds.files) WHERE json_extract(value, '$.print') IS NOT NULL) ORDER BY build DESC LIMIT 1");
         if (!b) throw new Refusal("not_found", `сборка ${build} — с частями, Keeper машины их не читает, а сборки без частей в каталоге нет`);
+        // след перехода в журнале флота: машина, которая после этой сборки снова спрашивает без поля, видна повтором строки
+        await record(ctx.env, ctx.fleet, { what: "builds.plan", who: ctx.who.addr, machine, text: `Keeper машины не читает части: вместо сборки ${build} отдан план сборки ${b.build}`, data: { build, given: b.build }, trace: ctx.trace });
       }
       const files = filesOf(b);
       const file = (name: string) => {

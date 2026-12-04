@@ -87,12 +87,13 @@ jobs:
       - run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-      # программы машин — Node, claude, agy — коробка получает планом из кэша сборщика: архивы лежат по файлу закрепления, у издателей
-      # качаются только при смене версии. Не скачалась — подъём коробки красный
+      # программы машин — Node, claude, agy — коробка получает планом из кэша сборщика: архивы лежат по файлам, которые называют версии
+      # (закрепление, версия claude в package-lock.json, версия agy в договоре); у издателей качаются только при смене версии.
+      # Не скачалась — подъём коробки красный
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/programs
-          key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'host/package.json') }}
+          key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'package-lock.json', 'protocol/src/contracts/services.ts') }}
       # группа ОС коробки — записываемая пользователю раннера: в ней живут коробка и её Keeper, под ней держатель ведёт группы программ.
       # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
       - run: |
@@ -167,12 +168,13 @@ jobs:
           Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString $word -AsPlainText -Force)
           "::add-mask::$word"
           "SB2_INSTALL_PASSWORD=$word" >> $env:GITHUB_ENV
-      # программы машин — Node, claude, agy — коробка получает планом из кэша сборщика: архивы лежат по файлу закрепления, у издателей
-      # качаются только при смене версии. Не скачалась — подъём коробки красный
+      # программы машин — Node, claude, agy — коробка получает планом из кэша сборщика: архивы лежат по файлам, которые называют версии
+      # (закрепление, версия claude в package-lock.json, версия agy в договоре); у издателей качаются только при смене версии.
+      # Не скачалась — подъём коробки красный
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/programs
-          key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'host/package.json') }}
+          key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'package-lock.json', 'protocol/src/contracts/services.ts') }}
       - run: node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
         env:
           SB2_PROGRAMS: ${{ runner.temp }}/programs

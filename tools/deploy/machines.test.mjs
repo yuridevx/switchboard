@@ -15,7 +15,7 @@ test("машина не встала — причина словами: служ
   assert.match(behind(null, row, want), /не отвечает/);
   assert.match(behind(state({ rev: 6 }), row, want), /ревизия 7 не исполнена \(названа 6\)/);
   // Keeper прежнего вида ревизий и частей не называет: машина ещё на переходе
-  assert.match(behind({ build: 39, host: { build: 39, state: "running" } }, row, want), /ревизия 7 не исполнена/);
+  assert.match(behind({ build: 39, host: { build: 39, state: "running" } }, row, want), /Keeper машины не читает части \(сборка Keeper 39\)/);
   assert.match(behind(state({ parts: [{ name: "keeper", print: "k0", build: 39, state: "ready" }, state().parts[1]] }), row, want), /Keeper не тот/);
   assert.match(behind(state({ parts: [state().parts[0], { name: "host", print: "h1", build: 40, state: "ready" }] }), row, want), /Host не тот/);
   assert.match(behind(state({ parts: [state().parts[0], { name: "host", print: "h2", build: 41, state: "started" }] }), row, want), /Host started/);
