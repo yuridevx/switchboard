@@ -86,8 +86,6 @@ const loginOf = (secret: string) => ({ token: { access_token: secret, token_type
 /** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
  *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
 const TOOLS_BYTES = 60_000;
-/** Предел ответа agy на смену модели, мс: ответ позже него — отказ, модель в записях ответов прежняя. Хозяин смены модели к этому сроку уже отказал. */
-const MODEL_MS = 30_000;
 /** Сколько agy ждёт серверы инструментов при открытии разговора, мс (факт опыта 4 дек. 2026, agy 1.5.23): не дождался — открывает разговор без их
  *  инструментов, они доходят фоном; сигнала об этом в ACP нет. Вызов инструмента сервера до того agy отклоняет словами «unknown tool». */
 const SERVERS_MS = 5_000;
@@ -469,9 +467,9 @@ export function agyEngine(a: AgyOpts): Engine {
         async call(name, args) {
           if (name === "interrupt") return void (busy && ((interrupted = true), conn.note("session/cancel", { sessionId: sid })));
           if (name === "setModel" && typeof args[0] === "string") {
-            const t0 = o.now();
+            // предел смены держит её хозяин: второй аргумент — его сигнал. Хозяин уже отказал — поздний ответ agy тоже отказ, модель в записях ответов прежняя
             await conn.call("session/set_model", { sessionId: sid, modelId: args[0] });
-            if (o.now() - t0 >= MODEL_MS) throw new Error(`agy ответил на смену модели позже ${MODEL_MS / 1000} с`);
+            if ((args[1] as AbortSignal | undefined)?.aborted) throw new Error("agy ответил на смену модели после отказа её хозяина");
             model = args[0];
             return;
           }

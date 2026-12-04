@@ -21,7 +21,7 @@ const prompt = { hook_event_name: "UserPromptSubmit", prompt: "сделай ср
 
 /** Рычаг: модуль стенда с запросом сессии и точкой «перед ходом». Считает вызовы по сессиям; что бросить — называет тест. */
 function faulty() {
-  const calls = { request: {} as Record<string, number>, point: {} as Record<string, number> };
+  const calls = { request: {} as Record<string, number>, point: {} as Record<string, number>, compose: {} as Record<string, number>, removed: [] as string[] };
   const throws: { request?: (callsign: string) => unknown; point?: (callsign: string) => unknown } = {};
   const hit = (kind: "request" | "point", callsign: string) => {
     calls[kind][callsign] = (calls[kind][callsign] ?? 0) + 1;
@@ -31,7 +31,8 @@ function faulty() {
   const module: Module = {
     name: NAME,
     requests: { "points.save": (input: { to: string }) => (hit("request", input.to), { point: `p-${input.to}` }) },
-    compose: (s) => ({ points: { turn: () => (hit("point", s.callsign), [`точка ${s.callsign}`]) } }),
+    on: { removed: (callsign) => void calls.removed.push(callsign) },
+    compose: (s) => ((calls.compose[s.callsign] = (calls.compose[s.callsign] ?? 0) + 1), { points: { turn: () => (hit("point", s.callsign), [`точка ${s.callsign}`]) } }),
   };
   return { module, calls, throws };
 }
@@ -76,6 +77,24 @@ describe("эталон перехода: ошибка модуля в работ
     expect(await save(B)).toMatchObject({ ok: true, result: { point: `p-${B}` } });
     expect((await st.proc(B).point("UserPromptSubmit", prompt)).texts).toEqual([`точка ${B}`]);
     expect(failedIn(B)).toEqual([]);
+  });
+
+  // чьё: находки совета по правке «ошибка модуля выключает его в сессии» — выключенный модуль в новый запуск процесса не идёт, а уборку по сессии получает
+  it("выключенный в сессии модуль: новый запуск процесса его compose не зовёт; сессию убрали — его on.removed зовётся; ошибка запроса в журнале названа сессией", async () => {
+    const f = faulty();
+    st = await stand({ modules: [f.module] });
+    await st.open("a");
+    f.throws.request = () => new Error("сломалось");
+    expect(await save(A)).toMatchObject({ ok: false, error: "module_failed" });
+    expect(st.journal().filter((l) => l.msg === "module_failed")).toMatchObject([{ module: NAME, callsign: A }]);
+    const composed = f.calls.compose[A];
+    expect((await st.request("session.stop", { to: A })).ok).toBe(true);
+    expect((await st.request("session.start", { to: A })).ok).toBe(true);
+    expect.soft(f.calls.compose[A], "compose выключенного модуля при новом запуске").toBe(composed);
+    expect.soft((await st.proc(A).point("UserPromptSubmit", prompt)).texts, "точка выключенного модуля в новом процессе").toEqual([]);
+    expect((await st.request("session.stop", { to: A })).ok).toBe(true);
+    expect((await st.request("session.remove", { to: A })).ok).toBe(true);
+    expect(f.calls.removed).toEqual([A]);
   });
 
   it("отказ словом модуль не выключает: следующий запрос и точка в той же сессии обслужены, в строке модуль не failed", async () => {

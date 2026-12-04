@@ -75,6 +75,25 @@ describe("канал к посреднику", () => {
     expect(proxy.calls[0]!.type).toBe("proxy.sessions");
   });
 
+  // чьё: факт — журнал дев-флота 4 дек., выкладки сборок 227 и 229: сборка подменила Host, а через секунду посредника; канал к уходящему
+  // посреднику оборвался под подъёмом, 8 сессий из 8 встали в failed, их живые процессы сняты
+  it("посредник подменён сразу после Host — канал рвётся под подъёмом сессии: она не failed, процесс под ней жив, поднята на новом канале", async () => {
+    const first = await fleet();
+    await open();
+    await first.kernel.shutdown("подмена Host");
+    const proxy = new FakeProxy();
+    // уходящий посредник: канал открыт, на просьбу о секрете он уже остановлен
+    proxy.handlers["proxy.secret"] = () => (delete proxy.handlers["proxy.secret"], proxy.drop("ввод закрыт"), new Promise(() => {}));
+    st = await stand({ home: first.home, holders: first.holders, proxy, modules: [model()], start: false });
+    const started = st.kernel.start();
+    await until(() => st!.journal().some((l) => l.msg === "proxy_closed"), "канал оборвался под подъёмом");
+    await st.clock.due(REDIAL_MS);
+    await started;
+    await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "сессия поднята на канале к новому посреднику");
+    expect(st.journal().filter((l) => l.msg === "session_failed" || l.msg === "orphan_kill")).toEqual([]);
+    expect(proxy.dials).toBe(2);
+  });
+
   // чьё: блок «канал» — обрыв канала: вызовы идут мимо Host, ход жив; Host подключается заново и первым делом шлёт снимок
   it("канал оборвался посреди хода — ход доходит до конца, сессия не failed; Host открывает канал заново и снова начинает со снимка", async () => {
     await fleet();

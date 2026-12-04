@@ -353,6 +353,20 @@ describe("движок agy", () => {
     expect(await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).toMatchObject({ ok: true, result: {} });
   });
 
+  // чьё: тикет «действия над разговором — названные действия движка»
+  it("сжатие, перечитывание, очистка и откат у agy — отказ not_supported словом движка; командой Claude во ввод ничего не ушло", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const lines = () => st!.agy(CS)!.prompts.length;
+    const before = lines();
+    for (const method of ["compact", "reload"]) expect(await st!.request("session.call", { to: CS, method }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    expect(await st!.request("session.rewind", { to: CS, upto: "m1", files: true }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
+    await say("дальше", before + 1);
+    expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
+  });
+
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу
   it("вопрос о разрешении висит, ход прерван: после конца хода сессия свободна — ответ на снятый вопрос «занята» не возвращает", async () => {
     await fleet();

@@ -339,7 +339,8 @@ export class Kernel {
     };
     const lower: Array<NonNullable<QueryPart["defaults"]>> = [];
     const subs: Array<{ m: Module; p: ModulePoints }> = [];
-    const live = this.mods.filter((m) => m.compose);
+    // выключенный в сессии модуль в запуск не идёт: ни настроек, ни серверов MCP, ни точек
+    const live = this.mods.filter((m) => m.compose && !s.off.has(m.name));
     /** вклады модулей, которые идут в отпечаток запуска */
     const printed: Record<string, unknown> = {};
     const got = await Promise.all(
@@ -535,12 +536,18 @@ export class Kernel {
     }
     // канал с посредником: без него сессии не поднять — ни секрета, ни двери для вызовов
     let up = () => {};
-    const opened = new Promise<void>((r) => (up = r));
+    let opened = new Promise<void>((r) => (up = r));
+    /** сколько раз канал рвался: подъём сессии, под которым он оборвался, повторяется на новом канале */
+    let drops = 0;
     this.via = proxyLink({
       dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
       // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
       opened: () => void (up(), this.snapshot()).catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
-      closed: () => { for (const s of this.sessions.values()) s.torn(); },
+      closed: () => {
+        drops++;
+        opened = new Promise<void>((r) => (up = r));
+        for (const s of this.sessions.values()) s.torn();
+      },
       frame: (f) => this.proxyFrame(f),
     });
     await Promise.race([this.via.tried, stopped]);
@@ -569,7 +576,16 @@ export class Kernel {
         const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
         if (alien) await this.killOrphan(held, "процесс прежнего харнеса: разговор переведён на другой");
         const live = held && !alien;
-        quiet(s.begin(live ? "attach" : "resume"));
+        // сборка подменяет Host и посредника друг за другом: канал, открытый к уходящему посреднику, рвётся под сбором частей запуска —
+        // секрета сессии не взять. Это не сбой сессии: части собираются заново на канале к новому посреднику, процесс под ней не тронут
+        let parts: Parts, was: number;
+        do {
+          await Promise.race([opened, stopped]);
+          if (this.shutting) return;
+          was = drops;
+          parts = await this.parts(s);
+        } while (was !== drops);
+        quiet(s.begin(live ? "attach" : "resume", parts));
         await s.settled();
         // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора
         if (live && s.state === "failed") await this.killOrphan(held, "сессия не поднялась");
@@ -737,7 +753,7 @@ export class Kernel {
     } catch (e) {
       if (e instanceof Refusal) return done(fail(id, e.word, e.why), m.name);
       const { why, stack } = errFields(e);
-      this.log.error("module_failed", { module: m.name, type: f.type, trace: f.trace, why, stack });
+      this.log.error("module_failed", { module: m.name, callsign: s?.callsign, type: f.type, trace: f.trace, why, stack });
       if (s) {
         this.off(m, s, why);
         s.sync();
@@ -939,7 +955,8 @@ export class Kernel {
     }
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
-    for (const m of this.mods) this.guard(m, "on.removed", s, () => m.on?.removed?.(s.callsign));
+    // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
+    for (const m of this.mods) this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign));
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────
