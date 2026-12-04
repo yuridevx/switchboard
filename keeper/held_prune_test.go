@@ -145,3 +145,24 @@ func TestHostDownIsNamedWhenKeeperFileOfPlanFails(t *testing.T) {
 		t.Fatal("Host тронут Keeper, файл которого не встал: " + journalText(s.home))
 	}
 }
+
+// Файл Keeper прежнего плана не встал; новый план своего файла Keeper не называет — исход прежнего к нему не относится: Host встал,
+// ревизия нового плана названа исполненной.
+func TestFailedKeeperFileOfEarlierPlanDoesNotHoldNextRevision(t *testing.T) {
+	s := newStand(t)
+	was := []byte("прежний файл")
+	_, tn := keeperFile(t, was)
+	next, _ := os.ReadFile(self())
+	s.f.setPlan(s.f.partsPlan(1, s.f.keeperPart("k2", 2, next), s.f.hostPart("h1", 1, "ok")))
+	t.Setenv("KEEPER_TEST_VERSION", "7") // новый файл назовёт не ту сборку: проверка не пройдёт
+	k := s.startWith(tn)
+	s.until("keeper.failed в журнале флота", func() bool { return s.f.ledgerHas("keeper.failed", "check_failed") })
+	host := s.f.hostPart("h1", 1, "ok")
+	p := s.f.partsPlan(2, s.f.keeperPart("k1", 0, was), host)
+	p["parts"] = []any{host}
+	s.f.setPlan(p)
+	s.done()
+	if kp := partOf(k, "keeper"); stateOf(k).Rev != 2 || kp.Why != "" || !running(k, 1)() {
+		t.Fatalf("план без части keeper: ревизия %d, часть keeper %+v: %s", stateOf(k).Rev, kp, journalText(s.home))
+	}
+}

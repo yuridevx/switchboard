@@ -331,7 +331,12 @@ func (k *Keeper) execute(p plan) bool {
 
 // run — исполнение плана без чистки; true — keeper подменил себя.
 func (k *Keeper) run(p plan) bool {
-	k.locked(func() { k.late = 0 })
+	k.locked(func() {
+		k.late = 0
+		if p.parted() && p.part(wire.WireMachinePartKeeper) == nil {
+			k.selfWhy, k.selfWaits = "", false // план свой файл Keeper не называет: исход прежнего плана к нему не относится
+		}
+	})
 	saved := p
 	saved.Host.URL, saved.Keeper.URL = "", ""
 	b, _ := json.Marshal(saved)
@@ -362,24 +367,19 @@ func (k *Keeper) run(p plan) bool {
 			return false
 		}
 	}
-	done := true
 	for _, part := range p.Parts {
 		if foreign(part) {
 			k.fault("part_skipped", "part", part.Name, "why", "Keeper этой сборки такую часть не ведёт")
-			done = false
 		}
 	}
 	if hasHost {
-		done = k.applyHost(p, t) && done
+		k.applyHost(p, t)
 	}
 	if k.ctx.Err() != nil {
 		return false
 	}
-	if !p.parted() {
-		if k.selfUpdate(p.Build, p.Keeper) {
-			return true
-		}
-		k.locked(func() { done = done && k.selfWhy == "" })
+	if !p.parted() && k.selfUpdate(p.Build, p.Keeper) {
+		return true
 	}
 	// остальное встало; Host этой цели запущен: уже сказал «готов» — ревизия исполнена, ещё нет — её назовёт его «готов» (said).
 	// Решается под одним захватом: «готов» мог прийти после ответа applyHost
