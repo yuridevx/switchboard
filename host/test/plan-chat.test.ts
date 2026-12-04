@@ -236,6 +236,23 @@ describe("план v2: отказы отката", () => {
     expect(st.kernel.sessions.get(CS)!.rec.upto).toBeUndefined();
   });
 
+  // факт: коробка · windows, 4 дек. — ведущая очистила ведомого сразу за его сжатием и получила busy через 30 с, хотя ход уже кончился
+  it("откат пришёл между итогом хода и состоянием «свободна» — хода ждать нечего: откат идёт, как только процесс назвал себя свободным", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    withTalk(st, SIX);
+    await busy(CS);
+    st.proc(CS).play("interrupt", (m) => m.type === "result");
+    await until(() => (s as any).turns === 1, "итог хода принят");
+    // хода у процесса уже нет: на прерывание он итогом не ответит
+    st.proc(CS).noInterrupt = true;
+    const rewinding = st.request("session.rewind", { to: CS, upto: "h3" }, PULT);
+    await until(() => st!.proc(CS).interrupts === 1, "прерывание ушло");
+    st.proc(CS).play("interrupt", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    expect(await rewinding).toMatchObject({ ok: true, result: { gone: 2 } });
+    expect(s.rec.upto).toBe("a2");
+  });
+
   // закрытый список: «процесс claude умер — один resume, второй сбой до готовности — failed»
   it("процесс не поднялся на обрезанном разговоре — open_failed; записи сессии возвращена прежняя обрезка, один resume поднимает её на прежнем разговоре", async () => {
     st = await stand({ modules: [chat()] });

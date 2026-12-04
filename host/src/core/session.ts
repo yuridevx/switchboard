@@ -1041,13 +1041,14 @@ export class Session {
     if (!on) this.wake();
   }
 
-  /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени. */
+  /** Прервать идущий ход и дождаться его конца; false — не кончился за предел ступени.
+   *  Итог хода процесс шлёт раньше состояния «свободна»: между ними ход уже кончился, и концом служит само состояние. */
   async halt(): Promise<boolean> {
     const run = this.run;
     if (!run || !isBusy(this.state)) return true;
     const turn = this.turns;
     void run.wire.interrupt().catch(() => {});
-    return this.when(() => this.turns > turn || this.run !== run, STEP_MS);
+    return this.when(() => this.turns > turn || this.run !== run || !isBusy(this.state), STEP_MS);
   }
 
   /** Откат разговора до записи at включительно: процесс снимается и поднимается на том же разговоре — его обрезает харнес при запуске.
