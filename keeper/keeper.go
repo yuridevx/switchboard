@@ -209,6 +209,7 @@ type Keeper struct {
 	plan      plan             // исполняется
 	next      *plan            // ждёт
 	parts     map[string]*part // части, которые Keeper ведёт процессом, по имени
+	shed      map[string]bool  // части, снятые этим Keeper по плану: в их папках чистка ещё убирает сборки
 	stopped   bool
 	rev       int64  // ревизия последнего плана, все части которого встали
 	selfWaits bool   // файл Keeper плана не встал не сбоем: его ждут от плана флота
@@ -233,7 +234,7 @@ func newKeeper(home string, o Options) (*Keeper, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	k := &Keeper{home: home, key: key, fleet: fleet, machine: c.Machine, o: o, c: c, j: j, ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		wake: make(chan struct{}, 1), barred: make(chan struct{}), parts: map[string]*part{}, began: time.Now()}
+		wake: make(chan struct{}, 1), barred: make(chan struct{}), parts: map[string]*part{}, shed: map[string]bool{}, began: time.Now()}
 	k.note("keeper_start", "build", buildNumber(), "pid", os.Getpid(), "os", osName())
 	return k, nil
 }
@@ -464,7 +465,7 @@ func (k *Keeper) run(p plan) bool {
 		k.ledger("host.failed", fmt.Sprintf("сборка %d — %s", p.Build, why), map[string]any{"build": p.Build})
 		return false
 	}
-	k.drop(p)
+	dropped := k.drop(p)
 	for _, name := range p.led() {
 		if k.ctx.Err() != nil {
 			return false
@@ -476,9 +477,9 @@ func (k *Keeper) run(p plan) bool {
 		return false
 	}
 	// план пройден: все части уже стоят — ревизия исполнена; ещё нет — её назовёт «готов» последней части (said), и после перезапуска
-	// части, упавшей посреди плана, — тоже
+	// части, упавшей посреди плана, — тоже. Снятие части не завершилось — план не пройден: ревизию назовёт план, который её снимет
 	k.locked(func() {
-		k.applied = true
+		k.applied = dropped
 		k.settle()
 	})
 	return false
@@ -524,8 +525,8 @@ func (k *Keeper) down(p plan) {
 }
 
 // drop — части, которых план с частями больше не называет: процесс останавливается штатно, запись о части убирается. Не вышел за предел —
-// failed со словом, запись на месте: чинит агент.
-func (k *Keeper) drop(p plan) {
+// failed со словом, запись на месте: чинит агент. true — сняты все; имена снятых помнит shed: их папки сборок убирает чистка.
+func (k *Keeper) drop(p plan) bool {
 	saved := k.savedParts()
 	var gone []string
 	k.locked(func() {
@@ -541,27 +542,31 @@ func (k *Keeper) drop(p plan) {
 		}
 	}
 	slices.Sort(gone)
+	all := true
 	for _, name := range gone {
 		err := k.stop(name)
 		if err == nil {
 			err = k.clear(name)
 		}
 		if k.ctx.Err() != nil {
-			return
+			return false
 		}
 		if err != nil {
 			if err != errStuck { // свой сбой stop уже назвал
 				k.fail(name, saved[name].Build, "снятие части, которой нет в плане: "+err.Error())
 			}
+			all = false
 			continue
 		}
 		if err := k.forgetPart(name); err != nil {
 			k.fault("part_removed", "name", name, "why", "parts.json не записан: "+err.Error())
+			all = false
 			continue
 		}
-		k.locked(func() { delete(k.parts, name) })
+		k.locked(func() { delete(k.parts, name); k.shed[name] = true })
 		k.note("part_removed", "name", name, "why", "план части не называет — процесс остановлен, запись убрана")
 	}
+	return all
 }
 
 func (k *Keeper) partDir(name string) string  { return filepath.Join(k.home, name) }

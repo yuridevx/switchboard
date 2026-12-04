@@ -450,12 +450,29 @@ func (k *Keeper) prune(p plan) {
 		names[i] = real(n)
 	}
 	var dirs []string
-	// папка сборки — номер в папке части с меткой готовой сборки: <папка флота>/<имя части>/<номер>/build.sha256; данные части и чужое —
-	// и папку с числом в имени, которую ставил не Keeper, — чистка не трогает
-	numbered, _ := filepath.Glob(filepath.Join(k.home, "*", "*"))
-	for _, dir := range numbered {
-		if _, err := strconv.Atoi(filepath.Base(dir)); err == nil && fileExists(filepath.Join(dir, "build.sha256")) {
-			dirs = append(dirs, dir)
+	// папка сборки — номер с меткой готовой сборки в папке части, которую ведёт или снял этот Keeper:
+	// <папка флота>/<имя части>/<номер>/build.sha256; данные части и чужую папку флота — и копию сборки с меткой в ней — чистка не трогает
+	owned := map[string]bool{}
+	for _, name := range p.led() {
+		owned[name] = true
+	}
+	for name := range led {
+		owned[name] = true
+	}
+	for name := range k.savedParts() {
+		owned[name] = true
+	}
+	k.locked(func() {
+		for name := range k.shed {
+			owned[name] = true
+		}
+	})
+	for name := range owned {
+		numbered, _ := filepath.Glob(filepath.Join(k.partDir(name), "*"))
+		for _, dir := range numbered {
+			if _, err := strconv.Atoi(filepath.Base(dir)); err == nil && fileExists(filepath.Join(dir, "build.sha256")) {
+				dirs = append(dirs, dir)
+			}
 		}
 	}
 	builds := len(dirs)

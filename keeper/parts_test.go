@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
@@ -85,6 +86,31 @@ func TestPlanWithBadPartNameIsRefused(t *testing.T) {
 	}
 }
 
+// Отказанный план прежнего не трогает: пока посредник плана A ещё не сказал «готов», флот называет план B с негодным именем части. B
+// отказан — планом Keeper он не стал: «готов» посредника называет исполненной ревизию A, чистки по B нет, сборки A на месте.
+func TestRefusedPlanLeavesRunningPlanAlone(t *testing.T) {
+	ln, port := freePort(t)
+	ln.Close()
+	s := newStand(t)
+	release := s.f.gate("proxy ")
+	a := proxyPlan(s.f, 1, 1, port)
+	s.f.setPlan(a)
+	tn := fast
+	tn.ready = 300 * time.Millisecond // предел ожидания «готов»: план A пройден, пока посредник молчит
+	k := s.startWith(tn)
+	s.until("план A пройден: Host готов, посредник ещё не «готов», чистка была", func() bool {
+		return partIs(k, "ready")() && s.f.saidN("proxy ") == 1 && s.n("cleanup") == 1
+	})
+	s.f.setPlan(s.f.withPart(proxyPlan(s.f, 1, 1, port), "../x", 1, "ok"))
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("отказ плану B", func() bool { return s.n("plan_bad") == 1 })
+	release()
+	s.until("ревизия плана A исполнена", func() bool { return stateOf(k).Rev == a["rev"].(int) })
+	if !fileExists(filepath.Join(s.home, "proxy", "1", "src", "main.ts")) || !fileExists(filepath.Join(s.home, "host", "1", "src", "main.ts")) || s.n("cleanup") != 1 || s.n("plan") != 1 {
+		t.Fatalf("отказанный план тронул машину: чисток %d, исполнений плана %d: %s", s.n("cleanup"), s.n("plan"), journalText(s.home))
+	}
+}
+
 // Перезапуск Keeper: обе части приняты у своих держателей — процессы те же, обе готовы, ревизия исполненного плана названа снова.
 func TestKeeperRestartAdoptsEveryPart(t *testing.T) {
 	s, k, port := proxyStand(t)
@@ -110,6 +136,7 @@ func TestPruneRemovesOldBuildOfAnyPart(t *testing.T) {
 	os.WriteFile(dir("proxy", "data", "secret"), []byte("корень"), 0o600)
 	os.MkdirAll(dir("backups", "2026"), 0o700)
 	os.WriteFile(dir("backups", "2026", "note"), []byte("чужое"), 0o600)
+	os.WriteFile(dir("backups", "2026", "build.sha256"), []byte("копия сборки"), 0o600) // метка сборки чужую папку Keeper не отдаёт
 	s.f.setPlan(proxyPlan(s.f, 1, 2, port))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("посредник сборки 2 готов", func() bool {
