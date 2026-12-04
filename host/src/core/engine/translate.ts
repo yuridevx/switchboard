@@ -2,7 +2,7 @@
 // Форму сообщений Claude Code знает только движок: этот файл — его часть, зовёт его движок на живых сообщениях процесса.
 // Место записи в разговоре, время и позывной ставит ядро Host.
 import { LIMIT_WORD, modelName, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
-import { kindOf, named } from "./troubles.ts";
+import { aborted, kindOf, named } from "./troubles.ts";
 
 type Input = Record<string, unknown>;
 type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: Input; tool_use_id?: string; content?: unknown; is_error?: boolean };
@@ -86,7 +86,6 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
   let compacted: { size?: number } | null = null;
   let refused: string | null = null;
-  let interrupted = false;
   /** фоновые работы, о которых сказано зрителям: по набору от SDK видно, какая кончилась молча */
   const background = new Set<string>();
   const known = new Set<string>();
@@ -227,10 +226,6 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   }
 
   return {
-    /** Ядро прервало ход: его конец — «прерван», а не ошибка. */
-    interrupt(): void {
-      interrupted = true;
-    },
     /** Что одно сообщение дало флоту: записи разговора и живые куски ленты. unknown — вид сообщения, которому места нет ни здесь,
      *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. */
     step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string } {
@@ -261,9 +256,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
         if (i.status === "allowed_warning") live.push({ t: "note", what: "limit", text: i.rateLimitType ? (LIMIT_WORD[i.rateLimitType] ?? String(i.rateLimitType)) : "", ...(i.resetsAt ? { at: i.resetsAt * 1000 } : {}) });
       } else if (m.type === "result") {
         const failed = m.is_error === true || (typeof m.subtype === "string" && m.subtype !== "success");
-        const stop = interrupted ? "interrupted" : refused !== null ? "refused" : failed ? "error" : "done";
+        // прерванный ход называет сам итог: процесс снимает ход и без просьбы ядра, а просьба ядра может застать уже следующий ход
+        const stop = aborted(m) ? "interrupted" : refused !== null ? "refused" : failed ? "error" : "done";
         const why = stop === "error" ? String((Array.isArray(m.errors) && m.errors[0]) || m.subtype || "ошибка хода") : stop === "refused" ? refused || undefined : undefined;
-        interrupted = false;
         refused = null;
         live.push({ t: "status", compacting: false, thinking: null });
         records = [...releaseAll(), ...mark(), { kind: "end", stop, ...(typeof m.result === "string" && m.result ? { text: m.result as string } : {}), ...(why ? { why } : {}), ...(typeof m.duration_ms === "number" ? { ms: m.duration_ms as number } : {}) }];

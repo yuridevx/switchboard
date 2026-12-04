@@ -135,6 +135,24 @@ describe("запись разговора", () => {
     expect(talk(st).slice(2)).toMatchObject([{ kind: "end", stop: "interrupted" }, { kind: "end", stop: "error", why: "предел шагов хода" }]);
   });
 
+  // чьё: факт — коробка CI, прогон 47270766285, разговор talk-175b34: сообщение «сейчас» пришло процессу, когда он уже начал следующий ход
+  // из своей очереди; процесс снял этот ход сам, итог — error_during_execution с terminal_reason aborted_streaming и текстом [ede_diagnostic]
+  it("ход, снятый самим процессом ради сообщения «сейчас», кончается «прерван»: прерывание называет итог, а не счёт запросов ядра", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const p = st.proc("site@laptop");
+    p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
+    // один запрос прерывания — один итог от процесса
+    expect((await st.request("session.call", { to: "site@laptop", method: "interrupt" })).ok).toBe(true);
+    await until(() => talk(st!).length === 1, "конец прерванного хода записан");
+    // следующий ход процесс начал и снял сам: ядро о втором прерывании не просило
+    p.send({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"], session_id: "s" });
+    await until(() => talk(st!).length === 2, "конец снятого хода записан");
+    expect(p.interrupts).toBe(1);
+    expect(talk(st).map((r) => (r.kind === "end" ? [r.stop, r.why] : []))).toEqual([["interrupted", undefined], ["interrupted", undefined]]);
+  });
+
   // эталон 4 дизайна: «отправка с места остановки» — чьё: слово пользователя 15 нояб. — «вся история в ClickHouse»; код — так едет журнал
   it("файл разговора едет в историю отправкой журнала: история отказала — записи ждут в файле, сессия работает; приняла — каждая запись один раз", async () => {
     const s = await stand({ modules: [chat(), machine()] });
