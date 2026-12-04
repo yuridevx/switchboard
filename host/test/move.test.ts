@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HISTORY_HEAD, HISTORY_TAIL, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import type { Module } from "../src/core/contract.ts";
+import { crashed, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -29,16 +30,39 @@ const GEMINI = { key: "gemini", model: NEON };
 
 /** Флот на стенде: аккаунт Claude и аккаунт Antigravity у служб, каталоги обоих провайдеров, модуль «модель сессии» и чат.
  *  window — окно модели Gemini по каталогу; home и sessions — папка Host и записи сессий прежнего Host: службы отвечают до старта ядра. */
-async function fleet(o: { window?: number; home?: string; sessions?: Array<Record<string, unknown> & { callsign: string }> } = {}): Promise<Stand> {
+async function fleet(o: { window?: number; home?: string; sessions?: Array<Record<string, unknown> & { callsign: string }>; modules?: Module[] } = {}): Promise<Stand> {
   const home = o.home ?? realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  st = await stand({ home, modules: [chat(), model()], start: false, ...(o.sessions ? { sessions: o.sessions } : {}) });
-  st.services.handlers["keys.list"] = () => ({ keys: [
+  st = await stand({ home, modules: [chat(), model(), ...(o.modules ?? [])], start: false, ...(o.sessions ? { sessions: o.sessions } : {}) });
+  serve(st, o.window);
+  await st.kernel.start();
+  return st;
+}
+
+/** Службы флота стенда отвечают о ключах и моделях. */
+function serve(x: Stand, window?: number): void {
+  x.services.handlers["keys.list"] = () => ({ keys: [
     { name: A, protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } },
     { name: G1, protocol: "gemini", at: 1, tail: "tail" },
   ] });
-  st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: o.window ?? 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 1_000_000 }] });
-  await st.kernel.start();
-  return st;
+  x.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: window ?? 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 1_000_000 }] });
+}
+
+/** Подмена Host: новый Host того же набора у тех же держателей. Без when — штатная: прежний остановлен, папка та же. С when — обрыв,
+ *  как только when станет истинным после записи разговора: новый — на копии папки; посредник у обоих тот же. */
+async function swapped(o: { when?: () => boolean } = {}): Promise<Stand> {
+  const old = st!;
+  const modules = [chat(), model()];
+  let next: Stand;
+  if (o.when) {
+    next = await crashed(old, { modules, start: false, when: o.when });
+  } else {
+    await old.kernel.shutdown("подмена");
+    next = await stand({ home: old.home, holders: old.holders, modules, start: false });
+  }
+  serve(next);
+  st = next;
+  await next.kernel.start();
+  return next;
 }
 
 /** Записи разговора флота с этим номером. */
@@ -372,5 +396,113 @@ describe("открыть разговор другим харнесом", () => 
     expect(s.state).toBe("idle");
     expect(s.rec.spec).toMatchObject(CLAUDE);
     expect(recordsOf(T)).toHaveLength(kept);
+  });
+});
+
+describe("перевод харнеса и очередь сессии (поток 5, изменение 3)", () => {
+  const running = { type: "system", subtype: "session_state_changed", state: "running", session_id: "s" };
+
+  // hostcore-sessions-10
+  it("перевод посреди хода, подмена Host, конец хода: отложенный перевод лежит в записи сессии — новый Host переводит на новый харнес", async () => {
+    await fleet();
+    await st!.open("site", CLAUDE);
+    const p = st!.proc(CS);
+    await told("Долгая задача");
+    p.send(running);
+    await until(() => st!.kernel.sessions.get(CS)!.state === "busy", "ход идёт");
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { now: [] } });
+    await swapped();
+    const s = st!.kernel.sessions.get(CS)!;
+    await until(() => s.state === "busy", "подключение застало ход");
+    expect(s.rec.after).toMatchObject({ op: "move", by: PULT, patch: GEMINI });
+    expect([...((st!.link.of("machine.hello").at(-1)!.sessions as Array<{ later?: string[] }>)[0]!.later ?? [])].sort()).toEqual(["key", "model"]);
+    expect(s.rec.spec).toMatchObject(CLAUDE);
+    p.send(answer("a1", [{ type: "text", text: "Дописал" }]));
+    p.send({ type: "result", subtype: "success", result: "Дописал", session_id: "s" });
+    p.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    await until(() => st!.agy(CS) && marksOf(s.rec.talk).length === 1 && s.state === "idle", "перевод после хода у нового Host");
+    expect(s.rec.spec).toMatchObject(GEMINI);
+    expect([s.rec.after, p.alive]).toEqual([undefined, false]);
+    expect(marksOf(s.rec.talk)[0]).toMatchObject({ way: "history", harness: "agy", was: "claude", by: PULT });
+  });
+
+  // плитка «падение между записью перевода и запуском»
+  it("Host упал между записью перевода и запуском нового харнеса: после старта — новый харнес на новом разговоре, процесс прежнего снят", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");
+    const sid = s.rec.sessionId;
+    const T = s.rec.talk!;
+    const old = st!.proc(CS);
+    const first = st!;
+    // обрыв — сразу после отметки перевода: запись сессии уже называет новый документ и новый разговор харнеса, новый процесс ещё не поднят
+    const next = swapped({ when: () => first.talk().some((r) => r.kind === "mark" && r.what === "open") });
+    void first.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    await next;
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => st!.agy(CS) && again.state === "idle", "новый харнес поднят");
+    expect(again.rec.spec).toMatchObject(GEMINI);
+    expect(again.rec.sessionId).not.toBe(sid);
+    expect([again.harness, again.rec.talk, old.alive]).toEqual(["agy", T, false]);
+    expect(st!.agy(CS).of("session/new")).toHaveLength(1);
+    // история прежнего разговора идёт вложением в первый ход
+    await toldAgy("Какое слово?", 1);
+    expect(historyOf(st!.agy(CS).prompts[0]!.prompt as never)).toContain("ГРАНАТ");
+  });
+
+  // hostcore-sessions-1
+  it("перевод у сессии, которая поднимается: ждёт выхода из starting отложенной операцией — проверок документа не больше 2 до готовности", async () => {
+    let checks = 0;
+    const counter: Module = { name: "counter", doc: () => void checks++ };
+    await fleet({ modules: [counter] });
+    await st!.open("site", CLAUDE);
+    const s = st!.kernel.sessions.get(CS)!;
+    await st!.request("session.stop", { to: CS }, PULT);
+    st!.holders.failInitNext = 1;
+    const starting = st!.request("session.start", { to: CS }, PULT);
+    await until(() => st!.holders.spawns.length === 2 && st!.holders.procs.get(CS)?.failInit && st!.holders.procs.get(CS)!.initializes === 1 && s.state === "starting", "сессия поднимается");
+    checks = 0;
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: true, result: { now: [] } });
+    await st!.proc(CS).settle();
+    expect(checks).toBeLessThanOrEqual(2);
+    expect(s.rec.after).toMatchObject({ op: "move" });
+    st!.proc(CS).init();
+    await starting;
+    await until(() => st!.agy(CS) && s.state === "idle" && s.rec.spec.key === "gemini", "перевод после готовности");
+  });
+
+  // hostcore-sessions-2; плитка «две правки»: проверка перевода запись не подменяла
+  it("пока идёт проверка окна новой модели, запись и строка сессии несут прежний документ", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let seen: unknown;
+    // вклад в запуск для документа нового харнеса задержан: это и есть проверка окна
+    const slow: Module = { name: "slow", compose: async (v) => (v.spec.key === "gemini" && ((seen = v.spec.key), await gate), {}) };
+    await fleet({ modules: [slow] });
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");
+    const moving = st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    await until(() => seen === "gemini", "проверка окна идёт");
+    expect(s.rec.spec).toMatchObject(CLAUDE);
+    expect(st!.kernel.disk.records().find((x) => x.callsign === CS)!.spec).toMatchObject(CLAUDE);
+    expect((st!.link.rows(CS).at(-1)!.row as { spec: unknown }).spec).toMatchObject(CLAUDE);
+    open();
+    expect((await moving).ok).toBe(true);
+    expect(s.rec.spec).toMatchObject(GEMINI);
+  });
+
+  // условие ведущей потока: подмена Host без правок документов — перезапусков 0, на настоящих модулях аккаунтов, прокси и разговора
+  it("подмена Host без правок на настоящих модулях: отпечаток запуска тот же — процесс остаётся, перезапусков 0", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Привет", "Привет");
+    const applied = s.rec.applied;
+    await swapped();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.state === "idle" && again.launched === "attach", "подключение");
+    await st!.proc(CS).settle();
+    expect([st!.holders.spawns.length, again.rec.after, again.rec.applied, st!.journal().filter((l) => l.msg === "restart").length]).toEqual([1, undefined, applied, 0]);
   });
 });

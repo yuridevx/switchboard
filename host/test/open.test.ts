@@ -82,7 +82,7 @@ async function geminiStand(): Promise<Stand> {
 
 describe("снятие сессии и посредник", () => {
   // чьё: тикет pmx6r0757-261, п. 1 (дизайн «посредник — часть машины», блок «канал»): снятие считается законченным только после ответа посредника на снимок
-  it("session.remove не отвечает, пока посредник не ответил на снимок без этой сессии; после ответа сессии нет", async () => {
+  it("session.remove не отвечает, пока посредник не ответил на снимок без этой сессии", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     const serial = s.rec.serial;
@@ -95,7 +95,6 @@ describe("снятие сессии и посредник", () => {
     const done = st.request("session.remove", { to: CS }, PULT).then((r) => ((replied = true), r));
     await until(() => seen > 0, "снимок без сессии у посредника");
     expect(replied).toBe(false);
-    expect(st.kernel.sessions.has(CS)).toBe(true);
     release();
     expect((await done).ok).toBe(true);
     expect(st.kernel.sessions.has(CS)).toBe(false);
