@@ -78,17 +78,20 @@ export const builds: Module = {
     handle(buildsDeploy, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (i.build !== null && !(await d.first("SELECT 1 FROM builds WHERE build = ?", i.build))) throw new Refusal("not_found", `сборки ${i.build} нет`);
+      const next: Op = ["UPDATE rev SET rev = rev + 1 WHERE one = 1 RETURNING rev"];
+      let rows;
       if (i.machine) {
         // закрепление — только за машиной флота; снять можно и за ушедшей
         if (i.build !== null && !(await ctx.platform.machines(ctx.fleet)).some((m) => m.name === i.machine)) throw new Refusal("not_found", `машины ${i.machine} нет во флоте`);
-        await d.batch([["UPDATE fleet SET pins = json_patch(pins, ?) WHERE one = 1", JSON.stringify({ [i.machine]: i.build })], ["UPDATE rev SET rev = rev + 1 WHERE one = 1"]]);
+        rows = await d.batch([["UPDATE fleet SET pins = json_patch(pins, ?) WHERE one = 1", JSON.stringify({ [i.machine]: i.build })], next]);
       } else {
         if (i.build === null) throw new Refusal("bad_input", "флоту нужна сборка: build — номер");
-        await d.batch([["UPDATE fleet SET stable = ? WHERE one = 1", i.build], ["UPDATE rev SET rev = rev + 1 WHERE one = 1"]]);
+        rows = await d.batch([["UPDATE fleet SET stable = ? WHERE one = 1", i.build], next]);
       }
+      const rev = (rows[1]![0] as unknown as { rev: number }).rev;
       const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, "keeper");
-      await record(ctx.env, ctx.fleet, { what: "builds.deploy", who: ctx.who.addr, machine: i.machine, text: i.build === null ? "закрепление снято" : `сборка ${i.build}`, data: { build: i.build, told }, trace: ctx.trace });
-      return { told };
+      await record(ctx.env, ctx.fleet, { what: "builds.deploy", who: ctx.who.addr, machine: i.machine, text: i.build === null ? "закрепление снято" : `сборка ${i.build}`, data: { build: i.build, told, rev }, trace: ctx.trace });
+      return { told, rev };
     }),
 
     handle(buildsKeeper, async (i, ctx) => {

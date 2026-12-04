@@ -65,7 +65,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка", QUIET],
   // перевод разговора между харнесами: сессия на Claude Code уходит на agy и обратно — нужен харнес agy
   ["перевод между харнесами", "live-move.mjs", [fleet, device, machine], { SB2_MOVE_KEY: AGY.SB2_KEY, SB2_MOVE_MODEL: AGY.SB2_MODEL }, "коробка руками", QUIET, ["agy"]],
-  // тот же сьют на харнесе agy: сессии на аккаунтах Antigravity; программа agy в коробке — из SB2_BOX_AGY
+  // тот же сьют на харнесе agy: сессии на аккаунтах Antigravity; программа agy приходит машине планом
   ["движок agy: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...AGY }, "коробка руками", QUIET, ["agy"]],

@@ -87,15 +87,12 @@ jobs:
       - run: |
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-      # харнес agy — настоящая программа закреплённого выпуска: лежит в кэше по файлу закрепления, качается только при смене выпуска
+      # программы машин — Node, claude, agy — коробка получает планом из кэша сборщика: архивы лежат по файлу закрепления, у издателей
+      # качаются только при смене версии. Не скачалась — подъём коробки красный
       - uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/agy
-          key: agy-${{ runner.os }}-${{ hashFiles('host/src/agy.ts') }}
-      # не скачалась — работа красная: без программы строки agy молча выпали бы из списка
-      - run: |
-          file=$(node tools/box/agy.mjs "$RUNNER_TEMP/agy")
-          echo "SB2_BOX_AGY=$file" >> "$GITHUB_ENV"
+          path: ${{ runner.temp }}/programs
+          key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'host/package.json') }}
       # группа ОС коробки — записываемая пользователю раннера: в ней живут коробка и её Keeper, под ней держатель ведёт группы программ.
       # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
       - run: |
@@ -106,6 +103,7 @@ jobs:
           node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
         env:
           SB2_BOX_CH: http://default:box@127.0.0.1:8123
+          SB2_PROGRAMS: ${{ runner.temp }}/programs
           SB2_SHARD: ${{ matrix.shard }}
           SB2_INSTALL: 1
           SB2_STEPS: ${{ runner.temp }}/steps.jsonl
@@ -169,8 +167,15 @@ jobs:
           Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString $word -AsPlainText -Force)
           "::add-mask::$word"
           "SB2_INSTALL_PASSWORD=$word" >> $env:GITHUB_ENV
+      # программы машин — Node, claude, agy — коробка получает планом из кэша сборщика: архивы лежат по файлу закрепления, у издателей
+      # качаются только при смене версии. Не скачалась — подъём коробки красный
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/programs
+          key: programs-${{ runner.os }}-${{ hashFiles('tools/build/programs.mjs', 'host/package.json') }}
       - run: node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
         env:
+          SB2_PROGRAMS: ${{ runner.temp }}/programs
           SB2_SHARD: ${{ matrix.shard }}
           SB2_INSTALL: 1
           SB2_STEPS: ${{ runner.temp }}/steps.jsonl

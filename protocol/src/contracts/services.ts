@@ -34,10 +34,11 @@ export const buildsUpload = request("builds.upload", {
 });
 export const buildsDeploy = request("builds.deploy", {
   owner: "builds", target: "service", admin: true,
-  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером. Ответ: told — машины, чья служба получила новый план.", example: {"build":27},
+  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером. Ответ: told — машины, чья служба получила новый план, rev — ревизия назначения.", example: {"build":27},
   input: z.object({ build: z.number().nullable(), machine: Name.optional() }),
-  // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами
-  output: z.object({ told: z.array(Name) }),
+  // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами;
+  // rev — ревизия этого назначения: Keeper называет её исполненной, когда встали все части плана
+  output: z.object({ told: z.array(Name), rev: z.number() }),
 });
 /** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма и правило перехода — в договоре машины (wire.ts).
  *  parts — Keeper читает план с частями: признак живой, в самом вопросе. С ним — план назначенной сборки с частями; без него — план

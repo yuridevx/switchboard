@@ -3,6 +3,8 @@
 // Часть, чей отпечаток кода уже есть в каталоге флота, не собирается и не грузится: сборка называет прежний файл и номер сборки, где он
 // собран, — этот номер вшит в файл Keeper. Программы (tools/build/programs.mjs) берутся из кэша сборщика; каталогу уходят только те версии,
 // которых он ещё не знает. --own — Keeper и программы только под систему этого компьютера: так собирает флот в коробке.
+// --remake <часть> — собрать часть (host или keeper) заново и под новым отпечатком, хотя её код не менялся: так живая проверка выкладки
+// меняет одну часть машины.
 // --upload: загрузить в каталог флота запросом builds.upload пропуском ~/.switchboard-dev/v2-<флот>-<устройство>.pass; файлы идут потоком.
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -20,6 +22,7 @@ const build = Number(process.argv[2]);
 if (!Number.isInteger(build) || build < 1) throw new Error("нужен номер сборки: целое от 1");
 const up = process.argv.indexOf("--upload");
 const fleet = up > 0 ? process.argv[up + 1] : null, device = (up > 0 && process.argv[up + 2]?.startsWith("--") === false && process.argv[up + 2]) || "cli";
+const remake = process.argv.flatMap((a, n) => (a === "--remake" ? [process.argv[n + 1]] : []));
 const platforms = Object.keys(PLATFORMS).filter((p) => !process.argv.includes("--own") || p === OWN);
 const out = path.join(root, "dist", "builds", String(build));
 fs.rmSync(out, { recursive: true, force: true });
@@ -38,6 +41,7 @@ const keeperName = (platform) => `keeper-${PLATFORMS[platform].os}-${PLATFORMS[p
 const catalog = fleet ? await call("builds.list") : { builds: [], programs: [] };
 const known = (name, print) => catalog.builds.flatMap((b) => b.parts ?? []).find((f) => f.name === name && f.print === print);
 const print = await prints(root);
+for (const name of remake) print[name] += "-" + build;
 const all = pins(root).filter((p) => platforms.includes(p.platform));
 const needs = [...new Map(all.map((p) => [p.name, { name: p.name, version: p.version }])).values()];
 const made = []; // собранное сейчас: файл на диске

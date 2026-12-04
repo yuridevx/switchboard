@@ -26,7 +26,7 @@ describe("выпуски", () => {
     await s.ask("builds.upload", { build: 412, files: FILES });
     const r = await s.ask("builds.deploy", { build: 412 });
     // ответ называет машины, чья служба получила весть: шаг выкладки ждёт на новой сборке только их
-    expect(r).toMatchObject({ ok: true, result: { told: ["laptop", "server", "anya-pc", "oleg-mac"] } });
+    expect(r).toMatchObject({ ok: true, result: { told: ["laptop", "server", "anya-pc", "oleg-mac"], rev: 1 } });
     expect(s.seen.broadcasts).toMatchObject([{ role: "keeper", frame: { type: "plan.changed", trace: r.trace } }]);
     expect((await s.ask("builds.list")).result).toMatchObject({ stable: 412 });
     const events = ((await s.ask("ledger.read", { what: "builds." })).result as { events: LedgerEvent[] }).events;
