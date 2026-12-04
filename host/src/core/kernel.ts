@@ -136,7 +136,7 @@ export class Kernel {
   readonly version: string;
   readonly machine: string;
   readonly log: Logger;
-  /** счётчики окна: сбои и возобновления процессов, время провайдера — модуль машины отдаёт их службе наблюдения */
+  /** счётчики окна: сбои и возобновления процессов, время провайдера, записи хранилища (store.write) — модуль машины отдаёт их службе наблюдения */
   readonly meter = meter();
   readonly o: KernelOptions;
   shutting: Promise<void> | undefined;
@@ -172,7 +172,7 @@ export class Kernel {
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
     this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     try {
-      this.disk = new Disk(join(o.home, "store"));
+      this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
     } catch (e) {
       // причина — в журнал машины: при лежащем Host агент читает её оттуда
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
