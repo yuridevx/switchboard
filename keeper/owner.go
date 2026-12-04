@@ -41,7 +41,15 @@ type partState struct {
 	Raised bool `json:"raised,omitempty"`
 }
 
+// savedParts — записи частей из parts.json; под замком записи: читатель не встречается с заменой файла.
 func (k *Keeper) savedParts() map[string]partState {
+	k.partsMu.Lock()
+	defer k.partsMu.Unlock()
+	return k.readParts()
+}
+
+// readParts — parts.json как есть; зовётся под partsMu.
+func (k *Keeper) readParts() map[string]partState {
 	m := map[string]partState{}
 	if b, err := os.ReadFile(filepath.Join(k.home, "parts.json")); err == nil {
 		json.Unmarshal(b, &m)
@@ -53,7 +61,7 @@ func (k *Keeper) savedParts() map[string]partState {
 func (k *Keeper) savePart(name string, p partState) error {
 	k.partsMu.Lock()
 	defer k.partsMu.Unlock()
-	m := k.savedParts()
+	m := k.readParts()
 	m[name] = p
 	b, _ := json.Marshal(m)
 	return files.Write(filepath.Join(k.home, "parts.json"), b)
@@ -63,7 +71,7 @@ func (k *Keeper) savePart(name string, p partState) error {
 func (k *Keeper) forgetPart(name string) error {
 	k.partsMu.Lock()
 	defer k.partsMu.Unlock()
-	m := k.savedParts()
+	m := k.readParts()
 	if _, ok := m[name]; !ok {
 		return nil
 	}

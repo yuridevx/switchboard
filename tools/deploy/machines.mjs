@@ -65,8 +65,8 @@ const partsOf = (want) => Object.keys(want).filter((name) => name !== "rev");
 const failWord = (part) => part + ".failed";
 
 /** Сбой части этого назначения среди событий журнала флота: событие сбоя называет сборку — номер назначенной или сборку, где собрана
- *  её часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
-export const fell = (events, build, want) => events.find((e) => partsOf(want).some((part) => e.what === failWord(part)) && [build, ...partsOf(want).map((part) => want[part].build)].includes(e.data?.build));
+ *  эта же часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
+export const fell = (events, build, want) => events.find((e) => partsOf(want).some((part) => e.what === failWord(part) && [build, want[part].build].includes(e.data?.build)));
 
 /** Ждать, пока оповещённые машины встанут на сборку. Кого ждать, решает каждый шаг заново — по свежей картине флота и каталогу сборок, а не
  *  по списку оповещённых: машину ждут, пока ей назначена эта сборка и она на связи.

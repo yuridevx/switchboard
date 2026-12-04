@@ -212,7 +212,7 @@ type Keeper struct {
 	stopped   bool
 	rev       int64  // ревизия последнего плана, все части которого встали
 	selfWaits bool   // файл Keeper плана не встал не сбоем: его ждут от плана флота
-	late      int64  // ревизия плана, части которого запущены, но не все сказали «готов»: скажет последняя — она исполнена
+	applied   bool   // план k.plan пройден до конца: его ревизию называет сверка settle; со сменой плана сбрасывается тем же захватом
 	selfPrint string // отпечаток своего кода: его называет часть keeper плана, чей файл — тот, которым Keeper работает
 	selfWhy   string // почему не встал файл Keeper из плана
 
@@ -343,7 +343,7 @@ func (k *Keeper) actor() {
 		p := k.next
 		k.next = nil
 		if p != nil {
-			k.plan = *p
+			k.plan, k.applied = *p, false
 		}
 		k.mu.Unlock()
 		if p != nil {
@@ -388,7 +388,6 @@ func (k *Keeper) savePlan(p plan) error {
 // run — исполнение плана без чистки; true — keeper подменил себя.
 func (k *Keeper) run(p plan) bool {
 	k.locked(func() {
-		k.late = 0
 		if p.parted() && p.part(wire.WireMachinePartKeeper) == nil {
 			k.selfWhy, k.selfWaits = "", false // план свой файл Keeper не называет: исход прежнего плана к нему не относится
 		}
@@ -396,6 +395,15 @@ func (k *Keeper) run(p plan) bool {
 	// план без частей этот Keeper не исполняет: на диске остаётся прежний, рабочий — его и поднимет перезапуск. Такой план уходит
 	// на диск только вместе с подменой на Keeper его сборки (ниже)
 	if p.parted() {
+		// имя части — имя её папки в папке флота и id её держателя: негодное имя план не исполняет
+		for _, part := range p.Parts {
+			if !files.Name(part.Name) {
+				why := fmt.Sprintf("план называет часть негодным именем %q — план не исполнен, части машины не тронуты", part.Name)
+				k.fault("plan_bad", "build", p.Build, "why", why)
+				k.ledger("keeper.failed", fmt.Sprintf("сборка %d — %s", p.Build, why), map[string]any{"build": p.Build})
+				return false
+			}
+		}
 		if err := k.savePlan(p); err != nil {
 			k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
 		}
@@ -457,35 +465,34 @@ func (k *Keeper) run(p plan) bool {
 	if k.ctx.Err() != nil {
 		return false
 	}
-	// процессы всех частей плана запущены: все уже сказали «готов» — ревизия исполнена, ещё нет — её назовёт последний «готов» (said).
-	// Решается под одним захватом: «готов» мог прийти после ответа apply
+	// план пройден: все части уже стоят — ревизия исполнена; ещё нет — её назовёт «готов» последней части (said), и после перезапуска
+	// части, упавшей посреди плана, — тоже
 	k.locked(func() {
-		if k.selfWhy != "" {
-			return
-		}
-		for _, name := range p.led() {
-			t, _ := p.target(name)
-			if x := k.parts[name]; x == nil || x.h == nil || !t.same(x.runs()) {
-				return
-			}
-		}
-		k.late = p.Rev
+		k.applied = true
 		k.settle()
 	})
 	return false
 }
 
-// settle — ревизия плана, который ждёт «готов»: сказали все его части — она исполнена. Зовётся под мьютексом.
+// settle — сверка «ревизия плана исполнена»: план пройден до конца, свой файл Keeper встал, каждая часть плана работает тем, что он
+// называет, и сказала «готов», а частей вне плана Keeper не ведёт — неснятая часть ревизию держит. Зовётся под мьютексом: в конце плана
+// и на каждом «готов».
 func (k *Keeper) settle() {
-	if k.late == 0 {
+	if !k.applied || k.plan.Rev == 0 || k.selfWhy != "" {
 		return
 	}
-	for _, name := range k.plan.led() {
-		if x := k.parts[name]; x == nil || x.h == nil || x.state != stReady {
+	for name := range k.parts {
+		if k.plan.part(name) == nil {
 			return
 		}
 	}
-	k.rev, k.late = k.late, 0
+	for _, name := range k.plan.led() {
+		t, _ := k.plan.target(name)
+		if x := k.parts[name]; x == nil || x.h == nil || x.state != stReady || !t.same(x.runs()) {
+			return
+		}
+	}
+	k.rev = k.plan.Rev
 }
 
 // down — свой файл Keeper из плана не встал, и остальные части этот Keeper не трогает: часть плана при этом не работает — строка с
@@ -877,9 +884,13 @@ func (k *Keeper) exited(name string, h *held) {
 	k.poke()
 }
 
-// askRestart — запрос перезапуска части: исполняет актор, чтобы не пересечься с планом.
+// askRestart — запрос перезапуска части: исполняет актор, чтобы не пересечься с планом. Части, которую Keeper не ведёт, запрос не заводит.
 func (k *Keeper) askRestart(name string) {
-	k.locked(func() { k.at(name).restart = true })
+	k.locked(func() {
+		if x := k.parts[name]; x != nil {
+			x.restart = true
+		}
+	})
 	k.poke()
 }
 

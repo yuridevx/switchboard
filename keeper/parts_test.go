@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
 
@@ -43,8 +44,44 @@ func TestFailedPartLeavesHostReadyAndRevisionUnnamed(t *testing.T) {
 	s.until("посредник не встал", func() bool { return partOf(k, wire.WireMachinePartProxy).State == "failed" })
 	s.until("Host готов", partIs(k, "ready"))
 	s.planned() // барьер: план флота исполнен
-	if st := stateOf(k); st.Rev == p["rev"].(int) || s.n("part_skipped") != 0 || s.n("proxy_start") != 2 || !s.f.ledgerHas("proxy.failed", fmt.Sprintf("порт %d занят", port)) {
+	s.until("строка proxy.failed у флота", func() bool { return s.f.ledgerHas("proxy.failed", fmt.Sprintf("порт %d занят", port)) })
+	if st := stateOf(k); st.Rev == p["rev"].(int) || s.n("part_skipped") != 0 || s.n("proxy_start") != 2 {
 		t.Fatalf("сбой посредника: ревизия %d (план %v), запусков посредника %d: %s", st.Rev, p["rev"], s.n("proxy_start"), journalText(s.home))
+	}
+}
+
+// Часть упала посреди исполнения плана: Host вышел, пока посредник ещё не сказал «готов». Keeper поднимает Host одним перезапуском — и
+// ревизия плана названа исполненной по его «готов», без нового вопроса о плане: выкладка не ждёт здоровую машину.
+func TestPartFallenDuringPlanStillNamesRevision(t *testing.T) {
+	ln, port := freePort(t)
+	ln.Close()
+	s := newStand(t)
+	release := s.f.gate("proxy ")
+	p := proxyPlan(s.f, 1, 1, port)
+	s.f.setPlan(p)
+	k := s.start()
+	s.until("Host готов, посредник взял порт и ещё не «готов»", func() bool { return partIs(k, "ready")() && s.f.saidN("proxy ") == 1 })
+	host, asks := hostPart(k), s.f.asksN()
+	hold.Kill(host.Pid)
+	s.until("Keeper увидел выход Host", func() bool { return hostPart(k).Pid != host.Pid })
+	release()
+	s.until("ревизия плана исполнена", func() bool { return stateOf(k).Rev == p["rev"].(int) })
+	if h, x := hostPart(k), partOf(k, wire.WireMachinePartProxy); h.State != "ready" || h.Pid == host.Pid || x.State != "ready" || s.f.asksN() != asks {
+		t.Fatalf("после падения посреди плана: Host %+v (был pid %d), посредник %+v, новых вопросов о плане %d", h, host.Pid, x, s.f.asksN()-asks)
+	}
+}
+
+// План называет часть именем, которое не годится в имя папки: план не исполнен — на диске ничего, процессов нет, причина — строкой
+// журнала машины и флота.
+func TestPlanWithBadPartNameIsRefused(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.withPart(s.f.hostPlan(1, "ok", nil), "../x", 1, "ok"))
+	k := s.start()
+	s.until("отказ плану", func() bool {
+		return s.n("plan_bad") == 1 && s.f.ledgerHas("keeper.failed", "негодным именем")
+	})
+	if h := hostPart(k); h.Pid != 0 || fileExists(filepath.Join(s.home, "host", "1")) || fileExists(filepath.Join(s.home, "plan.json")) || s.f.saidN("env") != 0 {
+		t.Fatalf("план с негодным именем части тронул машину: Host %+v: %s", h, journalText(s.home))
 	}
 }
 
@@ -63,6 +100,7 @@ func TestKeeperRestartAdoptsEveryPart(t *testing.T) {
 }
 
 // Смена сборки посредника: папку прежней сборки убирает чистка в конце исполнения плана, папка данных части и сборка Host на месте.
+// Чужую папку с числом в имени — без метки сборки Keeper — чистка не трогает.
 func TestPruneRemovesOldBuildOfAnyPart(t *testing.T) {
 	s, k, port := proxyStand(t)
 	dir := func(parts ...string) string { return filepath.Join(append([]string{s.home}, parts...)...) }
@@ -70,6 +108,8 @@ func TestPruneRemovesOldBuildOfAnyPart(t *testing.T) {
 		t.Fatalf("сборка и данные посредника не в папке части: %s", journalText(s.home))
 	}
 	os.WriteFile(dir("proxy", "data", "secret"), []byte("корень"), 0o600)
+	os.MkdirAll(dir("backups", "2026"), 0o700)
+	os.WriteFile(dir("backups", "2026", "note"), []byte("чужое"), 0o600)
 	s.f.setPlan(proxyPlan(s.f, 1, 2, port))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("посредник сборки 2 готов", func() bool {
@@ -77,6 +117,9 @@ func TestPruneRemovesOldBuildOfAnyPart(t *testing.T) {
 		return p.Build == 2 && p.State == "ready"
 	})
 	s.planned() // барьер: план исполнен вместе с чисткой
+	if !fileExists(dir("backups", "2026", "note")) {
+		t.Fatalf("чистка удалила чужую папку с числом в имени: %s", journalText(s.home))
+	}
 	if fileExists(dir("proxy", "1")) || !fileExists(dir("proxy", "2", "src", "main.ts")) || !fileExists(dir("proxy", "data", "secret")) || !fileExists(dir("host", "1", "src", "main.ts")) {
 		t.Fatalf("после смены посредника: папки частей не те: %s", journalText(s.home))
 	}

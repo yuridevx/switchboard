@@ -450,10 +450,11 @@ func (k *Keeper) prune(p plan) {
 		names[i] = real(n)
 	}
 	var dirs []string
-	// папка сборки — номер в папке части: <папка флота>/<имя части>/<номер>; данные части и чужое чистка не трогает
+	// папка сборки — номер в папке части с меткой готовой сборки: <папка флота>/<имя части>/<номер>/build.sha256; данные части и чужое —
+	// и папку с числом в имени, которую ставил не Keeper, — чистка не трогает
 	numbered, _ := filepath.Glob(filepath.Join(k.home, "*", "*"))
 	for _, dir := range numbered {
-		if _, err := strconv.Atoi(filepath.Base(dir)); err == nil && dirExists(dir) {
+		if _, err := strconv.Atoi(filepath.Base(dir)); err == nil && fileExists(filepath.Join(dir, "build.sha256")) {
 			dirs = append(dirs, dir)
 		}
 	}
