@@ -54,6 +54,27 @@ describe("канал к посреднику", () => {
     expect((proxy.calls[0] as unknown as { sessions: unknown[] }).sessions).toMatchObject([{ serial, callsign: CS, harness: "claude", pair: { key: "claude", model: FABLE, protocol: "claude", window: 1_000_000 } }]);
   });
 
+  // чьё: приёмка тикета «Host без ключей» (условие к порядку частей плана «host, затем proxy») — посредника нет: Host ждёт и подключается
+  it("Host стартовал раньше посредника — сессия не failed и поднята, когда канал открылся в первый раз; Host не перезапускался", async () => {
+    const first = await fleet();
+    await open();
+    await first.kernel.shutdown("подмена Host");
+    const proxy = new FakeProxy();
+    proxy.up = false;
+    st = await stand({ home: first.home, holders: first.holders, proxy, modules: [model()], start: false });
+    const kernel = st.kernel;
+    const started = kernel.start();
+    await until(() => st!.journal().some((l) => l.msg === "proxy_down"), "первая попытка открыть канал не удалась");
+    expect(kernel.sessions.get(CS)!.state).not.toBe("failed");
+    expect(proxy.calls).toHaveLength(0);
+    proxy.up = true;
+    await st.clock.due(REDIAL_MS);
+    await started;
+    await until(() => kernel.sessions.get(CS)?.state === "idle", "сессия поднята первым открытием канала");
+    expect(st.kernel).toBe(kernel);
+    expect(proxy.calls[0]!.type).toBe("proxy.sessions");
+  });
+
   // чьё: блок «канал» — обрыв канала: вызовы идут мимо Host, ход жив; Host подключается заново и первым делом шлёт снимок
   it("канал оборвался посреди хода — ход доходит до конца, сессия не failed; Host открывает канал заново и снова начинает со снимка", async () => {
     await fleet();

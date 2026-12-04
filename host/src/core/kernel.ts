@@ -525,10 +525,12 @@ export class Kernel {
       if (why) this.refuseStart([`${e.harness}: ${why}`]);
     }
     // канал с посредником: без него сессии не поднять — ни секрета, ни двери для вызовов
+    let up = () => {};
+    const opened = new Promise<void>((r) => (up = r));
     this.via = proxyLink({
       dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
       // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
-      opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
+      opened: () => void (up(), this.snapshot()).catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
       closed: () => { for (const s of this.sessions.values()) s.torn(); },
       frame: (f) => this.proxyFrame(f),
     });
@@ -538,13 +540,10 @@ export class Kernel {
     this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped);
     this.connect();
-    // посредника нет: сессии не поднимаются и процессы, пережившие подмену Host, не трогаются — их вызовы посредник вёз бы и без Host.
-    // Чинит агент: посредника поднимает служба машины, Host перезапускается
-    if (!this.via.door()) {
-      for (const s of live) s.fail("посредник машины не на связи: сессия не поднята, её процесс не тронут — когда посредник встанет, перезапустите Host");
-      this.log.info("ready", { build: this.o.build });
-      return;
-    }
+    // посредника ещё нет (Host стартует раньше него на каждом холодном старте машины): сессии поднимаются, когда канал открылся в первый
+    // раз; до этого процессы, пережившие подмену Host, не трогаются — их вызовы посредник везёт и без Host
+    await Promise.race([opened, stopped]);
+    if (this.shutting) return;
     const work = [
       ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map(async (f) => {
         // процесс убираемой сессии не вышел: удаление стоит — память под живым процессом не убирается, следующий старт доведёт
