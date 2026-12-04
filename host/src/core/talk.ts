@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { TALK_BLOBS, TALK_FILE, type TalkRecord } from "@sb/protocol";
+import { Refusal, TALK_BLOBS, TALK_FILE, type TalkRecord } from "@sb/protocol";
 import type { CoreRecord, Disk, TalkPtr } from "./store.ts";
 
 const NL = 0x0a;
@@ -144,6 +144,15 @@ export class TalkLog {
   after(talk: string, seq: number): TalkRecord[] | null {
     const found = this.read(() => this.disk.ptrs(talk, seq));
     return found[0]?.seq === seq + 1 ? found : null;
+  }
+
+  /** Хвост разговора на машине после места seq, которым кончается история флота. Записей после него нет — хвост пустой. Первая — не
+   *  следующая за ним: записей между историей и машиной нет нигде — отказ словом с номерами, а не обрезанный разговор. */
+  tail(talk: string, seq: number): TalkRecord[] {
+    const found = this.read(() => this.disk.ptrs(talk, seq));
+    const first = found[0]?.seq;
+    if (first !== undefined && first !== seq + 1) throw new Refusal("talk_gap", `разговор ${talk}: история флота кончается записью ${seq}, на машине следующая — ${first}; записей ${seq + 1}–${first - 1} нет ни там, ни тут`);
+    return found;
   }
 
   /** Запись разговора на месте seq; в файлах машины её нет — undefined. */
