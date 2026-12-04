@@ -449,11 +449,15 @@ export class Kernel {
       if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.last(rec.talk));
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
+    // остановка во время старта: старт возвращается — соединение не открывается, сессии не поднимаются
+    const stopped = new Promise<null>((r) => (this.abort.signal.aborted ? r(null) : this.abort.signal.addEventListener("abort", () => r(null), { once: true })));
     for (const m of this.mods) {
+      if (this.shutting) return;
       if (!m.start) continue;
-      const why = await waitOr<string | null>(this.clock, Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
+      const why = await waitOr<string | null>(this.clock, Promise.race([Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), stopped]), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
       if (why) this.refuseStart([`${m.name}: ${why}`]);
     }
+    if (this.shutting) return;
     // «готов» — о самой машине: модули стартовали; связи с флотом и сессий строка не ждёт
     this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped);
@@ -472,8 +476,8 @@ export class Kernel {
         if (held && s.state === "failed") await this.killOrphan(held, "сессия не поднялась");
       }),
     ];
-    await Promise.race([Promise.all(work), new Promise((r) => this.abort.signal.addEventListener("abort", r))]);
-    if (this.abort.signal.aborted) return;
+    await Promise.race([Promise.all(work), stopped]);
+    if (this.shutting) return;
     this.log.info("ready", { build: this.o.build });
   }
 
@@ -528,10 +532,11 @@ export class Kernel {
       return;
     }
     if (f.id) {
-      const work = this.serve(f).then((r) => {
+      const work = this.begun(f).then((r) => {
         // соединение оборвалось, пока запрос исполнялся: ответ не уходит — спросивший получит отказ своим пределом
         if (!this.link?.send({ ...r, to: f.from })) this.log.warn("reply_lost", { why: `ответ на ${f.type} не ушёл: соединения с флотом нет`, trace: f.trace });
       });
+      // ответ тоже уходит до stop модулей
       this.inflight.add(work);
       void work.finally(() => this.inflight.delete(work));
       return;
@@ -545,6 +550,14 @@ export class Kernel {
 
   private ctx(m: Module, f: Frame): Ctx {
     return { from: f.from ?? `@${this.machine}`, trace: f.trace, log: this.log.with({ module: m.name, trace: f.trace }), signal: this.abort.signal };
+  }
+
+  /** Начатый запрос — из соединения и от модуля: остановка ждёт его раньше stop модулей. */
+  private begun(f: Frame): Promise<Reply> {
+    const work = this.serve(f);
+    this.inflight.add(work);
+    void work.finally(() => this.inflight.delete(work));
+    return work;
   }
 
   /** Запрос хозяину на этой машине: из соединения и от модуля — одна дорога. На каждый — строка журнала и отрезок host. */
@@ -586,7 +599,7 @@ export class Kernel {
     const f: Frame = { ...(input as object), type: def.name, id: newId("r"), trace, from: opts.from ?? `@${this.machine}` };
     const target = machineOf(String(f.to ?? ""));
     let r: Reply;
-    if (def.target !== "keeper" && target === this.machine) r = await this.serve(f);
+    if (def.target !== "keeper" && target === this.machine) r = await this.begun(f);
     else if (!this.send(f)) r = fail(f.id!, "offline", "нет соединения с флотом");
     else {
       r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(f.id!, res)), CALL_MS, () => fail(f.id!, "timeout", `${def.name}: нет ответа за ${CALL_MS / 1000} с`));
