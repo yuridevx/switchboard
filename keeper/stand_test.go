@@ -1,7 +1,7 @@
 package main
 
 // Стенд Keeper: настоящие keeper и держатели на временной папке, поддельный флот (POST /call, вебсокет /m/<флот>/<машина>, ссылки на файлы
-// сборки). Host, посредник, держатель, npm и новый файл keeper — этот же тестовый файл в другой роли. Формы договора — план, запись о
+// сборки). Host, держатель, npm и новый файл keeper — этот же тестовый файл в другой роли. Формы договора — план, запись о
 // процессе, кадры держателя — стенд берёт из порождённого пакета wire; кадры собирает и разбирает код, сверенный с эталонными байтами договора.
 import (
 	"archive/tar"
@@ -215,7 +215,6 @@ func fakeKid(depth int, own bool) {
 // держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает; more — как ok, но говорит стенду
 // «more» и, получив ответ, пишет вторую строку вывода. Что сделал, говорит стенду по адресу флота: env — окружение записано, session —
 // держатель сессии запущен, child <pid> — потомок роли heir.
-// «proxy <порт> [адрес стенда]» — поддельный посредник (fakeProxy): порт и адрес для своих слов ему даёт стенд текстом роли, мимо Keeper.
 // С аргументом --check — проверка сборки до запуска: строка JSON и код; badcheck — не годна, mutecheck — не отвечает; на диск не пишет.
 // Запущенный программой node плана с частями говорит стенду «checked <свой файл>».
 func fakeHost(mainTs string) {
@@ -236,13 +235,6 @@ func fakeHost(mainTs string) {
 			select {}
 		}
 		fmt.Println(`{"ok":true}`)
-		return
-	}
-	if f := strings.Fields(mode); len(f) >= 2 && f[0] == "proxy" {
-		if len(f) > 2 {
-			said = f[2]
-		}
-		fakeProxy(f[1], said)
 		return
 	}
 	data := os.Getenv("SB_DATA")
@@ -317,41 +309,6 @@ func fakeHost(mainTs string) {
 	}
 	io.Copy(io.Discard, os.Stdin)
 }
-
-// fakeProxy — поддельный посредник, вторая часть машины: держит названный порт, говорит стенду «proxy <pid>» и, получив ответ (рычаг
-// fleet.gate держит его: порт уже взят, «готов» ещё не сказан), — «готов» строкой договора с частью proxy; соединению отвечает строкой «proxy <pid>» и дальше — эхом каждой его строки: открытый вызов жив, пока жив посредник. Ввод
-// закрыт — выход 0. Порт занят — «готов» не сказан, причина — последней строкой stderr, выход 1. В папку данных не пишет.
-func fakeProxy(port, said string) {
-	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "посредник: порт %s занят: %v\n", port, err)
-		os.Exit(1)
-	}
-	build, _ := strconv.ParseInt(os.Getenv("SB_BUILD"), 10, 64)
-	ready, _ := json.Marshal(wire.WireReady{Type: wire.WireReadyType, Part: wire.WireMachinePartProxy, Build: build, Pid: int64(os.Getpid())})
-	say(said, fmt.Sprintf("proxy %d", os.Getpid()))
-	fmt.Println(string(ready))
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				fmt.Fprintf(c, "proxy %d\n", os.Getpid())
-				in := bufio.NewScanner(c)
-				for in.Scan() {
-					fmt.Fprintln(c, "echo "+in.Text())
-				}
-			}()
-		}
-	}()
-	io.Copy(io.Discard, os.Stdin)
-}
-
-// proxyRole — текст роли поддельного посредника на этом порту: свои слова он говорит этому стенду.
-func (f *fleet) proxyRole(port int) string { return fmt.Sprintf("proxy %d %s/said", port, f.srv.URL) }
 
 // say — слово процесса стенду: что сделано; стенда нет — молча.
 func say(url, what string) {
@@ -829,11 +786,9 @@ func tgz(files map[string]string) []byte {
 	return buf.Bytes()
 }
 
-// hostPlan — план со сборкой Host по договору: поведение Host — mode; extra — ещё файлы архива. План с частями: файл Keeper — тот, что уже стоит,
+// hostPlan — план со сборкой Host: поведение Host — mode; extra — ещё файлы архива. План с частями: файл Keeper — тот, что уже стоит,
 // отпечаток кода Host — от его архива, программа node — этот тестовый файл; ревизия растёт с каждым планом флота стенда.
-// with — ещё части и программы плана по договору (withPart, withProgram): такой план проходит структуру договора и возвращается
-// разобранным JSON. Без with план — как его собрал стенд: тесты правят его поля как ответ флота.
-func (f *fleet) hostPlan(build int, mode string, extra map[string]string, with ...func(*wire.WirePlan)) map[string]any {
+func (f *fleet) hostPlan(build int, mode string, extra map[string]string) map[string]any {
 	files := map[string]string{"src/main.ts": mode + "\n", "build": strconv.Itoa(build)}
 	for n, t := range extra {
 		files[n] = t
@@ -845,55 +800,7 @@ func (f *fleet) hostPlan(build int, mode string, extra map[string]string, with .
 	me, _ := os.ReadFile(self())
 	var rev int
 	f.locked(func() { f.revs++; rev = f.revs })
-	plan := f.partsPlan(rev, f.keeperPart("k", 0, me), host)
-	if len(with) == 0 {
-		return plan
-	}
-	return byContract(plan, with...)
-}
-
-// byContract — план стенда структурой договора: собранный план разобран ею, к нему приложены with, и он снова JSON — чего в договоре
-// нет, до Keeper не доходит.
-func byContract(plan map[string]any, with ...func(*wire.WirePlan)) map[string]any {
-	var p wire.WirePlan
-	b, _ := json.Marshal(plan)
-	json.Unmarshal(b, &p)
-	for _, w := range with {
-		w(&p)
-	}
-	var m map[string]any
-	b, _ = json.Marshal(p)
-	json.Unmarshal(b, &m)
-	return m
-}
-
-// withPart — часть плана по договору: архив сборки части с src/main.ts роли mode лежит у флота под своим отпечатком — у каждой сборки
-// части свой архив и свой отпечаток; needs — программы, которые ей нужны. Часть с таким именем в плане уже есть — названная встаёт на её место.
-func (f *fleet) withPart(name wire.WireMachinePart, build int, mode string, needs ...wire.WirePlanPartNeedsItem) func(*wire.WirePlan) {
-	b := tgz(map[string]string{"src/main.ts": mode + "\n", "part.txt": fmt.Sprintf("%s %d\n", name, build)})
-	f.put(b)
-	if needs == nil {
-		needs = []wire.WirePlanPartNeedsItem{}
-	}
-	part := wire.WirePlanPart{Name: name, Print: sha(b)[:12], Build: int64(build), File: sha(b), Sha256: sha(b), Size: int64(len(b)), Needs: needs}
-	return func(p *wire.WirePlan) {
-		for i := range p.Parts {
-			if p.Parts[i].Name == name {
-				p.Parts[i] = part
-				return
-			}
-		}
-		p.Parts = append(p.Parts, part)
-	}
-}
-
-// withProgram — программа плана по договору: архив с одним файлом <имя>[.exe] (text — его содержимое) лежит у флота под своим отпечатком.
-func (f *fleet) withProgram(name wire.WireProgramName, version, text string) func(*wire.WirePlan) {
-	b := tgz(map[string]string{exe(string(name)): text})
-	f.put(b)
-	return func(p *wire.WirePlan) {
-		p.Programs = append(p.Programs, wire.WirePlanProgram{Name: name, Version: version, File: sha(b), Sha256: sha(b), Size: int64(len(b))})
-	}
+	return f.partsPlan(rev, f.keeperPart("k", 0, me), host)
 }
 
 // standPrograms — программы стенда, без которых часть host не запустить: node и holder версии 1, файл каждой — этот тестовый файл.
