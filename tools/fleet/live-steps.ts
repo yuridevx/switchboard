@@ -99,11 +99,15 @@ await check(async (t: any) => {
     // правила флота — общее: прежний список возвращает уборка, чем бы шаг ни кончился
     t.defer(`правило прокси live-${tag}`, (go: any) => go("rewrite.set", { rules }));
     await t.must("rewrite.set", { rules: [...rules, { name: "live-" + tag, scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: mark, replacement: word }] });
-    await t.wait("машина прочла правило", async () => (await t.must("rules.test", { to: "@" + machine, text: mark })).after === word);
     // сессии сказано повторить метку; модель видит запрос после правила — и повторяет уже замену
     const s = await t.session({ name: "rule", prompt: script(say("слово: " + mark)) });
-    // замена и метка в ответе — свои случайные слова проверки: ищутся без учёта регистра и окружающих слов
-    if (!s.first.has(word) || s.first.has(mark)) throw new Error(`в ответе модели ${s.first.has(mark) ? "осталась метка " + mark : "нет замены " + word}`);
+    // правило машина читает по кадру «изменилось» — отдельным событием: ход, который его опередил, повторяется, пока модель не ответит заменой.
+    // Замена и метка в ответе — свои случайные слова проверки: ищутся без учёта регистра и окружающих слов
+    let reply = s.first;
+    await t.wait("ход сессии после того, как машина прочла правило: в ответе модели замена, метки нет", async () => {
+      if (reply.has(word) && !reply.has(mark)) return true;
+      reply = await s.turn(script(say("слово: " + mark)));
+    }, () => (reply.has(mark) ? "в ответе модели осталась метка " + mark : "в ответе модели нет замены " + word));
     // срабатывание правила — число в строке вызова, которым прокси провёл запрос сессии
     const line = await t.wait("строка вызова со срабатыванием правила", async () => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200 })).lines.find((l: { msg: string; rules?: number }) => l.msg === "call" && (l.rules ?? 0) > 0));
     return `${mark} → ${word} · срабатываний в строке вызова ${line.rules}`;

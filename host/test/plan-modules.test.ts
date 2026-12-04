@@ -231,19 +231,6 @@ describe("план v2: точки", () => {
   });
 });
 
-describe("план v2: правила", () => {
-
-  // устав: «прямой запрос к Worker'у не прошёл — отказ словом»
-  it("rules.test без rules: правила флота не прочитаны — отказ rules_unavailable", async () => {
-    st = await stand({ modules: [accounts(), proxy()], start: false });
-    st.services.handlers["rewrite.get"] = () => {
-      throw { word: "offline", message: "службы молчат" };
-    };
-    await st.kernel.start();
-    expect(await st.request("rules.test", { to: "@laptop", text: "internal.example", scope: "user" })).toMatchObject({ ok: false, error: "rules_unavailable" });
-  });
-});
-
 describe("план v2: сведение кусочков", () => {
   type Call = { args: string[]; env: Record<string, string> };
   /** Поддельный git: записывает команды без служебных -c; ответы — по первому слову команды. */

@@ -305,10 +305,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "alerts.set": ({ type: _t, id: _i, ...set }) => ((alerts = set as AlertPrefs), {}),
     "rewrite.get": () => ({ rules }),
     "rewrite.set": (f) => ((rules = f.rules as ProxyRule[]), {}),
-    "rules.test": (f) => {
-      c.mach(f);
-      return applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? rules, f.scope ?? "user", f.model ?? "");
-    },
+    "rules.test": (f) => applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? rules, f.scope ?? "user", f.model ?? ""),
 
     /* связь с людьми */
     "reach.key": () => ({ key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),

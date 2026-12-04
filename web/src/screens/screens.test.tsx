@@ -538,10 +538,10 @@ describe("настройки", () => {
   });
   it("проверка правил идёт запросом: замены, число срабатываний, негодное выражение — по имени", async () => {
     const api = ask(quiet());
-    const r = await api.call(rulesTest, { to: "@laptop", text: "Счёт для ООО «Ромашка» лежит на internal.example.com", scope: "user" });
+    const r = await api.call(rulesTest, { text: "Счёт для ООО «Ромашка» лежит на internal.example.com", scope: "user" });
     expect(r.after).toBe("Счёт для ООО «Клиент» лежит на example.com");
     expect(r.hits).toEqual({ "Внутренние адреса": 1, "Имена клиентов": 1 });
-    const bad = await api.call(rulesTest, { to: "@laptop", text: "x", rules: [{ ...newRule(), on: true, name: "Кривое", kind: "regex", pattern: "(" }] });
+    const bad = await api.call(rulesTest, { text: "x", rules: [{ ...newRule(), on: true, name: "Кривое", kind: "regex", pattern: "(" }] });
     expect(bad.flaws["Кривое"]).toMatch(/не разобрано/);
     expect(applyRules("a\nкарта 1111 2222 3333 4444\nb", [{ name: "К", scopes: ["user"], kind: "regex", unit: "line", action: "delete", pattern: "\\d{4} \\d{4}" }]).after).toBe("a\nb");
     expect(applyRules("x", [{ name: "М", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "x", replacement: "y", models: ["glm-*"] }], "user", "claude-fable-5-2").after).toBe("x");
