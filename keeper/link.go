@@ -103,16 +103,15 @@ func (k *Keeper) session(url string) (alive bool, why string) {
 	// соединение принято только ответом hello.ok: до него плана не спрашиваем
 	hctx, hcancel := context.WithTimeout(ctx, helloWait)
 	_, first, err := c.Read(hctx)
-	late := hctx.Err() == context.DeadlineExceeded
 	hcancel()
 	var ok wire.WireHelloOk
 	switch {
 	case k.ctx.Err() != nil:
 		return false, "keeper остановлен"
-	case err != nil && !late:
-		return false, k.closed(err)
-	case err != nil:
+	case errors.Is(err, context.DeadlineExceeded):
 		return false, fmt.Sprintf("hello.ok не пришёл за %v", helloWait)
+	case err != nil: // и закрытие словом: срок тут ни при чём
+		return false, k.closed(err)
 	case json.Unmarshal(first, &ok) != nil || ok.Type != wire.WireHelloOkType:
 		return false, "первым кадром флота пришёл не hello.ok"
 	}
