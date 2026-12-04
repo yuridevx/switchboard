@@ -6,7 +6,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseFrame, type Frame } from "@sb/protocol";
+import { parseFrame, READ_MS, type Frame } from "@sb/protocol";
 import { fileDial, REDIAL_MS } from "../src/core/proxy.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { FakeProxy, MACHINE_PASS, stand, until, type Stand, type StandOptions } from "../stand/index.ts";
@@ -113,14 +113,50 @@ describe("канал к посреднику", () => {
     expect((st!.proxy.calls[before] as unknown as { sessions: Array<{ callsign: string }> }).sessions.map((x) => x.callsign)).toEqual([CS]);
   });
 
-  // чьё: блок «канал» — нет канала: новая сессия не запускается, отказ словом
-  it("канала нет — новая сессия не открывается: отказ no_proxy, записи и процесса нет", async () => {
+  // чьё: блок «канал» — нет канала: новая сессия не запускается, отказ словом; тикет «session.open отказывает no_proxy» — предел ожидания
+  it("канала нет и за предел ожидания он не открылся — новая сессия не открывается: отказ no_proxy, записи и процесса нет", async () => {
     await fleet();
     st!.proxy.up = false;
     st!.proxy.drop();
-    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, key: "claude", model: FABLE } })).toMatchObject({ ok: false, error: "no_proxy" });
+    const asked = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, key: "claude", model: FABLE } });
+    await st!.clock.due(READ_MS);
+    expect(await asked).toMatchObject({ ok: false, error: "no_proxy" });
     expect(st!.kernel.sessions.has(CS)).toBe(false);
     expect(st!.holders.spawns).toEqual([]);
+  });
+
+  // чьё: тикет «session.open отказывает no_proxy» (коробка, холодный старт машины: Host на связи с флотом раньше посредника) —
+  // открытие ждёт канал по его сигналу, а не отказывает
+  it("Host стартовал раньше посредника, session.open пришёл до первого открытия канала — сессия открыта, когда канал открылся", async () => {
+    const proxy = new FakeProxy();
+    proxy.up = false;
+    st = await stand({ proxy, modules: [model()], start: false });
+    st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }] });
+    st.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000 }] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [] }] });
+    const started = st.kernel.start();
+    await until(() => st!.journal().some((l) => l.msg === "proxy_down"), "первая попытка открыть канал не удалась");
+    const asked = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, key: "claude", model: FABLE } });
+    await until(() => st!.clock.pending().includes(READ_MS), "открытие ждёт канал");
+    expect(st!.kernel.sessions.has(CS)).toBe(false);
+    proxy.up = true;
+    await st!.clock.due(REDIAL_MS);
+    await started;
+    expect(await asked).toMatchObject({ ok: true });
+    expect(st!.kernel.sessions.has(CS)).toBe(true);
+    expect(st!.journal().some((l) => l.word === "no_proxy" && l.msg === "session.open")).toBe(false);
+  });
+
+  // чьё: тот же тикет — канал оборвался и переоткрывается (посредник подменён): открытие ждёт новый канал
+  it("канал оборвался и открылся заново под session.open — сессия открыта на новом канале", async () => {
+    await fleet();
+    st!.proxy.drop();
+    const asked = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, key: "claude", model: FABLE } });
+    await until(() => st!.clock.pending().includes(READ_MS), "открытие ждёт канал");
+    await st!.clock.due(REDIAL_MS);
+    expect(await asked).toMatchObject({ ok: true });
+    expect(st!.proxy.dials).toBe(2);
+    expect(st!.kernel.sessions.has(CS)).toBe(true);
   });
 
   // чьё: блок «канал» — файл двери читается при каждом подключении: у перезапущенного посредника порт и ключ новые

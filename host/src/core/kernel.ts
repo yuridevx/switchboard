@@ -535,22 +535,19 @@ export class Kernel {
       if (why) this.refuseStart([`${e.harness}: ${why}`]);
     }
     // канал с посредником: без него сессии не поднять — ни секрета, ни двери для вызовов
-    let up = () => {};
-    let opened = new Promise<void>((r) => (up = r));
     /** сколько раз канал рвался: подъём сессии, под которым он оборвался, повторяется на новом канале */
     let drops = 0;
-    this.via = proxyLink({
+    const via = (this.via = proxyLink({
       dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
       // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
-      opened: () => void (up(), this.snapshot()).catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
+      opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
       closed: () => {
         drops++;
-        opened = new Promise<void>((r) => (up = r));
         for (const s of this.sessions.values()) s.torn();
       },
       frame: (f) => this.proxyFrame(f),
-    });
-    await Promise.race([this.via.tried, stopped]);
+    }));
+    await Promise.race([via.tried, stopped]);
     if (this.shutting) return;
     // «готов» — о самой машине: модули стартовали; связи с флотом и сессий строка не ждёт
     this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
@@ -558,7 +555,7 @@ export class Kernel {
     this.connect();
     // посредника ещё нет (Host стартует раньше него на каждом холодном старте машины): сессии поднимаются, когда канал открылся в первый
     // раз; до этого процессы, пережившие подмену Host, не трогаются — их вызовы посредник везёт и без Host
-    await Promise.race([opened, stopped]);
+    await Promise.race([via.open(), stopped]);
     if (this.shutting) return;
     const work = [
       ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map(async (f) => {
@@ -580,7 +577,7 @@ export class Kernel {
         // секрета сессии не взять. Это не сбой сессии: части собираются заново на канале к новому посреднику, процесс под ней не тронут
         let parts: Parts, was: number;
         do {
-          await Promise.race([opened, stopped]);
+          await Promise.race([via.open(), stopped]);
           if (this.shutting) return;
           was = drops;
           parts = await this.parts(s);
@@ -847,6 +844,13 @@ export class Kernel {
 
   async open(given: Spec, o: OpenOpts): Promise<Session> {
     if (this.shutting) throw new Refusal("shutting_down");
+    // канал с посредником подключается (холодный старт машины: Host на связи с флотом раньше посредника; обрыв и подмена посредника):
+    // открытие ждёт канал по его сигналу, с пределом, а не отказывает. Ждёт до проверок имени: между ними и записью сессии ожиданий нет
+    if (this.via && !this.via.door()) {
+      const stopped = new Promise<void>((r) => this.abort.signal.addEventListener("abort", () => r(), { once: true }));
+      await waitOr<void>(this.clock, Promise.race([this.via.open(), stopped]), READ_MS, () => {});
+      if (this.shutting) throw new Refusal("shutting_down");
+    }
     const taken = (name: string) => this.sessions.has(`${name}@${this.machine}`) || this.opening.has(`${name}@${this.machine}`);
     // документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, от ведущей пары, из точки архива или правила обращений:
     // ключа, которого в договоре нет, в документе новой сессии не будет
@@ -864,7 +868,7 @@ export class Kernel {
     const callsign = `${spec.name}@${this.machine}`;
     if (taken(spec.name)) throw new Refusal("name_taken", `${callsign} уже есть`);
     // без посредника процессу сессии некуда слать вызовы и нечем себя назвать: отказ до записи сессии
-    if (!this.via?.door()) throw new Refusal("no_proxy", `${callsign}: посредник машины не на связи — сессию не запустить`);
+    if (!this.via?.door()) throw new Refusal("no_proxy", `${callsign}: посредник машины не на связи за ${READ_MS / 1000} с — сессию не запустить`);
     if (o.mkdir) {
       const dir = clientPath(spec.cwd, homedir());
       if (dir) mkdirSync(dir, { recursive: true });
