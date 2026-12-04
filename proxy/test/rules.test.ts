@@ -3,7 +3,7 @@
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
 import { compileRules as compile, type ProxyRule as Rule, type RuleHits as Hits, type RuleScope as Scope } from "@sb/protocol";
-import { enter } from "@sb/proxy";
+import { enter } from "../src/dialect.ts";
 
 type Part = Partial<Rule> & Pick<Rule, "unit" | "action" | "pattern">;
 /** Правило области user; kind — литерал, если не сказано иное. */

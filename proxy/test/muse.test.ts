@@ -5,8 +5,10 @@
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { createGzip } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Clock } from "../src/core/clock.ts";
-import { MessageReducer, messages, messageStart, StreamTranslator, toMetaRequest, type Creds } from "@sb/proxy";
+import { messages, type Ticker } from "../src/muse/handle.ts";
+import { toMetaRequest } from "../src/muse/request.ts";
+import type { Creds } from "../src/muse/search.ts";
+import { MessageReducer, messageStart, StreamTranslator } from "../src/muse/stream.ts";
 
 type Json = Record<string, any>;
 const MODEL = "muse-spark-1.3";
@@ -224,7 +226,7 @@ async function listen(handler: (res: ServerResponse, path: string, body: Json, h
 }
 
 /** Часы без тактов: ping в этих проверках не идёт. */
-const clock: Clock = { now: () => 0, setTimeout: () => 0, setInterval: () => 0, clearTimeout: () => {} };
+const clock: Ticker = { setInterval: () => 0, clearTimeout: () => {} };
 const sse = (res: ServerResponse, events: Json[]) => {
   if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   for (const e of events) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);

@@ -1,18 +1,17 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
-// модули аккаунтов, прокси и чата, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
+// модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ANTIGRAVITY } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as proxy } from "../src/modules/proxy/proxy.ts";
-import { seed, AGY_BIN, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
+import { AGY_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -29,11 +28,10 @@ const LOW = "gemini-4-neon-low";
 /** Варианты вопроса о разрешении, как их шлёт agy: «разрешить раз» и «отказать раз» — не первые, выбор по первому варианту виден. */
 const OPTIONS = [{ optionId: "always", kind: "allow_always", name: "Always allow" }, { optionId: "once", kind: "allow_once", name: "Allow" }, { optionId: "reject", kind: "reject_once", name: "Reject" }];
 
-/** Флот на стенде: один аккаунт Antigravity в записи машины и у служб, каталог провайдера gemini, модули аккаунтов, прокси и чата; more — модули сверх них. */
+/** Флот на стенде: один аккаунт Antigravity у служб, каталог провайдера gemini, модуль «модель сессии» и чат; more — модули сверх них. */
 async function fleet(...more: Module[]): Promise<Stand> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  seed(home, "host-accounts", ({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
-  st = await stand({ home, modules: [chat(), accounts(), proxy(), ...more] });
+  st = await stand({ home, modules: [chat(), model(), ...more] });
   return answering(st);
 }
 /** Службы стенда отвечают аккаунтом Antigravity и каталогом провайдера gemini. */
@@ -47,7 +45,7 @@ function answering(s: Stand): Stand {
 async function swap(more: { agy?: () => string | undefined } = {}): Promise<Stand> {
   const { home, holders } = st!;
   await st!.kernel.shutdown("подмена");
-  st = answering(await stand({ home, holders, modules: [chat(), accounts(), proxy()], start: false, ...more }));
+  st = answering(await stand({ home, holders, modules: [chat(), model()], start: false, ...more }));
   await st.kernel.start();
   return st;
 }
@@ -57,18 +55,21 @@ const say = async (text: string, n: number, more: Record<string, unknown> = {}) 
   await until(() => st!.agy(CS)?.prompts.length === n, `ход ${n} у agy`);
 };
 const row = () => st!.link.rows(CS).at(-1)?.row as any;
+/** Секреты, которые посредник стенда подписал общему входу agy и двери событий. */
+const ENTRY = FakeProxy.secretOf("agy"), HOOK = FakeProxy.secretOf("agy-hook");
+/** Адрес двери событий движка agy — тот, что назван в файле хуков папки данных. */
+const hookDoor = (home = st!.home) => String(JSON.parse(readFileSync(join(home, "agy", "config", "hooks.json"), "utf8")).fleet.Stop[0].command).split(" ").at(-1)!;
 
 describe("движок agy", () => {
   // чьё: дизайн «Gemini во флоте» — узел «Движок agy»; факты опытов 2 дек.
-  it("запуск: acp с папкой данных в папке Host, «разрешено всё» флагом, дверь прокси с позывным; session/new несёт папку, сервер инструментов флота формой ACP и добавку с позывным; модель — session/set_model; номер разговора — от agy", async () => {
+  it("запуск: acp с папкой данных в папке Host, «разрешено всё» флагом, адрес модели — дверь посредника с номером сессии; session/new несёт папку, сервер инструментов флота формой ACP и добавку с позывным; модель — session/set_model; номер разговора — от agy", async () => {
     await fleet();
     const { s } = await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
     await agy.settle();
-    const proxyAt = (await st!.kernel.parts(s)).launch.proxy;
-    expect(proxyAt).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const proxyAt = st!.proxy.door;
     expect(agy.command).toBe(AGY_BIN);
-    expect(agy.args).toEqual(["acp", "--disable-telemetry", "--gemini-dir", join(st!.home, "agy"), "--dangerously-skip-permissions", "--cloud_code_endpoint", `${proxyAt}/agy/site%40laptop`]);
+    expect(agy.args).toEqual(["acp", "--disable-telemetry", "--gemini-dir", join(st!.home, "agy"), "--dangerously-skip-permissions", "--cloud_code_endpoint", `${proxyAt}/agy/${s.rec.serial}`]);
     expect(agy.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("1");
     expect(agy.requests.map((r) => r.method)).toEqual(["initialize", "session/new", "session/set_model"]);
     const opened = agy.of("session/new")[0];
@@ -76,8 +77,8 @@ describe("движок agy", () => {
     // предел объявлений инструментов — заголовком: факт опыта 2 дек. 2026 — agy 1.5.22 объявляет модели около 64 КБ инструментов серверов,
     // самые объёмные сверх этого молча выбрасывает
     expect(opened.mcpServers.find((x: { name: string }) => x.name === "fleet")).toEqual({
-      type: "http", name: "fleet", url: "https://fleet.test/mcp",
-      headers: [{ name: "Authorization", value: `Bearer ${st!.kernel.o.key}` }, { name: "x-sb-as", value: CS }, { name: "x-sb-tools-budget", value: "60000" }],
+      type: "http", name: "fleet", url: `${proxyAt}/mcp`,
+      headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-budget", value: "60000" }],
     });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
@@ -203,22 +204,39 @@ describe("движок agy", () => {
   // чьё: факт 2 дек. — с refresh-токеном agy обновляет вход мимо прокси и ломается; устав — вход человека не трогаем. Дизайн «Gemini во флоте», эталон 16
   // чьё: факт 3 дек. — на Windows-машине дев-флота без файла session/new отвечает «Authentication required», с файлом открывает разговор: файл кладётся на любой ОС
   // чьё: решение совета 3 дек. (дизайн «Пропуск машины не виден соседям») — в записи входа секрет Host для agy; файл — Host: пишется при каждом запуске
-  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; вместо токена — секрет Host, файл сверяется при каждом запуске", async () => {
+  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; вместо токена — секрет общего входа agy от посредника, файл сверяется при каждом запуске", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const login = join(st!.home, "agy", "antigravity-cli", "antigravity-oauth-token");
     const text = readFileSync(login, "utf8");
     expect(JSON.parse(text)).toMatchObject({ auth_method: "consumer" });
     expect(text).not.toContain("refresh_token");
-    expect(JSON.parse(text).token.access_token).toBe(st!.kernel.secret("agy"));
+    expect(JSON.parse(text).token.access_token).toBe(ENTRY);
     // прежнее слово-заглушка в лежащем файле не остаётся
     writeFileSync(login, JSON.stringify({ token: { access_token: "fleet" } }));
     await st!.open("other", GEMINI);
     expect(st!.agy("other@laptop").requests.map((x) => x.method)).toContain("session/new");
-    expect(JSON.parse(readFileSync(login, "utf8")).token.access_token).toBe(st!.kernel.secret("agy"));
+    expect(JSON.parse(readFileSync(login, "utf8")).token.access_token).toBe(ENTRY);
     // секрета нет ни в строке запуска agy, ни в строке запуска хука
     const hooks = readFileSync(join(st!.home, "agy", "config", "hooks.json"), "utf8");
-    for (const line of [JSON.stringify(st!.agy(CS).args), JSON.stringify(st!.agy("other@laptop").args), hooks]) expect(line).not.toContain(st!.kernel.secret("agy"));
+    for (const line of [JSON.stringify(st!.agy(CS).args), JSON.stringify(st!.agy("other@laptop").args), hooks]) for (const secret of [ENTRY, HOOK]) expect(line).not.toContain(secret);
+    // секрет двери событий — файлом рядом со скриптом хука
+    expect(readFileSync(join(st!.home, "agy", "fleet-hook.key"), "utf8")).toBe(HOOK);
+    // оба секрета Host спросил у посредника, своего корня секретов у него нет
+    expect(st!.proxy.of("proxy.secret").map((f) => f.who)).toEqual(expect.arrayContaining(["agy", "agy-hook"]));
+    expect(existsSync(join(st!.home, "secret"))).toBe(false);
+  });
+
+  // чьё: условие совета к дизайну «посредник — часть машины», блок «секрет» (тикет pmx6r0757-261): пропуска машины у сессии нет
+  it("пропуска машины нет ни в строке запуска agy, ни в его окружении, ни в запросах ему, ни в файлах папки данных agy", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await agy.settle();
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]));
+    const data = files(join(st!.home, "agy"));
+    expect(data.length).toBeGreaterThan(3);
+    for (const text of [JSON.stringify(agy.args), JSON.stringify(agy.env), JSON.stringify(agy.requests), ...data.map((f) => readFileSync(f, "utf8"))]) expect(text).not.toContain(MACHINE_PASS);
   });
 
   // чьё: устав — «процесс claude умер — один resume»
@@ -426,11 +444,12 @@ describe("движок agy", () => {
 
   // чьё: тикет «общие файлы agy встают переименованием» — разбор «ядро Host»: папка данных одна на все сессии agy машины, хук живой сессии
   // читает файлы на каждом вызове
-  it("общие файлы папки данных — запись входа, скрипт хука, файл хуков: запуск сессии с новым содержимым ставит файл целиком — открывший прежний файл читает прежнее, по имени — новое; с прежним содержимым файл не тронут", async () => {
+  it("общие файлы папки данных, которые пишет запуск сессии, — запись входа и секрет двери событий: запуск сессии с новым содержимым ставит файл целиком — открывший прежний файл читает прежнее, по имени — новое; с прежним содержимым файл не тронут", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const dir = join(st!.home, "agy");
-    const files = [join(dir, "antigravity-cli", "antigravity-oauth-token"), join(dir, "fleet-hook.mjs"), join(dir, "config", "hooks.json")];
+    // скрипт хука и файл хуков пишет старт Host (дверь событий — его), запуск сессии их не трогает
+    const files = [join(dir, "antigravity-cli", "antigravity-oauth-token"), join(dir, "fleet-hook.key")];
     const fresh = files.map((f) => readFileSync(f, "utf8"));
     // прежнее содержимое — другое; читатель открыл файл до запуска второй сессии
     const old = files.map((f) => `прежнее: ${f}`);
@@ -489,8 +508,8 @@ describe("запись результата инструмента: движок
     agy.call("t-1", "run_command", "execute", { CommandLine: "false" });
     agy.result("t-1", "exit status 1", true);
     // запрет модуля точкой хода: хук отвечает отказом, agy называет вызов сбоем
-    const door = `${(await st!.kernel.parts(s)).launch.proxy}/agy/hook`;
-    const hooked = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${st!.kernel.secret("agy")}` }, body: JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls" } } }) });
+    const door = hookDoor();
+    const hooked = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${HOOK}` }, body: JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls" } } }) });
     expect(await hooked.json()).toEqual({ decision: "deny", reason: "тикет не взят" });
     agy.call("t-2", "run_command", "execute", { CommandLine: "ls" });
     agy.result("t-2", "тикет не взят", true);
@@ -510,7 +529,7 @@ describe("запись результата инструмента: движок
 });
 
 /** Флот с модулем-пробой точек и открытая сессия на ключе gemini; hook — событие agy тем путём, каким его шлёт настоящая хук-команда:
- *  POST в дверь прокси машины, разговор — номер, который выдал agy. */
+ *  POST в дверь событий движка agy, разговор — номер, который выдал agy. */
 async function pointed(says: Says) {
   const p = probe("probe", says);
   await fleet(p.module);
@@ -518,9 +537,9 @@ async function pointed(says: Says) {
   const agy = st!.agy(CS);
   await agy.settle();
   await until(() => s.rec.sessionId === agy.sid, "номер разговора agy у сессии");
-  const door = `${(await st!.kernel.parts(s)).launch.proxy}/agy/hook`;
+  const door = hookDoor();
   const hook = async (event: Record<string, unknown>) => {
-    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${st!.kernel.secret("agy")}` }, body: JSON.stringify({ conversationId: agy.sid, ...event }) });
+    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${HOOK}` }, body: JSON.stringify({ conversationId: agy.sid, ...event }) });
     expect(r.status).toBe(200);
     return r.json();
   };
@@ -532,7 +551,7 @@ const writeCall = { name: "write_file", args: { Path: "/repo/notes.md", Content:
 describe("движок agy: точки хода хуками agy", () => {
   // чьё: факты опытов 2 дек. — хуки agy задаются файлом config/hooks.json папки данных, хук — команда, событие ей — stdin;
   // дизайн «Gemini во флоте», эталон 25 «модуль на точках ядра»
-  it("запуск пишет хуки agy: в папке данных скрипт хука и config/hooks.json с PreInvocation, Stop, PreToolUse и PostToolUse; команда каждого называет скрипт и дверь прокси", async () => {
+  it("запуск пишет хуки agy: в папке данных скрипт хука и config/hooks.json с PreInvocation, Stop, PreToolUse и PostToolUse; команда каждого называет скрипт и дверь событий Host", async () => {
     const { agy, door } = await pointed({ turn: [] });
     const script = join(agy.dir, "fleet-hook.mjs");
     expect(agy.dir).toBe(join(st!.home, "agy"));
@@ -578,43 +597,57 @@ describe("движок agy: точки хода хуками agy", () => {
   });
 
   // чьё: находка совета к дизайну «Host и Keeper на диске» — Node приходит планом и лежит по версии, прежняя версия уходит с диска;
-  // хуки живых сессий agy должны называть Node нынешнего Host
-  it("старт Host переписывает хуки на свой Node: в папке данных hooks.json с чужим путём Node — после создания движка в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт хука записан", async () => {
+  // хуки живых сессий agy должны называть Node нынешнего Host. Дверь событий держит сам движок agy (дизайн «посредник — часть машины»,
+  // блок «секрет»): у живых процессов agy, переживших подмену Host, в хуках прежний адрес — новый Host слушает его же
+  it("старт Host с прежним файлом хуков: дверь событий — на порту из файла, в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт на месте", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = "http://127.0.0.1:4141/agy/hook";
+    // свободный порт: прежний Host слушал его и вышел
+    const was = createServer();
+    await new Promise<void>((r) => was.listen(0, "127.0.0.1", r));
+    const port = (was.address() as { port: number }).port;
+    await new Promise((r) => was.close(r));
+    const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = `http://127.0.0.1:${port}/agy/hook`;
     const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
     mkdirSync(join(dir, "config"), { recursive: true });
     writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }], PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
-    st = await stand({ home, modules: [], start: false });
+    st = await stand({ home, modules: [] });
+    expect(st.error).toBeUndefined();
     const hooks = JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; hooks?: Array<{ command: string }> }>>;
     const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
     expect(commands).toHaveLength(4);
     for (const c of commands) expect(c).toBe(`"${process.execPath}" "${script}" ${door}`);
     expect(existsSync(script)).toBe(true);
+    // дверь слушает прежний адрес: до первого запуска сессии секрета у неё нет — не пускает никого
+    expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
   });
 
-  // чьё: условие code-host-disk к находке совета — адрес двери движок берёт только из файла и не выдумывает
+  // чьё: код — порт двери событий движок берёт из прежнего файла хуков; файла нет или двери в нём нет — порт любой свободный (engine/agy.ts, open)
   it.each([
+    ["нет", undefined],
     ["не разбирается", "{ не json"],
     ["без адреса двери", JSON.stringify({ fleet: { Stop: [{ type: "command", command: "node" }] } })],
-  ])("старт Host, файл хуков %s: файл не тронут, скрипт хука не записан, в журнале строка agy_hooks с причиной; Host стартовал", async (_name, body) => {
+  ])("старт Host, файла хуков %s: Host стартовал, дверь событий на свободном порту, файл хуков и скрипт хука записаны с её адресом", async (_name, body) => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     const file = join(home, "agy", "config", "hooks.json");
-    mkdirSync(join(home, "agy", "config"), { recursive: true });
-    writeFileSync(file, body);
-    st = await stand({ home, modules: [], start: false });
-    expect(readFileSync(file, "utf8")).toBe(body);
-    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(false);
-    const lines = st.journal().filter((l) => l.msg === "agy_hooks");
-    expect(lines).toHaveLength(1);
-    expect(String((lines[0] as any).why)).toContain(file);
+    if (body !== undefined) {
+      mkdirSync(join(home, "agy", "config"), { recursive: true });
+      writeFileSync(file, body);
+    }
+    st = await stand({ home, modules: [] });
+    expect(st.error).toBeUndefined();
+    const door = hookDoor(home);
+    expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
+    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(true);
+    expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
   });
 
-  it("старт Host без файла хуков: файл хуков и скрипт хука не появились", async () => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    st = await stand({ home, modules: [], start: false });
-    expect(existsSync(join(home, "agy", "config", "hooks.json"))).toBe(false);
-    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(false);
+  // чьё: устав — «Каждая часть останавливается штатно»: дверь событий закрыта вместе с Host
+  it("остановка Host закрывает дверь событий: её адрес больше не отвечает", async () => {
+    await fleet();
+    const door = hookDoor();
+    expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
+    await st!.kernel.shutdown("стенд");
+    await expect(fetch(door, { method: "POST", body: "{}" })).rejects.toThrow();
   });
 
   // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», эталон 25;
@@ -668,7 +701,7 @@ describe("движок agy: точки хода хуками agy", () => {
   });
 
   // чьё: условие совета программы «Switchboard на машине» — у хуков секрет файлом, не в строке запуска; дизайн «Пропуск машины не виден соседям»
-  it("хук без секрета: событие своего разговора без секрета и со словом-заглушкой — 403, точки не позваны, строка журнала; хук-команда берёт секрет из файла входа рядом с собой", async () => {
+  it("хук без секрета: событие своего разговора без секрета и со словом-заглушкой — 403, точки не позваны, строка журнала; хук-команда берёт секрет из файла рядом с собой", async () => {
     const { seen, agy, door } = await pointed({ fresh: ["оглавление"], before: "запрет" });
     const event = JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: writeCall });
     for (const headers of [{}, { authorization: "Bearer fleet" }]) {
@@ -676,8 +709,8 @@ describe("движок agy: точки хода хуками agy", () => {
       expect(r.status).toBe(403);
     }
     expect(seen).toEqual([]);
-    expect(st!.journal().filter((l) => l.msg === "proxy" && (l as any).word === "unknown_session")).toHaveLength(2);
-    // настоящая хук-команда: событие — в stdin, секрет — из файла входа, в строке запуска его нет
+    expect(st!.journal().filter((l) => l.msg === "agy_hooks" && String(l.why).includes("без секрета двери"))).toHaveLength(2);
+    // настоящая хук-команда: событие — в stdin, секрет — из файла рядом со скриптом, в строке запуска его нет
     const [, script, url] = /^"[^"]+" "([^"]+)" (\S+)$/.exec(JSON.parse(readFileSync(join(st!.home, "agy", "config", "hooks.json"), "utf8")).fleet.PreToolUse[0].hooks[0].command)!;
     const hook = spawn(process.execPath, [script!, url!]);
     let out = "";
@@ -685,6 +718,6 @@ describe("движок agy: точки хода хуками agy", () => {
     hook.stdin.end(event);
     await new Promise((done) => hook.on("close", done));
     expect(JSON.parse(out)).toMatchObject({ decision: "deny" });
-    expect(JSON.stringify(st!.journal())).not.toContain(st!.kernel.secret("agy"));
+    expect(JSON.stringify(st!.journal())).not.toContain(HOOK);
   });
 });

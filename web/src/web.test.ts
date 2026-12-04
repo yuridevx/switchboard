@@ -122,7 +122,7 @@ describe("мок флота", () => {
     const api = createApi(m.transport);
     const calls: Array<() => Promise<unknown>> = [
       () => api.call(whoami, {}), () => api.call(peopleList, {}), () => api.call(passes, {}), () => api.call(sessionHistory, { to: "site@laptop" }), () => api.call(sessionWatch, { to: "site@laptop" }),
-      () => api.call(sessionCall, { to: "site@laptop", method: "contextUsage" }), () => api.call(accountList, { to: "@laptop" }), () => api.call(profileList, { to: "@laptop" }), () => api.call(profileView, { to: "@laptop", pieces: ["base", "web"] }),
+      () => api.call(sessionCall, { to: "site@laptop", method: "contextUsage" }), () => api.call(accountList, {}), () => api.call(profileList, { to: "@laptop" }), () => api.call(profileView, { to: "@laptop", pieces: ["base", "web"] }),
       () => api.call(machineDirs, { to: "@laptop" }), () => api.call(machineJournal, { to: "@server" }), () => api.call(keeperState, { to: ".keeper@server" }),
       () => api.call(buildsList, {}), () => api.call(ledgerRead, {}), () => api.call(pointsList, {}), () => api.call(talkFind, {}), () => api.call(sessionHistory, { talk: "talk-site@laptop" }), () => api.call(reachDevices, {}), () => api.call(prefsGet, {}),
       () => api.call(keysList, {}), () => api.call(analyticsQuery, { by: "model", since: "2026-11-01", until: "2026-11-07" }), () => api.call(obsRecent, {}), () => api.call(obsStats, { since: T - 7_200_000, until: T }),

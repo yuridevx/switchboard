@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
-import type { AccountsApi } from "../accounts/contract.ts";
+import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { RUN_MS } from "../shell/contract.ts";
@@ -101,7 +101,7 @@ export function make(): Module {
           if (i.clear) {
             s.input("/clear", { priority: "later" });
             edge = " · разговор заново";
-          } else if (host.module<AccountsApi>("host-accounts")?.squeeze(s)) edge = " · разговор сжат";
+          } else if (host.module<ModelApi>(MODEL_MODULE)?.squeeze(s)) edge = " · разговор сжат";
         }
         // тикет — новым ходом: ввод ждёт конца идущего хода, а не вклинивается в него. Иначе следующий тикет той же сессии
         // приходил бы посреди хода, которым она сдаёт прошлый. Номер сообщения назван — оно стоит в очереди ввода ядра с тегом

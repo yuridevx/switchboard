@@ -72,7 +72,7 @@ export async function start(o: Options): Promise<Proxy> {
   const shift = [...sign.of(AGY_HOOK)].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0;
   const asked = probes({ known, secrets: sign, ladder: steps, keys: values, send: host.send, clock: o.clock, now, log: o.log, shift });
   const seen = answers({ ladder: steps, seats: places, keys: values, quota: asked.quota, now, log: o.log });
-  const model = carry({ seats: places, keys: values, ladder: steps, rules: rewrite, seen, send: host.send, clock: o.clock, now, log: o.log });
+  const model = carry({ seats: places, keys: values, ladder: steps, rules: rewrite, seen, probed: asked.answered, send: host.send, clock: o.clock, now, log: o.log });
   const calls = door({ known, secrets: sign, tools: tools(o), model, clock: o.clock, log: o.log });
 
   // порт двери — прежний: его называет прежний файл двери

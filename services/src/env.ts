@@ -99,11 +99,11 @@ export interface Deps {
  *  what — что перечитать машинам (changedWhat): не назван — машинам кадр не идёт.
  *  Кадр страницам записи не отменяет: не ушёл — строка журнала, запись отвечает как сделанная. Кадр машинам не ушёл — исключение:
  *  машина осталась бы со старым, и тот, кто писал, должен это узнать. */
-export async function changed(c: { platform: Platform; fleet: string; trace?: string }, module: string, what?: string): Promise<void> {
+export async function changed(c: { platform: Platform; fleet: string; trace?: string }, module: string, what?: string, at?: number): Promise<void> {
   const frame = { type: "changed", from: "." + module, ...(c.trace ? { trace: c.trace } : {}) };
   await Promise.all([
     c.platform.broadcast(c.fleet, frame, ["page"]).catch((e: unknown) => log.error("кадр «изменилось» страницам не ушёл", { module, fleet: c.fleet, trace: c.trace, ...errFields(e) })),
-    ...(what ? [c.platform.broadcast(c.fleet, { ...frame, what }, ["host"])] : []),
+    ...(what ? [c.platform.broadcast(c.fleet, { ...frame, what, ...(at !== undefined ? { at } : {}) }, ["host"])] : []),
   ]);
 }
 

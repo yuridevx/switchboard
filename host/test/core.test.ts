@@ -1,11 +1,8 @@
-import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Refusal, Serial } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { FakeHolders, PINNED, stand, until, type Stand } from "../stand/index.ts";
+import { FakeHolders, FakeProxy, PINNED, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -14,7 +11,7 @@ afterEach(async () => {
 });
 
 describe("ядро Host", () => {
-  it("открытие: документ в хранилище, процесс у держателя, строка в картине, сервер инструментов флота с позывным", async () => {
+  it("открытие: документ в хранилище, процесс у держателя, строка в картине, сервер инструментов флота — дверь посредника с секретом сессии", async () => {
     st = await stand();
     const { s, proc, q } = await st.open("site", { model: "claude-fable-5-2" });
     expect(s.state).toBe("idle");
@@ -22,7 +19,8 @@ describe("ядро Host", () => {
     const opts = q.options as Record<string, any>;
     expect(opts.model).toBe("claude-fable-5-2");
     expect(opts.permissionMode).toBe("bypassPermissions");
-    expect(opts.mcpServers.fleet).toEqual({ type: "http", url: "https://fleet.test/mcp", headers: { Authorization: "Bearer home:k00001:0123456789abcdef0123", "x-sb-as": "site@laptop" } });
+    // чьё: дизайн «посредник — часть машины», блок «инструменты»: адрес — дверь посредника, вместо пропуска машины — секрет сессии, позывной сессия не называет
+    expect(opts.mcpServers.fleet).toEqual({ type: "http", url: `${st.proxy.door}/mcp`, headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
     expect(opts.systemPrompt.append).toContain("site@laptop");
     expect(opts.env.DISABLE_UPDATES).toBe("1");
     // чьё: дизайн «Фабрика», развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
@@ -257,32 +255,5 @@ describe("ядро Host", () => {
     expect(st.exits).toEqual([0]);
     expect(proc.alive).toBe(true);
     expect(await st.request("session.stop", { to: "site@laptop" })).toMatchObject({ ok: false, error: "shutting_down" });
-  });
-
-  // чьё: задача качества потока 4 (hostcore-kernel-14) — короткий корень дал бы вычислимые секреты сессий у прокси и двери хуков
-  it("корневой секрет машины короче 32 байт — Host не стартует: отказ словом, причина в журнале, файл не тронут", async () => {
-    for (const text of ["", "00".repeat(31), "не hex"]) {
-      const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-      writeFileSync(join(home, "secret"), text);
-      st = await stand({ home });
-      expect(st.error?.reasons.join("\n")).toMatch(/корневой секрет машины .* байт вместо 32/);
-      expect(st.journal().find((l) => l.msg === "gate" && String(l.why).includes("корневой секрет"))).toMatchObject({ level: "error", word: "check_failed" });
-      expect(readFileSync(join(home, "secret"), "utf8")).toBe(text);
-      await st.stop();
-    }
-  });
-
-  it("корневой секрет машины в 32 байта — старт идёт; нового файла нет — встаёт целым, доступ только владельцу", async () => {
-    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-    writeFileSync(join(home, "secret"), "ab".repeat(32));
-    st = await stand({ home });
-    expect(st.error).toBeUndefined();
-    expect(readFileSync(join(home, "secret"), "utf8")).toBe("ab".repeat(32));
-    await st.stop();
-    st = await stand();
-    expect(st.error).toBeUndefined();
-    expect(readFileSync(join(st.home, "secret"), "utf8")).toMatch(/^[0-9a-f]{64}$/);
-    expect(readdirSync(st.home)).not.toContain("secret.tmp");
-    if (process.platform !== "win32") expect(statSync(join(st.home, "secret")).mode & 0o777).toBe(0o600);
   });
 });

@@ -29,6 +29,15 @@ await check(async (t: any) => {
   const machine = "@" + t.machine;
   /** Строки журнала машины о своей сессии. */
   const journal = async (msg: string, session: string): Promise<Array<Record<string, any>>> => (await t.must("machine.journal", { to: machine, session, limit: 200 })).lines.filter((l: any) => l.msg === msg);
+  /** Правка ключей флота дошла до посредника машины: после неё он перечитал лестницу — строка ladder.read новее прежней. Без этого барьера
+   *  следующий вызов сессии успевает уйти по прежней лестнице. */
+  const reread = async <T,>(act: () => Promise<T>): Promise<T> => {
+    const last = async (since = 0): Promise<number> => Math.max(0, ...(await t.must("machine.journal", { to: machine, since, limit: 200 })).lines.filter((l: any) => l.msg === "ladder.read").map((l: any) => l.t as number));
+    const was = await last();
+    const r = await act();
+    await t.wait("посредник машины перечитал лестницу", async () => (await last(was + 1)) > was, () => `строки ladder.read новее ${was} нет`);
+    return r;
+  };
   /** Строки журнала машины о своей сессии, среди которых уже есть нужная: строку машина пишет отдельно от итога хода. */
   const logged = (msg: string, s: any, what: string, fits: (l: Record<string, any>) => unknown): Promise<Array<Record<string, any>>> => {
     let seen = 0;
@@ -72,8 +81,13 @@ await check(async (t: any) => {
     if (row.answers) throw new Failed(`ответила ${row.answers}, а в документе ${row.spec.model}`);
     const left = Math.round((row.cache.until - Date.now()) / 60_000);
     if (left < 50 || left > 61) throw new Failed(`час кэша: осталось ${left} мин — ждали около 60`);
-    const list = (await t.must("account.list", { to: machine })).accounts.find((a: any) => a.name === row.account);
-    if (!list?.ok || !list.limits.some((l: any) => l.name === "seven_day")) throw new Failed("окна аккаунта из заголовков: " + JSON.stringify(list));
+    // окна из заголовков ответа посредник сообщает службе ключей: список аккаунтов — её запрос
+    let got = "аккаунта в списке нет";
+    const list = await t.wait("окна аккаунта из заголовков ответа — у службы ключей", async () => {
+      const a = (await t.must("account.list", {})).accounts.find((x: any) => x.name === row.account);
+      got = JSON.stringify(a ?? null).slice(0, 240);
+      return a?.ok && a.limits.some((l: any) => l.name === "seven_day" && l.at) && a;
+    }, () => got);
     return `${row.account}: кэш тёплый ещё ${left} мин; неделя ${Math.round(list.limits.find((l: any) => l.name === "seven_day").used * 100)} %`;
   });
 
@@ -101,17 +115,21 @@ await check(async (t: any) => {
   if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {
     await t.must("keys.set", { name: BOGUS, protocol: KIND, ...(twin ? { base: twin } : {}), value: value(`${t.tag}-not-a-token`) });
     t.defer(`аккаунт ${BOGUS}`, (go: any) => go("keys.remove", { name: BOGUS }));
-    // список аккаунтов машины пробует новый аккаунт сам: негодный выбывает с причиной
+    // «обновить лимиты»: посредник машины пробует аккаунты, которых флот не слышал, — негодный выбывает с причиной
+    await t.must("account.list", { fresh: true });
     let seen = "аккаунта в списке нет";
     const out = await t.wait("машина пробовала новый аккаунт и вывела его", async () => {
-      const a = (await t.must("account.list", { to: machine })).accounts.find((x: any) => x.name === BOGUS);
+      const a = (await t.must("account.list", {})).accounts.find((x: any) => x.name === BOGUS);
       seen = a ? `ok ${a.ok}, причина ${a.why ?? "—"}` : "аккаунта в списке нет";
       return a?.ok === false && a;
     }, () => seen);
     if (!out.why) throw new Failed("аккаунт выбыл без причины");
-    // своя метка в имени аккаунта: строка о нём — только своя
+    // своя метка в имени аккаунта: строка о нём — только своя. Пробует аккаунт посредник той машины, что успела первой: строка — в её журнале
     let told: any;
-    await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => (told = (await t.must("machine.journal", { to: machine, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS)), () => "строки нет");
+    await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => {
+      for (const m of [t.machine, t.second].filter(Boolean)) told ??= (await t.must("machine.journal", { to: "@" + m, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS);
+      return told;
+    }, () => "строки нет");
     if (told.word !== "bad_token") throw new Failed("строка account.token о негодном аккаунте не та: " + JSON.stringify(told));
     const s = await open("hop", { key: KIND, model: cheap });
     const row = await settled(s, "аккаунт", (r) => r.account);
@@ -138,10 +156,8 @@ await check(async (t: any) => {
     guest = await open("mode", { key: CLAUDE, model: cheap });
     const home = (await settled(guest, "аккаунт", (r) => r.account)).account;
     firstAt = real.find((n) => n !== home)!;
-    await channel(firstAt, { mode: "first" });
+    await reread(() => channel(firstAt, { mode: "first" }));
     t.defer(`режим канала ${firstAt}`, (go: any) => go("keys.set", { name: firstAt, protocol: CLAUDE, channels: { other: { mode: "auto" } } }));
-    // машина перечитала аккаунты: её ответ на список аккаунтов ждёт чтения
-    await t.must("account.list", { to: machine });
     const word = `first-${t.tag}`;
     await guest.turn(turn(say(word)));
     const row = await settled(guest, `ответ «${word}» на аккаунте «первым»`, (r) => said(r.result, word));
@@ -158,8 +174,7 @@ await check(async (t: any) => {
 
   if (firstAt) await stepToken("канал выключен: следующий вызов сессии идёт другим аккаунтом, причина названа; выключенным каналом вызовов нет; смены режима — в истории флота", async () => {
     const spent = (await journal("call", guest.callsign)).filter((l) => l.account === firstAt).length;
-    await channel(firstAt, { mode: "off" });
-    await t.must("account.list", { to: machine });
+    await reread(() => channel(firstAt, { mode: "off" }));
     const word = `off-${t.tag}`;
     await guest.turn(turn(say(word)));
     const row = await settled(guest, `ответ «${word}» на другом аккаунте`, (r) => said(r.result, word));
@@ -169,8 +184,7 @@ await check(async (t: any) => {
     const why = await movedTo(guest, row.account);
     if (!why.includes("канал выключен")) throw new Failed("причины перехода «канал выключен» нет: " + why);
     // режим возвращён: следующим шагам нужны оба аккаунта
-    await channel(firstAt, { mode: "auto" });
-    await t.must("account.list", { to: machine });
+    await reread(() => channel(firstAt, { mode: "auto" }));
     // истории флота у флота нет (коробка без контейнера ClickHouse) — шаг кончается журналом машины
     if (t.lacks("clickhouse")) return `${firstAt} → ${row.account}: канал выключен`;
     let seen = "строк нет";
@@ -199,7 +213,7 @@ await check(async (t: any) => {
   /** Аккаунту двойника — свежий токен без заказа, и лимиты спрошены заново: уборка шага, который заказал аккаунту отказ. */
   const restore = (name: string, base: string, n = 0) => t.defer(`токен ${name}`, async (go: any) => {
     const r = await go("keys.set", { name, protocol: KIND, base, value: value(`${t.tag}-${n}000000000000000`) });
-    await go("account.list", { to: machine, fresh: true });
+    await go("account.list", { fresh: true });
     return r;
   });
   // окно, которое кончается посреди хода: у Claude — неделя (его называет заголовок отказа), у Antigravity — пять часов (его называет запрос квоты)
@@ -210,10 +224,9 @@ await check(async (t: any) => {
     if (!tame(full, keys)) throw new Failed(`аккаунт ${full} — не двойник: токен не трогаю`);
     const base = keys.find((k: any) => k.name === full).base;
     // лимит кончится, когда в разговоре будет два ответа модели: после вызова команды, до ответа на её итог
-    await t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-full-after-2`) });
+    // посредник перечитал значения ключей: без этого ход успевал уйти на другой аккаунт до отказа
+    await reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-full-after-2`) }));
     restore(full, base);
-    // машина перечитала токены: её ответ на список аккаунтов ждёт чтения. Без этого ход успевал уйти на другой аккаунт до отказа
-    await t.must("account.list", { to: machine });
     const word = `lim-${t.tag}`;
     const reply = await s.turn(turn(TOOLS.command("echo 77"), say(word)));
     // ход дошёл: команда вернула своё число, ответ после неё дан
@@ -226,6 +239,16 @@ await check(async (t: any) => {
     const talk = JSON.stringify((await s.records()).filter((r: any) => r.kind === "in" || r.kind === "out" || r.kind === "tool"));
     const leak = REFUSAL_WORDS.exec(talk);
     if (leak) throw new Failed("отказ лимита дошёл до разговора сессии: " + talk.slice(Math.max(0, leak.index - 80), leak.index + 80));
+    // аккаунт возвращён в этом же шаге: свежий токен, «обновить лимиты» — посредник пробует его, служба открывает окно. Следующей проверке
+    // нужны оба аккаунта, а уборка в конце проверки ответа службы не ждёт
+    await reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-0000000000000000`) }));
+    await t.must("account.list", { fresh: true });
+    let seen = "аккаунта в списке нет";
+    await t.wait(`окна ${full} открыты у службы ключей`, async () => {
+      const a = (await t.must("account.list", {})).accounts.find((x: any) => x.name === full);
+      seen = JSON.stringify(a?.limits ?? null).slice(0, 240);
+      return a?.ok && a.limits.length && a.limits.every((l: any) => l.used < 1);
+    }, () => seen);
     return `${full}: 429 посреди хода → ${row.account}; команда хода: ${ran.text.trim().slice(0, 40)}`;
   });
 
@@ -248,8 +271,9 @@ await check(async (t: any) => {
     // вызов прошёл лестницу: 401 — на аккаунтах, которые ещё не были выбиты пробой
     if (refused.some((n) => !real.includes(n))) throw new Failed(`строк вызова с отказом 401: ${JSON.stringify(refused)}`);
     // аккаунты вернулись: свежие токены, окна спрошены заново
-    for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) });
-    await t.must("account.list", { to: machine, fresh: true });
+    // новое значение ключа — новая версия входа: «вход умер» прежней версии её не закрывает
+    await reread(async () => { for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) }); });
+    await t.must("account.list", { fresh: true });
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
     if (next.end.stop !== "done" || !next.has(word)) throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);

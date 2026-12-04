@@ -8,7 +8,6 @@ import { make as machine } from "../src/modules/machine/machine.ts";
 import { claudeEngine } from "../src/core/engine/claude.ts";
 import { claudeTranslator } from "../src/core/engine/translate.ts";
 import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
-import { toMetaRequest } from "@sb/proxy";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
 import { sdkKinds } from "../stand/pinned.ts";
 
@@ -127,7 +126,7 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(claudeTranslator().step({ type: "auth_status", isAuthenticating: false, output: [] })).toEqual({ records: [], live: [] });
     // стенд сообщение вне закреплённой версии SDK не шлёт: движок — на своём входе, с поддельным query()
     const engine = claudeEngine({ query: () => (async function* () { yield { type: "hologram", text: "новое в SDK" }; })(), functions: {} }, "0.0.0");
-    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {} } as never);
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const steps = [];
     for await (const step of wire.steps) steps.push(step);
     expect(steps.map((x) => x.lines)).toEqual([[{ level: "warn", msg: "sdk.unknown", word: "hologram", why: "сообщение Claude незнакомого вида не переведено: hologram" }]]);
@@ -137,7 +136,7 @@ describe("беды Claude — одна таблица на машине", () => 
   it("незнакомый вид — одна строка журнала на вид и процесс: 3 сообщения одного вида и 2 другого дают 2 строки", async () => {
     const said = [{ type: "hologram" }, { type: "system", subtype: "hologram" }, { type: "hologram" }, { type: "hologram" }, { type: "system", subtype: "hologram" }];
     const engine = claudeEngine({ query: () => (async function* () { yield* said; })(), functions: {} }, "0.0.0");
-    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {} } as never);
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const lines = [];
     for await (const step of wire.steps) lines.push(...step.lines);
     expect(lines.map((l) => l.word)).toEqual(["hologram", "system:hologram"]);
@@ -155,7 +154,7 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(claudeTranslator().step(event)).toEqual({ records: [], live: [] });
     expect(troubles(event)).toEqual([]);
     const engine = claudeEngine({ query: () => (async function* () { yield event; })(), functions: {} }, "0.0.0");
-    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {} } as never);
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
     const steps = [];
     for await (const step of wire.steps) steps.push(step);
     expect(steps.map((x) => [x.records, x.live, x.lines])).toEqual([[[], [], []]]);
@@ -193,19 +192,5 @@ describe("беды Claude — одна таблица на машине", () => 
       ["error", "sdk.init", "серверы инструментов не поднялись: ida"],
       ["error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted."],
     ]);
-  });
-});
-
-describe("схема ответа для Meta", () => {
-  const format = (schema: unknown) => toMetaRequest({ model: "muse-spark-1.3", max_tokens: 64, messages: [{ role: "user", content: "ok" }], output_config: { format: { type: "json_schema", schema } } }).body.text.format;
-
-  // чьё: факт — случай 16 нояб.: Meta отклонила 7 проверок цели из 7 — «'required' … Missing 'impossible'»
-  it("схема с необязательным полем уходит нестрогой; схема, где required называет каждое поле на всех уровнях, — строгой", () => {
-    const goal = { type: "object", additionalProperties: false, properties: { ok: { type: "boolean" }, reason: { type: "string" }, impossible: { type: "boolean" } }, required: ["ok", "reason"] };
-    expect(format(goal)).toMatchObject({ type: "json_schema", strict: false, schema: goal });
-    expect(format({ ...goal, required: ["ok", "reason", "impossible"] }).strict).toBe(true);
-    const nested = { type: "object", additionalProperties: false, required: ["items"], properties: { items: { type: "array", items: { type: "object", additionalProperties: false, required: ["a"], properties: { a: { type: "string" }, b: { type: "string" } } } } } };
-    expect(format(nested).strict).toBe(false);
-    expect(format({ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] }).strict).toBe(false);
   });
 });

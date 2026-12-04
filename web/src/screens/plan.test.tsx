@@ -110,18 +110,18 @@ describe("аккаунты Claude", () => {
     expect(spy.mock.calls.some((c) => c[0] === ledgerRead)).toBe(false);
   });
 
-  it("2в · «Обновить лимиты» — одна машина спрашивает Claude заново обо всех аккаунтах, экран перечитывает числа", async () => {
+  it("2в · «Обновить лимиты» — служба ключей получает вопрос «заново», экран перечитывает числа; машину страница не выбирает", async () => {
     // источник: слово пользователя 16 нояб. — «нужна кнопка рефреша лимитов: я использовал ресет лимитов, а панель его не схватила»
     page(<Accounts part="accounts" />);
     await waitFor(() => expect(rows().length).toBeGreaterThan(0));
     const spy = vi.spyOn(apiModule.api, "call");
-    const asked = () => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "account.list").map((c) => c[1] as { to: string; fresh?: boolean });
+    const asked = () => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "account.list").map((c) => c[1] as { to?: string; fresh?: boolean });
     fireEvent.click(screen.getByRole("button", { name: "Обновить лимиты" }));
-    // сначала вопрос «заново», после ответа — обычное чтение чисел; машина одна и та же
+    // сначала вопрос «заново», после ответа — обычное чтение чисел; адреса машины в запросах нет
     await waitFor(() => expect(asked().length).toBe(2));
     expect(asked()[0]!.fresh).toBe(true);
     expect(asked()[1]!.fresh).toBeUndefined();
-    expect(new Set(asked().map((a) => a.to)).size).toBe(1);
+    expect(asked()).toEqual([{ fresh: true }, {}]);
   });
 
   it("2г · строка на каждый аккаунт флота; у годного — два рычага каналов по три режима, отмечен режим из ключа; негодный токен — без рычагов и последний", async () => {
@@ -191,7 +191,7 @@ describe("аккаунты Claude", () => {
     for (const c of fable) expect(mock.state.sessions[c]!.account).toBe(name);
   });
 
-  it("2ж · порядок строк в каждой секции — порядок ответа машины account.list; негодный токен — в конце", async () => {
+  it("2ж · порядок строк в каждой секции — порядок ответа службы account.list; негодный токен — в конце", async () => {
     // источник: слово пользователя 30 нояб. — сверху вниз в порядке траты; порядок считает машина, страница его только рисует
     let sent: string[] = [];
     remap("account.list", (r: { accounts: Account[] }) => {
@@ -597,7 +597,7 @@ describe("аккаунты Antigravity", () => {
     const next = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-next", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
     expect(mock.state.sessions[next.callsign!]!.account).toBe(LAB);
     // аккаунты Antigravity в ответе машины — со своим видом и окнами обоих каналов; срок и темп — у каждой недели
-    const { accounts } = await waitFor(() => apiModule.api.call(accountList, { to: "@laptop" }));
+    const { accounts } = await waitFor(() => apiModule.api.call(accountList, {}));
     const lab = accounts.find((a) => a.name === LAB)!;
     expect(lab.kind).toBe(GEMINI);
     expect(lab.limits.map((l) => l.name).sort()).toEqual(["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]);

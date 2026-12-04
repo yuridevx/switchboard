@@ -1,16 +1,15 @@
 // Перевод разговора между харнесами: провайдер другого харнеса в документе сессии или открытие разговора другим харнесом. Новый харнес начинает
 // свой разговор, история прежнего идёт вложением в его первый ход; разговор флота тот же, в нём отметка «открыт историей».
-// На стенде — настоящее ядро, модули аккаунтов, прокси и чата, аккаунты Claude и Antigravity, поддельные SDK и agy. Источник свойства — над каждым эталоном.
+// На стенде — настоящее ядро, модуль «модель сессии» и чат, посредник стенда, аккаунты Claude и Antigravity, поддельные SDK и agy. Источник свойства — над каждым эталоном.
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HISTORY_HEAD, HISTORY_TAIL, type TalkRecord } from "@sb/protocol";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
-import { crashed, seed, stand, until, type Stand } from "../stand/index.ts";
+import { crashed, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -29,15 +28,11 @@ const NEON = "gemini-4-neon-high";
 const CLAUDE = { key: "claude", model: FABLE };
 const GEMINI = { key: "gemini", model: NEON };
 
-/** Флот на стенде: аккаунт Claude и аккаунт Antigravity в записи машины и у служб, каталоги обоих провайдеров, модули аккаунтов, прокси и чата.
+/** Флот на стенде: аккаунт Claude и аккаунт Antigravity у служб, каталоги обоих провайдеров, модуль «модель сессии» и чат.
  *  window — окно модели Gemini по каталогу; home и sessions — папка Host и записи сессий прежнего Host: службы отвечают до старта ядра. */
 async function fleet(o: { window?: number; home?: string; sessions?: Array<Record<string, unknown> & { callsign: string }>; modules?: Module[] } = {}): Promise<Stand> {
   const home = o.home ?? realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  seed(home, "host-accounts", ({ machine: { accounts: {
-    [A]: { ok: true, channels: { fable: { mode: "auto" }, other: { mode: "auto" } }, limits: {} },
-    [G1]: { ok: true, kind: "gemini", limits: {} },
-  } } }));
-  st = await stand({ home, modules: [chat(), accounts(), proxy(), ...(o.modules ?? [])], start: false, ...(o.sessions ? { sessions: o.sessions } : {}) });
+  st = await stand({ home, modules: [chat(), model(), ...(o.modules ?? [])], start: false, ...(o.sessions ? { sessions: o.sessions } : {}) });
   serve(st, o.window);
   await st.kernel.start();
   return st;
@@ -49,19 +44,17 @@ function serve(x: Stand, window?: number): void {
     { name: A, protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } },
     { name: G1, protocol: "gemini", at: 1, tail: "tail" },
   ] });
-  x.services.handlers["keys.value"] = (f: any) => ({ value: `tok-${f.name}`, protocol: f.name === G1 ? "gemini" : "claude" });
   x.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: window ?? 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 1_000_000 }] });
 }
 
 /** Подмена Host: новый Host того же набора у тех же держателей. Без when — штатная: прежний остановлен, папка та же. С when — обрыв,
- *  как только when станет истинным после записи разговора: новый — на копии папки; оборванный ещё держит порт прокси машины, новый берёт свободный. */
+ *  как только when станет истинным после записи разговора: новый — на копии папки; посредник у обоих тот же. */
 async function swapped(o: { when?: () => boolean } = {}): Promise<Stand> {
   const old = st!;
-  const modules = [chat(), accounts(), proxy()];
+  const modules = [chat(), model()];
   let next: Stand;
   if (o.when) {
     next = await crashed(old, { modules, start: false, when: o.when });
-    next.kernel.disk.section("host-proxy").set(undefined);
   } else {
     await old.kernel.shutdown("подмена");
     next = await stand({ home: old.home, holders: old.holders, modules, start: false });
@@ -102,7 +95,34 @@ const historyOf = (prompt: Array<{ type: string; resource?: { uri: string; mimeT
 /** Сколько раз держателю сессии закрывали ввод или слали «убей». */
 const shut = (cs = CS) => st!.holders.ops.filter((o) => o.id === cs && (o.op === "close_input" || o.op === "kill")).length;
 
+/** Посредник держит ответ на снимок, который подходит под when; остальным отвечает сразу. seen — сколько таких снимков пришло; release — ответить. */
+function holdSnapshot(stand: Stand, when: (sessions: any[]) => boolean): { seen: () => number; release: () => void } {
+  let release!: () => void, seen = 0;
+  const held = new Promise<void>((r) => (release = r));
+  stand.proxy.handlers["proxy.sessions"] = async (f: any) => {
+    if (when(f.sessions)) (seen++, await held);
+    return { seats: f.sessions.map((x: any) => ({ serial: x.serial })) };
+  };
+  return { seen: () => seen, release };
+}
+
 describe("перевод разговора между харнесами", () => {
+  // чьё: тикет pmx6r0757-261, п. 1 (дизайн «посредник — часть машины», блок «канал»): процесс запускается только после ответа посредника на снимок
+  it("перевод на другой харнес: процесс agy не запущен и перевод не закончен, пока посредник не ответил на снимок с новой парой", async () => {
+    await fleet();
+    await st!.open("site", CLAUDE);
+    const proxy = holdSnapshot(st!, (sessions) => sessions.some((x) => x.pair.key === GEMINI.key));
+    let replied = false;
+    const done = st!.request("session.update", { to: CS, patch: GEMINI }, PULT).then((r) => ((replied = true), r));
+    await until(() => proxy.seen() > 0, "снимок с парой Gemini у посредника");
+    expect(st!.agy(CS)).toBeUndefined();
+    expect(replied).toBe(false);
+    proxy.release();
+    expect((await done).ok).toBe(true);
+    await until(() => !!st!.agy(CS), "процесс agy запущен после ответа посредника");
+    expect(st!.proxy.of("proxy.sessions").at(-1)).toMatchObject({ sessions: [{ callsign: CS, harness: "agy", pair: { key: GEMINI.key, model: NEON } }] });
+  });
+
   // чьё: слово пользователя 2 дек. — «перевод сессии через переоткрытие истории в другом клиенте и харнесе»; факт 2 дек. — agy назвал 3 факта из 3 по истории вложением.
   // Дизайн «Gemini во флоте», эталон 9
   it("эталон 9 «Другой харнес»: Claude Code → agy — прежний процесс закрыт, agy новым разговором, разговор флота тот же, отметка open историей; первый ход несёт историю вложением, второй — нет; обратно на Claude Code — история блоком текста перед словами человека", async () => {
