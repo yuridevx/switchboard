@@ -35,6 +35,27 @@ export function fleetMust(fleet, device) {
   };
 }
 
+/** Ждать, пока оповещённые машины встанут на сборку. Кого ждать, решает каждый шаг заново — по свежей картине флота и каталогу сборок, а не
+ *  по списку оповещённых: машину ждут, пока ей назначена эта сборка и она на связи.
+ *  Закреплённая на другой сборке на эту не встанет; машина без связи встанет, когда её служба подключится и спросит план.
+ *  «На связи» — служба машины или Host: служба, подменяя себя, уходит со связи на секунды при живом Host — такую ждут; нет обоих — машины нет.
+ *  Итог: on — кто встал, skipped — кого не ждали и почему. За предел не встали — ошибка. */
+export async function rollWait(call, build, told, { wait = sleep, limit = ROLL_MS } = {}) {
+  for (const end = Date.now() + limit; ; await wait(2000)) {
+    const [{ machines }, { stable, pins }] = await Promise.all([call("fleet.list"), call("builds.list")]);
+    const on = [], late = [], skipped = [];
+    for (const name of told) {
+      const m = machines.find((x) => x.name === name);
+      const due = pins[name] ?? stable;
+      if (due !== build) skipped.push({ name, why: `закреплена на сборке ${due}` });
+      else if (!m?.keeper && !m?.online) skipped.push({ name, why: "не на связи" });
+      else (m.build === build ? on : late).push(name);
+    }
+    if (!late.length) return { on, skipped };
+    if (Date.now() > end) throw new Error(`машины не встали на сборку ${build} за ${limit / 60_000} мин: ${late.join(", ")}`);
+  }
+}
+
 /** Довести новую сборку до машин флота. Итог: номер сборки и номер отката; сколько сессий было, какие пропали и какие упали.
  *  Сборка не собралась или машины не встали на неё за предел — ошибка; судьбу сессий решает тот, кто звал. */
 export async function rollMachines(fleet, device = "ci") {
@@ -45,14 +66,9 @@ export async function rollMachines(fleet, device = "ci") {
   const was = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
   const built = await exec(process.execPath, [path.join(root, "tools/build/build.mjs"), String(build), "--upload", fleet, device], { cwd: root, stdio: "inherit", timeout: BUILD_MS });
   if (built.status !== 0) throw new Error(`сборка ${build}: ${built.status === null ? "предел вышел" : "код " + built.status}`);
-  // сборка назначена флоту; на неё встают машины, чья служба (Keeper) получила весть о плане: Host подменяет только она.
-  // Машину без службы на связи ждать нечего — она встанет на сборку, когда её служба подключится и спросит план
+  // сборка назначена флоту; весть о плане получили службы машин (Keeper) на связи: Host подменяет только служба
   const { told } = await call("builds.deploy", { build });
-  for (const end = Date.now() + ROLL_MS; ; await sleep(2000)) {
-    const late = (await call("fleet.list")).machines.filter((m) => told.includes(m.name) && m.build !== build).map((m) => m.name);
-    if (!late.length) break;
-    if (Date.now() > end) throw new Error(`машины не встали на сборку ${build} за ${ROLL_MS / 60_000} мин: ${late.join(", ")}`);
-  }
+  const { on, skipped } = await rollWait(call, build, told);
   let lost = [], failed = [];
   for (const end = Date.now() + BACK_MS; ; await sleep(2000)) {
     const now = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
@@ -60,11 +76,11 @@ export async function rollMachines(fleet, device = "ci") {
     failed = [...was.keys()].filter((c) => now.get(c) === "failed" && was.get(c) !== "failed");
     if (!lost.length || Date.now() > end) break;
   }
-  return { build, back: catalog.stable, told, was: was.size, lost, failed };
+  return { build, back: catalog.stable, on, skipped, was: was.size, lost, failed };
 }
 
 /** Итог шага одной строкой. */
-export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}) на ${r.told.join(", ") || "ни одной: служб машин на связи нет"}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
+export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}) на ${r.on.join(", ") || "ни одной"}${r.skipped.length ? "; не ждали: " + r.skipped.map((m) => `${m.name} — ${m.why}`).join(", ") : ""}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [fleet, device] = process.argv.slice(2);
