@@ -18,11 +18,14 @@ const DISK: Record<string, string> = { ENOSPC: "диск полон", EDQUOT: "�
 const LOST: Record<string, string> = { transcript: "часть разговора", global_config: "настройки claude" };
 const utc = (sec: number) => `${new Date(sec * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
+/** Итог хода, снятого прерыванием: так его называет сам процесс — и по просьбе ядра, и когда снял ход сам ради сообщения «сейчас». */
+export const aborted = (m: Msg): boolean => m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools";
+
 const TROUBLES: Record<string, (m: Msg) => Line[]> = {
   /** Итог хода: подтип ошибки — сбой и при is_error: false. Ход, прерванный человеком, — не беда: итог сам называет прерывание. */
   result(m) {
     if (m.subtype === "success" && !m.is_error) return [];
-    if (m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools") return [{ level: "info", msg: "sdk.result", stop: true, word: "interrupted", why: "ход прерван" }];
+    if (aborted(m)) return [{ level: "info", msg: "sdk.result", stop: true, word: "interrupted", why: "ход прерван" }];
     const said = [TURN_LIMITS[m.subtype], first(m.errors?.[0] ?? m.result)].filter(Boolean).join(" — ");
     return [{ level: "error", msg: "sdk.result", word: m.startup_failure_reason ?? (m.subtype === "success" ? "is_error" : m.subtype), why: `ход остановлен: ${said || "причина не названа"}` }];
   },
