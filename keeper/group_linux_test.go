@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -21,17 +22,20 @@ func TestHostGetsKeeperGroup(t *testing.T) {
 	}
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
-	k := s.start()
+	tn := fast
+	tn.group = "" // не названа — своя
+	k := s.startWith(tn)
 	s.until("Host сборки 1 работает", running(k, 1))
 	if got, want := hostEnv(s.home)["SB_CGROUP"], filepath.Join("/sys/fs/cgroup", rel); got != want {
 		t.Fatalf("SB_CGROUP у Host %q, группа процесса Keeper %q", got, want)
 	}
 }
 
-// Старт Keeper: пустая группа p/* убрана, непустая на месте со строкой журнала. Вход теста — папка вместо группы ОС: rmdir ведёт себя так же.
+// Старт Keeper: пустая группа p/* убрана, непустая на месте со строкой журнала. Непустая здесь — группа с подгруппой: rmdir ведёт себя так же,
+// как с живыми процессами.
 func TestStartSweepsEmptyGroups(t *testing.T) {
 	s := newStand(t)
-	group := t.TempDir()
+	group := subGroup(t, "sweep")
 	os.MkdirAll(filepath.Join(group, "p", "dead.1"), 0o755)
 	os.MkdirAll(filepath.Join(group, "p", "live.2", "inner"), 0o755)
 	os.MkdirAll(filepath.Join(group, "holders"), 0o755)
@@ -49,4 +53,36 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	if got := hostEnv(s.home)["SB_CGROUP"]; got != group {
 		t.Fatalf("SB_CGROUP у Host %q, группа Keeper %q", got, group)
 	}
+}
+
+// standGroup — группа ОС стенда: своя подгруппа под группой процесса теста; drop убирает её с пустыми подгруппами. Создать нельзя — пусто:
+// держатели откажут словом no_group, тесты скажут это сами.
+func standGroup() (string, func()) {
+	dir := filepath.Join(ownGroup(), "kt."+strconv.Itoa(os.Getpid()))
+	if ownGroup() == "" || os.Mkdir(dir, 0o755) != nil {
+		return "", func() {}
+	}
+	return dir, func() { dropGroups(dir) }
+}
+
+// dropGroups — убрать группу со всеми подгруппами, снизу вверх; непустая остаётся.
+func dropGroups(dir string) {
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		if e.IsDir() {
+			dropGroups(filepath.Join(dir, e.Name()))
+		}
+	}
+	os.Remove(dir)
+}
+
+// subGroup — своя группа ОС теста под группой стенда: в ней никто, кроме него, групп не ведёт.
+func subGroup(t *testing.T, name string) string {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("SB_CGROUP"), name)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatalf("группа ОС теста: %v", err)
+	}
+	t.Cleanup(func() { dropGroups(dir) })
+	return dir
 }

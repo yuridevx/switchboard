@@ -79,3 +79,34 @@ func TestDeafAppNeedsKill(t *testing.T) {
 	}
 	gone(t, "глухой процесс", h.Pid)
 }
+
+// Вывод после выхода: трубу держит потомок вне группы ОС программы — выход не висит, держатель отдаёт его, закрыв трубы по сроку
+// дочитывания. Источник: тикет шага 2 потока 3, пункт 6.
+func TestExitNotHungByPipeHeldOutside(t *testing.T) {
+	home := t.TempDir()
+	f := newFleet(t)
+	t.Cleanup(func() {
+		killHolders(home)
+		for _, pid := range f.kids() {
+			if p, err := os.FindProcess(pid); err == nil {
+				p.Kill()
+			}
+		}
+	})
+	// --detach-children: на Windows потомок выходит из задания и переживает программу
+	h, _, errText := holdWith(t, home, []string{"--id", sessID, "--owner", "host", "--detach-children"}, "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=pipe")
+	if h.Port == 0 {
+		t.Fatalf("держатель не написал о себе: %s", errText())
+	}
+	f.b.until(t, "потомок назвал себя", func() bool { return len(f.kids()) == 1 })
+	o, _ := attachHeld(t, h)
+	defer o.c.Close()
+	putFrame(o.c, 'c', nil)
+	_, exit := o.read("")
+	if exit == nil || exit.Code == nil || *exit.Code != 0 {
+		t.Fatalf("выход при трубе, которую держит потомок: %+v", exit)
+	}
+	if !alive(f.kids()[0]) {
+		t.Fatal("потомок вне группы снят — трубу никто не держал, тест ничего не проверил")
+	}
+}

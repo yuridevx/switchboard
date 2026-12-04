@@ -46,6 +46,15 @@ jobs:
       - run: npm ci --workspace ${{ matrix.part }} --workspace protocol --include-workspace-root
         if: matrix.part != 'keeper' && runner.os == 'Windows'
       - run: node tools/test/run.mjs ${{ matrix.part }}
+        if: matrix.part != 'keeper' || runner.os != 'Linux'
+      # Keeper на Linux: держатель ведёт группы ОС программ под группой службы — тестам нужна своя группа, записываемая пользователю раннера.
+      # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
+      - run: |
+          sudo mkdir /sys/fs/cgroup/sb-test
+          sudo chown -R "$USER" /sys/fs/cgroup/sb-test
+          echo $$ | sudo tee /sys/fs/cgroup/sb-test/cgroup.procs
+          node tools/test/run.mjs keeper
+        if: matrix.part == 'keeper' && runner.os == 'Linux'
 
   # флот в коробке: весь Switchboard на раннере — платформа и службы, страница, две машины с Host и claude, поддельная модель; на нём идёт живой список
   box:
