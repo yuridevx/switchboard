@@ -81,7 +81,7 @@ export function make(o: { limitMs?: number } = {}): Module {
   /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
   const onDisk = (e: unknown): never => {
     if (e instanceof Refusal || typeof (e as NodeJS.ErrnoException)?.syscall !== "string") throw e;
-    throw new Refusal("disk_failed", `папка сессии: ${(e as Error).message}`);
+    throw new Refusal("bad_dir", `папка сессии: ${(e as Error).message}`);
   };
 
   /** Место файла в uploads/: своё имя; занято другим содержимым — рядом, с номером; то же содержимое уже лежит — оно и есть. */
