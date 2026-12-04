@@ -337,7 +337,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
       {dry.error ? <Failed error={dry.error} /> : !d ? <Loader size="sm" /> : (
         <>
           {d.text && <div className="me" style={{ alignSelf: "stretch", maxWidth: "none" }}><Text size="sm" className="clamp2">{d.text}</Text></div>}
-          <Text size="sm">Из разговора уйдёт записей: <b>{d.cut}</b>{d.text ? " — это сообщение и всё после него. Его текст вернётся в поле ввода." : "."}</Text>
+          <Text size="sm">Из разговора уйдёт записей: <b>{d.gone}</b>{d.text ? " — это сообщение и всё после него. Его текст вернётся в поле ввода." : "."}</Text>
           {midTurn && <Text size="sm" c="orange" role="note">Текущий ход прервётся</Text>}
           {d.nofiles && <Text size="sm" role="note">Файлы к этому сообщению не вернуть: {d.nofiles}</Text>}
           {files && (

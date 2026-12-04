@@ -290,7 +290,7 @@ export function coreModule(k: Kernel): CoreModule {
       if (at < 0) throw new Refusal("not_found", `session.rewind ${to}: сообщения ${upto} в разговоре нет`);
       if (upto && !spoken(said[at]!)) throw new Refusal("bad_input", `session.rewind ${to}: ${upto} — не сообщение, а ответ инструмента`);
       const text = upto ? humanText(said[at]!) : undefined;
-      const cut = said.slice(at).filter((m) => m.type !== "system").length;
+      const gone = said.slice(at).filter((m) => m.type !== "system").length;
       type Back = { canRewind?: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
       const back = async (dryRun: boolean): Promise<Back> => {
         const r = (await step<Back>("rewindFiles", upto, { dryRun })) ?? {};
@@ -301,7 +301,7 @@ export function coreModule(k: Kernel): CoreModule {
       const probe = upto && files ? await step<Back>("rewindFiles", upto, { dryRun: true }).then((r) => r ?? {}) : undefined;
       if (probe?.canRewind === false && !dry) throw new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${probe.error ?? "снимка нет"}`);
       const changed = probe && probe.canRewind !== false ? probe : undefined;
-      const out = { cut, ...(text ? { text } : {}), ...(probe?.canRewind === false ? { nofiles: probe.error ?? "снимка файлов нет" } : {}), ...(changed ? { files: (changed.filesChanged ?? []).map((f) => tildePath(f)), plus: changed.insertions ?? 0, minus: changed.deletions ?? 0 } : {}) };
+      const out = { gone, ...(text ? { text } : {}), ...(probe?.canRewind === false ? { nofiles: probe.error ?? "снимка файлов нет" } : {}), ...(changed ? { files: (changed.filesChanged ?? []).map((f) => tildePath(f)), plus: changed.insertions ?? 0, minus: changed.deletions ?? 0 } : {}) };
       if (dry) return out;
       const cutTalk = async () => {
         const kept = upto && at > 0 ? said.slice(0, at).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
@@ -319,8 +319,8 @@ export function coreModule(k: Kernel): CoreModule {
         const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.filesChanged?.length ?? 0}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
         s.rewound(upto!, ctx.from, words);
-        rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${cut}${changed ? ", файлы возвращены" : ""}.`);
-        k.log.info("rewind", { callsign: to, cut, files: !!changed });
+        rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${gone}${changed ? ", файлы возвращены" : ""}.`);
+        k.log.info("rewind", { callsign: to, gone, files: !!changed });
         return out;
       };
       // прерывание хода и возврат файлов идут живым процессом вне очереди сессии: на это время новый ввод процессу не отдаётся —

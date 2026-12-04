@@ -24,10 +24,10 @@ import { channelOf, channelsOf, choose, closed, FABLE, FIVE, isOff, ladder, next
 /** Запись машины: окна и годность аккаунтов переживают подмену Host. order — ручной порядок траты; routes — к каким аккаунтам подключён проект: оба — из списка ключей. */
 type Book = { accounts: Record<string, Account>; order?: string[]; routes?: Record<string, Reach> };
 /** Запись сессии — всё о паре «провайдер · модель» в одном месте. account — привязка к аккаунту Claude, at — когда привязана;
- *  cut — годных аккаунтов не было, ход оборван: wait — час ближайшего сброса. pair — что известно о паре документа: пишется при смене и при запуске;
+ *  broken — годных аккаунтов не было, ход оборван: wait — час ближайшего сброса. pair — что известно о паре документа: пишется при смене и при запуске;
  *  ran — подпись окружения, с которым поднят процесс; cache — кэш разговора у модели, которая ответила; answers — ответила не та модель.
  *  held — на аккаунт её перевёл человек («все сюда»): контроллер её не уводит, пока аккаунт ей открыт и кэш тёплый. */
-type Seat = { account?: string; at?: number; held?: boolean; cut?: boolean; wait?: number; pair?: Pair; ran?: string; cache?: Cache; answers?: string };
+type Seat = { account?: string; at?: number; held?: boolean; broken?: boolean; wait?: number; pair?: Pair; ran?: string; cache?: Cache; answers?: string };
 
 /** Куда идёт вызов модели. account и token — аккаунт Claude: токен подписки идёт только в Authorization.
  *  key — ключ провайдера; protocol — каким API с ним говорить; model — имя модели, которое слать: его решает хозяин пары, прокси только подставляет;
@@ -254,7 +254,7 @@ export function make(): Module {
     wake = undefined;
     if (stopping) return;
     const t = now();
-    const at = Math.min(...Object.values(book()).map((a) => nextReset(a, t)), ...host.sessions().map((s) => seatOf(s).get()).filter((x) => x?.cut && x.wait && x.wait > t).map((x) => x!.wait!), Infinity);
+    const at = Math.min(...Object.values(book()).map((a) => nextReset(a, t)), ...host.sessions().map((s) => seatOf(s).get()).filter((x) => x?.broken && x.wait && x.wait > t).map((x) => x!.wait!), Infinity);
     if (!Number.isFinite(at)) return;
     wake = host.clock.setTimeout(() => {
       revive();
@@ -290,9 +290,9 @@ export function make(): Module {
     const t = now();
     for (const s of host.sessions()) {
       const seat = seatOf(s).get();
-      if (!seat?.cut || !onAccount(s) || s.state !== "idle") continue;
+      if (!seat?.broken || !onAccount(s) || s.state !== "idle") continue;
       if (!choose(book(), askOf(s), {}, t, (n) => !tokens.has(n)).account) continue;
-      seatOf(s).update((x) => ({ ...x, cut: undefined, wait: undefined }));
+      seatOf(s).update((x) => ({ ...x, broken: undefined, wait: undefined }));
       s.sync();
       s.input(CONTINUE);
     }
@@ -484,7 +484,7 @@ export function make(): Module {
   function stopCalls(s: SessionApi): void {
     const mine = [...calls.values()].filter((c) => c.callsign === s.callsign);
     if (!mine.length) return;
-    seatOf(s).update((x) => ({ ...x, cut: true }));
+    seatOf(s).update((x) => ({ ...x, broken: true }));
     for (const c of mine) c.stop.abort();
   }
 
@@ -592,17 +592,17 @@ export function make(): Module {
       const up = seat.held ? undefined : steer(all, ask, bound, warmNow, t, skip);
       if (!up) {
         // вызов после обрыва дошёл до маршрута — ход жив
-        if (seat.cut) seatOf(s).update((x) => ({ ...x, cut: undefined, wait: undefined }));
+        if (seat.broken) seatOf(s).update((x) => ({ ...x, broken: undefined, wait: undefined }));
         return go(s.callsign, bound);
       }
-      seatOf(s).update((x) => ({ ...x, cut: undefined }));
+      seatOf(s).update((x) => ({ ...x, broken: undefined }));
       routed(s, up.account, `контроллер: ${up.why}`, pick.candidates);
       moved(s, up.account, `контроллер: ${up.why}`, t);
       return go(s.callsign, up.account);
     }
     const to = pick.account;
     if (!to) {
-      seatOf(s).update((x) => ({ ...x, cut: true, ...(pick.wait ? { wait: pick.wait } : {}) }));
+      seatOf(s).update((x) => ({ ...x, broken: true, ...(pick.wait ? { wait: pick.wait } : {}) }));
       s.sync();
       plan();
       const any = Object.keys(all).some((n) => inRoute(all[n]!, n, ask.route) && useOf(all[n]!, ask.channel).mode !== "off");
@@ -624,7 +624,7 @@ export function make(): Module {
       : !inRoute(was, seat.account, ask.route) ? "аккаунт не подключён к проекту"
       : !hot ? "кэш остыл, выбран заново" : !was.ok ? "токен не принят" : isFull(seat.account) && skipped.has(seat.account) ? "аккаунт полон" : "лимит";
     const top = pick.candidates.find((c) => c.account === to)!;
-    seatOf(s).update((x) => ({ ...x, cut: undefined }));
+    seatOf(s).update((x) => ({ ...x, broken: undefined }));
     routed(s, to, `${reason}${top.mode === "first" ? " · первым" : ""}`, pick.candidates);
     moved(s, to, reason, t);
     return go(s.callsign, to);
@@ -858,7 +858,7 @@ export function make(): Module {
       const c = cacheOfSession(s);
       const armed = compacts.get(s.callsign);
       return {
-        ...(onAccount(s) && seat?.account ? { account: seat.account } : {}), ...(onAccount(s) && seat?.cut && seat.wait ? { wait: seat.wait } : {}),
+        ...(onAccount(s) && seat?.account ? { account: seat.account } : {}), ...(onAccount(s) && seat?.broken && seat.wait ? { wait: seat.wait } : {}),
         // итог, а не правило: часы кэша считает хозяин пары, страница их только показывает
         ...(c ? { cache: { ...(hours(c).until ? { until: hours(c).until } : {}), ...(armed ? { compact: armed.at } : {}), size: c.size, read: c.read } } : {}),
         ...(seat?.answers ? { answers: seat.answers } : {}),
@@ -883,7 +883,7 @@ export function make(): Module {
         if (state === "idle") {
           swapped.delete(s.callsign);
           flush(s);
-          if (seatOf(s).get()?.cut) revive();
+          if (seatOf(s).get()?.broken) revive();
         }
         arm(s);
         s.sync();

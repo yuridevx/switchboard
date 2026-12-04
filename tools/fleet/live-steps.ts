@@ -70,7 +70,7 @@ await check(async (t: any) => {
     const first = ((await asker.records()) as TalkRecord[]).find((r): r is InRecord => r.kind === "in" && !!r.id);
     if (!first?.id) throw new Failed("нет входящего с номером сообщения");
     const r = await t.must("session.rewind", { to: asker.callsign, upto: first.id, files: true, dry: true });
-    return `уйдёт записей ${r.cut}, файлов ${r.files?.length ?? 0}`;
+    return `уйдёт записей ${r.gone}, файлов ${r.files?.length ?? 0}`;
   });
 
   /* Пара */
