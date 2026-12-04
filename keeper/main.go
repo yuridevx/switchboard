@@ -15,10 +15,9 @@ import (
 	"syscall"
 
 	"switchboard/keeper/files"
-	"switchboard/keeper/hold"
 )
 
-const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | hold … | version; у run, check и uninstall — --name <флот>; uninstall снимает машину целиком: служба, процессы флота, запись в списке флота и папка флота с данными Host"
+const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | version; у run, check и uninstall — --name <флот>; uninstall снимает машину целиком: служба, процессы флота, запись в списке флота и папка флота с данными Host"
 
 // build — номер сборки: его ставит сборка (-ldflags "-X main.build=412"); у файла, собранного руками, — 0.
 var build = "0"
@@ -70,7 +69,7 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	var err error
 	var fleet string
-	if cmd != "hold" && cmd != "version" {
+	if cmd != "version" {
 		if fleet, args, err = takeName(args); err != nil {
 			fail(1, cmd+": "+err.Error())
 		}
@@ -78,9 +77,6 @@ func main() {
 	switch cmd {
 	case "version":
 		fmt.Println(build)
-	case "hold":
-		hold.Version = build
-		os.Exit(hold.Run(args))
 	case "run":
 		os.Exit(runFleet(fleet, args))
 	case "check":

@@ -1,5 +1,5 @@
 // Package hold — держатель: держит один процесс, его ввод и вывод и переживает своего хозяина. Договор — protocol/src/wire.ts, его Go — пакет
-// keeper/wire. Два входа одного кода: команда `keeper hold` и программа keeper/holder.
+// keeper/wire. Вход — программа keeper/holder.
 //
 //	hold --id <id> --owner keeper|host [--cwd <папка>] [--detach-children] [--program имя,версия,путь]… [--lock <файл>] -- <команда>…
 //
@@ -37,7 +37,7 @@ import (
 )
 
 // Version — версия программы держателя в записи о процессе: её ставит сборка программы holder (-ldflags
-// "-X switchboard/keeper/hold.Version=…") — отпечаток кода держателя; вход `keeper hold` — номер сборки Keeper.
+// "-X switchboard/keeper/hold.Version=…") — отпечаток кода держателя.
 var Version = "0"
 
 // ExitWait — сколько держатель ждёт хозяина после выхода процесса.
