@@ -143,7 +143,7 @@ export const github: Module = {
     /** Запись заменяет список целиком; машины узнают кадром «изменилось». */
     handle(reposSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
-      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("repos"), trace: ctx.trace }, "host");
+      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("repos"), trace: ctx.trace }, ["host"]);
       return {};
     }),
 

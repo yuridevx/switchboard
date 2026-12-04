@@ -27,6 +27,9 @@ function brief(s: SessionRow): SessionBrief {
   };
 }
 
+/** Запросы, которые пишут людей, проекты и пропуска: после записи страницы узнают, что записи флота изменились. */
+const WRITES = new Set(["people.set", "people.remove", "project.set", "project.remove", "invite", "redeem", "consent", "revoke"]);
+
 export class FleetObject extends DurableObject<Env> {
   /** кто до каких машин достаёт; сбрасывается при любой смене людей, проектов и машин */
   private reachCache = new Map<string, Set<string>>();
@@ -125,6 +128,7 @@ export class FleetObject extends DurableObject<Env> {
       if (!def.open && !who) throw new Refusal("bad_key", "нужен пропуск");
       if (def.admin && !who!.admin) throw new Refusal("forbidden", "только админ флота");
       const out = await this.handle(fleet, who, frame.type, parsed.data as any);
+      if (WRITES.has(frame.type)) this.changed();
       return { reply: ok(id, out.result ?? {}), ...(out.drop ? { drop: out.drop } : {}) };
     } catch (e) {
       if (e instanceof Refusal) return { reply: fail(id, e.word, e.why) };
@@ -405,6 +409,22 @@ export class FleetObject extends DurableObject<Env> {
     for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", rev, ...delta });
   }
 
+  /** Кадр страницам флота как есть; ответ — скольким отдан. Подписок нет: слушатели — живые соединения страниц. */
+  tell(frame: Frame, except?: WebSocket): number {
+    let n = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except || cardOf(ws).role !== "page") continue;
+      send(ws, frame);
+      n++;
+    }
+    return n;
+  }
+
+  /** «Изменилось» от самого объекта флота: его записи (люди, проекты, пропуска) или присутствие (страница вошла или ушла, машина сменила связь). */
+  private changed(except?: WebSocket): void {
+    this.tell({ type: "changed", from: ".fleet" }, except);
+  }
+
   /** Изменение от объекта машины. Снимок заменяет строки машины; изменение строки сливается; обрыв — «нет связи», строки остаются. */
   rows(machine: string, change: RowsChange): void {
     const m = this.q<MachineRec>("SELECT * FROM machines WHERE name = ?", machine)[0];
@@ -420,6 +440,7 @@ export class FleetObject extends DurableObject<Env> {
       this.q("UPDATE machines SET online = 1, since = ?, build = ?, sdk = ?, os = ? WHERE name = ?", m.online ? m.since : now, change.build ?? null, change.sdk ?? null, change.os ?? null, machine);
       const row = machineRow(this.q<MachineRec>("SELECT * FROM machines WHERE name = ?", machine)[0]!);
       this.emit(machine, { machines: [row], sessions: [...change.sessions.map((s) => ({ callsign: s.callsign, row: s })), ...[...was].map((callsign) => ({ callsign, row: null }))] });
+      if (!m.online) this.changed();
       return;
     }
     if (change.kind === "delta") {
@@ -433,6 +454,7 @@ export class FleetObject extends DurableObject<Env> {
     if (change.kind === "offline") {
       if (!m.online) return;
       this.q("UPDATE machines SET online = 0, since = ? WHERE name = ?", now, machine);
+      this.changed();
     } else {
       if (!!m.keeper === change.on) return;
       this.q("UPDATE machines SET keeper = ? WHERE name = ?", change.on ? 1 : 0, machine);
@@ -496,10 +518,12 @@ export class FleetObject extends DurableObject<Env> {
     const machines = this.machines().filter((m) => reach.has(m.name));
     const sessions = this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => reach.has(s.machine)).map((s) => JSON.parse(s.row) as SessionRow);
     send(ws, { type: "roster", rev: this.rev(), you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
+    this.changed(ws);
     log.info("страница вошла", { fleet, from: who.addr });
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    if (cardOf(ws).role === "page") this.changed(ws);
     try {
       ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
     } catch {

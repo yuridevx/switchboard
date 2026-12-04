@@ -676,10 +676,10 @@ describe("документы: сигнал «изменилось»", () => {
     const told = () => s.seen.broadcasts.filter((b) => (b.frame as { what?: string }).what === "docs/site");
     expect(told()).toHaveLength(0);
     result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
-    expect(told()).toMatchObject([{ role: "host", frame: { type: "changed", what: "docs/site" } }]);
+    expect(told()).toMatchObject([{ to: ["host"], frame: { type: "changed", what: "docs/site" } }]);
     result(await say(s, [{ part: "p1", word: "yes" }]));
     expect(told()).toHaveLength(2);
-    expect(told()[1]).toMatchObject({ role: "host", frame: { type: "changed", what: "docs/site" } });
+    expect(told()[1]).toMatchObject({ to: ["host"], frame: { type: "changed", what: "docs/site" } });
   });
 
   // чьё: факт прода 30 нояб. — без сигнала нарушенная часть доходит до подписанных сессий только со следующей записью версии
@@ -689,7 +689,7 @@ describe("документы: сигнал «изменилось»", () => {
     const told = () => s.seen.broadcasts.filter((b) => (b.frame as { what?: string }).what === "docs/site");
     const before = told().length;
     result(await s.ask("doc.check", { part: "p1", state: "bad", note: "удар прерван в 3 из 10" }, "klaptop", CS));
-    expect(told().slice(before)).toMatchObject([{ role: "host", frame: { type: "changed", what: "docs/site" } }]);
+    expect(told().slice(before)).toMatchObject([{ to: ["host"], frame: { type: "changed", what: "docs/site" } }]);
   });
 });
 
