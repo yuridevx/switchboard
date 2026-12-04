@@ -3,19 +3,23 @@
 // Три исхода: окончательный отказ, временный отказ (посредник ещё не слышал Host — программа модели повторит сама), вызов идёт.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import { AGY_ENTRY, AGY_HOOK, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
+import type { Carry } from "./carry.ts";
+import { enter } from "./dialect.ts";
 import { StartError, type Secrets } from "./secret.ts";
 import { TOOLS_PATH, type Tools } from "./tools.ts";
 
+/** Разовый запуск: проверка ключа — вызовы идут ключом пары (pair); проба — названным аккаунтом (account). */
+export type Run = { pair?: ProxyPair; account?: string };
 /** Что посредник знает от Host. sessions — последний снимок живых сессий по номеру; null — снимка ещё не было. runs — идущие разовые запуски. */
-export type Known = { sessions: Map<string, ProxySession> | null; runs: Map<string, ProxyPair> };
+export type Known = { sessions: Map<string, ProxySession> | null; runs: Map<string, Run> };
 /** Кто пришёл: сессия снимка, разовый запуск или общий вход Antigravity. */
-export type Caller = { id: SecretId; session?: ProxySession; run?: ProxyPair };
+export type Caller = { id: SecretId; session?: ProxySession; run?: Run };
 export type Door = { listen(port: number): Promise<number>; stop(ms: number): Promise<void> };
 
 /** Статус отказа двери: временный отказ программа модели повторяет сама, остальные — нет. Статуса 401 у двери нет: по нему программа
  *  модели начинает свой вход на сервере инструментов. */
-const STATUS: Record<string, number> = { not_ready: 503, stopping: 503, idle: 504, upstream: 502, bad_key: 502, not_supported: 501 };
+const STATUS: Record<string, number> = { not_ready: 503, stopping: 503, idle: 504, upstream: 502, bad_key: 502 };
 
 /** Что предъявлено у двери: программа модели шлёт слово своего ключа в Authorization или в x-api-key. */
 function presented(req: IncomingMessage): string[] {
@@ -24,7 +28,7 @@ function presented(req: IncomingMessage): string[] {
   return [bearer, typeof key === "string" ? key : undefined].filter((x): x is string => !!x);
 }
 
-export function door(o: { known: Known; secrets: Secrets; tools: Tools; clock: Timer; log: Logger }): Door {
+export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: Carry; clock: Timer; log: Logger }): Door {
   const sockets = new Set<Socket>();
   const calls = new Set<AbortController>();
   let stopping = false;
@@ -73,7 +77,14 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; clock: T
         if (!who.session) throw new Refusal("forbidden", "инструменты флота — только сессии по её секрету");
         return await o.tools(req, res, who.session, ac.signal);
       }
-      throw new Refusal("not_supported", "вызовы моделей эта сборка посредника не везёт");
+      // вызов модели: общий вход Antigravity называет сессию номером в адресе — и везёт только вызовы сессий этого харнеса
+      const entered = enter(req);
+      if (who.id !== AGY_ENTRY) return await o.model(req, res, who, entered, ac.signal);
+      if (!entered.shared) throw new Refusal("forbidden", "общий вход Antigravity — только вызовы модели по адресу /agy/‹номер сессии›");
+      if (!o.known.sessions) throw new Refusal("not_ready", "посредник ещё не получил от Host список живых сессий: повторите вызов");
+      const session = o.known.sessions.get(entered.session);
+      if (session?.harness !== AGY) throw new Refusal("unknown_session", `сессии Antigravity ${entered.session} нет среди живых`);
+      return await o.model(req, res, { id: who.id, session }, entered, ac.signal);
     } catch (e) {
       if (!ac.signal.aborted) say(e);
     }

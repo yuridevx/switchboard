@@ -1,0 +1,173 @@
+// Рассадка: место сессии на аккаунте флота. Местом владеет посредник; каждую перемену он шлёт Host кадром proxy.seat.
+// Правило сравнения аккаунтов — общее на флот (договор: ladderRungs → chooseAccount, steerAccount); вход — лестница службы ключей и то,
+// что знает только эта машина: её тёплые сессии и вызовы в полёте.
+// Новая и остывшая сессия берёт верхний аккаунт лестницы. Тёплую — час от посадки, принятый вызов разговора продлевает — ведёт контроллер:
+// она остаётся на своём аккаунте, пока выше по лестнице нет аккаунта, на который её стоит перевести.
+// Годных аккаунтов нет — место «ждёт до часа»; час пришёл или лестница открылась — посредник сажает сессию сам и шлёт место: будит только он.
+// «Все сюда» и выключенный канал обрывают идущие вызовы сессии: программа модели повторит вызов сама, повтор получит новое место.
+import { CHANNEL_WORD, channelOf, chooseAccount, isAccount, ladderRungs, proxySeat, Refusal, steerAccount, type AccountKind, type Candidate, type Ladder, type Logger, type ProxySeat, type ProxySession, type Rung } from "@sb/protocol";
+import type { Channel } from "./channel.ts";
+
+/** Тёплая сессия: столько от посадки или от последнего принятого вызова разговора — срок кэша разговора у провайдера. */
+export const WARM_MS = 3_600_000;
+/** Провайдер вида словами — для причин. */
+export const WHO: Record<AccountKind, string> = { claude: "Claude", gemini: "Antigravity" };
+
+/** Место: account — аккаунт, at — час посадки; touched — час последнего принятого вызова разговора; held — переведена человеком («все сюда»):
+ *  контроллер её не уводит; waiting — годных аккаунтов нет, wait — до какого часа. */
+type Seat = { account?: string; at: number; touched?: number; held?: true; waiting?: true; wait?: number };
+/** Вызов в полёте: чей и каким аккаунтом; stop — обрыв при переводе. У пробы сессии нет. */
+export type Flying = { serial?: string; account: string; stop: AbortController };
+/** Решение о вызове: каким аккаунтом он уйдёт; commit — записать перемену места, когда значение ключа аккаунта прочитано. */
+export type Decision = { account: string; commit(): void };
+export type Seats = ReturnType<typeof seats>;
+
+const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
+const kindOf = (s: ProxySession): AccountKind => s.pair.key as AccountKind;
+const channelFor = (s: ProxySession) => channelOf(s.pair.model, kindOf(s));
+
+export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(): Ladder | null; send: Channel["send"]; now(): number; log: Logger }) {
+  const all = new Map<string, Seat>();
+  const flying = new Set<Flying>();
+  /** «полон»: при скольких вызовах в полёте провайдер отказал аккаунту */
+  const full = new Map<string, number>();
+
+  const count = (name: string) => [...flying].filter((f) => f.account === name).length;
+  const isFull = (name: string) => full.has(name) && count(name) >= full.get(name)!;
+  const warm = (seat: Seat | undefined, t: number) => !!seat?.account && Math.max(seat.at, seat.touched ?? 0) + WARM_MS > t;
+  /** Тёплые сессии по аккаунтам на этой машине — без сессии other. */
+  function warmBy(t: number, other: string): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [serial, seat] of all) if (serial !== other && warm(seat, t)) out[seat.account!] = (out[seat.account!] ?? 0) + 1;
+    return out;
+  }
+  /** Строки лестницы под канал и проект сессии. Час «закрыт до» прошёл — аккаунт открыт: до этого часа он и был закрыт. */
+  const rungsOf = (s: ProxySession, ladder: Ladder, t: number): Rung[] =>
+    ladderRungs(ladder, channelFor(s), s.project).map(({ until, ...r }) => (until === undefined || (until > 0 && until <= t) ? r : { ...r, until }));
+  const openTo = (rungs: Rung[], name: string | undefined) => rungs.some((r) => r.account === name && r.mode !== "off" && r.until === undefined);
+
+  const say = (seat: ProxySeat) => void o.send(proxySeat, seat);
+  /** Оборвать идущие вызовы сессии; ответ — были ли они. */
+  function cut(serial: string): boolean {
+    const mine = [...flying].filter((f) => f.serial === serial);
+    for (const f of mine) f.stop.abort();
+    return mine.length > 0;
+  }
+
+  /** Сессия посажена или переведена: место, кадр и строка журнала с причиной. */
+  function move(s: ProxySession, to: string, why: string, extra: { held?: true; cut?: true } = {}): void {
+    const from = all.get(s.serial)?.account;
+    all.set(s.serial, { account: to, at: o.now(), ...(extra.held ? { held: true } : {}) });
+    say({ serial: s.serial, account: to, why, ...(extra.cut ? { cut: true } : {}) });
+    o.log.info(from && from !== to ? "account.moved" : "account.seated", { callsign: s.callsign, account: to, ...(from && from !== to ? { from } : {}), why: `${s.callsign}: ${from && from !== to ? `${from} → ` : ""}${to} · ${why}` });
+  }
+
+  /** Строка решения: кандидаты со счётом — входы решения. Годного аккаунта нет — беда сессии: уровень warn. */
+  function decided(s: ProxySession, account: string | undefined, why: string, candidates: Candidate[]): void {
+    o.log[account ? "info" : "warn"]("route", {
+      callsign: s.callsign, ...(account ? { account } : {}), model: s.pair.model, why,
+      candidates: candidates.map((c) => ({ account: c.account, warm: c.warm, pressure: Math.round(c.pressure * 100) / 100, score: Math.round(c.score * 100) / 100, ...(c.mode !== "auto" ? { mode: c.mode } : {}), ...(c.rank !== undefined ? { rank: c.rank + 1 } : {}) })),
+    });
+  }
+
+  /** Каким аккаунтом уйдёт вызов сессии. skipped — аккаунты, которые этот вызов уже пробовал. Годных нет — место «ждёт» и отказ no_account.
+   *  wake — решение без вызова: посредник будит ждущую сессию; годных всё ещё нет — ответа нет, место прежнее. */
+  function decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, wake = false): Decision | undefined {
+    const t = o.now(), rungs = rungsOf(s, ladder, t), seat = all.get(s.serial);
+    const bound = seat?.account && rungs.some((r) => r.account === seat.account) ? seat.account : undefined;
+    const hot = !!bound && warm(seat, t);
+    const warmNow = warmBy(t, s.serial);
+    // тёплая сессия своего аккаунта не пропускает, даже если он полон; новая и остывшая полный обходят
+    const skip = (n: string) => skipped.has(n) || (isFull(n) && !(n === bound && hot));
+    const pick = chooseAccount(rungs, warmNow, skip);
+    if (bound && hot && pick.candidates.some((c) => c.account === bound)) {
+      const up = seat!.held ? undefined : steerAccount(rungs, bound, warmNow, skip);
+      // ждала и дождалась своего аккаунта: место то же, кадр — один
+      const back = () => seat!.waiting && (all.set(s.serial, { account: bound, at: seat!.at, ...(seat!.touched ? { touched: seat!.touched } : {}), ...(seat!.held ? { held: true } : {}) }), say({ serial: s.serial, account: bound, why: "аккаунт открылся" }));
+      if (!up) return { account: bound, commit: () => void back() };
+      return { account: up.account, commit: () => (decided(s, up.account, `контроллер: ${up.why}`, pick.candidates), move(s, up.account, `контроллер: ${up.why}`)) };
+    }
+    const to = pick.account;
+    if (!to) {
+      if (wake) return undefined;
+      const who = WHO[kindOf(s)], channel = channelFor(s);
+      const why = rungs.some((r) => r.mode !== "off") ? `годных аккаунтов ${who} нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
+        : `открытых аккаунтов ${who} нет: канал «${CHANNEL_WORD[channel]}» выключен на всех аккаунтах${s.project ? ` проекта ${s.project}` : ""}`;
+      // кадр — на перемену: программа модели повторяет отказанный вызов сама, и каждый повтор то же место не шлёт заново
+      if (!seat?.waiting || seat.wait !== pick.wait) {
+        all.set(s.serial, { ...seat, at: seat?.at ?? t, waiting: true, wait: pick.wait });
+        say({ serial: s.serial, ...(pick.wait ? { wait: pick.wait } : {}), why });
+        decided(s, undefined, why, pick.candidates);
+      }
+      throw new Refusal("no_account", `${s.callsign}: ${why}`);
+    }
+    // аккаунт тёплой сессии этот вызов уже пробовал, а её каналу он открыт (полон либо служба ещё не назвала закрытие): вызов уходит на соседа, место прежнее
+    if (bound && hot && skipped.has(bound) && openTo(rungs, bound)) return { account: to, commit: () => decided(s, to, `${bound} отказал вызову: он ушёл на ${to}, место прежнее`, pick.candidates) };
+    const was = seat?.account ? ladder.accounts.find((a) => a.name === seat.account) : undefined;
+    const reason = wake ? "аккаунт открылся" : !seat?.account ? "новая сессия"
+      : !was?.channels[channelFor(s)] ? "прежний аккаунт выбыл"
+      : was.channels[channelFor(s)]?.mode === "off" ? "канал выключен"
+      : !bound ? "аккаунт не подключён к проекту"
+      : !hot ? "кэш остыл, выбран заново" : !was.ok ? "вход не принят" : isFull(bound) && skipped.has(bound) ? "аккаунт полон" : "лимит";
+    const first = pick.candidates.find((c) => c.account === to)!.mode === "first" ? " · первым" : "";
+    return { account: to, commit: () => (decided(s, to, reason + first, pick.candidates), move(s, to, reason)) };
+  }
+
+  return {
+    /** Снимок живых сессий Host. Место из снимка берётся только для сессии, о которой посредник ничего не знает: своё свежее место он им не затирает.
+     *  Ответ — места всех сессий снимка. */
+    snapshot(sessions: ProxySession[]): ProxySeat[] {
+      const live = new Set(sessions.map((s) => s.serial));
+      for (const serial of all.keys()) if (!live.has(serial)) all.delete(serial);
+      for (const s of sessions) if (s.seat && !all.has(s.serial)) all.set(s.serial, { account: s.seat.account, at: s.seat.at, ...(s.seat.held ? { held: true } : {}) });
+      return sessions.map((s) => {
+        const seat = all.get(s.serial);
+        return { serial: s.serial, ...(seat?.account ? { account: seat.account } : {}), ...(seat?.waiting && seat.wait ? { wait: seat.wait } : {}) };
+      });
+    },
+    decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder) => decide(s, skipped, ladder)!,
+    /** Вызов уходит этим аккаунтом: он в полёте, пока не назван done. */
+    fly(account: string, serial?: string): Flying {
+      const f: Flying = { account, stop: new AbortController(), ...(serial ? { serial } : {}) };
+      flying.add(f);
+      return f;
+    },
+    done(f: Flying): void {
+      flying.delete(f);
+      // вызовов стало меньше, чем при отказе, — аккаунт снова в выборе
+      if (full.has(f.account) && count(f.account) < full.get(f.account)!) full.delete(f.account);
+    },
+    /** Провайдер отказал аккаунту без названного окна и без короткой паузы: аккаунт полон при стольких вызовах разом. */
+    filled(account: string): number {
+      const n = Math.max(1, count(account));
+      full.set(account, n);
+      return n;
+    },
+    /** Принятый вызов разговора продлевает тёплую сессию на её аккаунте. */
+    touch(serial: string, account: string): void {
+      const seat = all.get(serial);
+      if (seat?.account === account) seat.touched = o.now();
+    },
+    /** Лестница сменилась либо пришёл её час. «Все сюда»: сессии канала, посаженные раньше нажатия, переходят на названный аккаунт сразу.
+     *  Канал сессии на её аккаунте выключили — её идущие вызовы оборваны, следующий выберет аккаунт заново. Ждущие сессии садятся, если аккаунт открылся. */
+    turned(ladder: Ladder): void {
+      const t = o.now();
+      for (const s of o.sessions()?.values() ?? []) {
+        const seat = all.get(s.serial);
+        if (!seat || !isAccount(s.pair.key)) continue;
+        if (seat.waiting) {
+          decide(s, new Set(), ladder, true)?.commit();
+          continue;
+        }
+        // сессия, которая ещё не выбирала аккаунт, под «все сюда» не попадает: нажатие — о сессиях, что шли в тот час
+        if (!seat.account) continue;
+        const rungs = rungsOf(s, ladder, t), channel = channelFor(s);
+        const pullOf = (name: string) => ladder.accounts.find((a) => a.name === name)?.channels[channel]?.pull ?? 0;
+        const pulled = rungs.map((r) => r.account).filter((n) => pullOf(n) > seat.at && openTo(rungs, n)).sort((x, y) => pullOf(y) - pullOf(x))[0];
+        if (pulled === seat.account) Object.assign(seat, { at: t, held: true });
+        else if (pulled) move(s, pulled, "все сюда", { held: true, ...(cut(s.serial) ? { cut: true } : {}) });
+        else if (ladder.accounts.find((a) => a.name === seat.account)?.channels[channel]?.mode === "off" && cut(s.serial)) say({ serial: s.serial, cut: true, why: "канал выключен" });
+      }
+    },
+  };
+}

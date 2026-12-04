@@ -1,0 +1,89 @@
+// Пробы аккаунтов: расход аккаунта вне флота виден только в ответе провайдера, поэтому аккаунт, о котором флот давно не слышал, посредник спрашивает сам.
+// Аккаунт Claude называет окна заголовками любого ответа: посредник заводит разовый запуск, привязанный к аккаунту, и просит Host запустить
+// программу модели (кадр proxy.probe) — её вызов идёт через дверь названным аккаунтом и ни на какой другой не уходит.
+// Аккаунт Antigravity называет окна только ответом на запрос квоты: его посредник шлёт сам, токеном аккаунта; лимит запрос не тратит.
+// Когда: обход раз в ROUND_MS и слово Host «обновить лимиты» (тогда — аккаунты, чьи окна старше часа нажатия).
+import { randomUUID } from "node:crypto";
+import { ANTIGRAVITY, GEMINI, LIMIT_WORD, proxyProbe, READ_MS, RUN_MS, within, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import type { Channel } from "./channel.ts";
+import type { Known } from "./door.ts";
+import { say } from "./fleet.ts";
+import type { Keys } from "./keys.ts";
+import type { Ladders } from "./ladder.ts";
+import type { Secrets } from "./secret.ts";
+
+/** Обход: раз в этот срок пробуются аккаунты, о которых флот столько же ничего не слышал, — открытые и закрытые: сброс лимитов человеком
+ *  иначе не заметить до прежнего часа. */
+export const ROUND_MS = 600_000;
+const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
+
+/** shift — сдвиг первого обхода, свой у машины: посредники флота стартуют разом, а пробовать аккаунт должна одна. */
+export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; keys: Keys; send: Channel["send"]; clock: Timer; now(): number; log: Logger; shift: number }) {
+  /** идущие пробы: на аккаунт — одна */
+  const going = new Set<string>();
+  let round: unknown;
+  let stopped = false;
+
+  /** Окна аккаунта Antigravity: имя окна — как у Google, доля — потраченное. */
+  async function quota(name: string): Promise<void> {
+    if (going.has(name) || stopped) return;
+    going.add(name);
+    try {
+      const key = await o.keys.take(name), t = o.now();
+      const res = await within(fetch(`${(key.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${key.value}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) }), READ_MS, `Antigravity не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
+      if (res.status === 401) {
+        o.keys.refused(name, key.tail);
+        return await o.ladder.report(name, {}, { dead: { tail: key.tail } });
+      }
+      if (!res.ok) throw new Error(`Antigravity ответил о квоте ${res.status}`);
+      const j = (await res.json()) as { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
+      const fresh: Record<string, LimitWindow> = {};
+      for (const b of (j.groups ?? []).flatMap((g) => g.buckets ?? [])) {
+        if (typeof b.bucketId !== "string" || typeof b.remainingFraction !== "number") continue;
+        fresh[b.bucketId] = { used: Math.max(0, 1 - b.remainingFraction), resets: b.resetTime ? Date.parse(b.resetTime) || 0 : 0, at: t };
+      }
+      if (!Object.keys(fresh).length) throw new Error("в ответе Antigravity о квоте нет окон");
+      for (const [n, w] of Object.entries(fresh)) if (w.used >= 1) o.log.warn("account.closed", { account: name, kind: n, why: `${name}: ${LIMIT_WORD[n] ?? n} выбрано${w.resets ? ` — закрыто до ${clock(w.resets)}` : ""}` });
+      await o.ladder.report(name, fresh);
+    } catch (e) {
+      o.log.warn("probe", { account: name, why: `квота ${name}: ${say(e)}` });
+    } finally {
+      going.delete(name);
+    }
+  }
+
+  /** Проба аккаунта Claude: разовый запуск, привязанный к аккаунту, живёт RUN_MS; программу модели запускает Host. Канала нет — пробы нет. */
+  function run(name: string): void {
+    if (going.has(name) || stopped) return;
+    const id = `r-${randomUUID()}`;
+    if (!o.send(proxyProbe, { run: id, secret: o.secrets.of(id), account: name })) return;
+    going.add(name);
+    o.known.runs.set(id, { account: name });
+    o.clock.setTimeout(() => (o.known.runs.delete(id), going.delete(name)), RUN_MS);
+  }
+
+  const probe = (a: LadderAccount) => (a.kind === GEMINI ? void quota(a.name) : run(a.name));
+  /** Лестница читается заново, и пробуются аккаунты с принятым входом, чьи окна флот видел раньше часа at: что другая машина уже спросила, второй раз не спрашивается. */
+  async function stale(at: number): Promise<void> {
+    await o.ladder.fresh();
+    for (const a of o.ladder.current()?.accounts ?? []) if (a.ok && a.seenAt < at && Object.values(a.channels).some((c) => c.mode !== "off")) probe(a);
+  }
+  function rounds(ms: number): void {
+    if (stopped) return;
+    round = o.clock.setTimeout(() => (void stale(o.now() - ROUND_MS), rounds(ROUND_MS)), ms);
+    (round as { unref?: () => void }).unref?.();
+  }
+
+  return {
+    quota,
+    stale,
+    /** Обход идёт с первого открытия канала: пока Host посредником не пользуется, сессий у него нет и пробовать аккаунты незачем. */
+    start(): void {
+      if (round === undefined) rounds(o.shift % ROUND_MS);
+    },
+    stop(): void {
+      stopped = true;
+      o.clock.clearTimeout(round);
+    },
+  };
+}

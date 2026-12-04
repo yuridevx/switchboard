@@ -2,7 +2,7 @@
 // эталоны общего правила сравнения аккаунтов над фактами лестницы. Источник свойств — дизайн, согласованный советом 3 дек.; чьё у эталонов сравнения —
 // над каждым.
 import { describe, expect, it } from "vitest";
-import { chooseAccount, contract, keysLadder, keysLimits, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxyRun, proxySeat, proxySecret, proxySessions, STEER_GAP, steerAccount, type Rung } from "./index.ts";
+import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxyRun, proxySeat, proxySecret, proxySessions, STEER_GAP, steerAccount, type Channel, type Ladder, type Rung } from "./index.ts";
 
 const S = "s-0a1b2c3d-0000-4000-8000-000000000001", R = "r-0a1b2c3d-0000-4000-8000-000000000002";
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
@@ -74,6 +74,15 @@ describe("лестница аккаунтов: keys.ladder и ответ keys.li
     expect(keysLimits.output).toBe(keysLadder.output);
     expect(takes(keysLadder.output, ladder)).toBe(true);
     expect(takes(keysLadder.input, {})).toBe(true);
+  });
+  // чьё: код — модуль аккаунтов Host (askOf): подключение проекта считается только по аккаунтам вида сессии
+  it("подключение проекта действует внутри вида аккаунта: сессии Antigravity проекта, подключённого к аккаунтам Claude или к плану, открыт любой её аккаунт", () => {
+    const names = (channel: Channel, project?: string) => ladderRungs(ladder as Ladder, channel, project).map((r) => r.account);
+    expect(names("fable", "site")).toEqual([A]);
+    expect(names("gemini", "site")).toEqual([B]);
+    expect(names("gemini", "plan")).toEqual([B]);
+    // план ведёт аккаунты Claude: аккаунт вне плана сессии проекта плана закрыт
+    expect(names("fable", "plan")).toEqual([]);
   });
   it("негодная: без часа расчёта, без версии значения, без свежести окон, чужой вид, чужой режим, давление не числом", () => {
     const [a] = ladder.accounts;
