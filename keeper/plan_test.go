@@ -42,7 +42,7 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 	s.start()
 	s.until("Host сборки 1 failed", func() bool { return s.n("host_failed") == 1 })
 	p := s.f.hostPlan(2, "ok", nil)
-	p["host"].(map[string]any)["sha256"] = strings.Repeat("0", 64)
+	s.f.spoil(planPart(p, "host"))
 	s.f.setPlan(p)
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("сбой установки сборки 2", func() bool { return s.f.ledgerHas("host.failed", "sha256") })
@@ -59,17 +59,30 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 	}
 }
 
-// Старт с диска без флота: в plan.json сборка, которой на диске нет, и другой файл Keeper. Ссылок в плане с диска нет — это не сбой:
-// Host остановлен, строк сбоя нет ни в журнале машины, ни для журнала флота; сборку и подмену принесёт план флота.
-func TestSavedPlanWithoutBuildOnDiskWaitsForFleet(t *testing.T) {
+// План без частей — сборка прежнего вида: её исполняет её же Keeper. Этот Keeper подменяет себя файлом Keeper такого плана и выходит;
+// Host не ставит. Файл Keeper в плане тот же, что стоит, — план не исполнен, причина названа.
+func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	s := newStand(t)
-	os.WriteFile(filepath.Join(s.home, "plan.json"), []byte(`{"build":5,"host":{"sha256":"aa"},"keeper":{"sha256":"bb"}}`), 0o600)
-	s.conf("http://127.0.0.1:1") // флота нет
-	k := s.start()
-	s.until("план с диска разобран", func() bool { return s.n("plan_waits", "build", 5) > 0 || s.n("host_failed") > 0 })
-	k.Stop() // барьер: план исполнен до конца, подмена себя — его последний шаг
-	if v := stateOf(k); v.Host.State != "stopped" || s.n("host_failed")+s.n("keeper_failed")+s.n("ledger") != 0 {
-		t.Fatalf("план с диска без сборки записан сбоем: состояние %+v: %s", v.Host, journalText(s.home))
+	was := []byte("прежний файл")
+	target, tn := keeperFile(t, was)
+	next, _ := os.ReadFile(self())
+	old := func(keeper []byte) map[string]any {
+		s.f.locked(func() { s.f.files["keeper-old"], s.f.files["host-old"] = keeper, tgz(map[string]string{"src/main.ts": "ok\n"}) })
+		return map[string]any{"build": 5, "host": map[string]any{"url": s.f.srv.URL + "/files/host-old", "sha256": sha(s.f.files["host-old"])},
+			"keeper": map[string]any{"url": s.f.srv.URL + "/files/keeper-old", "sha256": sha(keeper)}}
+	}
+	s.f.setPlan(old(was))
+	k := s.startWith(tn)
+	s.until("план без частей назван", func() bool { return s.line("plan_old", "только планы с частями") })
+	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
+		t.Fatal("план без частей исполнен: " + journalText(s.home))
+	}
+	s.f.setPlan(old(next))
+	t.Setenv("KEEPER_TEST_VERSION", "5")
+	s.f.push(map[string]any{"type": "plan.changed"})
+	waitChan(t, "Keeper вышел после подмены", k.Done())
+	if got, _ := fileSha(target); got != sha(next) || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
+		t.Fatal("план без частей: свой файл не подменён или Host тронут: " + journalText(s.home))
 	}
 }
 
@@ -83,7 +96,7 @@ func TestPlanWithoutHashIsRefused(t *testing.T) {
 	killHolders(s.home)
 	os.Remove(filepath.Join(s.home, "plan.json"))
 	p := s.f.hostPlan(1, "ok", nil)
-	p["host"].(map[string]any)["sha256"] = ""
+	planPart(p, "host")["sha256"] = ""
 	s.f.setPlan(p)
 	k2 := s.start()
 	s.until("план без хэша разобран", func() bool { return s.n("host_start") == 2 || s.f.ledgerHas("host.failed", "") })

@@ -1,7 +1,7 @@
 package main
 
 // Папка флота на машине: keeper.json и machine.key; журнал — пакет keeper/journal.
-//   keeper.json — { base, machine, node }: адрес флота, имя машины, путь к Node.
+//   keeper.json — { base, machine }: адрес флота и имя машины.
 //   machine.key — пропуск машины флот:номер:секрет.
 import (
 	"encoding/json"
@@ -16,7 +16,6 @@ import (
 type conf struct {
 	Base    string `json:"base"`
 	Machine string `json:"machine"`
-	Node    string `json:"node"`
 }
 
 // readConf — keeper.json; файла нет — пустой.

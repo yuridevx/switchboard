@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -98,13 +97,6 @@ func prepareConf(f installFlags, invite string) error {
 		return fmt.Errorf("keeper.json не прочитан: %w", err)
 	}
 	c.Base = strings.TrimSuffix(f.base, "/")
-	if c.Node == "" {
-		node, err := exec.LookPath("node")
-		if err != nil {
-			return fmt.Errorf("node не найден в PATH: %w", err)
-		}
-		c.Node, _ = filepath.Abs(node)
-	}
 	var r reply
 	ctx, cancel := context.WithTimeout(context.Background(), redeemWait)
 	defer cancel()

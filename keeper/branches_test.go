@@ -124,8 +124,6 @@ func TestExpiredLinkFailsWithoutLinkAndHostRuns(t *testing.T) {
 	old, _ := heldOf(s.home, "host")
 	p := s.f.hostPlan(2, "ok", nil)
 	const sig = "X-Amz-Signature=5ecc0de5ecc0de"
-	file := p["host"].(map[string]any)
-	file["url"] = file["url"].(string) + "?" + sig
 	s.f.locked(func() { s.f.fileCode["host-2.tgz"] = 403 })
 	s.f.setPlan(p)
 	s.f.push(map[string]any{"type": "plan.changed"})

@@ -117,9 +117,6 @@ func (t target) same(o target) bool {
 // hostTarget — часть host плана: у плана с частями — его часть host (false — план её не называет), иначе — сборка плана. Программы — по
 // имени: порядок в плане смены части не значит.
 func (p plan) hostTarget() (target, bool) {
-	if !p.parted() {
-		return target{build: p.Build, file: &p.Host}, true
-	}
 	part := p.part(wire.WireMachinePartHost)
 	if part == nil {
 		return target{}, false
@@ -378,8 +375,13 @@ func (k *Keeper) run(p plan) bool {
 	if k.ctx.Err() != nil {
 		return false
 	}
-	if !p.parted() && k.selfUpdate(p.Build, p.Keeper) {
-		return true
+	if !p.parted() {
+		// план без частей — сборка прежнего вида: её исполняет её же Keeper. Этот подменяет себя им; остальное не трогает
+		if k.selfUpdate(p.Build, p.Keeper) {
+			return true
+		}
+		k.fault("plan_old", "build", p.Build, "why", "план без частей: Keeper этой сборки исполняет только планы с частями — части машины не тронуты")
+		return false
 	}
 	// остальное встало; Host этой цели запущен: уже сказал «готов» — ревизия исполнена, ещё нет — её назовёт его «готов» (said).
 	// Решается под одним захватом: «готов» мог прийти после ответа applyHost
@@ -646,7 +648,7 @@ func (k *Keeper) startHost(t target, dir string, progs map[string]string, raised
 	for _, n := range t.needs {
 		args = append(args, "--program", n.Name+","+n.Version+","+progs[n.Name])
 	}
-	args = append(args, "--", k.node(progs), filepath.Join(dir, "src", "main.ts"))
+	args = append(args, "--", progs[wire.WireProgramNameNode], filepath.Join(dir, "src", "main.ts"))
 	rec, err := spawnHolder(args, k.hostEnv(build, progs), k.o.HolderWait)
 	if err != nil {
 		return nil, fmt.Errorf("запуск: %w", err)

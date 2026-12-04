@@ -1,11 +1,10 @@
 package main
 
-// Сборка Host на диске: host/<сборка>/ — архив по ссылке плана, скачанный потоком, сверенный sha256 и распакованный; есть package-lock.json — npm ci;
-// build.sha256 — метка готовой сборки. Готовая сборка ставится с диска, без ссылки: ссылка из плана живёт час. host/data — данные Host.
+// Сборка Host на диске: host/<сборка>/ — готовый архив плана, скачанный потоком, сверенный sha256 и распакованный: доустановки на машине
+// нет; build.sha256 — метка готовой сборки. Готовая сборка ставится с диска, без ссылки. host/data — данные Host.
 // Программа на диске: programs/<имя>/<версия>/<имя>[.exe] — той же цепочкой; файл пишется один раз и не переписывается.
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -84,9 +83,6 @@ func (k *Keeper) installHost(build int, f planFile) (string, error) {
 			err = fmt.Errorf("download_failed: распаковка: %v", err)
 		}
 	}
-	if err == nil && fileExists(filepath.Join(dir, "package-lock.json")) {
-		err = k.setup(dir)
-	}
 	if err == nil {
 		err = os.WriteFile(stamp, []byte(f.Sha256+"\n"), 0o600)
 	}
@@ -122,6 +118,9 @@ func (k *Keeper) programs(t target) (map[string]string, error) {
 			return nil, err
 		}
 		paths[n.Name] = path
+	}
+	if paths[wire.WireProgramNameNode] == "" {
+		return nil, fmt.Errorf("download_failed: часть host не называет программу node: запускать её нечем")
 	}
 	return paths, nil
 }
@@ -277,7 +276,7 @@ func (k *Keeper) checkHost(build int, dir string, progs map[string]string) error
 	os.MkdirAll(k.hostData(), 0o700)
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.Check)
 	defer cancel()
-	c := exec.CommandContext(ctx, k.node(progs), filepath.Join(dir, "src", "main.ts"), "--check")
+	c := exec.CommandContext(ctx, progs[wire.WireProgramNameNode], filepath.Join(dir, "src", "main.ts"), "--check")
 	c.Env, c.Dir, c.WaitDelay = k.hostEnv(build, progs), k.hostData(), waitDelay
 	hold.Detached(c) // своя группа, без окна: у службы консоли нет
 	out, err := c.Output()
@@ -366,59 +365,8 @@ func unpack(archive, dir string) error {
 	}
 }
 
-// setup — npm ci в папке сборки в своём дереве процессов: по пределу снято всё дерево, иначе потомки держат папку. Остановка keeper начатый
-// npm ci доводит в пределах предела: следующему keeper не качать архив, ссылка на который могла истечь.
-func (k *Keeper) setup(dir string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), k.o.Stop)
-	defer cancel()
-	c := append(k.npm(), "ci")
-	x := exec.Command(c[0], c[1:]...)
-	var out bytes.Buffer
-	x.Dir, x.WaitDelay, x.Stdout, x.Stderr = dir, waitDelay, &out, &out
-	t := hold.NewTree(x, false)
-	err := x.Start()
-	if err == nil {
-		t.Adopt(x.Process)
-		stop := context.AfterFunc(ctx, t.Kill) // снятие — только после adopt: дерево уже известно
-		err = x.Wait()
-		stop()
-	}
-	t.Reap()
-	if ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("setup_failed: npm ci не завершился за %v", k.o.Stop)
-	}
-	if err != nil {
-		return fmt.Errorf("setup_failed: npm ci: %v: %s", err, lastBytes(strings.TrimSpace(out.String()), 2000))
-	}
-	return nil
-}
-
 // waitDelay — команда вышла или убита, а потомок держит её вывод.
 const waitDelay = 5 * time.Second
-
-// node — Node части: программа плана с частями; план её не называет — Node из keeper.json; не записан — из PATH.
-func (k *Keeper) node(progs map[string]string) string {
-	if path := progs[wire.WireProgramNameNode]; path != "" {
-		return path
-	}
-	if k.c.Node != "" {
-		return k.c.Node
-	}
-	return "node"
-}
-
-// npm — npm-cli.js рядом с Node из keeper.json под тем же Node (у Windows — рядом, у Linux — в ../lib/node_modules); не найден — npm из PATH.
-func (k *Keeper) npm() []string {
-	if node := k.c.Node; node != "" {
-		for _, cli := range []string{filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js"),
-			filepath.Join(filepath.Dir(node), "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")} {
-			if fileExists(cli) {
-				return []string{node, cli}
-			}
-		}
-	}
-	return []string{"npm"}
-}
 
 // prune — чистка в конце исполнения плана: «кто называет — тот держит». Папка сборки (host/<номер>) и папка версии программы
 // (programs/<имя>/<версия>) удаляется, только когда её не называет ни план (его части и программы), ни часть этого Keeper (что работает

@@ -31,7 +31,7 @@ func TestBuildFolderStaysWhileLiveRecordNamesFileInside(t *testing.T) {
 	o.c.Close()
 	waitChan(t, "держатель сессии вышел", exited)
 	s.done()
-	if fileExists(buildDir(s.home, "1")) || !fileExists(buildDir(s.home, "2")) || s.n("cleanup", "builds", 2, "removed", 1, "held", 1) == 0 {
+	if fileExists(buildDir(s.home, "1")) || !fileExists(buildDir(s.home, "2")) || s.n("cleanup", "builds", 2, "programs", 1, "removed", 1, "held", 2) == 0 {
 		t.Fatal("папка сборки, которую никто не называет, осталась — или убрана папка сборки плана: " + journalText(s.home))
 	}
 }

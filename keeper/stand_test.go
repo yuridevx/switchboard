@@ -71,10 +71,6 @@ func TestMain(m *testing.M) {
 		case strings.HasSuffix(a, "main.ts"):
 			fakeHost(a)
 			return
-		case strings.HasSuffix(a, "npm-cli.js"):
-			// под именем npm: свои аргументы — в файл рабочей папки
-			os.WriteFile("npm-ran", []byte(strings.Join(os.Args[2:], " ")), 0o644)
-			return
 		}
 	}
 	os.Setenv("KEEPER_TEST_CHILD", "1")
@@ -369,6 +365,8 @@ type fleet struct {
 	b     *bell
 	mu    sync.Mutex
 	plan  any // ответ builds.plan; nil — null
+	revs  int // ревизия последнего плана стенда
+	names map[string]string // отпечаток архива Host → имя, которым его называет тест
 	files map[string][]byte
 	// что видел флот
 	asks    []map[string]any
@@ -425,7 +423,7 @@ type linkView struct {
 }
 
 func newFleet(t *testing.T) *fleet {
-	f := &fleet{t: t, b: newBell(), files: map[string][]byte{}, fileCode: map[string]int{}, fileHold: map[string]chan struct{}{}, gates: map[string]chan struct{}{}, replies: make(chan map[string]any, 16), pongs: -1}
+	f := &fleet{t: t, b: newBell(), files: map[string][]byte{}, names: map[string]string{}, fileCode: map[string]int{}, fileHold: map[string]chan struct{}{}, gates: map[string]chan struct{}{}, replies: make(chan map[string]any, 16), pongs: -1}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/call", f.call)
 	mux.HandleFunc("/m/", f.socket)
@@ -452,6 +450,9 @@ func newFleet(t *testing.T) *fleet {
 		name := strings.TrimPrefix(r.URL.Path, "/files/")
 		f.mu.Lock()
 		b, ok := f.files[name]
+		if as := f.names[name]; as != "" { // архив Host сборки тест называет по номеру: host-<сборка>.tgz
+			name = as
+		}
 		code, hold := f.fileCode[name], f.fileHold[name]
 		f.gets = append(f.gets, name)
 		f.mu.Unlock()
@@ -500,7 +501,7 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 		name, _ := in["sha256"].(string)
 		f.links = append(f.links, name)
 		if _, ok := f.files[name]; ok {
-			out["result"] = map[string]any{"url": f.srv.URL + "/files/" + name}
+			out["result"] = map[string]any{"url": f.srv.URL + "/files/" + name + "?X-Amz-Signature=5ecc0de5ecc0de"} // подпись ссылки — секрет
 		} else {
 			out["ok"], out["error"] = false, "not_found"
 		}
@@ -749,19 +750,28 @@ func tgz(files map[string]string) []byte {
 	return buf.Bytes()
 }
 
-// hostPlan — план со сборкой Host: поведение Host — mode; extra — ещё файлы архива. Файл Keeper в плане — тот, что уже стоит.
+// hostPlan — план со сборкой Host: поведение Host — mode; extra — ещё файлы архива. План с частями: файл Keeper — тот, что уже стоит,
+// отпечаток кода Host — от его архива, программа node — этот тестовый файл; ревизия растёт с каждым планом флота стенда.
 func (f *fleet) hostPlan(build int, mode string, extra map[string]string) map[string]any {
-	files := map[string]string{"src/main.ts": mode + "\n"}
+	files := map[string]string{"src/main.ts": mode + "\n", "build": strconv.Itoa(build)}
 	for n, t := range extra {
 		files[n] = t
 	}
-	b := tgz(files)
-	name := fmt.Sprintf("host-%d.tgz", build)
-	p := map[string]any{"build": build, "host": map[string]any{"url": f.srv.URL + "/files/" + name, "sha256": sha(b)},
-		"keeper": map[string]any{"url": f.srv.URL + "/files/keeper", "sha256": selfSha()}}
-	f.locked(func() { f.files[name] = b })
-	return p
+	host := f.put(tgz(files))
+	f.locked(func() { f.names[host["sha256"].(string)] = fmt.Sprintf("host-%d.tgz", build) })
+	host["name"], host["print"], host["build"] = "host", fmt.Sprintf("h%d-%s", build, host["sha256"].(string)[:8]), build
+	host["needs"] = []any{map[string]any{"name": "node", "version": "1"}}
+	me, _ := os.ReadFile(self())
+	var rev int
+	f.locked(func() { f.revs++; rev = f.revs })
+	return f.partsPlan(rev, f.keeperPart("k", 0, me), host)
 }
+
+// nodeArchive — архив программы node стенда: файл node — этот тестовый файл; собирается один раз.
+var nodeArchive = sync.OnceValue(func() []byte {
+	b, _ := os.ReadFile(self())
+	return tgz(map[string]string{exe("node"): string(b), "version": "1"})
+})
 
 func (f *fleet) setPlan(p any) { f.locked(func() { f.plan = p }) }
 
@@ -781,9 +791,13 @@ func (f *fleet) keeperPart(print string, build int, file []byte) map[string]any 
 // hostPart — часть host плана: архив сборки с поведением mode и программы, которые ей нужны.
 func (f *fleet) hostPart(print string, build int, mode string, programs ...map[string]any) map[string]any {
 	p := f.put(tgz(map[string]string{"src/main.ts": mode + "\n", "print": print}))
-	needs := []any{}
+	needs, node := []any{}, false
 	for _, g := range programs {
 		needs = append(needs, map[string]any{"name": g["name"], "version": g["version"]})
+		node = node || g["name"] == "node"
+	}
+	if !node { // без node часть запускать нечем: тест её не назвал — нужна программа node стенда
+		needs = append(needs, map[string]any{"name": "node", "version": "1"})
 	}
 	p["name"], p["print"], p["build"], p["needs"] = "host", print, build, needs
 	return p
@@ -801,12 +815,36 @@ func (f *fleet) program(name, version string) map[string]any {
 	return p
 }
 
+// spoil — у флота под отпечатком этого файла плана лежит другое содержимое: скачанное с планом не сойдётся.
+func (f *fleet) spoil(file map[string]any) {
+	f.locked(func() { f.files[file["sha256"].(string)] = []byte("другое содержимое") })
+}
+
+// planPart — часть плана с частями по имени: тест правит её поля.
+func planPart(p map[string]any, name string) map[string]any {
+	for _, x := range p["parts"].([]any) {
+		if part := x.(map[string]any); part["name"] == name {
+			return part
+		}
+	}
+	return nil
+}
+
+// withKeeper — тот же план с другим файлом Keeper: его сборка — сборка плана.
+func (f *fleet) withKeeper(p map[string]any, file []byte) map[string]any {
+	parts := p["parts"].([]any)
+	parts[0] = f.keeperPart("k-"+sha(file)[:8], p["build"].(int), file)
+	return p
+}
+
 // partsPlan — план с частями: ревизия, части keeper и host, программы; прежние поля — сборка части host и те же файлы.
 func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[string]any) map[string]any {
 	old := func(p map[string]any) map[string]any {
 		return map[string]any{"url": f.srv.URL + "/files/" + p["sha256"].(string), "sha256": p["sha256"]}
 	}
-	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": programs}
+	node := f.put(nodeArchive()) // программа node стенда — в каждом плане: её называет часть host, которой тест node не дал
+	node["name"], node["version"] = "node", "1"
+	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": append(programs, node)}
 }
 
 // linked — сколько раз просили ссылку по этому отпечатку.
@@ -847,7 +885,7 @@ func newStand(t *testing.T) *stand {
 }
 
 func (s *stand) conf(base string) {
-	b, _ := json.Marshal(map[string]any{"base": base, "machine": "win", "node": self()})
+	b, _ := json.Marshal(map[string]any{"base": base, "machine": "win"})
 	os.WriteFile(filepath.Join(s.home, "keeper.json"), b, 0o600)
 }
 
