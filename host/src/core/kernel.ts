@@ -1,12 +1,12 @@
 // Ядро Host: реестр модулей, старт и остановка, связь, вход запросов и кадров, сборка опций запуска, Host глазами модуля.
 import { Spec as SessionDoc, within } from "@sb/protocol";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, newSerial, ok, PROTO, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
-  type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, newSerial, ok, PROTO, proxyChanged, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, transcript, visible,
+  type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
 import type { Ctx, DecideOpts, HostApi, Module, ModulePoints, OpenOpts, PermissionResult, PointName, QueryPart, SessionApi } from "./contract.ts";
@@ -14,6 +14,7 @@ import { Holders, type HolderApi, type HoldFile } from "./holders.ts";
 import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
+import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
 import { AGY, GEMINI, type Changed, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { claudeEngine } from "./engine/claude.ts";
@@ -35,6 +36,8 @@ const KEPT_ENV = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
 /** Сколько знаков первого сообщения идёт в заголовок. */
 const TITLE_MAX = 80;
 const POINTS: PointName[] = ["fresh", "turn", "before", "after", "end"];
+/** Посредник машины в адресах кадров и строках журнала: часть машины. */
+const PROXY = ".proxy";
 
 export type Sdk = {
   query(p: { prompt: AsyncIterable<any>; options: Record<string, unknown> }): any;
@@ -51,8 +54,12 @@ export type KernelOptions = {
   fleet: string;
   /** адрес флота: https://… */
   base: string;
-  /** пропуск машины */
+  /** пропуск машины: с ним Host говорит с флотом; до процессов сессий он не доходит */
   key: string;
+  /** файл двери посредника машины: по нему Host открывает канал с ним */
+  door: string;
+  /** соединение канала с посредником; по умолчанию — настоящее, по файлу двери */
+  dial?: Dial;
   build: number;
   sdkVersion: string;
   modules: Module[];
@@ -72,9 +79,6 @@ export type KernelOptions = {
   ready?: (line: Ready) => void;
 };
 
-/** длина корня секретов машины, байт */
-const ROOT_BYTES = 32;
-
 export class StartError extends Error {
   readonly reasons: string[];
   constructor(reasons: string[]) {
@@ -85,7 +89,7 @@ export class StartError extends Error {
 
 /** У имени запроса, кадра, ключа документа и решения — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
-const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), decider: undefined as Module | undefined, window: undefined as Module | undefined, source: undefined as Module | undefined, eliciter: undefined as Module | undefined, why: [] as string[] };
+const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), decider: undefined as Module | undefined, window: undefined as Module | undefined, source: undefined as Module | undefined, eliciter: undefined as Module | undefined, proxied: undefined as Module | undefined, why: [] as string[] };
 const why = o.why;
   const claim = (map: Map<string, Module>, what: string, name: string, m: Module) => {
     const first = map.get(name);
@@ -110,6 +114,10 @@ const why = o.why;
     if (m.source) {
       if (o.source) why.push(`прошлое разговора: два хозяина — ${o.source.name} и ${m.name}`);
       o.source = m;
+    }
+    if (m.proxied) {
+      if (o.proxied) why.push(`строка снимка посреднику: два хозяина — ${o.proxied.name} и ${m.name}`);
+      o.proxied = m;
     }
     if (m.elicit) {
       if (o.eliciter) why.push(`формы: два хозяина — ${o.eliciter.name} и ${m.name}`);
@@ -150,6 +158,13 @@ export class Kernel {
   /** модуль, который берёт прошлое разговора из своего хранилища */
   sourceOwner: Module | undefined;
   private eliciter: Module | undefined;
+  /** хозяин пары «провайдер · модель»: его строка сессии идёт в снимок посреднику */
+  private pairOwner: Module | undefined;
+  /** канал с посредником машины */
+  private via: ProxyLink | null = null;
+  /** снимок сессий посреднику: идущий и следующий за ним */
+  private snapping: Promise<void> | null = null;
+  private snapNext: Promise<void> | null = null;
   private abort = new AbortController();
   private inflight = new Set<Promise<unknown>>();
   private hosts = new Map<Module, HostApi>();
@@ -172,7 +187,7 @@ export class Kernel {
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
-    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
     this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy) };
     try {
       this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
@@ -207,7 +222,7 @@ export class Kernel {
   private gate(): string[] {
     const o = owners(this.mods);
     this.requestOwners = o.requests, this.frameOwners = o.frames, this.specOwners = o.specs;
-    this.decider = o.decider, this.sourceOwner = o.source, this.eliciter = o.eliciter;
+    this.decider = o.decider, this.sourceOwner = o.source, this.eliciter = o.eliciter, this.pairOwner = o.proxied;
     return o.why;
   }
 
@@ -239,7 +254,16 @@ export class Kernel {
   }
 
   changed(c: Changed): void {
+    this.toProxy(c);
     for (const m of this.mods) this.guard(m, "on.changed", undefined, () => m.on?.changed?.(c));
+  }
+
+  /** Слово службы «изменилось» — посреднику: ключи и лестница, правила замены, «обновить лимиты». Канала нет — слово не уходит:
+   *  открытие канала для посредника и значит «изменилось всё». */
+  private toProxy(c: Changed): void {
+    if (!this.via?.door()) return;
+    const word = c.kind === "keys" || c.kind === "rewrite" ? { what: c.kind } : c.kind === "limits" ? { what: c.kind, at: c.at ?? this.clock.now() } : undefined;
+    if (word) void this.via.call(proxyChanged, word).catch((e: unknown) => this.log.warn("proxy_changed", { word: (e as Refusal).word ?? "no_proxy", why: `слово «${c.kind}» посреднику не передано: ${(e as Refusal).why ?? (e as Error).message}` }));
   }
 
   /** Есть ли на этой машине хозяин запроса. */
@@ -252,29 +276,6 @@ export class Kernel {
   }
 
   // ───────────────────────── опции запуска ─────────────────────────
-
-  /** корень секретов: случайное число этого Host */
-  private root?: Buffer;
-
-  /** Секрет названного — из корня секретов: хранить его не надо, после перезапуска Host он тот же, и процессы, пережившие подмену, с ним узнаются. */
-  secret(name: string): string {
-    return createHmac("sha256", (this.root ??= this.readRoot())).update(name).digest("base64url");
-  }
-
-  /** Корень — свой файл с доступом только владельцу: создаётся при первом старте, от пропуска машины не зависит. Новый файл встаёт
-   *  переименованием: оборванной записи на его месте не бывает. Короткий корень — пустой или битый файл — дал бы вычислимые секреты
-   *  сессий: Host не стартует, файл не трогает, чинит агент. */
-  private readRoot(): Buffer {
-    const file = join(this.o.home, "secret");
-    if (!existsSync(file)) {
-      writeFileSync(`${file}.tmp`, randomBytes(ROOT_BYTES).toString("hex"), { mode: 0o600 });
-      renameSync(`${file}.tmp`, file);
-    }
-    chmodSync(file, 0o600);
-    const root = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
-    if (root.length < ROOT_BYTES) this.refuseStart([`корневой секрет машины ${file}: ${root.length} байт вместо ${ROOT_BYTES} — файл пуст или побит; Host его не пересоздаёт, чинит агент`]);
-    return root;
-  }
 
   private env(extra?: Record<string, string>): Record<string, string | undefined> {
     // свой таймер Claude Code в сессиях флота выключен: расписание живёт в определении проекта (правила входа «Фабрики»), а не в разговоре
@@ -290,7 +291,7 @@ export class Kernel {
     const options: Record<string, unknown> = {};
     const append: string[] = [];
     const plugins: unknown[] = [];
-    const proxy: { address?: string; window?: number } = {};
+    const proxy: { window?: number } = {};
     const holders = new Map<string, string>();
     const claim = (word: string, target: Record<string, unknown>, from: Record<string, unknown> | undefined, who: string) => {
       for (const [k, v] of Object.entries(from ?? {})) {
@@ -318,8 +319,7 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, mcpServers: servers, settings: st, append: text, plugins: plugs, points, defaults, proxy: via, window, ...rest } = part;
-      if (via) claim("прокси", proxy, { address: via }, m.name);
+      const { env: e, mcpServers: servers, settings: st, append: text, plugins: plugs, points, defaults, window, ...rest } = part;
       if (window) claim("окно", proxy, { window }, m.name);
       if (defaults) lower.push(defaults);
       const core = Object.keys(rest).find((k) => CORE_OPTIONS.has(k));
@@ -336,10 +336,25 @@ export class Kernel {
       for (const [k, v] of Object.entries(d.env ?? {})) if (!(k in env)) env[k] = v;
       for (const [k, v] of Object.entries(d.settings ?? {})) if (!(k in settings)) settings[k] = v;
     }
+    // секреты запуска подписывает посредник: секрет сессии — по её постоянному номеру, остальные называет движок харнеса. Host их не хранит.
+    // Сервер инструментов флота — дверь посредника: пропуск машины и позывной ставит он, у процесса сессии — только её секрет
+    const door = this.via?.door() ?? "";
+    const secrets: Record<string, string> = {};
+    if (!conflicts.length) {
+      try {
+        if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
+        const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
+        const got = await Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })));
+        ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
+        claim("сервер инструментов", mcpServers, { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}` } } }, "host-core");
+      } catch (e) {
+        conflicts.push(`секрет сессии: ${e instanceof Refusal ? `${e.word}${e.why ? ` — ${e.why}` : ""}` : errFields(e).why}`);
+      }
+    }
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
-      env: this.env(env), servers: mcpServers, ...(append.length ? { append: append.join("\n\n") } : {}), ...(proxy.address ? { proxy: proxy.address } : {}),
+      env: this.env(env), servers: mcpServers, ...(append.length ? { append: append.join("\n\n") } : {}), proxy: door, secrets,
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), free: (s.rec.spec.mode ?? "all") === "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
@@ -377,7 +392,7 @@ export class Kernel {
     };
   }
 
-  /** Вклад самого ядра: сервер инструментов флота, промпт и режим из документа. Модель — у хозяина пары «провайдер · модель». */
+  /** Вклад самого ядра: промпт и режим из документа. Модель — у хозяина пары «провайдер · модель»; сервер инструментов флота встаёт при сборке запуска. */
   corePart(s: SessionApi): QueryPart {
     const { effort, mode, fast, style, thinking } = s.spec;
     const settings = { ...(fast !== undefined ? { fastMode: fast } : {}), ...(style ? { outputStyle: style } : {}), ...(thinking !== undefined ? { alwaysThinkingEnabled: thinking } : {}) };
@@ -387,7 +402,6 @@ export class Kernel {
       permissionMode: MODES[mode ?? "all"],
       ...(effort ? { effort } : {}),
       ...(Object.keys(settings).length ? { settings } : {}),
-      mcpServers: { fleet: { type: "http", url: `${this.o.base}/mcp`, headers: { Authorization: `Bearer ${this.o.key}`, "x-sb-as": s.callsign } } },
       append: fleetPrompt(s.callsign),
     };
   }
@@ -426,7 +440,6 @@ export class Kernel {
     this.log.info("host_start", { build: this.o.build, sdk: this.version, modules: this.mods.map((m) => m.name) });
     this.ownEnv();
     this.refuseStart(this.gate());
-    this.root = this.readRoot();
     // записи о процессах: к держателю этой загрузки и этого протокола подключаются; запись прежней загрузки — процесс мёртв; запись другого
     // протокола (прежняя сборка) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего не запускается
     const seen = this.holders.records();
@@ -460,10 +473,31 @@ export class Kernel {
       if (why) this.refuseStart([`${m.name}: ${why}`]);
     }
     if (this.shutting) return;
+    for (const e of Object.values(this.engines)) {
+      const why = await Promise.resolve(e.open?.()).then(() => null, (x: unknown) => errFields(x).why);
+      if (why) this.refuseStart([`${e.harness}: ${why}`]);
+    }
+    // канал с посредником: без него сессии не поднять — ни секрета, ни двери для вызовов
+    this.via = proxyLink({
+      dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
+      // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
+      opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
+      closed: () => { for (const s of this.sessions.values()) s.torn(); },
+      frame: (f) => this.proxyFrame(f),
+    });
+    await Promise.race([this.via.tried, stopped]);
+    if (this.shutting) return;
     // «готов» — о самой машине: модули стартовали; связи с флотом и сессий строка не ждёт
     this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
     const live = [...this.sessions.values()].filter((s) => !s.rec.stopped);
     this.connect();
+    // посредника нет: сессии не поднимаются и процессы, пережившие подмену Host, не трогаются — их вызовы посредник вёз бы и без Host.
+    // Чинит агент: посредника поднимает служба машины, Host перезапускается
+    if (!this.via.door()) {
+      for (const s of live) s.fail("посредник машины не на связи: сессия не поднята, её процесс не тронут — когда посредник встанет, перезапустите Host");
+      this.log.info("ready", { build: this.o.build });
+      return;
+    }
     const work = [
       ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map((f) => this.killOrphan(f)),
       ...live.map(async (s) => {
@@ -530,6 +564,9 @@ export class Kernel {
       // соединение принято — снимок машины: заменяет её строки в картине
       this.accepted = true;
       this.link!.send({ type: "machine.hello", build: this.o.build, sdk: this.version, os: process.platform, sessions: [...this.sessions.values()].map((s) => s.hello()) });
+      // слово службы могло потеряться, пока связи не было: посредник перечитывает ключи и правила на каждую принятую связь
+      this.toProxy({ kind: "keys" });
+      this.toProxy({ kind: "rewrite" });
       for (const m of this.mods) this.guard(m, "on.linked", undefined, () => m.on?.linked?.());
       return;
     }
@@ -548,6 +585,42 @@ export class Kernel {
     if (!handler) return void this.log.warn("frame", { type: f.type, from: f.from, word: "unknown_request", why: `кадр ${f.type}: хозяина нет` });
     if (this.shutting) return;
     this.guard(owner!, `frames.${f.type}`, undefined, () => handler(f, this.ctx(owner!, f)));
+  }
+
+  /** Кадр посредника — хозяину кадра на этой машине: итог вызова, место сессии, просьба о пробе. */
+  private proxyFrame(f: Frame): void {
+    const owner = this.frameOwners.get(f.type), handler = owner?.frames?.[f.type], named = contract.get(f.type);
+    const def = named?.kind === "frame" ? named : undefined;
+    if (!handler || def?.owner !== "proxy") return void this.log.warn("frame", { type: f.type, from: `${PROXY}@${this.machine}`, word: "unknown_request", why: `кадр посредника ${f.type}: хозяина нет` });
+    const parsed = def.payload.safeParse(f);
+    if (!parsed.success) return void this.log.warn("frame", { type: f.type, from: `${PROXY}@${this.machine}`, word: "bad_input", why: `кадр посредника ${f.type}: ${parsed.error.issues[0]?.path.join(".")} — ${parsed.error.issues[0]?.message}` });
+    if (this.shutting) return;
+    this.guard(owner!, `frames.${f.type}`, undefined, () => handler({ ...parsed.data, type: f.type }, this.ctx(owner!, { ...f, from: `${PROXY}@${this.machine}` })));
+  }
+
+  /** Снимок живых сессий посреднику: сессии, у которых есть или поднимается процесс и известна пара. Обещание — посредник применил снимок,
+   *  начатый после этого вызова: идущий снимок перемены ещё не видел — за ним уходит ещё один. Места из ответа — хозяину кадра proxy.seat:
+   *  форма та же, что у кадра. Канала нет или посредник молчит — отказ словом. */
+  snapshot(): Promise<void> {
+    if (!this.snapping) return (this.snapping = this.snap().finally(() => (this.snapping = null)));
+    return (this.snapNext ??= this.snapping.catch(() => {}).then(() => ((this.snapNext = null), this.snapshot())));
+  }
+
+  private async snap(): Promise<void> {
+    if (!this.via) throw new Refusal("no_proxy", "посредник машины не на связи");
+    const m = this.pairOwner;
+    const sessions: ProxySession[] = [...this.sessions.values()].filter((s) => !s.rec.stopped && s.state !== "failed").flatMap((s) => {
+      const line = m && this.guard(m, "proxied", s.callsign, () => m.proxied!(s.facade(m)));
+      return line ? [{ serial: s.rec.serial, callsign: s.callsign, ...(s.rec.spec.project ? { project: s.rec.spec.project } : {}), harness: s.harness, pair: line.pair, ...(line.seat ? { seat: line.seat } : {}) }] : [];
+    });
+    const { seats } = await this.via.call(proxySessions, { sessions });
+    for (const seat of seats) this.proxyFrame({ ...seat, type: "proxy.seat" });
+  }
+
+  /** Сессия ушла из живых: посредник должен применить снимок без неё. Канала нет — снимок уйдёт первым делом при его открытии. */
+  async settle(callsign: string): Promise<void> {
+    if (!this.via?.door()) return void this.log.info("proxy_snapshot", { callsign, why: `${callsign}: посредник не на связи — снимок без неё уйдёт при открытии канала` });
+    await this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { callsign, word: (e as Refusal).word ?? "no_proxy", why: `${callsign}: снимок без неё посредник не подтвердил — ${(e as Refusal).why ?? (e as Error).message}; уйдёт при открытии канала` }));
   }
 
   private ctx(m: Module, f: Frame): Ctx {
@@ -598,6 +671,10 @@ export class Kernel {
   async call<I, O>(def: RequestDef<I, O>, input: I, opts: { from?: string; trace?: string } = {}): Promise<O> {
     const trace = opts.trace ?? newId("t");
     if (def.target === "service" || def.target === "fleet") return this.api.call(def, input as never, { trace }) as Promise<O>;
+    if (def.target === "proxy") {
+      if (!this.via) throw new Refusal("no_proxy", `${def.name}: посредник машины не на связи`);
+      return this.via.call(def, input);
+    }
     const f: Frame = { ...(input as object), type: def.name, id: newId("r"), trace, from: opts.from ?? `@${this.machine}` };
     const target = machineOf(String(f.to ?? ""));
     let r: Reply;
@@ -691,6 +768,8 @@ export class Kernel {
     }
     const callsign = `${spec.name}@${this.machine}`;
     if (taken(spec.name)) throw new Refusal("name_taken", `${callsign} уже есть`);
+    // без посредника процессу сессии некуда слать вызовы и нечем себя назвать: отказ до записи сессии
+    if (!this.via?.door()) throw new Refusal("no_proxy", `${callsign}: посредник машины не на связи — сессию не запустить`);
     if (o.mkdir) {
       const dir = clientPath(spec.cwd, homedir());
       if (dir) mkdirSync(dir, { recursive: true });
@@ -707,6 +786,9 @@ export class Kernel {
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };
     const s = new Session(this, rec);
+    // открыта своей памятью харнеса: кэш провайдера тот же, что у прошлого разговора — копии называет её источник, перенос продолжает свой
+    const pastTalk = o.opened && o.opened.way !== "history" ? (o.opened.from ?? o.talk?.id) : undefined;
+    if (pastTalk) s.past = { talk: pastTalk, ...(o.opened?.upto !== undefined ? { upto: o.opened.upto } : {}) };
     let parts: Parts;
     this.opening.add(callsign);
     try {
@@ -764,7 +846,12 @@ export class Kernel {
         build,
         log: this.log.with({ module: m.name }),
         signal: this.abort.signal,
-        secret: (name) => this.secret(name),
+        door: () => {
+          const door = this.via?.door();
+          if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
+          return door;
+        },
+        proxied: () => this.snapshot(),
         session: (callsign) => this.sessions.get(callsign)?.facade(m),
         sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
         open: async (spec, o) => (await this.open(spec, o)).facade(m),
@@ -815,6 +902,8 @@ export class Kernel {
       return 1;
     });
     this.link?.close();
+    this.via?.close();
+    for (const e of Object.values(this.engines)) e.close?.();
     this.holders.close();
     this.disk.close();
     if (code === 0) this.log.info("exit", { stop: true, why: `выход 0 · ${why}` });

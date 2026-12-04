@@ -38,7 +38,7 @@ export const accountList = request("account.list", {
   input: toMachine.extend({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
 });
 export const keyCheck = request("key.check", {
-  owner: "host-proxy", target: "machine",
+  owner: "host-model", target: "machine",
   input: z.object({ to: MachineAddr, name: z.string() }), output: z.object({ ok: z.boolean(), word: z.string() }),
 });
 

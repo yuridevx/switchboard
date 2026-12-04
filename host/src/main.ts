@@ -9,7 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
-import { parsePass, PROTO, type Ready } from "@sb/protocol";
+import { parsePass, PROTO, PROXY_DOOR, type Ready } from "@sb/protocol";
 import { claudeCli, sdkVersion } from "./core/claude.ts";
 import { realClock } from "./core/clock.ts";
 import { realHolders } from "./core/holders.ts";
@@ -43,7 +43,7 @@ function options() {
   const bin = env.SB_CLAUDE;
   const functions = Object.fromEntries(Object.entries(sdk).filter(([, f]) => typeof f === "function")) as never;
   return {
-    home: data, journal: join(home, "journal"), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(),
+    home: data, journal: join(home, "journal"), door: env.SB_PROXY_DOOR ?? join(home, "proxy", "data", PROXY_DOOR), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(),
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
     // файл agy — движок сессий на аккаунтах Antigravity; нет — такие сессии не запускаются
     agy: () => env.SB_AGY,

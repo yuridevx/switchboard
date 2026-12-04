@@ -235,6 +235,8 @@ export function coreModule(k: Kernel): Module {
           await m.applied(s.facade(m), keys);
           if (s.restarts > asked) for (const key of keys) if (k.specOwner(key) === m) later.add(key);
         }
+        // проект — в строке сессии у посредника (подключение проекта к аккаунтам): правка не закончена, пока он не применил снимок
+        if (keys.includes("project") && !s.rec.stopped && s.state !== "failed") await k.snapshot();
       } catch (e) {
         // хозяин ключа отказал применить правку: документ возвращает ядро — одним правилом для любого хозяина; своё хозяин вернул сам
         s.rec.spec = before.spec;

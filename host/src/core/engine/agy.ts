@@ -1,17 +1,20 @@
 // Движок agy: официальный агент Google Antigravity в режиме сервера ACP (Agent Client Protocol — JSON-RPC строками по stdio).
 // Единственное место Host, которое знает события ACP и запуск agy: события процесса → шаги для ядра (engine.ts) — записи разговора и то, что они
 // значат для сессии. Программу флот не меняет: закреплённая версия, самообновление выключено, папка данных — внутри папки Host.
-// Вызовы модели agy шлёт прокси машины: адрес с позывным сессии в пути — своих заголовков сессии у agy нет.
-// Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь прокси машины,
-// прокси передаёт его сессии разговора, здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
+// Вызовы модели agy шлёт посреднику машины: адрес с номером сессии в пути — своих заголовков сессии у agy нет; вход у сессий agy общий
+// (запись-заглушка входа в общей папке данных), его секрет даёт посредник.
+// Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь событий — её держит
+// этот движок на 127.0.0.1, — здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
+// Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createServer, type Server } from "node:http";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { AGY, ANTIGRAVITY, attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, attached, MAX_FRAME, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
 import { formed, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
@@ -19,7 +22,7 @@ import type { Line } from "./troubles.ts";
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string; /** строка журнала Host с причиной */ warn: (why: string) => void };
+export type AgyOpts = { bin: () => string | undefined; dir: string; /** строка журнала Host с причиной */ warn: (why: string) => void };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -39,14 +42,15 @@ const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { en
  *  agy 1.5.21–1.5.22). Для флота это конец хода «ошибка» со словами отказа. */
 const REFUSED = /(?:^|\n)⚠ (.+ \(code \d{3}\).*)$/s;
 
-/** Хук-команда agy: событие из stdin — в дверь прокси машины, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет.
- *  Секрет двери команда читает из файла входа рядом с собой: в её строке запуска секрета нет. */
+/** Хук-команда agy: событие из stdin — в дверь событий Host, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет.
+ *  Секрет двери команда читает из файла рядом с собой (HOOK_KEY): в её строке запуска секрета нет. */
+const HOOK_KEY = "fleet-hook.key", HOOK_PATH = "/agy/hook";
 const HOOK_SCRIPT = `import { readFileSync } from "node:fs";
 let s = "";
 process.stdin.on("data", (d) => (s += d)).on("end", async () => {
   let out = "{}";
   try {
-    const secret = JSON.parse(readFileSync(new URL("./antigravity-cli/antigravity-oauth-token", import.meta.url), "utf8")).token.access_token;
+    const secret = readFileSync(new URL("./${HOOK_KEY}", import.meta.url), "utf8").trim();
     const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + secret }, body: s || "{}" });
     if (r.ok) out = await r.text();
   } catch {}
@@ -56,7 +60,7 @@ process.stdin.on("data", (d) => (s += d)).on("end", async () => {
 /** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
 const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
 
-/** Файл хуков и скрипт хука в папке данных agy: door — дверь прокси машины для событий. Команда называет Node нынешнего Host: его держит сам Host. */
+/** Файл хуков и скрипт хука в папке данных agy: door — адрес двери событий Host. Команда называет Node нынешнего Host: его держит сам Host. */
 function writeHooks(dir: string, door: string): void {
   const script = join(dir, "fleet-hook.mjs");
   writeFileSync(script, HOOK_SCRIPT);
@@ -66,7 +70,7 @@ function writeHooks(dir: string, door: string): void {
 }
 
 /** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. Вместо токена в ней секрет,
- *  с которым прокси машины пускает agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит прокси. В ней нет refresh-токена —
+ *  с которым посредник машины пускает общий вход agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит посредник. В ней нет refresh-токена —
  *  обновлять agy нечего (с ним он идёт обновлять вход сам и перестаёт работать: опыт 2 дек.). */
 const loginOf = (secret: string) => ({ token: { access_token: secret, token_type: "Bearer", expiry: "2099-01-01T00:00:00Z", expires_in: 0 }, auth_method: "consumer", id_token_email: "fleet@stub" });
 
@@ -142,23 +146,66 @@ function connect(hold: Hold, on: { note(method: string, params: any): void; ask(
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
-  // хуки живых сессий agy остались от прежнего Host и называют его Node, а его версия уходит с диска: файл переписывается на Node нынешнего.
-  // Дверь — та же, что в файле: прокси машины держит свой адрес между запусками Host, и у живых процессов agy он же стоит в строке запуска
   const hooks = join(a.dir, "config", "hooks.json");
-  // Файл не разбирается или двери в нём нет — файл остаётся как лежит, причина — в журнале: адрес движок не выдумывает
-  if (existsSync(hooks)) {
-    let door: string | undefined;
+  /** живые процессы agy этого Host: по номеру разговора в событии хука находится точка хода */
+  const wires = new Set<{ sid(): string; hook(event: Record<string, unknown>): Promise<unknown> }>();
+  /** секрет двери событий: его называет запуск сессии (подписал посредник); до первого запуска дверь не пускает никого */
+  let key = "";
+  let server: Server | undefined, door = "";
+
+  /** Дверь событий: хук-команда agy зовёт Host. Событие называет свой разговор; сессии разговора нет — пустой ответ: хук ничего не меняет. */
+  async function serve(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): Promise<void> {
+    const say = (status: number, body: unknown) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body ?? {}));
+    const given = Buffer.from(/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""))?.[1] ?? ""), want = Buffer.from(key);
+    if (req.method !== "POST" || req.url !== HOOK_PATH || !key || given.length !== want.length || !timingSafeEqual(given, want)) {
+      a.warn("событие хука agy без секрета двери: не принято");
+      return say(403, {});
+    }
+    let answer: unknown = {};
     try {
-      door = String(JSON.parse(readFileSync(hooks, "utf8")).fleet.Stop[0].command).split(" ").at(-1);
-    } catch {}
-    if (door && /^https?:\/\//.test(door)) writeHooks(a.dir, door);
-    else a.warn(`файл хуков agy ${hooks} не переписан: адреса двери прокси в нём нет`);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of req as AsyncIterable<Buffer>) {
+        if ((size += c.length) > MAX_FRAME) throw new Error("событие длиннее предела");
+        chunks.push(c);
+      }
+      const event = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      const wire = [...wires].find((w) => w.sid() === event.conversationId);
+      if (wire) answer = await wire.hook(event);
+    } catch (e) {
+      a.warn(`событие хука agy не обработано: ${(e as Error).message}`);
+    }
+    say(200, answer);
   }
+
   return {
     harness: AGY,
     version: ANTIGRAVITY.version,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
     copies: false,
+    secrets: [AGY_ENTRY, AGY_HOOK],
+
+    /** Дверь событий — на прежнем порту: его называет прежний файл хуков, и у живых процессов agy, переживших подмену Host, в хуках стоит он же.
+     *  Файл хуков переписывается на Node нынешнего Host: версия прежнего уходит с диска. Порт занят — Host не стартует. */
+    async open() {
+      let was = 0;
+      try {
+        was = Number(new URL(String(JSON.parse(readFileSync(hooks, "utf8")).fleet.Stop[0].command).split(" ").at(-1)!).port);
+      } catch {
+        // файла хуков нет или двери в нём нет: первый старт — порт любой свободный
+      }
+      server = createServer((req, res) => void serve(req, res));
+      await new Promise<void>((done, failed) => {
+        server!.once("error", (e) => failed(new Error(`дверь событий agy на порту ${was} не открылась: ${e.message}`)));
+        server!.listen(was, "127.0.0.1", () => done());
+      });
+      door = `http://127.0.0.1:${(server.address() as { port: number }).port}${HOOK_PATH}`;
+      writeHooks(a.dir, door);
+    },
+    close() {
+      server?.close();
+      server?.closeAllConnections();
+    },
 
     start(o: StartOpts): Wire {
       // живому процессу файл программы не нужен: закреплённая версия сменилась — он работает на прежней до своего перезапуска
@@ -167,11 +214,13 @@ export function agyEngine(a: AgyOpts): Engine {
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
       const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
       // файл — Host: пишется при каждом запуске, доступ — только владельцу
-      writeFileSync(login, JSON.stringify(loginOf(a.secret())), { mode: 0o600 });
+      writeFileSync(login, JSON.stringify(loginOf(o.secrets[AGY_ENTRY]!)), { mode: 0o600 });
       chmodSync(login, 0o600);
-      // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
-      if (o.proxy) writeHooks(a.dir, `${o.proxy}/agy/hook`);
-      const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), ...(o.proxy ? ["--cloud_code_endpoint", `${o.proxy}/agy/${encodeURIComponent(o.callsign)}`] : [])];
+      // секрет двери событий — файлом рядом со скриптом хука, доступ — только владельцу
+      key = o.secrets[AGY_HOOK]!;
+      writeFileSync(join(a.dir, HOOK_KEY), key, { mode: 0o600 });
+      chmodSync(join(a.dir, HOOK_KEY), 0o600);
+      const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), "--cloud_code_endpoint", `${o.proxy}/${AGY_ENTRY}/${o.serial}`];
       // без D-Bus вход agy на Linux — файл в папке данных, а не связка ключей человека
       const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" } as Record<string, string | undefined>;
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env });
@@ -311,7 +360,7 @@ export function agyEngine(a: AgyOpts): Engine {
         }
       })();
 
-      return {
+      const wire: Wire & { hook(event: Record<string, unknown>): Promise<unknown> } = {
         steps: (async function* () {
           for (;;) {
             while (queue.length) yield queue.shift()!;
@@ -384,6 +433,10 @@ export function agyEngine(a: AgyOpts): Engine {
         // серверы инструментов живого разговора agy не меняет: новые встанут с новым процессом
         fit: async () => ({ agy: "серверы инструментов живого процесса agy не меняются — нужен перезапуск сессии" }),
       };
+      const mine = { sid: () => sid, hook: (event: Record<string, unknown>) => wire.hook(event) };
+      wires.add(mine);
+      void hold.exited.then(() => wires.delete(mine));
+      return wire;
     },
 
     has: async (id) => existsSync(join(conversations, `${id}.db`)),

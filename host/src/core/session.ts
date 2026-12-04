@@ -48,8 +48,12 @@ export class Session {
   /** очередь ввода: входящие, которые ход ещё не взял, по порядку приёма — строки базы. Записью входящее становится, когда ход его взял, —
    *  в том числе при новом Host */
   private waiting: Map<string, Waiting>;
-  /** итог последнего вызова модели: каким аккаунтом он ушёл */
-  private lastCall: { account?: string } | undefined;
+  /** аккаунт ответа модели. calls — итоги удачных вызовов с прошлой записи ответа: аккаунт каждого; null — канал с посредником рвался,
+   *  итог мог потеряться. account — аккаунт, доказуемо связанный с идущим ответом: итоги между двумя записями ответа назвали один и тот же */
+  private calls: Array<string | null> = [];
+  private account: string | undefined;
+  /** разговор открыт с прошлым: откуда — до первого запуска процесса */
+  past: { talk: string; upto?: number } | undefined;
   private views = new Map<Module, SessionApi>();
 
   constructor(k: Kernel, rec: CoreRecord) {
@@ -97,11 +101,10 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last } = self.rec;
-          return { sessionId, cwd, by, since, last, ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: self.inbox.length, launch: self.launched, answered: self.answered, ...(self.rec.error ? { error: self.rec.error } : {}) };
+          return { sessionId, cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: self.inbox.length, launch: self.launched, answered: self.answered, ...(self.rec.error ? { error: self.rec.error } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
-        hook: async (event) => (await self.run?.wire.hook?.(event)) ?? {},
         restart: () => quiet(self.restart()),
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start()),
@@ -117,7 +120,7 @@ export class Session {
         queue: () => [...self.waiting].map(([id, w]) => self.queued(id, w)),
         forget: (id) => self.drop([id]),
         mark: (m) => self.record({ kind: "mark", ...(m.what === "open" ? { harness: self.harness } : {}), ...m }),
-        called: (c) => void (self.lastCall = c),
+        called: (c) => void self.calls.push(c.account ?? null),
       };
       this.views.set(m, view);
     }
@@ -174,6 +177,8 @@ export class Session {
     this.rec.error = state === "failed" ? error : undefined;
     // процесса нет — очереди ввода у него тоже нет: принятое и не взятое ушло вместе с ним
     if (state === "stopped" || state === "failed") this.drop([...this.waiting.keys()]);
+    // процесса больше нет — посредник перестаёт пускать секрет сессии: снимок без неё. Остановка ждёт ответа сама (stop)
+    if (state === "failed") void this.k.settle(this.callsign);
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
     if (isBusy(state) && !isBusy(was)) this.answered = false;
@@ -276,6 +281,20 @@ export class Session {
       this.setState("failed", why);
       throw new Error(why);
     }
+    // процесс запускается только после ответа посредника на снимок с этой сессией: иначе её первый вызов дверь не узнает.
+    // Процесс, переживший подмену Host, уже идёт: его сессию называет снимок при открытии канала
+    if (kind !== "attach") {
+      try {
+        await k.snapshot();
+      } catch (e) {
+        const why = `посредник не принял сессию: ${(e as Error & { why?: string }).why ?? (e as Error).message}`;
+        k.log.error("session_failed", { callsign: this.callsign, word: "no_proxy", why });
+        this.setState("failed", why);
+        throw new Error(why);
+      }
+      if (this.state !== "starting" || k.shutting) return;
+    }
+    this.past = undefined;
     if (kind !== "attach") rec.sdk = k.version;
     this.save();
     this.launched = start;
@@ -298,7 +317,7 @@ export class Session {
         id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
         ...(rec.history ? { history: rec.history } : {}),
         ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
-        ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+        ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
       });
     } catch (e) {
       // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -478,6 +497,8 @@ export class Session {
       this.setState("stopping");
       await this.shut(run, busy);
     }
+    // снятие закончено, когда посредник применил снимок без этой сессии; канала нет — снимок уйдёт первым делом при его открытии
+    await this.k.settle(this.callsign);
     this.setState("stopped");
     this.k.log.info("stop", { callsign: this.callsign, stop: true });
   }
@@ -567,7 +588,12 @@ export class Session {
     }
     rec.seq = (rec.seq ?? 0) + 1;
     // у ответа модели — проект сессии и аккаунт, которым ушёл вызов: по ним считается расход
-    const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.lastCall?.account ? { account: this.lastCall.account } : {}) } : {};
+    if (r.kind === "out" && this.calls.length) {
+      const [first] = this.calls;
+      this.account = first && this.calls.every((a) => a === first) ? first : undefined;
+      this.calls = [];
+    }
+    const own = r.kind === "out" ? { ...(rec.spec.project ? { project: rec.spec.project } : {}), ...(this.account ? { account: this.account } : {}) } : {};
     // вложения результата инструмента — файлами: картинки и текст длиннее предела; в записи остаются имя, хэш, размер и начало текста
     const kept = r.kind === "tool" ? {
       ...(r.pics?.length ? { pics: r.pics.map((p) => ({ name: p.name, ...this.k.talk.blob(Buffer.from(p.data, "base64")) })) } : { pics: undefined }),
@@ -576,6 +602,11 @@ export class Session {
     const full = { ...r, ...own, ...kept, talk: rec.talk, seq: rec.seq, at: this.k.clock.now(), session: this.callsign } as TalkRecord;
     this.k.talk.append(full, this.k.sessions.get(this.callsign) === this ? rec : undefined);
     this.k.each(this, "on.record", (mod, view) => mod.on?.record?.(view, full));
+  }
+
+  /** Канал с посредником оборвался: итог вызова мог потеряться — аккаунт следующего ответа не назван. */
+  torn(): void {
+    this.calls.push(null);
   }
 
   /** Живой кусок ленты сессии — модулям: от движка и от ядра одной дорогой. */

@@ -1,10 +1,18 @@
 // Эталоны контроллера аккаунтов: лестница выбора, перенос тёплой сессии и модель флота, в которой решения принимает настоящее правило
-// (host/src/modules/accounts/limits.ts). Модель: две машины, сорок сессий, семь аккаунтов по расписанию плана подписок, четырнадцать дней;
+// договора — тем же путём, что на флоте: служба ключей считает лестницу из окон (ladderOf), посредник машины берёт её строки под канал
+// и проект сессии (ladderRungs) и сравнивает аккаунты (chooseAccount, steerAccount). Модель: две машины, сорок сессий, семь аккаунтов по расписанию плана подписок, четырнадцать дней;
 // сессия то работает, то молчит; счётчик аккаунта правило видит так же, как в ответе Claude, — с шагом в процент. Часы — часы модели.
 // Источник свойства — над каждым эталоном; сравнение идёт с тем же правилом без переноса («липкие» сессии) и с переносом всех на верхний аккаунт.
 import { describe, expect, it } from "vitest";
-import { STEER_GAP as GAP } from "@sb/protocol";
-import { choose, open, pace, steer, type Account, type Ask } from "../src/modules/accounts/limits.ts";
+import { channelOpen as open, channelPace as pace, channelRemainder, chooseAccount, ladderOf, ladderRungs, STEER_GAP as GAP, steerAccount, type AccountSeen as Account, type Channel, type ProjectRoute } from "./index.ts";
+
+/** Чья сессия спрашивает: её канал, подключение её проекта и ручной порядок аккаунтов вне плана. */
+type Ask = { channel: Channel; route?: Omit<ProjectRoute, "project">; order?: string[] };
+const PROJECT = "site";
+/** Строки лестницы службы под канал и проект сессии — вход сравнения аккаунтов. */
+const rungs = (all: Record<string, Account>, ask: Ask, now: number) => ladderRungs(ladderOf(all, ask.order, ask.route ? [{ project: PROJECT, ...ask.route }] : [], now), ask.channel, ask.route ? PROJECT : undefined);
+const choose = (all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number) => chooseAccount(rungs(all, ask, now), warm);
+const steer = (all: Record<string, Account>, ask: Ask, bound: string, warm: Record<string, number>, now: number) => steerAccount(rungs(all, ask, now), bound, warm);
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -146,7 +154,7 @@ describe("давление: эталоны выбора", () => {
   // эталон 6 · слово пользователя 1 дек.: канал Fable считается по своему остатку
   it("сессия Fable: у A неделя потрачена на 20 %, окно Fable на 96 %; у B неделя на 65 %, Fable не тронут; срок один — берётся B; обычной модели — A", () => {
     const all = { [A]: { week: 0.2, fable: 0.96 }, [B]: { week: 0.65, fable: 0 } };
-    expect(choose(book(all), FABLE, {}, T0).candidates.map((c) => [c.account, Math.round(c.rem * 100) / 100])).toEqual([[A, 0.02], [B, 0.35]]);
+    expect(choose(book(all), FABLE, {}, T0).candidates.map((c) => [c.account, Math.round(channelRemainder(book(all)[c.account]!, "fable", T0) * 100) / 100])).toEqual([[A, 0.02], [B, 0.35]]);
     expect(pick(all, FABLE)).toBe(B);
     expect(pick(all, OTHER)).toBe(A);
   });
@@ -287,7 +295,8 @@ const SHARED = () => FLEET().map((a) => (a.name === X ? { ...a, outside: { rate:
 /** Сколько сессий флота работало на аккаунте X в часы модели от и до, сессие-шагов. */
 const presence = (rs: Run[], fromH: number, toH: number) => rs.reduce((x, r) => x + r.on[X]!.slice(fromH * 6, toH * 6).reduce((p, q) => p + q, 0), 0);
 
-describe("контроллер: модель флота на настоящем правиле", () => {
+// модель считает четырнадцать дней флота на каждом зерне: предел эталона — как у тестов частей машины
+describe("контроллер: модель флота на настоящем правиле", { timeout: 20_000 }, () => {
   // слово пользователя 1 дек.: саморегулирующийся
   it("аккаунт отстаёт, десять сессий работают на идущем по темпу — контроллер переводит часть и останавливается: переносов не больше, чем сессий, и ни одного обратно", () => {
     const fleet = (): Acc[] => [

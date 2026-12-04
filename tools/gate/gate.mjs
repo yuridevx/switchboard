@@ -1,6 +1,6 @@
 // Гейт импортов v2: проверяет устройство кода, а не текст.
 // 1. Пакет зовёт другой пакет только по имени входа, который тот объявил в exports своего package.json (`@sb/<пакет>`, `@sb/protocol/journal`), не путём внутрь.
-// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← proxy; protocol ← web; временно proxy ← host. Обратных и лишних нет.
+// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← proxy; protocol ← web. Обратных и лишних нет.
 // 3. Модуль (`src/modules/<имя>/`) зовёт соседний модуль только через его `contract.ts`.
 // 5. Колец импортов между файлами пакета нет (импорт только типов кольцом не считается; тесты, мок и стенд не в счёт).
 // 4. У имени договора один хозяин — это правило исполняет сам `@sb/protocol` при загрузке (второе объявление бросает).
@@ -25,8 +25,7 @@ const ALLOWED = {
   protocol: [],
   platform: ["protocol"],
   services: ["protocol", "platform"],
-  // host → proxy — до шага 4 потока 4: удаляется вместе с модулем прокси Host (он берёт у посредника чистый код провоза вызова)
-  host: ["protocol", "proxy"],
+  host: ["protocol"],
   proxy: ["protocol"],
   web: ["protocol"],
 };
