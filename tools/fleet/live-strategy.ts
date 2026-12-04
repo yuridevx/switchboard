@@ -118,8 +118,8 @@ await check(async (t) => {
       return r?.state === "idle" && r.account && r;
     }, () => seen);
     if (row.account === account) throw new Error(`сессия пошла на ${account}, чья оплата кончилась`);
-    const route = (await t.must("machine.journal", { to: machine, session: s.callsign, limit: 200 })).lines.find((l: any) => l.msg === "route" && Array.isArray(l.candidates));
-    if (!route) throw new Error("строки выбора у сессии нет");
+    // строку выбора машина пишет отдельно от строки сессии: ждём её
+    const route = await t.wait(`строка выбора у ${s.callsign}`, async () => (await t.must("machine.journal", { to: machine, session: s.callsign, limit: 200 })).lines.find((l: any) => l.msg === "route" && Array.isArray(l.candidates)), () => "строки выбора нет");
     if (route.candidates.some((c: any) => c.account === account)) throw new Error("аккаунт без оплаты среди кандидатов: " + JSON.stringify(route.candidates.map((c: any) => c.account)));
     return `сессия на ${row.account}; кандидатов ${route.candidates.length}, ${account} среди них нет`;
   });

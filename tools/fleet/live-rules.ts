@@ -4,11 +4,11 @@
 // Проверка второго возвращает 1: первая находка — тикет сторожу, следующие — заметки в тот же тикет. Третье правило — с адресом: POST на адрес
 // с секретом заводит тикет сторожу, сторож его сдаёт; чужой секрет — 404. Четвёртое — без входа: им машина сообщает «ответила не та модель»;
 // три таких события с одним ключом ложатся в один тикет. У второго поста — проверка «сдал»: первый «сдал» она не пропускает, тикет остаётся
-// у той же сессии с возвратом; второй проходит. В конце фабрика проекта ставится на паузу: правила больше не срабатывают.
+// у той же сессии с возвратом — причина в записи результата вызова; «сдал» следующим ходом проходит. В конце фабрика проекта ставится на паузу: правила больше не срабатывают.
 // Время здесь — вход проверки: срок правил задан определением, проверка ждёт факт срабатывания, а не спит срок с запасом.
 import { DOOR, DOOR_NOTE, FOUND, FOUND_OUT, MODEL, POST, PROJECT, QUIET, STRICT, STRICT_OUT } from "../box/factory.mjs";
 import { REPO } from "../box/github.mjs";
-import { check, dropTicket } from "./harness.mjs";
+import { answerOf, check, dropTicket } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
 const QUIET_RUNS = 6, NOTES = 3, POSTS = 2, RULES = 4;
@@ -37,10 +37,10 @@ await check(async (t) => {
     return id;
   };
   /** Сессии постов — свои: их открывает фабрика, а не запрос open; уборка — обвязки. Картина называет их по позывному — каждое ожидание проверки берёт новые. */
-  const owned = new Set<string>();
+  const owned = new Map<string, any>();
   const adopt = () => {
     for (const [cs, row] of Object.entries(t.picture.sessions) as [string, { cwd: string }][])
-      if (!owned.has(cs) && [POST, STRICT].some((p) => cs.startsWith(p + "@"))) (owned.add(cs), t.own(cs, row.cwd));
+      if (!owned.has(cs) && [POST, STRICT].some((p) => cs.startsWith(p + "@"))) owned.set(cs, t.own(cs, row.cwd));
   };
   /** Правило по времени сработало times раз, считая отсюда: срабатывание первым делом ставит свой следующий срок — он и виден.
    *  Часы флота ведут срабатывания по одному: началось новое — работа прежних кончена. Поэтому два срабатывания — барьер:
@@ -96,15 +96,26 @@ await check(async (t) => {
   });
 
   await t.step("проверка поста не прошла — «сдал» не принят, тикет вернулся той же сессии; после прошедшей проверки «сдал» закрыл его", async () => {
-    // сессия сдаёт дважды за ход: первый «сдал» проверка поста не пропускает, второй проходит — тикет выдан один раз, сценарий в его тексте не повторится
-    const text = turn(tool(SET, { ticket: "{id}", verdict: "done", note: "первый" }), tool(SET, { ticket: "{id}", verdict: "done", note: "второй" }), say("сдано"));
+    // «сдал», который проверка поста не пропускает, — последний вызов хода; фоновая команда до него держит тикет в работе без напоминания:
+    // она стоит на воротах, пока проверка их не откроет. Тикет выдан один раз: повторный «сдал» — следующим ходом той же сессии
+    // файл ворот встаёт в папку сессии поста: она есть с её открытия
+    const strict = (await factory()).def.posts[STRICT];
+    const hold = t.gate(strict.at.slice(1), strict.cwd);
+    const text = turn(tool("Bash", { command: hold.command(), run_in_background: true }), tool(SET, { ticket: "{id}", verdict: "done", note: "первый" }), say("не принято"));
     const id = mine((await t.must("ticket.new", { project: PROJECT, to: STRICT, title: `Проверка поста ${tag}`, text })).id);
+    const held = await reach(id, "первый «сдал» вернула проверка поста: тикет в работе у той же сессии", (y) => y.state === "work" && !!y.session && y.returns === 1);
+    const post = owned.get(held.session!);
+    const first = answerOf((await post.after(id)).records, "ticket_set");
+    if (!first.text.includes(STRICT_OUT)) throw new Error(`сессия не получила причину возврата: ${first.text.slice(0, 300)}`);
+    const second = answerOf((await post.turn(turn(tool(SET, { ticket: id, verdict: "done", note: "второй" }), say("сдано")))).records, "ticket_set");
+    if (second.refused) throw new Error(`«сдал» после прошедшей проверки не принят: ${second.text.slice(0, 300)}`);
     const x = await reach(id, "тикет поста с проверкой сдан", (y) => y.state === "done");
+    await hold.open();
     const back = x.notes!.filter((n) => n.verdict === "back");
     const done = x.notes!.filter((n) => n.verdict === "done");
-    // возврат записала машина сессии; сдала та же сессия, вторым «сдал»
+    // возврат записала машина сессии, вердикта он не оставил; сдала та же сессия, вторым «сдал»
     if (back.length !== 1 || !back[0]!.by.startsWith("@") || !back[0]!.text.includes(STRICT_OUT) || x.returns !== 1) throw new Error(`возврат не тот: ${JSON.stringify({ returns: x.returns, back })}`);
-    if (done.length !== 1 || done[0]!.text !== "второй" || !done[0]!.by.startsWith(STRICT + "@")) throw new Error(`«сдал» не тот: ${JSON.stringify(done)}`);
+    if (done.length !== 1 || done[0]!.text !== "второй" || done[0]!.by !== held.session) throw new Error(`«сдал» не тот: ${JSON.stringify(done)}`);
     return `${id}: «первый» — возврат от ${back[0]!.by} («${STRICT_OUT}»), «второй» принят от ${done[0]!.by}; возвратов ${x.returns}`;
   });
 

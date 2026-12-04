@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, dropTicket, kit } from "./harness.mjs";
+import { ALONE, answerOf, dropTicket, kit, textOf } from "./harness.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
 const turnOf = () => new Promise((r) => setImmediate(r));
@@ -120,8 +120,8 @@ test("ход короче опроса: ход прошёл раньше отв�
     });
   }));
   assert.equal(code, 0);
-  assert.equal(first.text, "ответ 2");
-  assert.equal(second.text, "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
+  assert.equal(textOf(first.records), "ответ 2");
+  assert.equal(textOf(second.records), "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
   assert.equal(second.records.at(-1).kind, "end");
   assert.equal(s.clock.now(), new FakeClock().now()); // ни одного ожидания по времени
 });
@@ -253,7 +253,7 @@ test("человек не на связи: без соединения карт�
   }));
   assert.equal(code, 0);
   assert.equal(opened, false);
-  assert.equal(reply.text, "ответ 2");
+  assert.equal(textOf(reply.records), "ответ 2");
 });
 
 // чьё: слово пользователя 1 дек. 2026 — «чтоб сразу все следующие фейлы были чётко ясными и прослеживались»
@@ -294,7 +294,7 @@ test("метка в ответе: находится без учёта реги�
     await t.step("ход", async () => void (reply = await x.turn(script(say("серверE1B268")))));
   }));
   assert.equal(code, 0);
-  assert.equal(reply.text, "СерверE1B268."); // модель начала с заглавной и поставила точку; метка — внутри слова, другим регистром
+  assert.equal(textOf(reply.records), "СерверE1B268."); // модель начала с заглавной и поставила точку; метка — внутри слова, другим регистром
   assert.equal(reply.has(), true); // метка проверки
   assert.equal(reply.has("ВЕРe1"), true); // переданная метка
   assert.equal(reply.has("abc123"), false);
