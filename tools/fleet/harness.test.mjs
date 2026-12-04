@@ -144,6 +144,30 @@ test("ход короче опроса: ход прошёл раньше отв�
   assert.equal(s.clock.now(), new FakeClock().now()); // ни одного ожидания по времени
 });
 
+// чьё: факт 4 дек. 2026 — прогон 47402277854: шаг «слияние PR» искал ход тикета queue-8 по тексту входящего и взял ход тикета queue-7 с ключом «queue-83dea9»
+test("итог хода тикета: номер сверяется по тегу входящего — ход чужого тикета, в ключе которого этот номер начинается, не берётся", async () => {
+  const s = stand();
+  let got;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "rw" });
+    const cs = "rw-abc123@m1", talk = s.history[cs];
+    const turnOfTicket = (ticket, key, answer) => talk.push(
+      { kind: "in", text: `Тикет ${ticket}, ключ ${key}`, tag: { kind: "ticket", ticket, key } },
+      { kind: "out", harness: "claude", parts: [{ t: "text", text: answer }] }, { kind: "end", stop: "done", text: answer });
+    turnOfTicket("queue-7", "queue-83dea9", "чужой");
+    await t.step("ход тикета queue-8", async () => {
+      const waiting = x.given("queue-8");
+      // сессия свободна, хода тикета ещё нет: ожидание стоит, пока запись его входящего не появится
+      for (let i = 0; i < 5; i++) await turnOf();
+      turnOfTicket("queue-8", "", "свой");
+      s.push(cs, { state: "idle" });
+      got = await waiting;
+    });
+  }), 2000);
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(textOf(got.records), "свой");
+});
+
 // чьё: слово пользователя 2 нояб. — у всех операций предел и штатная остановка (эталон «Бюджет вышел»)
 test("бюджет вышел: одна красная строка с «ждал» и «видел», уборка сделана, код выхода 1", async () => {
   const s = stand({ mode: "never" });
