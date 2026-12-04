@@ -120,4 +120,20 @@ describe("фабрика: циклы работ в определении", () =
       "on[3]: у темы — правила с cycle — события работы when нет", "on[4].key: у темы своего ключа события нет", "on[5]: у правила ровно одно из to и cycle", "on[6].check: проверка бывает у правила со сроком",
     ]) expect(why).toContain(part);
   });
+
+  // эталон 90 — чьё: находка совета о проде 4 дек. (открытая работа темы одна и при одновременных событиях)
+  it("90 · два одновременных первых события правила и ключа — один тикет: второе ложится в него заметкой, у темы — в ту же работу", async () => {
+    const { s } = await appliedFleet(DEF);
+    for (const [on, key] of [["tests", undefined], ["plain", "same"]] as const) {
+      const got = await Promise.all(["первое", "второе"].map((text) => s.ask("ticket.new", { project: "site", on, ...(key ? { key } : {}), text })));
+      for (const r of got) expect(r).toMatchObject({ ok: true });
+      const open = (await all(s)).filter((t) => t.on === on && t.state !== "done");
+      expect(open).toHaveLength(1);
+      // оба события отвечают номером одной работы; текст проигравшего — её заметка
+      expect(got.map((r) => (r.result as { id: string }).id)).toEqual([open[0]!.id, open[0]!.id]);
+      const t = await one(s, open[0]!.id);
+      expect(["первое", "второе"].filter((text) => t.text?.includes(text) || t.notes?.some((n) => n.text === text))).toHaveLength(2);
+    }
+    await finish(s);
+  });
 });

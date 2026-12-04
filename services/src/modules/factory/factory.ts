@@ -911,20 +911,26 @@ on(START, async (env, fleet, input, w) => {
 type Draft = { title: string; text: string; to: string | null; by: string; key?: string; rule?: string; term: number | null; start?: number; after?: number[]; first?: boolean; files?: FileIn[]; /** этап, с которого начинается работа темы, и её круг */ stage?: string; round?: number };
 
 /** Завести тикет: запись и её место — одной пачкой, тикет не виден «в очереди» раньше, чем узнал свою цель. Тикет со сроком или ожиданиями
- *  заводится спящим. Исполнителю негде встать — отказ. */
-async function create(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, t: Draft, now: number): Promise<Stored> {
+ *  заводится спящим. Исполнителю негде встать — отказ. Тикет правила заводится, только пока у правила и ключа нет открытого: условие стоит
+ *  в самой вставке, и из двух одновременных событий тикет заводит одно — второму ответ undefined. */
+async function create(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, t: Draft & { rule?: undefined }, now: number): Promise<Stored>;
+async function create(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, t: Draft, now: number): Promise<Stored | undefined>;
+async function create(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, t: Draft, now: number): Promise<Stored | undefined> {
   const p = plan(def, { dest: t.to, term: t.term, runs: "{}" });
   if (p.state === "stop") throw new Refusal("no_dest", p.why);
   const { sets, params } = planSets(p);
   const sleeps = !!(t.start || t.after?.length);
   const got = await db(env, fleet, project).batch([
     [
-      "INSERT INTO tickets (title, text, dest, state, by, key, rule, since, moved, term, start, rank, files) VALUES (?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      t.title, t.text, t.to, t.by, t.key ?? null, t.rule ?? null, now, now, t.term, t.start ?? null, t.first ? FIRST : 0, t.files?.length ? JSON.stringify(t.files) : null,
+      `INSERT INTO tickets (title, text, dest, state, by, key, rule, since, moved, term, start, rank, files) SELECT ?1, ?2, ?3, 'ready', ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11
+       WHERE ?6 IS NULL OR NOT EXISTS (SELECT 1 FROM tickets WHERE rule = ?6 AND key IS ?5 AND state <> 'done')`,
+      t.title, t.text, t.to, t.by, t.key ?? null, t.rule ?? null, now, t.term, t.start ?? null, t.first ? FIRST : 0, t.files?.length ? JSON.stringify(t.files) : null,
     ],
-    [`UPDATE tickets SET ${sets}${sleeps ? ", state = 'wait'" : ""} WHERE n = last_insert_rowid() RETURNING *`, ...params],
-    ...(t.stage ? [["INSERT INTO works (n, stage, round, entered) VALUES (last_insert_rowid(), ?, ?, ?)", t.stage, t.round ?? 1, now] as [string, ...(string | number)[]]] : []),
+    // changes() — строки прошлого запроса пачки: вставки не было — место и этап не пишутся
+    [`UPDATE tickets SET ${sets}${sleeps ? ", state = 'wait'" : ""} WHERE n = last_insert_rowid() AND changes() > 0 RETURNING *`, ...params],
+    ...(t.stage ? [["INSERT INTO works (n, stage, round, entered) SELECT last_insert_rowid(), ?, ?, ? WHERE changes() > 0", t.stage, t.round ?? 1, now] as [string, ...(string | number)[]]] : []),
   ]);
+  if (!got[1]![0]) return undefined;
   const made = { ...(got[1]![0] as unknown as Stored), ...(t.stage ? { stage: t.stage, round: t.round ?? 1, entered: now } : {}) };
   if (sleeps && (await slept(env, w, fleet, project, made, t.after ?? [], now))) return { ...made, state: "ready", start: null };
   return made;
@@ -955,7 +961,16 @@ async function noted(d: Db, rule: string | null, key: string | null, by: string,
 async function found(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef, rule: RuleDef, f: Found, trace: string, now: number): Promise<{ id: string; note: boolean }> {
   const key = f.key ?? rule.key ?? rule.name;
   const d = db(env, fleet, project);
-  const open = await noted(d, rule.name, key, f.by, f.text || `событие правила «${rule.name}»`, now);
+  const note = () => noted(d, rule.name, key, f.by, f.text || `событие правила «${rule.name}»`, now);
+  // тема с мерой-командой начинает с первого этапа, круг 1; тема с оценкой (последний этап — пост или совет) — с суда, круг 0:
+  // первый суд и есть «до», первая находка круга не тратит
+  const entry = rule.cycle !== undefined && def.cycles?.[rule.cycle] ? cycleEntry(def.cycles[rule.cycle]!) : undefined;
+  const first = entry?.name;
+  const round = entry?.judged ? 0 : 1;
+  let open = await note();
+  let made = open === undefined ? await create(env, w, fleet, project, def, { title: rule.title ?? rule.name, text: [rule.text, f.text].filter(Boolean).join("\n\n"), to: rule.to ?? null, by: f.by, key, rule: rule.name, term: null, files: f.files, stage: first?.name, round }, now) : undefined;
+  // тикет завело одновременное событие того же правила и ключа: это ложится в него заметкой
+  if (open === undefined && !made && (open = await note()) === undefined) throw new Refusal("busy", `тикет правила «${rule.name}» с ключом ${key} закрылся, пока событие шло: пришлите его снова`);
   if (open !== undefined) {
     if (f.files?.length) {
       const had = await d.first<{ files: string | null }>("SELECT files FROM tickets WHERE n = ?", open);
@@ -964,12 +979,7 @@ async function found(env: Env, w: Outside, fleet: string, project: string, def: 
     if (rule.cycle !== undefined) await symptom(env, w, fleet, project, def, open, f, trace, now);
     return { id: idOf(project, open), note: true };
   }
-  // тема с мерой-командой начинает с первого этапа, круг 1; тема с оценкой (последний этап — пост или совет) — с суда, круг 0:
-  // первый суд и есть «до», первая находка круга не тратит
-  const entry = rule.cycle !== undefined && def.cycles?.[rule.cycle] ? cycleEntry(def.cycles[rule.cycle]!) : undefined;
-  const first = entry?.name;
-  const round = entry?.judged ? 0 : 1;
-  let made = await create(env, w, fleet, project, def, { title: rule.title ?? rule.name, text: [rule.text, f.text].filter(Boolean).join("\n\n"), to: rule.to ?? null, by: f.by, key, rule: rule.name, term: null, files: f.files, stage: first?.name, round }, now);
+  if (!made) throw new Error("событие правила: ни тикета, ни заметки");
   // работа темы входит на свой этап тем же переходом, что ведёт её дальше: исполнителя ставит он
   if (first) made = (await go(env, w, fleet, project, def, made, { stage: first, round }, { by: f.by, verdict: null, note: "" }, now)).s;
   await settle(env, w, fleet, project, def, null, made, "new", f.by, made.title, trace);
