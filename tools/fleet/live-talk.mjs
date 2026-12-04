@@ -91,7 +91,8 @@ await check(async (t) => {
     await page.getByRole("button", { name: "Откатить", exact: true }).click();
     await t.wait("страница шага отката закрыта", () => page.evaluate(() => !document.querySelector("[data-step]")));
     await t.wait("след отката в ленте: файлы возвращены", () => page.getByText(/Откат к «.+» · файлы возвращены: 1/).first().isVisible());
-    if (page.url() !== url) throw new Error(`адрес сменился: ${page.url()}`);
+    // шаг из адреса страница убирает вслед за закрытием страницы шага, не в том же такте
+    await t.wait("адрес экрана без шага отката", () => page.url() === url, () => "адрес: " + page.url());
     // текст откаченного сообщения страница возвращает в поле ввода вслед за откатом
     let typed = "";
     await t.wait("текст откаченного сообщения в поле ввода", async () => /второй/.test((typed = await box.inputValue())), () => "в поле ввода: " + JSON.stringify(typed.slice(0, 60)));
@@ -179,7 +180,7 @@ await check(async (t) => {
     // подтверждает кнопка страницы шага: у значка под полем то же имя, и до появления страницы шага нажатие досталось бы ему
     await page.locator("[data-step]").getByRole("button", { name: "Очистить", exact: true }).click();
     await t.wait("строка «Разговор очищен» в ленте", () => page.getByText("Разговор очищен").first().isVisible());
-    if (page.url().replace(/\?do=.*$/, "") !== url) throw new Error("адрес сменился: " + page.url());
+    await t.wait("адрес экрана без шага очистки", () => page.url() === url, () => "адрес: " + page.url());
     await shot("cleared");
   });
 
