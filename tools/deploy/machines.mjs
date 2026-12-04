@@ -28,7 +28,7 @@ export const exec = (cmd, args, opts = {}) => new Promise((done) => {
 });
 
 /** Запрос флоту пропуском устройства из настроек разработки: ответ как есть — исход и слово отказа. */
-function fleetCall(fleet, device) {
+export function fleetCall(fleet, device) {
   const transport = httpTransport({ base: fleetEnv.SB2_BASE, key: pass(fleet, device) });
   return (type, fields = {}) => transport.call({ ...fields, type, id: newId("r"), trace: newId("t") });
 }
@@ -134,13 +134,32 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   return { build, back: catalog.stable, on, skipped, rev, parts, was: was.size, lost, failed };
 }
 
-/** Итог шага одной строкой. */
+/** Ждать, пока машины со службой на связи встанут на сборку, назначенную флоту, — когда прогон сборку не несёт: её назначили раньше, а
+ *  машина могла её ещё не исполнить (закрепление только что снято). Ревизия — последнего назначения в журнале флота, части — сборки из
+ *  каталога. Сборка без частей — сверять нечем, ждать некого. Итог и отказ — как у rollWait. */
+export async function standWait(call, ask, opts = {}) {
+  const [{ machines }, catalog, { events }] = await Promise.all([call("fleet.list"), call("builds.list"), call("ledger.read", { what: "builds.deploy", limit: 1 })]);
+  const files = catalog.builds.find((b) => b.build === catalog.stable)?.parts;
+  if (!files) return { on: [], skipped: [] };
+  const pick = (f) => ({ print: f.print, build: f.build });
+  const want = { rev: events[0]?.data?.rev ?? 0, host: pick(files.find((f) => f.name === "host.tgz")), keeper: pick(files.find((f) => f.name.startsWith("keeper-"))) };
+  const told = machines.filter((m) => m.keeper).map((m) => m.name);
+  return rollWait(call, catalog.stable, told, {
+    ...opts,
+    late: async (name, row) => {
+      const s = await ask("keeper.state", { to: `.keeper@${name}` });
+      return behind(s.ok ? s.result : null, row, want);
+    },
+  });
+}
+
 /** Машины на связи, закреплённые на другой сборке, чем назначена флоту: на выложенный коммит они не встали — метку флота такой прогон
  *  не двигает. Закреплённая без связи (службы на ней нет) не мешает: её сборку меняет тот, кто снимет закрепление. Чистая функция от
  *  свежей картины флота и каталога сборок. */
 export const pinnedAway = (machines, { stable, pins }) =>
   machines.filter((m) => (m.keeper || m.online) && pins[m.name] != null && pins[m.name] !== stable).map((m) => ({ name: m.name, build: pins[m.name] }));
 
+/** Итог шага одной строкой. */
 export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}) на ${r.on.join(", ") || "ни одной"}${r.skipped.length ? "; не ждали: " + r.skipped.map((m) => `${m.name} — ${m.why}`).join(", ") : ""}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { digests } from "../build/digest.mjs";
 import { buildPage } from "../build/page.mjs";
 import { fleetEnv } from "../dev.mjs";
-import { exec, fleetMust, pinnedAway, rollLine, rollMachines } from "./machines.mjs";
+import { exec, fleetCall, fleetMust, pinnedAway, rollLine, rollMachines, standWait } from "./machines.mjs";
 import { plan } from "./plan.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -55,7 +55,12 @@ const pinned = async () => {
 };
 if (only || !todo.length) {
   console.log(todo.length ? `было бы выложено: ${todo.join(", ")}` : "выкладывать нечего: на флоте то же, что в дереве");
-  if (!only) await pinned();
+  if (!only) {
+    await pinned();
+    // сборку этот прогон не несёт, но машина могла её ещё не исполнить: закрепление сняли — метку двигает только вставшая машина
+    const r = await standWait(call, fleetCall(fleet, device));
+    console.log(`машины на сборке флота: ${r.on.join(", ") || "ни одной"}`);
+  }
   process.exit(0);
 }
 

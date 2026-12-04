@@ -1,7 +1,7 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { behind, fell, pinnedAway, rollLine, rollWait } from "./machines.mjs";
+import { behind, fell, pinnedAway, rollLine, rollWait, standWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
@@ -99,4 +99,15 @@ test("метку флота держит только машина на связ
   // повтор после снятия закреплений — никого; закрепление осталось — снова названа
   assert.deepEqual(pinnedAway(machines, { stable: 8, pins: { d: 6 } }), []);
   assert.deepEqual(pinnedAway(machines, { stable: 8, pins: { b: 6, d: 6 } }), [{ name: "b", build: 6 }]);
+});
+
+test("прогон без сборки: машина со службой на связи ещё не исполнила последнее назначение — её ждут; не встала за предел — отказ", async () => {
+  const catalog = { stable: 41, pins: {}, builds: [{ build: 41, parts: [{ name: "host.tgz", print: "h2", build: 41 }, { name: "keeper-linux-x64", print: "k1", build: 40 }] }] };
+  const call = async (type) => (type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }, { name: "off", online: false, keeper: false }] } : type === "builds.list" ? catalog : { events: [{ data: { rev: 7 } }] });
+  let n = 0;
+  // служба машины: сначала ревизия прежняя (закрепление только что снято), потом — исполнена
+  const ask = async () => ({ ok: true, result: state({ rev: n++ ? 7 : 6 }) });
+  assert.deepEqual(await standWait(call, ask, { wait: async () => {} }), { on: ["m1"], skipped: [] });
+  assert.equal(n, 2);
+  await assert.rejects(standWait(call, async () => ({ ok: true, result: state({ rev: 6 }) }), { wait: async () => {}, limit: -1 }), /не встали на сборку 41.*ревизия 7 не исполнена.*: m1$/);
 });
