@@ -52,6 +52,8 @@ const usageOf = (u: Record<string, any> | undefined): Usage | undefined => {
 
 /** Номера строк, которыми Claude Code размечает прочитанный файл: в записи результата чтения — текст файла без них. */
 const LINE_NUMBER = /^\s*\d+[→\t]/gm;
+/** Размечен ли текст: разметка начинается с первой строки; текст без неё (сообщение харнеса, таблица с числами) остаётся как есть. */
+const NUMBERED = /^\s*\d+[→\t]/;
 
 /* Служебные вставки Claude Code во вводе: это не реплики разговора. */
 const COMMAND = /<command-name>|<command-message>/;
@@ -142,7 +144,8 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       if (b.type !== "tool_result" || !b.tool_use_id) return [];
       const read = kinds.get(b.tool_use_id) === "read" && !b.is_error;
       kinds.delete(b.tool_use_id);
-      const text = read ? resultText(b.content).replace(LINE_NUMBER, "") : resultText(b.content);
+      const raw = resultText(b.content);
+      const text = read && NUMBERED.test(raw) ? raw.replace(LINE_NUMBER, "") : raw;
       // отказ человека — по его решению об этом вызове; остальные ошибки — без него
       const no = b.is_error ? denied(b.tool_use_id) : undefined;
       return [{ kind: "tool", id: b.tool_use_id, text, ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}), ...under }];

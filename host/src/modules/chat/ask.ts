@@ -145,7 +145,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       // кнопка в уведомлении или в чате отвечает подписью — она значит то же действие
       const a = actionOf<{ message?: string }>(ask.id, answer, ACTIONS, ACTION_WORDS);
       // отказ человека: причина — его словами; что сказать харнесу, знает движок
-      if (a.action === "deny") return { behavior: "deny", by: "human", ...(a.message ? { why: a.message } : {}) };
+      if (a.action === "deny") return { behavior: "deny", by: "human", ...(typeof a.message === "string" && a.message ? { why: a.message } : {}) };
       const always = a.action === "allow_always" ? (plan ? PLAN_ALWAYS : opts.suggestions) : undefined;
       return { behavior: "allow", updatedInput: input, ...(always?.length ? { updatedPermissions: always } : {}) };
     }, { behavior: "deny", cancelled: true });

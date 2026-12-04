@@ -81,6 +81,9 @@ describe("запись результата инструмента: движок
     const numbered = "     1→export const a = 1;\n     2→\n    10\tconst b = 2;";
     proc.send(called("r-1", "Read", { file_path: "/repo/a.ts" }));
     proc.send(result("r-1", numbered));
+    // чтение без разметки с первой строки (сообщение харнеса, а ниже строки с числом и табом) — как есть
+    proc.send(called("r-2", "Read", { file_path: "/repo/t.tsv" }));
+    proc.send(result("r-2", "notebook\n7\tсемь"));
     proc.send(called("c-1", "Bash", { command: "cat -n a.ts" }));
     proc.send(result("c-1", "123\tтекст\n     1→стрелка"));
     proc.send(called("g-1", "Grep", { pattern: "b" }));
@@ -88,6 +91,7 @@ describe("запись результата инструмента: движок
     await st.settle(CS);
     expect(results()).toEqual([
       { id: "r-1", text: "export const a = 1;\n\nconst b = 2;" },
+      { id: "r-2", text: "notebook\n7\tсемь" },
       { id: "c-1", text: "123\tтекст\n     1→стрелка" },
       { id: "g-1", text: "10\tconst b = 2;" },
     ]);
