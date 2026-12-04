@@ -229,7 +229,9 @@ export function createMock(o: MockOptions = {}) {
     { kind: "end", stop: "error", why: "API Error: Request rejected (429)", ms: 626, at: T - 3 * MIN },
   ]);
   emit("hotfix@laptop", [say("Форма входа падает при пустом пароле. Почини срочно.", T - 55 * MIN)]);
-  emit("deploy@server", [...shortTurn(T - 25 * MIN, "Какая сборка статики сейчас на сервере?", "На сервере сборка от вчера, 18:40, коммит `a41f9c2`."), say("Пересобери с нуля и выложи.", T - 4 * MIN), reply([text("Начну с чистой пересборки.")], T - 3 * MIN)]);
+  emit("deploy@server", [...shortTurn(T - 25 * MIN, "Какая сборка статики сейчас на сервере?", "На сервере сборка от вчера, 18:40, коммит `a41f9c2`."), say("Пересобери с нуля и выложи.", T - 4 * MIN),
+    // вызов, о котором спрашивают разрешение: номер вопроса — номер вызова
+    reply([text("Начну с чистой пересборки."), use(sessions["deploy@server"]!.ask!.id, "Bash", "command", { command: "rm -rf dist && npm run build", description: "Чистая пересборка" })], T - 3 * MIN)]);
   emit("api@server", [say("Добавь предел запросов на входе. Сначала план.", T - 26 * MIN), reply([text("Составил план, жду решения.")], T - 22 * MIN)]);
   // фоновая задача сессии: видна в доке над вводом, у неё есть вывод и «Стоп»
   emit("ingest@server", [say("Разбери ночную выгрузку и скажи, сколько строк не прошло проверку.", T - 12 * MIN), started("bg1", "npm run dev", T - 9 * MIN, { bg: true })]);
@@ -886,7 +888,10 @@ export function createMock(o: MockOptions = {}) {
       const a = f.answer as any;
       // итог вопроса — отметкой разговора: кто ответил и чем
       emit(c, [{ kind: "mark", what: "answer", id: s.ask.id, by: typeof f.from === "string" ? f.from : MY_ADDR, asked: { q: s.ask, answer: a, ...(f.via === "push" ? { via: "push" as const } : {}) }, at: now() }]);
-      if (a === "deny" || a?.action === "deny" || a?.action === "decline" || a?.action === "cancel") setRow(c, { state: "idle", ask: null, unread: [] });
+      const denied = a === "deny" || a?.action === "deny";
+      // отказ человека — в записи результата вызова, как его ставит движок: denied и причина его словами
+      if (denied && s.ask.kind !== "question") emit(c, [{ kind: "tool", id: s.ask.id, text: "The user doesn't want to proceed with this tool use.", error: true, denied: true, ...(a?.message ? { why: String(a.message) } : {}), at: now() }]);
+      if (denied || a?.action === "decline" || a?.action === "cancel") setRow(c, { state: "idle", ask: null, unread: [] });
       else {
         startLive(c, s.title ?? "задача");
         setRow(c, { state: "busy", ask: null, doing: "Продолжает после ответа", unread: [] });
