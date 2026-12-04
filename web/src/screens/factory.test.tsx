@@ -422,6 +422,21 @@ describe("«Фабрика»: вкладка «Схема»", () => {
       return got;
     }) as never);
   }
+  it("Работа темы на этапе без исполнителя (проверка числом, совет) — не бэклог: вкладка «Бэклог» её не берёт, счёт этапа на схеме её держит", async () => {
+    // работа «дизайны сведены» стоит на этапе без исполнителя — так её отдают службы на проверке и совете
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const got: any = structuredClone(await call(def, input, o));
+      if (def === ticketList) for (const t of got.tickets) if (t.id === "infra-46") delete t.to;
+      return got;
+    }) as never);
+    open("/factory/infra/backlog");
+    await waitFor(() => expect([...screen.getByLabelText("Бэклог").querySelectorAll<HTMLElement>("[data-ticket]")].map((x) => x.dataset.ticket)).toEqual(["infra-50", "infra-51"]));
+    fireEvent.click(screen.getByRole("tab", { name: "Схема" }));
+    expect((await node("stage:reconcile/check")).querySelector(".fm-count")!.textContent).toBe("1");
+  });
+
+
   const phone = () => { const real = window.matchMedia.bind(window); vi.spyOn(window, "matchMedia").mockImplementation((q: string) => real(q === "(min-width: 861px)" ? "(min-width: 100000px)" : q)); };
 
   it("Три столбца из определения: входы, роли, циклы с этапами; линии «вход → роль», «этап → роль», следующий этап и возврат", async () => {

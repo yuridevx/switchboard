@@ -235,10 +235,11 @@ function Floor({ f, tickets, open }: View) {
   );
 }
 
-/** «Бэклог» — тикеты до и после работы: слева без исполнителя, старые первыми; справа закрытые по дням, свежие выше. */
+/** «Бэклог» — тикеты до и после работы: слева без исполнителя, старые первыми; справа закрытые по дням, свежие выше.
+ *  Работа темы на этапе без исполнителя (проверка числом, совет) идёт, а не ждёт разбора: её показывает «Схема». */
 function Backlog({ f, tickets, more, open }: View) {
   const def = f.def;
-  const backlog = tickets.filter((t) => t.state !== "done" && !t.to).sort(old);
+  const backlog = tickets.filter((t) => t.state !== "done" && !t.to && !t.stage).sort(old);
   const closed = tickets.filter((t) => t.state === "done").sort((a, b) => b.moved - a.moved);
   return (
     <div className="fstore">
