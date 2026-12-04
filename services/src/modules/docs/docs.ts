@@ -13,7 +13,7 @@ import {
   newId, type PlaceDef, type Ref, Refusal, under, within,
   docList, docBook, docGrep, docGet, docLog, docStore, docSession, docRemove, docCheck, docSay,
 } from "@sb/protocol";
-import { log, type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
+import { log, type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as history, spoken } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
@@ -170,8 +170,9 @@ async function open(ctx: Ctx, named?: string) {
 }
 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
-/** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они узнают сверкой (doc.session). */
-const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("docs", project), trace: ctx.trace }, ["host"]);
+/** Сигнал компьютерам сессий и страницам: в документах проекта есть новое. Данных не несёт — что именно, компьютеры узнают сверкой (doc.session);
+ *  страницам имя проекта не идёт. */
+const told = (ctx: Ctx, project: string) => changed(ctx, NAME, changedWhat("docs", project));
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */

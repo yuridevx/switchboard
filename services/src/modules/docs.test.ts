@@ -682,6 +682,20 @@ describe("документы: сигнал «изменилось»", () => {
     expect(told()[1]).toMatchObject({ to: ["host"], frame: { type: "changed", what: "docs/site" } });
   });
 
+  // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — человеку вне проекта страница не выдаёт, в каком проекте менялось
+  it("кадр страницам: версия документа и слово человека — по одному кадру от .docs без имени проекта; чтение и отказ — ни одного", async () => {
+    const s = await fleet();
+    const fed = () => s.pages().filter((f) => f.from === ".docs");
+    result(await put(s, "plan", page(el("p1", P1)), { words: WORDS }));
+    expect(fed()).toEqual([{ type: "changed", from: ".docs" }]);
+    await list(s);
+    await get(s, "plan");
+    expect(await say(s, [{ part: "нет", word: "yes" }])).toMatchObject({ ok: false });
+    expect(s.pages()).toEqual([]);
+    result(await say(s, [{ part: "p1", word: "yes" }]));
+    expect(fed()).toEqual([{ type: "changed", from: ".docs" }]);
+  });
+
   // чьё: факт прода 30 нояб. — без сигнала нарушенная часть доходит до подписанных сессий только со следующей записью версии
   it("сигнал после исхода проверки: doc.check по закреплённой части — платформе ушёл changed docs/<проект> компьютерам сессий", async () => {
     const s = await fleet();

@@ -1,8 +1,8 @@
-// Правила переписывания запросов к модели: список флота одной записью, в порядке применения. Запись — машины получают кадр «изменилось».
+// Правила переписывания запросов к модели: список флота одной записью, в порядке применения. Запись — машины и страницы получают кадр «изменилось».
 // Форму правила сверяет договор на входе. Проверку правил на тексте (rules.test) считает служба — движком правил из протокола, тем же,
 // каким посредник машины правит запросы к модели; негодная регулярка записи не мешает — её называет проверка и журнал машины.
 import { changedWhat, compileRules, type ProxyRule, type RuleHits, rewriteGet, rewriteSet, rulesTest } from "@sb/protocol";
-import { type Env, type Module, handle } from "../../env.ts";
+import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "rewrite";
@@ -22,7 +22,7 @@ export const rewrite: Module = {
     /** Запись заменяет список целиком. */
     handle(rewriteSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO rules (one, list) VALUES (1, ?)", JSON.stringify(i.rules));
-      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("rewrite"), trace: ctx.trace }, ["host"]);
+      await changed(ctx, NAME, changedWhat("rewrite"));
       return {};
     }),
 

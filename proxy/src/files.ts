@@ -1,19 +1,25 @@
 // Файлы посредника с доступом только владельцу: корень секретов и файл двери. На Linux — права 600; на Windows права файла ничего не закрывают,
 // там — список доступа из одной записи: пользователь, под которым работает посредник.
 import { execFileSync } from "node:child_process";
-import { chmodSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { READ_MS } from "@sb/protocol";
 
 const system = (...path: string[]) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", ...path);
-/** Список доступа ставится целиком: наследование снято, одна запись — пользователь процесса. Правка записей по одной (icacls /grant) оставила бы
- *  чужие явные записи: у файла в папке без наследуемых прав они есть с рождения — SYSTEM и администраторы. Путь идёт окружением, не текстом команды. */
-const OWNER_ONLY = "$s = New-Object System.Security.AccessControl.FileSecurity; $s.SetAccessRuleProtection($true, $false); $s.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'Allow'))); [System.IO.File]::SetAccessControl($env:SB_OWNED_FILE, $s)";
+/** Пользователь процесса, как его знает Windows: SID. У процесса он один на всю жизнь — спрашивается один раз. */
+let sid: string | undefined;
+const user = () => (sid ??= /S-1-[\d-]+/.exec(execFileSync(system("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", timeout: READ_MS }))![0]);
 
-/** Закрыть файл всем, кроме владельца. */
+/** Закрыть файл всем, кроме владельца. На Windows список доступа ставится целиком (icacls /restore): наследование снято, одна запись —
+ *  пользователь процесса. Правка записей по одной (icacls /grant) оставила бы чужие явные записи: у файла в папке без наследуемых прав они есть
+ *  с рождения — SYSTEM и администраторы. Список идёт файлом рядом: так его принимает icacls. PowerShell тут не годится: его холодный старт
+ *  на занятом компьютере дольше предела чтения. */
 export function ownerOnly(file: string): void {
   if (process.platform !== "win32") return void chmodSync(file, 0o600);
-  execFileSync(system("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", OWNER_ONLY], { stdio: "pipe", timeout: READ_MS, env: { ...process.env, SB_OWNED_FILE: file } });
+  const acl = `${file}.acl`;
+  writeFileSync(acl, `${basename(file)}\r\nD:P(A;;FA;;;${user()})\r\n`, "utf16le");
+  execFileSync(system("icacls.exe"), [dirname(file), "/restore", acl], { stdio: "pipe", timeout: READ_MS });
+  rmSync(acl);
 }
 
 /** Кому открыт файл на Windows: строки списка доступа. */
