@@ -189,7 +189,7 @@ export function agyEngine(a: AgyOpts): Engine {
       let wake = () => {};
       let over = false;
       const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...s }); wake(); };
-      void hold.exited.then(() => { dropAsks(); over = true; wake(); });
+      void hold.exited.then(() => { dropAsks(); over = true; wake(); free(); });
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -198,7 +198,8 @@ export function agyEngine(a: AgyOpts): Engine {
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
-      const waiting: Input[] = [];
+      /** ход кончился или процесс вышел: будит взятие следующего сообщения */
+      let free = () => {};
       let closing = false;
       /** точка fresh в этом процессе уже названа */
       let begun = false;
@@ -258,7 +259,7 @@ export function agyEngine(a: AgyOpts): Engine {
         joined = false;
         called.clear();
         denied.clear();
-        pump();
+        free();
       }
 
       const conn = connect(hold, {
@@ -297,13 +298,11 @@ export function agyEngine(a: AgyOpts): Engine {
         },
       });
 
-      /** Следующее сообщение — в ход: agy ведёт один ход разом, остальные ждут его конца. */
-      function pump(): void {
-        if (busy || closing || !waiting.length) return;
-        const m = waiting.shift()!;
+      /** Сообщение — в ход. */
+      function turn(m: Input): void {
         const said = promptOf(m.content);
         // пустой ввод — не ход
-        if (!said.length) return void (emit({ taken: [m.id] }), pump());
+        if (!said.length) return emit({ taken: [m.id] });
         const prompt = history ? [{ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain", text: attached(history) } }, ...said] : said;
         history = undefined;
         busy = true;
@@ -323,11 +322,16 @@ export function agyEngine(a: AgyOpts): Engine {
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
       })();
+      // agy ведёт один ход разом: следующее сообщение берётся у ядра, только когда ход кончился, — до того оно ждёт в его очереди ввода
       void (async () => {
         if (!(await opened.catch(() => false))) return;
-        for await (const m of o.input) {
-          waiting.push(m);
-          pump();
+        const input = o.input[Symbol.asyncIterator]();
+        for (;;) {
+          while (busy && !over) await new Promise<void>((r) => (free = r));
+          if (over || closing) return;
+          const m = await input.next();
+          if (m.done) return;
+          turn(m.value);
         }
       })();
 

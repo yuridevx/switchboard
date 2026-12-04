@@ -271,6 +271,26 @@ describe("движок agy", () => {
     expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "ещё" }]);
   });
 
+  // hostcore-session-1, проверка 2; дизайн «База и сессия», блок «Принятый ввод»: движок берёт у ядра по одному сообщению и ввод в памяти не копит
+  it("подмена Host посреди хода с сообщением в очереди ввода: оно ждёт у ядра строкой базы, новый Host отдаёт его agy после конца хода — один раз", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("первое", 1);
+    expect((await st!.request("message", { to: CS, text: "второе" }, PULT)).ok).toBe(true);
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2, "подключение к процессу agy");
+    expect([again.state, agy.prompts.length]).toEqual(["busy", 1]);
+    agy.end("end_turn");
+    await until(() => agy.prompts.length === 2, "второе у agy");
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "второе" }]);
+    agy.end("end_turn");
+    await until(() => st!.talk().filter((r) => r.kind === "end").length === 2 && again.state === "idle", "второй ход кончился");
+    expect(st!.talk().flatMap((r) => (r.kind === "in" ? [r.text] : []))).toEqual(["первое", "второе"]);
+    expect(agy.prompts).toHaveLength(2);
+  });
+
   // чьё: тикет «подмена Host и гонки хода» — совет группы «ядро Host»: живому процессу файл программы не нужен
   it("подмена Host, файла программы agy на машине нет (закреплённая версия сменилась): сессия подхвачена, процесс тот же и берёт ход", async () => {
     await fleet();

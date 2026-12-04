@@ -20,6 +20,21 @@ export type Step = {
 /** Ввод сессии: номер сообщения, содержимое и поля срочности — их понимает движок. */
 export type Input = { id: string; content: unknown } & Record<string, unknown>;
 
+/** Чьё сообщение несёт строка ввода процесса. Движок называет примету строки (expect), когда отдаёт сообщение харнесу; шлюз ввода
+ *  держателя спрашивает о каждой строке (of): управляющие строки харнеса примет не несут. Пока примет нет, строки не читаются. */
+export function lineOwners(): { expect(sign: string, id: string): void; of(line: Uint8Array): string | undefined } {
+  const signs = new Map<string, string>();
+  return {
+    expect: (sign, id) => void signs.set(sign, id),
+    of(line) {
+      if (!signs.size) return undefined;
+      const bytes = Buffer.from(line.buffer, line.byteOffset, line.byteLength);
+      for (const [sign, id] of signs) if (bytes.includes(sign)) return signs.delete(sign), id;
+      return undefined;
+    },
+  };
+}
+
 /** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
 export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
 
@@ -81,7 +96,10 @@ export type StartOpts = Launching & {
   history?: string;
   /** вклады модулей в форме опций Claude Code (плагины, настройки): их понимает только его движок */
   options: Record<string, unknown>;
+  /** ввод сессии: следующее сообщение движок берёт, только когда процесс может его принять, — взятое считается отданным харнесу */
   input: AsyncIterable<Input>;
+  /** строка ввода с сообщением id уходит держателю под номером seq: ядро пишет номер при сообщении — до отправки строки */
+  mark(id: string, seq: number): void;
   /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */
   hold(o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }): Hold;
   /** номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро */

@@ -5,11 +5,11 @@ import { randomUUID } from "node:crypto";
 // процессом — поднять или снять. Конец действия — событие в ту же очередь; принимается оно только от своего запуска.
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
-import { Refusal, TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
+import { holdSent, Refusal, TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi } from "./contract.ts";
 import type { CallMethod, Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
-import type { Exit, Hold } from "./holders.ts";
+import type { Exit, Hello, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import type { After, CoreRecord, Waiting } from "./store.ts";
 
@@ -25,8 +25,9 @@ const isBusy = (s: unknown) => s === "busy" || s === "waiting";
 type Stage = "turn" | "close" | "kill";
 /** Один запуск процесса. n — его номер: события принимаются только от своего запуска. wire — процесс у движка; held — его держатель;
  *  seen — состояние от харнеса, пришедшее до готовности; closing — процесс снимаем мы, ступень; print — отпечаток набора этого запуска;
- *  dead — запуск списан без выхода процесса: держатель, взятый после этого, сразу снимается. */
-type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; print: string; dead?: boolean };
+ *  dead — запуск списан без выхода процесса: держатель, взятый после этого, сразу снимается; hello — приветствие держателя;
+ *  handed — номера сообщений, которые движок этого запуска взял из очереди ввода: второй раз ему они не отдаются. */
+type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; hello?: Hello; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; print: string; dead?: boolean };
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, плагины, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
@@ -102,9 +103,10 @@ export class Session {
   private watchers: Array<() => boolean> = [];
   /** пределы — события часов ядра в ту же очередь: по одному на имя */
   private timers = new Map<string, unknown>();
-  private inbox: Input[] = [];
   /** ввод процессу не отдаётся: идёт откат — прерывание хода и возврат файлов */
   private paused = false;
+  /** сообщения «сейчас», чьё прерывание хода ещё идёт: отдаются после него */
+  private cutting = new Set<string>();
   private wake = () => {};
   /** как поднят нынешний процесс; у поднимающегося — как его поднимают: названо до события «стартует» */
   launched: Launch | undefined;
@@ -119,8 +121,8 @@ export class Session {
   private sent = "";
   /** номера сообщений, положенных во ввод: их запись ведёт ядро, эхо процесса записью не становится */
   private said: Set<string>;
-  /** очередь ввода: входящие, которые ход ещё не взял, по порядку приёма — строки базы. Записью входящее становится, когда ход его взял, —
-   *  в том числе при новом Host */
+  /** очередь ввода по порядку приёма — строки базы, целиком: принятое лежит в них, пока ход его не взял (команда — пока не отдана).
+   *  Записью входящее становится, когда ход его взял, — в том числе при новом Host */
   private waiting: Map<string, Waiting>;
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
   private lastCall: { account?: string } | undefined;
@@ -176,7 +178,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last, turn } = self.rec;
-          return { sessionId, cwd, by, since, last, ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: self.inbox.length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}) };
+          return { sessionId, cwd, by, since, last, ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w)).length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -190,8 +192,8 @@ export class Session {
           if (title !== self.rec.title) self.edit(() => (self.rec.title = title));
         },
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
-        queue: () => [...self.waiting].map(([id, w]) => self.queued(id, w)),
-        forget: (id) => self.drop([id]),
+        queue: () => [...self.waiting].flatMap(([id, w]) => (w.rec ? [self.queued(id, w)] : [])),
+        cancel: (id) => self.unsay(id),
         mark: (m) => self.record(m.what === "open" ? { kind: "mark", harness: self.harness, ...m } : { kind: "mark", ...m }),
         called: (c) => void (self.lastCall = c),
       };
@@ -383,11 +385,12 @@ export class Session {
       k.log.info("launch", { callsign: this.callsign, start, sdk: rec.sdk, sessionId: rec.sessionId });
       let open!: () => void;
       const opened = new Promise<void>((r) => (open = r));
-      const run: Run = { n, kind, wire: null as never, opened, open, ready: false, print: parts.print };
+      const run: Run = { n, kind, wire: null as never, opened, open, ready: false, print: parts.print, handed: new Set() };
       // процесс харнеса у держателя: команду называет движок; процесс, переживший подмену Host, не поднимается заново — к нему подключаются
       const onHold = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
         const h = kind === "attach" ? k.holders.attach(rec.serial) : k.holders.spawn({ id: rec.serial, program: { name: this.engine.harness, version: this.engine.version }, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
         run.held = h;
+        void h.hello.then((x) => (run.hello = x));
         // запуск уже списан: процесс без хозяина не остаётся
         if (run.dead) h.destroy();
         // выход — от держателя, дочитать остаток — не дольше ступени
@@ -399,7 +402,7 @@ export class Session {
           id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(rec.history ? { history: rec.history } : {}),
           ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), mark: (id, seq) => this.given(run, id, seq), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -443,6 +446,7 @@ export class Session {
       this.disarm("stage");
       run.ready = true;
       this.falls = [];
+      this.judge(run);
       run.open();
       this.rising?.ok();
       this.setState(run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state! : "idle"));
@@ -705,6 +709,8 @@ export class Session {
     this.k.each(this, "on.state", (mod, view) => mod.on?.state?.(view, state, was));
     this.sync();
     this.due();
+    // свободному процессу идёт ввод «после хода»
+    this.wake();
   }
 
   /** Дождаться, пока сессия выйдет из starting: у запуска свои пределы — готовности и ступеней снятия. */
@@ -717,45 +723,84 @@ export class Session {
 
   // ───────────────────────── ввод и вызовы харнеса ─────────────────────────
 
+  /** Ввод — строкой в базу, целиком и до ответа отправителю: с этого места его ведёт очередь ввода, память Host источником не служит. */
   input(content: unknown, o: InputOpts = {}): void {
     // поля записи разговора процессу не идут: кто сказал и его слова без служебной обёртки, тег входящего, файлы, голос
-    const { from, words, tag, files, voice, uuid: _uuid, ...rest } = o;
+    const { from, words, tag, files, voice, uuid, ...opts } = o;
     // номер сообщения есть у каждого ввода: по нему эхо процесса не становится второй записью
-    const id = o.uuid ?? randomUUID();
+    const id = uuid ?? randomUUID();
     this.said.add(id);
-    const take = () => {
-      this.inbox.push({ ...rest, id, content });
-      this.wake();
-    };
     const text = typeof words === "string" ? words : typeof content === "string" ? content : "";
     // метка стенда и пустой ввод — не реплики
-    if (text) {
-      const rec: EngineRecord = { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) };
-      // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
-      // Ввод без названного номера — команда Host самому харнесу: записью становится сразу
-      if (o.uuid) {
-        const w = { at: this.k.clock.now(), rec };
-        this.waiting.set(id, w);
-        this.k.disk.putInput(this.rec.serial, id, w);
-        this.tell(this.queued(id, w));
-      } else this.record(rec);
-    }
+    const rec: EngineRecord | undefined = text ? { kind: "in", id, ...(from ? { from } : {}), text, ...(tag ? { tag } : {}), ...(files?.length ? { files } : {}), ...(voice ? { voice } : {}) } : undefined;
+    // сообщение, чей номер назвал отправитель, ждёт, пока ход его возьмёт: до того оно в очереди ввода и его можно отменить.
+    // Ввод без названного номера — команда Host самому харнесу: записью становится сразу, зрителю в очереди не видна
+    if (rec && !uuid) this.record(rec);
+    const w: Waiting = { at: this.k.clock.now(), content, opts, ...(uuid ? (rec ? { rec } : {}) : { cmd: true }) };
+    this.waiting.set(id, w);
+    this.k.disk.putInput(this.rec.serial, id, w);
+    if (w.rec) this.tell(this.queued(id, w));
     const run = this.run;
     // «сейчас» прерывает идущий ход и берётся сразу. Процесс сам идущую команду ради такого сообщения не снимает — берёт его
     // на границе шага, а прерывание после него уже не действует: поэтому сначала прерывание, потом сообщение.
-    // Прерывание не ответило за ступень — сообщение встаёт во ввод как есть
-    if (o.priority === "now" && run && isBusy(this.state)) void waitOr(this.k.clock, run.wire.interrupt().catch(() => {}), STEP_MS, () => undefined).then(take);
-    else take();
+    // Прерывание не ответило за ступень — сообщение отдаётся как есть
+    if (o.priority === "now" && run && isBusy(this.state)) {
+      this.cutting.add(id);
+      void waitOr(this.k.clock, run.wire.interrupt().catch(() => {}), STEP_MS, () => undefined).then(() => (this.cutting.delete(id), this.wake()));
+    } else this.wake();
   }
 
-  /** Ввод запуска: только пока запуск текущий и готов — харнес забирает сообщение и у мёртвого процесса, оно бы пропало.
+  /** Сообщение ещё у ядра: процессу не отдано — ни движку этого запуска, ни держателю. */
+  private ours(id: string, w: Waiting): boolean {
+    return !w.given && !this.run?.handed.has(id);
+  }
+
+  /** Ввод запуска: движок берёт по одному сообщению, и только пока запуск текущий и готов — харнес забирает сообщение и у мёртвого
+   *  процесса, оно бы пропало. Отдаётся то, что ещё у ядра; «после хода» — только свободному процессу: до того оно ждёт в базе.
    *  Пока идёт откат (прерывание хода и возврат файлов), ввод не отдаётся: пришедшее сообщение начало бы ход поверх возврата. */
   private async *stream(run: Run): AsyncGenerator<Input> {
     await run.opened;
     while (this.run === run && !run.closing) {
-      const m = this.paused ? undefined : this.inbox.shift();
-      if (m) yield m;
-      else await new Promise<void>((r) => (this.wake = r));
+      const next = this.paused ? undefined : [...this.waiting].find(([id, w]) => this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && (w.opts?.priority !== "later" || this.state === "idle"));
+      if (!next) {
+        await new Promise<void>((r) => (this.wake = r));
+        continue;
+      }
+      const [id, w] = next;
+      // команда снимается в момент отдачи: «ход взял» на неё не придёт
+      if (w.cmd) {
+        this.waiting.delete(id);
+        this.k.disk.dropInput(this.rec.serial, id);
+      } else run.handed.add(id);
+      yield { ...w.opts, id, content: w.content };
+    }
+  }
+
+  /** Строка ввода с сообщением уходит держателю: отметка «отдаётся» — запуск держателя и номер строки — в базу до отправки.
+   *  Строки уже нет (движок назвал сообщение взятым раньше) — отмечать нечего. */
+  private given(run: Run, id: string, seq: number): void {
+    const w = this.waiting.get(id);
+    if (!w || !run.hello) return;
+    w.given = { start: run.hello.start, seq };
+    this.k.disk.putInput(this.rec.serial, id, w);
+  }
+
+  /** Процесс готов: что стало с сообщениями, отмеченными до него, судит договор держателя. Держатель тот же и строку не принял (Host
+   *  сменился между отметкой и отправкой) — сообщение снова у ядра; принял — ждёт «ход взял»; держатель другой — прежний процесс
+   *  мёртв, исход неизвестен: молча не повторяется, снимается видимо. Неотмеченное остаётся и уходит этому процессу. */
+  private judge(run: Run): void {
+    const greet = run.hello;
+    if (!greet) return;
+    for (const [id, w] of [...this.waiting]) {
+      const is = w.given ? holdSent(w.given, greet) : "sent";
+      if (is === "sent") continue;
+      if (is === "send") {
+        w.given = undefined;
+        this.k.disk.putInput(this.rec.serial, id, w);
+        continue;
+      }
+      this.k.log.warn("input_unknown", { callsign: this.callsign, message: id, why: `сообщение ${id} отдано процессу, а он вышел, не взяв его в ход: исход неизвестен — снято с очереди ввода, само не повторяется` });
+      this.drop([id]);
     }
   }
 
@@ -810,12 +855,12 @@ export class Session {
       const w = this.waiting.get(id);
       if (!w) continue;
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
-      this.record(w.rec);
+      if (w.rec) this.record(w.rec);
       this.waiting.delete(id);
       this.k.disk.dropInput(this.rec.serial, id);
       // идущий ход: кто его начал и с какой записи разговора идут взятые им сообщения. Итог хода, который сам называет взятое, хода не начинает
       if (!this.rec.turn && !step.ended) {
-        this.rec.turn = { ...(w.rec.kind === "in" && w.rec.from ? { from: w.rec.from } : {}), since: this.rec.seq! };
+        this.rec.turn = { ...(w.rec?.kind === "in" && w.rec.from ? { from: w.rec.from } : {}), since: this.rec.seq! };
         this.save();
       }
     }
@@ -904,26 +949,36 @@ export class Session {
     return this.renew(() => {
       this.rec.upto = at;
       // ждавшие сообщения были к разговору, которого больше нет
-      this.inbox.length = 0;
       this.drop([...this.waiting.keys()]);
       this.paused = false;
     });
   }
 
   /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */
-  private queued(id: string, w: { at: number; rec: EngineRecord }): Live {
-    const r = w.rec.kind === "in" ? w.rec : undefined;
+  private queued(id: string, w: Waiting): Live {
+    const r = w.rec?.kind === "in" ? w.rec : undefined;
     return { t: "queue", id, status: "queued", at: w.at, text: r?.text ?? "", ...(r?.from ? { from: r.from } : {}), ...(r?.tag ? { tag: r.tag } : {}), ...(r?.files ? { files: r.files } : {}), ...(r?.voice ? { voice: r.voice } : {}) };
   }
 
   /** Снять с очереди ввода то, что ход уже не возьмёт: записью оно не станет, зрителям — «снято». */
   private drop(ids: string[]): void {
     const gone = ids.filter((id) => this.waiting.has(id));
+    const seen = gone.filter((id) => this.waiting.get(id)!.rec);
     for (const id of gone) {
       this.waiting.delete(id);
       this.k.disk.dropInput(this.rec.serial, id);
     }
-    for (const id of gone) this.tell({ t: "queue", id, status: "cancelled" });
+    for (const id of seen) this.tell({ t: "queue", id, status: "cancelled" });
+  }
+
+  /** Отмена сообщения, пока ход его не взял: то, что ещё у ядра, — снятием строки, харнес о нём не знает; отданное отменяет харнес.
+   *  false — отменять нечего: сообщения в очереди нет или харнес его уже взял. */
+  async unsay(id: string): Promise<boolean> {
+    const w = this.waiting.get(id);
+    if (!w) return false;
+    if (!this.ours(id, w) && (await this.call("cancelAsyncMessage", [id])) === false) return false;
+    this.drop([id]);
+    return true;
   }
 
   /** Откат записан в разговор: отметка «открыт до записи перед сообщением id» — чтение истории и лента записи после неё не показывают.
