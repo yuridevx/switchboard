@@ -34,7 +34,7 @@ export type Row =
 export type MeState = "sending" | "queued" | "sent" | "cancelled" | "lost";
 type Draft<T = Row> = T extends Row ? Omit<T, "key"> : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
-export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean }; note?: string; secs?: number; task?: string; steps: Row[]; at?: number };
+export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; note?: string; secs?: number; task?: string; steps: Row[]; at?: number };
 /** Фоновая работа или субагент. started — когда началась на машине, мс: часы страницы началом не бывают. */
 export type Task = { id: string; tool?: string; desc: string; agent?: boolean; bg: boolean; summary?: string; last?: string; steps?: number; started?: number; end?: string };
 export type Todo = { content: string; activeForm?: string; status: string };
@@ -214,6 +214,9 @@ function mark(w: Work, r: Rec<"mark">) {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»
     const q = r.asked?.q as Parameters<typeof askedOf>[0] | undefined;
     const o = askOutcome({ kind: q?.kind, by: r.by, answer: r.asked?.answer, via: r.asked?.via });
+    // номер вопроса — номер вызова: итог встаёт и на его карточку
+    const asked = v.tools[r.id];
+    if (asked) asked.answer = o.text;
     const qs = q && r.asked?.answer !== "cancelled" ? askedOf(q, r.asked?.answer) : [];
     if (q && qs.length) push(w, { k: "asked", kind: q.kind, ...(q.title ? { title: q.title } : {}), qs, who: o.dim.replace(/^ · /, ""), at: hhmm(r.at) });
     else push(w, { k: "line", icon: "message-circle-question", text: o.text, ...(o.dim ? { dim: o.dim } : {}) });
@@ -224,7 +227,7 @@ function mark(w: Work, r: Rec<"mark">) {
 const RECORD: { [K in TalkRecord["kind"]]: (w: Work, r: Rec<K>) => void } = {
   in: incoming,
   out: answer,
-  tool: (w, r) => void (toolOf(w.v, r.id).result = { text: r.text, pics: [...(r.pics ?? []), ...(r.more ? [r.more] : [])], error: !!r.error }),
+  tool: (w, r) => void (toolOf(w.v, r.id).result = { text: r.text, pics: [...(r.pics ?? []), ...(r.more ? [r.more] : [])], error: !!r.error, ...(r.denied ? { denied: true as const, ...(r.why ? { why: r.why } : {}) } : {}) }),
   end: ended,
   mark,
 };

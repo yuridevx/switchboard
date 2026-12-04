@@ -1,6 +1,6 @@
 // Живая проверка комментариев к странице: node tools/fleet/live-comments.mjs <флот> <устройство>
 // В браузере: Ctrl+C, клик по элементу, текст, «Передать Claude»; пачка — событием comments журнала флота, которое читает сторож comments.ts.
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 
 await check(async (t) => {
   const word = "проверка-" + t.tag;
@@ -22,7 +22,7 @@ await check(async (t) => {
     await page.locator("nav a").first().click();
     // клик забрали комментарии: открылось их поле, а переход не случился
     await t.wait("поле комментария открыто", () => page.locator(".pc-pop textarea").isVisible());
-    if (page.url() !== before) throw new Error(`клик в режиме комментариев дошёл до страницы: ${page.url()}`);
+    if (page.url() !== before) throw new Failed(`клик в режиме комментариев дошёл до страницы: ${page.url()}`);
   });
   await t.step("пачка ушла со страницы", async () => {
     await page.fill(".pc-pop textarea", word);
@@ -31,7 +31,7 @@ await check(async (t) => {
     // ушла — кнопки «Передать Claude» больше нет; не ушла — список с причиной
     await t.wait("пачка ушла: кнопки «Передать» нет или страница назвала отказ", () => page.locator('.pc-bar:not(:has([data-pc="send"])), .pc-list small').first().count());
     const failed = await page.locator(".pc-list small").allInnerTexts();
-    if (failed.length) throw new Error(failed.join(" | "));
+    if (failed.length) throw new Failed(failed.join(" | "));
   });
   await t.step("комментарий со страницы дошёл сторожу пачкой", async () => {
     // сторож читает события comments журнала флота: свою пачку проверка находит по своему слову
@@ -39,7 +39,7 @@ await check(async (t) => {
       const { events } = await t.must("ledger.read", { what: "comments", limit: 50 });
       return events.flatMap((e) => e.data?.comments ?? []).find((n) => n.text === word);
     });
-    if (!note.where?.element) throw new Error(`у комментария нет элемента: ${JSON.stringify(note.where).slice(0, 200)}`);
+    if (!note.where?.element) throw new Failed(`у комментария нет элемента: ${JSON.stringify(note.where).slice(0, 200)}`);
     return `элемент «${note.where.element.slice(0, 40)}» · экран ${note.where.hash || "#"}`;
   });
 });

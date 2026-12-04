@@ -3,7 +3,6 @@
 import { ProxyRule, rewriteGet, rewriteSet, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Chip, Group, SegmentedControl, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput } from "@mantine/core";
 import { IconGripVertical, IconTrash } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
@@ -96,7 +95,6 @@ function Editor({ r, set }: { r: Rule; set: (p: Partial<Rule>) => void }) {
 }
 
 export function ProxyRules() {
-  const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
   const stored = useCall(rewriteGet, {});
   const [rules, setRules] = useState<Rule[] | null>(null);
@@ -171,7 +169,7 @@ export function ProxyRules() {
       {admin && (
         <Group>
           <Button variant="default" size="xs" onClick={() => (setRules([...list, newRule()]), setOpen(list.length))}>Добавить правило</Button>
-          <Button size="xs" disabled={saved || flaws.some(Boolean)} onClick={async () => (await act(rewriteSet, { rules: list }, "Правила сохранены, машины их перечитают")) && qc.invalidateQueries({ queryKey: ["rewrite.get"] })}>Сохранить</Button>
+          <Button size="xs" disabled={saved || flaws.some(Boolean)} onClick={async () => (await act(rewriteSet, { rules: list }, "Правила сохранены, машины их перечитают"))}>Сохранить</Button>
           {!saved && <Text size="sm" c="orange">Есть несохранённые правки</Text>}
         </Group>
       )}

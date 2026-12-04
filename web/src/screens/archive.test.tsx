@@ -3,11 +3,13 @@
 // точки — по разговору (points.list {talk}). Источник свойства — над каждым тестом.
 import { pointsDelete, pointsList, sessionHistory, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { modelWord } from "../common.tsx";
 import { done, got, reply, say, seated, text, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
@@ -28,7 +30,6 @@ vi.hoisted(() => {
 
 const BILLING = "talk-billing@laptop";
 let mock: Mock;
-let qc: QueryClient;
 /** запросы страницы флоту: имя и ввод — по порядку */
 let calls: Array<{ name: string; input: any }>;
 /** подмена ввода запроса: что страница послала — в calls, что дошло до мока — отсюда */
@@ -41,9 +42,9 @@ const Where = () => {
 };
 const Live = () => <Conversation callsign={useParams().callsign!} />;
 function page(at: string) {
-  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  reads.clear(); // каждая отрисовка страницы теста читает заново
   return render(
-    <MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}>
+    <MantineProvider><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}>
       <Steps /><Where />
       <Routes><Route path="/archive/:talk?" element={<Archive />} /><Route path="/settings/proxy" element={<ProxyRules />} /><Route path="/work/:callsign" element={<Live />} /></Routes>
     </MemoryRouter></QueryClientProvider></MantineProvider>,
@@ -54,10 +55,7 @@ beforeEach(async () => {
   localStorage.clear();
   apiModule.connect();
   mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((ready) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), ready()) });
-  }));
+  await pageUp();
   calls = [];
   sent = (_name, input) => input;
   const call = apiModule.api.call.bind(apiModule.api);
@@ -69,6 +67,7 @@ afterEach(() => {
   if (box) fireEvent.change(box, { target: { value: "" } });
   cleanup();
   vi.restoreAllMocks();
+  pageDown();
   mock.stop();
 });
 
@@ -200,12 +199,12 @@ describe("архив: разговор и точки", () => {
     cleanup();
     page(`/archive/${BILLING}`);
     await waitFor(() => expect(feed().textContent).toContain("Счёт 412 от 4 ноября на 18 400 ₽ проведён"));
-    await waitFor(() => expect(qc.getQueryState(["points.list", { talk: BILLING }])?.status).toBe("success"));
+    await waitFor(() => expect(reads.getQueryState(["points.list", { talk: BILLING }])?.status).toBe("success"));
     expect(screen.queryByRole("button", { name: "Поднять…" })).toBeNull();
     expect(document.querySelector('aside[aria-label="Точки"]')).toBeNull();
     expect(feed().querySelector(".pointmark")).toBeNull();
     // у разговора без точек архив отвечает пусто: строки отказа чтения нет
-    expect(failedReads(qc, [])).toEqual([]);
+    expect(failedReads(reads, [])).toEqual([]);
     // из действий осталось чтение
     fireEvent.click(screen.getByLabelText("Действия с разговором"));
     // список действий библиотека держит скрытым, пока не поставит на место: в тесте места нет — читаем его скрытым
@@ -216,7 +215,7 @@ describe("архив: разговор и точки", () => {
 describe("архив: сессия идёт", () => {
   /** Что показано у разговора: пометка, кнопки шапки, действия точки и меню. */
   const shown = async () => {
-    await waitFor(() => expect(qc.getQueryState(["points.list", { talk: "talk-site@laptop" }])?.status).toBe("success"));
+    await waitFor(() => expect(reads.getQueryState(["points.list", { talk: "talk-site@laptop" }])?.status).toBe("success"));
     await waitFor(() => expect(document.querySelector('aside[aria-label="Точки"] .pt')).toBeTruthy());
     fireEvent.click(document.querySelector('aside[aria-label="Точки"] .pt')!);
     fireEvent.click(screen.getByLabelText("Действия с разговором"));
@@ -227,8 +226,7 @@ describe("архив: сессия идёт", () => {
 
   // чьё: тикет pmx6r0757-217 — «идёт» страница берёт из поля live строки архива; строку сессии в картине находит по постоянному номеру, не по позывному
   it("«идёт» — поле live архива; действия с сессией — по её постоянному номеру: у позывного, занятого другой сессией, действий живой нет", async () => {
-    // картина страницы следует за моком: остановка и новая сессия приходят в неё кадром
-    const link = mock.transport.open("page", { onFrame: (f) => useFleet.getState().apply(f) });
+    // картина страницы следует за моком по соединению страницы теста: остановка и новая сессия приходят в неё кадром
     const serial = useFleet.getState().sessions["site@laptop"]!.serial;
     page("/archive/talk-site@laptop");
     // сессия идёт: пометка, путь в разговор, откат и перенос; поднять и удалить нельзя
@@ -249,7 +247,6 @@ describe("архив: сессия идёт", () => {
     cleanup();
     page("/archive/talk-site@laptop");
     expect(await shown()).toEqual({ goes: false, open: false, raise: true, back: false, from: true, menu: ["Копия…", "Вызовы модели", "Удалить из архива…"] });
-    link.close();
   });
 });
 
