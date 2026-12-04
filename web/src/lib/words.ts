@@ -13,7 +13,7 @@ export const SAY: Record<string, string> = {
   already_answered: "На вопрос уже ответили", unknown_question: "Такого вопроса нет", unknown_session: "Такой сессии нет", open_failed: "Сессия не открылась", bad_spec: "Документ сессии не подходит",
   bad_dir: "Папка не подходит", no_project: "Такого проекта нет", has_wing: "У сессии есть ведомый", pair_inside: "Сессия уже в паре", has_sessions: "На нём идут сессии", not_started: "Сессия не запущена", running: "Уже идёт", no_memory: "Памяти разговора нет",
   not_supported: "Харнес сессии этого не умеет",
-  too_long: "Разговор не входит в окно модели", no_history: "Записей разговора нет",
+  too_long: "Разговор не входит в окно модели", no_history: "Записей разговора нет", talk_gap: "В разговоре не хватает записей",
   stopped: "Остановлено", sdk_error: "Ошибка Claude", model_refused: "Провайдер не принял модель", waiting: "Сессия ждёт ответа", not_text: "Нужен текст",
   // аккаунты и ключи
   led: "Аккаунт ведёт план", bad_bill: "Счёт не распознан",
