@@ -50,7 +50,7 @@ const row = (cs = CS) => st!.link.rows(cs).at(-1)!.row as any;
 const journal = (msg: string) => st!.journal().filter((l) => l.msg === msg) as any[];
 const serial = (cs = CS) => st!.kernel.sessions.get(cs)!.rec.serial;
 /** Запись сессии у модуля в хранилище. */
-const kept = (cs = CS) => (st!.stored(MODEL_MODULE).sessions[cs] ?? {}) as { seat?: { account: string; at: number; held?: true }; wait?: number; cut?: true };
+const kept = (cs = CS) => (st!.stored(MODEL_MODULE).sessions[cs] ?? {}) as { seat?: { account: string; at: number; held?: true }; wait?: number; broken?: true };
 /** Строка сессии в последнем снимке, который получил посредник. */
 const shot = (cs = CS) => st!.proxy.sessions?.find((x) => x.callsign === cs) as ProxySession | undefined;
 /** Сессия занята ходом: её вызов модели идёт. */
@@ -190,7 +190,7 @@ describe("«Продолжай»", () => {
     const { s } = await st!.open("site", claude(OPUS));
     st!.proxy.seat({ serial: s.rec.serial, account: A });
     await busy();
-    st!.proxy.seat({ serial: s.rec.serial, account: B, cut: true, why: "все сюда" });
+    st!.proxy.seat({ serial: s.rec.serial, account: B, broken: true, why: "все сюда" });
     await until(() => row().account === B, "сессия переведена");
     // ход ещё идёт: слово уходит свободной сессии
     await st!.settle(CS);
@@ -203,7 +203,7 @@ describe("«Продолжай»", () => {
     st!.proxy.seat({ serial: s.rec.serial, account: B });
     await st!.settle(CS);
     expect(continued()).toBe(1);
-    expect(kept().cut).toBeUndefined();
+    expect(kept().broken).toBeUndefined();
   });
 
   // чьё: слово пользователя 30 нояб. — сессия, чей вызов возобновился, слова не получает: программа модели повторила вызов сама
@@ -211,10 +211,10 @@ describe("«Продолжай»", () => {
     await fleet();
     const { s } = await st!.open("site", claude(OPUS));
     await busy();
-    st!.proxy.seat({ serial: s.rec.serial, account: B, cut: true });
-    await until(() => kept().cut, "пометка прерванного хода");
+    st!.proxy.seat({ serial: s.rec.serial, account: B, broken: true });
+    await until(() => kept().broken, "пометка прерванного хода");
     called(B);
-    await until(() => !kept().cut, "удачный вызов снял пометку");
+    await until(() => !kept().broken, "удачный вызов снял пометку");
     await st!.turn(CS);
     await st!.settle(CS);
     expect(continued()).toBe(0);
@@ -228,7 +228,7 @@ describe("«Продолжай»", () => {
     st!.proxy.seat({ serial: s.rec.serial, account: A });
     st!.proxy.seat({ serial: s.rec.serial, account: B, why: "контроллер" });
     await busy("next@laptop");
-    st!.proxy.seat({ serial: next.rec.serial, account: B, cut: true });
+    st!.proxy.seat({ serial: next.rec.serial, account: B, broken: true });
     await st!.turn("next@laptop");
     await until(() => continued("next@laptop") === 1, "next продолжила");
     await st!.settle(CS);

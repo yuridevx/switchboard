@@ -11,7 +11,7 @@ export function iter2Handlers(c: MockCtx, base: H): H {
   const restarting = new Map<string, number>();
   const keeperMachine = (f: Frame) => String(f.to).replace(/^\.keeper@/, "");
   return {
-    "host.restart": (f) => {
+    "part.restart": (f) => {
       const m = keeperMachine(f);
       if (!machines[m]?.online) throw new Refusal("offline", `машина ${m} не на связи`);
       restarting.set(m, now() + 6000);

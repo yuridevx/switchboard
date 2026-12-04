@@ -144,7 +144,7 @@ await check(async (t: any) => {
     await t.wait(`${child.callsign} стоит на воротах`, async () => callsOf(await child.records()).some((c: { input: unknown }) => JSON.stringify(c.input).includes(g.id)));
     const keeper = `.keeper@${t.machine}`;
     const pid = (await t.must("keeper.state", { to: keeper })).host.pid;
-    await t.must("host.restart", { to: keeper });
+    await t.must("part.restart", { to: keeper, part: "host" });
     await t.wait("новый процесс Host", async () => {
       const k = await t.must("keeper.state", { to: keeper });
       return k.host.state === "running" && k.host.pid !== pid;

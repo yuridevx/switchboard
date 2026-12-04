@@ -157,7 +157,7 @@ describe("каналы аккаунта", () => {
     q2.res.writeHead(200, { "content-type": "application/json" }).end('{"ok":1}');
     expect(await (await other).text()).toBe('{"ok":1}');
     await until(() => frames(host, "proxy.called").length === 2, "итоги двух вызовов");
-    expect(frames(host, "proxy.seat").filter((f) => f.cut)).toEqual([{ serial: S1, cut: true, why: "канал выключен" }]);
+    expect(frames(host, "proxy.seat").filter((f) => f.broken)).toEqual([{ serial: S1, broken: true, why: "канал выключен" }]);
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 499 }, { serial: S2, account: A, status: 200 }]);
     // повтор оборванного вызова выбирает аккаунт заново
     const again = ask(s, secrets[0]!);

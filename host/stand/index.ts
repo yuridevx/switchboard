@@ -221,7 +221,7 @@ export class FakeProxy {
   }
   /** Посредник посадил сессию (или назвал ей ожидание) и сказал об этом Host кадром. */
   seat(seat: ProxySeat): void {
-    const { serial, cut: _cut, why: _why, ...place } = seat;
+    const { serial, broken: _broken, why: _why, ...place } = seat;
     this.seats.set(serial, { ...(place.account ? {} : this.seats.get(serial)), ...place });
     this.on?.frame({ type: "proxy.seat", ...seat });
   }

@@ -151,3 +151,43 @@ func TestPruneRemovesOldBuildOfAnyPart(t *testing.T) {
 		t.Fatalf("после смены посредника: папки частей не те: %s", journalText(s.home))
 	}
 }
+
+// Упавший посредник поднимается запросом part.restart — тем же путём, что Host: без нового плана и без перезапуска Keeper; Host при
+// этом не трогается. Источник: устав — «второе падение — failed, дальше решает агент»; договор part.restart — «упавшую — поднять».
+func TestPartRestartRaisesFailedProxy(t *testing.T) {
+	ln, port := freePort(t)
+	s := newStand(t)
+	s.f.setPlan(proxyPlan(s.f, 1, 1, port))
+	k := s.start()
+	s.until("посредник не встал", func() bool { return partOf(k, wire.WireMachinePartProxy).State == "failed" })
+	s.until("Host готов", partIs(k, "ready"))
+	s.planned() // барьер: план флота исполнен
+	host, me, starts := hostPart(k), stateOf(k).Parts[0], s.n("proxy_start")
+	ln.Close() // причина сбоя устранена: порт свободен
+	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "proxy", "id": "q1"}); r["ok"] != true {
+		t.Fatalf("ответ: %v", r)
+	}
+	s.until("посредник готов", func() bool { return partOf(k, wire.WireMachinePartProxy).State == "ready" })
+	s.until("proxy.restarted в журнале флота", func() bool { return s.f.ledgerHas("proxy.restarted", "перезапущен") })
+	if h, m := hostPart(k), stateOf(k).Parts[0]; h.Pid != host.Pid || m.Pid != me.Pid || s.n("proxy_start") != starts+1 || s.n("host_start") != 1 {
+		t.Fatalf("после запроса: Host %+v (был pid %d), Keeper pid %d (был %d), запусков посредника %d (было %d), Host %d", h, host.Pid, m.Pid, me.Pid, s.n("proxy_start"), starts, s.n("host_start"))
+	}
+}
+
+// Отказы part.restart — словом: себя Keeper запросом не перезапускает, запрос без части — тоже bad_input; части, которой нет в плане
+// машины, — not_found. Ни один отказ ничего не запускает.
+func TestPartRestartRefusals(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("Host работает", running(k, 1))
+	for i, c := range []struct{ part, word string }{{"keeper", "bad_input"}, {"", "bad_input"}, {"proxy", "not_found"}} {
+		r := s.f.ask(map[string]any{"type": "part.restart", "part": c.part, "id": fmt.Sprintf("q%d", i)})
+		if r["ok"] != false || r["error"] != c.word || r["why"] == "" {
+			t.Fatalf("part «%s»: ждали %s, ответ %v", c.part, c.word, r)
+		}
+	}
+	if s.n("host_start") != 1 || s.n("host_restart") != 0 {
+		t.Fatalf("отказ что-то запустил: запусков Host %d, перезапусков %d", s.n("host_start"), s.n("host_restart"))
+	}
+}

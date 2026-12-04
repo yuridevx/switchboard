@@ -15,11 +15,11 @@ export const MODEL_MODULE = "host-model";
 /** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился; held — на аккаунт её перевёл человек. */
 type Place = { account: string; at: number; held?: true };
 /** Запись сессии — всё о паре «провайдер · модель» в одном месте. seat — место у посредника: Host помнит его только чтобы вернуть в снимке;
- *  wait — годных аккаунтов нет: час ближайшего сброса, мс (0 — час неизвестен); cut — её вызов оборван либо отказан без годного аккаунта:
+ *  wait — годных аккаунтов нет: час ближайшего сброса, мс (0 — час неизвестен); broken — её вызов оборван либо отказан без годного аккаунта:
  *  ход, возможно, прерван — удачный вызов пометку снимает, простой с пометкой получает «Продолжай».
  *  pair — что известно о паре документа: пишется при смене и при запуске; ran — подпись окружения, с которым поднят процесс;
  *  cache — кэш разговора у модели, которая ответила; answers — ответила не та модель. */
-type Seat = { seat?: Place; wait?: number; cut?: true; pair?: Pair; ran?: string; cache?: Cache; answers?: string };
+type Seat = { seat?: Place; wait?: number; broken?: true; pair?: Pair; ran?: string; cache?: Cache; answers?: string };
 
 export type ModelApi = {
   /** Модели всех провайдеров флота: для «/model слова» из сообщения. Имя модели — имя для документа сессии. */
@@ -224,14 +224,14 @@ export function make(): Module {
    *  Удачный вызов пометку снимает раньше: программа модели повторила вызов сама, ход жив. Простаивающая сессия пометки не несёт. */
   function nudge(s: SessionApi): void {
     const st = seatOf(s).get();
-    if (!st?.cut || st.wait !== undefined || s.state !== "idle" || stopping) return;
-    seatOf(s).update((x) => ({ ...x, cut: undefined }));
+    if (!st?.broken || st.wait !== undefined || s.state !== "idle" || stopping) return;
+    seatOf(s).update((x) => ({ ...x, broken: undefined }));
     host.log.info("turn_continue", { callsign: s.callsign, why: `${s.callsign}: ход был прерван — «${CONTINUE}»` });
     s.input(CONTINUE);
   }
 
   /** Место сессии от посредника — кадром proxy.seat либо строкой ответа на снимок (форма одна). Аккаунт назван — посажена или переведена,
-   *  ожидание кончилось; cut — её вызов оборван; ни аккаунта, ни cut в кадре с причиной — годных аккаунтов нет до часа wait. */
+   *  ожидание кончилось; broken — её вызов оборван; ни аккаунта, ни broken в кадре с причиной — годных аккаунтов нет до часа wait. */
   function placed(p: ProxySeat): void {
     const s = bySerial(p.serial);
     if (!s) return;
@@ -239,12 +239,12 @@ export function make(): Module {
     let next: Seat = was;
     if (p.account) {
       const same = was.seat?.account === p.account && !!was.seat.held === !!p.held;
-      next = { ...was, seat: same ? was.seat : { account: p.account, at: now(), ...(p.held ? { held: true as const } : {}) }, wait: undefined, ...(p.cut ? { cut: true as const } : {}) };
-    } else if (p.cut) next = { ...was, cut: true };
-    else if (p.wait !== undefined || p.why) next = { ...was, wait: p.wait ?? 0, cut: true };
+      next = { ...was, seat: same ? was.seat : { account: p.account, at: now(), ...(p.held ? { held: true as const } : {}) }, wait: undefined, ...(p.broken ? { broken: true as const } : {}) };
+    } else if (p.broken) next = { ...was, broken: true };
+    else if (p.wait !== undefined || p.why) next = { ...was, wait: p.wait ?? 0, broken: true };
     if (next !== was && JSON.stringify(next) !== JSON.stringify(was)) seatOf(s).set(next);
     // годных аккаунтов нет — беда сессии: строка уровня warn уходит в её ленту, человек видит причину и час сброса сразу
-    if (!p.account && !p.cut && p.why) host.log.warn("account.wait", { callsign: s.callsign, ...(p.wait ? { wait: p.wait } : {}), why: p.why });
+    if (!p.account && !p.broken && p.why) host.log.warn("account.wait", { callsign: s.callsign, ...(p.wait ? { wait: p.wait } : {}), why: p.why });
     nudge(s);
     s.sync();
   }
@@ -416,7 +416,7 @@ export function make(): Module {
         if (!s) return;
         if (c.status < 400) {
           s.called({ account: c.account ?? c.key });
-          if (seatOf(s).get()?.cut && seatOf(s).get()?.wait === undefined) seatOf(s).update((x) => ({ ...x, cut: undefined }));
+          if (seatOf(s).get()?.broken && seatOf(s).get()?.wait === undefined) seatOf(s).update((x) => ({ ...x, broken: undefined }));
         } else if (c.status !== CUT && c.why && !c.why.startsWith("no_account")) host.log.warn("call.refused", { callsign: s.callsign, status: c.status, ...(c.account ? { account: c.account } : {}), why: c.why });
       },
       "proxy.seat": (f) => placed(f as unknown as ProxySeat),

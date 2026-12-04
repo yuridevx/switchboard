@@ -47,9 +47,9 @@ await check(async (t: any) => {
     const before = (await records(s)).length;
     const r = await t.must("session.rewind", { to: s.callsign, upto: u3, files: true, dry: true });
     if (r.nofiles) throw new Failed("снимка файлов нет: " + r.nofiles);
-    if (!r.cut || !r.files?.length || r.text === undefined) throw new Failed("показ: " + JSON.stringify(r));
+    if (!r.gone || !r.files?.length || r.text === undefined) throw new Failed("показ: " + JSON.stringify(r));
     if ((await records(s)).length !== before || !/три/.test(await s.file("note.txt"))) throw new Failed("показ тронул разговор или файл");
-    return `уйдёт записей ${r.cut}, файлов ${r.files.length}, текст «${r.text.slice(0, 30)}…»`;
+    return `уйдёт записей ${r.gone}, файлов ${r.files.length}, текст «${r.text.slice(0, 30)}…»`;
   });
 
   // откат отвечает после дела: файлы возвращены, сессия поднята на обрезанном разговоре, в разговоре — отметка «открыт до записи перед сообщением»
@@ -64,7 +64,7 @@ await check(async (t: any) => {
     const mark = rs.find((x) => x.kind === "mark" && x.what === "open" && x.way === "own" && typeof x.upto === "number" && /Откат к/.test(x.text ?? ""));
     if (!mark) throw new Failed(`отметки отката в разговоре нет; ${kinds(rs)}`);
     await t.wait("сессия с тем же позывным свободна", async () => (await s.row())?.state === "idle");
-    return `ушло ${r.cut}, файл: ${flat(text)}, людских сообщений ${before} → ${after.length}`;
+    return `ушло ${r.gone}, файл: ${flat(text)}, людских сообщений ${before} → ${after.length}`;
   });
 
   await stepRewind("второй откат подряд с файлами — к более раннему сообщению: файл вернулся 2 раза из 2", async () => {
@@ -73,7 +73,7 @@ await check(async (t: any) => {
     if (/два|три/.test(text) || !/один/.test(text)) throw new Failed("файл не вернулся: " + JSON.stringify(text));
     const after = await humans(s);
     if (after.length !== 1) throw new Failed(`людских сообщений ${after.length}, ждали 1`);
-    return `ушло ${r.cut}, файл: ${flat(text)}`;
+    return `ушло ${r.gone}, файл: ${flat(text)}`;
   });
 
   await stepRewind("обрезка переживает остановку и запуск сессии до первого нового хода", async () => {
@@ -104,7 +104,7 @@ await check(async (t: any) => {
     const r = await t.must("session.rewind", { to: s.callsign, upto: u });
     if (!/четыре/.test(await s.file("note.txt"))) throw new Failed("файл изменился при откате без файлов");
     if ((await humans(s)).some((e) => e.id === u)) throw new Failed("сообщение осталось в разговоре");
-    return `ушло ${r.cut}, файл прежний`;
+    return `ушло ${r.gone}, файл прежний`;
   });
 
   await stepRewind("сообщения с таким номером нет — отказ not_found, сессия работает", async () => {

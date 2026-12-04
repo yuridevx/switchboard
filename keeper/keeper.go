@@ -57,31 +57,30 @@ func (o *Options) defaults() {
 	}
 }
 
-// planFile — файл сборки: ссылка живёт час и в plan.json не идёт, sha256 — содержимого. ask — файл плана с частями: ссылки в плане нет,
-// её даёт каталог по отпечатку в момент скачивания.
+// planFile — файл сборки по договору: ссылка живёт час и в plan.json идёт пустой, sha256 — содержимого. ask — файл плана с частями:
+// ссылки в плане нет, её даёт каталог по отпечатку в момент скачивания.
 type planFile struct {
-	URL    string `json:"url,omitempty"`
-	Sha256 string `json:"sha256"`
-	ask    bool
+	wire.WirePlanFile
+	ask bool
+}
+
+// asked — файл плана с частями по отпечатку: ссылку даст каталог.
+func asked(sha string) planFile {
+	return planFile{WirePlanFile: wire.WirePlanFile{Sha256: sha}, ask: true}
 }
 
 // linked — файл есть откуда скачать.
-func (f planFile) linked() bool { return f.URL != "" || f.ask }
+func (f planFile) linked() bool { return f.Url != "" || f.ask }
 
 // need — программа, которая нужна части: имя и версия.
 type need = wire.WirePlanPartNeedsItem
 
-// plan — план машины: прежние поля — одна сборка, архив Host и файл Keeper; новые — ревизия назначения, части и программы. План с частями
-// исполняется по частям, без них — прежними полями. trace — вопроса builds.plan, который его принёс (в plan.json не идёт): строка plan
-// журнала связана с запросом.
+// plan — план машины по договору: прежние поля — одна сборка, архив Host и файл Keeper; новые — ревизия назначения, части и программы.
+// План с частями (поле parts есть, и пустое: назначенных частей нет) исполняется по частям, без них — прежними полями. trace — вопроса
+// builds.plan, который его принёс (в plan.json не идёт): строка plan журнала связана с запросом.
 type plan struct {
-	Build    int                    `json:"build"`
-	Host     planFile               `json:"host"`
-	Keeper   planFile               `json:"keeper"`
-	Rev      int64                  `json:"rev,omitempty"`
-	Parts    []wire.WirePlanPart    `json:"parts,omitzero"` // есть поле — план с частями, и пустой: назначенных частей нет
-	Programs []wire.WirePlanProgram `json:"programs,omitempty"`
-	trace    string
+	wire.WirePlan
+	trace string
 }
 
 // parted — план с частями: поле parts в нём есть.
@@ -122,7 +121,7 @@ func (p plan) target(name string) (target, bool) {
 	}
 	needs := slices.Clone(part.Needs)
 	slices.SortFunc(needs, func(a, b need) int { return strings.Compare(a.Name, b.Name) })
-	return target{build: int(part.Build), file: &planFile{Sha256: part.Sha256, ask: true}, print: part.Print, needs: needs, programs: p.Programs}, true
+	return target{build: int(part.Build), file: new(asked(part.Sha256)), print: part.Print, needs: needs, programs: p.Programs}, true
 }
 
 // led — части плана, которые Keeper ведёт процессом: все, кроме него самого, в порядке плана.
@@ -401,7 +400,7 @@ func (k *Keeper) named(p plan) bool {
 
 // savePlan — план на диск без ссылок: они живут час.
 func (k *Keeper) savePlan(p plan) error {
-	p.Host.URL, p.Keeper.URL = "", ""
+	p.Host.Url, p.Keeper.Url = "", ""
 	b, _ := json.Marshal(p)
 	return files.Write(filepath.Join(k.home, "plan.json"), b)
 }
@@ -429,7 +428,7 @@ func (k *Keeper) run(p plan) bool {
 	}
 	k.note("plan", kv...)
 	if kp := p.part(wire.WireMachinePartKeeper); kp != nil {
-		if k.selfUpdate(int(kp.Build), planFile{Sha256: kp.Sha256, ask: true}, nil) {
+		if k.selfUpdate(int(kp.Build), asked(kp.Sha256), nil) {
 			return true
 		}
 		stood := false
@@ -446,7 +445,7 @@ func (k *Keeper) run(p plan) bool {
 	if !p.parted() {
 		// план без частей — сборка прежнего вида: её исполняет её же Keeper. Этот подменяет себя им; остальное не трогает.
 		// План встаёт на диск, когда файл того Keeper проверен: он стартует с ним; подмена не вышла — на диске прежний план
-		if k.selfUpdate(p.Build, p.Keeper, func() error { return k.savePlan(p) }) {
+		if k.selfUpdate(int(p.Build), planFile{WirePlanFile: p.Keeper}, func() error { return k.savePlan(p) }) {
 			return true
 		}
 		if p.Keeper.Sha256 != "" && p.Keeper.Sha256 == k.selfSha {
@@ -607,7 +606,7 @@ func (k *Keeper) apply(p plan, name string, t target) {
 			x.why = ""
 		}
 	}
-	x.want, x.aim = p.Build, t
+	x.want, x.aim = int(p.Build), t
 	old := x.build
 	k.mu.Unlock()
 	if same || !k.chain(byPlan, name, t) {
@@ -903,14 +902,21 @@ func (k *Keeper) exited(name string, h *held) {
 	k.poke()
 }
 
-// askRestart — запрос перезапуска части: исполняет актор, чтобы не пересечься с планом. Части, которую Keeper не ведёт, запрос не заводит.
-func (k *Keeper) askRestart(name string) {
+// askRestart — запрос перезапуска части: исполняет актор, чтобы не пересечься с планом. Отказ — слово и причина: себя Keeper не
+// перезапускает (его ведёт служба ОС), части, которую он не ведёт, запрос не заводит.
+func (k *Keeper) askRestart(name string) (word, why string) {
+	if name == "" || name == wire.WireMachinePartKeeper {
+		return wire.WireWordBadInput, "part — часть, которую ведёт Keeper; назвали «" + name + "»"
+	}
 	k.locked(func() {
 		if x := k.parts[name]; x != nil {
 			x.restart = true
+		} else {
+			word, why = wire.WireWordNotFound, "части "+name+" нет в плане машины"
 		}
 	})
 	k.poke()
+	return
 }
 
 // readyLine — кусок вывода части — её строка «готов» договора.

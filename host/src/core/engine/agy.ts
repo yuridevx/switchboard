@@ -88,6 +88,9 @@ const loginOf = (secret: string) => ({ token: { access_token: secret, token_type
 const TOOLS_BYTES = 60_000;
 /** Предел ответа agy на смену модели, мс: ответ позже него — отказ, модель в записях ответов прежняя. Хозяин смены модели к этому сроку уже отказал. */
 const MODEL_MS = 30_000;
+/** Сколько agy ждёт серверы инструментов при открытии разговора, мс (факт опыта 4 дек. 2026, agy 1.5.23): не дождался — открывает разговор без их
+ *  инструментов, они доходят фоном; сигнала об этом в ACP нет. Вызов инструмента сервера до того agy отклоняет словами «unknown tool». */
+const SERVERS_MS = 5_000;
 /** Серверы инструментов в форме ACP: по HTTP — адрес и заголовки списком; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
@@ -421,8 +424,12 @@ export function agyEngine(a: AgyOpts): Engine {
         const mcpServers = serversOf(o.servers);
         const meta = o.append ? { _meta: { antigravity: { systemPrompt: { append: o.append } } } } : {};
         // процесс пережил подмену Host: разговор и идущий ход — его, память он не перечитывает (перечитывание посреди хода ход снимает)
+        const t0 = o.now();
         if (o.start === "spawn") sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta })).sessionId);
         else if (o.start !== "attach") await conn.call("session/resume", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
+        // разговор открыт позже предела ожидания серверов: первый ход может не знать их инструментов — причина видна в журнале
+        const took = o.now() - t0;
+        if (mcpServers.length && took >= SERVERS_MS) emit({ lines: [{ level: "warn", msg: "agy.tools_late", why: `agy открывал разговор ${took} мс — дольше ${SERVERS_MS / 1000} с ожидания серверов инструментов: их инструменты дойдут до него после открытия, вызов до того он отклонит как unknown tool` }] });
         if (model && o.start !== "attach") await conn.call("session/set_model", { sessionId: sid, modelId: model });
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
