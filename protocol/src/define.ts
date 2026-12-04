@@ -21,6 +21,8 @@ export interface RequestDef<I = unknown, O = unknown> {
   ownerOnly?: boolean;
   /** без пропуска (приём приглашения) */
   open?: boolean;
+  /** подсказка отказа not_session, когда адресат — человек или устройство: чем писать человеку вместо этого запроса */
+  toPerson?: string;
   /** описание для модели: запрос с ним — инструмент сервера MCP. Шаблон: что делает · когда брать · поля · что вернётся · отказы */
   tool?: string;
   /** пример вызова инструмента: проходит схему ввода без потерь — это проверяет тест договора; модель видит его строкой «Пример: {…}» */
@@ -53,7 +55,7 @@ function add<D extends AnyDef>(d: D): D {
 
 export function request<I, O>(
   name: string,
-  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
+  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; toPerson?: string; tool?: string; example?: unknown; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
 ): RequestDef<I, O> {
   return add({ kind: "request", name, ...d });
 }
