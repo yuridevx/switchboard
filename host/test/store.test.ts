@@ -25,10 +25,12 @@ const fleetHome = () => {
   writeFileSync(join(store, "host-chat.json"), JSON.stringify({ machine: { port: 7 }, sessions: { "a@m": { unread: 2 }, "gone@m": { unread: 9 } } }));
   return home;
 };
-/** Сборка Host в папке флота: с базой или на файлах. */
+/** Сборка Host в папке флота: с базой или на файлах. Собирается рядом и встаёт на место переименованием: сторож видит либо ничего, либо готовую сборку. */
 const build = (home: string, n: number, db: boolean) => {
-  mkdirSync(join(home, "host", String(n), "src"), { recursive: true });
-  writeFileSync(join(home, "host", String(n), "src", "main.ts"), db ? 'join(dir, "host.db")' : "// сборка на файлах");
+  const draft = join(home, "host", `${n}.draft`);
+  mkdirSync(join(draft, "src"), { recursive: true });
+  writeFileSync(join(draft, "src", "main.ts"), db ? 'join(dir, "host.db")' : "// сборка на файлах");
+  renameSync(draft, join(home, "host", String(n)));
 };
 /** Процесс на месте Host с записью держателя procs/host.json. */
 const fakeHost = (home: string, tag: number) => {
