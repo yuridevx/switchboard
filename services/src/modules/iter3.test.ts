@@ -15,7 +15,7 @@ async function save(s: Stand, sid: string, point: string, text: { uuid: string; 
   const body = text.map((t) => JSON.stringify({ type: "user", uuid: t.uuid, message: { role: "user", content: t.text } })).join("\n") + "\n" + point;
   const hash = await sha256hex(body);
   const put = {
-    sid, callsign: o.callsign ?? `site@${machine}`, point, cwd: "~/site",
+    sid, callsign: o.callsign ?? `site@${machine}`, serial: "s-00000000-0000-4000-8000-000000000001", point, cwd: "~/site",
     files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: body.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
@@ -109,7 +109,7 @@ describe("наблюдение: числа Host", () => {
     const t = Date.now();
     expect(await s.ask("obs.metrics", metrics(t), "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
     for (const [i, at] of [t - 120_000, t - 60_000, t].entries()) expect((await s.ask("obs.metrics", metrics(at, { queue: i }), "klaptop")).ok).toBe(true);
-    await s.ask("obs.metrics", metrics(t, { queue: 7 }), "kolegm");
+    await s.ask("obs.metrics", metrics(t, { queue: 7, store: { n: 40, p50: 2, p95: 9 } }), "kolegm");
     const series = (await s.ask("obs.series", { machine: "laptop" })).result as { rows: HostMetrics[] };
     expect(series.rows.map((r) => r.queue)).toEqual([0, 1, 2]);
     expect(series.rows[2]!.provider).toEqual({ n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 });
@@ -117,6 +117,10 @@ describe("наблюдение: числа Host", () => {
     expect(await s.ask("obs.series", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     const h = (await s.ask("obs.health")).result as { hosts: (HostMetrics & { machine: string })[] };
     expect(h.hosts.map((x) => [x.machine, x.queue]).sort()).toEqual([["laptop", 2], ["oleg-mac", 7]]);
+    // запись хранилища служба хранит и отдаёт как пришла — рядом и сводкой; строка без поля остаётся без него
+    expect(h.hosts.find((x) => x.machine === "oleg-mac")!.store).toEqual({ n: 40, p50: 2, p95: 9 });
+    expect(((await s.ask("obs.series", { machine: "oleg-mac" }, "kolegm")).result as { rows: HostMetrics[] }).rows[0]!.store).toEqual({ n: 40, p50: 2, p95: 9 });
+    expect(series.rows[2]!.store).toBeUndefined();
     // Аня не достаёт до машины Олега: его чисел в её сводке нет
     const anya = (await s.ask("obs.health", {}, "kanya1")).result as typeof h;
     expect(anya.hosts.map((x) => x.machine)).toEqual(["laptop"]);

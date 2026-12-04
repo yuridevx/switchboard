@@ -563,6 +563,26 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     expect(s.seen.broadcasts).toHaveLength(1);
   });
 
+  // чьё: карточка svca-keys-1 совета 3 дек. — все машины приходят за значением в один час
+  it("два запроса значения разом у срока — в записи вход первого обмена: опоздавший обмен его не затирает и отдаёт записанный токен", async () => {
+    const { s } = await logged(12);
+    const far = expOf(Date.now() + 240 * HOUR);
+    // сервер входа держит оба обмена, пока стенд не отпустит: оба запроса прочли прежний вход
+    const held: Array<(r: Response) => void> = [];
+    let both!: () => void;
+    const arrived = new Promise<void>((ok) => (both = ok));
+    s.state.net = (url) => (url === AUTH ? new Promise<Response>((ok) => { held.push(ok); if (held.length === 2) both(); }) : new Response("нет", { status: 404 }));
+    const first = value(s), second = value(s);
+    await arrived;
+    held[0]!(Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
+    expect((await first).result).toMatchObject({ value: access(far, "a2") });
+    held[1]!(Response.json({ access_token: access(far, "a3"), refresh_token: "rt-3" }));
+    expect((await second).result).toMatchObject({ value: access(far, "a2"), until: far - 24 * HOUR });
+    // в записи — вход первого обмена: следующий запрос отдаёт его без похода в OpenAI
+    expect((await value(s)).result).toMatchObject({ value: access(far, "a2") });
+    expect(asked(s).map((x) => x.refresh_token)).toEqual(["rt-0", "rt-1", "rt-1"]);
+  });
+
   // эталон 3 — чьё: устав — «ошибки — словами»; правка архитектора: сбой сети — не смерть входа
   it("3 · OpenAI отказал в обновлении — bad_token его словами; сервер входа не ответил или упал — upstream; вход в записях прежний", async () => {
     const { s } = await logged(12);
@@ -712,7 +732,7 @@ describe("журнал флота: чтение вперёд", () => {
 
 /* ===== Архив ===== */
 
-type Put = { sid: string; point: string; lines?: object[]; chunk?: number; callsign?: string };
+type Put = { sid: string; point: string; lines?: object[]; chunk?: number; callsign?: string; serial?: string };
 
 /** Сохранить точку: память харнеса режется на блоки по chunk знаков; недостающие блоки загружаются. */
 async function save(s: Stand, p: Put, as = "klaptop") {
@@ -723,7 +743,7 @@ async function save(s: Stand, p: Put, as = "klaptop") {
   for (let i = 0; i < text.length; i += size) parts.push(text.slice(i, i + size));
   const hashes = await Promise.all(parts.map(sha256hex));
   const put = {
-    sid: p.sid, callsign: p.callsign ?? "site@" + machine, point: p.point,
+    sid: p.sid, callsign: p.callsign ?? "site@" + machine, serial: p.serial ?? "s-00000000-0000-4000-8000-000000000001", point: p.point,
     files: [{ path: `projects/x/${p.sid}.jsonl`, blocks: hashes, size: text.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
@@ -805,12 +825,12 @@ describe("архив: каталог и хозяин", () => {
     const s = stand();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000_000);
-    await save(s, { sid: "old", point: "p1", callsign: "old@laptop" });
+    await save(s, { sid: "old", point: "p1", callsign: "old@laptop", serial: "s-00000000-0000-4000-8000-000000000002" });
     vi.setSystemTime(2_000_000);
-    await save(s, { sid: "mid", point: "p1", callsign: "mid@laptop" });
+    await save(s, { sid: "mid", point: "p1", callsign: "mid@laptop", serial: "s-00000000-0000-4000-8000-000000000003" });
     vi.setSystemTime(3_000_000);
-    await save(s, { sid: "new", point: "p1", callsign: "new@laptop" });
-    s.state.sessions = [{ callsign: "new@laptop", state: "busy", spec: { name: "new", cwd: "~" }, by: "~yuri@example.com", since: 1 }, { callsign: "old@laptop", state: "stopped", spec: { name: "old", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
+    await save(s, { sid: "new", point: "p1", callsign: "new@laptop", serial: "s-00000000-0000-4000-8000-000000000004" });
+    s.state.sessions = [{ serial: "s-00000000-0000-4000-8000-000000000004", callsign: "new@laptop", state: "busy", spec: { name: "new", cwd: "~" }, by: "~yuri@example.com", since: 1 }, { serial: "s-00000000-0000-4000-8000-000000000002", callsign: "old@laptop", state: "stopped", spec: { name: "old", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
     expect((await list(s)).sessions.map((x) => x.sid)).toEqual(["new", "mid", "old"]);
     expect((await list(s, { since: 2_000_000 })).sessions.map((x) => x.sid)).toEqual(["new", "mid"]);
     const all = (await list(s)).sessions;

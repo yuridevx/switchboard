@@ -15,8 +15,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BRIEF_MAX, DOCS_BRIEF, docGet, docsChanged, docSession, type DocsFixed, type DocsLine, type DocsSkill, docStore, personOf, READ_MS, Refusal, SKILLS_PLUGIN, type WordAt } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { BRIEF_MAX, DOCS_BRIEF, docGet, docSession, type DocsFixed, type DocsLine, type DocsSkill, docStore, personOf, READ_MS, Refusal, SKILLS_PLUGIN, type WordAt, within } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import type { ChatApi } from "../chat/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -154,14 +153,15 @@ export function make(): Module {
     spec: { tags() {} },
     fill: { tags: (_doc, parent) => parent?.tags },
     on: {
-      changed(what) {
+      changed(c) {
+        if (c.kind !== "docs") return;
         // сигнал о документах проекта: сессии этого проекта сверятся на своей ближайшей границе хода
-        for (const s of host.sessions()) if (s.spec.project && what === docsChanged(s.spec.project)) signals.set(s.spec.project, (signals.get(s.spec.project) ?? 0) + 1);
+        for (const s of host.sessions()) if (s.spec.project && s.spec.project === c.name) signals.set(s.spec.project, (signals.get(s.spec.project) ?? 0) + 1);
       },
     },
     requests: {
       // Документ — один файл: его читает машина, а не модель. Файл уходит в хранилище флота под своим хэшем, службе — имя и хэш
-      async "doc.put"({ to, path, why, words, word, yes }: { to: string; path: string; why: string; words?: string; word?: boolean | WordAt; yes?: string[] }, ctx: Ctx) {
+      async "doc.put"({ to, path, why, base, words, word, yes }: { to: string; path: string; why: string; base?: number; words?: string; word?: boolean | WordAt; yes?: string[] }, ctx: Ctx) {
         const s = own(to, ctx);
         const t0 = host.clock.now();
         const file = pathOf(s, path);
@@ -174,8 +174,10 @@ export function make(): Module {
         if (word === true && !spoken) throw new Refusal("no_word", "в идущий ход не взято сообщение человека: закреплённое меняет его слово. Сказал он другой сессии — word: {session, id} с номером его сообщения; иначе предложи замену — она будет ждать слова");
         const put = await files().put(basename(file), readFileSync(file), ctx.signal);
         const said = spoken ? { who: personOf(spoken.who) ?? spoken.who, words: spoken.words } : undefined;
-        const r = await host.call(docStore, { callsign: to, doc, hash: put.hash, size: put.size, why, ...(words ? { words } : {}), ...(said ? { said } : {}), ...(cited ? { word: cited } : {}), ...(yes?.length ? { yes } : {}) });
-        ctx.log.info("doc_put", { callsign: to, doc, rev: r.rev, size: put.size, notes: r.notes.length, ms: host.clock.now() - t0, ...(said ? { word: said.who } : {}), ...(cited ? { word: `${cited.session}/${cited.id}` } : {}) });
+        // base — версия, с которой сессия взяла файл (ответ doc.take): ушёл ли документ с неё вперёд, решает служба — её отказ
+        // stale с подсказкой «возьми заново» идёт сессии как есть
+        const r = await host.call(docStore, { callsign: to, doc, hash: put.hash, size: put.size, why, ...(base !== undefined ? { base } : {}), ...(words ? { words } : {}), ...(said ? { said } : {}), ...(cited ? { word: cited } : {}), ...(yes?.length ? { yes } : {}) });
+        ctx.log.info("doc_put", { callsign: to, doc, rev: r.rev, ...(base !== undefined ? { base } : {}), size: put.size, notes: r.notes.length, ms: host.clock.now() - t0, ...(said ? { word: said.who } : {}), ...(cited ? { word: `${cited.session}/${cited.id}` } : {}) });
         return { doc, rev: r.rev, notes: r.notes };
       },
 
@@ -200,7 +202,7 @@ export function make(): Module {
       const project = s.spec.project;
       if (!project) return {};
       const tagsOf = () => s.spec.tags ?? [];
-      const ask = (): Promise<Want> => limited(host.clock, host.call(docSession, { project, tags: tagsOf() }), READ_MS, () => new Refusal("timeout", "служба документов не ответила в предел"));
+      const ask = (): Promise<Want> => within(host.call(docSession, { project, tags: tagsOf() }), READ_MS, "служба документов не ответила в предел", host.clock);
       const warn = (e: unknown, what: string) => host.log.warn("docs", { callsign: s.callsign, project, word: (e as Refusal).word ?? "offline", why: `${what} — ${(e as Error).message}` });
       const told = (why: string, t0: number, n: { fixed: number; gone?: number; skills: number; index: number }) => host.log.info("docs", { callsign: s.callsign, project, why, tags: tagsOf(), ...n, ms: host.clock.now() - t0 });
 

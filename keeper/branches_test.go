@@ -78,13 +78,13 @@ func TestPlanWaitingIsReplacedByLater(t *testing.T) {
 func TestHolderLeavesWhenOwnerNeverComes(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
-	h, exited := holdApp(t, home, "site@win", "host", "KEEPER_TEST_APP=quit", "KEEPER_TEST_OWNER_WAIT=200ms")
+	h, exited := holdApp(t, home, sessID, "host", "KEEPER_TEST_APP=quit", "KEEPER_TEST_OWNER_WAIT=200ms")
 	gone(t, "процесс", h.Pid)
 	waitChan(t, "держатель вышел без хозяина", exited)
 	if alive(h.Holder) {
 		t.Fatal("держатель жив")
 	}
-	if now, ok := heldOf(home, "site@win"); ok {
+	if now, ok := heldOf(home, sessID); ok {
 		t.Fatalf("запись procs осталась: %+v", now)
 	}
 }

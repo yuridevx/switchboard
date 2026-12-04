@@ -1,6 +1,6 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { errFields, type HostMetrics, type LedgerEvent, machineOf, newId, type ObsRow, personOf, Refusal, type Who } from "@sb/protocol";
+import { type AlertPrefs, errFields, type HostMetrics, type LedgerEvent, machineOf, newId, type ObsRow, personOf, Refusal, type Who } from "@sb/protocol";
 import type { Env, Module, Outside } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
@@ -24,6 +24,8 @@ const SCHEMA = [
   // числа Host по минутам: ряд на машину
   "CREATE TABLE IF NOT EXISTS hosts (machine TEXT, at INTEGER, data TEXT NOT NULL, PRIMARY KEY (machine, at))",
   "CREATE INDEX IF NOT EXISTS hosts_at ON hosts (at)",
+  // настройка оповещений флота одной записью; в недельную чистку не входит
+  "CREATE TABLE IF NOT EXISTS notify (one INTEGER PRIMARY KEY CHECK (one = 1), value TEXT NOT NULL)",
 ];
 /** Всё, что наблюдение хранит неделю: чистит их один минутный срок. */
 const KEPT = ["refused", "reports", "fails", "alerts", "hosts"];
@@ -39,7 +41,6 @@ export const PART_FAILS = ["host.failed", "keeper.failed"];
 /* ===== Оповещения =====
    Настройка флота `obs.alerts`: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
 
-type AlertPrefs = { off?: boolean; min?: number; to?: string[]; /** машина без связи дольше стольких минут — звать; 0 — не звать */ offline?: number; /** звать о сессии со сбоем; false — не звать */ failed?: boolean };
 /** Машина без связи дольше этого — оповещение, если настройка не говорит иначе. */
 const OFFLINE_MIN = 10;
 /** Картину на сбои служба сверяет с этим периодом: срок держат часы флота. */
@@ -134,6 +135,18 @@ const visible = (who: Who) => (s: Pick<Stored, "dst">) => {
 export const obs: Module = {
   name: NAME,
   handlers: {
+    /** set — что задано во флоте; defaults — значения службы для незаданного. */
+    async "alerts.get"(_i, ctx) {
+      const r = await db(ctx.env, ctx.fleet).first<{ value: string }>("SELECT value FROM notify WHERE one = 1");
+      return { set: r ? (JSON.parse(r.value) as AlertPrefs) : {}, defaults: { min: MIN, offline: OFFLINE_MIN } };
+    },
+
+    /** Запись заменяет настройку целиком. */
+    async "alerts.set"(i: AlertPrefs, ctx) {
+      await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO notify (one, value) VALUES (1, ?)", JSON.stringify(i));
+      return {};
+    },
+
     async "obs.recent"(i: { name?: string; of?: string; before?: number; limit?: number }, ctx) {
       const limit = Math.min(i.limit ?? 100, 500);
       const where = ["at < ?"];

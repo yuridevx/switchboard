@@ -1,6 +1,5 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
 const REFUSAL = "The user doesn't want to proceed with this tool use.";
@@ -42,7 +41,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
   /** Владелец этой машины: машина его у себя не хранит — спрашивает флот, когда нужно. */
   async function owner(): Promise<string | undefined> {
     const h = host();
-    return (await limited(h.clock, h.call(fleetList, { machine: h.machine }), READ_MS, () => new Refusal("timeout", "нет ответа"))).machines.find((m) => m.name === h.machine)?.owner;
+    return (await within(h.call(fleetList, { machine: h.machine }), READ_MS, "нет ответа", h.clock)).machines.find((m) => m.name === h.machine)?.owner;
   }
 
   /** Позвать того, кто решает. Вопрос с вариантами — тому, кто дал задачу: человеку — службой, сессии-родителю — во ввод видом question.

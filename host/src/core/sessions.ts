@@ -1,25 +1,11 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource } from "@sb/protocol";
-import { limited } from "./clock.ts";
+import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
 import { quiet, type Session } from "./session.ts";
 
-/** Ключи документа, которыми владеет ядро. */
-export const CORE_KEYS = ["name", "cwd", "effort", "mode", "fast", "style", "thinking", "title", "parent", "wing", "project"] as const;
-
-/** Имя запроса session.call → метод SDK. */
-const SDK: Record<string, string> = {
-  interrupt: "interrupt", contextUsage: "getContextUsage", commands: "supportedCommands", agents: "supportedAgents",
-  mcpStatus: "mcpServerStatus", mcpToggle: "toggleMcpServer", mcpReconnect: "reconnectMcpServer", mcpAuthenticate: "mcpAuthenticate",
-  tasks: "backgroundTasks", taskStop: "stopTask", taskOutput: "getTaskOutput", sideQuestion: "askSideQuestion",
-  status: "getStatus", hooks: "getHooksListing",
-  renameSession: "renameSession", getSessionInfo: "getSessionInfo", permissionRules: "listPermissionRules",
-};
-/** Методы, которым процесс не нужен: читают и правят файл разговора. */
-const OFFLINE = new Set(["renameSession", "getSessionInfo"]);
 /** Предел шага перечитывания: как ступень остановки сессии. */
 const RELOAD_MS = 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
@@ -39,18 +25,21 @@ const wingName = (lead: string) => `${sessionName(lead)}-wing`;
 const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
 const midTurn = (s: Session) => s.state === "starting" || s.state === "busy" || s.state === "waiting";
 
-async function sdk(s: SessionApi, method: string, ...args: unknown[]): Promise<unknown> {
+/** Отказ харнеса словом доходит как есть; прочая его ошибка — sdk_error с позывным и методом. */
+async function harness<T>(callsign: string, method: string, asked: Promise<T>): Promise<T> {
   try {
-    return await s.sdk(method, ...args);
+    return await asked;
   } catch (e) {
-    throw new Refusal("sdk_error", `${s.callsign}: ${method} — ${(e as Error).message}`);
+    if (e instanceof Refusal) throw e;
+    throw new Refusal("sdk_error", `${callsign}: ${method} — ${(e as Error).message}`);
   }
 }
+const sdk = (s: SessionApi, method: string, ...args: unknown[]): Promise<unknown> => harness(s.callsign, method, s.sdk(method, ...args));
 
 export function coreModule(k: Kernel): Module {
   const self: Module = { name: "host" };
   const session = (callsign: string) => k.sessions.get(callsign)!;
-  const ledger = (what: string, callsign: string, text: string) => quiet(k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch(() => {}));
+  const ledger = (what: string, callsign: string, text: string) => quiet(k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch((e: unknown) => k.log.warn("ledger", { callsign, what, why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
   /** Запрос паре: ведомый на этой или на другой машине — одна дорога. */
   const toWing = (def: typeof sessionStop, wing: string | undefined, ctx: Ctx) =>
     wing ? k.call(def, { to: wing }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => ctx.log.warn("wing", { to: wing, type: def.name, why: (e as Error).message })) : undefined;
@@ -68,7 +57,7 @@ export function coreModule(k: Kernel): Module {
    *  Проекта нет — отказ называет «номер — имя»; флот не ответил — отказ словом: открытия «без проверки» нет. */
   async function project(v: unknown): Promise<void> {
     text(v);
-    const { projects } = await limited(k.clock, k.call(peopleList, {}), READ_MS, () => new Refusal("timeout", `проект ${String(v)} не проверен: флот не ответил за ${READ_MS / 1000} с`));
+    const { projects } = await within(k.call(peopleList, {}), READ_MS, `проект ${String(v)} не проверен: флот не ответил за ${READ_MS / 1000} с`, k.clock);
     if (!projects.some((p) => p.id === v)) throw new Refusal("no_project", `проекта ${String(v)} нет; есть: ${projects.map((p) => `${p.id} — ${p.name}`).join(", ") || "ни одного"}`);
   }
 
@@ -76,7 +65,7 @@ export function coreModule(k: Kernel): Module {
   async function docOf(parent: string): Promise<Spec | undefined> {
     const here = k.sessions.get(parent);
     if (here) return here.rec.spec;
-    const { sessions } = await limited(k.clock, k.call(fleetList, { machine: machineOf(parent)!, full: true }), READ_MS, () => new Refusal("timeout", `документ родителя ${parent} не прочитан: флот не ответил за ${READ_MS / 1000} с`));
+    const { sessions } = await within(k.call(fleetList, { machine: machineOf(parent)!, full: true }), READ_MS, `документ родителя ${parent} не прочитан: флот не ответил за ${READ_MS / 1000} с`, k.clock);
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
@@ -127,7 +116,7 @@ export function coreModule(k: Kernel): Module {
   async function keptUpto(src: Session, upto: number): Promise<string> {
     const next = src.rec.talk ? k.talk.at(src.rec.talk, upto + 1) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
-    const said = (((await limited(k.clock, sdk(src.facade(self), "getSessionMessages", { includeSystemMessages: true }) as Promise<Said[]>, REWIND_MS, () => new Refusal("sdk_error", `${src.callsign}: харнес не отдал разговор за ${REWIND_MS / 1000} с`))) ?? []) as Said[]).filter((m) => !m.parent_tool_use_id);
+    const said = (((await within(sdk(src.facade(self), "getSessionMessages", { includeSystemMessages: true }) as Promise<Said[]>, REWIND_MS, () => new Refusal("sdk_error", `${src.callsign}: харнес не отдал разговор за ${REWIND_MS / 1000} с`), k.clock)) ?? []) as Said[]).filter((m) => !m.parent_tool_use_id);
     const at = said.findIndex((m) => m.uuid === next.id);
     const kept = at < 0 ? undefined : said.slice(0, at).filter((m) => m.type !== "system").at(-1)?.uuid;
     if (!kept) throw new Refusal("not_found", `${src.callsign}: в памяти харнеса нет сообщения записи ${upto + 1} или перед ним пусто`);
@@ -225,7 +214,6 @@ export function coreModule(k: Kernel): Module {
       if (patch.title !== undefined) {
         // заголовок живёт в файле разговора: файла ещё нет — он встанет с первым процессом
         await sdk(view, "renameSession", patch.title).catch((e: unknown) => ctx.log.warn("title", { callsign: to, why: (e as Error).message }));
-        s.rec.title = patch.title;
       }
       const before = { spec: s.rec.spec, cwd: s.rec.cwd };
       s.rec.spec = { ...s.rec.spec, ...patch };
@@ -311,7 +299,7 @@ export function coreModule(k: Kernel): Module {
       const api = s.facade(self);
       if (!live(api)) throw new Refusal("stopped", `session.rewind ${to}: сессия ${api.state}`);
       const step = <T>(name: string, ...a: unknown[]) =>
-        limited(k.clock, sdk(api, name, ...a) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${REWIND_MS / 1000} с`));
+        within(sdk(api, name, ...a) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${REWIND_MS / 1000} с`), k.clock);
       const said = ((await step<Said[]>("getSessionMessages", { includeSystemMessages: true })) ?? []).filter((m) => !m.parent_tool_use_id);
       const at = upto ? said.findIndex((m) => m.uuid === upto) : 0;
       if (at < 0) throw new Refusal("not_found", `session.rewind ${to}: сообщения ${upto} в разговоре нет`);
@@ -352,18 +340,9 @@ export function coreModule(k: Kernel): Module {
       return out;
     },
 
-    async "session.call"({ to, method, args }: { to: string; method: string; args?: unknown }, ctx) {
-      const s = session(to).facade(self);
-      if (!live(s) && !OFFLINE.has(method)) throw new Refusal("stopped", `session.call ${to}: ${method} — сессия ${s.state}`);
-      const list = args === undefined ? [] : Array.isArray(args) ? args : [args];
-      if (method === "reload") {
-        // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
-        const step = (name: string, ...a: unknown[]) =>
-          limited(k.clock, sdk(s, name, ...a), RELOAD_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${RELOAD_MS / 1000} с`));
-        const { mcpServers = [] } = ((await step("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
-        await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => step("reconnectMcpServer", m.name)));
-        return {};
-      }
+    async "session.call"({ to, method, args }: { to: string; method: SdkMethod; args?: unknown }, ctx) {
+      const s = session(to);
+      if (!live(s.facade(self))) throw new Refusal("stopped", `session.call ${to}: ${method} — сессия ${s.state}`);
       // сессия зовёт у другой сессии только действия из закрытого списка
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
       if (method === "compact") {
@@ -371,16 +350,9 @@ export function coreModule(k: Kernel): Module {
         s.input("/compact", { priority: "next" });
         return {};
       }
-      if (method === "mcpStatus") {
-        // у сервера флота в настройках лежит пропуск машины: заголовки и окружение серверов наружу не уходят
-        const servers = (await sdk(s, "mcpServerStatus")) as Array<{ config?: Record<string, unknown> }> | undefined;
-        return (servers ?? []).map((m) => {
-          if (!m.config) return m;
-          const { headers: _headers, env: _env, ...config } = m.config;
-          return { ...m, config };
-        });
-      }
-      return sdk(s, SDK[method]!, ...list);
+      const asked = harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
+      // часов у движка нет: предел перечитывания держит ядро
+      return method === "reload" ? within(asked, RELOAD_MS, () => new Refusal("sdk_error", `${to}: reload — харнес не ответил за ${RELOAD_MS / 1000} с`), k.clock) : asked;
     },
   };
 
@@ -398,13 +370,25 @@ export function coreModule(k: Kernel): Module {
     project,
   };
 
+  /** Ведомый не замыкает круг: стоп, запуск и снятие идут по цепочке ведомых, и по кругу они шли бы без конца.
+   *  Цепочка — по записям этой машины; имя в правку не входит, так что позывной — имя документа на этой машине. */
+  self.doc = (spec, keys) => {
+    if (!keys.includes("wing")) return;
+    const me = `${spec.name}@${k.machine}`;
+    for (let at = spec.wing; at; at = k.sessions.get(at)?.rec.spec.wing) {
+      if (at === me) throw new Refusal("bad_spec", at === spec.wing ? `${me}: ведомым себе сессия не бывает` : `${me}: ведомый ${spec.wing} замыкает круг — ${me} уже стоит в цепочке его ведомых`);
+    }
+  };
+
   /** Проект не назван — дочь встаёт в проект сессии, которая её открыла. */
   self.fill = { project: (_doc, parent) => parent?.project };
 
   /** «Изменилось» от служб — всем модулям: каждый перечитывает своё. */
   self.frames = {
     changed(f) {
-      k.changed(String(f.what));
+      const c = changedKind(f.what);
+      if (!c) return void k.log.warn("frame", { type: f.type, from: f.from, word: "bad_input", why: `кадр changed: what «${String(f.what)}» вне объявленных видов` });
+      k.changed(c);
     },
   };
 
@@ -418,6 +402,8 @@ export function coreModule(k: Kernel): Module {
       if (!own || (own.rec.spec.mode ?? "all") === l.mode) return;
       own.rec.spec = { ...own.rec.spec, mode: l.mode as Spec["mode"] };
       own.save();
+      // и картина: строка уходит сразу, состояния сессия при этом не меняет
+      own.sync();
     },
     state(view, state) {
       const s = k.sessions.get(view.callsign);

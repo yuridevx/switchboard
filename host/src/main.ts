@@ -1,6 +1,7 @@
 // Процесс Host. Всё о машине — из окружения, его ставит Keeper (для запуска руками — те же переменные):
 //   SB_HOME — папка флота (~/.switchboard2/<флот>): в ней machine.key и procs/ держателей; SB_DATA — папка данных Host (по умолчанию <SB_HOME>/host/data);
 //   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл keeper для `keeper hold`;
+//   SB_BOOT — метка загрузки ОС от Keeper: по ней сверяются записи о процессах сессий;
 //   SB_AGY — готовый файл agy: без него Host сам качает закреплённый выпуск в папку данных.
 // Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора: одна строка JSON, код 0 или 1; на диск не пишет.
 // stdout Host читает Keeper: в него идёт одна строка «готов». Остальное Host пишет в журнал машины сам; причина отказа старта — ещё и в stderr.
@@ -49,8 +50,9 @@ function options() {
     home: data, journal: join(home, "journal"), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(), config,
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
     agy: agy.file,
+    agyFetched: agy.fetch,
     // держатель берёт папку флота только из SB_HOME: файлы procs/ лежат в ней
-    holders: realHolders(home, env.SB_HOLDER, realClock),
+    holders: realHolders(home, env.SB_HOLDER, env.SB_BOOT, realClock),
     // часы одни на Host: ядро, команда claude и держатели
     clock: realClock,
     exit: (code: number) => process.exit(code),
@@ -69,9 +71,9 @@ async function main(): Promise<void> {
   process.stdin.on("end", () => stop("ввод закрыт"));
   process.stdin.on("error", () => stop("ввод закрыт"));
   process.stdin.resume();
-  await kernel.start();
-  // выпуск agy качается рядом с работой Host: сессии Claude Code его не ждут
+  // выпуск agy качается рядом с работой Host с самого старта: его исхода ждёт только запуск сессии agy, сессии Claude Code — нет
   void agy?.fetch();
+  await kernel.start();
 }
 
 if (process.argv.includes("--check")) {

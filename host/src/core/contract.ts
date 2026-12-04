@@ -1,5 +1,5 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
 import type { Meter } from "./meter.ts";
 
@@ -64,6 +64,8 @@ export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked" | 
 /** Сессия глазами модуля. */
 export interface SessionApi {
   readonly callsign: string;
+  /** постоянный номер сессии: позывной — имя, номер — ключ */
+  readonly serial: string;
   readonly spec: Spec;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */
@@ -93,7 +95,7 @@ export interface SessionApi {
   /** отметка в разговоре: событие, которое ведёт модуль */
   mark(m: MarkOf): void;
   /** итог вызова модели этой сессии — его сообщает тот, кто вёл вызов к провайдеру: аккаунт встаёт в запись ответа модели */
-  called(c: { account?: string; status: number; why?: string }): void;
+  called(c: { account?: string }): void;
 }
 
 export type Ctx = {
@@ -139,8 +141,8 @@ export interface Module {
     state?(s: SessionApi, state: SessionState, was: SessionState): void | Promise<void>;
     /** сессии больше нет */
     removed?(callsign: string): void;
-    /** кадр «изменилось» от служб: что именно — ключи флота, настройка флота по имени */
-    changed?(what: string): void;
+    /** кадр «изменилось» от служб: вид из договора (CHANGED) и имя, если оно у вида есть, — ключ настройки, проект */
+    changed?(c: Changed): void;
     /** связь с флотом принята: объект машины ответил на приветствие — на старте и после каждого обрыва. Кадры «изменилось» за время обрыва
      *  не догоняются: то, что модуль держит из настроек флота, он перечитывает здесь */
     linked?(): void;

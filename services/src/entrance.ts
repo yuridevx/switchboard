@@ -4,16 +4,16 @@ import {
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
-import type { Ctx, Deps, Env, Module } from "./env.ts";
+import type { Bound, Ctx, Deps, Env, Module } from "./env.ts";
 import type { Spent } from "./records.ts";
 import { note } from "./modules/obs/contract.ts";
 
 
 /** Обработчики по имени запроса: у имени один модуль. */
-export function handlersOf(modules: Module[]): Map<string, { module: string; run: Module["handlers"][string] }> {
-  const all = new Map<string, { module: string; run: Module["handlers"][string] }>();
+export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> {
+  const all = new Map<string, { module: string; run: Bound["run"] }>();
   for (const m of modules)
-    for (const [name, run] of Object.entries(m.handlers)) {
+    for (const { name, run } of Array.isArray(m.handlers) ? m.handlers : Object.entries(m.handlers).map(([name, run]) => ({ name, run }))) {
       const def = contract.request(name);
       if (!def || def.target !== "service") throw new Error(`${m.name}: ${name} — не запрос службы в договоре`);
       if (all.has(name)) throw new Error(`${name}: два обработчика — ${all.get(name)!.module} и ${m.name}`);
@@ -34,6 +34,7 @@ type Handlers = ReturnType<typeof handlersOf>;
 function allowed(def: RequestDef, who: Who, to: unknown): void {
   if (def.admin && !who.admin) throw new Refusal("forbidden", `${def.name} — только админу флота`);
   if (def.machineOnly && kindOf(who.addr) !== "machine") throw new Refusal("forbidden", `${def.name} — только машине`);
+  if (def.deviceOnly && kindOf(who.addr) !== "device") throw new Refusal("forbidden", `${def.name} — только с устройства человека`);
   if (def.target === "session" || def.target === "machine" || def.target === "keeper") {
     const machine = typeof to === "string" ? machineOf(to) : null;
     if (!machine) throw new Refusal("bad_input", "нет адресата to");
@@ -57,7 +58,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   let to: string | undefined;
   try {
     const def = contract.request(f.type);
-    if (!def) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
+    // запрос посреднику идёт местным каналом машины: входом служб его на машину не доставить
+    if (!def || def.target === "proxy") throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
     if (def.open) {
       fleet = parsePass(f.invite)?.fleet ?? "";
       if (!fleet) throw new Refusal("bad_input", "приглашение не того вида");

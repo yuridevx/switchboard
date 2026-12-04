@@ -16,8 +16,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
 import { channelOf, channelsOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, read, refusalHeaders, routed as inRoute, shown, steer, useOf, WEEK, type Account, type Ask, type Candidate, type Route as Reach } from "./limits.ts";
@@ -109,6 +108,10 @@ export function make(): Module {
   /** «полон»: при скольких вызовах в полёте Claude отказал аккаунту */
   const full = new Map<string, number>();
   let loading: Promise<void> | null = null;
+  /** номер чтения аккаунтов: кадр «ключи изменились» и восстановление связи его меняют — чтение, начатое раньше, в память и запись ничего не кладёт */
+  let epoch = 0;
+  /** хвост значения, под которым токен аккаунта прочитан (или в нём отказано): хвост в списке ключей другой — токен устарел */
+  const tails = new Map<string, string | undefined>();
   /** когда аккаунт последний раз назвал свои окна — этой машине или, по словам службы ключей, любой машине флота */
   const seen = new Map<string, number>();
   /** когда эта машина последний раз сообщала окна аккаунта флоту */
@@ -131,7 +134,7 @@ export function make(): Module {
 
   const now = () => host.clock.now();
   /** Предел по часам ядра: не успела — отказ timeout словами why. */
-  const limit = <T>(p: Promise<T>, ms: number, why: string) => limited(host.clock, p, ms, () => new Refusal("timeout", why));
+  const limit = <T>(p: Promise<T>, ms: number, why: string) => within(p, ms, why, host.clock);
   const shelf = () => host.store<Book>();
   const book = (): Record<string, Account> => shelf().get()?.accounts ?? {};
   const write = (fn: (all: Record<string, Account>) => void) => void shelf().update((b = { accounts: {} }) => (fn(b.accounts), b));
@@ -174,27 +177,57 @@ export function make(): Module {
   /** Аккаунты флота обоих видов: имена, режимы каналов и окна — из списка ключей, токены — в память. Токен выключенного аккаунта не берётся.
    *  Один запрос на всех, кто ждёт. */
   function load(): Promise<void> {
-    loading ??= (async () => {
+    if (loading) return loading;
+    const mine = epoch;
+    const stale = () => mine !== epoch;
+    // устаревшее чтение своего не оставило: кто его ждал, ждёт чтение, начатое после смены ключей
+    const next = () => (stale() ? loading ?? undefined : undefined);
+    const read = (async () => {
       try {
         const { keys, order, routes } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
+        if (stale()) return;
         const rows = keys.filter((k) => isAccount(k.protocol));
         const kindOfRow = (k: (typeof rows)[number]) => k.protocol as AccountKind;
         // все каналы выключены — аккаунт выключен: его токен машина не берёт
         const on = rows.filter((k) => !isOff({ channels: k.channels, kind: kindOfRow(k) }));
-        // токен со сроком (аккаунт Antigravity) берётся заново, когда срок вышел
-        await Promise.all(on.filter((k) => !tokens.has(k.name) || expired(k.name)).map(async (k) => {
-          const v = await limit(host.call(keysValue, { name: k.name }), READ_MS, `токен ${k.name}: службы не ответили`);
-          tokens.set(k.name, v.value);
-          if (v.base) bases.set(k.name, v.base);
-          if (v.until) untils.set(k.name, v.until);
+        // токен берётся заново, когда хвост значения в списке ключей сменился или срок (аккаунт Antigravity) вышел;
+        // умерший вход до смены хвоста или кадра «ключи изменились» не спрашивается
+        const renewed = (k: (typeof rows)[number]) => tails.has(k.name) && tails.get(k.name) !== k.tail;
+        await Promise.all(on.filter((k) => renewed(k) || (!dead.has(k.name) && (!tokens.has(k.name) || expired(k.name)))).map(async (k) => {
+          try {
+            const v = await limit(host.call(keysValue, { name: k.name }), READ_MS, `токен ${k.name}: службы не ответили`);
+            if (stale()) return;
+            tokens.set(k.name, v.value);
+            tails.set(k.name, k.tail);
+            dead.delete(k.name);
+            if (v.base) bases.set(k.name, v.base);
+            else bases.delete(k.name);
+            if (v.until) untils.set(k.name, v.until);
+            else untils.delete(k.name);
+          } catch (e) {
+            if (stale()) return;
+            // отказ в токене одного аккаунта чтение остальных не срывает
+            const r = e as Refusal;
+            // токен прежнего хвоста уже не годен: в памяти не остаётся
+            if (renewed(k)) (tokens.delete(k.name), bases.delete(k.name), untils.delete(k.name), tails.delete(k.name), dead.delete(k.name));
+            if (r.word !== "bad_token") return void host.log.warn("accounts", { account: k.name, why: `токен ${k.name} не прочитан: ${say(e)}` });
+            // вход аккаунта умер: аккаунт выбыл из выбора с причиной, как ключ провайдера
+            const why = `${r.why ?? `${k.name}: вход не принят`} — войдите в аккаунт заново и запишите ключ во «Флоте»`;
+            dead.set(k.name, new Refusal("bad_token", why));
+            tails.set(k.name, k.tail);
+            (tokens.delete(k.name), bases.delete(k.name), untils.delete(k.name));
+            host.log.error("account.token", { account: k.name, word: "bad_token", why });
+          }
         }));
-        for (const n of [...tokens.keys()]) if (!on.some((k) => k.name === n)) (tokens.delete(n), bases.delete(n), untils.delete(n));
+        if (stale()) return;
+        for (const n of [...tails.keys()]) if (!on.some((k) => k.name === n)) (tokens.delete(n), bases.delete(n), untils.delete(n), tails.delete(n), dead.delete(n));
         write((all) => {
           for (const k of rows) {
             const was = all[k.name];
             // хвост значения сменился — токен новый: аккаунт снова в выборе
             const a = (all[k.name] = { ...(was && was.tail === k.tail ? was : { limits: was?.limits ?? {}, ok: true }), kind: kindOfRow(k), channels: k.channels, strategy: !!k.strategy || undefined, paid: k.paid, tail: k.tail });
             // окна — общие для флота: что другая машина видела позже, то и верно
+            if (dead.has(k.name)) Object.assign(a, { ok: false, why: "вход не принят" });
             for (const l of k.limits ?? []) {
               const at = l.at ?? 0;
               if (at > (a.limits[l.name]?.at ?? 0)) a.limits[l.name] = { used: l.used, resets: l.resets ?? 0, at };
@@ -205,10 +238,14 @@ export function make(): Module {
         });
         void shelf().update((b = { accounts: {} }) => ({ accounts: b.accounts, ...(order ? { order } : {}), ...(routes?.length ? { routes: Object.fromEntries(routes.map((r) => [r.project, { accounts: r.accounts, ...(r.strategy ? { strategy: true } : {}) }])) } : {}) }));
       } finally {
-        loading = null;
+        if (!stale()) loading = null;
       }
     })();
-    return loading;
+    const me: Promise<void> = read.then(next, (e) => {
+      if (stale()) return next();
+      throw e;
+    });
+    return (loading = me);
   }
 
   /** Побудка одна на машину: на ближайший сброс закрытого окна. По ней сессии, чей ход оборвался без годного аккаунта, продолжают сами. */
@@ -541,11 +578,13 @@ export function make(): Module {
     const t = now();
     const all = book(), ask = askOf(s);
     const seat = seatOf(s).get() ?? {};
-    const bound = seat.account && all[seat.account] && tokens.has(seat.account) ? seat.account : undefined;
+    // токен с вышедшим сроком, который служба ключей сейчас не отдала заново, в выбор не идёт
+    const usable = (n: string) => tokens.has(n) && !expired(n);
+    const bound = seat.account && all[seat.account] && usable(seat.account) ? seat.account : undefined;
     const hot = !!bound && warm(s, seat, t);
     const warmNow = warmBy(t, s.callsign);
     // тёплая сессия своего аккаунта не пропускает, даже если он полон; новая и остывшая полный обходят
-    const skip = (n: string) => !tokens.has(n) || skipped.has(n) || (isFull(n) && !(n === bound && hot));
+    const skip = (n: string) => !usable(n) || skipped.has(n) || (isFull(n) && !(n === bound && hot));
     const pick = choose(all, ask, warmNow, t, skip);
     if (bound && hot && pick.candidates.some((c) => c.account === bound)) {
       const up = seat.held ? undefined : steer(all, ask, bound, warmNow, t, skip);
@@ -601,6 +640,19 @@ export function make(): Module {
     write((all) => { if (all[name]) fn(all[name]!); });
   }
 
+  /** Ключи флота сменили: значения забыты, аккаунты перечитаны; чтение, начатое раньше, своего не запишет. Ждавшие сессии продолжают на новом аккаунте. */
+  function reread(): void {
+    epoch++;
+    loading = null;
+    values.clear();
+    untils.clear();
+    dead.clear();
+    tokens.clear();
+    bases.clear();
+    tails.clear();
+    void load().then(() => (enforce(), revive(), plan()), (e) => host.log.warn("accounts", { why: `аккаунты Claude не перечитаны: ${say(e)}` }));
+  }
+
   const api: AccountsApi = {
     squeeze(s) {
       const c = cacheOfSession(s);
@@ -643,7 +695,7 @@ export function make(): Module {
       const line = { ...(route.callsign === PROBE ? { probe: true } : { callsign: route.callsign }), path: r.path, status: r.status, ms: r.ms, hops: r.hops, ...(r.model ? { model: r.model } : {}), ...(r.rules ? { rules: r.rules } : {}), ...(typeof req === "string" ? { req } : {}), ...refused };
       const name = route.account;
       // итог вызова — сессии: аккаунт (или ключ провайдера), которым ушёл именно этот вызов, встаёт в запись ответа
-      host.session(route.callsign)?.called({ ...(name ?? route.name ? { account: name ?? route.name } : {}), status: r.status, ...(r.why ? { why: r.why } : {}) });
+      host.session(route.callsign)?.called(name ?? route.name ? { account: name ?? route.name } : {});
       if (!name) {
         host.log[r.status < 400 ? "info" : "warn"]("call", { ...line, key: route.name });
         return { act: "pass" };
@@ -841,16 +893,11 @@ export function make(): Module {
         late.delete(callsign);
         swapped.delete(callsign);
       },
-      changed(what) {
-        if (what !== "keys") return;
-        // ключи флота сменили: значения забыты, аккаунты перечитаны; ждавшие сессии продолжают на новом аккаунте
-        values.clear();
-        untils.clear();
-        dead.clear();
-        tokens.clear();
-        bases.clear();
-        void load().then(() => (enforce(), revive(), plan()), (e) => host.log.warn("accounts", { why: `аккаунты Claude не перечитаны: ${say(e)}` }));
+      changed(c) {
+        if (c.kind === "keys") reread();
       },
+      // связь с флотом восстановилась: кадр «ключи изменились» мог пройти мимо — значения ключей и аккаунты читаются заново
+      linked: reread,
     },
     requests: {
       async "account.list"(i: { fresh?: boolean }) {

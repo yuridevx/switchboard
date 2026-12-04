@@ -87,10 +87,12 @@ describe("фабрика: сессия усыпляет и передаёт св
     expect(later.start! - Date.now()).toBeLessThanOrEqual(40 * 60_000);
     expect(await one(s, b)).toMatchObject({ state: "work", session: "cto@laptop" });
     expect(lastGive(s, b)).toMatchObject({ name: "cto" });
-    // чужой шаг: другая сессия и человек — not_yours; тикет не в работе — bad_state
+    // чужой шаг: другая сессия и человек — not_yours; закрытый тикет — bad_state
     expect(await as(s, "coders@laptop", "ticket.set", { ticket: b, in: "40m" })).toMatchObject({ ok: false, error: "not_yours" });
     expect(await s.ask("ticket.set", { ticket: b, in: "40m" })).toMatchObject({ ok: false, error: "not_yours" });
-    expect(await as(s, "cto@laptop", "ticket.set", { ticket: a, in: "40m" })).toMatchObject({ ok: false, error: "bad_state" });
+    const closed = await make(s, "coders", "Снятый");
+    await s.ask("ticket.set", { ticket: closed, drop: true });
+    expect(await s.ask("ticket.set", { ticket: closed, in: "40m" })).toMatchObject({ ok: false, error: "bad_state" });
     expect(await one(s, b)).toMatchObject({ state: "work", session: "cto@laptop" });
   });
 

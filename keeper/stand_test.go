@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,9 +31,14 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"switchboard/keeper/hold"
 )
 
 const testKey = "home:k8f3a2:0123456789abcdef0123"
+
+// sessID — постоянный номер сессии: под ним держатель сессии пишет запись о процессе.
+const sessID = "s-6f1c2a9e-0b7d-4c3a-9e2f-5d8a1b4c7e90"
 
 func TestMain(m *testing.M) {
 	if os.Getenv("KEEPER_TEST_CHILD") == "1" && len(os.Args) > 1 {
@@ -40,6 +47,7 @@ func TestMain(m *testing.M) {
 			if d, err := time.ParseDuration(os.Getenv("KEEPER_TEST_OWNER_WAIT")); err == nil {
 				setOwnerWait(d)
 			}
+			holderProbes()
 			main()
 			return
 		case a == "run":
@@ -48,6 +56,10 @@ func TestMain(m *testing.M) {
 			return
 		case a == "version":
 			fmt.Println(os.Getenv("KEEPER_TEST_VERSION"))
+			return
+		case a == "check":
+			// новый файл keeper: папку флота прочёл, сборку называет стенд
+			fmt.Printf("{\"ok\":true,\"build\":%s}\n", os.Getenv("KEEPER_TEST_VERSION"))
 			return
 		case a == "app":
 			fakeApp()
@@ -78,12 +90,19 @@ func TestMain(m *testing.M) {
 //	flood — после строки о старте пишет KEEPER_TEST_FLOOD байт вывода (по умолчанию 8 МиБ) строками с номерами подряд и говорит «flooded»:
 //	        запись вернулась, значит, вывод принят трубой и держателем;
 //	deaf  — после закрытия ввода не выходит: снимает его только «убей»;
-//	quit  — выходит сам сразу после строки о старте, ввода не ждёт.
+//	mute  — ввод не читает вовсе и сам не выходит: снимает его только «убей»;
+//	tail  — после закрытия ввода пишет хвост без перевода строки и выходит;
+//	quit  — выходит сам сразу после строки о старте, ввода не ждёт;
+//	cat   — без строки о старте: ввод уходит в вывод байт в байт, ввод закрыт — выход 0.
 func fakeApp() {
 	said := os.Getenv("KEEPER_TEST_SAID")
 	mode := map[string]bool{}
 	for _, m := range strings.Split(os.Getenv("KEEPER_TEST_APP"), ",") {
 		mode[m] = true
+	}
+	if mode["cat"] {
+		io.Copy(os.Stdout, os.Stdin)
+		return
 	}
 	fmt.Printf("app start pid %d\n", os.Getpid())
 	if mode["quit"] {
@@ -104,7 +123,12 @@ func fakeApp() {
 		out.Flush()
 		say(said, "flooded")
 	}
+	if mode["mute"] {
+		say(said, "mute")
+		select {}
+	}
 	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(nil, 64<<20)
 	for in.Scan() {
 		fmt.Println("echo " + in.Text())
 	}
@@ -112,7 +136,26 @@ func fakeApp() {
 		say(said, "deaf")
 		select {}
 	}
+	if mode["tail"] {
+		fmt.Print("bye")
+		return
+	}
 	fmt.Println("bye")
+}
+
+// holderProbes — точки держателя этого процесса, названные в KEEPER_TEST_PROBE через запятую: держатель говорит стенду «<точка> <номер>» и
+// стоит, пока стенд не ответит (рычаг fleet.gate).
+func holderProbes() {
+	points := map[string]bool{}
+	for _, p := range strings.Split(os.Getenv("KEEPER_TEST_PROBE"), ",") {
+		points[p] = true
+	}
+	said := os.Getenv("KEEPER_TEST_SAID")
+	hold.Probe = func(point string, seq int64) {
+		if points[point] {
+			say(said, fmt.Sprintf("%s %d", point, seq))
+		}
+	}
 }
 
 // floodLine — длина строки потока вывода fakeApp вместе с переводом строки.
@@ -136,47 +179,94 @@ func fakeKid(depth int, own bool) {
 	if depth > 1 {
 		spawnKid(depth-1, own)
 	}
-	select {}
+	// ждёт вечно своей трубы: пустой select среда Go без других горутин (адреса стенда нет) считает тупиком и завершает процесс
+	r, w, _ := os.Pipe()
+	defer w.Close()
+	r.Read(make([]byte, 1))
 }
 
-// fakeHost — Host сборки: поведение — в тексте его main.ts. ok — живёт до закрытия ввода; crash — падает сразу; crashonce — падает один раз;
-// session — как Host, запускает держателя сессии и живёт; deaf — конец ввода не слушает; heir — как deaf, и его потомок в своей сессии ОС
-// держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает. Что сделал, говорит стенду по адресу
-// флота: env — окружение записано, session — держатель сессии запущен, child <pid> — потомок роли heir.
+// fakeHost — Host сборки: поведение — в тексте его main.ts. ok — говорит «готов» строкой договора и живёт до закрытия ввода; crash —
+// падает сразу, «готов» не сказав; crashonce — так падает один раз; fall — говорит «готов», говорит стенду «fall <номер запуска>» и, получив
+// ответ, падает (рычаг fleet.gate держит ответ); mute — жив, «готов» не говорит; late — говорит стенду «late» и «готов» — только получив
+// ответ; session — как ok, запускает держателя сессии; deaf — конец ввода не слушает; heir — как deaf, и его потомок в своей сессии ОС
+// держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает; more — как ok, но говорит стенду
+// «more» и, получив ответ, пишет вторую строку вывода. Что сделал, говорит стенду по адресу флота: env — окружение записано, session —
+// держатель сессии запущен, child <pid> — потомок роли heir.
+// С аргументом --check — проверка сборки до запуска: строка JSON и код; badcheck — не годна, mutecheck — не отвечает; на диск не пишет.
+// Запущенный программой node плана с частями говорит стенду «checked <свой файл>».
 func fakeHost(mainTs string) {
 	b, _ := os.ReadFile(mainTs)
 	mode := strings.TrimSpace(string(b))
+	said := os.Getenv("SB_BASE") + "/said"
+	if len(os.Args) > 2 && os.Args[2] == "--check" {
+		// проверка программой плана: каким файлом она идёт, говорит стенду
+		if me, _ := os.Executable(); filepath.Base(me) == exe("node") {
+			say(said, "checked "+me)
+		}
+		switch mode {
+		case "badcheck":
+			fmt.Println(`{"ok":false,"why":"набор модулей не годен"}`)
+			os.Exit(1)
+		case "mutecheck":
+			say(said, "check")
+			select {}
+		}
+		fmt.Println(`{"ok":true}`)
+		return
+	}
 	data := os.Getenv("SB_DATA")
 	env := map[string]string{}
-	for _, n := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_BASE", "SB_BUILD", "SB_DATA", "SB_HOLDER"} {
+	for _, n := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_BASE", "SB_BUILD", "SB_DATA", "SB_HOLDER", "SB_BOOT", "SB_CLAUDE", "SB_AGY", "SB_CGROUP"} {
 		env[n] = os.Getenv(n)
 	}
 	wd, _ := os.Getwd()
 	env["cwd"], env["main"] = wd, mainTs
+	env["node"], _ = os.Executable()
 	eb, _ := json.Marshal(env)
 	os.WriteFile(filepath.Join(data, "env.json"), eb, 0o644)
-	said := os.Getenv("SB_BASE") + "/said"
 	say(said, "env")
-	fmt.Printf("host %s start pid %d\n", os.Getenv("SB_BUILD"), os.Getpid())
+	// первая строка вывода: «готов» договора, а у ролей, которые его не говорят или говорят позже, — строка о старте
+	ready := func() {
+		fmt.Printf("{\"type\":\"ready\",\"part\":\"host\",\"build\":%s,\"pid\":%d}\n", os.Getenv("SB_BUILD"), os.Getpid())
+	}
+	start := func() { fmt.Printf("host %s start pid %d\n", os.Getenv("SB_BUILD"), os.Getpid()) }
+	crashed := filepath.Join(data, "crashed")
+	switch {
+	case mode == "crash", mode == "crashonce" && !fileExists(crashed), mode == "mute", mode == "late":
+		start()
+	default:
+		ready()
+	}
 	switch mode {
 	case "crash":
 		fmt.Fprintln(os.Stderr, "упал нарочно")
 		os.Exit(1)
 	case "crashonce":
-		mark := filepath.Join(data, "crashed")
-		if !fileExists(mark) {
-			os.WriteFile(mark, nil, 0o644)
+		if !fileExists(crashed) {
+			os.WriteFile(crashed, nil, 0o644)
 			os.Exit(1)
 		}
+	case "fall":
+		runs := filepath.Join(data, "runs")
+		was, _ := os.ReadFile(runs)
+		os.WriteFile(runs, append(was, 'x'), 0o644)
+		say(said, fmt.Sprintf("fall %d", len(was)+1))
+		os.Exit(1)
+	case "late":
+		say(said, "late")
+		ready()
 	case "session":
-		if !fileExists(filepath.Join(os.Getenv("SB_HOME"), "procs", "site@win.json")) {
+		if !fileExists(filepath.Join(os.Getenv("SB_HOME"), "procs", sessID+".json")) {
 			me, _ := os.Executable()
-			if _, err := spawnHolder([]string{"--id", "site@win", "--owner", "host", "--", me, "app"}, os.Environ(), time.Hour); err != nil {
+			if _, err := spawnHolder([]string{"--id", sessID, "--owner", "host", "--", me, "app"}, os.Environ(), time.Hour); err != nil {
 				fmt.Fprintln(os.Stderr, "держатель сессии: "+err.Error())
 				os.Exit(1)
 			}
 			say(said, "session")
 		}
+	case "more":
+		say(said, "more")
+		fmt.Println("host more")
 	case "heir":
 		kid := exec.Command(self(), "kid", "1", "true")
 		kid.Stdout = os.Stdout
@@ -288,16 +378,44 @@ type fleet struct {
 	conns   []*linkView // соединения по порядку hello
 	said    []string    // слова процессов стенда
 	gets    []string    // имена файлов сборки, за которыми приходили, по порядку
+	links   []string    // отпечатки, по которым просили ссылку, по порядку
 	conn    *websocket.Conn
 	replies chan map[string]any
 	// как отвечает
-	closeWith  string // закрыть новое соединение этим словом
-	pongs      int    // сколько ping подтвердить pong; дальше вместо pong — кадр: соединение есть, но сеть его не подтверждает. -1 — все
+	closeWith  string        // закрыть новое соединение этим словом вместо hello.ok
+	dialCode   int           // на следующее подключение — этот код ответа вместо соединения, один раз
+	helloHold  chan struct{} // придержать hello.ok следующего соединения, пока канал не закрыт
+	knocks     int           // сколько раз к флоту подключались, считая отказанные
+	welcomed   int           // сколько hello.ok флот отправил
+	pongs      int           // сколько ping подтвердить pong; дальше вместо pong — кадр: соединение есть, но сеть его не подтверждает. -1 — все
 	planRefuse string
 	planHold   chan struct{}            // придержать ответ на следующий вопрос о плане, пока канал не закрыт
 	fileCode   map[string]int           // на путь этого файла сборки — код ответа вместо файла
 	fileHold   map[string]chan struct{} // придержать файл сборки, пока канал не закрыт
 	redeem     func(f map[string]any) map[string]any
+	gates      map[string]chan struct{} // слово процесса с этим началом придержано: процесс стоит, пока канал не закрыт
+}
+
+// gate — рычаг «процесс стоит в точке»: кто скажет стенду слово с этим началом, ждёт ответа, пока тест не отпустит.
+func (f *fleet) gate(prefix string) (release func()) {
+	ch := make(chan struct{})
+	f.locked(func() { f.gates[prefix] = ch })
+	var once sync.Once
+	release = func() { once.Do(func() { f.locked(func() { delete(f.gates, prefix) }); close(ch) }) }
+	f.t.Cleanup(release)
+	return release
+}
+
+// saidWith — есть слово процесса с этим началом.
+func (f *fleet) saidWith(prefix string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, w := range f.said {
+		if strings.HasPrefix(w, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // linkView — одно соединение глазами флота: ping по нему и кончилось ли его чтение.
@@ -307,13 +425,28 @@ type linkView struct {
 }
 
 func newFleet(t *testing.T) *fleet {
-	f := &fleet{t: t, b: newBell(), files: map[string][]byte{}, fileCode: map[string]int{}, fileHold: map[string]chan struct{}{}, replies: make(chan map[string]any, 16), pongs: -1}
+	f := &fleet{t: t, b: newBell(), files: map[string][]byte{}, fileCode: map[string]int{}, fileHold: map[string]chan struct{}{}, gates: map[string]chan struct{}{}, replies: make(chan map[string]any, 16), pongs: -1}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/call", f.call)
 	mux.HandleFunc("/m/", f.socket)
 	mux.HandleFunc("/said", func(w http.ResponseWriter, r *http.Request) {
-		f.locked(func() { f.said = append(f.said, r.URL.Query().Get("what")) })
+		what := r.URL.Query().Get("what")
+		var hold chan struct{}
+		f.locked(func() {
+			f.said = append(f.said, what)
+			for prefix, ch := range f.gates {
+				if strings.HasPrefix(what, prefix) {
+					hold = ch
+				}
+			}
+		})
 		f.b.ring()
+		if hold != nil {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+			}
+		}
 	})
 	mux.HandleFunc("/files/", func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/files/")
@@ -354,12 +487,22 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"type": "reply", "id": in["id"], "ok": true, "trace": in["trace"]}
 	switch in["type"] {
 	case "builds.plan":
+		in["welcomed"] = f.welcomed // сколько соединений флот принял к этому вопросу
 		f.asks = append(f.asks, in)
 		hold, f.planHold = f.planHold, nil
 		if f.planRefuse != "" {
 			out["ok"], out["error"] = false, f.planRefuse
 		} else {
 			out["result"] = f.plan
+		}
+	case "builds.link":
+		// файл плана с частями лежит у флота под именем своего отпечатка
+		name, _ := in["sha256"].(string)
+		f.links = append(f.links, name)
+		if _, ok := f.files[name]; ok {
+			out["result"] = map[string]any{"url": f.srv.URL + "/files/" + name}
+		} else {
+			out["ok"], out["error"] = false, "not_found"
 		}
 	case "ledger.add":
 		f.ledger = append(f.ledger, in)
@@ -383,6 +526,16 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	json.NewEncoder(w).Encode(out)
+}
+
+// holdHello — придержать hello.ok следующего соединения: Keeper представился, а флот его ещё не принял.
+func (f *fleet) holdHello() (release func()) {
+	ch := make(chan struct{})
+	f.locked(func() { f.helloHold = ch })
+	var once sync.Once
+	release = func() { once.Do(func() { close(ch) }) }
+	f.t.Cleanup(release)
+	return release
 }
 
 // holdPlan — рычаг «два плана наоборот»: ответ на следующий вопрос о плане придержан, в нём — план флота на момент вопроса. Возврат
@@ -420,6 +573,16 @@ func (f *fleet) got(name string) int {
 }
 
 func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.knocks++
+	code := f.dialCode
+	f.dialCode = 0
+	f.mu.Unlock()
+	if code != 0 {
+		http.Error(w, "", code) // отказ кодом, без слова
+		f.b.ring()
+		return
+	}
 	c, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -436,10 +599,8 @@ func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.hellos = append(f.hellos, hello)
 	f.conns = append(f.conns, view)
-	word := f.closeWith
-	if word == "" {
-		f.conn = c
-	}
+	var hold chan struct{}
+	hold, f.helloHold = f.helloHold, nil
 	f.mu.Unlock()
 	f.b.ring()
 	// чтение кончилось — соединения у флота больше нет: кадр в закрытое соединение пропал бы молча
@@ -452,10 +613,24 @@ func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
 		})
 		f.b.ring()
 	}()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	var word string
+	f.locked(func() { word = f.closeWith })
 	if word != "" {
 		c.Close(websocket.StatusPolicyViolation, word)
 		return
 	}
+	// соединение принято: hello.ok — и только теперь оно у флота есть
+	f.locked(func() { f.welcomed++ }) // счёт — до кадра: вопрос о плане приходит уже после него
+	c.Write(context.Background(), websocket.MessageText, []byte(`{"type":"hello.ok","addr":"@laptop"}`))
+	f.locked(func() { f.conn = c })
+	f.b.ring()
 	for {
 		_, b, err := c.Read(context.Background())
 		if err != nil {
@@ -564,8 +739,9 @@ func tgz(files map[string]string) []byte {
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
-	for name, text := range files {
-		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text)), Typeflag: tar.TypeReg})
+	for _, name := range slices.Sorted(maps.Keys(files)) { // по имени: те же файлы — тот же архив и тот же отпечаток
+		text := files[name]
+		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(text)), Typeflag: tar.TypeReg})
 		tw.Write([]byte(text))
 	}
 	tw.Close()
@@ -582,12 +758,69 @@ func (f *fleet) hostPlan(build int, mode string, extra map[string]string) map[st
 	b := tgz(files)
 	name := fmt.Sprintf("host-%d.tgz", build)
 	p := map[string]any{"build": build, "host": map[string]any{"url": f.srv.URL + "/files/" + name, "sha256": sha(b)},
-		"keeper": map[string]any{"url": "", "sha256": ""}}
+		"keeper": map[string]any{"url": f.srv.URL + "/files/keeper", "sha256": selfSha()}}
 	f.locked(func() { f.files[name] = b })
 	return p
 }
 
 func (f *fleet) setPlan(p any) { f.locked(func() { f.plan = p }) }
+
+// put — файл плана с частями у флота: лежит под именем своего отпечатка, ссылку на него даёт builds.link. Возврат — поля файла в плане.
+func (f *fleet) put(b []byte) map[string]any {
+	f.locked(func() { f.files[sha(b)] = b })
+	return map[string]any{"file": sha(b), "sha256": sha(b), "size": len(b)}
+}
+
+// keeperPart — часть keeper плана: файл Keeper как есть.
+func (f *fleet) keeperPart(print string, build int, file []byte) map[string]any {
+	p := f.put(file)
+	p["name"], p["print"], p["build"], p["needs"] = "keeper", print, build, []any{}
+	return p
+}
+
+// hostPart — часть host плана: архив сборки с поведением mode и программы, которые ей нужны.
+func (f *fleet) hostPart(print string, build int, mode string, programs ...map[string]any) map[string]any {
+	p := f.put(tgz(map[string]string{"src/main.ts": mode + "\n", "print": print}))
+	needs := []any{}
+	for _, g := range programs {
+		needs = append(needs, map[string]any{"name": g["name"], "version": g["version"]})
+	}
+	p["name"], p["print"], p["build"], p["needs"] = "host", print, build, needs
+	return p
+}
+
+// program — программа плана: архив с файлом <имя>[.exe]; у node файл — этот тестовый файл: им идут проверка и запуск Host.
+func (f *fleet) program(name, version string) map[string]any {
+	body := name + " " + version
+	if name == "node" {
+		b, _ := os.ReadFile(self())
+		body = string(b)
+	}
+	p := f.put(tgz(map[string]string{exe(name): body, "version": version}))
+	p["name"], p["version"] = name, version
+	return p
+}
+
+// partsPlan — план с частями: ревизия, части keeper и host, программы; прежние поля — сборка части host и те же файлы.
+func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[string]any) map[string]any {
+	old := func(p map[string]any) map[string]any {
+		return map[string]any{"url": f.srv.URL + "/files/" + p["sha256"].(string), "sha256": p["sha256"]}
+	}
+	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": programs}
+}
+
+// linked — сколько раз просили ссылку по этому отпечатку.
+func (f *fleet) linked(sha any) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, l := range f.links {
+		if l == sha {
+			n++
+		}
+	}
+	return n
+}
 
 /* ===== Машина ===== */
 
@@ -600,6 +833,9 @@ type stand struct {
 }
 
 func self() string { p, _ := os.Executable(); return p }
+
+// selfSha — sha256 файла, которым работает Keeper стенда: файл Keeper в плане тот же — подмены нет.
+func selfSha() string { s, _ := fileSha(self()); return s }
 
 // newStand — папка флота на машине win: пропуск, keeper.json с адресом поддельного флота; Node — тестовый файл.
 func newStand(t *testing.T) *stand {
@@ -618,7 +854,7 @@ func (s *stand) conf(base string) {
 // fast — пределы стенда. Срок, который проверяется (ping, «закрой ввод»), тест задаёт сам; пределы сбоев — дольше срока теста и на медленной
 // машине не срабатывают; паузы переподключения короткие — тест ждёт переподключения.
 var fast = tuning{stop: time.Hour, planWait: time.Hour, ping: time.Hour, pauseFirst: 30 * time.Millisecond,
-	pauseMax: 200 * time.Millisecond, download: time.Hour, holderWait: time.Hour}
+	pauseMax: 200 * time.Millisecond, download: time.Hour, holderWait: time.Hour, ready: time.Hour, check: time.Hour}
 
 func (s *stand) start() keeperHandle { return s.startWith(fast) }
 
@@ -714,9 +950,13 @@ func (s *stand) reboot(k *ranKeeper) *stranger {
 	return &stranger{ln: ln, port: h.Port}
 }
 
+// heldFile — запись о процессе procs/<id>.json, как её читает стенд.
 type heldFile struct {
-	ID, Owner, Key, Tag string
-	Pid, Holder, Port   int
+	ID, Owner, Key, Boot string
+	Proto                int
+	Pid, Holder, Port    int
+	Start                int64
+	Programs             []struct{ Name, Version, Path string }
 }
 
 func heldFiles(home string) []heldFile {
@@ -825,7 +1065,36 @@ type stateView struct {
 		State string
 		Why   string
 		Since int64
+		Pid   int
 	}
+	Plan  int
+	Rev   int
+	Parts []partView
+}
+
+// partView — состояние части словами договора.
+type partView struct {
+	Name, State, Why, Print string
+	Build, Pid              int
+	Since                   int64
+}
+
+// hostPart — часть host ответа о состоянии.
+func hostPart(k keeperHandle) partView { return partOf(k, "host") }
+
+// partOf — часть ответа о состоянии по имени.
+func partOf(k keeperHandle, name string) partView {
+	for _, p := range stateOf(k).Parts {
+		if p.Name == name {
+			return p
+		}
+	}
+	return partView{}
+}
+
+// partIs — часть host в этом состоянии.
+func partIs(k keeperHandle, state string) func() bool {
+	return func() bool { return hostPart(k).State == state }
 }
 
 func stateOf(k keeperHandle) stateView {
@@ -864,6 +1133,24 @@ func journalText(home string) string {
 	return string(b)
 }
 
+// partsOf — parts.json Keeper: что он помнит о запущенных частях.
+func partsOf(home string) map[string]struct {
+	Build, Pid  int
+	Start, Seen int64
+	Boot, State string
+	Raised      bool
+} {
+	var m map[string]struct {
+		Build, Pid  int
+		Start, Seen int64
+		Boot, State string
+		Raised      bool
+	}
+	b, _ := os.ReadFile(filepath.Join(home, "parts.json"))
+	json.Unmarshal(b, &m)
+	return m
+}
+
 func hostEnv(home string) map[string]string {
 	var m map[string]string
 	b, _ := os.ReadFile(filepath.Join(home, "host", "data", "env.json"))
@@ -871,9 +1158,18 @@ func hostEnv(home string) map[string]string {
 	return m
 }
 
-/* ===== Держатель по договору: [тип 1 байт][длина 4 байта, big-endian][данные] ===== */
+/* ===== Держатель по договору: [тип 1 байт][длина 4 байта, big-endian][данные]; кадр с номером — [seq 8][байты] ===== */
 
-type ownerConn struct{ c net.Conn }
+// ownerConn — хозяин стенда: got — номер последней полученной единицы вывода, in — последней посланной строки ввода; quiet — не
+// подтверждать полученное.
+type ownerConn struct {
+	t     *testing.T
+	c     net.Conn
+	got   int64
+	in    int64
+	quiet bool
+	seqs  []int64 // номера полученных единиц по порядку приёма
+}
 
 func putFrame(w io.Writer, t byte, data []byte) error {
 	b := make([]byte, 5+len(data))
@@ -894,60 +1190,141 @@ func getFrame(r io.Reader) (byte, []byte, error) {
 	return h[0], b, err
 }
 
-type heldHello struct{ Pid, Buffered int }
+// unit — данные кадра с номером.
+func unit(seq int64, b []byte) []byte {
+	return append(binary.BigEndian.AppendUint64(nil, uint64(seq)), b...)
+}
 
-// attachHeld — подключиться хозяином по файлу держателя: ключ, затем hello; соединение живёт не дольше срока теста.
-func attachHeld(t *testing.T, h heldFile) (*ownerConn, heldHello) {
+type heldGreet struct {
+	Proto, Pid       int
+	Start, Acked, In int64
+}
+
+// knock — соединение с держателем и кадр ключа с этим номером протокола; ответ читает тот, кто стучал.
+func knock(t *testing.T, h heldFile, proto int) net.Conn {
 	t.Helper()
 	c, err := dialHolder(h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.SetDeadline(testDeadline(t))
-	putFrame(c, 'a', []byte(h.Key))
+	key, _ := json.Marshal(map[string]any{"proto": proto, "key": h.Key})
+	putFrame(c, 'a', key)
+	return c
+}
+
+// attachHeld — подключиться хозяином по записи держателя: ключ с номером протокола, затем приветствие; соединение живёт не дольше срока теста.
+func attachHeld(t *testing.T, h heldFile) (*ownerConn, heldGreet) {
+	t.Helper()
+	c := knock(t, h, 2)
 	typ, b, err := getFrame(c)
 	if err != nil || typ != 'h' {
 		t.Fatalf("держатель не поздоровался: %c %s %v", typ, b, err)
 	}
-	var hello heldHello
-	json.Unmarshal(b, &hello)
-	return &ownerConn{c}, hello
+	var g heldGreet
+	json.Unmarshal(b, &g)
+	return &ownerConn{t: t, c: c, got: g.Acked, in: g.In}, g
 }
 
 type heldExit struct {
+	Seq    int64
 	Code   *int
 	Signal *string
 	Stderr string
 	OSStop bool `json:"os_stop"`
+	Word   string
+	Left   int
 }
 
-// read — вывод до кадра выхода или обрыва.
+// read — вывод до строки until, кадра выхода, отказа или обрыва; каждая единица — следующая по номеру и подтверждается, если хозяин не quiet.
 func (o *ownerConn) read(until string) (out string, exit *heldExit) {
+	o.t.Helper()
+	var parts []string
+	n := 0
 	for {
 		typ, b, err := getFrame(o.c)
 		if err != nil {
-			return out, nil
+			return strings.Join(parts, ""), nil
 		}
+		var seq int64
 		switch typ {
 		case 'o':
-			out += string(b)
-			if until != "" && strings.Contains(out, until) {
-				return out, nil
-			}
+			seq = int64(binary.BigEndian.Uint64(b))
+			parts = append(parts, string(b[8:]))
+			n += len(b) - 8
 		case 'x':
 			exit = &heldExit{}
 			json.Unmarshal(b, exit)
-			return out, exit
+			seq = exit.Seq
+		default:
+			continue
+		}
+		if seq != o.got+1 {
+			o.t.Fatalf("единица вывода %d после %d", seq, o.got)
+		}
+		o.got = seq
+		o.seqs = append(o.seqs, seq)
+		if !o.quiet {
+			o.ack(seq)
+		}
+		if exit != nil {
+			return strings.Join(parts, ""), exit
+		}
+		if until != "" && strings.Contains(parts[len(parts)-1], until) {
+			return strings.Join(parts, ""), nil
 		}
 	}
+}
+
+// refused — слово отказа держателя на этом соединении.
+func refused(t *testing.T, c net.Conn) string {
+	t.Helper()
+	for {
+		typ, b, err := getFrame(c)
+		if err != nil {
+			t.Fatalf("отказа нет: %v", err)
+		}
+		if typ == 'e' {
+			return string(b)
+		}
+	}
+}
+
+func (o *ownerConn) ack(seq int64) { putFrame(o.c, 'r', unit(seq, nil)) }
+
+// settle — барьер и конец хозяина: кадр, на который держатель отвечает отказом, — всё посланное до него держатель уже взял.
+func (o *ownerConn) settle() {
+	o.t.Helper()
+	o.ack(1 << 40)
+	if word := refused(o.t, o.c); word != "bad_seq" {
+		o.t.Fatalf("барьер хозяина: %q", word)
+	}
+}
+
+// input — следующая по номеру строка ввода.
+func (o *ownerConn) input(line string) {
+	o.in++
+	putFrame(o.c, 'i', unit(o.in, []byte(line)))
 }
 
 // holdApp — держатель с fakeApp под хозяином owner в папке home; env — ещё окружение. Держателя запускает стенд: возврат — его строка о себе
 // и канал его выхода.
 func holdApp(t *testing.T, home, id, owner string, env ...string) (heldFile, <-chan struct{}) {
 	t.Helper()
-	cmd := exec.Command(self(), "hold", "--id", id, "--owner", owner, "--", self(), "app", "--pass", testKey)
+	h, exited, errText := holdWith(t, home, []string{"--id", id, "--owner", owner}, env...)
+	if h.Port == 0 {
+		t.Fatalf("держатель не написал о себе: %s", errText())
+	}
+	return h, exited
+}
+
+// holdWith — держатель с fakeApp и своими флагами; строки о себе нет — запись пустая, слова держателя — в его stderr.
+func holdWith(t *testing.T, home string, flags []string, env ...string) (heldFile, <-chan struct{}, func() string) {
+	t.Helper()
+	cmd := exec.Command(self(), append(append([]string{"hold"}, flags...), "--", self(), "app", "--pass", testKey)...)
 	cmd.Env = append(append(os.Environ(), "SB_HOME="+home, "SB_FLEET=home", "SB_MACHINE=win"), env...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err == nil {
 		err = cmd.Start()
@@ -959,10 +1336,8 @@ func holdApp(t *testing.T, home, id, owner string, env ...string) (heldFile, <-c
 	exited := make(chan struct{})
 	go func() { cmd.Wait(); close(exited) }()
 	var h heldFile
-	if err := json.Unmarshal([]byte(l), &h); err != nil {
-		t.Fatalf("держатель не написал о себе: %q", l)
-	}
-	return h, exited
+	json.Unmarshal([]byte(l), &h)
+	return h, exited, func() string { <-exited; return stderr.String() }
 }
 
 func dialHolder(h heldFile) (net.Conn, error) {

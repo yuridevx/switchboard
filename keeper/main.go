@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,11 +11,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"syscall"
+
+	"switchboard/keeper/files"
+	"switchboard/keeper/hold"
 )
 
-const usage = "keeper: run | install --base <https://адрес флота> | uninstall | hold … | version; у run и uninstall — --name <флот>"
+const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | hold … | version; у run, check и uninstall — --name <флот>"
 
 // build — номер сборки: его ставит сборка (-ldflags "-X main.build=412"); у файла, собранного руками, — 0.
 var build = "0"
@@ -34,18 +37,13 @@ func useName(args []string) ([]string, error) {
 			rest = append(rest, args[i])
 			continue
 		}
-		if i+1 >= len(args) || !simpleName(args[i+1]) {
+		if i+1 >= len(args) || !files.Name(args[i+1]) {
 			return nil, errors.New("--name <флот> — без путей")
 		}
 		fleetName = args[i+1]
 		i++
 	}
 	return rest, nil
-}
-
-// simpleName — имя годится в имя файла или папки: не пусто, без разделителей пути и без точки в начале.
-func simpleName(s string) bool {
-	return s != "" && !strings.ContainsAny(s, `/\:`) && !strings.HasPrefix(s, ".")
 }
 
 func serviceName() string { return "switchboard2-keeper-" + fleetName }
@@ -83,9 +81,21 @@ func main() {
 	case "version":
 		fmt.Println(build)
 	case "hold":
-		os.Exit(runHold(args))
+		hold.Version = build
+		os.Exit(hold.Run(args))
 	case "run":
 		os.Exit(runFleet(args))
+	case "check":
+		// проверка файла перед подменой: папка флота читается этой сборкой; одна строка JSON, код 0 или 1
+		var home string
+		if home, err = homeDir(); err == nil {
+			r := checkHome(home)
+			b, _ := json.Marshal(r)
+			fmt.Println(string(b))
+			if !r.Ok {
+				os.Exit(1)
+			}
+		}
 	case "install":
 		err = install(args)
 	case "uninstall":

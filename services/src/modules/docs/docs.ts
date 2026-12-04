@@ -9,10 +9,11 @@
 // Записи — объект на проект: документы с текстом последней версии, части, связи, журнал и версии (номер и хэш файла). Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
-  ANSWER_MAX, CALL_MS, docsChanged, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
-  type PlaceDef, type Ref, Refusal, type Say, under, type WordAt, within,
+  ANSWER_MAX, CALL_MS, changedWhat, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
+  type PlaceDef, type Ref, Refusal, under, within,
+  docList, docBook, docGrep, docGet, docLog, docStore, docSession, docRemove, docCheck, docSay,
 } from "@sb/protocol";
-import { log, type Ctx, type Env, type Module, type Outside } from "../../env.ts";
+import { log, type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as history, spoken } from "../analytics/contract.ts";
 import { definition, event, projectFor, worked } from "../factory/contract.ts";
@@ -157,7 +158,7 @@ async function open(ctx: Ctx, named?: string) {
 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 /** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они узнают сверкой (doc.session). */
-const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: docsChanged(project), trace: ctx.trace }, "host");
+const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("docs", project), trace: ctx.trace }, "host");
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
@@ -184,12 +185,16 @@ async function pageAt(env: Env, fleet: string, hash: string): Promise<Page | nul
   return got ? readPage(await got.text()) : null;
 }
 
-type Store = { callsign: string; doc: string; hash: string; size: number; why: string; words?: string; said?: { who: string; words: string }; word?: WordAt; yes?: string[] };
+/** Отказ записи: документ ушёл вперёд с версии, с которой взят файл. last — последняя версия, 0 — документа нет. */
+const stale = (doc: string, last: number, base?: number) =>
+  new Refusal("stale", last
+    ? `документ ${doc} ушёл вперёд: последняя версия — ${last}${base !== undefined ? `, а файл взят с версии ${base}` : ", её положили, пока шла эта запись"}. Версия не принята — чужая правка цела. Возьми заново: doc_take, перенеси свою правку в свежий файл и положи с base: ${last}`
+    : `документа ${doc} нет: его убрали, а файл взят с версии ${base}. Версия не принята. Нужен снова — положи как новый, без base`);
 
 export const docs: Module = {
   name: NAME,
-  handlers: {
-    async "doc.list"(i: { project?: string; place?: string; code?: string }, ctx) {
+  handlers: [
+    handle(docList, async (i, ctx) => {
       const { project, kinds, places, d } = await open(ctx, i.project);
       const b = await book(d);
       // документы о куске кода: ссылка на этот путь, папку выше или папку ниже — по местам, строкой той же формы, что в оглавлении
@@ -202,16 +207,16 @@ export const docs: Module = {
       return {
         index: [`# Документы о ${code}`, ...(at.length ? at.map((place) => `## ${title(place)}\n${found.filter((r) => r.place === place).map(docLine).join("\n")}`) : ["Документов со ссылкой на этот код нет."])].join("\n\n"),
       };
-    },
+    }),
 
     /** Реестр проекта целиком — экрану документов: документы, части и связи. */
-    async "doc.book"(i: { project?: string }, ctx) {
+    handle(docBook, async (i, ctx) => {
       const { d } = await open(ctx, i.project);
       const b = await book(d);
       return { docs: b.docs.map((r) => entity(b, r)), parts: b.parts.map((p) => part(b, p)), refs: b.refs.map(ref) };
-    },
+    }),
 
-    async "doc.grep"(i: { project?: string; pattern: string; place?: string; mode?: "lines" | "docs"; around?: number }, ctx) {
+    handle(docGrep, async (i, ctx) => {
       const { project, kinds, d } = await open(ctx, i.project);
       let re: RegExp;
       try { re = new RegExp(i.pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
@@ -247,9 +252,9 @@ export const docs: Module = {
       const cut = more.docs + more.hits > 0;
       ctx.after(history(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "doc_grep", session: ctx.who.addr, data: { project: project.id, pattern: i.pattern, ...(i.place !== undefined ? { place: i.place } : {}), mode: i.mode ?? "lines", docs: found.length + more.docs, hits, cut, trace: ctx.trace } }));
       return { found, ...(cut ? { more } : {}) };
-    },
+    }),
 
-    async "doc.get"(i: { project?: string; doc: string; rev?: number; from?: number; lines?: number }, ctx) {
+    handle(docGet, async (i, ctx) => {
       const { project, kinds, d } = await open(ctx, i.project);
       const b = await book(d), r = b.docs.find((x) => x.id === i.doc);
       if (!r) throw new Refusal("no_doc", `документа ${i.doc} у проекта ${project.id} нет`);
@@ -276,9 +281,9 @@ export const docs: Module = {
       if (!ctx.who.addr.includes("~")) ctx.after(history(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "doc_get", session: ctx.who.addr, data: { project: project.id, doc: r.id, from, ...(i.lines !== undefined ? { lines: i.lines } : {}), total: all.length, cut: to < end, trace: ctx.trace } }));
       // у прежней версии — её файл: по хэшу машина берёт его на диск
       return { doc: { ...entity(b, r), rev, hash }, md: all.slice(from - 1, to).join("\n"), total: all.length, ...(to < end ? { next: to + 1 } : {}) };
-    },
+    }),
 
-    async "doc.log"(i: { project?: string; place?: string; doc?: string; after?: number }, ctx) {
+    handle(docLog, async (i, ctx) => {
       const { d } = await open(ctx, i.project);
       type Row = { n: number; at: number; doc: string; part: string | null; who: string; what: LogWhat; text: string; words: string | null; session: string | null; rev: number | null; place: string | null };
       // читаются только строки после названной и только своего документа; номер последней строки — отдельным коротким запросом
@@ -293,9 +298,9 @@ export const docs: Module = {
         })),
         line: (last![0] as { n: number }).n,
       };
-    },
+    }),
 
-    async "doc.store"(i: Store, ctx) {
+    handle(docStore, async (i, ctx) => {
       const sessions = await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), project = sessions.find((s) => s.callsign === i.callsign)?.spec.project;
       if (!project) throw new Refusal("no_project", `сессия ${i.callsign} без проекта: документ кладёт сессия проекта`);
       const def = await definition(ctx.env, ctx.fleet, project), kinds = def?.kinds ?? [], places = def?.places ?? [];
@@ -309,6 +314,9 @@ export const docs: Module = {
       if (head.place && !places.some((x) => x.path === head.place)) throw new Refusal("bad_page", `места ${head.place} в уставе фабрики нет: места называет поле places`);
 
       const b = await book(d), was = b.docs.find((r) => r.id === i.doc), mine = b.parts.filter((x) => x.doc === i.doc);
+      // основание — версия, с которой сессия взяла файл: документ с тех пор ушёл вперёд — версия затёрла бы чужую правку
+      const last = was?.rev ?? 0;
+      if (i.base !== undefined && i.base !== last) throw stale(i.doc, last, i.base);
       const prev = was ? await d.first<{ body: string }>("SELECT body FROM doc WHERE id = ?", was.id) : null;
       // части страницы: имя, занятое частью другого документа, — показ той части, а не своя
       const foreign = (id: string) => b.parts.some((x) => x.id === id && x.doc !== i.doc);
@@ -324,7 +332,7 @@ export const docs: Module = {
       if (i.word && !cited) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${i.word.id} в разговоре сессии ${i.word.session}: закреплённое меняет его слово. Предложи замену — она будет ждать слова`);
       const spoke = cited ?? i.said;
       const said = spoke ? { who: spoke.who, words: quote && one(spoke.words).includes(quote) ? quote : spoke.words } : undefined;
-      const by = i.callsign, now = Date.now(), rev = (was?.rev ?? 0) + 1;
+      const by = i.callsign, now = Date.now(), rev = last + 1;
       if (i.yes?.length && !said) throw new Refusal("no_word", "поле yes закрепляет предложения словом человека: нужна пометка word и его сообщение в идущем ходе");
       const lost = held.filter((x) => !onPage.has(x.id)), changed = held.filter((x) => onPage.has(x.id) && !same(onPage.get(x.id)!.words, x.text));
       // текст страницы без мест частей: по нему видно, тронуты ли слова документа, закреплённого целиком
@@ -421,8 +429,9 @@ export const docs: Module = {
       const quality = p.meta[HEAD.quality] !== undefined && p.meta[HEAD.quality] !== "" ? Number(p.meta[HEAD.quality]) : null;
       ops.push(
         [
-          "INSERT INTO doc (id, place, kind, title, about, tags, state, quality, page, at, note, made, rev, notes, hash, body, work) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) " +
-            "ON CONFLICT (id) DO UPDATE SET place = ?2, kind = ?3, title = ?4, about = ?5, tags = ?6, state = ?7, quality = ?8, page = ?9, at = ?10, note = ?11, made = ?12, rev = ?13, notes = ?14, hash = ?15, body = ?16, work = ?17",
+          // новый документ встаёт строкой, которой ещё нет: вторая запись того же нового документа пачку не пройдёт
+          "INSERT INTO doc (id, place, kind, title, about, tags, state, quality, page, at, note, made, rev, notes, hash, body, work) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)" +
+            (was ? " ON CONFLICT (id) DO UPDATE SET place = ?2, kind = ?3, title = ?4, about = ?5, tags = ?6, state = ?7, quality = ?8, page = ?9, at = ?10, note = ?11, made = ?12, rev = ?13, notes = ?14, hash = ?15, body = ?16, work = ?17" : ""),
           i.doc, head.place, head.kind, head.title, head.about, tags.length ? JSON.stringify(tags) : null, state, Number.isFinite(quality) ? quality : null, page, now, p.meta[HEAD.note] || null,
           made ? JSON.stringify(made) : null, rev, notes.length ? JSON.stringify(notes) : null, i.hash, p.body, p.work,
         ],
@@ -432,18 +441,26 @@ export const docs: Module = {
         ...to.map((dest): Op => ["INSERT INTO refs (src, dest) VALUES (?, ?)", i.doc, dest]),
         line(now, { doc: i.doc, who: by, what: "drew", text: i.why, words: said?.words ?? i.words, session, rev }),
       );
-      // страница встаёт на адрес проекта раньше записи: запись без страницы человеку показать нечего
+      // версию принимает реестр: номер версии у документа один, пачка — всё или ничего. Не прошла, а документ за время записи
+      // ушёл вперёд — с того же основания успела другая запись: отказ тем же словом, что по названному основанию
+      try {
+        await d.batch(ops);
+      } catch (e) {
+        const ahead = (await d.first<{ rev: number }>("SELECT rev FROM doc WHERE id = ?", i.doc))?.rev ?? 0;
+        if (ahead === last) throw e;
+        throw stale(i.doc, ahead);
+      }
+      // страница встаёт на адрес после записи реестра: на адресе — файл принятой версии, отказ записи его не трогает
       await placePage(ctx.env, ctx.fleet, { name: docsSite(project), project, path: page, hash: i.hash, size: i.size, by });
-      await d.batch(ops);
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
       // «документ положен» — событие работы автора: правила-проверки проекта дают версию своим проверяющим; замечания придут автору
       await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, key: i.doc, kind: head.kind, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
       return { rev, notes: [...notes, ...queue] };
-    },
+    }),
 
-    async "doc.session"(i: { project?: string; tags?: string[] }, ctx) {
+    handle(docSession, async (i, ctx) => {
       const { project, def, kinds, places, d } = await open(ctx, i.project);
       const b = await book(d), dict = def?.tags ?? [], known = new Set(dict.map((t) => t.name));
       const mine = (i.tags ?? []).filter((t) => known.has(t)), unknown = (i.tags ?? []).filter((t) => !known.has(t));
@@ -472,9 +489,9 @@ export const docs: Module = {
       }
       if (index.length) index.unshift({ text: `# Документы проекта «${project.name}»\nИндекс: где что лежит и что несёт. Текст документа — doc_get, оглавление места — doc_list {place}.` });
       return { prompt, skills, index, unknown };
-    },
+    }),
 
-    async "doc.remove"(i: { project?: string; doc: string }, ctx) {
+    handle(docRemove, async (i, ctx) => {
       const { project, d } = await open(ctx, i.project);
       const [was, held] = await d.batch([["SELECT title FROM doc WHERE id = ?", i.doc], ["SELECT id, state FROM parts WHERE doc = ?", i.doc]]);
       if (!was![0]) throw new Refusal("no_doc", `документа ${i.doc} нет`);
@@ -488,9 +505,9 @@ export const docs: Module = {
       ctx.log.info("документ убран", { project: project.id, doc: i.doc, by: ctx.who.addr });
       await told(ctx, project.id);
       return {};
-    },
+    }),
 
-    async "doc.check"(i: { project?: string; part: string; state: "ok" | "bad"; note?: string }, ctx) {
+    handle(docCheck, async (i, ctx) => {
       const { project, d } = await open(ctx, i.project);
       const p = await d.first<PartRow>("SELECT * FROM parts WHERE id = ?", i.part);
       if (!p || !fixed(p)) throw new Refusal("no_part", `закреплённой части ${i.part} нет`);
@@ -505,9 +522,9 @@ export const docs: Module = {
       // исход проверки — тоже новость: нарушенную часть подписанные сессии узнают заметкой
       await told(ctx, project.id);
       return {};
-    },
+    }),
 
-    async "doc.say"(i: { project?: string; says: Array<{ part?: string; doc?: string; word: Say }> }, ctx) {
+    handle(docSay, async (i, ctx) => {
       if (kindOf(ctx.who.addr) !== "device") throw new Refusal("no_word", "закрепляет и снимает человек: со своего устройства — у секции страницы, а через сессию — сообщением ей (она положит документ по слову)");
       const { project, d } = await open(ctx, i.project);
       const b = await book(d), now = Date.now(), who = ctx.who.person, ops: Op[] = [], fix: PartRow[] = [];
@@ -540,8 +557,8 @@ export const docs: Module = {
       await told(ctx, project.id);
       ctx.log.info("слово человека о документах", { project: project.id, who, says: i.says.length, fixed: fix.length, ...(ticket ? { ticket } : {}) });
       return { ...(ticket ? { ticket } : {}) };
-    },
-  },
+    }),
+  ],
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { PING_MS, socketLink } from "./client.ts";
-import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { httpTransport, PING_MS, socketLink } from "./client.ts";
+import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
+import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -20,8 +21,57 @@ describe("protocol", () => {
     expect(ok("1", { a: 1 })).toEqual({ type: "reply", id: "1", ok: true, result: { a: 1 } });
     expect(fail("1", "offline")).toEqual({ type: "reply", id: "1", ok: false, error: "offline" });
   });
+  it("служба по адресу — хозяин её запросов; не служба — null", () => {
+    expect(serviceOf(".prefs")).toBe("prefs");
+    expect(serviceOf(".fleet")).toBe("fleet");
+    for (const a of ["site@laptop", "@laptop", "~a@b.c", "pult~a@b.c", ".keeper@laptop", "prefs", 5]) expect(serviceOf(a)).toBeNull();
+  });
+  it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
+    expect(changed.owner).toBe("platform");
+    expect(changed.payload.safeParse({}).success).toBe(true);
+    // всё, что шлют службы: настройка по ключу, документы проекта, ключи, репозитории профилей, правила переписывания
+    const sent = { "pref/proxy.rules": { kind: "pref", name: "proxy.rules" }, "pref/labels": { kind: "pref", name: "labels" }, "docs/site": { kind: "docs", name: "site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
+    expect([changedWhat("pref", "proxy.rules"), changedWhat("pref", "labels"), changedWhat("docs", "site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    for (const [what, kind] of Object.entries(sent)) {
+      expect(changedKind(what)).toEqual(kind);
+      expect(changed.payload.safeParse({ what }).success).toBe(true);
+    }
+    // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
+    for (const bad of ["names", "proxy.rules", "plan", "pref", "pref/", "docs", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
+    for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
+    // хозяин каждого вида — хозяин запросов договора
+    const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
+    for (const k of Object.values(CHANGED)) expect(owners).toContain(k.owner);
+  });
+  it("uses запроса называет существующих хозяев запросов, не себя", () => {
+    const requests = contract.all().filter((d) => d.kind === "request");
+    const owners = new Set(requests.map((d) => d.owner));
+    const using = requests.filter((d) => d.uses);
+    expect(using.map((d) => d.name).sort()).toEqual(["analytics.query", "doc.book", "doc.get", "doc.list", "doc.session", "strategy.get"]);
+    for (const d of using) for (const u of d.uses!) {
+      expect(owners, `${d.name}: uses ${u}`).toContain(u);
+      expect(u).not.toBe(d.owner);
+    }
+  });
   it("у имени один хозяин: второе объявление падает", () => {
     expect(() => request("session.open", { owner: "x", target: "machine", input: z.object({}), output: z.object({}) })).toThrow(/session.open уже у host/);
+  });
+  it("служебные записи флота — у хозяев: чтение без записи, запись — админу с устройства, инструмента сессиям нет", () => {
+    const owners = { repos: "github", rewrite: "rewrite", alerts: "obs", prices: "analytics" };
+    for (const [name, owner] of Object.entries(owners)) {
+      expect(contract.request(name + ".get")).toMatchObject({ owner, target: "service", reads: true });
+      expect(contract.request(name + ".set")).toMatchObject({ owner, target: "service", admin: true, deviceOnly: true });
+      for (const d of [contract.request(name + ".get")!, contract.request(name + ".set")!]) expect(d.tool).toBeUndefined();
+    }
+    const set = (name: string, input: unknown) => contract.request(name)!.input.safeParse(input).success;
+    expect(set("repos.set", { repos: ["yuridevx/switchboard"] })).toBe(true);
+    for (const bad of ["switchboard", "a/b/c", "a/..", "a b/c"]) expect(set("repos.set", { repos: [bad] })).toBe(false);
+    expect(set("alerts.set", { min: 1, to: ["~a@b.c"], offline: 0, failed: false })).toBe(true);
+    for (const bad of [{ min: 0 }, { offline: -1 }, { to: ["site@laptop"] }]) expect(set("alerts.set", bad)).toBe(false);
+    expect(set("prices.set", { prices: { "claude-opus-5-5": { input: 5, cacheRead: 0.5 } } })).toBe(true);
+    expect(set("prices.set", { prices: { m: { input: "5" } } })).toBe(false);
+    expect(set("rewrite.set", { rules: [{ name: "r", scopes: ["system"], kind: "literal", unit: "match", action: "delete", pattern: "x" }] })).toBe(true);
+    expect(set("rewrite.set", { rules: [{ name: "r", scopes: [], kind: "literal", unit: "match", action: "delete", pattern: "x" }] })).toBe(false);
   });
   it("инструменты — запросы с описанием для модели", () => {
     const tools = contract.tools().map((d) => d.name);
@@ -37,7 +87,7 @@ describe("protocol", () => {
     const seen: unknown[] = [];
     const t: Transport = {
       call: async (f) => (seen.push(f), f.to === "@gone" ? fail(f.id!, "offline", "машина не на связи") : ok(f.id!, { callsign: "site@laptop" })),
-      open: () => ({ send() {}, close() {} }),
+      open: () => ({ send: () => true, close() {} }),
     };
     const api = createApi(t);
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/p" } })).resolves.toEqual({ callsign: "site@laptop" });
@@ -128,6 +178,17 @@ describe("инструменты: одна таблица для страниц�
     const call = contract.request("session.call")!;
     expect(call.input.safeParse({ to: "a@b", method: "rewindFiles" }).success).toBe(false);
     for (const method of TOOL_METHODS) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(true);
+  });
+  // чьё: тикет «session.call: форма ответа по методу»
+  it("session.call: у каждого метода входа — форма ответа; методов 17, сведений о разговоре и заголовка среди них нет", () => {
+    const methods = Object.keys(CALL_REPLY) as SdkMethod[];
+    const input = contract.request("session.call")!.input;
+    expect(methods).toHaveLength(17);
+    for (const method of methods) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(true);
+    for (const method of TOOL_METHODS) expect(methods).toContain(method);
+    for (const method of ["renameSession", "getSessionInfo"]) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(false);
+    // семь действий без данных — одна пустая форма; у действия с данными пустой ответ форму не проходит
+    expect(methods.filter((m) => CALL_REPLY[m].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "reload", "sideQuestion", "taskStop", "tasks"]);
   });
   // слово пользователя 16 нояб.: ping раз в 10 с у всех компонентов — молчаливый обрыв (сеть не подтверждает, закрытия нет) виден за 20 с
   it("молчаливый обрыв: ping каждые 10 с, pong держит соединение; без единого сообщения до следующего ping — «нет связи» и новое соединение", () => {
@@ -284,5 +345,121 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
+  });
+});
+
+describe("соединение: пауза, кадр без связи, слова закрытия", () => {
+  type Sock = { on: Record<string, (e: any) => void>; sent: string[] };
+  const sockets = () => {
+    const made: Sock[] = [];
+    class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+    return { made, WS: WS as never };
+  };
+
+  it("вход закрывает каждое соединение сразу за открытием: паузы растут 0,5 → 1 → 2 с; кадр сервера возвращает отсчёт к началу", () => {
+    vi.useFakeTimers();
+    const half = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      for (let i = 0; i < 3; i++) {
+        made[i]!.on.open!({});
+        made[i]!.on.close!({ reason: "bad_frame" });
+        vi.advanceTimersByTime(pauses[i]!);
+      }
+      expect(pauses).toEqual([500, 1000, 2000]);
+      made[3]!.on.open!({});
+      made[3]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
+      made[3]!.on.close!({});
+      expect(pauses[3]).toBe(500);
+    } finally {
+      half.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("кадр без связи не уходит: send отвечает false, после переподключения серверу он не приходит", () => {
+    vi.useFakeTimers();
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      made[0]!.on.open!({});
+      expect(link.send({ type: "a" })).toBe(true);
+      made[0]!.on.close!({});
+      expect(link.send({ type: "lost" })).toBe(false);
+      vi.advanceTimersByTime(pauses[0]!);
+      made[1]!.on.open!({});
+      expect(made[1]!.sent.map((t) => JSON.parse(t).type)).toEqual(["hello"]);
+      expect(link.send({ type: "b" })).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("слова закрытия — одна таблица: «не переподключаться» выводится из неё, клиент останавливается ровно на этих словах", () => {
+    expect(STOP_WORDS).toEqual(["bad_key", "revoked", "forbidden", "proto", "replaced"]);
+    vi.useFakeTimers();
+    try {
+      for (const word of Object.keys(CLOSE_WORDS) as Array<keyof typeof CLOSE_WORDS>) {
+        const { made, WS } = sockets(), states: string[] = [];
+        const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (s) => states.push(s), WebSocket: WS });
+        made[0]!.on.open!({});
+        made[0]!.on.close!({ reason: word });
+        expect(states.includes("stopped"), word).toBe(CLOSE_WORDS[word].stop);
+        link.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("провод: отказы словом", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  const call = (net: unknown) => httpTransport({ base: "http://x", key: "f:1:s", fetch: net as never }).call(frame);
+
+  it("вход ответил не кадром — отказ bad_frame с кодом HTTP", async () => {
+    expect(await call(async () => ({ status: 502, text: async () => "<html>Bad Gateway</html>" }))).toMatchObject({ type: "reply", id: "r1", ok: false, error: "bad_frame", why: expect.stringContaining("502"), trace: "t1" });
+    expect(await call(async () => ({ status: 200, text: async () => JSON.stringify({ type: "roster" }) }))).toMatchObject({ ok: false, error: "bad_frame" });
+  });
+
+  it("сеть упала — отказ offline с причиной", async () => {
+    expect(await call(async () => { throw new TypeError("fetch failed"); })).toMatchObject({ type: "reply", id: "r1", ok: false, error: "offline", why: "fetch failed", trace: "t1" });
+  });
+});
+
+// устав: «у всех операций должен быть лимит» — предел на весь вызов POST /call вместе с чтением тела, по пределу запрос снят
+describe("провод: предел на весь вызов с отменой запроса", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  /** Ход вызова под часами теста: ответ, если вызов кончился к пределу. */
+  async function atLimit(net: typeof fetch) {
+    let got: unknown;
+    void httpTransport({ base: "http://x", key: "f:1:s", fetch: net }).call(frame).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(CALL_MS);
+    return got;
+  }
+
+  it("заголовки не пришли к пределу: запрос отменён, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), new Promise(() => {}))) as never);
+      expect(got).toMatchObject({ type: "reply", id: "r1", ok: false, error: "timeout", trace: "t1" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("заголовки пришли, тело не кончилось: к пределу чтение отменено, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit((async (_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), { status: 200, text: () => new Promise(() => {}) })) as never);
+      expect(got).toMatchObject({ ok: false, error: "timeout" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

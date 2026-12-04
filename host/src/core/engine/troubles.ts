@@ -22,7 +22,7 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
   /** Итог хода: подтип ошибки — сбой и при is_error: false. Ход, прерванный человеком, — не беда: итог сам называет прерывание. */
   result(m) {
     if (m.subtype === "success" && !m.is_error) return [];
-    if (m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools") return [{ level: "info", msg: "sdk.result", word: "interrupted", why: "ход прерван" }];
+    if (m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools") return [{ level: "info", msg: "sdk.result", stop: true, word: "interrupted", why: "ход прерван" }];
     const said = [TURN_LIMITS[m.subtype], first(m.errors?.[0] ?? m.result)].filter(Boolean).join(" — ");
     return [{ level: "error", msg: "sdk.result", word: m.startup_failure_reason ?? (m.subtype === "success" ? "is_error" : m.subtype), why: `ход остановлен: ${said || "причина не названа"}` }];
   },

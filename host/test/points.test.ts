@@ -108,6 +108,23 @@ describe("точки ядра: от хука Claude SDK до модуля и о�
     expect(out.slice(0, -1).map((o) => o.hookSpecificOutput.additionalContext)).toEqual(pages.slice(0, slots - 1));
     expect(out.at(-1)!.hookSpecificOutput.additionalContext).toBe(pages.slice(slots - 1).join("\n\n"));
   });
+
+  // чьё: факт — тикет pmx6r0757-74: событие оборвалось на третьем обработчике из семи, следующее событие получало тексты прошлого
+  it("событие оборвалось, не дойдя до всех обработчиков: следующее событие спрашивает точку заново и отдаёт свои тексты", async () => {
+    const says = { turn: ["первая А", "первая Б", "первая В", "первая Г"] };
+    const a = probe("probe", says);
+    st = await stand({ modules: [a.module] });
+    const { q } = await st.open("site");
+    const handlers = (q.options.hooks as unknown as Record<string, Array<{ hooks: Array<(input: unknown, id: undefined, o: { signal: AbortSignal }) => Promise<unknown>> }>>).UserPromptSubmit!;
+    const call = (n: number) => handlers[n]!.hooks[0]!({ hook_event_name: "UserPromptSubmit", prompt: "привет" }, undefined, { signal: new AbortController().signal });
+    // первое событие: дошли три обработчика из всех
+    expect(await Promise.all([call(0), call(1), call(2)])).toEqual(["первая А", "первая Б", "первая В"].map((x) => added("UserPromptSubmit", x)));
+    expect(a.seen).toEqual([["turn"]]);
+    // новое событие: его обработчики отдают тексты нового события, точку спросили второй раз — и один раз на всё событие
+    says.turn = ["вторая А", "вторая Б"];
+    expect(said(await Promise.all(handlers.map((_, n) => call(n))))).toEqual(["вторая А", "вторая Б"].map((x) => added("UserPromptSubmit", x)));
+    expect(a.seen).toEqual([["turn"], ["turn"]]);
+  });
 });
 
 describe("точки ядра: ядро сводит точки модулей", () => {

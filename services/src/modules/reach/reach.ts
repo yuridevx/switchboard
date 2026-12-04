@@ -1,8 +1,8 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, type Frame, kindOf, type Logger, newId, Refusal, sha256hex } from "@sb/protocol";
-import { outbound } from "../../env.ts";
+import { CALL_MS, errFields, type Frame, kindOf, type Logger, newId, Refusal, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
 import { type Db, records } from "../../records.ts";
@@ -335,18 +335,18 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
 
 export const reach: Module = {
   name: NAME,
-  handlers: {
-    async "reach.send"(i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; force?: boolean; ask?: string; options?: string[] }, ctx) {
+  handlers: [
+    handle(reachSend, async (i, ctx) => {
       // позывной сессии, которая пишет человеку, ставит служба по пропуску: ответ человека из Telegram вернётся в эту сессию, называть себя модели не нужно
       return sendTo(ctx, { ...i, ...(i.callsign === undefined && kindOf(ctx.who.addr) === "session" ? { callsign: ctx.who.addr } : {}) });
-    },
+    }),
 
-    async "reach.key"(_i, ctx) {
+    handle(reachKey, async (_i, ctx) => {
       if (!ctx.env.VAPID_PRIVATE) throw new Refusal("no_vapid", "ключ веб-пуша не задан");
       return { key: publicKey(JSON.parse(ctx.env.VAPID_PRIVATE)) };
-    },
+    }),
 
-    async "reach.subscribe"(i: { endpoint: string; p256dh: string; auth: string; label?: string }, ctx) {
+    handle(reachSubscribe, async (i, ctx) => {
       if (!i.endpoint.startsWith("https://") || !URL.canParse(i.endpoint)) throw new Refusal("bad_input", "в подписке нет https-адреса");
       if (!B64U.test(i.p256dh) || !B64U.test(i.auth) || unb64u(i.p256dh).length !== 65 || unb64u(i.auth).length !== 16) throw new Refusal("bad_input", "ключи подписки не того вида");
       const id = "wp" + (await sha256hex(i.endpoint)).slice(0, 20);
@@ -355,14 +355,14 @@ export const reach: Module = {
         id, ctx.who.person, i.label ?? null, Date.now(), ctx.who.kid, i.endpoint, i.p256dh, i.auth,
       );
       return { id };
-    },
+    }),
 
-    async "reach.devices"(_i, ctx) {
+    handle(reachDevices, async (_i, ctx) => {
       const rows = await db(ctx.env, ctx.fleet).all<Device>("SELECT * FROM devices WHERE person = ? ORDER BY at", ctx.who.person);
       return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, person: x.person, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}) })) };
-    },
+    }),
 
-    async "reach.remove"(i: { device: string }, ctx) {
+    handle(reachRemove, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const dev = await d.first<Device>("SELECT * FROM devices WHERE id = ?", i.device);
       if (!dev || (dev.person !== ctx.who.person && !ctx.who.admin)) throw new Refusal("not_found", "такого устройства у вас нет");
@@ -371,10 +371,10 @@ export const reach: Module = {
         ...(dev.chat != null ? ([["DELETE FROM tg WHERE chat = ?", dev.chat], ["DELETE FROM threads WHERE chat = ?", dev.chat], ["DELETE FROM sent WHERE chat = ?", dev.chat]] as [string, number][]) : []),
       ]);
       return {};
-    },
+    }),
 
     /** Код привязки чата: человек шлёт его боту, чат становится его устройством. Код живёт сутки. */
-    async "reach.telegram"(_i, ctx) {
+    handle(reachTelegram, async (_i, ctx) => {
       const b = await botOf(ctx.env, ctx.fleet);
       if (!b) throw new Refusal("no_telegram", "бот Telegram не подключён");
       const code = `${ctx.fleet}-${newId()}`;
@@ -383,10 +383,10 @@ export const reach: Module = {
         ["INSERT INTO codes (code, person, kid, at) VALUES (?, ?, ?, ?)", code, ctx.who.person, ctx.who.kid, Date.now()],
       ]);
       return { code, bot: b.name };
-    },
+    }),
 
     /** Бот флота: токен проверяется у Telegram, вебхук ставится на адрес этого флота. token null — отключить. Без полей — состояние. */
-    async "reach.bot"(i: { token?: string | null }, ctx) {
+    handle(reachBot, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const was = await botOf(ctx.env, ctx.fleet);
       if (i.token === undefined) return was ? { bot: was.name, on: true } : { on: false };
@@ -401,6 +401,6 @@ export const reach: Module = {
       if (!hook.ok) throw new Refusal("bad_token", `Telegram не поставил вебхук: ${hook.description}`);
       await d.run("INSERT OR REPLACE INTO bot (one, token, name) VALUES (1, ?, ?)", i.token, me.result.username);
       return { bot: me.result.username, on: true };
-    },
-  },
+    }),
+  ],
 };

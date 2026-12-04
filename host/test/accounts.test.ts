@@ -129,21 +129,21 @@ async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) 
   st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
   st.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
   /** limits — окна аккаунта, которые знает флот (служба ключей); order — ручной порядок траты; routes — подключения проектов;
-   *  tokens — что служба ключей отдаёт за аккаунт Antigravity: токен доступа и его срок */
-  const names: { list: string[]; limits: Record<string, Array<{ name: string; used: number; resets?: number; at: number }>>; order?: string[]; routes?: Route[]; tokens: Record<string, { value: string; until?: number }> } = {
-    list: Object.keys(all), limits: {}, ...(o.order ? { order: o.order } : {}), ...(o.routes ? { routes: o.routes } : {}),
+   *  tokens — что служба ключей отдаёт за аккаунт: токен доступа и его срок (у аккаунта Claude без записи — tok-имя); tails — хвост значения в списке ключей */
+  const names: { list: string[]; tails: Record<string, string>; limits: Record<string, Array<{ name: string; used: number; resets?: number; at: number }>>; order?: string[]; routes?: Route[]; tokens: Record<string, { value: string; until?: number }> } = {
+    list: Object.keys(all), tails: {}, limits: {}, ...(o.order ? { order: o.order } : {}), ...(o.routes ? { routes: o.routes } : {}),
     tokens: Object.fromEntries(Object.keys(agy).map((n) => [n, { value: `tok-${n}`, ...(o.until ? { until: o.until } : {}) }])),
   };
   st.services.handlers["keys.list"] = () => ({
     keys: [
-      ...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail", channels: channels(all[n] ?? {}), ...(all[n]?.strategy ? { strategy: all[n]!.strategy } : {}), ...(all[n]?.paid ? { paid: all[n]!.paid } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
+      ...names.list.map((n) => ({ name: n, protocol: "claude", at: 1, tail: names.tails[n] ?? "tail", channels: channels(all[n] ?? {}), ...(all[n]?.strategy ? { strategy: all[n]!.strategy } : {}), ...(all[n]?.paid ? { paid: all[n]!.paid } : {}), ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
       ...Object.keys(agy).map((n) => ({ name: n, protocol: "gemini", at: 1, tail: "tail", ...(names.limits[n] ? { limits: names.limits[n] } : {}) })),
       { name: "orca", protocol: "anthropic", base: api.url, at: 1, tail: "orca" },
     ],
     ...(names.order ? { order: names.order } : {}), ...(names.routes ? { routes: names.routes } : {}),
   });
   st.services.handlers["keys.value"] = (f: any) =>
-    f.name === "orca" ? { value: "sk-orca", protocol: "anthropic", base: api.url } : names.tokens[f.name] ? { ...names.tokens[f.name], protocol: "gemini", base: api.url } : { value: `tok-${f.name}`, protocol: "claude", base: api.url };
+    f.name === "orca" ? { value: "sk-orca", protocol: "anthropic", base: api.url } : names.tokens[f.name] ? { ...names.tokens[f.name], protocol: names.list.includes(f.name) ? "claude" : "gemini", base: api.url } : { value: `tok-${f.name}`, protocol: "claude", base: api.url };
   st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : f.name === "gemini" ? AGY : ORCA });
   st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   return { ...api, names };
@@ -486,6 +486,24 @@ describe("отказы Claude", () => {
     expect(journal("call")).toMatchObject([{ status: 429, kind: "throttle" }, { status: 200 }]);
   });
 
+  // чьё: карточка hosta-proxy-12 — имя модели маршрута уходит на каждом проходе вызова
+  it("вызов с чужим именем модели: после короткой паузы повтор на том же аккаунте несёт имя модели маршрута", async () => {
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } }, (_hit, n) => (n === 1 ? { status: 429, headers: { "retry-after": "20" } } : {}));
+    const { s } = await st!.open("site", claude());
+    const answer = call(s.rec.sessionId, "gpt-чужая");
+    await until(() => st!.clock.pending().includes(20_000), "прокси ждёт 20 с по часам");
+    st!.clock.advance(20_000);
+    expect((await answer).status).toBe(200);
+    expect(api.hits.map((h) => [h.account, h.model])).toEqual([[A, FABLE], [A, FABLE]]);
+  });
+
+  it("вызов с чужим именем модели: после отказа токена вызов на следующем аккаунте несёт имя модели маршрута", async () => {
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } }, (hit) => (hit.account === A ? { status: 401 } : {}));
+    const { s } = await st!.open("site", claude());
+    expect((await call(s.rec.sessionId, "gpt-чужая")).status).toBe(200);
+    expect(api.hits.map((h) => [h.account, h.model])).toEqual([[A, FABLE], [B, FABLE]]);
+  });
+
   // чьё: факт документации — негодный токен; происшествие — событие правилу входа «account» в проекте сессии (дизайн «Фабрика»)
   it("Claude ответил, что токен не годен — аккаунт выбыл из выбора с причиной, сессия перешла на следующий, происшествие", async () => {
     const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } }, (hit) => (hit.account === A ? { status: 401 } : {}));
@@ -497,6 +515,75 @@ describe("отказы Claude", () => {
     expect(journal("account.token")).toMatchObject([{ account: A, level: "error" }]);
     await until(() => raised.length === 1, "событие об аккаунте");
     expect(raised[0]).toMatchObject({ project: "site", on: "account", key: A });
+  });
+
+  // чьё: слово совета потока «Посредник и ключи» — отказ в одном токене не срывает чтение остальных; вход умер — аккаунт выбыл с причиной, как ключ провайдера
+  it("служба ключей отказала в токене одного аккаунта — остальные прочитаны: запись аккаунтов обновлена, сессия идёт на втором, первый выбыл с причиной", async () => {
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } });
+    const plain = st!.services.handlers["keys.value"]!;
+    st!.services.handlers["keys.value"] = (f: any) => {
+      if (f.name === A) throw Object.assign(new Error(`${A}: вход не принят`), { word: "bad_token" });
+      return plain(f);
+    };
+    // флот увидел новое окно B: запись машины возьмёт его, только если чтение аккаунтов дошло до записи
+    api.names.limits[B] = [{ name: "seven_day", used: 0.5, resets: T0 + 90 * HOUR, at: T0 + 1 }];
+    await rekey(() => journal("account.token").length === 1, "отказ в токене A в журнале");
+    const asked = () => st!.services.of("keys.value").filter((f: any) => f.name === A).length;
+    const n = asked();
+    const { s } = await st!.open("site", { ...claude(), project: "site" });
+    expect((await call(s.rec.sessionId)).status).toBe(200);
+    expect(api.hits.map((h) => h.account)).toEqual([B]);
+    expect(row().account).toBe(B);
+    expect(stored()[B]!.limits.seven_day).toMatchObject({ used: 0.5 });
+    expect((await listed()).find((a) => a.name === A)).toMatchObject({ ok: false, why: "вход не принят" });
+    expect(journal("account.token")).toMatchObject([{ account: A, level: "error", word: "bad_token" }]);
+    // умерший вход не спрашивается на каждом чтении: список аккаунтов выше читал их заново — вопроса о токене A не было
+    expect(asked()).toBe(n);
+  });
+
+  // чьё: правило владельца «данные флота меняются — без слепков»: токен в памяти машины узнаёт о замене по хвосту значения в списке ключей
+  it("токен аккаунта заменён, кадр «ключи изменились» не дошёл — чтение аккаунтов видит новый хвост и берёт токен заново: вызов идёт новым токеном", async () => {
+    let replaced = false;
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 } }, (hit) => (replaced && hit.account === A ? { status: 401 } : {}));
+    const { s } = await st!.open("site", { ...claude(), project: "site" });
+    expect((await call(s.rec.sessionId)).status).toBe(200);
+    replaced = true;
+    api.names.tokens[A] = { value: `tok-${A}-2` };
+    api.names.tails[A] = "tail-2";
+    // список аккаунтов читает их у службы ключей заново — тем же чтением, что обход
+    await listed();
+    expect((await call(s.rec.sessionId)).status).toBe(200);
+    expect(api.hits.filter((h) => h.path.startsWith("/v1/messages")).at(-1)!.headers.authorization).toBe(`Bearer tok-${A}-2`);
+    expect(journal("account.token")).toEqual([]);
+    expect((await listed()).find((a) => a.name === A)).toMatchObject({ ok: true });
+  });
+
+  // чьё: правило владельца «без слепков» — чтение, начатое до смены ключей, несёт прежний токен и в память его не кладёт
+  it("кадр «ключи изменились» пришёл, пока идёт чтение аккаунтов — в памяти токен нового чтения, прежнее своего не записало", async () => {
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 } });
+    const { s } = await st!.open("site", claude());
+    expect((await call(s.rec.sessionId)).status).toBe(200);
+    let read = () => {};
+    const gate = new Promise<void>((r) => (read = r));
+    const plain = st!.services.handlers["keys.value"]!;
+    let first = true;
+    st!.services.handlers["keys.value"] = async (f: any) => {
+      if (f.name !== A || !first) return plain(f);
+      first = false;
+      const old = plain(f);
+      await gate;
+      return old;
+    };
+    const asked = () => st!.services.of("keys.value").filter((f: any) => f.name === A).length;
+    const n = asked();
+    st!.link.deliver({ type: "changed", what: "keys" });
+    await until(() => asked() === n + 1, "первое чтение спросило токен A");
+    api.names.tokens[A] = { value: `tok-${A}-2` };
+    st!.link.deliver({ type: "changed", what: "keys" });
+    await until(() => asked() === n + 2, "чтение после второго кадра спросило токен A");
+    read();
+    expect((await call(s.rec.sessionId)).status).toBe(200);
+    expect(api.hits.at(-1)!.headers.authorization).toBe(`Bearer tok-${A}-2`);
   });
 
   // чьё: код — сессия ждёт сброса и продолжает сама
@@ -534,6 +621,18 @@ describe("провайдеры и модели", () => {
     expect(api.hits.map((h) => [h.headers["x-api-key"], h.model])).toEqual([["sk-orca", "qwen-3.5-coder"], ["sk-orca", "qwen-3.5-coder"]]);
     expect(row().account).toBeUndefined();
     expect(journal("call")).toMatchObject([{ key: "orca", status: 200 }, { key: "orca", status: 200 }]);
+  });
+
+  // чьё: правило владельца «без слепков» — кадр «ключи изменились» мог пройти, пока связи не было
+  it("связь с флотом восстановилась — значение ключа провайдера читается заново: вызов идёт новым значением", async () => {
+    const api = await fleet({ [A]: {} });
+    const { s } = await st!.open("site", { key: "orca", model: "qwen-3.5-coder" });
+    expect((await call(s.rec.sessionId, "qwen-3.5-coder")).status).toBe(200);
+    const plain = st!.services.handlers["keys.value"]!;
+    st!.services.handlers["keys.value"] = (f: any) => (f.name === "orca" ? { ...(plain(f) as object), value: "sk-orca-2" } : plain(f));
+    st!.link.deliver({ type: "hello.ok" });
+    expect((await call(s.rec.sessionId, "qwen-3.5-coder")).status).toBe(200);
+    expect(api.hits.map((h) => h.headers["x-api-key"] ?? h.headers.authorization)).toEqual(["sk-orca", "sk-orca-2"]);
   });
 
   // чьё: факт — случай 16 нояб.: 14 отказов провайдера в журнале машины без причины, человек видел только «Stop hook error»

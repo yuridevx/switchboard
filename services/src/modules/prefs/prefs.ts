@@ -1,5 +1,5 @@
 // Настройки: свои (область me) и общие записи флота (область fleet). Запись в общие — машины получают кадр «изменилось».
-import { kindOf, memberPref, Refusal } from "@sb/protocol";
+import { changedWhat, kindOf, memberPref, Refusal } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { records } from "../../records.ts";
 
@@ -45,7 +45,7 @@ export const prefs: Module = {
         );
       } else if (i.value === null) await d.run("DELETE FROM prefs WHERE scope = ? AND name = ?", scope, i.name);
       else await d.run("INSERT OR REPLACE INTO prefs (scope, name, value) VALUES (?, ?, ?)", scope, i.name, JSON.stringify(i.value));
-      if (i.scope === "fleet") await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: i.name, trace: ctx.trace }, "host");
+      if (i.scope === "fleet") await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("pref", i.name), trace: ctx.trace }, "host");
       return {};
     },
   },

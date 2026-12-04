@@ -1,6 +1,7 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
 import { KeeperState } from "../wire.ts";
+import { ProxyRule, RuleScope } from "./rewrite.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -44,24 +45,6 @@ export const keyCheck = request("key.check", {
 
 /* ===== Правила прокси модели (host-proxy) ===== */
 
-/** Где лежит текст запроса к модели: system — промпт, user, assistant, tool_result — ответ инструмента. */
-export const RuleScope = z.enum(["system", "user", "assistant", "tool_result"]);
-/** Правило замены текста запроса к модели — единственная форма: так оно хранится в ключе proxy.rules настроек флота и так его читает прокси.
- *  on — выключено, только если false; models — шаблоны имени модели (* — любые знаки), пусто — все; kind regex — регулярка RE2;
- *  unit — что править: совпадение, строку, абзац или весь блок; replacement — для replace ($1 и ${имя} — группы регулярки). */
-export const ProxyRule = z.object({
-  name: z.string().min(1),
-  on: z.boolean().optional(),
-  scopes: z.array(RuleScope).min(1),
-  models: z.array(z.string()).optional(),
-  kind: z.enum(["literal", "regex"]),
-  icase: z.boolean().optional(),
-  unit: z.enum(["match", "line", "paragraph", "block"]),
-  action: z.enum(["replace", "delete"]),
-  pattern: z.string().min(1),
-  replacement: z.string().optional(),
-});
-export type ProxyRule = z.infer<typeof ProxyRule>;
 /** Ключ настроек флота со списком правил. */
 export const PROXY_RULES = "proxy.rules";
 /** Проверка правил на тексте тем же движком, что у прокси: страница движок не повторяет. Без rules — правила флота как есть.
@@ -204,6 +187,8 @@ export const HostMetrics = z.object({
   /** сообщений, ждущих во вводе всех сессий */
   queue: z.number(),
   provider: z.object({ n: z.number(), p50: z.number(), p95: z.number(), failed: z.number(), retries: z.number() }),
+  /** записи хранилища Host за окно: число и время записи базы, мс; у строки Host прежней сборки поля нет */
+  store: z.object({ n: z.number(), p50: z.number(), p95: z.number() }).optional(),
   /** процесс claude вышел сам; из них возобновлено */
   crashes: z.number(),
   resumes: z.number(),
@@ -230,5 +215,39 @@ export const hostRestart = request("host.restart", {
 
 /** «Спроси план»: служба выпусков → Keeper, без данных. */
 export const planChanged = frame("plan.changed", { owner: "builds", payload: z.object({}) });
-/** «Изменилось»: настройки флота или ключи — Host перечитывает названное. */
-export const changed = frame("changed", { owner: "prefs", payload: z.object({ what: z.string() }) });
+/** Виды «изменилось»: что перечитывает машина и какая служба это шлёт. named — у вида есть имя: ключ настройки, проект.
+ *  Строка таблицы — один вид одного хозяина: служба перестала слать — строка удаляется, функции ниже не меняются. */
+export const CHANGED = {
+  /** общая настройка флота, имя — её ключ */
+  pref: { owner: "prefs", named: true },
+  /** документы проекта, имя — проект: что именно изменилось, компьютер сессии узнаёт сверкой (doc.session) */
+  docs: { owner: "docs", named: true },
+  /** ключи флота и их порядок */
+  keys: { owner: "keys", named: false },
+  /** репозитории профилей */
+  repos: { owner: "github", named: false },
+  /** правила переписывания запросов к моделям */
+  rewrite: { owner: "rewrite", named: false },
+} as const;
+export type ChangedKind = keyof typeof CHANGED;
+type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];
+export type Changed = { kind: ChangedKind; name?: string };
+/** Поле what кадра changed: вид или «вид/имя». Службы строят его этой функцией, Host разбирает парной changedKind. */
+export function changedWhat(kind: NamedKind, name: string): string;
+export function changedWhat(kind: Exclude<ChangedKind, NamedKind>): string;
+export function changedWhat(kind: ChangedKind, name?: string): string {
+  return name === undefined ? kind : `${kind}/${name}`;
+}
+/** Разбор what в объявленный вид; строка вне видов, вид без своего имени или с чужим — null. */
+export function changedKind(what: unknown): Changed | null {
+  if (typeof what !== "string") return null;
+  const cut = what.indexOf("/");
+  const kind = cut < 0 ? what : what.slice(0, cut);
+  if (!Object.hasOwn(CHANGED, kind)) return null;
+  const name = cut < 0 ? undefined : what.slice(cut + 1);
+  if (CHANGED[kind as ChangedKind].named ? !name : name !== undefined) return null;
+  return name === undefined ? { kind: kind as ChangedKind } : { kind: kind as ChangedKind, name };
+}
+/** «Изменилось»: служба сменила свои записи. Машинам кадр идёт с what — Host перечитывает названное;
+ *  страницам — без what: чьи записи, говорит адрес from (serviceOf). */
+export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional() }) });

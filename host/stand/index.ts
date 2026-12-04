@@ -1,6 +1,6 @@
 // Стенд Host: настоящее ядро на поддельных SDK, связи, службах, держателях и часах. Хранилище и журнал — во временной папке.
 // Файл agy у ядра — файл стенда: его процесс у держателя — поддельный agy (agy.ts).
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
@@ -11,16 +11,16 @@ import type { Session } from "../src/core/session.ts";
 import { Disk, type CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
-import { FakeAgy, FakeHolders, type FakeProc, type PointAnswer } from "./holders.ts";
+import { FakeAgy, FakeHolders, serialOf, type FakeProc, type PointAnswer } from "./holders.ts";
 import { PINNED } from "./pinned.ts";
-import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
+import { FakeSdk, memoryDir, SDK_REPLIES, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 export { probe, type Says } from "./probe.ts";
 
 /** Секрет, с которым прокси стенда пускает вызов с таким номером разговора: сессии — секрет её позывного, разовому запуску — секрет его номера. */
 export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([...st.kernel.sessions.values()].find((s) => s.rec.sessionId === sid)?.callsign ?? sid);
 
-export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, PINNED, StartError, signal, until };
+export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, SDK_REPLIES, PINNED, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
@@ -52,9 +52,10 @@ export class FakeLink {
       send: (f) => {
         this.sent.push(f);
         signal();
-        if (isReply(f)) return void this.waits.get(f.id)?.(f);
+        if (isReply(f)) return this.waits.get(f.id)?.(f), true;
         const answer = f.id ? this.answers[f.type]?.(f) : undefined;
         if (answer) queueMicrotask(() => this.onFrame(answer));
+        return true;
       },
       close: () => void (this.state = "closed"),
     };
@@ -132,14 +133,14 @@ export class FakeServices implements Transport {
       signal();
     }
   };
-  open = (): Link => ({ send() {}, close() {} });
+  open = (): Link => ({ send: () => true, close() {} });
   of(type: string): Frame[] {
     return this.calls.filter((f) => f.type === type);
   }
 }
 
 /** Номер сессии, которую стенд кладёт в базу до старта. */
-export const serialOf = (callsign: string): string => `s-${callsign}`;
+export { serialOf };
 
 /** Раздел модуля в базе до старта Host: машины и сессий по позывным (сессии — те, что стенд кладёт опцией sessions). */
 export function seed(home: string, owner: string, v: { machine?: unknown; sessions?: Record<string, unknown> }): void {
@@ -159,6 +160,10 @@ export type StandOptions = {
   /** держатели — те же между перезапусками Host */
   holders?: FakeHolders;
   sdkVersion?: string;
+  /** файл agy на машине; по умолчанию — файл стенда */
+  agy?: () => string | undefined;
+  /** исход скачивания файла agy; по умолчанию ждать нечего */
+  agyFetched?: () => Promise<void>;
   config?: Record<string, unknown>;
   /** стартовать сразу; по умолчанию да */
   start?: boolean;
@@ -195,8 +200,48 @@ export type Stand = {
   settle(callsign: string): Promise<void>;
   /** ход: занята → события → итог → свободна */
   turn(callsign: string, events?: Array<Record<string, unknown>>, result?: string): Promise<void>;
+  /** Рычаг «обрыв Host» с этого момента: держатели больше не слышат это ядро, его вход держателей заглушён; ядро остаётся на своей папке. */
+  cut(): void;
   stop(): Promise<void>;
 };
+
+/** Копия папки данных идущего Host — как её застал бы обрыв в этот момент. Базу снимает сама база (vacuum into): файл открытой базы
+ *  не копируется. Единственное место, которое знает, как снять хранилище. */
+function snapshot(st: Stand): string {
+  const to = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+  const store = join(st.home, "store");
+  cpSync(st.home, to, { recursive: true, filter: (src) => src !== store });
+  mkdirSync(join(to, "store"));
+  (st.kernel.disk as unknown as { db: { exec(sql: string): void } }).db.exec(`vacuum into '${join(to, "store", "host.db").replaceAll("'", "''")}'`);
+  return to;
+}
+
+/** Всё, что ставит обрыв: ждёт своего момента после каждой записи разговора. */
+const crashing = new WeakMap<Stand, Array<() => void>>();
+
+/** Рычаг «обрыв Host»: Host исчез — сейчас, либо как только when станет истинным сразу после очередной записи разговора (обрыв посреди
+ *  обработки единицы вывода). В этот момент держатели перестают его слышать и снимается копия папки данных; на копии у тех же держателей
+ *  поднимается новый Host — он и возвращается. Прежнее ядро остаётся на своей папке и новому не мешает. Модули новому — в o. */
+export async function crashed(st: Stand, o: Pick<StandOptions, "modules" | "config" | "sdkVersion" | "start"> & { when?: () => boolean } = {}): Promise<Stand> {
+  const { when, ...rest } = o;
+  const home = await new Promise<string>((resolve, reject) => {
+    const crash = (): boolean => {
+      try {
+        if (when && !when()) return false;
+        st.cut();
+        resolve(snapshot(st));
+      } catch (e) {
+        reject(e);
+      }
+      return true;
+    };
+    if (crash()) return;
+    const list = crashing.get(st)!;
+    const each = () => void (crash() && list.splice(list.indexOf(each), 1));
+    list.push(each);
+  });
+  return stand({ ...rest, home, holders: st.holders });
+}
 
 export async function stand(o: StandOptions = {}): Promise<Stand> {
   // папка стенда — под настоящим именем, как её назовёт ядро: временная папка Windows бывает названа коротким именем (RUNNER~1)
@@ -212,11 +257,14 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   }
   const sdk = new FakeSdk(o.sdkVersion ?? PINNED);
   const holders = o.holders ?? new FakeHolders();
+  // вход держателей — свой у каждого ядра: после обрыва он заглушён
+  const api = holders.view();
   const link = new FakeLink();
   const services = new FakeServices();
   /** сколько сообщений ввода процесса уже взяли его ходы */
   let turns: WeakMap<object, number> | undefined;
   const clock = new FakeClock();
+  holders.now = () => clock.now();
   const exits: number[] = [];
   const said: Stand["said"] = [];
   let linked = false;
@@ -226,11 +274,22 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: () => AGY_BIN, holders, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), agyFetched: o.agyFetched, holders: api, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
+  sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;
+  // момент «сразу после записи разговора» — для обрыва посреди обработки единицы вывода
+  const append = kernel.talk.append.bind(kernel.talk);
+  kernel.talk.append = (...a) => {
+    append(...a);
+    for (const f of [...crashing.get(st)!]) f();
+  };
   const st: Stand = {
     kernel, sdk, holders, link, services, clock, home, dir, exits, said,
+    cut() {
+      api.cut();
+      holders.cut();
+    },
     stored(owner) {
       const sessions = Object.fromEntries([...kernel.sessions.values()].flatMap((s) => {
         const v = kernel.disk.section(owner, s.rec.serial).get();
@@ -284,6 +343,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
       await holders.close();
     },
   };
+  crashing.set(st, []);
   if (o.start !== false) {
     try {
       await kernel.start();

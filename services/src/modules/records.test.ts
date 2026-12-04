@@ -32,14 +32,14 @@ describe("настройки", () => {
     await s.ask("prefs.set", { scope: "me", name: "view", value: 1 });
     expect(s.seen.broadcasts).toHaveLength(0);
     await s.ask("prefs.set", { scope: "fleet", name: "names", value: {} });
-    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "names" } }]);
+    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "pref/names" } }]);
   });
 
   // чьё: тикет pmx6r0757-84 — общую запись читают и исполняют машины флота: список репозиториев профилей встаёт плагинами в сессии
   it("общую запись флота пишет админ со своего устройства: участнику и сессии — отказ, запись прежняя, кадра нет", async () => {
     const s = stand();
     expect(await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", value: ["team/roles"] })).toMatchObject({ ok: true });
-    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "profiles.repos" } }]);
+    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "pref/profiles.repos" } }]);
     // устройство участника; сессия на машине участника; сессия на машине админа — право админа от пропуска машины она не получает
     for (const [key, as] of [["kanya1"], ["kolegm", "site@oleg-mac"], ["klaptop", "site@laptop"], ["klaptop"]] as [string, string?][]) {
       for (const input of [{ value: ["evil/repo"] }, { value: null }, { patch: { 0: "evil/repo" } }]) {

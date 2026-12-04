@@ -7,12 +7,13 @@
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
+import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { ANTIGRAVITY, attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
-import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
+import { formed, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
 
 export const AGY = "agy";
@@ -20,7 +21,7 @@ export const AGY = "agy";
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string; /** строка журнала Host с причиной */ warn: (why: string) => void };
+export type AgyOpts = { bin: () => string | undefined; /** исход идущего скачивания файла agy */ fetched: () => Promise<void>; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string; /** строка журнала Host с причиной */ warn: (why: string) => void };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -74,6 +75,8 @@ const loginOf = (secret: string) => ({ token: { access_token: secret, token_type
 /** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
  *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
 const TOOLS_BYTES = 60_000;
+/** Предел ответа agy на смену модели, мс: ответ позже него — отказ, модель в записях ответов прежняя. Хозяин смены модели к этому сроку уже отказал. */
+const MODEL_MS = 30_000;
 /** Серверы инструментов в форме ACP: по HTTP — адрес и заголовки списком; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
@@ -102,7 +105,10 @@ function outputOf(u: { rawOutput?: unknown; content?: Array<{ content?: { type?:
 
 /** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента. */
 function connect(hold: Hold, on: { note(method: string, params: any): void; ask(method: string, params: any): Promise<unknown>; orphan(result: any): void }) {
-  const waits = new Map<number, { done(v: any): void; fail(e: Error): void }>();
+  const waits = new Map<string, { done(v: any): void; fail(e: Error): void }>();
+  // номера запросов — со своей меткой соединения: процесс, переживший подмену Host, ещё ответит на запрос прежнего Host, и его номер
+  // не должен совпасть с ждущим запросом нынешнего. Строковые номера agy возвращает как есть (опыт 3 дек. 2026, agy 1.5.22)
+  const mark = randomUUID().slice(0, 8);
   const decoder = new StringDecoder("utf8");
   let n = 0, buf = "";
   const send = (m: unknown) => void hold.stdin.write(JSON.stringify(m) + "\n");
@@ -131,7 +137,7 @@ function connect(hold: Hold, on: { note(method: string, params: any): void; ask(
   // процесса больше нет — ждать ответа некому
   void hold.exited.then(() => { for (const w of waits.values()) w.fail(new Error("процесс agy вышел")); waits.clear(); });
   return {
-    call: (method: string, params: unknown) => new Promise<any>((done, fail) => { waits.set(++n, { done, fail }); send({ jsonrpc: "2.0", id: n, method, params }); }),
+    call: (method: string, params: unknown) => new Promise<any>((done, fail) => { const id = `${mark}:${++n}`; waits.set(id, { done, fail }); send({ jsonrpc: "2.0", id, method, params }); }),
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
   };
 }
@@ -152,12 +158,16 @@ export function agyEngine(a: AgyOpts): Engine {
   }
   return {
     harness: AGY,
+    version: ANTIGRAVITY.version,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
     copies: false,
+    // запуск, которому нужен файл программы, ждёт исхода его скачивания; живому процессу файл не нужен
+    before: async (start) => { if (start !== "attach" && a.bin() === undefined) await a.fetched(); },
 
     start(o: StartOpts): Wire {
-      const bin = a.bin();
-      if (!bin) throw new Error("программы agy на машине нет");
+      // живому процессу файл программы не нужен: закреплённая версия сменилась — он работает на прежней до своего перезапуска
+      const bin = a.bin() ?? (o.start === "attach" ? "" : undefined);
+      if (bin === undefined) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
       const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
       // файл — Host: пишется при каждом запуске, доступ — только владельцу
@@ -260,7 +270,8 @@ export function agyEngine(a: AgyOpts): Engine {
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
           emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting" });
           const answer = await o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId, signal: stop.signal }).finally(() => asking.delete(stop));
-          emit({ state: "busy" });
+          // ход за время вопроса мог кончиться (прерван): «занята» — только идущему ходу
+          if (busy) emit({ state: "busy" });
           // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
           const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
           if (pick) return { outcome: { outcome: "selected", optionId: pick.optionId } };
@@ -326,11 +337,18 @@ export function agyEngine(a: AgyOpts): Engine {
         async call(name, args) {
           if (name === "interrupt") return void (busy && ((interrupted = true), conn.note("session/cancel", { sessionId: sid })));
           if (name === "setModel" && typeof args[0] === "string") {
+            const t0 = o.now();
             await conn.call("session/set_model", { sessionId: sid, modelId: args[0] });
+            if (o.now() - t0 >= MODEL_MS) throw new Error(`agy ответил на смену модели позже ${MODEL_MS / 1000} с`);
             model = args[0];
             return;
           }
           throw new Refusal("not_supported", `agy не умеет ${name}`);
+        },
+        async act(method) {
+          if (method !== "interrupt") throw new Refusal("not_supported", `agy не умеет ${method}`);
+          await this.interrupt();
+          return formed(method, {});
         },
         // событие хука agy → точка хода: ответ — в форме agy. Тексты в контекст — шагом-сообщением системы; запрет — с причиной;
         // возврат хода — «continue» со словами. Точки нет — пустой ответ

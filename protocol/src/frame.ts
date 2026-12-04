@@ -50,8 +50,34 @@ export const WORDS = {
   not_found: "не найдено",
 } as const;
 export type Word = keyof typeof WORDS;
-/** Слова, которыми флот закрывает соединение навсегда: пропуск не принят или отозван, конверт не тот, пришёл второй с тем же именем. После них не переподключаются. */
-export const STOP_WORDS = ["bad_key", "revoked", "forbidden", "proto", "replaced"] as const;
+/** Слова, которыми закрывается соединение: слово читает другая сторона. stop — после него не переподключаются. */
+export const CLOSE_WORDS = {
+  /** пропуск не принят */
+  bad_key: { stop: true },
+  /** пропуск отозван */
+  revoked: { stop: true },
+  /** пропуску сюда нельзя */
+  forbidden: { stop: true },
+  /** конверт не той версии */
+  proto: { stop: true },
+  /** пришёл второй с тем же именем */
+  replaced: { stop: true },
+  /** первый кадр — не hello или кадр не разобран */
+  bad_frame: { stop: false },
+  /** соединение не представилось за отведённое время */
+  hello_timeout: { stop: false },
+  /** соединение молчит дольше двух тактов сигнала */
+  silent: { stop: false },
+  /** доступ изменился: флот отдаст новую картину новому соединению */
+  access: { stop: false },
+  /** клиент закрыл соединение сам */
+  bye: { stop: false },
+  /** клиент не дождался pong и закрыл соединение */
+  ping: { stop: false },
+} as const;
+export type CloseWord = keyof typeof CLOSE_WORDS;
+/** Слова закрытия, после которых не переподключаются. */
+export const STOP_WORDS = (Object.keys(CLOSE_WORDS) as CloseWord[]).filter((w) => CLOSE_WORDS[w].stop);
 
 /** Отказ словом: бросается в обработчике, вход превращает его в reply. */
 export class Refusal extends Error {
@@ -121,6 +147,10 @@ export function kindOf(a: unknown): AddrKind | null {
   return NAME.test(name) ? "session" : null;
 }
 
+/** Модуль-хозяин запросов службы по её адресу: `.prefs` → prefs, объект флота `.fleet` → fleet; не служба — null.
+ *  Имя службы и есть owner её запросов: по нему страница узнаёт, чьи ответы устарели после кадра changed. */
+export const serviceOf = (a: unknown): string | null => (kindOf(a) === "service" ? (a as string).slice(1) : null);
+
 /** Машина адреса: у сессии, машины и keeper; иначе null. */
 export function machineOf(a: string): string | null {
   const k = kindOf(a);
@@ -173,13 +203,26 @@ export type Who = {
 /** Достаёт ли пришедший до машины: правило считает объект флота, здесь — только сверка со списком. */
 export const canReach = (who: Pick<Who, "machines">, machine: string): boolean => who.machines.includes(machine);
 
-/** Предел ожидания: успела — её ответ, нет — отказ timeout. */
-export function within<T>(p: Promise<T> | T, ms = CALL_MS, why = "нет ответа"): Promise<T> {
+/** Таймер предела: поставить и снять. Без него предел считает таймер среды; у кого свои часы — даёт их. */
+export type Timer = { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
+
+const envTimer: Timer = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+
+/** Предел ожидания: успела — её ответ, нет — отказ timeout со словом why; функция why даёт свой отказ.
+ *  Саму работу не прерывает: что прервать, знает вызывающий. Таймер снят, как только работа ответила. */
+export function within<T>(p: Promise<T> | T, ms = CALL_MS, why: string | (() => Error) = "нет ответа", timer: Timer = envTimer): Promise<T> {
   return new Promise<T>((res, rej) => {
-    const t = setTimeout(() => rej(new Refusal("timeout", why)), ms);
+    const t = timer.setTimeout(() => rej(typeof why === "string" ? new Refusal("timeout", why) : why()), ms);
     Promise.resolve(p).then(
-      (v) => (clearTimeout(t), res(v)),
-      (e) => (clearTimeout(t), rej(e)),
+      (v) => (timer.clearTimeout(t), res(v)),
+      (e) => (timer.clearTimeout(t), rej(e)),
     );
   });
+}
+
+/** Запрос в сеть с пределом на весь вызов вместе с чтением тела: успел — итог read, нет — отказ timeout.
+ *  В обоих исходах запрос снят (abort). */
+export function fetched<T>(f: typeof fetch, url: string, init: RequestInit, read: (res: Response) => Promise<T> | T, ms = CALL_MS, why = "нет ответа"): Promise<T> {
+  const stop = new AbortController();
+  return within(f(url, { ...init, signal: stop.signal }).then(read), ms, why).finally(() => stop.abort());
 }

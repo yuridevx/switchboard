@@ -5,7 +5,7 @@
 // rule — только правило прокси: так оно идёт на любом харнесе.
 import { PROXY_RULES, type InRecord, type TalkRecord } from "@sb/protocol";
 import { check, lacks } from "./harness.mjs";
-import { said as has, say, tool, turn as script } from "./turn.mjs";
+import { say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t: any) => {
   const stepOne = t.only("one"), stepFar = t.only("far"), stepRule = t.only("one", "rule");
@@ -102,11 +102,11 @@ await check(async (t: any) => {
     await t.wait("машина прочла правило", async () => (await t.must("rules.test", { to: "@" + machine, text: mark })).after === word);
     // сессии сказано повторить метку; модель видит запрос после правила — и повторяет уже замену
     const s = await t.session({ name: "rule", prompt: script(say("слово: " + mark)) });
-    const said: string = s.first.text;
-    if (!has(said, word) || said.includes(mark)) throw new Error("ответ модели: " + said.slice(0, 120));
+    // замена и метка в ответе — свои случайные слова проверки: ищутся без учёта регистра и окружающих слов
+    if (!s.first.has(word) || s.first.has(mark)) throw new Error(`в ответе модели ${s.first.has(mark) ? "осталась метка " + mark : "нет замены " + word}`);
     // срабатывание правила — число в строке вызова, которым прокси провёл запрос сессии
     const line = await t.wait("строка вызова со срабатыванием правила", async () => (await t.must("machine.journal", { to: "@" + machine, session: s.callsign, limit: 200 })).lines.find((l: { msg: string; rules?: number }) => l.msg === "call" && (l.rules ?? 0) > 0));
-    return `${mark} → ${said.slice(0, 40)} · срабатываний в строке вызова ${line.rules}`;
+    return `${mark} → ${word} · срабатываний в строке вызова ${line.rules}`;
   });
 
   /* Точка после остановки и поиск по переписке */
@@ -147,9 +147,13 @@ await check(async (t: any) => {
   // репозиторий кусочков машины берут с GitHub
   if (second && !lacks("github")) {
     await stepFar("кусочки обновились на другой машине — работающая сессия видит новый скил", async () => {
-      const far = (await t.must("profile.list", { to: "@" + second })).repos?.find((r: { state: string; dir?: string }) => r.state === "ok" && r.dir);
-      const piece = (await t.must("profile.list", { to: "@" + machine })).pieces.find((p: { ok: boolean; repo: string; has?: { skill?: number } }) => p.ok && far && p.repo === far.repo && (p.has?.skill ?? 0) > 0);
-      if (!far || !piece) throw new Error("на машинах нет общего сведённого репозитория кусочков со скилами");
+      // репозиторий кусочков сводится заново после чужой правки (соседняя проверка в той же очереди зовёт сведение уборкой): ждём, пока он сведён на обеих машинах
+      let far: any, piece: any;
+      await t.wait("на машинах сведён общий репозиторий кусочков со скилами", async () => {
+        far = (await t.must("profile.list", { to: "@" + second })).repos?.find((r: { state: string; dir?: string }) => r.state === "ok" && r.dir);
+        piece = (await t.must("profile.list", { to: "@" + machine })).pieces.find((p: { ok: boolean; repo: string; has?: { skill?: number } }) => p.ok && far && p.repo === far.repo && (p.has?.skill ?? 0) > 0);
+        return !!far && !!piece;
+      }, () => `репозиторий второй машины ${far ? "сведён" : "не сведён"}, кусочка со скилами на первой нет`);
       const folder = piece.id.split("/").pop();
       const s = await t.session({ name: "skills", pieces: [piece.id] });
       const skill = "live-" + tag;

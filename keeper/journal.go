@@ -40,7 +40,7 @@ func (c conf) write(home string) error {
 // passFleet — флот пропуска или приглашения флот:номер:секрет; не той формы — пусто.
 func passFleet(key string) string {
 	p := strings.Split(key, ":")
-	if len(p) != 3 || !simpleName(p[0]) || p[1] == "" || len(p[2]) < 16 {
+	if len(p) != 3 || !files.Name(p[0]) || p[1] == "" || len(p[2]) < 16 {
 		return ""
 	}
 	return p[0]

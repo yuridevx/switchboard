@@ -38,14 +38,13 @@ await check(async (t) => {
 
   await t.step("вторая сессия кладёт документ; ссылка с номером, которого в разговоре нет, — отказ no_word, предложение ждёт слова", async () => {
     author = await t.session({ name: "relay-author", project: PROJECT });
-    const reply = await author.turn(script(
-      tool("Write", { file_path: `${author.cwd}/${file}`, content: html }),
-      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия" }),
-      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "по слову", word: { session: lead.callsign, id: `${id}-нет` }, yes: [part] }),
-      say("положено"),
-    ));
-    const refused = answerOf(reply.records, "doc_put");
-    if (!refused.refused || !refused.text.includes("no_word")) throw new Error(`ссылка на несуществующее сообщение принята или отказ не тот: ${refused.text.slice(0, 300)}`);
+    // файл страницы — не предмет проверки: его кладёт она сама
+    await t.node(author.machine, `fs.mkdirSync(${JSON.stringify(`${author.cwd}/docs`)}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${author.cwd}/${file}`)}, ${JSON.stringify(html)})`);
+    const first = answerOf((await author.turn(script(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия" }), say("положено")))).records, "doc_put");
+    if (first.refused) throw new Error(`первая версия не положена: ${first.text.slice(0, 300)}`);
+    // ожидаемый отказ — ходом с одним вызовом
+    const refused = await author.refusal(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "по слову", word: { session: lead.callsign, id: `${id}-нет` }, yes: [part] }));
+    if (!refused.includes("no_word")) throw new Error(`отказ ссылке на несуществующее сообщение не тот: ${refused.slice(0, 300)}`);
     const p = await partNow();
     if (p?.state !== "ask") throw new Error(`предложение не ждёт слова: ${JSON.stringify(p)}`);
     return "отказ no_word · предложение ждёт слова";

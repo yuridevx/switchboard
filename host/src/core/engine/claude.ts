@@ -3,12 +3,12 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит общий переводчик Claude Code из договора;
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { attached, claudeCall, claudeTranslator as translate, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
+import { attached, claudeCall, claudeTranslator as translate, Refusal, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryPlace } from "./memory.ts";
-import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
+import { formed, type CallMethod, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -22,6 +22,66 @@ export type ClaudeSdk = {
 const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", requires_action: "waiting" };
 /** Функции SDK о разговоре: id сессии и папку подставляет движок. */
 const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
+
+/** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
+ *  Ответ читается осторожно (?.): чего в нём нет, называет сверка с формой — именем поля. */
+const ACTIONS: Record<Exclude<CallMethod, "reload">, [sdk: string, reply: (r: any) => unknown]> = {
+  interrupt: ["interrupt", () => ({})],
+  mcpToggle: ["toggleMcpServer", () => ({})],
+  mcpReconnect: ["reconnectMcpServer", () => ({})],
+  // ответ SDK — увёл ли он вызов в фон: страница его не читает
+  tasks: ["backgroundTasks", () => ({})],
+  taskStop: ["stopTask", () => ({})],
+  contextUsage: ["getContextUsage", (r) => ({
+    used: r?.totalTokens, max: r?.maxTokens,
+    parts: r?.categories?.filter((c: any) => c.tokens > 0).map((c: any) => ({ name: CONTEXT_PARTS[c.id] ?? c.id ?? c.name, tokens: c.tokens })),
+  })],
+  // настройки сервера наружу не уходят: в заголовках сервера флота лежит пропуск машины
+  mcpStatus: ["mcpServerStatus", (r) => r?.map?.((m: any) => ({ name: m.name, status: m.status, error: m.error, tools: m.tools?.length, scope: m.scope }))],
+  permissionRules: ["listPermissionRules", (r) => r?.state?.rules?.map((x: any) => ({ rule: x.rule, behavior: x.behavior, source: x.source }))],
+  hooks: ["getHooksListing", (r) => r?.hooks?.map((h: any) => ({ event: h.event, matcher: h.matcher || undefined, text: h.displayText }))],
+  agents: ["supportedAgents", (r) => r?.map?.((a: any) => ({ name: a.name, about: a.description || undefined }))],
+  commands: ["supportedCommands", (r) => r?.map?.((c: any) => ({ name: c.name, about: c.description || undefined, hint: c.argumentHint || undefined }))],
+  status: ["getStatus", (r) => ({
+    rows: r?.sections?.flatMap((s: any) => s.rows ?? []).filter((x: any) => !HIDDEN_STATUS.has(x.label)).map((x: any) => ({ label: STATUS_LABELS[x.label] ?? x.label, value: String(x.value).replace("connected", "подключено") })),
+  })],
+  taskOutput: ["getTaskOutput", (r) => ({ text: r?.output, total: r?.total_bytes, truncated: r?.truncated })],
+  // Claude не ответил — ответа нет, это не ошибка
+  sideQuestion: ["askSideQuestion", (r) => (r?.response ? { text: r.response } : {})],
+  mcpAuthenticate: ["mcpAuthenticate", (r) => (r?.authUrl ? { url: r.authUrl } : {})],
+};
+/** Части контекста своими названиями — по постоянному номеру строки SDK; строка без названия идёт под своим номером. */
+const CONTEXT_PARTS: Record<string, string> = {
+  system_prompt: "Системная подсказка",
+  system_tools: "Инструменты",
+  system_tools_deferred: "Инструменты вне окна",
+  mcp_tools: "Инструменты MCP",
+  mcp_tools_deferred: "Инструменты MCP вне окна",
+  mcp_instructions: "Инструкции серверов MCP",
+  custom_agents: "Свои агенты",
+  memory_files: "CLAUDE.md и память",
+  skills: "Скилы",
+  messages: "Разговор",
+  autocompact_buffer: "Запас на сжатие",
+  compact_buffer: "Запас на сжатие",
+  free_space: "Свободно",
+};
+/** Строки состояния Claude своими подписями; адрес соседа человеку ничего не говорит. */
+const STATUS_LABELS: Record<string, string> = {
+  Version: "Версия",
+  "Session name": "Имя",
+  "Session ID": "Номер",
+  "Session kind": "Вид",
+  cwd: "Папка",
+  "Login method": "Вход",
+  Organization: "Организация",
+  Email: "Почта",
+  Model: "Модель",
+  "MCP servers": "MCP",
+  "Setting sources": "Настройки",
+  Memory: "Память",
+};
+const HIDDEN_STATUS = new Set(["Peer address"]);
 
 /** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины. */
 function translator(sent: (id: string) => boolean, now: () => number) {
@@ -77,14 +137,17 @@ function hooksOf(p: ModulePoints): Record<string, unknown[]> {
     return (await p.fresh?.()) ?? [];
   };
   /** Тексты события — по одному на обработчик: точку спрашивают один раз на событие, каждый обработчик отдаёт свой текст;
-   *  текстов больше, чем обработчиков, — остаток идёт в последний. */
+   *  текстов больше, чем обработчиков, — остаток идёт в последний. Событие зовёт обработчик один раз: обработчик, который тексты
+   *  уже отдал, пришёл с новым событием — точку спрашивают заново, сколько бы обработчиков прошлого события ни дошло. */
   const spread = (event: string, names: PointName[], texts: () => Promise<string[]>) => {
-    let asked: Promise<string[]> | null = null, handed = 0;
+    let asked: Promise<string[]> | null = null;
+    const handed = new Set<number>();
     return Array.from({ length: SLOTS }, (_, n) => ({
       ...limit(...names),
       hooks: [async () => {
-        const all = await (asked ??= texts());
-        if (++handed === SLOTS) (asked = null), (handed = 0);
+        if (!asked || handed.has(n)) (asked = texts()), handed.clear();
+        handed.add(n);
+        const all = await asked;
         return added(event, n === SLOTS - 1 ? all.slice(n).join("\n\n") : all[n]);
       }],
     }));
@@ -134,9 +197,10 @@ function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unk
   };
 }
 
-export function claudeEngine(sdk: ClaudeSdk): Engine {
+export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
   return {
     harness: "claude",
+    version,
     copies: true,
 
     start(o: StartOpts): Wire {
@@ -199,6 +263,21 @@ export function claudeEngine(sdk: ClaudeSdk): Engine {
           if (name === "renameSession") return q.renameSession(args[0], current);
           if (name === "interrupt") t.interrupt();
           return q[name](...args);
+        },
+        async act(method, args) {
+          const run = (name: string, ...a: unknown[]) => {
+            if (typeof q[name] !== "function") throw new Refusal("not_supported", `Claude не умеет ${name}`);
+            return q[name](...a);
+          };
+          if (method === "reload") {
+            // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
+            const { mcpServers = [] } = ((await run("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
+            await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => run("reconnectMcpServer", m.name)));
+            return formed(method, {});
+          }
+          const [name, reply] = ACTIONS[method];
+          if (method === "interrupt") t.interrupt();
+          return formed(method, reply(await run(name, ...args)));
         },
         async tune({ mode, ...flags }) {
           const set = Object.fromEntries((Object.keys(FLAGS) as Array<keyof typeof FLAGS>).filter((k) => flags[k] !== undefined).map((k) => [FLAGS[k], flags[k]]));

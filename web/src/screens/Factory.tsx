@@ -1,6 +1,8 @@
 // «Фабрика»: три вкладки. «Цех» — работа в ходу: сверху тикеты, которые ждут человека; ниже дорожки исполнителей — пост или сессия
 // с работой: тикеты в работе, очередь и спящие. «Бэклог» — тикеты до и после работы: без исполнителя и закрытые по дням.
 // «Входы» — что заводит тикеты само, со всеми подробностями определения.
+// У поста с линиями над дорожками стоит карточка «Линии»: строка на линию с работой, сколько линий ждут разбора и главный блокер —
+// всё из ответа фабрики. Линия — страница со своим адресом: её тикеты по порядку выдачи.
 // В цехе место отдано тикетам: то, что не меняется изо дня в день (названия дорожек, свободные посты), стоит мелко и тихо,
 // подробности — в подсказке. Пустых разделов цех не рисует. Тикет и новый тикет — страницы со своим адресом. Правил экран не считает:
 // очереди постов и то, что можно сделать с тикетом, отдают службы.
@@ -12,7 +14,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { Failed, Lamp, personWord, useCall } from "../common.tsx";
-import { needsHuman, ofDoer, postStep, ruleWord, sleepWord, STATE_LAMP, stateWord, targetsOf, VERDICT_WORD } from "../lib/factory.ts";
+import { inOrder, lineRows, needsHuman, ofDoer, postStep, ruleWord, sleepWord, STATE_LAMP, stateWord, targetsOf, VERDICT_WORD } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, hhmm, leftWord } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
@@ -27,6 +29,9 @@ const TABS: Array<[Tab, string]> = [["", "Цех"], ["backlog", "Бэклог"],
 const factoryPath = (project: string, tab: Tab = "") => `/factory/${project}${tab ? `/${tab}` : ""}`;
 const byWord = (by: string) => (by.startsWith("~") ? personWord(by) : by);
 const ticketPath = (project: string, id: string) => `/factory/${project}/t/${id}`;
+const linePath = (project: string, line: string) => `/factory/${project}/line/${line}`;
+/** Позывной без машины — для тесной строки. */
+const callName = (call: string) => call.slice(0, call.indexOf("@"));
 const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && run();
 
 /** Запись прошла — чтения фабрики берутся заново. */
@@ -153,7 +158,7 @@ function Floor({ f, tickets, open }: View) {
     const calls = postSessions(name, p);
     return { name, call: calls[0]!, calls, title: `${p.title ?? name} · ${calls.join(" ")}`, theirs: ofDoer(name, tickets), step: calls.map((c) => postStep(name, c, live)).find(Boolean) };
   });
-  const idle = posts.filter((x) => !x.step && !x.theirs.length).flatMap((x) => x.calls.map((call) => ({ name: call.slice(0, call.indexOf("@")), call, title: x.title })));
+  const idle = posts.filter((x) => !x.step && !x.theirs.length).flatMap((x) => x.calls.map((call) => ({ name: callName(call), call, title: x.title })));
   // сессия, которой тикет отдан по позывному, — тот же исполнитель с дорожкой, пока тикет открыт; порядок тикетов у поста и сессии — одно правило
   const direct = live.filter((t) => t.to && !def.posts[t.to]);
   const lanes = [
@@ -161,12 +166,34 @@ function Floor({ f, tickets, open }: View) {
     ...[...new Set(direct.map((t) => t.to!))].map((call) => ({ name: call, call, calls: [call], title: call, theirs: ofDoer(call, tickets), step: undefined as Ticket | undefined, label: `Сессия ${call}`, post: undefined as string | undefined })),
   ];
   const talk = (call: string) => () => go(`/work/${call}`);
+  const { rows, triage } = lineRows(f, tickets);
+  const blocker = f.blocker;
 
   return (
     <>
       {calls.length > 0 && (
         <section className="fcall" aria-label="Нужен человек">
           {calls.map((t) => <TicketRow key={t.id} t={t} where={whereWord(def, t)} why={`стоп: ${t.why ?? ""}`} onOpen={() => open(t)} />)}
+        </section>
+      )}
+
+      {(rows.length > 0 || triage > 0 || blocker) && (
+        <section className="ffloor flist" aria-label="Линии">
+          {triage > 0 && <div className="fline-top" data-triage={triage}>Линий ждут разбора: {triage}</div>}
+          {blocker && (
+            <div className="fline hot" role="button" tabIndex={0} data-blocker={blocker.id} onClick={() => go(ticketPath(f.project, blocker.id))} onKeyDown={onKey(() => go(ticketPath(f.project, blocker.id)))}>
+              <b>{blocker.title}</b>
+              <span className="fline-n">ждут {blocker.waiting}</span>
+            </div>
+          )}
+          {rows.map(({ line, title, work, now, ready, wait }) => (
+            <div key={line} className="fline" role="button" tabIndex={0} data-line={line} onClick={() => go(linePath(f.project, line))} onKeyDown={onKey(() => go(linePath(f.project, line)))}>
+              <b>{title}</b>
+              <span className="mono fline-who">{work.map(callName).join(" ")}</span>
+              <span className="fline-now trunc">{now?.title}</span>
+              <span className="fline-n">{[ready ? `готово ${ready}` : "", wait ? `ждёт ${wait}` : ""].filter(Boolean).join(" · ")}</span>
+            </div>
+          ))}
         </section>
       )}
 
@@ -194,7 +221,7 @@ function Floor({ f, tickets, open }: View) {
               <div className="ftrack one">
                 <div className="fstop">
                   {step && <button type="button" className="fbusy" onClick={() => open(step)}><span className="lamp busy" aria-hidden />занят <span className="mono">{step.id}</span></button>}
-                  {theirs.map((t) => <Tile key={t.id} t={t} who={calls.length > 1 && t.session ? t.session.slice(0, t.session.indexOf("@")) : undefined} onOpen={() => open(t)} />)}
+                  {theirs.map((t) => <Tile key={t.id} t={t} who={calls.length > 1 && t.session ? callName(t.session) : undefined} onOpen={() => open(t)} />)}
                 </div>
               </div>
             </section>
@@ -346,6 +373,28 @@ export function TicketPage() {
           </div>
         </div>
       )}
+    </RoutePage>
+  );
+}
+
+/** Страница линии: её открытые тикеты по порядку выдачи — список по ключу линии отдают службы, со всеми её дорожками. */
+export function LinePage() {
+  const { project = "", "*": line = "" } = useParams();
+  const go = useNavigate();
+  const one = useCall(factoryGet, { project }, { refetch: REFETCH });
+  const list = useCall(ticketList, { project, key: line }, { refetch: REFETCH });
+  const def = one.data?.factory?.def;
+  const home = factoryPath(project);
+  const title = def?.places.find((p) => p.path === line)?.title ?? line;
+  if (one.error || list.error) return <RoutePage title={title} home={home}><Failed error={one.error ?? list.error} /></RoutePage>;
+  if (!def || !list.data) return <RoutePage title={title} home={home}>{null}</RoutePage>;
+  return (
+    <RoutePage title={title} home={home}>
+      <section className="ffloor flist" aria-label={`Линия ${title}`}>
+        {inOrder(list.data.tickets).map((t) => (
+          <TicketRow key={t.id} t={t} why={t.state === "stop" ? `стоп: ${t.why ?? ""}` : undefined} where={t.state === "wait" ? sleeps(t) : t.session ? callName(t.session) : undefined} onOpen={() => go(ticketPath(project, t.id))} />
+        ))}
+      </section>
     </RoutePage>
   );
 }

@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Refusal, Serial } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
@@ -115,6 +118,8 @@ describe("ядро Host", () => {
     expect(st.holders.procs.get("site@laptop")).toBe(proc);
     expect(proc.initializes).toBe(2);
     expect(holders.spawns).toHaveLength(1);
+    // запись о процессе сессии называет программу сессии: имя харнеса и версию SDK, файл — команда запуска
+    expect(holders.spawns[0]!.program).toEqual({ name: "claude", version: PINNED });
     expect(holders.ops.filter((o) => o.op === "attach")).toHaveLength(2);
     expect((st.sdk.last("site@laptop")!.options as any).resume).toBe(sessionId);
   });
@@ -204,6 +209,20 @@ describe("ядро Host", () => {
     expect(st.link.rows("wing@laptop").at(-1)!.row).toBeNull();
   });
 
+  // чьё: тикет hostcore-sessions-11 (совет «ядро Host», третий круг): круг ведомых — запросы остановки без конца
+  it("пара: ведомый «сама себе» и круг из двух сессий — отказ; документ прежний, остановка идёт", async () => {
+    st = await stand();
+    await st.open("a");
+    await st.open("b");
+    expect(await st.request("session.update", { to: "a@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "c", cwd: st.dir, wing: "c@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect((await st.request("session.update", { to: "a@laptop", patch: { wing: "b@laptop" } })).ok).toBe(true);
+    expect(await st.request("session.update", { to: "b@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect(st.kernel.sessions.get("b@laptop")!.rec.spec).not.toHaveProperty("wing");
+    expect((await st.request("session.stop", { to: "a@laptop" })).ok).toBe(true);
+    expect(st.kernel.sessions.get("b@laptop")!.state).toBe("stopped");
+  });
+
   it("session.call: метод договора идёт в SDK; у остановленной — отказ stopped", async () => {
     st = await stand();
     await st.open("site");
@@ -228,5 +247,32 @@ describe("ядро Host", () => {
     expect(st.exits).toEqual([0]);
     expect(proc.alive).toBe(true);
     expect(await st.request("session.stop", { to: "site@laptop" })).toMatchObject({ ok: false, error: "shutting_down" });
+  });
+
+  // чьё: задача качества потока 4 (hostcore-kernel-14) — короткий корень дал бы вычислимые секреты сессий у прокси и двери хуков
+  it("корневой секрет машины короче 32 байт — Host не стартует: отказ словом, причина в журнале, файл не тронут", async () => {
+    for (const text of ["", "00".repeat(31), "не hex"]) {
+      const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
+      writeFileSync(join(home, "secret"), text);
+      st = await stand({ home });
+      expect(st.error?.reasons.join("\n")).toMatch(/корневой секрет машины .* байт вместо 32/);
+      expect(st.journal().find((l) => l.msg === "gate" && String(l.why).includes("корневой секрет"))).toMatchObject({ level: "error", word: "check_failed" });
+      expect(readFileSync(join(home, "secret"), "utf8")).toBe(text);
+      await st.stop();
+    }
+  });
+
+  it("корневой секрет машины в 32 байта — старт идёт; нового файла нет — встаёт целым, доступ только владельцу", async () => {
+    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
+    writeFileSync(join(home, "secret"), "ab".repeat(32));
+    st = await stand({ home });
+    expect(st.error).toBeUndefined();
+    expect(readFileSync(join(home, "secret"), "utf8")).toBe("ab".repeat(32));
+    await st.stop();
+    st = await stand();
+    expect(st.error).toBeUndefined();
+    expect(readFileSync(join(st.home, "secret"), "utf8")).toMatch(/^[0-9a-f]{64}$/);
+    expect(readdirSync(st.home)).not.toContain("secret.tmp");
+    if (process.platform !== "win32") expect(statSync(join(st.home, "secret")).mode & 0o777).toBe(0o600);
   });
 });

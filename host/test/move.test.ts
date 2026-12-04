@@ -251,6 +251,37 @@ describe("эталон 27 «Открытие досылает очередь»: 
     expect(marksOf(s.rec.talk)).toHaveLength(1);
   });
 
+  // чьё: тикет pmx6r0757-223 (hostcore-kernel-12) — потеря ходов не молчит
+  it("история флота кончается записью 2, на машине записи с 4 — отказ словом с номерами, прежний харнес не тронут; хвоста на машине нет — перевод проходит", async () => {
+    await olderFleet();
+    const s = st!.kernel.sessions.get(CS)!;
+    // история флота отдала всё, что у неё есть, а машина хвоста ещё не писала: хвост пустой
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), more: false });
+    expect(await st!.kernel.past("t-old")).toMatchObject({ text: expect.stringContaining("ГРАНАТ") });
+    await told("Продолжаем");
+    await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
+    expect(recordsOf("t-old").map((x) => x.seq)).toEqual([4, 5, 6]);
+    // запись 3 не дошла до истории и на машине её нет
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head().slice(0, 2), more: false });
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: false, error: "talk_gap" });
+    expect(r.why).toMatch(/записью 2.*следующая — 4.*записей 3–3/);
+    expect([shut(), st!.holders.agys.has(CS)]).toEqual([0, false]);
+    expect(s.rec.spec).toMatchObject(CLAUDE);
+  });
+
+  // чьё: устав — «у всех операций должен быть лимит» (слово пользователя 2 нояб.)
+  it("история отвечает «есть ещё» без конца — отказ timeout за общий предел чтения; прежний харнес не тронут", async () => {
+    await olderFleet();
+    let seq = 1_000_000;
+    // каждая страница отвечает в свой предел: 5 с из 10
+    st!.services.handlers["session.history"] = (f: any) => (st!.clock.advance(5_000), { talk: f.talk, records: [{ ...head()[0]!, seq: --seq }], more: true });
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: false, error: "timeout" });
+    expect(st!.services.of("session.history"), "страниц прочитано за 120 с").toHaveLength(24);
+    expect([shut(), st!.holders.agys.has(CS)]).toEqual([0, false]);
+  });
+
   // чьё: устав — отказ словом, без запасных режимов; код — «история не ответила — отказ словом: харнес при этом ещё не тронут» (sessions.ts, pastOf)
   it("(б) начала разговора на машине нет и история молчит — отказ словом службы; прежний харнес не тронут, сессия работает", async () => {
     await olderFleet();

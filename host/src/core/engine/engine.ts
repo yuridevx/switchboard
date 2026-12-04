@@ -1,6 +1,6 @@
 // Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
 // разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
-import type { EngineRecord, Live, SessionState } from "@sb/protocol";
+import { CALL_REPLY, Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult } from "../contract.ts";
 import type { Hold } from "../holders.ts";
 import type { Line } from "./troubles.ts";
@@ -23,6 +23,17 @@ export type Input = { id: string; content: unknown } & Record<string, unknown>;
 /** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
 export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
 
+/** Действие договора session.call, которое исполняет движок; compact — команда харнеса вводом: её ведёт ядро. */
+export type CallMethod = Exclude<SdkMethod, "compact">;
+
+/** Ответ действия по форме договора: сверка — здесь и только здесь, клиент ответ второй раз не разбирает. Мимо формы — отказ с именем поля. */
+export function formed(method: SdkMethod, value: unknown): unknown {
+  const r = CALL_REPLY[method].safeParse(value);
+  if (r.success) return r.data;
+  const at = r.error.issues[0]!;
+  throw new Refusal("sdk_error", `${method}: ответ харнеса мимо формы договора — поле ${at.path.join(".") || "ответ"}: ${at.message}`);
+}
+
 /** Один запуск процесса харнеса глазами ядра. */
 export type Wire = {
   /** события процесса по порядку; поток кончается с процессом */
@@ -33,8 +44,10 @@ export type Wire = {
   interrupt(): Promise<void>;
   /** закрыть ввод: процесс выходит сам */
   close(): void;
-  /** метод харнеса по имени: чего он не умеет — отказ словом */
+  /** метод харнеса по его имени — для ядра и модулей: чего он не умеет — отказ словом */
   call(name: string, args: unknown[]): Promise<unknown>;
+  /** действие договора session.call: ответ приведён к форме метода и сверен с ней; чего харнес не умеет — отказ not_supported */
+  act(method: CallMethod, args: unknown[]): Promise<unknown>;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом; чего он не знает — отказ словом */
   tune(t: Tuning): Promise<boolean>;
   /** Харнес зовёт Host сам (хук-команда agy): событие в его форме → ответ в его форме. Харнес без таких вызовов метода не несёт. */
@@ -79,12 +92,16 @@ export type StartOpts = Launching & {
 export interface Engine {
   /** имя харнеса: оно стоит в записях разговора и в журнале */
   readonly harness: string;
+  /** версия программы харнеса: с именем харнеса и путём её файла идёт в запись о процессе сессии — кто программу называет, тот её держит на диске */
+  readonly version: string;
   /** умеет ли харнес копию своей памяти под новым номером; нет — запуск «копия» продолжает тот же разговор, и ядро не даёт вести его двум сессиям */
   readonly copies: boolean;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */
   has(id: string): Promise<boolean>;
+  /** Чего запуск ждёт до start: у agy — исхода скачивания файла программы. Нет — ждать нечего. */
+  before?(start: Launch): Promise<void>;
   /** Память харнеса на диске машины. files — файлы памяти разговора: корень и пути от него (разговора ещё нет — пусто); place — место под память
    *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка. */
   readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string };

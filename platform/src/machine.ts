@@ -1,7 +1,7 @@
 // Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, fail, PING_MS, type Frame, isReply, kindOf, machineAddr, machineOf, parseFrame, parsePass, PROTO, type Reply, type SessionRow } from "@sb/protocol";
+import { CALL_MS, fail, PING_MS, type Frame, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, fleetStub, helloLimit, log, machineStub, send, shut } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
@@ -215,9 +215,10 @@ export class MachineObject extends DurableObject<Env> {
       }
     }
     ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
+    // hello.ok — первым кадром принятого соединения: с карточкой роли сокет уже находят запросы и кадры, а Keeper до hello.ok их не ждёт
+    send(ws, { type: "hello.ok", addr: who.addr });
     await this.arm();
     if (role === "keeper") await this.rows(fleetStub(this.env, c.fleet), c.machine, { kind: "keeper", on: true });
-    send(ws, { type: "hello.ok", addr: who.addr });
     log.info("соединение принято", { fleet: c.fleet, machine: c.machine, from: who.addr, role });
   }
 
@@ -253,13 +254,18 @@ export class MachineObject extends DurableObject<Env> {
   private async fromHost(ws: WebSocket, c: Live, f: Frame): Promise<void> {
     const machine = c.machine!;
     const fleet = fleetStub(this.env, c.fleet);
-    if (f.type === "machine.hello") {
-      const sessions = (Array.isArray(f.sessions) ? (f.sessions as SessionRow[]) : []).filter((s) => s && machineOf(String(s.callsign)) === machine);
-      await this.rows(fleet, machine, { kind: "snapshot", build: typeof f.build === "number" ? f.build : undefined, sdk: typeof f.sdk === "string" ? f.sdk : undefined, os: typeof f.os === "string" ? f.os : undefined, sessions });
-      return;
-    }
-    if (f.type === "session.state") {
-      if (typeof f.callsign === "string" && machineOf(f.callsign) === machine) await this.rows(fleet, machine, { kind: "delta", callsign: f.callsign, row: (f.row ?? null) as Partial<SessionRow> | null });
+    // Картина: кадр сверяется схемой договора; негодный — строка журнала, картина прежняя.
+    if (f.type === "machine.hello" || f.type === "session.state") {
+      const r = (f.type === "machine.hello" ? machineHello : sessionState).payload.safeParse(f);
+      if (!r.success) {
+        const issue = r.error.issues[0];
+        log.warn("кадр картины от Host не принят", { fleet: c.fleet, machine, type: f.type, trace: f.trace, word: "bad_frame", why: `${issue?.path.join(".") ?? ""} — ${issue?.message ?? ""}` });
+        return;
+      }
+      if ("sessions" in r.data) {
+        const { build, sdk, os, sessions } = r.data;
+        await this.rows(fleet, machine, { kind: "snapshot", build, sdk, os, sessions: sessions.filter((s) => machineOf(s.callsign) === machine) });
+      } else if (machineOf(r.data.callsign) === machine) await this.rows(fleet, machine, { kind: "delta", callsign: r.data.callsign, row: r.data.row });
       return;
     }
     if (Array.isArray(f.to)) {

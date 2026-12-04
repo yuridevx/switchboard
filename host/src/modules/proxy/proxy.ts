@@ -9,8 +9,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { PROXY_RULES, prefsGet, READ_MS, Refusal } from "@sb/protocol";
-import { limited, type Clock } from "../../core/clock.ts";
+import { PROXY_RULES, prefsGet, READ_MS, Refusal, within } from "@sb/protocol";
+import type { Clock } from "../../core/clock.ts";
 import type { HostApi, Module } from "../../core/contract.ts";
 import type { AccountsApi, Answered, Route } from "../accounts/contract.ts";
 import { enter, HOOK_SECRET, type Entered } from "./dialect.ts";
@@ -126,7 +126,7 @@ export function make(): Module {
   function loadRules(): Promise<ReturnType<typeof compile>> {
     loading ??= (async () => {
       try {
-        const r = await limited(host.clock, host.call(prefsGet, { scope: "fleet", prefix: RULES }), READ_MS, () => new Refusal("timeout", "нет ответа")).catch((e: unknown) => {
+        const r = await within(host.call(prefsGet, { scope: "fleet", prefix: RULES }), READ_MS, "нет ответа", host.clock).catch((e: unknown) => {
           const x = e as Refusal;
           throw refuse("rules_unavailable", `prefs.get ${RULES}: ${x.word ?? "offline"}${x.why ? ` — ${x.why}` : ""}`);
         });
@@ -256,23 +256,33 @@ export function make(): Module {
       const fired = Object.values(hits).reduce((n, x) => n + x, 0);
       const edited = fired > 0;
       let waited = false;
+      /** тело вызова, как его прочли правила */
+      const plain = anth && edited ? Buffer.from(JSON.stringify(anth)) : body;
+      /** тело с именем модели маршрута: считается раз на имя и уходит на каждом проходе — повтор и следующий аккаунт; исходное тело не меняется */
+      const renamed = new Map<string, { anth: Json; bytes: Buffer }>();
       for (;;) {
         // какое имя модели слать, решил хозяин пары: прокси только подставляет
-        const named = !!anth && !!route.model && d.model(anth) !== route.model;
-        if (named) d.rename(anth!, route.model!);
-        const model = anth ? d.model(anth) : undefined;
-        const sent = anth && (edited || named) ? Buffer.from(JSON.stringify(anth)) : body;
+        const want = anth && route.model && route.model !== asked ? route.model : undefined;
+        if (want && !renamed.has(want)) {
+          const copy = { ...anth! };
+          d.rename(copy, want);
+          renamed.set(want, { anth: copy, bytes: Buffer.from(JSON.stringify(copy)) });
+        }
+        const out = want ? renamed.get(want)! : null;
+        const model = want ?? asked;
+        const sent = out ? out.bytes : plain;
+        const call = out ? out.anth : anth;
         const seen = (status: number, headers: Answered["headers"], ms: number, why?: string) => acc?.answer(route!, { status, headers, path, ms, hops: tried.length, waited, ...(model ? { model } : {}), ...(fired ? { rules: fired } : {}), ...(why ? { why } : {}) }) ?? ({ act: "pass" } as const);
         const t0 = Date.now();
         // подсчёт токенов стороннему провайдеру не уходит: адрес есть не у каждого (OpenRouter отвечает 404), а оценку прокси даёт сам — одну для любого стороннего пути
-        if (route.key && anth && path.startsWith("/v1/messages/count_tokens")) return countTokens(res, anth, { key: "", base: "", version: "", dialect: "openai", author: "", label: route.name ?? "" });
+        if (route.key && call && path.startsWith("/v1/messages/count_tokens")) return countTokens(res, call, { key: "", base: "", version: "", dialect: "openai", author: "", label: route.name ?? "" });
         if (TRANSLATED.has(route.protocol)) {
           const meta = route.protocol === "meta";
           const chatgpt = route.protocol === "chatgpt";
           const label = meta ? "Meta" : (route.name ?? "провайдер");
-          if (!anth) return say("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
+          if (!call) return say("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
           const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), version: meta ? await muse(route.to) : "", dialect: meta ? ("meta" as const) : chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}) };
-          const refused = await messages(res, anth, creds, ac.signal, (why) => host.log.info("gap", { why: `${sid}: ${why}` }), host.clock);
+          const refused = await messages(res, call, creds, ac.signal, (why) => host.log.info("gap", { why: `${sid}: ${why}` }), host.clock);
           seen(res.statusCode, {}, Date.now() - t0, refused);
           return;
         }
@@ -345,8 +355,8 @@ export function make(): Module {
       },
     },
     on: {
-      changed(what) {
-        if (what !== RULES) return;
+      changed(c) {
+        if (c.kind !== "pref" || c.name !== RULES) return;
         void loadRules().catch((e) => host.log.warn("rule", { word: (e as { word?: string }).word ?? "rules_unavailable", why: `${(e as { why?: string }).why ?? e}: правила прежние` }));
       },
     },
@@ -372,7 +382,7 @@ export function make(): Module {
       server.close();
       server.closeIdleConnections();
       const idle = new Promise<void>((done) => server.once("close", () => done()));
-      await limited(host.clock, idle, STOP_MS, () => new Refusal("timeout", "вызовы не кончились")).catch(() => {
+      await within(idle, STOP_MS, "вызовы не кончились", host.clock).catch(() => {
         host.log.info("proxy_stop", { why: `незаконченных вызовов ${calls.size}: оборваны — claude повторит их` });
       });
       for (const c of calls) c.abort();

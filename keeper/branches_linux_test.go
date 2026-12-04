@@ -11,7 +11,7 @@ import (
 func TestHolderOSStopClosesInputAndMarksExit(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
-	h, _ := holdApp(t, home, "site@win", "host")
+	h, _ := holdApp(t, home, sessID, "host")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
 	o.read("app start")

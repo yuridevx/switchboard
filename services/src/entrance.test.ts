@@ -16,6 +16,9 @@ describe("вход служб", () => {
   it("запроса нет в договоре — unknown_request словом", async () => {
     const s = stand();
     expect(await s.ask("no.such")).toMatchObject({ ok: false, error: "unknown_request" });
+    // запрос посреднику машины идёт местным каналом Host: вход служб его не обслуживает и на машину не доставляет
+    expect(await s.ask("proxy.secret", { id: "agy" })).toMatchObject({ ok: false, error: "unknown_request" });
+    expect(s.seen.delivered).toHaveLength(0);
   });
 
   it("без пропуска и с чужим пропуском — bad_key", async () => {
@@ -37,6 +40,15 @@ describe("вход служб", () => {
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-secret-1234" });
     expect(await s.ask("keys.value", { name: "orca" }, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: true, result: { value: "sk-secret-1234" } });
+  });
+
+  it("запрос только с устройства: пропуск машины и сессия админа от её имени — forbidden; устройство не админа — forbidden; устройство админа проходит права", async () => {
+    const s = stand();
+    const repos = { repos: ["yuridevx/switchboard"] };
+    expect(await s.ask("repos.set", repos, "klaptop")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "klaptop", "site@laptop")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "kyura1")).toMatchObject({ ok: true });
   });
 
   it("запрос сессии на чужой машине — forbidden, кадр не доставлен", async () => {
