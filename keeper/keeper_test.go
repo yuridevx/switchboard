@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"switchboard/keeper/hold"
 	"testing"
 	"time"
 )
@@ -486,7 +487,7 @@ func TestHolderProtocol(t *testing.T) {
 	if out, _ := o.read("echo раз"); !strings.Contains(out, "echo раз") {
 		t.Fatalf("эхо: %q", out)
 	}
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	out, exit := o.read("")
 	if exit == nil || exit.Code == nil || *exit.Code != 0 || !strings.Contains(out, "bye") {
 		t.Fatalf("выход: %+v, вывод %q", exit, out)
@@ -515,7 +516,7 @@ func TestHolderOwnerReplacedAndKill(t *testing.T) {
 	if _, err := first.c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
 		t.Fatalf("прежний хозяин не вытеснен: %v", err)
 	}
-	putFrame(second.c, 'k', nil)
+	hold.WriteFrame(second.c, 'k', nil)
 	_, exit := second.read("")
 	if exit == nil || exit.Signal == nil || *exit.Signal != "SIGKILL" {
 		t.Fatalf("выход после «убей»: %+v", exit)

@@ -101,7 +101,7 @@ export const builds: Module = {
         rows = await d.batch([["UPDATE fleet SET stable = ? WHERE one = 1", i.build], next]);
       }
       const rev = (rows[1]![0] as unknown as { rev: number }).rev;
-      const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, "keeper");
+      const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, ["keeper"]);
       await record(ctx.env, ctx.fleet, { what: "builds.deploy", who: ctx.who.addr, machine: i.machine, text: i.build === null ? "закрепление снято" : `сборка ${i.build}`, data: { build: i.build, told, rev }, trace: ctx.trace });
       return { told, rev };
     }),

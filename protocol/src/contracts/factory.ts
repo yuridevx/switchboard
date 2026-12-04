@@ -206,10 +206,10 @@ export const ticketNew = request("ticket.new", {
 
 export const ticketList = request("ticket.list", {
   owner: "factory", target: "service",
-  tool: "Тикеты проекта. Бери, чтобы увидеть бэклог, работу в ходу и вставшее. Список — короткие строки: номер, название, состояние, исполнитель, кто ведёт, кого ждёт; текст, заметки, вердикты и то, что с тикетом можешь сделать ты (acts), — у одного тикета по номеру: ticket. state — ready (очередь и бэклог), work, wait (спит), stop, done; to — исполнитель; session — кто ведёт; key — тикеты этого предмета и всего, что ниже по пути: key линии отдаёт тикеты всех её дорожек — так при входе в линию читают итоги сданного в ней (state: done); project — номер проекта (сессии не нужен). Ответ: tickets, новые первыми; у stop — why и human: true, если тикет ждёт человека (надзиратель им не занят).",
+  tool: "Тикеты проекта. Бери, чтобы увидеть бэклог, работу в ходу и вставшее. Список — короткие строки: номер, название, состояние, исполнитель, кто ведёт, кого ждёт; текст, заметки, вердикты и то, что с тикетом можешь сделать ты (acts), — у одного тикета по номеру: ticket. state — ready (очередь и бэклог), work, wait (спит), stop, done; to — исполнитель; session — кто ведёт; key — тикеты этого предмета и всего, что ниже по пути: key линии отдаёт тикеты всех её дорожек — так при входе в линию читают итоги сданного в ней (state: done); project — номер проекта (сессии не нужен). Ответ: tickets, новые первыми, не больше 500 строк; more — сколько строк постарше не вошло: сузь отбор (state, to, key); у stop — why и human: true, если тикет ждёт человека (надзиратель им не занят).",
   example: { state: "stop" }, reads: true,
   input: z.object({ project: z.string().optional(), ticket: z.string().optional(), to: z.string().optional(), state: TicketState.optional(), session: Callsign.optional(), key: z.string().optional() }),
-  output: z.object({ tickets: z.array(Ticket) }),
+  output: z.object({ tickets: z.array(Ticket), more: z.number().int().positive().optional() }),
 });
 
 export const ticketSet = request("ticket.set", {

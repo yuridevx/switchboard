@@ -21,6 +21,8 @@ export interface RequestDef<I = unknown, O = unknown> {
   ownerOnly?: boolean;
   /** без пропуска (приём приглашения) */
   open?: boolean;
+  /** подсказка отказа not_session, когда адресат — человек или устройство: чем писать человеку вместо этого запроса */
+  toPerson?: string;
   /** описание для модели: запрос с ним — инструмент сервера MCP. Шаблон: что делает · когда брать · поля · что вернётся · отказы */
   tool?: string;
   /** пример вызова инструмента: проходит схему ввода без потерь — это проверяет тест договора; модель видит его строкой «Пример: {…}» */
@@ -33,10 +35,16 @@ export interface RequestDef<I = unknown, O = unknown> {
   output: z.ZodType<O>;
 }
 
+/** Кадр договора: имя, хозяин и форма — тип P. Схемы у кадра нет: его шлёт своя часть, приёмник форму не сверяет. */
 export interface FrameDef<P = unknown> {
   kind: "frame";
   name: string;
   owner: string;
+  /** форма кадра — только тип, значения нет */
+  readonly form?: P;
+}
+/** Кадр с границы доверия: приёмник сверяет его схемой payload. Схема есть только у кадра, чей приёмник её зовёт. */
+export interface CheckedFrameDef<P = unknown> extends FrameDef<P> {
   payload: z.ZodType<P>;
 }
 
@@ -53,12 +61,14 @@ function add<D extends AnyDef>(d: D): D {
 
 export function request<I, O>(
   name: string,
-  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; tool?: string; example?: unknown; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
+  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; toPerson?: string; tool?: string; example?: unknown; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
 ): RequestDef<I, O> {
   return add({ kind: "request", name, ...d });
 }
 
-export function frame<P>(name: string, d: { owner: string; payload: z.ZodType<P> }): FrameDef<P> {
+export function frame<P>(name: string, d: { owner: string; payload: z.ZodType<P> }): CheckedFrameDef<P>;
+export function frame<P>(name: string, d: { owner: string }): FrameDef<P>;
+export function frame<P>(name: string, d: { owner: string; payload?: z.ZodType<P> }): FrameDef<P> {
   return add({ kind: "frame", name, ...d });
 }
 

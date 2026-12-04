@@ -3,14 +3,14 @@
 // Обрыв канала вызовов не трогает: они идут по последнему снимку.
 import { timingSafeEqual } from "node:crypto";
 import net from "node:net";
-import { contract, fail, MAX_FRAME, ok, parseFrame, ProxyHello, READ_MS, Refusal, type FrameDef, type Logger, type Timer } from "@sb/protocol";
+import { contract, fail, MAX_FRAME, ok, parseFrame, ProxyHello, READ_MS, Refusal, type CheckedFrameDef, type Logger, type Timer } from "@sb/protocol";
 
 /** Обработчики запросов Host: имя запроса договора → ответ. Ввод уже прошёл схему договора. */
 export type Handlers = Record<string, (input: any) => unknown>;
 export type Channel = {
   listen(): Promise<number>;
   /** Кадр посредника в Host. Канала нет — кадр не уходит: что случилось, Host узнаёт из ответа на снимок при открытии. */
-  send<P>(def: FrameDef<P>, payload: P): boolean;
+  send<P>(def: CheckedFrameDef<P>, payload: P): boolean;
   close(why: string): Promise<void>;
 };
 

@@ -201,7 +201,7 @@ export const hostRestart = request("host.restart", {
 });
 
 /** «Спроси план»: служба выпусков → Keeper, без данных. */
-export const planChanged = frame("plan.changed", { owner: "builds", payload: z.object({}) });
+export const planChanged = frame<{}>("plan.changed", { owner: "builds" });
 /** Виды «изменилось»: что перечитывает машина и какая служба это шлёт. named — у вида есть имя: проект.
  *  Строка таблицы — один вид одного хозяина: служба перестала слать — строка удаляется, функции ниже не меняются. */
 export const CHANGED = {

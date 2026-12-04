@@ -11,7 +11,7 @@ import (
 )
 
 // alive — процесс с этим номером жив; зомби (Z) и уже вышедший, чья запись ещё не убрана (X), — мёртв.
-func alive(pid int) bool {
+func pidAlive(pid int) bool {
 	if syscall.Kill(pid, 0) != nil {
 		return false
 	}
@@ -24,7 +24,7 @@ func alive(pid int) bool {
 }
 
 // waitGone — дождаться выхода процесса, и не своего потомка: pidfd становится читаемым, когда процесс вышел.
-func waitGone(pid int) {
+func pidGone(pid int) {
 	fd, err := unix.PidfdOpen(pid, 0)
 	if err != nil {
 		return // процесса нет

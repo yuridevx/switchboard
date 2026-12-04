@@ -1,7 +1,7 @@
 // Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, contract, fail, PING_MS, type Frame, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
+import { CALL_MS, contract, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, fleetStub, helloLimit, log, machineStub, send, shut } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
@@ -189,12 +189,13 @@ export class MachineObject extends DurableObject<Env> {
 
   /** Первое сообщение соединения: кто это и можно ли ему сюда. */
   private async enter(ws: WebSocket, c: Extract<Card, { role: "new" }>, f: Frame): Promise<void> {
-    const role = f.role;
-    if (f.type !== "hello" || (role !== "host" && role !== "keeper" && role !== "watch") || !c.fleet || !c.machine) return shut(ws, "bad_frame");
-    if (f.proto !== PROTO) return shut(ws, "proto");
-    const pass = parsePass(f.key);
+    const h = hello.payload.safeParse(f);
+    if (!h.success || h.data.role === "page" || !c.fleet || !c.machine) return shut(ws, "bad_frame");
+    const { role, key } = h.data;
+    if (h.data.proto !== PROTO) return shut(ws, "proto");
+    const pass = parsePass(key);
     if (!pass || pass.fleet !== c.fleet) return shut(ws, "bad_key");
-    const who = await fleetStub(this.env, c.fleet).who(String(f.key));
+    const who = await fleetStub(this.env, c.fleet).who(key);
     if ("error" in who) {
       log.warn("соединение не принято", { fleet: c.fleet, machine: c.machine, word: who.error, why: who.why });
       return shut(ws, who.error);

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
+import { LogEntry } from "./contracts/docs.ts";
 import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
@@ -339,6 +340,14 @@ describe("инструменты: одна таблица для страниц�
       }
       expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
     });
+  });
+});
+
+describe("журнал документов: слова строки", () => {
+  const row = (what: string) => ({ id: "log-1", at: 1, doc: "d", who: "~a@b.c", what, text: "т" });
+  it("строка каждого слова журнала проходит схему; «no» прежних версий — нет", () => {
+    for (const what of ["drew", "offer", "yes", "drop", "check", "gone"]) expect(LogEntry.safeParse(row(what)).success, what).toBe(true);
+    expect(LogEntry.safeParse(row("no")).success).toBe(false);
   });
 });
 

@@ -19,6 +19,9 @@ export type Door = { listen(port: number): Promise<number>; stop(ms: number): Pr
 
 /** Статус отказа двери: временный отказ программа модели повторяет сама, остальные — нет. Статуса 401 у двери нет: по нему программа
  *  модели начинает свой вход на сервере инструментов. */
+/** Проверка связи программы claude: при каждом старте процесса она шлёт её на адрес модели без секрета и без номера сессии. */
+const HELLO = "/api/hello";
+
 const STATUS: Record<string, number> = { not_ready: 503, stopping: 503, idle: 504, upstream: 502, bad_key: 502 };
 
 /** Что предъявлено у двери: программа модели шлёт слово своего ключа в Authorization или в x-api-key. */
@@ -54,13 +57,15 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
   async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const say = (e: unknown) => {
       const { word = "upstream", why } = e instanceof Refusal ? e : { why: (e as Error).message };
-      o.log.warn("door", { word, why, path: req.url });
+      o.log.warn("door", { word, why, method: req.method, path: req.url });
       if (res.headersSent) return void res.destroy();
       const status = STATUS[word] ?? 403;
       // тело запроса не читается: соединение после отказа закрывается
       res.writeHead(status, { "content-type": "application/json", connection: "close", ...(status === 503 ? { "retry-after": "1" } : {}) });
       res.end(JSON.stringify({ type: "error", error: { type: word, message: why ? `${word}: ${why}` : word } }));
     };
+    // проверка связи — не вызов: секрета у неё нет, к провайдеру она не идёт, и отказ ей был бы строкой журнала на каждый запуск процесса
+    if (req.method === "HEAD" && req.url === HELLO) return void res.writeHead(200).end();
     if (stopping) return say(new Refusal("stopping", "посредник останавливается: новых вызовов не принимает"));
     const ac = new AbortController();
     calls.add(ac);

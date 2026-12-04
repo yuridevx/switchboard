@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { GO, HOLD, holdAdopt, type HoldCursor, holdFrame, holdFrames, holdReader, holdSent, holdUnit, newSerial, parseHoldUnit, Serial } from "./wire.ts";
-import { hello, helloOk } from "./contracts/fleet.ts";
+import { hello } from "./contracts/fleet.ts";
+import { contract } from "./define.ts";
+import "./index.ts";
 
 type GoldenFrame = { name: string; kind: keyof typeof HOLD.frames; hex: string; json?: unknown; seq?: number; text?: string };
 type Run = {
@@ -78,11 +80,17 @@ describe("договор машины", () => {
     }
   });
 
-  it("вход соединения описан один раз: кадры hello и hello.ok берут схему договора машины", () => {
-    const [h, ok] = [golden.structs.Hello![1] as Record<string, unknown>, golden.structs.HelloOk![0] as Record<string, unknown>];
-    expect({ type: "hello", ...hello.payload.parse(h) }).toEqual(h);
-    expect({ type: "hello.ok", ...helloOk.payload.parse(ok) }).toEqual(ok);
+  it("вход соединения описан один раз: кадр hello берёт схему договора машины; без версии конверта — не по схеме", () => {
+    const h = golden.structs.Hello![1] as Record<string, unknown>;
+    expect(hello.payload).toBe(GO.structs.Hello);
+    expect(hello.payload.parse(h)).toEqual(h);
     expect(hello.payload.safeParse({ ...h, proto: 2.5 }).success).toBe(false);
+    expect(hello.payload.safeParse({ ...h, proto: undefined }).success).toBe(false);
+  });
+
+  it("схема есть только у кадра, который сверяют: вход, снимок и строка от Host, картина у страницы; кадры посредника сверяет его канал перед отправкой; «изменилось» — вид из таблицы CHANGED", () => {
+    const checked = contract.all().filter((d) => d.kind === "frame" && "payload" in d).map((d) => d.name).sort();
+    expect(checked).toEqual(["changed", "hello", "machine.hello", "proxy.called", "proxy.probe", "proxy.seat", "roster", "roster.delta", "session.state"]);
   });
 
   it("кадры держателя: буква — из договора по смыслу кадра, байты — эталона; поток режется на те же кадры при любой нарезке", () => {

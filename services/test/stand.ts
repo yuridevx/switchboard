@@ -36,7 +36,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
   ]);
   const seen = {
     delivered: [] as Frame[],
-    broadcasts: [] as { frame: Frame; role: string }[],
+    broadcasts: [] as { frame: Frame; to: string[] }[],
     fleetCalls: [] as { who: Who | null; frame: Frame; fleet: string }[],
     fetched: [] as Request[],
     net: [] as { url: string; init?: RequestInit }[],
@@ -80,9 +80,9 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       seen.delivered.push(frame);
       return state.answer(frame);
     },
-    async broadcast(_f, frame, role) {
+    async broadcast(_f, frame, to) {
       if (state.broadcastFails) throw new Error("платформа упала");
-      seen.broadcasts.push({ frame, role });
+      seen.broadcasts.push({ frame, to });
       return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),

@@ -55,10 +55,10 @@ export const PART_WORD: Record<PartState, string> = { ask: "ждёт слова"
 export const HELD_WORD: Record<Held, string> = { code: "проверка кода", process: "фабрика", etalon: "эталон", number: "число" };
 
 /** Строка журнала документа: что с ним сделали и откуда это взялось. drew — положена версия (rev); offer — предложена часть;
- *  yes, drop — слово человека (no — «нет» прежних версий системы: остаётся строками истории); check — исход проверки; gone — документ убран.
+ *  yes, drop — слово человека; check — исход проверки; gone — документ убран.
  *  words — слова человека, с которых всё началось; session — разговор, в котором сессия положила документ. Любое изменение реестра
  *  проекта — строка журнала: по номеру последней строки видно, есть ли новое. */
-export const LogWhat = z.enum(["drew", "offer", "yes", "no", "drop", "check", "gone"]);
+export const LogWhat = z.enum(["drew", "offer", "yes", "drop", "check", "gone"]);
 export type LogWhat = z.infer<typeof LogWhat>;
 export const LogEntry = z.object({
   id: z.string(), at: z.number(), doc: z.string(), part: z.string().optional(), who: z.string(), what: LogWhat, text: z.string(),
@@ -169,10 +169,10 @@ export const docGrep = request("doc.grep", {
 
 export const docLog = request("doc.log", {
   owner: "docs", target: "service",
-  tool: "Журнал документов: что с ними делали и откуда это взялось — кто положил версию, кто предложил часть, каким словом человек закрепил или снял, и в каком разговоре это сказано. doc — журнал одного документа; place — документов места и ниже; без них — всего проекта. Новое сверху. after — номер строки журнала, которую ты уже видел: придут только строки после неё; line — номер последней строки журнала проекта. Отказ: no_project.",
+  tool: "Журнал документов: что с ними делали и откуда это взялось — кто положил версию, кто предложил часть, каким словом человек закрепил или снял, и в каком разговоре это сказано. doc — журнал одного документа; place — документов места и ниже; без них — всего проекта. Новое сверху. after — номер строки журнала, которую ты уже видел: придут только строки после неё; line — номер последней строки журнала проекта. Ответ — в пределе ответа инструмента: more — сколько строк постарше не вошло; сузь журнал (doc, place). Отказ: no_project.",
   example: { doc: "flow-bug" }, reads: true,
   input: z.object({ project: z.string().optional(), place: z.string().optional(), doc: z.string().optional(), after: z.number().int().min(0).optional() }),
-  output: z.object({ log: z.array(LogEntry), line: z.number() }),
+  output: z.object({ log: z.array(LogEntry), line: z.number(), more: z.number().int().positive().optional() }),
 });
 
 /** Где человек сказал слово другой сессии: её позывной и номер его сообщения (id входящей записи разговора). */
