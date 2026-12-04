@@ -9,7 +9,7 @@ export type MockCtx = {
   /** ручной порядок траты аккаунтов */ spend: { order: string[] | null };
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
-  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
+  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
@@ -65,7 +65,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   }
   const devicesOf = (person: string) => passes.filter((p) => p.person === person).map((p) => ({ kid: p.kid, addr: p.addr, wait: p.wait, online: !!p.online, at: p.at, ...(p.seen ? { seen: p.seen } : {}) }));
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
-  for (const a of archive) Object.assign(a, { live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped", owner: machines[a.machine]?.owner ?? ME });
+  for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
   const repos: Record<string, RepoClone[]> = {
     laptop: [
       { repo: "example/sb-base", state: "ok", dir: "~/.switchboard2/home/host/data/profiles/example--sb-base", at: T - 40_000 },
@@ -252,7 +252,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "points.save": (f) => {
       const { c: cs } = c.sess(f);
       if (f.move && Object.values(sessions).some((s) => s.spec.wing && s.callsign === cs)) throw new Refusal("has_wing", `${cs} ведёт ведомого: сначала снимите пару`);
-      const a = archive.find((x) => x.callsign === cs);
+      // точку кладёт сессия со своим номером: запись архива — её
+      const a = archive.find((x) => x.serial === sessions[cs]?.serial);
       // место точки в разговоре флота — его последняя запись на момент точки
       const place = { talk: c.talkOf(cs), seq: c.talk(cs).length };
       if (a) (a.points++, (a.last = now()), c.places.get(a.sid)?.push(place));
@@ -261,7 +262,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     },
     /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива, новые первыми. Разговор сессии — тот, что она вела на последней точке. */
     "points.list": (f) => {
-      const seen = (a: ArchSession) => ({ ...a, live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped", ...(c.places.get(a.sid)?.at(-1) ? { talk: c.places.get(a.sid)!.at(-1)!.talk } : {}) });
+      const seen = (a: ArchSession) => ({ ...a, live: c.liveOf(a), ...(c.places.get(a.sid)?.at(-1) ? { talk: c.places.get(a.sid)!.at(-1)!.talk } : {}) });
       const fresh = [...archive].sort((a, b) => b.last - a.last);
       if (f.sid || f.talk) {
         const s = f.sid ? c.need(archive.find((a) => a.sid === f.sid), `сессии ${f.sid} в архиве нет`) : fresh.find((a) => c.places.get(a.sid)?.some((p) => p.talk === f.talk));

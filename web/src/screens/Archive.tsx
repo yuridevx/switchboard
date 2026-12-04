@@ -18,7 +18,7 @@ import { type FeedEnv, FeedEnvProvider, Rows } from "../session/Feed.tsx";
 import { placed } from "../session/talk.ts";
 import { useFleet } from "../store/fleet.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
-import { Raise, RAISE_TITLE, type RaiseKind } from "./archive/Raise.tsx";
+import { Raise, RAISE_TITLE, type RaiseKind, useRow } from "./archive/Raise.tsx";
 import { fireCount } from "./fleet/Machines.tsx";
 
 /** Живые сессии, которые точек в архив не сохраняют. */
@@ -193,7 +193,9 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const history = useHistory(talk, found?.hit?.seq);
   const { events, records } = history;
   const callsign = found?.session ?? s?.callsign ?? records.at(-1)?.session;
-  const live = useFleet((f) => (callsign ? f.sessions[callsign] : undefined));
+  // «идёт» — поле live строки архива; строка самой сессии в картине — по её постоянному номеру: к ней идут переход в разговор, откат и перенос
+  const live = !!s?.live;
+  const row = useRow(s);
   // выбранная точка живёт в адресе: ссылкой можно поделиться
   const [sp, setSp] = useSearchParams();
   const point = sp.get("point") ?? undefined;
@@ -215,7 +217,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const parts = useMemo(() => cutByPoints(view.rows, list.filter((p) => p.talk === talk)), [view.rows, list, talk]);
   const selSeq = pointOf(selected)?.talk === talk ? pointOf(selected)?.seq : undefined;
   const selAt = selSeq === undefined ? -1 : parts.findIndex((p) => p.point !== undefined && pointOf(p.point)?.seq === selSeq);
-  const canDelete = !!s && !live && (you?.admin || !s.owner || s.owner === you?.person);
+  const canDelete = !!s && !live && !row && (you?.admin || !s.owner || s.owner === you?.person);
   const days = byDay([...list].reverse(), (p) => p.at);
   const tree = branches(list);
   const pointRow = (p: ArchPoint) => {
@@ -232,8 +234,8 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
           <div style={{ padding: "2px 8px 10px 32px", fontSize: 12.5 }}>
             <div className="muted">{p.bytes ? bytesWord(p.bytes) : ""}{p.git ? ` · git ${String(p.git).slice(0, 7)}` : ""}{p.until ? ` · хранится до ${day(p.until)}` : p.point === last ? " · последняя, хранится без срока" : ""}</div>
             <Group gap={4} mt={6}>
-              {live && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "rollback", point: p.point })}>Откатить сюда…</Button>}
-              {!live && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "raise", point: p.point })}>Поднять отсюда…</Button>}
+              {row && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "rollback", point: p.point })}>Откатить сюда…</Button>}
+              {!row && !live && <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "raise", point: p.point })}>Поднять отсюда…</Button>}
               <Button size="compact-xs" variant="default" onClick={() => setDialog({ kind: "copy", point: p.point })}>Копия…</Button>
               <Button size="compact-xs" variant="subtle" onClick={() => setDialog({ kind: "calls", point: p.point })}>Вызовы модели</Button>
             </Group>
@@ -255,14 +257,15 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
           <div className="trunc" style={{ fontWeight: 600 }}>{found?.title ?? callsign}</div>
           <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{callsign}</span>{s?.model ? ` · ${modelWord(s.model)}` : ""}</div>
         </div>
-        {live ? (
-          // живая сессия: её место — «Работа»; здесь путь к ней, перенос и работа с точками
-          <><Badge color="blue">идёт</Badge><Button size="xs" onClick={() => go(`/work/${callsign}`)}>Открыть разговор</Button></>
-        ) : s && <Button size="xs" onClick={() => setDialog({ kind: "raise", point })}>Поднять…</Button>}
+        {live && <Badge color="blue">идёт</Badge>}
+        {row ? (
+          // сессия стоит на машине: её место — «Работа»; здесь путь к ней, перенос и работа с точками
+          <Button size="xs" onClick={() => go(`/work/${row.callsign}`)}>Открыть разговор</Button>
+        ) : s && !live && <Button size="xs" onClick={() => setDialog({ kind: "raise", point })}>Поднять…</Button>}
         <Menu withinPortal position="bottom-end">
           <Menu.Target><ActionIcon variant="default" size="lg" aria-label="Действия с разговором"><IconDots size={16} /></ActionIcon></Menu.Target>
           <Menu.Dropdown>
-            {s && live && <Menu.Item onClick={() => setDialog({ kind: "move" })}>Перенести на машину…</Menu.Item>}
+            {s && row && <Menu.Item onClick={() => setDialog({ kind: "move" })}>Перенести на машину…</Menu.Item>}
             {s && <Menu.Item onClick={() => setDialog({ kind: "copy", point })}>Копия…</Menu.Item>}
             <Menu.Item onClick={() => setDialog({ kind: "calls", point })}>Вызовы модели</Menu.Item>
             {canDelete && <Menu.Item color="red" onClick={() => setDialog({ kind: "delete" })}>Удалить из архива…</Menu.Item>}

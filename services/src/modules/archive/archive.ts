@@ -38,10 +38,10 @@ type FileIn = { path: string; blocks: string[]; size: number };
 type SessionRow = { sid: string; callsign: string; title: string | null; model: string | null; cwd: string | null; project: string | null; last: number; points: number; bytes: number | null; tokens: number | null };
 type PointRow = { sid: string; point: string; at: number; label: string | null; turns: number | null; bytes: number | null; git: string | null; files: string };
 
-const session = (s: SessionRow, machine: string, extra: { live?: boolean; owner?: string } = {}): ArchSession => ({
+const session = (s: SessionRow, machine: string, extra: { live?: boolean; owner?: string; serial?: string | null } = {}): ArchSession => ({
   sid: s.sid, machine, callsign: s.callsign, points: s.points, last: s.last,
   ...(s.cwd ? { cwd: s.cwd } : {}), ...(s.project ? { project: s.project } : {}), ...(s.bytes != null ? { bytes: s.bytes } : {}),
-  ...(extra.live ? { live: true } : {}), ...(extra.owner ? { owner: extra.owner } : {}),
+  ...(extra.live ? { live: true } : {}), ...(extra.serial ? { serial: extra.serial } : {}), ...(extra.owner ? { owner: extra.owner } : {}),
 });
 /** Провайдер и точная модель из документа сессии на последней точке — в строку списка: с ними окно подъёма открывается уже заполненным. Один запрос на машину. */
 async function withDoc(ctx: Ctx, rows: ArchSession[]): Promise<ArchSession[]> {
@@ -223,7 +223,7 @@ export const archive: Module = {
       const limit = Math.min(i.limit ?? 50, 200);
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
-      const seen = (s: SessionRow & { serial: string | null }, m: string) => session(s, m, { live: !!s.serial && mark.live.has(s.serial), owner: mark.owner.get(m) });
+      const seen = (s: SessionRow & { serial: string | null }, m: string) => session(s, m, { live: !!s.serial && mark.live.has(s.serial), serial: s.serial, owner: mark.owner.get(m) });
       if (i.sid || i.talk) {
         const hit = await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).catch((e: unknown) => {
           if (!i.sid && e instanceof Refusal && e.word === "not_found") return null;
