@@ -675,10 +675,15 @@ func (h *holder) accept(ln net.Listener) {
 	}
 }
 
-// refuse — отказ словом, соединение закрыто.
+// refuse — отказ словом, соединение закрыто. Закрытие при непрочитанном от хозяина система превращает в обрыв, и слово до него не доходит
+// (Windows): запись закрыта, остаток его кадров дочитан за срок, потом закрытие.
 func refuse(c net.Conn, word string) {
 	c.SetWriteDeadline(time.Now().Add(writeWait))
 	WriteFrame(c, wire.WireHoldFrameRefuse, []byte(word))
+	if t, ok := c.(*net.TCPConn); ok && t.CloseWrite() == nil {
+		t.SetReadDeadline(time.Now().Add(writeWait))
+		io.Copy(io.Discard, t)
+	}
 	c.Close()
 }
 
