@@ -17,7 +17,7 @@ const ruleIcon = (r: RuleDef) => (r.when ? IconEye : r.hook ? IconWebhook : r.ev
 /** Посты, которые ведут этап: роль — один, совет — все его члены, проверка — никто (её запускает служба). */
 const doers = (s: StageDef): string[] => ("post" in s.by ? [s.by.post] : "posts" in s.by ? s.by.posts : []);
 const byWord = (s: StageDef, posts: Record<string, PostDef>): string =>
-  "post" in s.by ? (posts[s.by.post]?.title ?? s.by.post) : "posts" in s.by ? `совет · ${s.by.pass} из ${s.by.posts.length}` : "мера темы";
+  "post" in s.by ? (posts[s.by.post]?.title ?? s.by.post) : "posts" in s.by ? (s.by.posts.length > 1 ? `совет · ${s.by.pass} из ${s.by.posts.length}` : `проверяет ${posts[s.by.posts[0]!]?.title ?? s.by.posts[0]}`) : "мера темы";
 const stageIcon = (s: StageDef) => ("post" in s.by ? null : "posts" in s.by ? IconUsers : IconGauge);
 /** Кривая от правого края одного узла к левому краю другого (или обратно — по знаку). */
 const curve = (W: number, a: Box, b: Box, fromRight = true) => {

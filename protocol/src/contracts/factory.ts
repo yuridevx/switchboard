@@ -121,7 +121,7 @@ export type TagDef = z.infer<typeof TagDef>;
  *  написать проверку) либо проверка или сессия сообщила, что она нарушена (ключ — имя правила: открытый тикет копит такие
  *  события); кто сводит и к какому сроку — у правила; правила нет — событие остаётся строкой журнала документа. */
 /** Исполнитель этапа цикла: пост (роль); совет — посты и порог голосов «за»; проверка — мера темы, команда check её правила, без модели. */
-export const StageBy = z.union([z.strictObject({ post: Name }), z.strictObject({ posts: z.array(Name).min(2), pass: z.number().int().min(1) }), z.strictObject({ check: z.literal(true) })]);
+export const StageBy = z.union([z.strictObject({ post: Name }), z.strictObject({ posts: z.array(Name).min(1), pass: z.number().int().min(1) }), z.strictObject({ check: z.literal(true) })]);
 export type StageBy = z.infer<typeof StageBy>;
 /** Этап цикла: имя, слово для людей, исполнитель, этап возврата на слово «назад» (нет — первый), выдержка перед этапом и что на нём сделать. */
 export const StageDef = z.strictObject({ name: Name, title: z.string().optional(), by: StageBy, back: Name.optional(), in: Term.optional(), text: z.string().optional() });

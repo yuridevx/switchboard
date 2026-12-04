@@ -273,8 +273,8 @@ export function factoryHandlers(c: MockCtx): H {
         reconcile: {
           title: "Сводящий цикл", rounds: 2,
           stages: [
-            { name: "check", title: "Сверка", by: { post: "backup" }, text: "Дизайны против кода: воплощён, совпадает, жив." },
-            { name: "fix", title: "Свести", by: { post: "nightcheck" }, back: "check" },
+            { name: "fix", title: "Свести", by: { post: "nightcheck" }, text: "Код отстал — куски; дизайн устарел — правка дизайна; мёртв — снять." },
+            { name: "check", title: "Сверка", by: { posts: ["backup"], pass: 1 }, back: "fix", text: "Дизайны против кода: воплощён, совпадает, жив." },
           ],
         },
       },
