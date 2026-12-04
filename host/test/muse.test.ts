@@ -455,11 +455,11 @@ describe("поиск через прокси: раунды", () => {
     expect(rounds[0]!.headers["user-agent"]).toMatch(/^muse-build\/1\.4\.14 /);
   });
 
-  it("предел 8 раундов поиска: модель просит поиск и на восьмом — отказ словом, восьмой поиск не исполнен, девятого вызова модели нет", async () => {
+  it("предел 8 раундов поиска: модель просит поиск и на восьмом — отказ словом 400 invalid_request_error, восьмой поиск не исполнен, девятого вызова модели нет", async () => {
     const w = await wire(meta(11), { dialect: "meta" });
     const r = await w.call(SEARCH);
-    expect(r.status).toBe(500);
-    expect(await r.json()).toEqual({ type: "error", error: { type: "api_error", message: "предел 8 раундов поиска" } });
+    expect(r.status).toBe(400);
+    expect(await r.json()).toEqual({ type: "error", error: { type: "invalid_request_error", message: "предел 8 раундов поиска" } });
     expect(w.said[0]).toBe("предел 8 раундов поиска");
     expect(paths(w.hits, "/v1/responses")).toHaveLength(8);
     expect(paths(w.hits, "/muse-code/search")).toHaveLength(7);
@@ -469,7 +469,7 @@ describe("поиск через прокси: раунды", () => {
     const w = await wire(meta(11), { dialect: "meta" });
     const events = parse(await (await w.call({ ...SEARCH, stream: true })).text());
     expect(events.filter((e) => e.content_block?.type === "web_search_tool_result")).toHaveLength(7);
-    expect(events.at(-1)).toEqual({ type: "error", error: { type: "api_error", message: "предел 8 раундов поиска" } });
+    expect(events.at(-1)).toEqual({ type: "error", error: { type: "invalid_request_error", message: "предел 8 раундов поиска" } });
     expect(types(events)).not.toContain("message_stop");
   });
 

@@ -202,13 +202,14 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   if (res.destroyed) return;
   const error = over ? { message: over } : tr.error && tr.status !== "completed" && !tr.stopSequence ? tr.error : null;
   if (error) {
-    const type = /rate|quota|limit/i.test(error.message ?? "") ? "rate_limit_error" : "api_error";
+    // предел раундов — окончательный отказ этому вызову, а не сбой провайдера: 400, клиент его не повторяет
+    const type = over ? "invalid_request_error" : /rate|quota|limit/i.test(error.message ?? "") ? "rate_limit_error" : "api_error";
     if (streaming) {
       // начатые блоки закрываются до отказа
       for (const a of tr.closeOpen()) emit(a);
       res.write(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type, message: error.message } })}\n\n`);
       res.end();
-    } else sendJson(res, 500, { type: "error", error: { type, message: error.message } });
+    } else sendJson(res, over ? 400 : 500, { type: "error", error: { type, message: error.message } });
     return error.message;
   }
   for (const a of tr.finish()) emit(a);
