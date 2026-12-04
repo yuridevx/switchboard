@@ -5,7 +5,7 @@
 // Цикл аккаунта в плане — «платёж и сразу кенсел»: записанный платёж даёт «оплачено до» в списке ключей и в ответе плана; машина тратит лимит
 // аккаунта к концу оплаты, а после него аккаунт не берёт. Окна — недели лимита от часа сброса, который называет Claude.
 import { CLAUDE } from "@sb/protocol";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
@@ -14,7 +14,7 @@ await check(async (t) => {
   /** Вызов инструмента сервера MCP флота: ответ — объект из текста ответа; отказ — исключение с его текстом. */
   const tool = async (name: string, args: unknown): Promise<any> => {
     const r = await t.mcp("tools/call", { name, arguments: args });
-    if (r.isError) throw new Error(`${name}: ${JSON.stringify(r).slice(0, 300)}`);
+    if (r.isError) throw new Failed(`${name}: ${JSON.stringify(r).slice(0, 300)}`);
     return JSON.parse(r.content[0]!.text);
   };
   const keyOf = async (name: string) => (await t.must("keys.list", {})).keys.find((k: any) => k.name === name);
@@ -23,9 +23,9 @@ await check(async (t) => {
   const weeks = (p: any): string => {
     if (!p.windows.length) return "час сброса недели Claude ещё не назвал — окон нет";
     const now = Date.now();
-    for (const [i, w] of p.windows.entries()) if (w.to - w.from !== WEEK || (i && w.from !== p.windows[i - 1].to)) throw new Error("окна не недели подряд: " + JSON.stringify(p.windows));
+    for (const [i, w] of p.windows.entries()) if (w.to - w.from !== WEEK || (i && w.from !== p.windows[i - 1].to)) throw new Failed("окна не недели подряд: " + JSON.stringify(p.windows));
     const cur = p.windows.find((w: any) => w.from <= now && w.to > now);
-    if (!cur) throw new Error("идущего окна нет: " + JSON.stringify(p.windows));
+    if (!cur) throw new Failed("идущего окна нет: " + JSON.stringify(p.windows));
     return `окон ${p.windows.length}, сброс ${new Date(cur.to).toISOString().slice(0, 16)}`;
   };
   let account = "";
@@ -35,13 +35,13 @@ await check(async (t) => {
 
   await t.step("аккаунт поставлен в план: в ответе плана on, в списке ключей — отметка плана; окна — недели лимита", async () => {
     account = (await t.must("keys.list", {})).keys.find((k: any) => k.protocol === CLAUDE)?.name ?? "";
-    if (!account) throw new Error("у флота нет аккаунта Claude");
+    if (!account) throw new Failed("у флота нет аккаунта Claude");
     // после проверки аккаунт снова вне плана
     t.defer(`аккаунт ${account} вне плана`, (go: any) => go("strategy.set", { account, on: false }));
     await t.must("strategy.set", { account, on: true });
     const p = await planOf(account), k = await keyOf(account);
-    if (!p.on || k.strategy !== true) throw new Error("аккаунт не в плане: " + JSON.stringify({ on: p.on, strategy: k.strategy }));
-    if ("steps" in p || "bill" in p) throw new Error("в ответе плана шаги или счёт: " + JSON.stringify(Object.keys(p)));
+    if (!p.on || k.strategy !== true) throw new Failed("аккаунт не в плане: " + JSON.stringify({ on: p.on, strategy: k.strategy }));
+    if ("steps" in p || "bill" in p) throw new Failed("в ответе плана шаги или счёт: " + JSON.stringify(Object.keys(p)));
     return weeks(p);
   });
 
@@ -55,7 +55,7 @@ await check(async (t) => {
       seen = JSON.stringify(k.channels);
       return k.channels?.other?.mode === "first";
     }, () => seen);
-    if ((await keyOf(account)).strategy !== true) throw new Error("отметка плана пропала");
+    if ((await keyOf(account)).strategy !== true) throw new Failed("отметка плана пропала");
     return `было «${before}», стало «first»`;
   });
 
@@ -68,10 +68,10 @@ await check(async (t) => {
     const r = await tool("strategy_bill", { text });
     const day = (d: Date) => d.toISOString().slice(0, 10), want = Date.parse(`${day(end)}T00:00:00Z`) + DAY;
     const got = JSON.stringify(r.bill), must = JSON.stringify({ account, invoice, tier: "10x", start: day(start), end: day(end), amount: 200, currency: "USD", issued: day(start) });
-    if (got !== must) throw new Error(`поля счёта: ${got}, ждали ${must}`);
+    if (got !== must) throw new Failed(`поля счёта: ${got}, ждали ${must}`);
     const k = await keyOf(account), p = await planOf(account);
-    if (r.paid !== want || k.paid !== want || p.paid !== want) throw new Error("срок по счёту: " + JSON.stringify({ reply: r.paid, key: k.paid, plan: p.paid, want }));
-    if (p.bill?.invoice !== invoice) throw new Error("счёта в плане нет: " + JSON.stringify(p.bill));
+    if (r.paid !== want || k.paid !== want || p.paid !== want) throw new Failed("срок по счёту: " + JSON.stringify({ reply: r.paid, key: k.paid, plan: p.paid, want }));
+    if (p.bill?.invoice !== invoice) throw new Failed("счёта в плане нет: " + JSON.stringify(p.bill));
     return `счёт ${invoice}: ${day(start)} — ${day(end)}; оплачено до ${new Date(want).toISOString().slice(0, 16)}`;
   });
 
@@ -80,11 +80,11 @@ await check(async (t) => {
     const since = Date.now() - 29 * DAY;
     await t.must("strategy.set", { account, on: true, since });
     const k = await keyOf(account), p = await planOf(account);
-    if (!k.paid || k.paid !== p.paid) throw new Error("срок оплаты расходится: " + JSON.stringify({ key: k.paid, plan: p.paid }));
-    if (k.paid <= Date.now() || k.paid - since < 28 * DAY || k.paid - since > 31 * DAY) throw new Error("оплачено не на месяц от платежа: " + new Date(k.paid).toISOString());
+    if (!k.paid || k.paid !== p.paid) throw new Failed("срок оплаты расходится: " + JSON.stringify({ key: k.paid, plan: p.paid }));
+    if (k.paid <= Date.now() || k.paid - since < 28 * DAY || k.paid - since > 31 * DAY) throw new Failed("оплачено не на месяц от платежа: " + new Date(k.paid).toISOString());
     if (!p.windows.length) return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}; час сброса недели Claude ещё не назвал — часа платежа нет`;
-    if (!(p.pay >= p.paid)) throw new Error("час платежа раньше конца оплаты: " + JSON.stringify({ paid: p.paid, pay: p.pay }));
-    if (p.windows.some((w: any) => w.from < p.pay && w.to > p.paid)) throw new Error("окно в днях без подписки: " + JSON.stringify(p.windows));
+    if (!(p.pay >= p.paid)) throw new Failed("час платежа раньше конца оплаты: " + JSON.stringify({ paid: p.paid, pay: p.pay }));
+    if (p.windows.some((w: any) => w.from < p.pay && w.to > p.paid)) throw new Failed("окно в днях без подписки: " + JSON.stringify(p.windows));
     return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}, платёж ${new Date(p.pay).toISOString().slice(0, 16)}`;
   });
 
@@ -102,14 +102,14 @@ await check(async (t) => {
 
   await t.step("оплата кончилась: новая сессия этот аккаунт не берёт — в строке выбора его нет среди кандидатов", async () => {
     const others = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === CLAUDE && k.name !== account).map((k: any) => k.name);
-    if (!others.length) throw new Error("у флота один аккаунт Claude: сессии некуда идти");
+    if (!others.length) throw new Failed("у флота один аккаунт Claude: сессии некуда идти");
     // платёж был сорок дней назад: оплата кончилась
     await t.must("strategy.set", { account, on: true, since: Date.now() - 40 * DAY });
     const paid = (await keyOf(account)).paid;
-    if (!(paid < Date.now())) throw new Error("оплата не в прошлом: " + new Date(paid).toISOString());
+    if (!(paid < Date.now())) throw new Failed("оплата не в прошлом: " + new Date(paid).toISOString());
     const models = (await t.must("keys.models", { name: CLAUDE })).models;
     const model = process.env.SB2_CLAUDE_MODEL ?? models.find((m: any) => /haiku/i.test(m.id))?.id;
-    if (!model) throw new Error("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
+    if (!model) throw new Failed("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
     const s = await t.session({ name: "paid", key: CLAUDE, model, prompt: turn(say("ok")) });
     let seen = "строки нет";
     const row = await t.wait(`строка ${s.callsign}: аккаунт`, async () => {
@@ -117,17 +117,17 @@ await check(async (t) => {
       seen = r ? `${r.state}, аккаунт ${r.account ?? "—"}` : "строки нет";
       return r?.state === "idle" && r.account && r;
     }, () => seen);
-    if (row.account === account) throw new Error(`сессия пошла на ${account}, чья оплата кончилась`);
+    if (row.account === account) throw new Failed(`сессия пошла на ${account}, чья оплата кончилась`);
     // строку выбора машина пишет отдельно от строки сессии: ждём её
     const route = await t.wait(`строка выбора у ${s.callsign}`, async () => (await t.must("machine.journal", { to: machine, session: s.callsign, limit: 200 })).lines.find((l: any) => l.msg === "route" && Array.isArray(l.candidates)), () => "строки выбора нет");
-    if (route.candidates.some((c: any) => c.account === account)) throw new Error("аккаунт без оплаты среди кандидатов: " + JSON.stringify(route.candidates.map((c: any) => c.account)));
+    if (route.candidates.some((c: any) => c.account === account)) throw new Failed("аккаунт без оплаты среди кандидатов: " + JSON.stringify(route.candidates.map((c: any) => c.account)));
     return `сессия на ${row.account}; кандидатов ${route.candidates.length}, ${account} среди них нет`;
   });
 
   await t.step("аккаунт убран из плана: отметки и срока оплаты в списке ключей нет, в ответе плана он остался со своими окнами", async () => {
     await t.must("strategy.set", { account, on: false });
     const k = await keyOf(account), p = await planOf(account);
-    if (k.strategy || k.paid || p.on || p.paid) throw new Error("аккаунт всё ещё в плане: " + JSON.stringify({ strategy: k.strategy, paid: k.paid, on: p.on }));
+    if (k.strategy || k.paid || p.on || p.paid) throw new Failed("аккаунт всё ещё в плане: " + JSON.stringify({ strategy: k.strategy, paid: k.paid, on: p.on }));
     return `отметка снята; ${weeks(p)}`;
   });
 });
