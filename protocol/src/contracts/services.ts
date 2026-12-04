@@ -261,6 +261,8 @@ export type Channels = z.infer<typeof Channels>;
  *  Записи нет (и у сессии без проекта) — любой аккаунт. Пустой список без strategy снимает подключение. */
 export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()), strategy: z.boolean().optional() });
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
+/** Версия значения ключа — его хвост: так её называют список ключей и лестница (tail), и так же её считает машина по значению, которым ушёл вызов. */
+export const keyTail = (value: string): string => value.slice(-4);
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
   name: z.string(), protocol: z.string(), base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
@@ -535,9 +537,12 @@ export const routeAllows = (route: Pick<ProjectRoute, "accounts" | "strategy"> |
   !route || (route.strategy ? led : !led && route.accounts.includes(name));
 
 /** Строки лестницы под канал и проект одной сессии — вход общего сравнения (chooseAccount, steerAccount, orderAccounts): аккаунты с этим каналом,
- *  открытые её проекту; у сессии без проекта и у проекта без подключения — любой. */
+ *  открытые её проекту; у сессии без проекта и у проекта без подключения — любой. Подключение проекта действует внутри вида аккаунта: из названных
+ *  аккаунтов в счёт идут только аккаунты с этим каналом, план ведёт только аккаунты Claude; ни того ни другого — подключения для этой сессии нет. */
 export function ladderRungs(ladder: Ladder, channel: Channel, project?: string): Rung[] {
-  const route = project === undefined ? undefined : ladder.routes.find((r) => r.project === project);
+  const named = project === undefined ? undefined : ladder.routes.find((r) => r.project === project);
+  const mine = named && { accounts: named.accounts.filter((n) => ladder.accounts.some((a) => a.name === n && a.channels[channel])), strategy: !!named.strategy && (CLAUDE_CHANNELS as readonly Channel[]).includes(channel) };
+  const route = mine && (mine.strategy || mine.accounts.length) ? mine : undefined;
   return ladder.accounts.flatMap((a) => {
     const c = a.channels[channel];
     if (!c || !routeAllows(route, a.name, !!a.led)) return [];

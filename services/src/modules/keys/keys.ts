@@ -3,7 +3,7 @@
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { ANTIGRAVITY, changedWhat, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { ANTIGRAVITY, changedWhat, keyTail, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -220,7 +220,7 @@ const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode ==
 /** Настройки аккаунта — только в список ключей. */
 const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true, ...(optsOf(s).paid ? { paid: optsOf(s).paid } : {}) } : {}) } : {});
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
-const tailOf = (s: Stored) => (hasLogin(s.provider) ? loginOf(s).access : s.value).slice(-4);
+const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
 const routeOf = (r: { project: string; route: string }): ProjectRoute => ({ project: r.project, ...(JSON.parse(r.route) as Route) });
 /** Пять часов аккаунта Claude. */
 const FIVE = WINDOWS.other.five;
