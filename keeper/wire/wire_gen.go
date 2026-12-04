@@ -145,6 +145,7 @@ type WireMachinePartStatus struct {
 	Name  WireMachinePart      `json:"name"`
 	State WireMachinePartState `json:"state"`
 	Build int64                `json:"build"`
+	Print string               `json:"print,omitempty"`
 	Why   string               `json:"why,omitempty"`
 	Since int64                `json:"since"`
 	Pid   int64                `json:"pid,omitempty"`
@@ -157,6 +158,7 @@ type WireKeeperState struct {
 	Plan  int64                   `json:"plan,omitempty"`
 	Pid   int64                   `json:"pid,omitempty"`
 	Parts []WireMachinePartStatus `json:"parts,omitzero"`
+	Rev   int64                   `json:"rev,omitempty"`
 }
 
 type WireReady struct {
