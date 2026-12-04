@@ -60,7 +60,7 @@ export const ledger: Module = {
       if (i.what) (where.push("substr(what, 1, length(?)) = ?"), params.push(i.what, i.what));
       if (i.machine) (where.push("machine = ?"), params.push(i.machine));
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM events WHERE ${where.join(" AND ")} ORDER BY ${forward ? "at ASC, id ASC" : "at DESC, id DESC"} LIMIT ?`, ...params, limit + 1);
-      return { events: got.slice(0, limit).filter(visible(ctx.who)).map(event), more: got.length > limit };
+      return { events: got.slice(0, limit).filter(visible(ctx.who)).map(event), cut: got.length > limit };
     }),
   ],
 };

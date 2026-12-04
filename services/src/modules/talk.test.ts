@@ -129,15 +129,15 @@ describe("история разговоров: записи в ClickHouse", () =
     clickhouse(s);
     await write(s, [...turn("t-old", 1, "старое"), ...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два"), ...turn("t-1", 9, "три")]);
     const tail = await read(s, { session: "site@laptop", limit: 5 });
-    expect([tail.talk, seqs(tail), tail.more]).toEqual(["t-1", [8, 9, 10, 11, 12], true]);
+    expect([tail.talk, seqs(tail), tail.cut]).toEqual(["t-1", [8, 9, 10, 11, 12], true]);
     const head = await read(s, { talk: "t-1", before: 8, limit: 80 });
-    expect([seqs(head), head.more]).toEqual([[1, 2, 3, 4, 5, 6, 7], false]);
+    expect([seqs(head), head.cut]).toEqual([[1, 2, 3, 4, 5, 6, 7], false]);
     expect(tail.records[4]).toEqual(turn("t-1", 9, "три")[3]);
     // дочитать после места — как подписка зрителя
     expect(seqs(await read(s, { talk: "t-1", after: 10 }))).toEqual([11, 12]);
     // платформу чтение не спрашивает: машина сессии может быть не на связи
     expect(s.seen.delivered).toEqual([]);
-    expect(await read(s, { session: "нет@laptop" })).toEqual({ talk: "", machine: "", session: "", records: [], more: false });
+    expect(await read(s, { session: "нет@laptop" })).toEqual({ talk: "", machine: "", session: "", records: [], cut: false });
   });
 
   // эталон 6 дизайна: «откат — отметка» — чьё: слово пользователя 15 нояб. — история хранит всё; правило скрытия — одно, из договора
@@ -258,7 +258,7 @@ describe("расход из записей", () => {
   });
 });
 
-type History = { talk: string; records: TalkRecord[]; more: boolean; troubles?: Array<{ after: number; at: number; level: string; msg: string; why?: string }> };
+type History = { talk: string; records: TalkRecord[]; cut: boolean; troubles?: Array<{ after: number; at: number; level: string; msg: string; why?: string }> };
 const history = async (s: Stand, i: Record<string, unknown>, as = "kyura1") => (await s.ask("session.history", i, as)).result as History;
 /** Строка журнала машины о сессии. */
 const logLine = (at: number, level: string, msg: string, why: string, callsign = "site@laptop") => JSON.stringify({ t: at, level, part: "host", msg, callsign, why });
@@ -270,12 +270,12 @@ describe("session.history: разговор записями из истории
     clickhouse(s);
     await write(s, [...turn("t-1", 1, "раз"), ...turn("t-1", 5, "два"), ...turn("t-1", 9, "три")]);
     const tail = await history(s, { to: "site@laptop", limit: 5 });
-    expect([tail.talk, seqs(tail), tail.more]).toEqual(["t-1", [8, 9, 10, 11, 12], true]);
+    expect([tail.talk, seqs(tail), tail.cut]).toEqual(["t-1", [8, 9, 10, 11, 12], true]);
     const head = await history(s, { to: "site@laptop", before: 8 });
-    expect([seqs(head), head.more]).toEqual([[1, 2, 3, 4, 5, 6, 7], false]);
+    expect([seqs(head), head.cut]).toEqual([[1, 2, 3, 4, 5, 6, 7], false]);
     // страница знает место 4 и дочитывает вперёд: с него, а не с конца
     const next = await history(s, { to: "site@laptop", after: 4, limit: 3 });
-    expect([seqs(next), next.more]).toEqual([[5, 6, 7], true]);
+    expect([seqs(next), next.cut]).toEqual([[5, 6, 7], true]);
     expect(s.seen.delivered).toEqual([]);
   });
 
@@ -286,7 +286,7 @@ describe("session.history: разговор записями из истории
     await write(s, [...turn("t-1", 1, "раз"), { ...base("t-1", 5), kind: "mark", what: "clear" }, ...turn("t-1", 6, "два")]);
     expect(seqs(await history(s, { talk: "t-1" }))).toEqual([5, 6, 7, 8, 9]);
     expect(talk.size).toBe(9);
-    expect(await history(s, { talk: "t-нет" })).toEqual({ talk: "", records: [], more: false });
+    expect(await history(s, { talk: "t-нет" })).toEqual({ talk: "", records: [], cut: false });
   });
 
   // эталон 28 дизайна — чьё: код — беда стоит в истории за записью, после которой пришла; чьё: дизайн — в таблице разговоров её нет

@@ -193,7 +193,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     // история флота из ClickHouse: строки журналов машин, новые первыми
     "log.query": (f) => {
       const fit = moves.filter((l) => (!f.msg || l.msg.startsWith(f.msg)) && (!f.machine || l.machine === f.machine) && (!f.account || l.account === f.account) && (!f.session || l.session === f.session)).sort((x, y) => y.at - x.at);
-      return { lines: fit.slice(0, f.limit ?? 50), more: fit.length > (f.limit ?? 50) };
+      return { lines: fit.slice(0, f.limit ?? 50), cut: fit.length > (f.limit ?? 50) };
     },
         "keys.remove": (f) => {
       const on = Object.values(sessions).filter((s) => (s.spec.key === f.name || s.account === f.name) && s.state !== "stopped" && s.state !== "failed").map((s) => s.callsign);
@@ -267,13 +267,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (f.sid || f.talk) {
         const s = f.sid ? c.need(archive.find((a) => a.sid === f.sid), `сессии ${f.sid} в архиве нет`) : fresh.find((a) => c.places.get(a.sid)?.some((p) => p.talk === f.talk));
         // у разговора сессии без архива точек нет: по talk это пустой ответ
-        if (!s) return { sessions: [], points: [], more: false };
+        if (!s) return { sessions: [], points: [], cut: false };
         const pts = c.archPoints(s);
-        return { sessions: [seen(s)], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), more: false };
+        return { sessions: [seen(s)], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), cut: false };
       }
       const limit = Math.min(f.limit ?? 50, 200);
       const found = fresh.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
-      return { sessions: found.slice(0, limit).map(seen), more: found.length > limit };
+      return { sessions: found.slice(0, limit).map(seen), cut: found.length > limit };
     },
     "points.delete": (f) => {
       const i = archive.findIndex((a) => a.sid === f.sid);
@@ -288,13 +288,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       const name = f.session ? String(f.session).split("@")[0] : "";
       const all = c.journal(c.mach(f)).filter((l) => (!f.level || l.level === f.level) && (!f.part || l.part === f.part) && (!f.of || l.trace === f.of) && (!f.kind || lineKind(l) === f.kind) && (!f.since || l.t >= f.since) && (!name || l.msg.includes("сессия " + name)));
       const rest = f.before ? all.filter((l) => l.t < f.before) : all;
-      return { lines: rest.slice(0, f.limit ?? 40), more: rest.length > (f.limit ?? 40) };
+      return { lines: rest.slice(0, f.limit ?? 40), cut: rest.length > (f.limit ?? 40) };
     },
     "ledger.read": (f) => {
       const all = ledger.filter((e) => (!f.what || e.what.startsWith(f.what)) && (!f.machine || e.machine === f.machine));
-      if (f.after) return { events: all.filter((e) => e.at > f.after).reverse(), more: false };
+      if (f.after) return { events: all.filter((e) => e.at > f.after).reverse(), cut: false };
       const rest = f.before ? all.filter((e) => e.at < f.before) : all;
-      return { events: rest.slice(0, f.limit ?? 50), more: rest.length > (f.limit ?? 50) };
+      return { events: rest.slice(0, f.limit ?? 50), cut: rest.length > (f.limit ?? 50) };
     },
 
     /* правила прокси */

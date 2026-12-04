@@ -280,13 +280,13 @@ describe("эталон 27 «Открытие досылает очередь»: 
     await olderFleet();
     const s = st!.kernel.sessions.get(CS)!;
     // история флота отдала всё, что у неё есть, а машина хвоста ещё не писала: хвост пустой
-    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), more: false });
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), cut: false });
     expect(await st!.kernel.past("t-old")).toMatchObject({ text: expect.stringContaining("ГРАНАТ") });
     await told("Продолжаем");
     await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
     expect(recordsOf("t-old").map((x) => x.seq)).toEqual([4, 5, 6]);
     // запись 3 не дошла до истории и на машине её нет
-    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head().slice(0, 2), more: false });
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head().slice(0, 2), cut: false });
     const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
     expect(r).toMatchObject({ ok: false, error: "talk_gap" });
     expect(r.why).toMatch(/записью 2.*следующая — 4.*записей 3–3/);
@@ -299,7 +299,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
     await olderFleet();
     let seq = 1_000_000;
     // каждая страница отвечает в свой предел: 5 с из 10
-    st!.services.handlers["session.history"] = (f: any) => (st!.clock.advance(5_000), { talk: f.talk, records: [{ ...head()[0]!, seq: --seq }], more: true });
+    st!.services.handlers["session.history"] = (f: any) => (st!.clock.advance(5_000), { talk: f.talk, records: [{ ...head()[0]!, seq: --seq }], cut: true });
     const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
     expect(r).toMatchObject({ ok: false, error: "timeout" });
     expect(st!.services.of("session.history"), "страниц прочитано за 120 с").toHaveLength(24);
@@ -330,7 +330,7 @@ describe("эталон 27 «Открытие досылает очередь»: 
   // чьё: слово пользователя 2 дек. — «перевод через переоткрытие истории»; код — начало из истории флота, хвост с машины (sessions.ts, pastOf)
   it("(в) начала разговора на машине нет, история отдаёт начало — перевод проходит; вложение начинается записями истории и продолжается записями машины", async () => {
     await olderFleet();
-    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), more: false });
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), cut: false });
     const s = st!.kernel.sessions.get(CS)!;
     await told("Продолжаем");
     await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);

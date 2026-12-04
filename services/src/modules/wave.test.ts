@@ -723,11 +723,11 @@ describe("журнал флота: чтение вперёд", () => {
       vi.setSystemTime(t);
       await s.ask("ledger.add", { what }, "klaptop");
     }
-    const read = async (f: Record<string, unknown>) => ((await s.ask("ledger.read", f)).result as { events: LedgerEvent[]; more: boolean });
+    const read = async (f: Record<string, unknown>) => ((await s.ask("ledger.read", f)).result as { events: LedgerEvent[]; cut: boolean });
     expect((await read({})).events.map((e) => e.what)).toEqual(["c", "b", "a"]);
     expect((await read({ after: 1000 })).events.map((e) => e.what)).toEqual(["b", "c"]);
-    expect(await read({ after: 3000 })).toEqual({ events: [], more: false });
-    expect(await read({ after: 0, limit: 2 })).toMatchObject({ events: [{ what: "a" }, { what: "b" }], more: true });
+    expect(await read({ after: 3000 })).toEqual({ events: [], cut: false });
+    expect(await read({ after: 0, limit: 2 })).toMatchObject({ events: [{ what: "a" }, { what: "b" }], cut: true });
   });
 });
 
@@ -753,7 +753,7 @@ async function save(s: Stand, p: Put, as = "klaptop") {
   return { hashes, machine };
 }
 const has = async (s: Stand, machine: string, hash: string) => !!(await s.env.FILES.head(blockKey(s.fleet, machine, hash)));
-const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; more: boolean };
+const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; cut: boolean };
 
 describe("архив: уборка блоков", () => {
   it("удалённая точка уносит свои блоки; блок, на который ссылается другая точка, остаётся", async () => {

@@ -104,7 +104,7 @@ function Ledger() {
     try {
       const r = await api.call(ledgerRead, { limit: 80, ...(machine ? { machine } : {}), ...input });
       setEvents(mergeLedger(fresh ? [] : live.current, r.events));
-      if (!input.after) setMore(r.more);
+      if (!input.after) setMore(r.cut);
       setError(null);
     } catch (e) {
       if (!input.after) setError(e);
@@ -170,7 +170,7 @@ function MachineLog() {
   const filter = { ...(level ? { level: level as "warn" | "error" } : {}), ...(kind ? { kind: kind as "stop" | "refuse" | "note" } : {}), ...(trace ? { of: trace } : {}), ...(session ? { session } : {}) };
   const j = useCall(machineJournal, machine ? { to: "@" + machine, limit: 80, ...filter } : null);
   const [more, setMore] = useState(false);
-  useEffect(() => (setOlder([]), setMore(j.data?.more ?? false)), [j.data]);
+  useEffect(() => (setOlder([]), setMore(j.data?.cut ?? false)), [j.data]);
   const set = (k: string, v: string | null) => setSp((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
   const lines = [...(j.data?.lines ?? []), ...older];
   const earlier = async () => {
@@ -179,7 +179,7 @@ function MachineLog() {
     try {
       const r = await api.call(machineJournal, { to: "@" + machine, limit: 80, before, ...filter });
       setOlder([...older, ...r.lines]);
-      setMore(r.more);
+      setMore(r.cut);
     } catch (e) {
       setMore(false);
       notifications.show({ title: `Не получилось: machine.journal · @${machine}`, message: sayError(e), color: "red", autoClose: 7000 });

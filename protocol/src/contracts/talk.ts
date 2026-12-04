@@ -198,8 +198,8 @@ export type TroubleAt = z.infer<typeof TroubleAt>;
  *  troubles — беды сессии за время отрезка из журнала машины: в таблице разговоров их нет. people — только переписка с людьми. */
 export const sessionHistory = request("session.history", {
   owner: "analytics", target: "service",
-  tool: "Прочитать разговор сессии записями с конца. Бери, чтобы узнать, что сессия делала и что ответила. to — позывной (или talk — номер разговора из talk_find); limit — сколько записей (по умолчанию 80, не больше 200); before — место записи, раньше которого читать дальше назад; after — место, позже которого; people: true — только переписка с людьми. Запись: in — входящее, out — ответ модели частями (текст, рассуждение, вызов инструмента), tool — результат инструмента, end — конец хода с итогом, mark — событие разговора.",
+  tool: "Прочитать разговор сессии записями с конца. Бери, чтобы узнать, что сессия делала и что ответила. to — позывной (или talk — номер разговора из talk_find); limit — сколько записей (по умолчанию 80, не больше 200); before — место записи, раньше которого читать дальше назад; after — место, позже которого; people: true — только переписка с людьми. Запись: in — входящее, out — ответ модели частями (текст, рассуждение, вызов инструмента), tool — результат инструмента, end — конец хода с итогом, mark — событие разговора. cut: true — отрезок упёрся в limit: в разговоре есть записи дальше.",
   example: { to: "site@laptop", limit: 40 }, reads: true,
   input: z.object({ to: Callsign.optional(), talk: z.string().optional(), before: z.number().int().optional(), after: z.number().int().optional(), limit: z.number().int().min(1).max(200).optional(), people: z.boolean().optional() }),
-  output: z.object({ talk: z.string(), records: z.array(TalkRecord), more: z.boolean(), troubles: z.array(TroubleAt).optional() }),
+  output: z.object({ talk: z.string(), records: z.array(TalkRecord), cut: z.boolean(), troubles: z.array(TroubleAt).optional() }),
 });

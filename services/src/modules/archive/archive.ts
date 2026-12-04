@@ -229,7 +229,7 @@ export const archive: Module = {
           if (!i.sid && e instanceof Refusal && e.word === "not_found") return null;
           throw e;
         });
-        if (!hit || (!i.sid && i.machine && hit.machine !== i.machine)) return { sessions: [], points: [], more: false };
+        if (!hit || (!i.sid && i.machine && hit.machine !== i.machine)) return { sessions: [], points: [], cut: false };
         const { machine, row } = hit;
         if (i.machine && machine !== i.machine) throw new Refusal("not_found", `сессии ${row.sid} в архиве машины ${i.machine} нет`);
         const pts = await db(ctx.env, ctx.fleet, machine).all<PointRow>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC", row.sid);
@@ -241,7 +241,7 @@ export const archive: Module = {
         const serial = (await db(ctx.env, ctx.fleet, machine).first<{ serial: string }>("SELECT serial FROM serials WHERE sid = ?", row.sid))?.serial ?? null;
         return {
           sessions: (await withDoc(ctx, [seen({ ...row, serial }, machine)])).map((x) => ({ ...x, ...(talk ? { talk } : {}) })),
-          points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })), more: false,
+          points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })), cut: false,
         };
       }
       const per = await Promise.all(machinesOf(ctx, i.machine).map(async (m) => {
@@ -255,7 +255,7 @@ export const archive: Module = {
         return rows.map((r) => ({ ...seen(r, m), ...(talks.has(r.sid) ? { talk: talks.get(r.sid)! } : {}) }));
       }));
       const all = per.flat().sort((a, b) => b.last - a.last);
-      return { sessions: await withDoc(ctx, all.slice(0, limit)), more: all.length > limit };
+      return { sessions: await withDoc(ctx, all.slice(0, limit)), cut: all.length > limit };
     }),
 
     /** Обзор архива: по объекту записей каждой машины, до которой человек достаёт. */

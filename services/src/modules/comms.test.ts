@@ -165,7 +165,7 @@ describe("ответ инструмента — только нужное мод
   it("история записями: счёта токенов, аккаунта, разговора и сессии у записи модели нет; место, вид, текст, части ответа и итог на месте", () => {
     const base = { talk: "t-1", session: "site@laptop", at: 1 };
     const records = {
-      talk: "t-1", more: false,
+      talk: "t-1", cut: false,
       records: [
         { ...base, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
         { ...base, seq: 2, kind: "out", harness: "claude", model: "claude-opus-5-5", account: "a@example.com", project: "site", usage: { in: 3, out: 412, cached: 184_220 },
@@ -175,7 +175,7 @@ describe("ответ инструмента — только нужное мод
       ],
     };
     expect(lean(records)).toEqual({
-      talk: "t-1", more: false,
+      talk: "t-1", cut: false,
       records: [
         { at: 1, seq: 1, kind: "in", id: "m1", from: "~yuri@example.com", text: "проверь трафик" },
         { at: 1, seq: 2, kind: "out", model: "claude-opus-5-5", parts: [{ t: "text", text: "Смотрю пакеты." }, { t: "call", id: "t1", tool: "Bash", kind: "command", input: { command: "tshark -r dump.pcap" } }] },
