@@ -1,15 +1,11 @@
-// Переводчик Claude Code: сообщения Claude Agent SDK и строки файла разговора Claude Code → записи разговора и живые куски ленты.
-// Форму Claude Code для читателей флота знает только этот файл; зовёт его один читатель — движок Claude в Host, на живых сообщениях процесса.
+// Переводчик Claude Code: сообщения Claude Agent SDK → записи разговора и живые куски ленты.
+// Форму сообщений Claude Code знает только движок: этот файл — его часть, зовёт его движок на живых сообщениях процесса.
 // Место записи в разговоре, время и позывной ставит ядро Host.
-import { LIMIT_WORD } from "./contracts/machine.ts";
-import type { Action, EnginePic, EngineRecord, Live, OutPart, Usage } from "./contracts/talk.ts";
-import { modelName } from "./words.ts";
+import { LIMIT_WORD, modelName, type Action, type EnginePic, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { kindOf, named } from "./troubles.ts";
 
 type Input = Record<string, unknown>;
 type Block = { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: Input; tool_use_id?: string; content?: unknown; is_error?: boolean };
-/** Что одно сообщение дало флоту: записи разговора и живые куски ленты. */
-export type ClaudeStep = { records: EngineRecord[]; live: Live[] };
-
 /** Род действия инструмента Claude Code; чего в таблице нет — other. */
 const ACTION: Record<string, Action> = {
   Bash: "command", PowerShell: "command", Edit: "edit", MultiEdit: "edit", Write: "edit", NotebookEdit: "edit", Read: "read",
@@ -235,9 +231,12 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     interrupt(): void {
       interrupted = true;
     },
-    step(m: any): ClaudeStep {
+    /** Что одно сообщение дало флоту: записи разговора и живые куски ленты. unknown — вид сообщения, которому места нет ни здесь,
+     *  ни в таблице бед: оно не переведено, и шаг называет его, чтобы потеря не прошла без следа. */
+    step(m: any): { records: EngineRecord[]; live: Live[]; unknown?: string } {
       const live: Live[] = [];
       if (!m || typeof m !== "object" || m.isReplay) return { records: [], live };
+      if (!named(kindOf(m))) return { records: [], live, unknown: kindOf(m) };
       const key = typeof m.parent_tool_use_id === "string" ? (m.parent_tool_use_id as string) : "";
       const under = key ? { under: key } : {};
       let records: EngineRecord[] = [];
@@ -271,7 +270,5 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       }
       return { records, live };
     },
-    /** Разговор кончился: придержанные записи ответа — как есть. Нужен читателю файла разговора; у живого процесса их отдаёт конец хода. */
-    rest: (): EngineRecord[] => releaseAll(),
   };
 }

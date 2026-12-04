@@ -1,14 +1,15 @@
 // Движок Claude Code: Claude Agent SDK и переводчик его сообщений — единственное место Host, которое знает их форму.
 // Сообщения процесса → шаги для ядра: записи разговора, живые куски ленты, строки журнала о бедах и то, что сообщение значит для сессии
-// (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит общий переводчик Claude Code из договора;
+// (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { attached, claudeCall, claudeTranslator as translate, Refusal, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
+import { attached, Refusal, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryPlace } from "./memory.ts";
 import { formed, type CallMethod, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { claudeCall, claudeTranslator as translate } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -99,7 +100,9 @@ function translator(sent: (id: string) => boolean, now: () => number) {
         inited = true;
         lines.unshift({ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
       }
-      const { records, live } = t.step(m);
+      const { records, live, unknown } = t.step(m);
+      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала
+      if (unknown) lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
       // режим сменили в самой сессии: имя режима — как в документе сессии
       const mode = typeof m?.permissionMode === "string" && !m.isReplay ? Object.keys(MODES).find((name) => MODES[name] === m.permissionMode) : undefined;
       return { records, live: mode ? [{ t: "mode", mode }, ...live] : live, lines };
@@ -114,7 +117,7 @@ const SLOTS = 7;
 type ToolHook = { tool_name?: unknown; tool_input?: unknown };
 type StopHook = { stop_hook_active?: boolean; last_assistant_message?: string; background_tasks?: unknown[]; session_crons?: unknown[] };
 
-/** Вызов инструмента из входа хука — род и общие поля, как в записи разговора: таблица родов одна, у договора. */
+/** Вызов инструмента из входа хука — род и общие поля, как в записи разговора: таблица родов одна, у переводчика. */
 const callOf = (h: ToolHook): ToolCall => {
   const tool = String(h.tool_name ?? "");
   return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
