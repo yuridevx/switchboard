@@ -123,6 +123,8 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   const id = messageId();
   let ping: unknown;
   let started = false;
+  /** модель просит поиск сверх предела раундов: слова отказа */
+  let over: string | null = null;
   const emit = (ev: Json) => {
     if (streaming) res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
     else reducer!.push(ev);
@@ -176,6 +178,12 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
       if (tr.status === null && !tr.error && !tr.stopSequence) tr.error = { message: "upstream stream ended without a final event" };
       const searches = tr.takeSearches();
       if (!searches.length || tr.error || tr.stopSequence || res.destroyed) break;
+      // предел раундов: результаты этого поиска модели уже не ушли бы — поиск не исполняется, ответ кончается отказом.
+      // Инструменты клиента в том же раунде — не новый раунд: ход возвращается клиенту (ниже)
+      if (round + 1 >= MAX_SEARCH_ROUNDS && tr.toolUses === 0) {
+        over = `предел ${MAX_SEARCH_ROUNDS} раундов поиска`;
+        break;
+      }
       const outputs: Json[] = [];
       for (const s of searches) {
         const r = await runSearch(creds, s.query, ctx.webSearch!, searchesRun, ac.signal);
@@ -184,7 +192,7 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
         outputs.push({ type: "function_call_output", call_id: s.callId, output: r.text });
       }
       // в том же раунде позваны инструменты клиента: ход возвращается клиенту, он пришлёт блоки поиска со своими ответами
-      if (tr.toolUses > 0 || round + 1 >= MAX_SEARCH_ROUNDS) break;
+      if (tr.toolUses > 0) break;
       roundBody = { ...roundBody, input: [...roundBody.input, ...replayItems(tr.lastOutput), ...outputs] };
     }
   } finally {
@@ -192,15 +200,16 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
     signal.removeEventListener("abort", abort);
   }
   if (res.destroyed) return;
-  if (tr.error && tr.status !== "completed" && !tr.stopSequence) {
-    const type = /rate|quota|limit/i.test(tr.error.message ?? "") ? "rate_limit_error" : "api_error";
+  const error = over ? { message: over } : tr.error && tr.status !== "completed" && !tr.stopSequence ? tr.error : null;
+  if (error) {
+    const type = /rate|quota|limit/i.test(error.message ?? "") ? "rate_limit_error" : "api_error";
     if (streaming) {
       // начатые блоки закрываются до отказа
       for (const a of tr.closeOpen()) emit(a);
-      res.write(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type, message: tr.error.message } })}\n\n`);
+      res.write(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type, message: error.message } })}\n\n`);
       res.end();
-    } else sendJson(res, 500, { type: "error", error: { type, message: tr.error.message } });
-    return tr.error.message;
+    } else sendJson(res, 500, { type: "error", error: { type, message: error.message } });
+    return error.message;
   }
   for (const a of tr.finish()) emit(a);
   if (streaming) return void res.end();
