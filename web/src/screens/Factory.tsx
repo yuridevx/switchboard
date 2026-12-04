@@ -281,7 +281,7 @@ function Inputs({ f, tickets, open }: View) {
               <span className={r.cron ? "mono ftitle" : "ftitle"}>{ruleWord(r)}</span>
               {r.check && <span className="mono muted fid trunc" title={r.check.run}>{r.check.run} · {r.check.at}</span>}
             </div>
-            <span className="fwhere">→ {toWord(def, r.to)}</span>
+            <span className="fwhere">→ {r.to !== undefined ? toWord(def, r.to) : (def.cycles?.[r.cycle ?? ""]?.title ?? r.cycle)}</span>
             <span className="fwhen">{next !== undefined ? `через ${leftWord(next)}` : ""}</span>
             <div className="frule-made">
               {made.map((t) => <button key={t.id} type="button" className="fchip" data-ticket={t.id} onClick={() => open(t)}><Mark t={t} /><span className="mono">{t.id}</span>{whenWord(t)}</button>)}

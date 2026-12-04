@@ -18,7 +18,7 @@ describe("правила: проверка на тексте", () => {
     // правило прежней формы страницы — без scopes и kind — движок называет негодным: форма одна
     expect(await s.ask("rules.test", { text: "x", rules: [{ name: "старое", match: "a", replace: "b" }] })).toMatchObject({ ok: true, result: { flaws: { старое: expect.any(String) } } });
     // проверка — не запись и до машин не идёт: кадр «изменилось» один — от записи правил
-    expect(s.seen.broadcasts).toHaveLength(1);
+    expect(s.sent("host")).toHaveLength(1);
     expect(s.seen.delivered).toHaveLength(0);
   });
 
