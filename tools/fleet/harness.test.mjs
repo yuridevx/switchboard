@@ -337,7 +337,7 @@ test("метка в ответе: находится без учёта реги�
   assert.equal(reply.has(), true); // метка проверки
   assert.equal(reply.has("E1b2"), true); // переданная метка
   // факт — полный живой список 47177375523 (3 дек.): на просьбу «слово-afe555» модель ответила «slovo-afe555»; кириллическую метку сверка не берёт
-  assert.throws(() => reply.has("серверe1b268"), /только латиница и цифры/);
+  assert.throws(() => reply.has("серверe1b268"), /только латиница, цифры и дефис/);
   assert.equal(reply.has("abc123"), false);
   assert.throws(() => reply.scripted, /текст ответа настоящей модели проверка не читает/);
   const box = stand({ kit: { lacks: (what) => what === "mind" } });
