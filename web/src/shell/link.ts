@@ -2,6 +2,7 @@
 import type { Link, LinkState } from "@sb/protocol";
 import { create } from "zustand";
 import { api } from "../api.ts";
+import { staleBy } from "../reads.ts";
 import { useFleet } from "../store/fleet.ts";
 
 type LinkMeta = {
@@ -24,6 +25,7 @@ export function openPage(): void {
   useFleet.getState().setLink("connecting");
   link = api.transport.open("page", {
     onFrame: (f) => {
+      staleBy(f, useFleet.getState().you !== null);
       useFleet.getState().apply(f);
       useLink.setState({ seen: Date.now() });
     },
