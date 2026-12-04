@@ -69,7 +69,8 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       const bill: Bill = { account: k.name, invoice, tier, start: day(now()), end: day(end), amount: tier === "10x" ? 200 : 100, currency: "USD", issued: day(now()) };
       bills.set(k.name, bill);
       const paid = k.strategy ? Date.parse(`${bill.end}T00:00:00Z`) + DAY : undefined;
-      if (paid) k.paid = paid;
+      // срок оплаты — запись ключей
+      if (paid) (k.paid = paid), c.changed("keys");
       moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: k.name, kind: "plan", text: `${k.name.split("@")[0]}: счёт ${invoice} · ${bill.start} — ${bill.end} · ${c.ME}` } as LogRow);
       return { bill, ...(paid ? { paid } : {}) };
     },
