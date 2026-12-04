@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
-import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
+import type { InputOpts, Module, SessionApi } from "./contract.ts";
 import type { CallMethod, Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
@@ -15,7 +15,6 @@ const STEP_MS = 30_000;
 const RESTART_MS = 6 * 3_600_000;
 const isBusy = (s: unknown) => s === "busy" || s === "waiting";
 
-export type { Launch };
 /** Один запуск процесса. wire — процесс у движка; seen — состояние от харнеса, пришедшее до готовности. */
 type Run = { wire: Wire; hold: Promise<Hold>; done: Promise<Exit>; opened: Promise<void>; ready: boolean; closing: boolean; seen?: SessionState };
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. */
@@ -50,7 +49,7 @@ export class Session {
    *  в том числе при новом Host */
   private waiting: Map<string, Waiting>;
   /** итог последнего вызова модели: каким аккаунтом он ушёл */
-  private lastCall: { account?: string; status: number; why?: string } | undefined;
+  private lastCall: { account?: string } | undefined;
   private views = new Map<Module, SessionApi>();
 
   constructor(k: Kernel, rec: CoreRecord) {
@@ -128,9 +127,15 @@ export class Session {
 
   // ───────────────────────── строка ─────────────────────────
 
+  /** Заголовок сессии: имя из документа, а у не названной в нём — заголовок записи. Хранится каждый в одном месте, строка и харнес берут отсюда. */
+  get title(): string | undefined {
+    return this.rec.spec.title ?? this.rec.title;
+  }
+
   /** Строка сессии в картине: поля ядра и вклады модулей. */
   row(): SessionRow {
-    const { serial, callsign, spec, by, since, last, error, title } = this.rec;
+    const { serial, callsign, spec, by, since, last, error } = this.rec;
+    const title = this.title;
     // ведущий пары — тот, у кого эта сессия записана ведомым
     const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
     return {
@@ -291,7 +296,7 @@ export class Session {
     this.run = run;
     try {
       run.wire = this.engine.start({
-        id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(rec.title ? { title: rec.title } : {}),
+        id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
         ...(rec.history ? { history: rec.history } : {}),
         ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
         ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
@@ -619,11 +624,4 @@ export class Session {
     await this.stop();
     this.k.forget(this);
   }
-
-  /** Host уходит: соединение с держателем снимается ядром, процесс живёт. */
-  get running(): boolean {
-    return !!this.run;
-  }
 }
-
-export type { QueryPart };

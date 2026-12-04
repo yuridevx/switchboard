@@ -251,6 +251,18 @@ describe("эталон 27 «Открытие досылает очередь»: 
     expect(marksOf(s.rec.talk)).toHaveLength(1);
   });
 
+  // чьё: устав — «у всех операций должен быть лимит» (слово пользователя 2 нояб.)
+  it("история отвечает «есть ещё» без конца — отказ timeout за общий предел чтения; прежний харнес не тронут", async () => {
+    await olderFleet();
+    let seq = 1_000_000;
+    // каждая страница отвечает в свой предел: 5 с из 10
+    st!.services.handlers["session.history"] = (f: any) => (st!.clock.advance(5_000), { talk: f.talk, records: [{ ...head()[0]!, seq: --seq }], more: true });
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: false, error: "timeout" });
+    expect(st!.services.of("session.history"), "страниц прочитано за 120 с").toHaveLength(24);
+    expect([shut(), st!.holders.agys.has(CS)]).toEqual([0, false]);
+  });
+
   // чьё: устав — отказ словом, без запасных режимов; код — «история не ответила — отказ словом: харнес при этом ещё не тронут» (sessions.ts, pastOf)
   it("(б) начала разговора на машине нет и история молчит — отказ словом службы; прежний харнес не тронут, сессия работает", async () => {
     await olderFleet();

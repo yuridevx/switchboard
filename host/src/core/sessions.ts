@@ -6,9 +6,6 @@ import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
 import { quiet, type Session } from "./session.ts";
 
-/** Ключи документа, которыми владеет ядро. */
-export const CORE_KEYS = ["name", "cwd", "effort", "mode", "fast", "style", "thinking", "title", "parent", "wing", "project"] as const;
-
 /** Предел шага перечитывания: как ступень остановки сессии. */
 const RELOAD_MS = 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
@@ -42,7 +39,7 @@ const sdk = (s: SessionApi, method: string, ...args: unknown[]): Promise<unknown
 export function coreModule(k: Kernel): Module {
   const self: Module = { name: "host" };
   const session = (callsign: string) => k.sessions.get(callsign)!;
-  const ledger = (what: string, callsign: string, text: string) => quiet(k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch(() => {}));
+  const ledger = (what: string, callsign: string, text: string) => quiet(k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch((e: unknown) => k.log.warn("ledger", { callsign, what, why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
   /** Запрос паре: ведомый на этой или на другой машине — одна дорога. */
   const toWing = (def: typeof sessionStop, wing: string | undefined, ctx: Ctx) =>
     wing ? k.call(def, { to: wing }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => ctx.log.warn("wing", { to: wing, type: def.name, why: (e as Error).message })) : undefined;
@@ -217,7 +214,6 @@ export function coreModule(k: Kernel): Module {
       if (patch.title !== undefined) {
         // заголовок живёт в файле разговора: файла ещё нет — он встанет с первым процессом
         await sdk(view, "renameSession", patch.title).catch((e: unknown) => ctx.log.warn("title", { callsign: to, why: (e as Error).message }));
-        s.rec.title = patch.title;
       }
       const before = { spec: s.rec.spec, cwd: s.rec.cwd };
       s.rec.spec = { ...s.rec.spec, ...patch };
@@ -406,6 +402,8 @@ export function coreModule(k: Kernel): Module {
       if (!own || (own.rec.spec.mode ?? "all") === l.mode) return;
       own.rec.spec = { ...own.rec.spec, mode: l.mode as Spec["mode"] };
       own.save();
+      // и картина: строка уходит сразу, состояния сессия при этом не меняет
+      own.sync();
     },
     state(view, state) {
       const s = k.sessions.get(view.callsign);

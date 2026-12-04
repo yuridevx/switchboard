@@ -136,7 +136,7 @@ export class Kernel {
   readonly version: string;
   readonly machine: string;
   readonly log: Logger;
-  /** счётчики окна: сбои и возобновления процессов, время провайдера — модуль машины отдаёт их службе наблюдения */
+  /** счётчики окна: сбои и возобновления процессов, время провайдера, записи хранилища (store.write) — модуль машины отдаёт их службе наблюдения */
   readonly meter = meter();
   readonly o: KernelOptions;
   shutting: Promise<void> | undefined;
@@ -172,7 +172,7 @@ export class Kernel {
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
     this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     try {
-      this.disk = new Disk(join(o.home, "store"));
+      this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
     } catch (e) {
       // причина — в журнал машины: при лежащем Host агент читает её оттуда
       if (e instanceof StoreError) this.log.error("store", { word: "check_failed", why: e.message });
@@ -596,17 +596,23 @@ export class Kernel {
 
   // ───────────────────────── сессии ─────────────────────────
 
+  /** Проверка и заполнение ключей документа у модуля — с пределом вклада и старта: не вернулся — отказ словом. Применение правки (applied)
+   *  сюда не входит: смена модели у живого процесса ждёт его 30 с своим пределом и сама возвращает прежнее (эталон 24). */
+  bounded<T>(m: Module, what: string, fn: () => T | Promise<T>): Promise<T> {
+    return within(Promise.resolve().then(fn), MODULE_MS, `${m.name}: ${what} не вернулся за ${MODULE_MS / 1000} с`, this.clock);
+  }
+
   /** Ключи документа проверяют их хозяева: негодное значение — отказ словом хозяина. */
   async checkSpec(patch: Record<string, unknown>, s: Session | null): Promise<void> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
       const owner = this.specOwners.get(key);
       if (!owner) throw new Refusal("bad_spec", `ключ ${key}: хозяина нет на этой машине`);
-      await owner.spec![key]!(value, s ? s.facade(owner) : null);
+      await this.bounded(owner, `spec.${key}`, () => owner.spec![key]!(value, s ? s.facade(owner) : null));
     }
     const whole = { ...s?.rec.spec, ...patch } as Spec;
     const keys = Object.keys(patch).filter((key) => patch[key] !== undefined);
-    for (const m of this.mods) await m.doc?.(whole, keys);
+    for (const m of this.mods) if (m.doc) await this.bounded(m, "doc", () => m.doc!(whole, keys));
   }
 
   /** Движок, который ведёт харнес сессии с таким документом: аккаунты Antigravity — agy, остальные провайдеры — Claude Code. */
@@ -629,8 +635,13 @@ export class Kernel {
     let records = this.talk.after(talk, 0);
     if (!records) {
       const head: TalkRecord[] = [];
+      // страниц сколько угодно, а предел у чтения общий — как у любого вызова; Host уходит — чтение останавливается на границе страницы
+      const end = this.clock.now() + CALL_MS;
       for (let before: number | undefined; ; ) {
-        const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), READ_MS, `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
+        if (this.abort.signal.aborted) throw new Refusal("shutting_down");
+        const left = end - this.clock.now();
+        if (left <= 0) throw new Refusal("timeout", `история разговора ${talk}: не прочитана за ${CALL_MS / 1000} с — страницам нет конца`);
+        const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
         head.unshift(...page.records);
         if (!page.more || !page.records.length) break;
         before = page.records[0]!.seq;
@@ -673,8 +684,8 @@ export class Kernel {
     // один разговор харнеса — одна сессия: занятый продолжается только копией
     const holder = mem && (!copy || !this.engine(spec).copies) ? [...this.sessions.values()].find((x) => x.rec.sessionId === mem.id) : undefined;
     if (holder) throw new Refusal("conversation_taken", `разговор ${mem!.id} ведёт ${holder.callsign}`);
-    // заголовок до первого слова SDK: из документа, иначе начало первой задачи
-    const title = spec.title ?? (o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined);
+    // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
+    const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
     const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };
@@ -687,7 +698,8 @@ export class Kernel {
       let parent: Promise<Spec | undefined> | undefined;
       for (const [key, owner] of this.specOwners) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
-        const value = await owner.fill[key]!(spec, await (parent ??= o.parent?.() ?? Promise.resolve(undefined)));
+        const from = await (parent ??= o.parent?.() ?? Promise.resolve(undefined));
+        const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
       await this.checkSpec(spec as Record<string, unknown>, null);
