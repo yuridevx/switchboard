@@ -1,6 +1,6 @@
 // Отпечаток кода части: хэш от того, из чего она собрана. По нему выкладка решает, тронута ли часть: совпал с тем, что стоит, — не трогает.
-// Правило одно для всех трёх частей: машины (собранный Host, исходники Keeper и закрепление программ), платформа и службы (собранный
-// Worker; у служб — ещё страница). У машин отпечатки ещё и по частям — Host и Keeper: часть с прежним отпечатком не пересобирается.
+// Правило одно для всех трёх частей: машины (собранные Host и посредник, исходники Keeper и закрепление программ), платформа и службы (собранный
+// Worker; у служб — ещё страница). У машин отпечатки ещё и по частям — Host, посредник и Keeper: часть с прежним отпечатком не пересобирается.
 // Архивы и бинарники от запуска к запуску разные (время в tar, метки сборки), поэтому сверяется не файл, а то, из чего он собран.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -18,6 +18,9 @@ export const hostBundle = (root) => ({
   define: { SB_SDK_VERSION: JSON.stringify(sdkVersion(root)) },
   logLevel: "warning",
 });
+
+/** Опции сборки посредника — одни для сборки и для отпечатка: весь его код одним файлом. */
+export const proxyBundle = (root) => ({ entryPoints: [path.join(root, "proxy/src/main.ts")], bundle: true, platform: "node", format: "esm", target: "node24", logLevel: "warning" });
 
 /** Опции сборки Worker'а для отпечатка: тот же вход, что выкладывает wrangler. */
 const workerBundle = (root, part) => ({
@@ -37,23 +40,23 @@ const lines = (s) => s.replace(/\r\n/g, "\n");
 
 /** Собранный код части и исходные файлы, которые в него вошли. */
 async function bundle(root, part) {
-  const out = await esbuild(root).build({ ...(part === "machines" ? hostBundle(root) : workerBundle(root, part)), write: false, metafile: true });
+  const out = await esbuild(root).build({ ...(part === "machines" ? hostBundle(root) : part === "proxy" ? proxyBundle(root) : workerBundle(root, part)), write: false, metafile: true });
   return { text: lines(out.outputFiles[0].text), inputs: Object.keys(out.metafile.inputs).map((f) => f.replaceAll("\\", "/")) };
 }
 
 /** Исходные файлы, из которых собрана часть: так видно, что общий договор входит в каждую. */
 export const inputs = async (root, part) => (await bundle(root, part)).inputs;
 
-/** Отпечатки частей машины: host — собранный Host (без номера сборки, с JS-частью SDK), keeper — исходники Keeper. */
+/** Отпечатки частей машины: host — собранный Host (без номера сборки, с JS-частью SDK), proxy — собранный посредник, keeper — исходники Keeper. */
 export async function prints(root) {
   const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
-  return { host: sha((await bundle(root, "machines")).text), keeper: keeperPrint(root) };
+  return { host: sha((await bundle(root, "machines")).text), proxy: sha((await bundle(root, "proxy")).text), keeper: keeperPrint(root) };
 }
 
 /** Отпечаток машин: отпечатки частей и закрепление программ — смена версии программы тоже повод для выкладки. */
 export async function digest(root) {
   const p = await prints(root);
-  return crypto.createHash("sha256").update(JSON.stringify([p.host, p.keeper, pins(root).map((x) => [x.name, x.version, x.platform, x.hash])])).digest("hex");
+  return crypto.createHash("sha256").update(JSON.stringify([p.host, p.proxy, p.keeper, pins(root).map((x) => [x.name, x.version, x.platform, x.hash])])).digest("hex");
 }
 
 function keeperPrint(root) {

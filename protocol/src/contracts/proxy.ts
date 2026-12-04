@@ -3,6 +3,7 @@
 // Кто чем владеет: состав живых сессий называет Host, место сессии на аккаунте — посредник; каждое открытие канала сверяет обе стороны целиком.
 // Нет канала — вызовы известных сессий идут по последнему снимку, новую сессию не запустить.
 import { Callsign, Empty, frame, request, z } from "../define.ts";
+import { PROTO } from "../frame.ts";
 import { Serial } from "../wire.ts";
 import { Protocol } from "./services.ts";
 
@@ -50,11 +51,11 @@ export const proxySessions = request("proxy.sessions", {
   owner: "proxy", target: "proxy",
   input: z.object({ sessions: z.array(ProxySession) }), output: z.object({ seats: z.array(ProxySeat) }),
 });
-/** Секрет перед запуском процесса. Секрет сессии — строка «<serial>.<подпись>»: подпись посредника над номером; у остальных — «<id>.<подпись>».
+/** Секрет перед запуском процесса. Чей — поле who: имя id в кадре занято конвертом запроса.  Секрет сессии — строка «<serial>.<подпись>»: подпись посредника над номером; у остальных — «<id>.<подпись>».
  *  Ответ для одного id на одной машине всегда один и тот же — Host его не хранит; на другой машине секрет другой: корень у каждого посредника свой. */
 export const proxySecret = request("proxy.secret", {
   owner: "proxy", target: "proxy",
-  input: z.object({ id: SecretId }), output: z.object({ secret: z.string().min(1) }),
+  input: z.object({ who: SecretId }), output: z.object({ secret: z.string().min(1) }),
 });
 /** Разовый маршрут проверки ключа провайдера: один короткий запуск программы модели на ключе pair.key, не дольше RUN_MS. Модель и способ говорить
  *  с провайдером называет Host — как у сессии; значения ключа он не видит. Ответ — имя запуска и его секрет. */
@@ -90,5 +91,19 @@ export const proxySeat = frame("proxy.seat", { owner: "proxy", payload: ProxySea
  *  а вызов идёт через посредника названным аккаунтом, не дольше RUN_MS. Квоту Antigravity посредник спрашивает сам: кадра нет. */
 export const proxyProbe = frame("proxy.probe", {
   owner: "proxy",
-  payload: z.object({ id: RunId, secret: z.string().min(1), account: z.string().min(1) }),
+  // run — имя запуска, как в proxy.called: id в кадре — номер запроса конверта
+  payload: z.object({ run: RunId, secret: z.string().min(1), account: z.string().min(1) }),
 });
+
+/* ===== Как Host находит посредника и открывает канал ===== */
+
+/** Файл двери — в папке данных посредника, доступ только владельцу; посредник кладёт его заново на каждом своём старте.
+ *  door — адрес двери вызовов на 127.0.0.1: порт свой и тот же после перезапуска, его Host отдаёт процессам сессий;
+ *  channel — порт канала на 127.0.0.1 и ключ канала: оба новые на каждом старте посредника; pid — процесс, который файл положил. */
+export const PROXY_DOOR = "door.json";
+export const ProxyDoor = z.object({ door: z.string().min(1), channel: z.object({ port: z.int().positive(), key: z.string().min(32) }), pid: z.int() });
+export type ProxyDoor = z.infer<typeof ProxyDoor>;
+/** Канал — строки JSON, кадр на строку, не длиннее MAX_FRAME. Первая строка Host — эта: ключ из файла двери. Ключ не тот или строки нет
+ *  за READ_MS — посредник закрывает соединение. Дальше Host шлёт запросы {type, id, …поля}, посредник отвечает reply с тем же id и шлёт свои кадры.
+ *  Канал один: новое соединение с верным ключом закрывает прежнее. Перед своей остановкой посредник шлёт строку {type: "bye", why}. */
+export const ProxyHello = z.object({ type: z.literal("hello"), proto: z.literal(PROTO), key: z.string() });

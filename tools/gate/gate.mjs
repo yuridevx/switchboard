@@ -1,6 +1,6 @@
 // Гейт импортов v2: проверяет устройство кода, а не текст.
 // 1. Пакет зовёт другой пакет только по имени `@sb/<пакет>` (вход пакета), не относительным путём внутрь.
-// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← web. Обратных и лишних нет.
+// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← proxy; protocol ← web. Обратных и лишних нет.
 // 3. Модуль (`src/modules/<имя>/`) зовёт соседний модуль только через его `contract.ts`.
 // 5. Колец импортов между файлами пакета нет (импорт только типов кольцом не считается; тесты, мок и стенд не в счёт).
 // 4. У имени договора один хозяин — это правило исполняет сам `@sb/protocol` при загрузке (второе объявление бросает).
@@ -28,6 +28,7 @@ const ALLOWED = {
   platform: ["protocol"],
   services: ["protocol", "platform"],
   host: ["protocol"],
+  proxy: ["protocol"],
   web: ["protocol"],
 };
 
@@ -78,8 +79,8 @@ function cycles(base, pkg) {
 /** Файлы, которые не ждут времени сами: живые проверки флота и тесты частей. Обвязка, её эталоны, стенды, моки и настройка часов теста
  *  в правило не входят: таймер — их дело. */
 const LIVE = [/^tools\/fleet\/live-[^/]+\.(mjs|ts)$/, /^tools\/fleet\/smoke\.ts$/, /^tools\/telegram\/live\.mjs$/];
-const PART = [/^(protocol|platform|services|host|web)\/.*\.test\.tsx?$/, /^(host|platform)\/test\/.*\.tsx?$/];
-const STAND = [/^host\/stand\//, /^platform\/test\/kit\.ts$/, /^services\/test\/stand\.ts$/, /^web\/src\/mock\//, /^web\/src\/test-clock\.ts$/];
+const PART = [/^(protocol|platform|services|host|proxy|web)\/.*\.test\.tsx?$/, /^(host|proxy|platform)\/test\/.*\.tsx?$/];
+const STAND = [/^host\/stand\//, /^proxy\/stand\//, /^platform\/test\/kit\.ts$/, /^services\/test\/stand\.ts$/, /^web\/src\/mock\//, /^web\/src\/test-clock\.ts$/];
 /** Вызовы, у которых поле timeout — предел ожидания: ожидание элемента или условия и предел самого теста. */
 const WAITS = /^(waitFor\w*|waitUntil|findBy\w+|findAllBy\w+|test|it)$/;
 
