@@ -26,7 +26,7 @@ import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } fro
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
-import { said, say, tool, turn as script } from "./turn.mjs";
+import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
 export const MACHINES = ["dev-win", "dev-lin"];
@@ -177,7 +177,7 @@ export function kit(o) {
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
   const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
-  const tag = o.tag ?? newTag();
+  const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
   const deadline = clock.now() + budgetMs;

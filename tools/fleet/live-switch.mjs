@@ -5,7 +5,7 @@
 // В конце — смена посреди хода: ход стоит на шаге сценария, пока проверка его не отпустит. Последней строкой — что о сменах записал журнал машины.
 // SB2_ENV=prod — прод; KEEP=1 — сессию не убирать.
 import { answerOf, check, TOOLS } from "./harness.mjs";
-import { said, say, turn as script } from "./turn.mjs";
+import { mark as latin, said, say, turn as script } from "./turn.mjs";
 
 const pairs = process.argv.slice(5);
 const doc = (s) => ({ key: s.slice(0, s.indexOf("/")), model: s.slice(s.indexOf("/") + 1) });
@@ -16,7 +16,7 @@ await check(async (t) => {
   if (pairs.length < 2) throw new Error("нужно: <флот> <устройство> <машина> <key/model> <key/model> …");
   let s;
   /** Метка хода n — своя случайная: по ней строка сессии узнаёт этот ход. */
-  const mark = (n) => `n${n}x${t.tag}`;
+  const mark = (n) => latin(`n${n}x${t.tag}`);
   /** Ход n: команда печатает его число; ответ — метка хода и число прошлого хода. */
   const task = (n) => script(TOOLS.command(`echo ${n * 11}`), say(`${mark(n)}, прошлое число: {прошлый итог}`));
   /** Что напечатала команда хода — из записи её результата в ленте. */
