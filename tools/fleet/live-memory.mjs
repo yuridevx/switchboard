@@ -3,7 +3,7 @@
 // сессия на модели из списка пишет; смена модели закрывает запись со следующего вызова; дочерняя берёт кусочки родителя;
 // чтение, запись и отказ видны строками следа в журнале машины и в истории флота.
 // Модели — аккаунты Claude: SB2_WEAK и SB2_STRONG (по умолчанию claude-haiku-5-5 и claude-opus-5-5). Свои сессии и файлы памяти убирает обвязка.
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 const WEAK = process.env.SB2_WEAK ?? "claude-haiku-5-5", STRONG = process.env.SB2_STRONG ?? "claude-opus-5-5";
@@ -40,19 +40,19 @@ await check(async (t) => {
     weak = await open("mem-weak", WEAK);
     // причина дошла до модели ответом инструмента: отказ — запись результата вызова
     const refusal = await weak.refusal(write(fresh));
-    if (!refusal.includes("Память только для чтения")) throw new Error(`причины отказа нет в результате записи: ${refusal.slice(0, 160)}`);
+    if (!refusal.includes("Память только для чтения")) throw new Failed(`причины отказа нет в результате записи: ${refusal.slice(0, 160)}`);
     const line = await traced(weak, "refused");
-    if (line.model !== WEAK || line.piece !== piece.id || line.record !== `live-${t.tag}` || line.level !== "info") throw new Error(`строка следа: ${JSON.stringify(line)}`);
+    if (line.model !== WEAK || line.piece !== piece.id || line.record !== `live-${t.tag}` || line.level !== "info") throw new Failed(`строка следа: ${JSON.stringify(line)}`);
     // гарантия флота: запись закрыта — отказанный вызов файла не оставил
-    if (await exists(fresh)) throw new Error(`отказанная запись оставила файл: ${fresh}`);
+    if (await exists(fresh)) throw new Failed(`отказанная запись оставила файл: ${fresh}`);
     return `${weak.callsign} · ${WEAK} · файлов 0 · причина в разговоре`;
   });
 
   await t.step("модель вне списка читает запись памяти — строка следа «чтение»", async () => {
-    if (!record) throw new Error(`в памяти ${piece.id} нет записей, кроме индекса`);
+    if (!record) throw new Failed(`в памяти ${piece.id} нет записей, кроме индекса`);
     await weak.turn(script(tool("Read", { file_path: `${memory}${sep}${record}` }), say("готово")));
     const line = await traced(weak, "read");
-    if (line.record !== record.replace(/\.md$/, "")) throw new Error(`строка следа: ${JSON.stringify(line)}`);
+    if (line.record !== record.replace(/\.md$/, "")) throw new Failed(`строка следа: ${JSON.stringify(line)}`);
     return `${piece.id} · ${line.record}`;
   });
 
@@ -62,7 +62,7 @@ await check(async (t) => {
     const line = await traced(strong, "write");
     // файл глазами машины — отдельное чтение её диска: ждём его, а не читаем один раз за итогом хода
     await t.wait(`файл ${fresh} на диске машины`, () => exists(fresh));
-    if (line.model !== STRONG || line.record !== `live-${t.tag}`) throw new Error(`строка следа: ${JSON.stringify(line)}`);
+    if (line.model !== STRONG || line.record !== `live-${t.tag}`) throw new Failed(`строка следа: ${JSON.stringify(line)}`);
     return `${strong.callsign} · ${STRONG} · файлов 1`;
   });
 
@@ -72,7 +72,7 @@ await check(async (t) => {
     const kid = t.own(`${name}@${t.machine}`, strong.cwd);
     await strong.turn(script(tool("mcp__fleet__session_open", { to: machine, spec: { name, cwd: strong.cwd, key: "claude", model: WEAK } }), say("готово")));
     const row = await t.wait("дочерняя в картине флота", () => kid.row());
-    if (JSON.stringify(row.spec.pieces) !== JSON.stringify([piece.id]) || row.spec.parent !== strong.callsign) throw new Error(`документ дочерней: ${JSON.stringify(row.spec)}`);
+    if (JSON.stringify(row.spec.pieces) !== JSON.stringify([piece.id]) || row.spec.parent !== strong.callsign) throw new Failed(`документ дочерней: ${JSON.stringify(row.spec)}`);
     return `${kid.callsign} · кусочки ${row.spec.pieces.join(", ")}`;
   });
 
@@ -83,7 +83,7 @@ await check(async (t) => {
     await strong.refusal(write(second));
     const line = await traced(strong, "refused", WEAK);
     // гарантия флота: запись закрыта — отказанный вызов файла не оставил
-    if (await exists(second)) throw new Error(`отказанная запись после смены модели оставила файл: ${second}`);
+    if (await exists(second)) throw new Failed(`отказанная запись после смены модели оставила файл: ${second}`);
     return `${STRONG} → ${WEAK} · запись ${line.record}: отказ · с новым процессом: ${changed.later.join(", ") || "ничего"}`;
   });
 
