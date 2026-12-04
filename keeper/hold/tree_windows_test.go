@@ -115,8 +115,10 @@ func TestProgramBornInJob(t *testing.T) {
 	if left := tree.End(true); left != 0 {
 		t.Fatalf("после снятия в задании осталось %d", left)
 	}
-	if !WaitGone(pid, kinLimit) || !WaitGone(child, kinLimit) {
-		t.Fatalf("после снятия задания живы: программа %v, потомок %v", Alive(pid), Alive(child))
+	for _, p := range []int{pid, child} {
+		if gone, err := WaitGone(p, kinLimit); !gone {
+			t.Fatalf("после снятия задания процесс %d не вышел: %v", p, err)
+		}
 	}
 }
 
@@ -150,7 +152,7 @@ func TestStartOutsideJobRefused(t *testing.T) {
 		t.Fatalf("запуск с негодным заданием: процесс %d, ошибка %v, а должна быть no_group", pid, err)
 	}
 	for pid := range children(t) {
-		if !before[pid] && Alive(int(pid)) {
+		if alive, _ := Alive(int(pid)); !before[pid] && alive {
 			Kill(int(pid))
 			t.Fatalf("после отказа (%v) остался процесс %d", err, pid)
 		}

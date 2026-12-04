@@ -92,7 +92,8 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 	}
 	o.c.Close()
 	// держатель сессии — не потомок теста: его выход — сигнал ОС
-	if !hold.WaitGone(int(sess.Holder), 30*time.Second) {
+	if gone, err := hold.WaitGone(int(sess.Holder), 30*time.Second); !gone {
+		t.Log(err)
 		t.Fatal("держатель сессии не вышел после подтверждённого выхода процесса")
 	}
 	s.done()
