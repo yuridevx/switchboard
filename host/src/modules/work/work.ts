@@ -5,9 +5,10 @@
 // возвращается один раз точкой ядра «конец хода»; кончился снова — тикету «стоп» с последними словами сессии. Ход не трогаем,
 // пока жива фоновая работа, стоит побудка или его начал человек: это машина знает сама и служб не спрашивает.
 // Проверка поста — скрипт из определения: машина запускает его перед вердиктом «сдал» точкой ядра «перед вызовом инструмента»;
-// код не 0 — вердикт не уходит, тикету — возврат с выводом скрипта. Что проверять, знает тикет: машина спрашивает его в момент вердикта.
-// Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете. В памяти — только ввод, который дан
-// и ходом ещё не взят; после перезапуска Host восстанавливать нечего.
+// код не 0 — вердикт не уходит, тикету — возврат с выводом скрипта; скрипт не запустился — вердикт не уходит, сессии — причина.
+// Что проверять, знает тикет: машина спрашивает его в момент вердикта.
+// Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
+// говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
 import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
@@ -29,8 +30,6 @@ const SAID = 300;
 
 export function make(): Module {
   let host: HostApi;
-  /** ввод, который дан и ещё не взят ходом: номер сообщения → чей и какой тикет */
-  const given = new Map<string, { callsign: string; ticket: string }>();
   const word = (ticket: string) => `тикет ${ticket}`;
   const failed = (callsign: string, kind: string, what: string) => (e: unknown) =>
     host.log.warn("work", { callsign, kind, word: (e as Refusal).word ?? "offline", why: `${what} — ${(e as Error).message}` });
@@ -47,24 +46,23 @@ export function make(): Module {
     }
   }
 
-  /** Тикеты в работе у сессии — так говорят службы; машина их не помнит. Тикет, чей ввод ход ещё не взял, не в счёт: он придёт следующим
-   *  ходом. Сессия без проекта тикетов проекта не ведёт. */
-  async function held(callsign: string, project: string | undefined): Promise<string[]> {
+  /** Тикеты в работе у сессии — так говорят службы; машина их не помнит. Сессия без проекта тикетов проекта не ведёт. */
+  async function held(s: SessionApi): Promise<string[]> {
+    const project = s.spec.project;
     if (!project) return [];
-    const waits = new Set([...given.values()].filter((g) => g.callsign === callsign).map((g) => g.ticket));
-    return (await host.call(ticketList, { project, session: callsign, state: "work" })).tickets.map((t) => t.id).filter((id) => !waits.has(id));
+    return (await host.call(ticketList, { project, session: s.callsign, state: "work" })).tickets.map((t) => t.id);
   }
 
-  /** Процесса сессии больше нет, а тикеты у неё: каждому — «стоп» с причиной. Служба не ответила — строка журнала: тикет закроет его срок. */
-  function lost(callsign: string, project: string | undefined, why: string): void {
-    const waits = [...given].filter(([, g]) => g.callsign === callsign);
-    for (const [uuid] of waits) given.delete(uuid);
+  /** Тикеты, чей ввод ход ещё не взял: они стоят в очереди ввода ядра сообщениями с тегом тикета и придут следующим ходом. */
+  const waits = (s: SessionApi) => new Set(s.queue().flatMap((q) => (q.t === "queue" && q.tag?.kind === "ticket" && q.tag.ticket ? [q.tag.ticket] : [])));
+
+  /** Процесса сессии больше нет, а тикеты у неё — взятые ходом и ждавшие во вводе: каждому — «стоп» с причиной. Служба не ответила —
+   *  строка журнала: тикет закроет его срок. */
+  function lost(s: SessionApi, why: string): void {
+    const cs = s.callsign;
     void (async () => {
-      const ids = new Set(await held(callsign, project));
-      // выданное, но не взятое: тикет уже мог уйти от сессии — спрашиваем его самого
-      for (const [, g] of waits) if (await own(callsign, g.ticket)) ids.add(g.ticket);
-      for (const id of ids) await host.call(ticketSet, { ticket: id, verdict: "stop", note: why }).catch(failed(callsign, "lost", `${word(id)}: «стоп» не записан`));
-    })().catch(failed(callsign, "lost", "тикеты сессии не названы"));
+      for (const id of await held(s)) await host.call(ticketSet, { ticket: id, verdict: "stop", note: why }).catch(failed(cs, "lost", `${word(id)}: «стоп» не записан`));
+    })().catch(failed(cs, "lost", "тикеты сессии не названы"));
   }
 
   return {
@@ -105,12 +103,11 @@ export function make(): Module {
             edge = " · разговор заново";
           } else if (host.module<AccountsApi>("host-accounts")?.squeeze(s)) edge = " · разговор сжат";
         }
-        const uuid = randomUUID();
-        given.set(uuid, { callsign, ticket: i.ticket });
         // тикет — новым ходом: ввод ждёт конца идущего хода, а не вклинивается в него. Иначе следующий тикет той же сессии
-        // приходил бы посреди хода, которым она сдаёт прошлый
+        // приходил бы посреди хода, которым она сдаёт прошлый. Номер сообщения назван — оно стоит в очереди ввода ядра с тегом
+        // тикета, пока ход его не возьмёт
         const attrs = { ticket: i.ticket, ...(i.on ? { on: i.on } : {}), ...(i.key ? { key: i.key } : {}) };
-        s.input(envelope(FROM, "ticket", text, attrs), { priority: "later", uuid, from: FROM, words: text, tag: { kind: "ticket", ...attrs } });
+        s.input(envelope(FROM, "ticket", text, attrs), { priority: "later", uuid: randomUUID(), from: FROM, words: text, tag: { kind: "ticket", ...attrs } });
         host.log.info("work", { callsign, kind: "given", why: word(i.ticket) + edge });
         return { callsign };
       },
@@ -134,7 +131,15 @@ export function make(): Module {
           }
           if (!check) return;
           // как запустить проверку и что считать её исходом — одно на пост и на правило входа: помощники договора
-          const o = checkOutcome(check, await host.call(shellRun, checkRun(check, "@" + host.machine, s.info.cwd)));
+          let ran;
+          try {
+            ran = await host.call(shellRun, checkRun(check, "@" + host.machine, s.info.cwd));
+          } catch (e) {
+            // скрипт не запустился — проверки не было: вердикт без неё не уходит. Тикет остаётся у сессии, возврата нет — работа не судилась
+            failed(s.callsign, "checked", `тикет ${id}: проверка «${check.run}» не запущена`)(e);
+            return `Тикет не принят: проверку поста «${check.run}» не удалось запустить — ${(e as Error).message}. Сдай ещё раз; не запустится снова — verdict stop с этой причиной.`;
+          }
+          const o = checkOutcome(check, ran);
           host.log.info("work", { callsign: s.callsign, kind: "checked", why: `тикет ${id}: ${o.good ? `проверка «${check.run}» прошла` : o.text.split("\n")[0]}` });
           if (o.good) return;
           const note = o.text;
@@ -153,7 +158,9 @@ export function make(): Module {
           if (e.pending || host.module<ChatApi>("host-chat")?.human(cs)) return;
           let open: string[];
           try {
-            open = await held(cs, s.spec.project);
+            // тикет, чей ввод ход ещё не взял, не в счёт: он придёт следующим ходом
+            const wait = waits(s);
+            open = (await held(s)).filter((id) => !wait.has(id));
           } catch (x) {
             failed(cs, "held", "тикеты в работе не названы")(x);
             return;
@@ -175,16 +182,9 @@ export function make(): Module {
       return { points };
     },
     on: {
-      record(_s, r) {
-        // ход взял тикет: входящее стало записью разговора
-        if (r.kind === "in" && r.id) given.delete(r.id);
-      },
       state(s: SessionApi, state) {
-        if (state === "failed") lost(s.callsign, s.spec.project, `сессия остановилась со сбоем${s.info.error ? `: ${s.info.error}` : ""}`);
-        else if (state === "stopped") lost(s.callsign, s.spec.project, "сессия остановлена");
-      },
-      removed(callsign) {
-        lost(callsign, undefined, "сессия убрана");
+        if (state === "failed") lost(s, `сессия остановилась со сбоем${s.info.error ? `: ${s.info.error}` : ""}`);
+        else if (state === "stopped") lost(s, "сессия остановлена");
       },
     },
   };
