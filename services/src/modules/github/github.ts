@@ -3,7 +3,7 @@
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
 import { CALL_MS, changedWhat, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
-import { type Ctx, type Env, type Module, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
 const NAME = "github";
@@ -157,10 +157,10 @@ export const github: Module = {
       return { repos: await fleetRepos(ctx.env, ctx.fleet) };
     }),
 
-    /** Запись заменяет список целиком; машины узнают кадром «изменилось». */
+    /** Запись заменяет список целиком; машины и страницы узнают кадром «изменилось». */
     handle(reposSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
-      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("repos"), trace: ctx.trace }, ["host"]);
+      await changed(ctx, NAME, changedWhat("repos"));
       return {};
     }),
 
@@ -195,6 +195,7 @@ export const github: Module = {
         ["DELETE FROM hook"],
         ...(webhook_secret ? [["INSERT INTO hook (one, secret) VALUES (1, ?)", webhook_secret] satisfies Op] : []),
       ]);
+      await changed(ctx, NAME);
       ctx.log.info("приложение GitHub заведено", { from: ctx.who.addr, app: id, slug, replaced: !!had });
       return { installed: true, url: installUrl(slug) };
     }),

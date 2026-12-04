@@ -25,14 +25,20 @@ export function inOrder(tickets: Ticket[]): Ticket[] {
 }
 /** Тикеты исполнителя в порядке показа — порядке выдачи. */
 export const ofDoer = (to: string, tickets: Ticket[]): Ticket[] => inOrder(tickets.filter((t) => t.to === to));
-/** Линия с работой у поста с корнем линий: счёт — из ответа фабрики (load.lines), страница его не считает. title — заголовок места из
- *  определения; now — тикет, который линия сдаёт сейчас: его название берётся из списка тикетов по сессии, которую назвала фабрика. */
+/** Линия с работой: счёт постов — из ответа фабрики (load.lines), страница сводит его в строку на линию — у постов с одним корнем линия одна.
+ *  title — заголовок места из определения; work — сессии всех постов по линии; now — тикет, который линия сдаёт сейчас: тикет кодеров,
+ *  а не разбора находок (тикет правила входа) — то, что линия ждёт разбора, уже в счёте сверху. */
 export type LineRow = { line: string; title: string; work: string[]; now?: Ticket; ready: number; wait: number };
 /** Линии проекта для карточки «Линии»: rows — линии, где есть работа (пустые не показываются), triage — сколько линий ждут разбора находок. */
 export function lineRows(f: FactoryState, tickets: Ticket[]): { rows: LineRow[]; triage: number } {
-  const all = Object.entries(f.load).flatMap(([post, l]) => Object.entries(l.lines ?? {}).map(([line, n]) => ({ post, line, ...n })));
-  const rows = all.filter((x) => x.work.length || x.ready || x.wait).map(({ post, line, work, ready, wait }) => {
-    const now = tickets.find((t) => t.state === "work" && t.to === post && !!t.session && work.includes(t.session) && t.key !== undefined && under(line, t.key));
+  const by = new Map<string, { posts: string[]; work: string[]; ready: number; wait: number; triage: boolean }>();
+  for (const [post, l] of Object.entries(f.load)) for (const [line, n] of Object.entries(l.lines ?? {})) {
+    const at = by.get(line) ?? { posts: [], work: [], ready: 0, wait: 0, triage: false };
+    by.set(line, { posts: [...at.posts, post], work: [...new Set([...at.work, ...n.work])], ready: at.ready + n.ready, wait: at.wait + n.wait, triage: at.triage || n.triage });
+  }
+  const all = [...by].map(([line, x]) => ({ line, ...x }));
+  const rows = all.filter((x) => x.work.length || x.ready || x.wait).map(({ line, posts, work, ready, wait }) => {
+    const now = tickets.find((t) => t.state === "work" && !t.on && !!t.to && posts.includes(t.to) && !!t.session && work.includes(t.session) && t.key !== undefined && under(line, t.key));
     return { line, title: f.def.places.find((p) => p.path === line)?.title ?? line, work, ...(now ? { now } : {}), ready, wait };
   });
   return { rows, triage: all.filter((x) => x.triage).length };
