@@ -438,6 +438,12 @@ export class Kernel {
     // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
     this.talk.sync();
     for (const rec of recs) {
+      // позывной сессии — имя@машина этого Host. Запись с чужой машиной (машину переименовали, базу перенесли) флот не увидит и не
+      // достанет: она не поднимается, записи код не правит — чинит агент
+      if (machineOf(rec.callsign) !== this.machine) {
+        this.log.error("foreign_record", { callsign: rec.callsign, word: "foreign_machine", why: `запись сессии ${rec.callsign}: машина позывного ${machineOf(rec.callsign)}, машина Host ${this.machine} — сессия не поднята, запись не тронута; чинит агент` });
+        continue;
+      }
       if (rec.talk) rec.seq = Math.max(rec.seq ?? 0, this.talk.last(rec.talk));
       this.sessions.set(rec.callsign, new Session(this, rec));
     }
