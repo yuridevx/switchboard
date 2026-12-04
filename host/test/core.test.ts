@@ -207,6 +207,20 @@ describe("ядро Host", () => {
     expect(st.link.rows("wing@laptop").at(-1)!.row).toBeNull();
   });
 
+  // чьё: тикет hostcore-sessions-11 (совет «ядро Host», третий круг): круг ведомых — запросы остановки без конца
+  it("пара: ведомый «сама себе» и круг из двух сессий — отказ; документ прежний, остановка идёт", async () => {
+    st = await stand();
+    await st.open("a");
+    await st.open("b");
+    expect(await st.request("session.update", { to: "a@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "c", cwd: st.dir, wing: "c@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect((await st.request("session.update", { to: "a@laptop", patch: { wing: "b@laptop" } })).ok).toBe(true);
+    expect(await st.request("session.update", { to: "b@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect(st.kernel.sessions.get("b@laptop")!.rec.spec).not.toHaveProperty("wing");
+    expect((await st.request("session.stop", { to: "a@laptop" })).ok).toBe(true);
+    expect(st.kernel.sessions.get("b@laptop")!.state).toBe("stopped");
+  });
+
   it("session.call: метод договора идёт в SDK; у остановленной — отказ stopped", async () => {
     st = await stand();
     await st.open("site");

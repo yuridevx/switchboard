@@ -397,6 +397,16 @@ export function coreModule(k: Kernel): Module {
     project,
   };
 
+  /** Ведомый не замыкает круг: стоп, запуск и снятие идут по цепочке ведомых, и по кругу они шли бы без конца.
+   *  Цепочка — по записям этой машины; имя в правку не входит, так что позывной — имя документа на этой машине. */
+  self.doc = (spec, keys) => {
+    if (!keys.includes("wing")) return;
+    const me = `${spec.name}@${k.machine}`;
+    for (let at = spec.wing; at; at = k.sessions.get(at)?.rec.spec.wing) {
+      if (at === me) throw new Refusal("bad_spec", at === spec.wing ? `${me}: ведомым себе сессия не бывает` : `${me}: ведомый ${spec.wing} замыкает круг — ${me} уже стоит в цепочке его ведомых`);
+    }
+  };
+
   /** Проект не назван — дочь встаёт в проект сессии, которая её открыла. */
   self.fill = { project: (_doc, parent) => parent?.project };
 
