@@ -33,7 +33,7 @@ describe("процесс Host", () => {
     expect(readdirSync(cwd)).toEqual([]);
   });
 
-  it("--check: программы поставки нет по переданному пути или путь не передан — код 1 и причина с именем переменной", async () => {
+  it("--check: файла по названному пути нет или путь claude не назван — код 1 и причина с именем переменной; путь agy не назван — годен", async () => {
     const programs = dir();
     writeFileSync(join(programs, "claude"), "");
     const p = main(["--check"], { SB_DATA: dir(), SB_CLAUDE: join(programs, "claude"), SB_AGY: join(programs, "agy") }, dir());
@@ -42,6 +42,10 @@ describe("процесс Host", () => {
     const q = main(["--check"], { SB_DATA: dir(), SB_AGY: join(programs, "claude") }, dir());
     expect(await q.done).toBe(1);
     expect(JSON.parse(q.out()[0]!)).toMatchObject({ ok: false, why: expect.stringContaining("нет SB_CLAUDE") });
+    // без agy Host работает: сессии на аккаунтах Antigravity не запускаются
+    const r = main(["--check"], { SB_DATA: dir(), SB_CLAUDE: join(programs, "claude") }, dir());
+    expect(await r.done).toBe(0);
+    expect(JSON.parse(r.out()[0]!)).toMatchObject({ ok: true });
   });
 
   it("нет пропуска машины: код 1 и причина словами, в папке флота ничего не появилось — ядро не строилось, держатели не тронуты", async () => {

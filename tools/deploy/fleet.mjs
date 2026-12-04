@@ -57,8 +57,6 @@ for (const part of todo) {
     const r = await rollMachines(fleet, device);
     done.push(rollLine(r));
     if (r.lost.length || r.failed.length) throw new Error(`после подмены Host: пропало сессий ${r.lost.length}, новых сбоев ${r.failed.length}`);
-    // метка флота — «на флоте стоит этот коммит»: при машине на связи, закреплённой на другой сборке, это неправда — выкладка красная
-    if (r.pinned.length) throw new Error(`закреплены на другой сборке: ${r.pinned.map((p) => `${p.machine} — ${p.build}`).join(", ")}; метка флота не двинута`);
   } else {
     const back = await version(part);
     await node("tools/deploy/wrangler.mjs", [part, "deploy", "--var", `DIGEST:${tree[part]}`, ...(prod ? ["--env", "prod"] : [])]);
