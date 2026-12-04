@@ -67,7 +67,12 @@ function jwt({ id, pem }: App): string {
 
 const installUrl = (slug: string) => `https://github.com/apps/${slug}/installations/new`;
 const readApp = (ctx: Net) => db(ctx.env, ctx.fleet).first<App>("SELECT id, slug, owner, pem FROM app WHERE one = 1");
-const issue = async (ctx: Net, installation: number, auth: string, body: object) => json<{ token: string; expires_at: string }>(await api(ctx, "POST", `/app/installations/${installation}/access_tokens`, auth, body));
+/** Токен установки. 422 — запрошенного права у приложения нет: приложение завели до того, как право появилось в его описании. */
+const issue = async (ctx: Net, installation: number, auth: string, body: { permissions: Record<string, string>; repositories?: unknown[] }) => {
+  const got = await api(ctx, "POST", `/app/installations/${installation}/access_tokens`, auth, body);
+  if (got.status === 422) throw new Refusal("no_permission", `приложению GitHub флота не выдано право ${Object.keys(body.permissions).join(", ")}: его добавляет владелец приложения в настройках GitHub (Permissions & events), установка подтверждает`);
+  return json<{ token: string; expires_at: string }>(got);
+};
 
 /** Адрес, на который GitHub шлёт события приложения флота. */
 export const eventsPath = (fleet: string) => `/github/${fleet}`;

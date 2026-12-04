@@ -92,6 +92,19 @@ describe("GitHub: недоступен", () => {
     expect(failed).toMatchObject({ ok: false, error: "github_failed" });
     expect(failed.result).toBeUndefined();
   });
+
+  // факт дев-флота 4 дек.: приложение заведено без права чтения PR — «сдал» с PR получал «GitHub ответил 422» и вставал с вопросом человеку не о том
+  it("приложению не выдано запрошенное право (422 на выдаче токена) — отказ no_permission называет право", async () => {
+    const s = stand();
+    await github(s);
+    await s.ask("github.setup", { code: "code123" });
+    await s.ask("repos.set", { repos: ["yuri/site"] });
+    const up = s.state.net;
+    s.state.net = (url, init) => (url.endsWith("/access_tokens") ? new Response("{\"message\":\"The permissions requested are not granted to this installation.\"}", { status: 422 }) : up(url, init));
+    const got = await s.ask("github.token", { repo: "yuri/site" }, "klaptop");
+    expect(got).toMatchObject({ ok: false, error: "no_permission" });
+    expect(String(got.why)).toContain("contents");
+  });
 });
 
 describe("адрес API GitHub", () => {
