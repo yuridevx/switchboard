@@ -42,9 +42,10 @@ await check(async (t) => {
   let installed = false;
   t.defer(`служба и машина ${machine}`, async (go) => {
     const r = installed ? await run(["uninstall", "--name", t.fleet], [], fs.existsSync(placed) ? placed : keeper) : { code: 0 };
-    await go("revoke", { kid: again.kid });
-    await go("revoke", { kid: invite.kid });
+    const revoked = [await go("revoke", { kid: again.kid }), await go("revoke", { kid: invite.kid })];
     if (r.code !== 0) throw new Error(`машина не снята: ${r.out.split("\n").at(-1)}`);
+    // отказ отзыва обвязка читает из ответа уборки
+    return revoked.find((x) => x && x.ok === false && x.error !== "not_found") ?? revoked[1];
   });
 
   await t.step("keeper install принял приглашение и поставил службу ОС", async () => {

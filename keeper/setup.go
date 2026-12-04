@@ -194,7 +194,14 @@ var heldWait = time.Minute
 // ownHome — папка home — этого флота: пропуск в ней, если есть, того же флота. Папку называет и SB_HOME — у сессии флота он стоит
 // всегда и указывает на её флот: команда про другой флот чужую папку не берёт.
 func ownHome(home, fleet string) error {
-	if key, has := machineKey(home); key != "" && has != fleet {
+	b, err := os.ReadFile(filepath.Join(home, "machine.key"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("пропуск папки %s не прочитан — чья она, не узнать: %w", home, err)
+	}
+	if has := passFleet(strings.TrimSpace(string(b))); has != fleet {
 		return fmt.Errorf("папка %s — не флота %s: пропуск в ней флота %q; папку флота называет SB_HOME — убери его из окружения команды", home, fleet, has)
 	}
 	return nil
@@ -261,7 +268,10 @@ func stopHeld(home string) (int, error) {
 	if len(rs) > 0 {
 		return n, fmt.Errorf("после остановки живы процессы флота: %d, первый — id %s (pid %d, держатель %d): его подняли заново — повтори", len(rs), rs[0].Id, rs[0].Pid, rs[0].Holder)
 	}
-	es, _ := os.ReadDir(dir)
+	es, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return n, fmt.Errorf("папка записей о процессах не прочитана: %w", err)
+	}
 	for _, e := range es {
 		if strings.HasSuffix(e.Name(), ".lock") && hold.Busy(filepath.Join(dir, e.Name())) {
 			return n, fmt.Errorf("держатель стартует (замок %s занят, записи ещё нет) — повтори", e.Name())

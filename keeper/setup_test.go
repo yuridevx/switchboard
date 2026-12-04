@@ -232,6 +232,7 @@ func oldRecord(t *testing.T, home, id string, pid int) string {
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.Remove(file) }) // раньше уборки стенда: она снимает процессы записей, а в этой может стоять сам тест
 	return file
 }
 
@@ -306,6 +307,7 @@ func TestUninstallRefusesOnOrphanProcess(t *testing.T) {
 	file := filepath.Join(s.home, "procs", "orphan.json")
 	os.MkdirAll(filepath.Dir(file), 0o700)
 	os.WriteFile(file, b, 0o600)
+	t.Cleanup(func() { os.Remove(file) }) // раньше уборки стенда: она снимает процессы записей, а в этой — сам тест
 	err := uninstall("home", &fakeService{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "id orphan") || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
 		t.Fatalf("отказ: %v", err)
@@ -313,7 +315,6 @@ func TestUninstallRefusesOnOrphanProcess(t *testing.T) {
 	if !fileExists(file) {
 		t.Fatal("отказ убрал запись: повтор снял бы папку при живом процессе")
 	}
-	os.Remove(file) // уборка стенда снимает процессы записей, а в этой — сам тест
 }
 
 // Папка из SB_HOME — другого флота: снятие и установка отказывают до службы и до приёма приглашения, папка цела.
