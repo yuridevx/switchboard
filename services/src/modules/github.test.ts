@@ -120,3 +120,18 @@ describe("адрес API GitHub", () => {
     expect(other.seen.net.at(-1)!.url).toBe("http://127.0.0.1:4200/app-manifests/code123/conversions");
   });
 });
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140)
+describe("GitHub: кадр страницам", () => {
+  it("приложение заведено — один кадр от .github; форма создания и чтение приложения — ни одного", async () => {
+    const s = stand();
+    await github(s);
+    expect(await s.ask("github.setup", {})).toMatchObject({ ok: true, result: { installed: false } });
+    expect(await s.ask("github.setup", { code: "не код!" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("github.setup", { code: "code123" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".github" }]);
+    expect(await s.ask("github.app")).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([]);
+  });
+});

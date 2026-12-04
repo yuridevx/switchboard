@@ -94,8 +94,19 @@ await check(async (t) => {
     return short(text);
   });
 
-  /** Строки вызовов модели в журнале машины — их пишет прокси, по одной на вызов: ждём, пока их не меньше, чем записей ответа со счётом. */
-  const proxied = async () => {
+  await partTurn("Ф13 расход вызова: запись ответа со счётом несёт модель и токены входа и выхода", async () => {
+    const { records } = await s.turn(script(H.command("echo расход"), say("готово")));
+    // харнес, который называет токены каждого вызова модели, даёт запись со счётом на вызов; харнес, который называет их только за ход
+    // (agy), — одну на ход. Сколько вызовов модель сделала в ходе и на каком месте стоит запись со счётом — не предмет шага;
+    // «один счёт на ответ модели» держит эталон переводчика на стенде: здесь число вызовов решает модель, а прокси пишет и служебные вызовы харнеса
+    const outs = counted(records);
+    if (!outs.length) throw new Failed("в ходе нет записи ответа со счётом токенов");
+    for (const r of outs) if (!r.model || !(r.usage.in > 0) || !(r.usage.out > 0)) throw new Failed(`счёт вызова: ${short({ model: r.model, usage: r.usage })}`);
+    return `записей со счётом в ходе ${outs.length} · ${outs[0].model} · вход ${outs[0].usage.in}, выход ${outs[0].usage.out}${outs[0].usage.cached !== undefined ? `, из кэша ${outs[0].usage.cached}` : ""}`;
+  });
+
+  await partTurn("Ф14 вызовы через прокси: каждый вызов модели прошёл через прокси машины и назвал сессию и ключ", async () => {
+    // ответ модели даёт одну запись со счётом, прокси пишет строку на вызов — ответов и служебных вызовов харнеса: строк не меньше, чем записей
     const calls = counted(await s.records()).length;
     let seen = 0;
     const lines = await t.wait("строки вызовов в журнале машины", async () => {
@@ -103,23 +114,6 @@ await check(async (t) => {
       seen = got.length;
       return got.length >= calls && got;
     }, () => `строк вызовов ${seen}, записей ответа со счётом ${calls}`);
-    return { calls, lines };
-  };
-
-  await partTurn("Ф13 расход вызова: запись ответа несёт модель и токены входа и выхода; счёт — не больше одного на вызов модели", async () => {
-    const { records } = await s.turn(script(H.command("echo расход"), say("готово")));
-    // харнес, который называет токены каждого вызова модели, даёт запись со счётом на вызов; харнес, который называет их только за ход
-    // (agy), — одну на ход. Сколько вызовов модель сделала в ходе и на каком месте стоит запись со счётом — не предмет шага
-    const outs = counted(records);
-    if (!outs.length) throw new Failed("в ходе нет записи ответа со счётом токенов");
-    for (const r of outs) if (!r.model || !(r.usage.in > 0) || !(r.usage.out > 0)) throw new Failed(`счёт вызова: ${short({ model: r.model, usage: r.usage })}`);
-    // не больше одного счёта на вызов модели: вызовы считает прокси машины — записей со счётом в разговоре не больше, чем его строк
-    const { calls, lines } = await proxied();
-    return `записей со счётом в ходе ${outs.length}, в разговоре ${calls} при ${lines.length} вызовах через прокси · ${outs[0].model} · вход ${outs[0].usage.in}, выход ${outs[0].usage.out}${outs[0].usage.cached !== undefined ? `, из кэша ${outs[0].usage.cached}` : ""}`;
-  });
-
-  await partTurn("Ф14 вызовы через прокси: каждый вызов модели прошёл через прокси машины и назвал сессию и ключ", async () => {
-    const { calls, lines } = await proxied();
     const keys = [...new Set(lines.map((l) => l.key ?? l.account))];
     if (keys.some((k) => !k)) throw new Failed("вызов без названного ключа или аккаунта");
     return `вызовов модели ${calls}, строк прокси ${lines.length} · ${keys.join(", ")}`;
