@@ -414,6 +414,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         close: () => q.close(),
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
+          // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт
+          if (name === "setModel") return q.setModel(args[0]);
           return q[name](...args);
         },
         async act(method, args) {
