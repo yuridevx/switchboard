@@ -1,6 +1,6 @@
 // Память харнеса Claude Code на диске: где лежит разговор и что к нему относится. Раскладку знает только движок:
 // модуль, который снимает память точкой и кладёт её на место, получает файлы и место от него.
-import { existsSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join, relative } from "node:path";
 import { claudeDir } from "../paths.ts";
 
@@ -16,14 +16,31 @@ export function memoryFiles(id: string, cwd: string): { root: string; files: str
   return { root, files: [`${id}.jsonl`, ...names.sort()] };
 }
 
-/** Место под память разговора в рабочей папке. Прежние копии того же разговора в памяти других папок уходят в сторону:
+const gone = (path: string) => rmSync(path, { recursive: true, force: true });
+
+/** Разговор в одной папке памяти: его файл и всё рядом с ним. */
+function dropIn(dir: string, id: string): void {
+  gone(join(dir, `${id}.jsonl`));
+  gone(join(dir, id));
+}
+
+const projectDirs = (): string[] => {
+  const projects = join(claudeDir(), "projects");
+  return existsSync(projects) ? readdirSync(projects).map((name) => join(projects, name)) : [];
+};
+
+/** Место под память разговора в рабочей папке. Прежние копии того же разговора в памяти других папок удаляются:
  *  харнес находит разговор по номеру во всех папках и взял бы старую. */
 export function memoryPlace(id: string, cwd: string): string {
   const target = projectDir(cwd);
-  const projects = join(claudeDir(), "projects");
-  for (const name of existsSync(projects) ? readdirSync(projects) : []) {
-    const old = join(projects, name, `${id}.jsonl`);
-    if (join(projects, name) !== target && existsSync(old)) renameSync(old, `${old}.aside-${Date.now()}`);
-  }
+  for (const dir of projectDirs()) if (dir !== target) dropIn(dir, id);
   return target;
+}
+
+/** Убрать память разговора: его файл и разговоры субагентов в памяти любой рабочей папки, история правок файлов и окружение разговора. */
+export function memoryDrop(id: string): void {
+  if (!id) throw new Error("память разговора без номера не убирается");
+  for (const dir of projectDirs()) dropIn(dir, id);
+  gone(join(claudeDir(), "file-history", id));
+  gone(join(claudeDir(), "session-env", id));
 }

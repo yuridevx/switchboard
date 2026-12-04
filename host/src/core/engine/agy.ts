@@ -8,7 +8,7 @@
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { AGY, ANTIGRAVITY, attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -420,6 +420,14 @@ export function agyEngine(a: AgyOpts): Engine {
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
       },
       place: () => join(a.dir, "antigravity-cli"),
+      drop(id) {
+        if (!id) throw new Error("память разговора без номера не убирается");
+        const root = join(a.dir, "antigravity-cli");
+        for (const dir of ["conversations", "annotations"]) {
+          for (const name of existsSync(join(root, dir)) ? readdirSync(join(root, dir)) : []) if (name.startsWith(`${id}.`)) rmSync(join(root, dir, name), { recursive: true, force: true });
+        }
+        rmSync(join(root, "brain", id), { recursive: true, force: true });
+      },
     },
     ask: () => undefined,
   };
