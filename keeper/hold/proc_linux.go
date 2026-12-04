@@ -2,6 +2,7 @@ package hold
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -17,21 +18,36 @@ func Boot() string {
 	return strings.TrimSpace(string(b))
 }
 
-// Alive — у ОС есть процесс с этим номером.
-func Alive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) != syscall.ESRCH }
+// Alive — у ОС есть процесс с этим номером. Ошибка — ОС не ответила: это не «жив» и не «вышел».
+func Alive(pid int) (bool, error) {
+	if pid <= 0 {
+		return false, nil
+	}
+	switch err := syscall.Kill(pid, 0); err {
+	case nil, syscall.EPERM: // чужой процесс — тоже процесс
+		return true, nil
+	case syscall.ESRCH:
+		return false, nil
+	default:
+		return false, fmt.Errorf("kill(pid %d, 0): %w (код ОС %d)", pid, err, uintptr(err.(syscall.Errno)))
+	}
+}
 
-// WaitGone — процесс вышел за срок d.
-func WaitGone(pid int, d time.Duration) bool {
+// WaitGone — процесс вышел за срок d или такого номера нет. false без ошибки — не вышел за срок; ошибка — ОС не ответила, жив ли он.
+func WaitGone(pid int, d time.Duration) (bool, error) {
 	fd, err := unix.PidfdOpen(pid, 0)
+	if err == unix.ESRCH {
+		return true, nil
+	}
 	if err != nil {
-		return err == unix.ESRCH
+		return false, fmt.Errorf("pidfd_open(pid %d): %w (код ОС %d)", pid, err, uintptr(err.(syscall.Errno)))
 	}
 	defer unix.Close(fd)
 	limit := time.Now().Add(d)
 	for {
 		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, int(max(time.Until(limit), 0).Milliseconds()))
 		if err != unix.EINTR {
-			return n > 0
+			return n > 0, nil
 		}
 	}
 }
