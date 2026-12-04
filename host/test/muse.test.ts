@@ -3,6 +3,7 @@
 // StreamTranslator и MessageReducer проверяются напрямую; mapUpstreamError и quotaHeaders из модуля не выходят — их вход здесь
 // вызов модели messages() с провайдером — локальным сервером. Стенда Host нет. Источник каждого свойства — нынешнее поведение кода, «чьё: код».
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
+import { createGzip } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Clock } from "../src/core/clock.ts";
 import { messages } from "../src/modules/proxy/muse/handle.ts";
@@ -346,6 +347,30 @@ describe("вызов модели: ответ без потока и поток"
     const last = parse(text).at(-1)!;
     expect(last.type).toBe("error");
     expect(last.error.type).toBe("api_error");
+    expect(last.error.message).toMatch(/^upstream stream broke: /);
+    expect(w.said[0]).toBe(last.error.message);
+  });
+
+  it("провайдер оборвал соединение посреди сжатого потока: обрыв доходит до читателя — тот же error «upstream stream broke»", async () => {
+    let cut = () => {};
+    const w = await wire((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip" });
+      const gz = createGzip();
+      gz.pipe(res);
+      gz.write([created, msgAdded(), textDelta("нача")].map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
+      gz.flush();
+      cut = () => res.destroy();
+    });
+    const r = await w.call({ stream: true });
+    const reader = r.body!.getReader();
+    const dec = new TextDecoder();
+    let text = "";
+    // сигнал: кусок текста распакован и дошёл до клиента — провайдер рвёт соединение
+    while (!text.includes("text_delta")) text += dec.decode((await reader.read()).value, { stream: true });
+    cut();
+    for (let c = await reader.read(); !c.done; c = await reader.read()) text += dec.decode(c.value, { stream: true });
+    const last = parse(text).at(-1)!;
+    expect(last.type).toBe("error");
     expect(last.error.message).toMatch(/^upstream stream broke: /);
     expect(w.said[0]).toBe(last.error.message);
   });
