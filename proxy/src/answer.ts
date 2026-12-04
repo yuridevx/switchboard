@@ -34,9 +34,10 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       return { act: "next" };
     }
     if (r.status === 429 && c.kind === GEMINI) {
-      // Antigravity окно в отказе не называет: вызов уходит следующему аккаунту, окна этого спрашиваются запросом квоты
+      // Antigravity окно в отказе не называет: окна аккаунта спрашиваются запросом квоты. Его ответ и ответ службы вызов ждёт, как у Claude:
+      // следующий аккаунт выбирается по лестнице, где закрытие уже названо, — сессия переходит, а не уходит одним вызовом к соседу
       line("limit");
-      void o.quota(name);
+      await o.quota(name);
       return { act: "next" };
     }
     if (r.status === 429) {

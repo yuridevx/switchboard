@@ -268,6 +268,25 @@ describe("квота Antigravity", () => {
     expect((await res).status).toBe(403);
   });
 
+  // чьё: устав — «Claude отказал вызову по лимиту — тот же вызов уходит на следующий аккаунт»; у Antigravity окно называет запрос квоты,
+  // и следующий аккаунт выбирается после ответа службы о нём: сессия переведена, а не ушла одним вызовом к соседу
+  it("отказ 429 посреди хода, есть второй аккаунт: вызов ждёт квоту и ответ службы, уходит на соседа, сессия переведена", async () => {
+    const G2 = "g2@fleet.test";
+    const full = rung(G, { pressure: 2 }, { kind: "gemini" }), next = rung(G2, {}, { kind: "gemini" });
+    const { s, host } = await model([next, full], [agy]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    // служба отвечает на окна квоты свежей лестницей: аккаунт закрыт до сброса
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [next, rung(G, { pressure: 2, until: resets }, { kind: "gemini" })], routes: [] });
+    const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
+    const res = ask(s, entry, { body }, `/agy/${S1}/v1internal:streamGenerateContent?alt=sse`);
+    expect(by(await reply(s, 0, 429, {}, '{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}'))).toBe(G);
+    const q = await reply(s, 1, 200, {}, quotaOf(1));
+    expect([q.req.url, by(q)]).toEqual([QUOTA, G]);
+    expect(by(await reply(s, 2))).toBe(G2);
+    expect((await res).status).toBe(200);
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }, { serial: S1, account: G2, why: "лимит" }]);
+  });
+
   // чьё: устав — «у всех операций должен быть лимит»: предел запроса квоты — на весь вызов вместе с телом, к пределу запрос снят
   it.each([
     ["заголовки не пришли", false],
