@@ -2,7 +2,8 @@
 // Исполнитель — пост из определения проекта либо сессия по позывному. Пост — очередь роли: тикеты из неё берут его сессии,
 // свободная — срочный, потом старший; тикет, который сессия уже вела (возврат, проснувшийся), ждёт её. У поста своё правило разговора
 // (context): на границе тикетов разговор сессии продолжается или начинается заново — по предмету тикета (key). Пост «по предмету» отдаёт
-// тикеты одного предмета одной сессии по очереди. Работу посту с раздающими (givers) дают только их сессии. Определение — файл factory.json
+// тикеты одного предмета одной сессии по очереди. У поста «по предмету» с корнем линий (lineRoot) предмет разговора — линия: место прямо
+// под корнем; дорожки одной линии идут в одном разговоре и могут идти у двух сессий сразу, одна дорожка — у одной. Работу посту с раздающими (givers) дают только их сессии. Определение — файл factory.json
 // в репозитории ролей, применяется явным вызовом; битое не применяется. Тикет отдаётся сессии запросом «дать работу» её машине; кончает
 // работу вердикт — сессии, которая его ведёт, машины этой сессии или человека — либо срок. Тикеты заводят и правила входа из определения:
 // по сроку правила идёт проверка-скрипт на машине, код 0 — тихо, иначе её вывод — находка: новый тикет или заметка в открытый с тем же
@@ -29,7 +30,7 @@ import { drop, list as timers, next, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { fleetPref } from "../prefs/contract.ts";
 import { sendTo } from "../reach/contract.ts";
-import { lineOf } from "./lines.ts";
+import { lineKey, lineOf } from "./lines.ts";
 
 const NAME = "factory";
 /** Вид правила часов: срок тикета в работе. */
@@ -44,6 +45,8 @@ const RETURNS = 2;
 const FIRST = -1;
 /** Сколько знаков заметок идёт сессии разом — вместе с тикетом и в отказе перед «сдал»; что не вошло, читается ticket_list. */
 const NOTES_OUT = 4000;
+/** Сколько тикетов очереди поста с корнем линий читает одна раздача: голова очереди — срочные и старшие; остальные ждут следующей. */
+const QUEUE = 500;
 /** Настройка флота со списком репозиториев ролей: определение проекта читается только из них. */
 const REPOS = "profiles.repos";
 const SCHEMA = [
@@ -381,15 +384,20 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
   const name = sessionName(session);
   // документ сессии поста — из определения поста (сессии нет — машина откроет её); сессии вне определения — без документа
   const post = def?.posts ? postOf(def.posts, session)?.post : undefined;
+  // линия ключа у поста с корнем линий — по живым местам определения; корня нет или ключ линию не называет — null
+  const lineIn = (key: string | null | undefined) => (post?.lineRoot ? lineKey(post.lineRoot, def!.places, key) : null);
   const spec = post
     ? ({ name, cwd: post.cwd, project, key: post.key, model: post.model, ...(post.pieces ? { pieces: post.pieces } : {}), ...(post.tags ? { tags: post.tags } : {}), ...(post.title ? { title: post.title } : {}) } as Spec)
     : undefined;
   // заметки, которых сессия ещё не получала: после последней выданной ей, а у новой сессии тикета — после последнего вердикта.
   // Номер последней заметки тикета запоминается в записи: что придёт позже, сессия увидит до того, как тикет закроет
   // граница тикета: разговор сессии поста начинается заново перед каждым тикетом (fresh) или перед тикетом другого предмета (thread).
+  // Предмет — ключ тикета, у поста с корнем линий — линия: смена дорожки внутри линии разговор продолжает.
   // Тот же тикет подряд разговор продолжает всегда. Сжатие большого разговора решает машина: размер знает она
   const talk = post ? await d.first<{ n: number; key: string | null }>("SELECT n, key FROM talks WHERE session = ?", session) : null;
-  const clear = !!post && talk?.n !== s.n && (post.context === "fresh" || (post.context === "thread" && !(s.key && talk?.key === s.key)));
+  const line = lineIn(s.key), wasLine = lineIn(talk?.key);
+  const same = post?.lineRoot ? !!line && line === wasLine : !!s.key && talk?.key === s.key;
+  const clear = !!post && talk?.n !== s.n && (post.context === "fresh" || (post.context === "thread" && !same));
   // после «заново» прежних заметок в разговоре нет: тикет несёт их как новой сессии
   const ran = runOf(s);
   const seen = !clear && ran?.s === session ? ran.seen : undefined;
@@ -420,6 +428,8 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
     ...(clear ? { clear: true } : {}), ...(s.key ? { key: s.key } : {}),
     // замер правил разговора по живым тикетам: правило поста, прежний предмет сессии, тот же ли это тикет
     ...(post ? { context: post.context ?? "keep", ...(talk?.key ? { was: talk.key } : {}), ...(talk?.n === s.n ? { again: true } : {}) } : {}),
+    // у поста с корнем линий — линия тикета и прежняя линия разговора: по ним снимается доля выдач с очисткой
+    ...(line ? { line } : {}), ...(wasLine ? { was_line: wasLine } : {}),
   });
 }
 
@@ -427,6 +437,9 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
  *  Сначала сессия получает своё (возврат, проснувшийся, тикет по позывному), потом свободные сессии поста берут из его очереди:
  *  срочный, потом старший. У поста «по предмету» занят предмет, а не исполнитель: тикет, чей предмет в работе у другой сессии поста,
  *  не выдаётся — ни из очереди, ни свой; среди обычных сессия берёт сначала свой предмет — тот, о котором её разговор.
+ *  У поста «по предмету» с корнем линий занята дорожка (точный ключ), а свой предмет — линия: срочный, линия разговора сессии, линия,
+ *  где не работает другая сессия поста, старший. Линию считает функция разбора, не запрос: очередь такого поста читается, выбор
+ *  делается здесь, а место берёт запись с теми же условиями — гонка двух событий оставит тикет в очереди до следующего.
  *  Запросы не перечисляют посты и сессии: число значений в каждом от размера определения не зависит. Проект на паузе — тикеты не выдаются. */
 export async function run(env: Env, w: Outside, fleet: string, project: string, trace: string, now = Date.now()): Promise<void> {
   const a = await applied(env, fleet, project);
@@ -450,8 +463,9 @@ export async function run(env: Env, w: Outside, fleet: string, project: string, 
     ],
   ];
   // очередь поста: каждая свободная сессия берёт срочный, потом старший; у поста «по предмету» — срочный, свой предмет, старший
+  const linePosts = Object.entries(def?.posts ?? {}).filter(([, p]) => p.context === "thread" && p.lineRoot);
   for (const [name, post] of Object.entries(def?.posts ?? {}))
-    for (const session of postSessions(name, post))
+    for (const session of post.context === "thread" && post.lineRoot ? [] : postSessions(name, post))
       ops.push(
         post.context === "thread"
           ? [
@@ -468,7 +482,42 @@ export async function run(env: Env, w: Outside, fleet: string, project: string, 
               now, now, session, name, session,
             ],
       );
-  const taken = (await db(env, fleet, project).batch(ops)).flat() as unknown as Stored[];
+  const d = db(env, fleet, project);
+  const taken = (await d.batch(ops)).flat() as unknown as Stored[];
+  // очереди постов с корнем линий — после своего: сессия, получившая возврат, уже занята
+  for (const [name, post] of linePosts) {
+    const sessions = postSessions(name, post);
+    const got = await d.batch([
+      ["SELECT n, key, rank FROM tickets WHERE state = 'ready' AND target = ? ORDER BY rank, n LIMIT ?", name, QUEUE],
+      ["SELECT session, key, dest FROM tickets WHERE state = 'work' AND (dest = ?1 OR session IN (SELECT value FROM json_each(?2)))", name, JSON.stringify(sessions)],
+      ["SELECT session, key FROM talks WHERE session IN (SELECT value FROM json_each(?))", JSON.stringify(sessions)],
+    ]);
+    const lineIn = (key: string | null) => lineKey(post.lineRoot!, def!.places, key);
+    const queue = (got[0] as unknown as { n: number; key: string | null; rank: number }[]).map((t) => ({ ...t, line: lineIn(t.key) }));
+    const work = got[1] as unknown as { session: string; key: string | null; dest: string | null }[];
+    const talks = new Map((got[2] as unknown as { session: string; key: string | null }[]).map((t) => [t.session, lineIn(t.key)]));
+    /** Работа поста у других сессий: по ней заняты дорожки и линии. */
+    const others = (me: string) => work.filter((b) => b.dest === name && b.session !== me);
+    const picks: Op[] = [];
+    for (const session of sessions) {
+      if (work.some((b) => b.session === session)) continue;
+      const busy = others(session);
+      const keys = new Set(busy.map((b) => b.key)), lines = new Set(busy.map((b) => lineIn(b.key)));
+      const mine = talks.get(session);
+      /** Место тикета среди равных по срочности: линия разговора, свободная линия, остальные. */
+      const tier = (t: { line: string | null }) => (t.line && t.line === mine ? 0 : lines.has(t.line) ? 2 : 1);
+      const pick = queue.filter((t) => !(t.key && keys.has(t.key))).sort((a, b) => a.rank - b.rank || tier(a) - tier(b) || a.n - b.n)[0];
+      if (!pick) continue;
+      queue.splice(queue.indexOf(pick), 1);
+      work.push({ session, key: pick.key, dest: name });
+      picks.push([
+        `UPDATE tickets AS t SET state = 'work', moved = ?1, until = ?1 + term, session = ?2 WHERE t.n = ?3 AND t.state = 'ready' AND t.target = ?4
+           AND NOT ${held("?2")} AND NOT EXISTS (SELECT 1 FROM tickets b WHERE b.state = 'work' AND b.session = ?2) RETURNING *`,
+        now, session, pick.n, name,
+      ]);
+    }
+    if (picks.length) taken.push(...((await d.batch(picks)).flat() as unknown as Stored[]));
+  }
   await Promise.all(taken.map((s) => give(env, w, fleet, project, def, s, trace)));
 }
 

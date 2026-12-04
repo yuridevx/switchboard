@@ -28,3 +28,14 @@ export function lineOf(post: string, root: string, places: PlaceDef[], key: stri
   if (exact && lane) throw no(`key ${key} несёт дорожку ${lane}`);
   return { line, lane };
 }
+
+/** Линия ключа без отказа: ключ линию не называет — null. Так читают выдача и счёт: тикет мог встать в очередь до того, как место
+ *  убрали из определения, а событие правила по сроку ключа не сверяет. */
+export function lineKey(root: string, places: PlaceDef[], key: string | null | undefined): string | null {
+  try {
+    return lineOf("", root, places, key).line;
+  } catch (e) {
+    if (e instanceof Refusal) return null;
+    throw e;
+  }
+}
