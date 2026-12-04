@@ -5,15 +5,15 @@
 /* раскладка: сверху карта — откуда берётся ошибка и каким одним путём она доходит до человека; ниже по одной теме на блок: случай, строка беды, беды Claude, запросы страницы, эталоны, гейт, порядок */
 :root {
   --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
-  --accent: #1f7a63; --accent-soft: #dcefe8; --warn: #a8620a; --warn-soft: #fbecd2; --bad: #b3362b; --bad-soft: #f7e1de; --code: #f0eee7; --chg: #fff3b0;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --warn: #a8620a; --warn-soft: #fbecd2; --bad: #b3362b; --bad-soft: #f7e1de; --code: #f0eee7;
   --display: "Space Grotesk", "Segoe UI", sans-serif; --text: Inter, "Segoe UI", system-ui, sans-serif; --mono: "JetBrains Mono", Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
-  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26; --chg: #4a4318; color-scheme: dark } }
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26;color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
-  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26; --chg: #4a4318; color-scheme: dark }
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --warn: #f0b05c; --warn-soft: #40301a; --bad: #ef8a80; --bad-soft: #43221f; --code: #232a26;color-scheme: dark }
 body { background: var(--bg); color: var(--fg); font: 400 15px/1.5 var(--text); padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
 .wrap { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 34px; }
 h1 { font: 600 30px/1.15 var(--display); margin: 0; text-wrap: balance; }
@@ -92,8 +92,6 @@ pre { margin: 0; background: var(--code); border-radius: 8px; padding: 10px 12px
 .o::before { content: counter(s); position: absolute; left: 12px; top: 12px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font: 600 13px var(--display); display: grid; place-items: center; }
 .o b { font: 600 15px var(--display); }
 .o .done { font: 400 12.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
-.chg { background: var(--chg); }
-svg path.chg { fill: var(--chg); stroke: none; }
 .keep { margin-top: 12px; padding: 10px; border-radius: 10px; display: grid; gap: 8px; }
 button { cursor: pointer; }
 </style>
@@ -119,7 +117,7 @@ button { cursor: pointer; }
 
       <g class="n hub" data-x="journal" data-path="sdk prov core feed fleet" tabindex="0"><rect x="392" y="96" width="216" height="126" rx="9"/><text x="408" y="124">Журнал машины</text><text class="sub" x="408" y="146">одна форма строки:</text><text class="sub" x="408" y="166">уровень · о какой сессии</text><text class="sub" x="408" y="186">что случилось · причина</text></g>
 
-      <g class="n man" data-x="feed" data-path="feed" tabindex="0"><rect x="760" y="60" width="216" height="80" rx="9"/><text x="776" y="85">Лента сессии</text><text class="sub" x="776" y="105">видит человек</text><path class="chg" data-chg="feed-keeps" d="M770 112h196v20h-196z"/><text class="sub" x="776" y="126">помнит строку на её месте</text></g>
+      <g class="n man" data-x="feed" data-path="feed" tabindex="0"><rect x="760" y="60" width="216" height="80" rx="9"/><text x="776" y="85">Лента сессии</text><text class="sub" x="776" y="105">видит человек</text><path d="M770 112h196v20h-196z"/><text class="sub" x="776" y="126">помнит строку на её месте</text></g>
       <g class="n" data-x="fleet" data-path="fleet" tabindex="0"><rect x="760" y="200" width="216" height="58" rx="9"/><text x="776" y="225">История флота</text><text class="sub" x="776" y="245">читают агенты</text></g>
 
       <g class="a" data-x="a-sdk" data-path="sdk" tabindex="0"><path d="M240 73 C320 73 320 130 390 130" marker-end="url(#ah)"/><text x="262" y="60">одна таблица бед</text></g>
@@ -129,7 +127,7 @@ button { cursor: pointer; }
       <g class="a" data-x="a-fleet" data-path="fleet" tabindex="0"><path d="M608 180 C690 180 690 229 758 229" marker-end="url(#ah)"/><text x="622" y="240">все строки</text></g>
 
       <g class="n" data-x="req" data-path="read act" tabindex="0"><rect x="24" y="344" width="216" height="58" rx="9"/><text x="40" y="369">Запрос страницы</text><text class="sub" x="40" y="389">флот отказал</text></g>
-      <g class="n man" data-x="bar" data-path="read" tabindex="0"><rect x="392" y="344" width="216" height="58" rx="9"/><text x="408" y="369">Полоса наверху</text><path class="chg" data-chg="bar-own" d="M402 375h196v20h-196z"/><text class="sub" x="408" y="389">чтение без своего блока</text></g>
+      <g class="n man" data-x="bar" data-path="read" tabindex="0"><rect x="392" y="344" width="216" height="58" rx="9"/><text x="408" y="369">Полоса наверху</text><path d="M402 375h196v20h-196z"/><text class="sub" x="408" y="389">чтение без своего блока</text></g>
       <g class="n man" data-x="toast" data-path="act" tabindex="0"><rect x="760" y="344" width="216" height="58" rx="9"/><text x="776" y="369">Красный тост</text><text class="sub" x="776" y="389">действие не вышло</text></g>
       <g class="a" data-x="a-read" data-path="read" tabindex="0"><path d="M240 373 L390 373" marker-end="url(#ah)"/><text x="278" y="365">чтение</text></g>
       <g class="a" data-x="a-act" data-path="act" tabindex="0"><path d="M240 392 C300 424 700 424 758 392" marker-end="url(#ah)"/><text x="470" y="428">действие</text></g>
@@ -183,7 +181,7 @@ button { cursor: pointer; }
     <span class="cap">событие ленты</span><pre>{ "type": "log", "level": "warn",
   "msg": "call", "why": "вызов модели …", "at": 1794829735354 }</pre></div>
   </div>
-  <div class="keep chg" data-chg="keep" data-explain="keep">
+  <div class="keep" data-explain="keep">
     <span class="cap">после перезагрузки — тот же порядок</span>
     <div class="steps">
       <button type="button" class="step" data-x="h-rec"><span class="who">запись разговора</span><span class="what">«Сверил: 260 адресов…»</span></button><span class="arrow" aria-hidden="true">→</span>
@@ -221,13 +219,13 @@ button { cursor: pointer; }
 </section>
 
 <section id="b-req" data-block>
-  <h2><span class="chg" data-chg="req-title">У отказа запроса один показ</span></h2>
+  <h2><span>У отказа запроса один показ</span></h2>
   <div data-explain="req">
     <div class="steps">
-      <button type="button" class="step chg" data-chg="r-own" data-x="r-own"><span class="who">чтение, у экрана свой блок</span><span class="what">блок с причиной и «Повторить»</span></button>
-      <button type="button" class="step chg" data-chg="r-read" data-x="r-read"><span class="who">чтение без блока</span><span class="what">строка в полосе, пока экран его читает</span></button>
+      <button type="button" class="step" data-x="r-own"><span class="who">чтение, у экрана свой блок</span><span class="what">блок с причиной и «Повторить»</span></button>
+      <button type="button" class="step" data-x="r-read"><span class="who">чтение без блока</span><span class="what">строка в полосе, пока экран его читает</span></button>
       <button type="button" class="step" data-x="r-act"><span class="who">действие</span><span class="what">красный тост на 7 секунд</span></button>
-      <button type="button" class="step chg" data-chg="r-here" data-x="r-here"><span class="who">отказ показан на месте</span><span class="what">«не ушло» у сообщения, строка в форме</span></button>
+      <button type="button" class="step" data-x="r-here"><span class="who">отказ показан на месте</span><span class="what">«не ушло» у сообщения, строка в форме</span></button>
       <button type="button" class="step" data-x="r-off"><span class="who">связи нет</span><span class="what">говорит полоса связи, одна на всё</span></button>
       <button type="button" class="step" data-x="r-quiet"><span class="who">молчат</span><span class="what">2 запроса, названы списком</span></button>
     </div>
@@ -236,8 +234,8 @@ button { cursor: pointer; }
   <div class="nums">
     <div class="num"><b>32 → 0</b><span>чтений, чей отказ никто не показывал</span></div>
     <div class="num"><b>18 → 2</b><span>мест, где страница молча глотала отказ</span></div>
-    <div class="num chg" data-chg="req-one"><b>1</b><span>показ у каждого отказа: блок на месте, полоса или тост</span></div>
-    <div class="num chg" data-chg="req-cache"><b>0</b><span>своих списков у полосы: она смотрит в кэш чтений страницы</span></div>
+    <div class="num"><b>1</b><span>показ у каждого отказа: блок на месте, полоса или тост</span></div>
+    <div class="num"><b>0</b><span>своих списков у полосы: она смотрит в кэш чтений страницы</span></div>
   </div>
 </section>
 
@@ -246,38 +244,38 @@ button { cursor: pointer; }
   <div class="et">
     <div class="e"><b>Отказ провайдера несёт его текст</b><div class="io"><div>провайдер: 400 и текст ошибки</div><span aria-hidden="true">→</span><div class="out">строка журнала warn с этим текстом и сессией</div></div><span class="src">чьё: факт — случай 16 нояб., 14 отказов без причины</span></div>
     <div class="e"><b>Строка о сессии — в её ленту</b><div class="io"><div>warn о живой сессии; рядом info</div><span aria-hidden="true">→</span><div class="out">у зрителя 1 событие; от info — 0</div></div><span class="src">чьё: слово пользователя — показ вместо скрытия</span></div>
-    <div class="e"><b>После перезагрузки строка на месте</b><div class="io"><div>разговор открыт заново</div><span aria-hidden="true">→</span><div class="out"><span class="chg" data-chg="e-reload">строка стоит за той же записью разговора, что и при показе; та же строка из ленты и из истории — одна</span></div></div><span class="src">чьё: слово пользователя — показ вместо скрытия</span></div>
+    <div class="e"><b>После перезагрузки строка на месте</b><div class="io"><div>разговор открыт заново</div><span aria-hidden="true">→</span><div class="out"><span>строка стоит за той же записью разговора, что и при показе; та же строка из ленты и из истории — одна</span></div></div><span class="src">чьё: слово пользователя — показ вместо скрытия</span></div>
     <div class="e"><b>Каждое сообщение Claude названо</b><div class="io"><div>все виды сообщений закреплённой версии</div><span aria-hidden="true">→</span><div class="out">неназванных 0: беда с уровнем или «не беда»</div></div><span class="src">чьё: факт — опыт: сбой хука приходит уведомлением без причины</span></div>
     <div class="e"><b>Прерванный ход — не беда</b><div class="io"><div>человек прервал ход</div><span aria-hidden="true">→</span><div class="out">строк беды в ленте 0</div></div><span class="src">чьё: код — так страница делает сейчас</span></div>
-    <div class="e"><b>Лента рисует любую строку</b><div class="io"><div>событие с незнакомым именем; два одинаковых подряд<span class="chg" data-chg="e-repeat">, между ними «повтор запроса»</span></div><span aria-hidden="true">→</span><div class="out">строка с причиной; одна строка «×2»</div></div><span class="src">чьё: слово пользователя — показ вместо скрытия</span></div>
-    <div class="e chg" data-chg="e-one"><b>Беду рисует один</b><div class="io"><div>сообщения Claude, которые таблица машины называет бедой, — странице как есть</div><span aria-hidden="true">→</span><div class="out">строк от страницы 0: беду пишет только строка журнала</div></div><span class="src">чьё: слово пользователя — одно правило считается в одном месте</span></div>
-    <div class="e"><b>Отказ чтения — в полосе</b><div class="io"><div>чтение отказало, потом прошло<span class="chg" data-chg="e-bar-in">; экран с отказавшим чтением закрыт; отказало чтение со своим блоком «Повторить»</span></div><span aria-hidden="true">→</span><div class="out">строка появилась и ушла<span class="chg" data-chg="e-bar-out">; строка ушла; в полосе 0 строк, причина в блоке</span></div></div><span class="src">чьё: слово пользователя — показ вместо скрытия</span></div>
+    <div class="e"><b>Лента рисует любую строку</b><div class="io"><div>событие с незнакомым именем; два одинаковых подряд<span>, между ними «повтор запроса»</span></div><span aria-hidden="true">→</span><div class="out">строка с причиной; одна строка «×2»</div></div><span class="src">чьё: слово пользователя — показ вместо скрытия</span></div>
+    <div class="e"><b>Беду рисует один</b><div class="io"><div>сообщения Claude, которые таблица машины называет бедой, — странице как есть</div><span aria-hidden="true">→</span><div class="out">строк от страницы 0: беду пишет только строка журнала</div></div><span class="src">чьё: слово пользователя — одно правило считается в одном месте</span></div>
+    <div class="e"><b>Отказ чтения — в полосе</b><div class="io"><div>чтение отказало, потом прошло<span>; экран с отказавшим чтением закрыт; отказало чтение со своим блоком «Повторить»</span></div><span aria-hidden="true">→</span><div class="out">строка появилась и ушла<span>; строка ушла; в полосе 0 строк, причина в блоке</span></div></div><span class="src">чьё: слово пользователя — показ вместо скрытия</span></div>
     <div class="e"><b>Отказ действия — тостом</b><div class="io"><div>действие отказало</div><span aria-hidden="true">→</span><div class="out">1 красный тост: запрос, адресат, причина</div></div><span class="src">чьё: код — так действия показываются сейчас</span></div>
   </div>
 </section>
 
 <section id="b-gate" data-block>
   <h2>Гейт</h2>
-  <div class="card gate"><span class="chg" data-chg="g-head">Гейт (38 строк реестров, с соседями; «до» — система сейчас и дизайн до слепого прохода): дубликаты ответственности 2 → 0 · состояния 1 → 0 · логики 3 → 0 · смысла 0 → 0 · других 2 → 0 · лишние коммуникации 1 → 0 · циклы 0 → 0</span>
-  логика: «какое сообщение Claude — беда и какими словами» считали машина (8 видов) и страница (12 видов) → одна таблица на машине (16 видов)<span class="chg" data-chg="g-one">; страница из сообщения Claude рисует только ход работы — эталон «беду рисует один»</span>
-  <span class="chg" data-chg="g-rule">логика: «какая строка журнала идёт в ленту» → одно правило в ядре машины; историю лента берёт из своих событий, второго отбора по журналу нет</span>
-  <span class="chg" data-chg="g-word">логика: «строка журнала словами» → одна функция страницы для ленты, вкладки «Журнал» и экранов машины</span>
-  <span class="chg" data-chg="g-read">ответственность: «показать отказ чтения» → блок на месте, где он есть, иначе полоса; один отказ вдвоём не показывают</span>
-  <span class="chg" data-chg="g-act">ответственность: «показать отказ действия» → общий вход действий (тост) или место на экране — по одному</span>
-  <span class="chg" data-chg="g-cache">состояние: «какие чтения не проходят» → кэш чтений страницы; своего списка у полосы нет</span>
+  <div class="card gate"><span>Гейт (38 строк реестров, с соседями; «до» — система сейчас и дизайн до слепого прохода): дубликаты ответственности 2 → 0 · состояния 1 → 0 · логики 3 → 0 · смысла 0 → 0 · других 2 → 0 · лишние коммуникации 1 → 0 · циклы 0 → 0</span>
+  логика: «какое сообщение Claude — беда и какими словами» считали машина (8 видов) и страница (12 видов) → одна таблица на машине (16 видов)<span>; страница из сообщения Claude рисует только ход работы — эталон «беду рисует один»</span>
+  <span>логика: «какая строка журнала идёт в ленту» → одно правило в ядре машины; историю лента берёт из своих событий, второго отбора по журналу нет</span>
+  <span>логика: «строка журнала словами» → одна функция страницы для ленты, вкладки «Журнал» и экранов машины</span>
+  <span>ответственность: «показать отказ чтения» → блок на месте, где он есть, иначе полоса; один отказ вдвоём не показывают</span>
+  <span>ответственность: «показать отказ действия» → общий вход действий (тост) или место на экране — по одному</span>
+  <span>состояние: «какие чтения не проходят» → кэш чтений страницы; своего списка у полосы нет</span>
   другие: у оборванного хода было две формы в ленте (своя строка страницы и строка журнала) → одна
-  <span class="chg" data-chg="g-place">другие: «место в истории у события, которого нет в файле разговора» → один механизм: лента хранит его за записью разговора, как итог хода; слияния с журналом по времени нет</span>
-  <span class="chg" data-chg="g-path">коммуникации: строка приходила в ленту дважды — событием и запросом к журналу при открытии разговора → один путь, событием</span>
-  <span class="chg" data-chg="g-loop">циклы: журнал → ядро → модули → журнал не замыкается: строка о сбое самого показа в ленту не идёт</span>
-Числа: модули 0 новых · события ленты +1 («строка журнала») · запросы +0 · поля договора +0 · <span class="chg" data-chg="g-nums">зависимости между модулями +0 · хранилища и списки состояния +0 · </span>секреты +0 · настройки +0 · ветки страницы для бед Claude 12 → 1 · формы строки ленты −1 · беды Claude в журнале 8 → 16, человеку 12 → 14 · отказы провайдера с причиной 0 из 32 → все · чтения без показа отказа 32 → 0 · молчаливые отказы на странице 18 → 2 · ожидаемые ветки сбоев +0 · эталоны <span class="chg" data-chg="g-et">+9</span>
+  <span>другие: «место в истории у события, которого нет в файле разговора» → один механизм: лента хранит его за записью разговора, как итог хода; слияния с журналом по времени нет</span>
+  <span>коммуникации: строка приходила в ленту дважды — событием и запросом к журналу при открытии разговора → один путь, событием</span>
+  <span>циклы: журнал → ядро → модули → журнал не замыкается: строка о сбое самого показа в ленту не идёт</span>
+Числа: модули 0 новых · события ленты +1 («строка журнала») · запросы +0 · поля договора +0 · <span>зависимости между модулями +0 · хранилища и списки состояния +0 · </span>секреты +0 · настройки +0 · ветки страницы для бед Claude 12 → 1 · формы строки ленты −1 · беды Claude в журнале 8 → 16, человеку 12 → 14 · отказы провайдера с причиной 0 из 32 → все · чтения без показа отказа 32 → 0 · молчаливые отказы на странице 18 → 2 · ожидаемые ветки сбоев +0 · эталоны <span>+9</span>
 Работа: большая — меняет договор ленты (событие «строка журнала») и границу «кто называет беду»: страница → машина
 Сделано:
   1. Юнификация · беды сессии · одна форма для всех: строка журнала; новая беда видна без правки страницы · выигрыш: ветки страницы 12 → 1
   2. Дубликат логики · слова о бедах Claude · одна таблица на машине · выигрыш: 2 места → 1, виды 8 и 12 → 16
   3. Явное · отказ провайдера · причина в строке · выигрыш: 0 из 32 → все
-  <span class="chg" data-chg="g-d4">4. Юнификация · история ленты · событие «строка журнала» лента хранит на его месте тем же списком, что итог хода · выигрыш: пути строки в ленту 2 → 1, правила отбора 2 → 1, зависимость разговора от журнала 1 → 0; место строки не зависит от времени записи разговора, которого Claude не обещает</span>
-  <span class="chg" data-chg="g-d5">5. Один владелец · отказ запроса · чтение показывает блок на месте или полоса, действие — тост; полоса смотрит в кэш чтений · выигрыш: 32 немых чтения → 0, двойных показов 0, новых списков состояния 0, строка не висит после ухода с экрана</span>
-<span class="chg" data-chg="g-fork">Развилки пользователю: 1. Строку беды для истории ленты хранит лента или каждый раз читает из журнала? · рекомендую: хранит — живое и после перезагрузки совпадают, пути и зависимости +0 · иначе: читает журнал — копии текста строки нет, но нужны номер у строки, второе правило отбора и время записи разговора · не скажете иначе — хранит лента</span>
+  <span>4. Юнификация · история ленты · событие «строка журнала» лента хранит на его месте тем же списком, что итог хода · выигрыш: пути строки в ленту 2 → 1, правила отбора 2 → 1, зависимость разговора от журнала 1 → 0; место строки не зависит от времени записи разговора, которого Claude не обещает</span>
+  <span>5. Один владелец · отказ запроса · чтение показывает блок на месте или полоса, действие — тост; полоса смотрит в кэш чтений · выигрыш: 32 немых чтения → 0, двойных показов 0, новых списков состояния 0, строка не висит после ухода с экрана</span>
+<span>Развилки пользователю: 1. Строку беды для истории ленты хранит лента или каждый раз читает из журнала? · рекомендую: хранит — живое и после перезагрузки совпадают, пути и зависимости +0 · иначе: читает журнал — копии текста строки нет, но нужны номер у строки, второе правило отбора и время записи разговора · не скажете иначе — хранит лента</span>
 Не трогал как редакторское: слова самих строк журнала; текст уведомлений Claude идёт как есть</div>
 </section>
 
@@ -286,9 +284,9 @@ button { cursor: pointer; }
   <div class="order">
     <div class="o"><b>Причина у отказа провайдера</b><span class="done">Готово: npm test — эталон «отказ провайдера несёт его текст»; на тестовом флоте строк вызова с отказом и причиной 0 → 1 из 1</span></div>
     <div class="o"><b>Одна таблица бед Claude на машине: 16 видов, у каждого уровень</b><span class="done">Готово: npm test — эталоны «каждое сообщение названо» (неназванных 0) и «прерванный ход — не беда» (строк 0)</span></div>
-    <div class="o"><b>Строка журнала о сессии — событием в ленту; <span class="chg" data-chg="o-keep">лента хранит событие за записью разговора, как итог хода</span></b><span class="done">Готово: npm test — эталоны «строка — в ленту» (1 событие, от info 0) и «после перезагрузки на месте» (строк в истории 0 → 1)</span></div>
-    <div class="o"><b>Страница: одна ветка для строки журнала, свои 12 веток бед убраны; журнал сессии в боковой панели показывает причину</b><span class="done">Готово: npm test в web<span class="chg" data-chg="o-one"> — эталон «беду рисует один» (строк от страницы 0)</span>; node docs/designs/v2-errors/shots.mjs — строк беды 5 на 1280 и 390 в двух темах, ошибок страницы 0</span></div>
-    <div class="o"><b>Страница: <span class="chg" data-chg="o-req">отказ чтения — блок на месте или полоса по кэшу чтений, отказ действия — тост общего входа действий</span>; молчаливые обработчики убраны</b><span class="done">Готово: npm test в web — эталоны полосы и тоста; пустых обработчиков отказа у запросов 18 → 2</span></div>
+    <div class="o"><b>Строка журнала о сессии — событием в ленту; <span>лента хранит событие за записью разговора, как итог хода</span></b><span class="done">Готово: npm test — эталоны «строка — в ленту» (1 событие, от info 0) и «после перезагрузки на месте» (строк в истории 0 → 1)</span></div>
+    <div class="o"><b>Страница: одна ветка для строки журнала, свои 12 веток бед убраны; журнал сессии в боковой панели показывает причину</b><span class="done">Готово: npm test в web<span> — эталон «беду рисует один» (строк от страницы 0)</span>; node docs/designs/v2-errors/shots.mjs — строк беды 5 на 1280 и 390 в двух темах, ошибок страницы 0</span></div>
+    <div class="o"><b>Страница: <span>отказ чтения — блок на месте или полоса по кэшу чтений, отказ действия — тост общего входа действий</span>; молчаливые обработчики убраны</b><span class="done">Готово: npm test в web — эталоны полосы и тоста; пустых обработчиков отказа у запросов 18 → 2</span></div>
     <div class="o"><b>Причина случая: проверка цели на Meta проходит — схема ответа строгая, только когда все поля обязательны</b><span class="done">Готово: npm test — перевод схемы с необязательным полем; живая проверка: ошибок хука 7 из 7 → 0 из 1</span></div>
     <div class="o"><b>Живая проверка на тестовом флоте: сессия на Haiku, провайдер отклоняет проверку цели</b><span class="done">Готово: node tools/fleet/live-errors.mjs — причин в ленте 1 из 1; после перезагрузки страницы 1 из 1</span></div>
   </div>

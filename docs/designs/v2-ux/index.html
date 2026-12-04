@@ -9,7 +9,7 @@
   --bg:#F2F4F8; --surface:#FFFFFF; --surface2:#E8ECF2; --ink:#131A25; --muted:#576377; --line:#D2D9E3; --line2:#E3E8EF;
   --accent:#1E4ED0; --accent-weak:#E2E9FB; --on-accent:#FFFFFF;
   --ok:#1C7548; --ok-weak:#DBF0E4; --wait:#955700; --wait-weak:#FAEACD; --bad:#B0222E; --bad-weak:#F7DDE0;
-  --chg-bg:#FFF5C2; --chg-edge:#D9B400;
+
   --disp:"Unbounded","Golos Text",system-ui,sans-serif;
   --body:"Golos Text",system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"JetBrains Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
@@ -18,13 +18,13 @@
   --bg:#0E131A; --surface:#151C26; --surface2:#1C2531; --ink:#E5EAF1; --muted:#98A4B6; --line:#2A3543; --line2:#222C38;
   --accent:#86A8FF; --accent-weak:#1B2A4C; --on-accent:#0A1020;
   --ok:#5FCB93; --ok-weak:#143224; --wait:#E8B55E; --wait-weak:#3A2C12; --bad:#FF8189; --bad-weak:#3C191D;
-  --chg-bg:#2D2910; --chg-edge:#C4A300;
+
   color-scheme:dark}}
 :root[data-theme="dark"]{
   --bg:#0E131A; --surface:#151C26; --surface2:#1C2531; --ink:#E5EAF1; --muted:#98A4B6; --line:#2A3543; --line2:#222C38;
   --accent:#86A8FF; --accent-weak:#1B2A4C; --on-accent:#0A1020;
   --ok:#5FCB93; --ok-weak:#143224; --wait:#E8B55E; --wait-weak:#3A2C12; --bad:#FF8189; --bad-weak:#3C191D;
-  --chg-bg:#2D2910; --chg-edge:#C4A300;
+
   color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font:400 15.5px/1.5 var(--body);
@@ -47,16 +47,9 @@ kbd{font:600 12px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .chips{display:flex;gap:8px;flex-wrap:wrap}
 .chip{font-size:13px;border:1px solid var(--line);border-radius:999px;padding:4px 11px;background:var(--surface)}
 .blk{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:14px;min-width:0}
-.chg{background:var(--chg-bg);border-color:var(--chg-edge)}
-.chg.read{background:var(--surface);border-color:var(--line)}
 .blk-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .blk-h p{color:var(--muted);font-size:14px;flex-basis:100%}
-.tag{font:600 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;border-radius:999px;padding:4px 8px;background:var(--chg-edge);color:#1E1A00}
-.tag::after{content:"новое"}
-.chg.read .tag{background:var(--ok-weak);color:var(--ok)}
-.chg.read .tag::after{content:"прочитано ✓"}
 .inner{background:var(--surface);border:1px solid var(--line);border-radius:10px;min-width:0}
-.chg.read .inner{background:var(--surface2);border-color:var(--line2)}
 .seg{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .fig{overflow-x:auto;padding:6px}
 svg.d{display:block;width:100%;min-width:700px;height:auto}
@@ -114,7 +107,6 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
 .stepc .no{font:600 20px/1 var(--disp);color:var(--accent)}
 .stepc .done{border-left:2px solid var(--ok);padding-left:9px}
 .stepc .done b{font-family:var(--mono);font-variant-numeric:tabular-nums}
-.mark-banner{position:fixed;left:max(16px,env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);font-size:13px;padding:8px 12px;border-radius:9px;z-index:5}
 </style>
 <style>
 .gal{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:14px}
@@ -143,8 +135,8 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
     <div class="keys"><span>Раздел слева — нажмите</span><span><kbd>A</kbd> прочитал</span><span><kbd>Z</kbd> снять</span></div>
   </header>
 
-  <section class="blk chg" data-chg="screens">
-    <div class="blk-h"><h2>Экраны</h2><span class="tag"></span></div>
+  <section class="blk">
+    <div class="blk-h"><h2>Экраны</h2></div>
     <div class="gal">
       <div class="inner nav" id="nav"></div>
       <div class="inner view">
@@ -155,13 +147,13 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
     </div>
   </section>
 
-  <section class="blk chg" data-chg="tasks">
-    <div class="blk-h"><h2>Задачи</h2><span class="tag"></span><p>Сколько действий от экрана «Вам». Точка — одно действие.</p></div>
+  <section class="blk">
+    <div class="blk-h"><h2>Задачи</h2><p>Сколько действий от экрана «Вам». Точка — одно действие.</p></div>
     <div class="inner dots" id="tasks"></div>
   </section>
 
-  <section class="blk chg" data-chg="rules">
-    <div class="blk-h"><h2>Правила интерфейса</h2><span class="tag"></span></div>
+  <section class="blk">
+    <div class="blk-h"><h2>Правила интерфейса</h2></div>
     <div class="chips">
       <span class="chip">одно действие — один вход</span>
       <span class="chip">один объект — одно место</span>
@@ -174,8 +166,8 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
     </div>
   </section>
 
-  <section class="blk chg" data-chg="proof">
-    <div class="blk-h"><h2>Проверка</h2><span class="tag"></span></div>
+  <section class="blk">
+    <div class="blk-h"><h2>Проверка</h2></div>
     <div class="facts">
       <div class="inner fact2"><b>24 из 24</b><span>находок критика закрыто</span></div>
       <div class="inner fact2"><b>160</b><span>тестов страницы</span></div>
@@ -221,67 +213,3 @@ svg.d{display:block;width:100%;min-width:700px;height:auto}
 })();
 </script>
 
-<script>
-/* ===== Метки «прочитал» (устав): A — прочитал, Z — снять ===== */
-(function(){
-  let hovered = null, coll = null, ready = false;
-  const queue = [];
-  const blockOf = t => (t && t.closest) ? t.closest("[data-chg]") : null;
-  document.addEventListener("pointerover", e => { const b = blockOf(e.target); if (b) hovered = b; });
-  document.addEventListener("pointerdown", e => { const b = blockOf(e.target); if (b) hovered = b; });
-  document.addEventListener("focusin", e => { const b = blockOf(e.target); if (b) hovered = b; });
-  function paint(id, on){ document.querySelectorAll('[data-chg="' + id + '"]').forEach(b => b.classList.toggle("read", on)); }
-  function idsOf(b){ const ids = [b.getAttribute("data-chg")]; b.querySelectorAll("[data-chg]").forEach(n => ids.push(n.getAttribute("data-chg"))); return ids; }
-  async function mark(ids, on){
-    ids.forEach(id => paint(id, on));
-    if (!coll) return;
-    for (const id of ids){
-      try { if (on) await coll.doc(id).set({read:true, at:Date.now()}); else await coll.doc(id).delete(); }
-      catch (_) { banner("Метка не сохранилась — обновите страницу"); }
-    }
-  }
-  function act(on){ if (!hovered) return; const ids = idsOf(hovered); if (ready) mark(ids, on); else queue.push([ids, on]); }
-  const A = new Set(["a","A","а","А"]), Z = new Set(["z","Z","я","Я"]);
-  document.addEventListener("keydown", e => {
-    const t = e.target;
-    if (t && t.matches && t.matches("input:not([type=range]):not([type=checkbox]),textarea,select,[contenteditable],[contenteditable=true]")) return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (A.has(e.key) || e.code === "KeyA"){ e.preventDefault(); act(true); }
-    else if (Z.has(e.key) || e.code === "KeyZ"){ e.preventDefault(); act(false); }
-  });
-  let bannerEl = null;
-  function banner(text){
-    if (!bannerEl){ bannerEl = document.createElement("div"); bannerEl.className = "mark-banner"; bannerEl.setAttribute("role","status"); document.body.appendChild(bannerEl); }
-    bannerEl.textContent = text;
-  }
-  // localhost: метки хранит локальный сервер страницы
-  if (location.protocol === "http:" && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
-    coll = { doc: id => ({
-      set: () => fetch("/api/mark", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, on:true})}).then(r => { if (!r.ok) throw new Error(); }),
-      delete: () => fetch("/api/mark", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({id, on:false})}).then(r => { if (!r.ok) throw new Error(); }),
-    }) };
-    fetch("/api/state").then(r => r.json()).then(d => {
-      document.querySelectorAll("[data-chg]").forEach(b => b.classList.toggle("read", !!d.marks[b.getAttribute("data-chg")]));
-    }).catch(() => banner("Метки не загрузились — сервер страницы недоступен"));
-    ready = true;
-    return;
-  }
-  (async function init(){
-    let db = null;
-    try { db = (window.claude && window.claude.use) ? await window.claude.use("db") : null; } catch (_) { db = null; }
-    if (db){
-      try {
-        coll = db.collection("accepted");
-        coll.onSnapshot(snap => {
-          const on = new Set();
-          snap.docs.forEach(d => { const v = d.data(); if (v && v.read) on.add(d.id); });
-          document.querySelectorAll("[data-chg]").forEach(b => { const id = b.getAttribute("data-chg"); b.classList.toggle("read", on.has(id)); });
-        }, () => banner("Метки не загрузились — хранилище недоступно"));
-      } catch (_) { coll = null; }
-    }
-    ready = true;
-    if (!coll) banner("Метки «прочитал» не сохраняются — хранилище недоступно");
-    while (queue.length){ const [ids, on] = queue.shift(); mark(ids, on); }
-  })();
-})();
-</script>

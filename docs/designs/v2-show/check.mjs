@@ -15,8 +15,6 @@ const dom = new JSDOM(`<!doctype html><html><head></head><body>${html}</body></h
 const doc = dom.window.document;
 const ids = [...doc.querySelectorAll("[id]")].map((e) => e.id);
 const twice = ids.filter((id, i) => ids.indexOf(id) !== i);
-const chg = [...doc.querySelectorAll("[data-chg]")].map((e) => e.dataset.chg);
-const chgTwice = chg.filter((c, i) => chg.indexOf(c) !== i);
 // каждое пояснение открывается нажатием и непусто — у узлов и у стрелок каждого потока
 let silent = 0, marks = 0;
 const click = (n) => n.dispatchEvent(new dom.window.Event("click", { bubbles: true }));
@@ -36,8 +34,8 @@ doc.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ф", code: "Ke
 const marked = block.classList.contains("read");
 const scripts = doc.querySelectorAll("script");
 const lastIsMarks = /метки «прочитал»/.test(scripts[scripts.length - 1].textContent);
-console.log(`ошибок скриптов ${errors.length} · повторов id ${twice.length} · повторов data-chg ${chgTwice.length} · потоков ${tabs.length}, узлов и стрелок по всем потокам ${marks}, без пояснения ${silent} · полос ${doc.querySelectorAll("#bars .pair").length} · эталонов ${doc.querySelectorAll("#ets .et").length} · метка ставится: ${marked} · скрипт меток последний: ${lastIsMarks}`);
-let bad = errors.length || twice.length || chgTwice.length || silent || !marked || !lastIsMarks;
+console.log(`ошибок скриптов ${errors.length} · повторов id ${twice.length} · потоков ${tabs.length}, узлов и стрелок по всем потокам ${marks}, без пояснения ${silent} · полос ${doc.querySelectorAll("#bars .pair").length} · эталонов ${doc.querySelectorAll("#ets .et").length} · метка ставится: ${marked} · скрипт меток последний: ${lastIsMarks}`);
+let bad = errors.length || twice.length || silent || !marked || !lastIsMarks;
 if (process.argv.includes("--look")) {
   const { chromium } = createRequire(path.join(root, "package.json"))("playwright-core");
   const browser = await chromium.launch({ channel: "chrome" });
