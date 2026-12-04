@@ -363,6 +363,8 @@ export class Session {
     if (step.conversation && step.conversation !== this.rec.sessionId) {
       this.rec.sessionId = step.conversation;
       this.rec.upto = undefined;
+      // харнес ведёт другой свой разговор: источник копии к нему не относится — запуск до первого хода начнёт его пустым, а не копией снова
+      this.rec.fork = undefined;
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
       if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
       this.save();
