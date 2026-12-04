@@ -1,0 +1,292 @@
+// Свойства, которые закрепляли тесты Host, пока прокси и аккаунты были его модулями, и которые уехали в посредника вместе с кодом:
+// чтение правил замены, вызов ключом провайдера, служебные запросы Antigravity, выключенный канал, окно Fable, пробы аккаунтов и квота
+// Antigravity. Источник свойства — над каждым эталоном («чьё: код» — нынешнее поведение, закреплённое прежним тестом Host).
+import { describe, expect, it } from "vitest";
+import { AGY, AGY_ENTRY, ANTIGRAVITY, proxyChanged, proxySecret, proxySessions, READ_MS, type LadderAccount, type ProxyRule } from "@sb/protocol";
+import { responsesHeaders } from "../src/muse/headers.ts";
+import { ROUND_MS } from "../src/probe.ts";
+import { FakeHost, T0, until, type Stand } from "../stand/index.ts";
+import { A, ask, asked, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
+
+const HOUR = 3_600_000;
+const CS = "site@laptop";
+const HAIKU = "claude-haiku-4-5", OPUS = "claude-opus-4-8";
+const LIMIT = '{"type":"error","error":{"type":"rate_limit_error","message":"limit reached"}}';
+type Json = Record<string, any>;
+const literal = (name: string, pattern: string, replacement: string): ProxyRule => ({ name, scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern, replacement });
+const said = (text: string) => ({ body: JSON.stringify({ model: pair.model, max_tokens: 8, messages: [{ role: "user", content: text }] }) });
+const lines = (s: Stand, msg: string) => s.journal.filter((l) => l.msg === msg) as Json[];
+/** Что вызов с текстом text унёс провайдеру: текст первого сообщения. */
+async function carried(s: Stand, secret: string, text: string): Promise<string> {
+  const n = s.provider.seen.length, res = ask(s, secret, said(text));
+  const q = await reply(s, n);
+  await res;
+  return (JSON.parse(q.body) as { messages: Array<{ content: string }> }).messages[0]!.content;
+}
+/** Первый обход проб: чтения при открытии канала кончились — их пределы часы уже не держат, — и часы уходят на срок обхода. */
+async function round(s: Stand): Promise<void> {
+  await until(() => lines(s, "ladder.read").length && lines(s, "rules.read").length, "лестница и правила прочитаны при открытии канала");
+  s.clock.advance(ROUND_MS);
+}
+/** Стенд с правилами флота, заведёнными до открытия канала. */
+async function ruled(rules: ProxyRule[]) {
+  const s = await up();
+  fleetOf(s, [rung(A)]);
+  s.fleet.rules = rules;
+  const host = await FakeHost.open(s.data);
+  await host.call(proxySessions, { sessions: [session(S1, CS)] });
+  const { secret } = await host.call(proxySecret, { who: S1 });
+  await until(() => lines(s, "rules.read").length === 1, "правила прочитаны");
+  return { s, host, secret };
+}
+
+describe("правила замены: чтение", () => {
+  // чьё: слово пользователя 20 нояб. («понять по логам»); решение дизайна «Правила замены»: негодное правило не применяется, остальные работают
+  it("негодная регулярка при верной форме правила: строка журнала bad_rule с именем, правило не применяется, соседнее работает", async () => {
+    const bad: ProxyRule = { name: "кривое", scopes: ["user"], kind: "regex", unit: "match", action: "delete", pattern: "(" };
+    const { s, secret } = await ruled([bad, literal("секрет", "секрет", "новое")]);
+    expect(lines(s, "rule").filter((l) => l.word === "bad_rule")).toMatchObject([{ level: "warn", why: expect.stringMatching(/^кривое: .+ — правило не применяется$/) }]);
+    expect(await carried(s, secret, "тут ( секрет")).toBe("тут ( новое");
+  });
+
+  // чьё: код — служба правил молчит после удачного чтения: посредник работает по прежним правилам
+  it("чтение правил не удалось после удачного: правила прежние, в журнале rules_unavailable «правила прежние», вызов идёт", async () => {
+    const { s, host, secret } = await ruled([literal("секрет", "секрет", "старое")]);
+    s.fleet.rules = [literal("секрет", "секрет", "новое")];
+    s.fleet.refuse["rewrite.get"] = "module_failed";
+    await host.call(proxyChanged, { what: "rewrite" });
+    await until(() => lines(s, "rule").some((l) => l.word === "rules_unavailable"), "отказ чтения правил в журнале");
+    expect(lines(s, "rule").filter((l) => l.word === "rules_unavailable")).toMatchObject([{ level: "warn", why: expect.stringContaining("правила прежние") }]);
+    expect(await carried(s, secret, "тут секрет")).toBe("тут старое");
+    expect(lines(s, "rules.read")).toHaveLength(1);
+  });
+
+  // чьё: код — слово службы могло пройти мимо, пока канала не было: открытие канала значит «изменилось всё»; слово о ключах правил не трогает
+  it("канал с Host открыт заново — правила перечитаны без слова «изменилось»; слово «ключи изменились» правил не перечитывает", async () => {
+    const { s, host, secret } = await ruled([literal("секрет", "секрет", "старое")]);
+    s.fleet.rules = [literal("секрет", "секрет", "новое")];
+    await changed(s, host, "keys");
+    // ответ на запрос приходит после всего, что посредник начал по слову раньше
+    await host.call(proxySecret, { who: S1 });
+    expect(asked(s, "rewrite.get")).toHaveLength(1);
+    expect(await carried(s, secret, "тут секрет")).toBe("тут старое");
+    host.drop();
+    const again = await FakeHost.open(s.data);
+    await again.call(proxySessions, { sessions: [session(S1, CS)] });
+    await until(() => lines(s, "rules.read").length === 2, "правила перечитаны при открытии канала");
+    expect(await carried(s, secret, "тут секрет")).toBe("тут новое");
+  });
+});
+
+describe("вызов ключом провайдера: отказ и обрыв", () => {
+  const orca = { key: "orca", model: "qwen-3.5-coder", protocol: "anthropic" as const };
+  async function keyed() {
+    const made = await model([rung(A), rung(B)], [session(S1, CS, { pair: orca })]);
+    made.s.fleet.values.orca = { value: "sk-orca", protocol: "anthropic", base: made.s.provider.base };
+    return made;
+  }
+
+  // чьё: код — у ключа провайдера соседа нет: отказ лимита идёт сессии как есть, на аккаунты флота вызов не уходит
+  it("ответ 429 провайдера на ключе доходит сессии как есть — статус и тело; на аккаунт флота вызов не уходит", async () => {
+    const { s, host, secret } = await keyed();
+    const res = ask(s, secret);
+    const q = await reply(s, 0, 429, { "retry-after": "2" }, LIMIT);
+    const r = await res;
+    expect([r.status, r.headers.get("retry-after"), await r.text()]).toEqual([429, "2", LIMIT]);
+    expect(q.req.headers.authorization).toBe("Bearer sk-orca");
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, key: "orca", status: 429, why: "limit reached" }]);
+    expect(s.provider.seen).toHaveLength(1);
+    expect(asked(s, "keys.limits")).toHaveLength(0);
+    expect(frames(host, "proxy.seat")).toHaveLength(0);
+  });
+
+  // чьё: устав — «прямой запрос не прошёл — отказ словом»
+  it("соединение с провайдером оборвалось до ответа — сессии 502 со словом upstream, в журнале строка двери, итог вызова называет ключ", async () => {
+    const { s, host, secret } = await keyed();
+    const res = ask(s, secret);
+    (await sent(s, 0)).req.socket.destroy();
+    const r = await res;
+    expect([r.status, ((await r.json()) as Json).error]).toMatchObject([502, { type: "api_error", message: expect.stringContaining("upstream") }]);
+    expect(lines(s, "door").filter((l) => l.word === "upstream")).toMatchObject([{ level: "warn", callsign: CS, path: "/v1/messages" }]);
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, key: "orca", status: 502 }]);
+  });
+});
+
+describe("Antigravity: служебный запрос", () => {
+  // чьё: дизайн «Gemini во флоте» — разговор несут только вызовы модели; служебные запросы agy идут как есть
+  it("служебный запрос agy с телом не JSON идёт провайдеру как есть, с настоящим токеном аккаунта; правила его не читают", async () => {
+    const agy = session(S1, "gem@laptop", { harness: AGY, pair: { key: "gemini", model: "gemini-3-pro", protocol: "gemini" } });
+    const s = await up();
+    fleetOf(s, [rung(A, {}, { kind: "gemini" })]);
+    s.fleet.rules = [literal("секрет", "секрет", "новое")];
+    const host = await FakeHost.open(s.data);
+    await host.call(proxySessions, { sessions: [agy] });
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    const raw = "не JSON: тут секрет";
+    const res = ask(s, entry, { body: raw }, `/agy/${S1}/v1internal:loadCodeAssist`);
+    const q = await reply(s, 0, 200, {}, '{"cloudaicompanionProject":"p"}');
+    expect([q.req.url, q.body, by(q)]).toEqual(["/v1internal:loadCodeAssist", raw, A]);
+    expect(q.req.headers.authorization).not.toContain(entry);
+    expect([(await res).status]).toEqual([200]);
+    await until(() => lines(s, "call").length === 1, "строка журнала вызова");
+    expect(lines(s, "call")[0]).toMatchObject({ callsign: "gem@laptop", account: A, status: 200, path: "/v1internal:loadCodeAssist" });
+    expect(lines(s, "call")[0]).not.toHaveProperty("rules");
+    expect(lines(s, "call")[0]).not.toHaveProperty("model");
+  });
+});
+
+/** Аккаунт Claude с разными фактами каналов Fable и обычного. */
+const split = (name: string, fable: Partial<LadderAccount["channels"]["fable"]>, other: Partial<LadderAccount["channels"]["other"]>, pressure = 1): LadderAccount =>
+  ({ ...rung(name), channels: { fable: { mode: "auto", pressure, ...fable }, other: { mode: "auto", pressure, ...other } } });
+const onHaiku = session(S2, "shop@laptop", { pair: { ...pair, model: HAIKU } });
+
+describe("каналы аккаунта", () => {
+  // чьё: слово пользователя 30 нояб. — выключенный канал сессии не обслуживает: её идущий вызов оборван, программа модели повторит его сама
+  it("канал выключили на аккаунте — идущий вызов сессии этого канала оборван, вызов сессии другого канала идёт до ответа", async () => {
+    const { s, host, secrets } = await model([rung(A), rung(B, { pressure: 0.1 })], [session(S1, CS), onHaiku]);
+    const fable = ask(s, secrets[0]!).then((r) => r.status, () => "оборван"), q1 = await sent(s, 0);
+    const other = ask(s, secrets[1]!, { body: JSON.stringify({ model: HAIKU, max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) }), q2 = await sent(s, 1);
+    expect([by(q1), by(q2)]).toEqual([A, A]);
+    fleetOf(s, [split(A, { mode: "off" }, {}), rung(B, { pressure: 0.1 })]);
+    await changed(s, host, "keys");
+    expect(await fable).toBe("оборван");
+    await until(() => q1.closed, "вызов канала Fable у провайдера снят");
+    expect(q2.closed).toBe(false);
+    q2.res.writeHead(200, { "content-type": "application/json" }).end('{"ok":1}');
+    expect(await (await other).text()).toBe('{"ok":1}');
+    await until(() => frames(host, "proxy.called").length === 2, "итоги двух вызовов");
+    expect(frames(host, "proxy.seat").filter((f) => f.cut)).toEqual([{ serial: S1, cut: true, why: "канал выключен" }]);
+    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 499 }, { serial: S2, account: A, status: 200 }]);
+    // повтор оборванного вызова выбирает аккаунт заново
+    const again = ask(s, secrets[0]!);
+    expect(by(await reply(s, 2))).toBe(B);
+    expect((await again).status).toBe(200);
+  });
+
+  // чьё: дизайн «Каналы аккаунта» — у Fable свой потолок: его окно закрывает аккаунт только каналу Fable
+  it("отказ 429 по окну Fable уводит с аккаунта только сессию Fable: сессия обычной модели остаётся на нём", async () => {
+    const { s, host, secrets } = await model([rung(A, { pressure: 0.1 }), rung(B)], [session(S1, CS), onHaiku]);
+    const resets = T0 + 20 * HOUR;
+    const haiku = async () => {
+      const n = s.provider.seen.length, res = ask(s, secrets[1]!, { body: JSON.stringify({ model: HAIKU, max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+      const q = await reply(s, n);
+      await res;
+      return by(q);
+    };
+    expect(await haiku()).toBe(B);
+    // служба на сообщение об отказе закрывает B только каналу Fable
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A, { pressure: 0.1 }), split(B, { until: resets }, {})], routes: [] });
+    const res = ask(s, secrets[0]!);
+    const closed = { "anthropic-ratelimit-unified-representative-claim": "seven_day_overage_included", "anthropic-ratelimit-unified-7d_oi-reset": String(resets / 1000) };
+    expect(by(await reply(s, 1, 429, closed, LIMIT))).toBe(B);
+    expect(by(await reply(s, 2))).toBe(A);
+    expect((await res).status).toBe(200);
+    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: B, limits: [{ name: "seven_day_overage_included", used: 1, resets, at: T0 }] }]);
+    expect(lines(s, "account.closed")).toMatchObject([{ account: B, kind: "fable" }]);
+    expect(await haiku()).toBe(B);
+    await until(() => frames(host, "proxy.called").length === 3, "итоги трёх вызовов");
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S2, account: B, why: "новая сессия" }, { serial: S1, account: B, why: "новая сессия" }, { serial: S1, account: A, why: "лимит" }]);
+  });
+
+  // чьё: факт 13 нояб. — помощники сессии зовут свои модели Claude: их вызовы идут тем же секретом и не должны уводить сессию с аккаунта
+  it("вызовы помощников сессии с другими моделями Claude идут на аккаунте сессии: место одно, имена моделей — как названы", async () => {
+    const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+    const named = async (m: string) => {
+      const n = s.provider.seen.length, res = ask(s, secret, { body: JSON.stringify({ model: m, max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+      const q = await reply(s, n);
+      await res;
+      return [by(q), (JSON.parse(q.body) as Json).model];
+    };
+    expect([await named(pair.model), await named(HAIKU), await named(OPUS), await named(pair.model)]).toEqual([[B, pair.model], [B, HAIKU], [B, OPUS], [B, pair.model]]);
+    await until(() => frames(host, "proxy.called").length === 4, "итоги четырёх вызовов");
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }]);
+  });
+});
+
+describe("пробы аккаунтов", () => {
+  // чьё: слово пользователя 1 дек. — аккаунты тратят и вне флота: о ком флот давно не слышал, того спрашивают; кого слышали недавно — нет
+  it("обход по сроку: проба — аккаунту, о котором флот не слышал дольше срока обхода; недавно слышанный и аккаунт с выключенными каналами не пробуются", async () => {
+    const C = "c@fleet.test";
+    const accounts = [rung(A, {}, { seenAt: T0 - 1 }), rung(B, {}, { seenAt: T0 }), rung(C, { mode: "off" }, { seenAt: 0 })];
+    const { s, host } = await model(accounts);
+    const read = asked(s, "keys.ladder").length;
+    // первый обход — со сдвигом своей машины, не позже срока обхода
+    await round(s);
+    await until(() => frames(host, "proxy.probe").length, "просьба о пробе");
+    await host.call(proxySecret, { who: S1 });
+    expect(frames(host, "proxy.probe")).toMatchObject([{ account: A }]);
+    // перед обходом лестница читается заново: что другая машина уже спросила, второй раз не спрашивается
+    expect(asked(s, "keys.ladder").length).toBe(read + 1);
+  });
+});
+
+describe("квота Antigravity", () => {
+  const G = "g@fleet.test";
+  const QUOTA = "/v1internal:retrieveUserQuotaSummary";
+  const resets = T0 + 100 * HOUR;
+  const quotaOf = (used: number) => JSON.stringify({ groups: [{ buckets: [{ bucketId: "gemini-weekly", resetTime: new Date(resets).toISOString(), remainingFraction: 1 - used }] }] });
+  const agy = session(S1, "gem@laptop", { harness: AGY, pair: { key: "gemini", model: "gemini-3-pro", protocol: "gemini" } });
+  const stale = () => model([rung(G, {}, { kind: "gemini", seenAt: T0 - 1 })], [agy]);
+
+  // чьё: дизайн «Gemini во флоте» — «окна Antigravity в обходе аккаунтов»: квоту Google отдаёт только клиенту, назвавшему себя agy (факт 2 дек.)
+  it("обход спрашивает квоту аккаунта сам, его токеном и назвавшись agy: окна уходят службе под именами Google; кадра пробы Host нет", async () => {
+    const { s, host } = await stale();
+    await round(s);
+    const q = await reply(s, 0, 200, {}, quotaOf(0.25));
+    expect([q.req.method, q.req.url, by(q), q.req.headers["user-agent"], JSON.parse(q.body)]).toEqual(["POST", QUOTA, G, ANTIGRAVITY.agent, { project: ANTIGRAVITY.project }]);
+    await until(() => asked(s, "keys.limits").length === 1, "окна квоты сообщены");
+    expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "gemini-weekly", used: 0.25, resets, at: T0 + ROUND_MS }] });
+    await host.call(proxySecret, { who: S1 });
+    expect(frames(host, "proxy.probe")).toHaveLength(0);
+  });
+
+  // чьё: дизайн «Gemini во флоте» — Antigravity окно в отказе не называет: после 429 окна аккаунта спрашиваются запросом квоты
+  it("отказ 429 вызову модели: окна аккаунта спрашиваются запросом квоты, выбранное окно уходит службе и в журнал", async () => {
+    const { s, host } = await model([rung(G, {}, { kind: "gemini" })], [agy]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
+    const res = ask(s, entry, { body }, `/agy/${S1}/v1internal:streamGenerateContent?alt=sse`);
+    await reply(s, 0, 429, {}, '{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}');
+    const q = await reply(s, 1, 200, {}, quotaOf(1));
+    expect([q.req.url, by(q)]).toEqual([QUOTA, G]);
+    await until(() => asked(s, "keys.limits").length === 1, "окна квоты сообщены");
+    expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "gemini-weekly", used: 1, resets, at: T0 }] });
+    expect(lines(s, "account.closed")).toMatchObject([{ level: "warn", account: G, kind: "gemini-weekly" }]);
+    // другого аккаунта нет: вызову отказ в форме Google, без повторов agy
+    expect((await res).status).toBe(403);
+  });
+
+  // чьё: устав — «у всех операций должен быть лимит»: предел запроса квоты — на весь вызов вместе с телом, к пределу запрос снят
+  it.each([
+    ["заголовки не пришли", false],
+    ["заголовки пришли, тело не дочитано", true],
+  ])("запрос квоты, %s к пределу: отказ словом в журнале и соединение с провайдером оборвано, службе ничего", async (_name, headers) => {
+    const { s } = await stale();
+    await round(s);
+    const q = await sent(s, 0);
+    expect(q.req.url).toBe(QUOTA);
+    if (headers) (q.res.writeHead(200, { "content-type": "application/json" }), q.res.write('{"groups":['));
+    await until(() => s.clock.pending().includes(READ_MS), "предел запроса квоты поставлен");
+    expect(q.closed).toBe(false);
+    s.clock.advance(READ_MS);
+    await until(() => lines(s, "probe").length, "отказ пробы в журнале");
+    expect(lines(s, "probe")).toMatchObject([{ level: "warn", account: G, why: expect.stringMatching(/Antigravity не ответил о квоте за \d+ с/) }]);
+    await until(() => q.closed, "соединение запроса квоты оборвано");
+    expect(asked(s, "keys.limits")).toHaveLength(0);
+  });
+});
+
+describe("заголовки Meta", () => {
+  // чьё: факт — Muse CLI ведёт разговор одной сессией: её номер стоит во всех заголовках сессии запроса
+  it("номер разговора — в заголовках сессии запроса к Meta; не номер — посредник даёт свой, один на все заголовки", () => {
+    const id = "0A1B2C3D-0000-4000-8000-00000000000A";
+    const h = responsesHeaders("sk-meta", "1.2.3", id);
+    expect([h.authorization, h["x-tbh-session-id"], h["x-meta-ai-gateway-session-id"], h["x-tbh-thread-id"], h["x-tbh-root-session-id"]]).toEqual(["Bearer sk-meta", ...Array(4).fill(id.toLowerCase())]);
+    expect(h.traceparent).toMatch(new RegExp(`^00-${id.toLowerCase().replace(/-/g, "")}-[0-9a-f]{16}-01$`));
+    const own = responsesHeaders("sk-meta", "1.2.3", "не номер");
+    expect(own["x-tbh-session-id"]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(new Set([own["x-tbh-session-id"], own["x-meta-ai-gateway-session-id"], own["x-tbh-thread-id"], own["x-tbh-root-session-id"]]).size).toBe(1);
+  });
+});
