@@ -629,8 +629,13 @@ export class Kernel {
     let records = this.talk.after(talk, 0);
     if (!records) {
       const head: TalkRecord[] = [];
+      // страниц сколько угодно, а предел у чтения общий — как у любого вызова; Host уходит — чтение останавливается на границе страницы
+      const end = this.clock.now() + CALL_MS;
       for (let before: number | undefined; ; ) {
-        const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), READ_MS, `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
+        if (this.abort.signal.aborted) throw new Refusal("shutting_down");
+        const left = end - this.clock.now();
+        if (left <= 0) throw new Refusal("timeout", `история разговора ${talk}: не прочитана за ${CALL_MS / 1000} с — страницам нет конца`);
+        const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
         head.unshift(...page.records);
         if (!page.more || !page.records.length) break;
         before = page.records[0]!.seq;
