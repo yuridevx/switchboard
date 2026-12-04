@@ -20,7 +20,8 @@ import (
 )
 
 // selfUpdate — файл Keeper сборки build из плана; true — файл подменён, keeper выходит. Почему файл не встал, называет и ответ о состоянии.
-func (k *Keeper) selfUpdate(build int, f planFile) bool {
+// handover — шаг между проверкой нового файла и подменой: что новому Keeper оставить на диске; nil — ничего.
+func (k *Keeper) selfUpdate(build int, f planFile, handover func() error) bool {
 	k.locked(func() { k.selfWaits = false })
 	if f.Sha256 == k.selfSha || f.Sha256 != "" && !f.linked() { // свой файл тот же; план с диска — без ссылки: подмену принесёт план флота
 		k.locked(func() { k.selfWhy = "" })
@@ -70,6 +71,12 @@ func (k *Keeper) selfUpdate(build int, f planFile) bool {
 	var r checked
 	if got := strings.TrimSpace(string(out)); json.Unmarshal([]byte(got), &r) != nil || err != nil || !r.Ok || r.Build != build {
 		return failed(fmt.Sprintf("check_failed: новый файл ответил «%s» (%v), а в плане сборка %d", got, err, build))
+	}
+	if handover != nil {
+		// новый файл проверен и сейчас встанет: что ему оставить на диске, знает тот, кто зовёт
+		if err := handover(); err != nil {
+			return failed("передача: " + err.Error())
+		}
 	}
 	target, err := k.o.Self()
 	if err == nil {

@@ -42,7 +42,7 @@ function answering(s: Stand): Stand {
 }
 /** Подмена Host: прежний останавливается, процессы у держателей живут; новый Host на той же папке и тех же держателях подключается к ним.
  *  Службы отвечают до старта нового ядра. */
-async function swap(more: { agy?: () => string | undefined; agyFetched?: () => Promise<void> } = {}): Promise<Stand> {
+async function swap(more: { agy?: () => string | undefined } = {}): Promise<Stand> {
   const { home, holders } = st!;
   await st!.kernel.shutdown("подмена");
   st = answering(await stand({ home, holders, modules: [chat(), accounts(), proxy()], start: false, ...more }));
@@ -285,33 +285,6 @@ describe("движок agy", () => {
     expect(st!.holders.ops.filter((x) => x.op === "kill")).toEqual([]);
     expect(st!.holders.spawns).toHaveLength(1);
     await say("два", 2);
-  });
-
-  // чьё: задача качества hostcore-main-3 — файл новой версии agy ещё качается, когда Host поднимает сессии
-  it("старт Host, процесса agy нет, файл программы ещё качается: запуск сессии ждёт исхода скачивания — сессия поднята, а не failed", async () => {
-    await fleet();
-    const { s } = await st!.open("site", GEMINI);
-    const first = st!.agy(CS);
-    await say("раз", 1);
-    first.end();
-    await until(() => s.state === "idle", "ход кончился");
-    const { home, holders } = st!;
-    await st!.kernel.shutdown("подмена");
-    first.exit(1, "версия сменилась");
-    let have = false, asked = false, fetched!: () => void;
-    const fetching = new Promise<void>((r) => (fetched = r));
-    st = answering(await stand({ home, holders, modules: [chat(), accounts(), proxy()], start: false, agy: () => (have ? AGY_BIN : undefined), agyFetched: () => ((asked = true), fetching) }));
-    const started = st.kernel.start();
-    await until(() => asked, "запуск сессии ждёт скачивания");
-    expect(st.kernel.sessions.get(CS)!.state).toBe("starting");
-    expect(holders.spawns).toHaveLength(1);
-    have = true;
-    fetched();
-    await started;
-    const again = st.kernel.sessions.get(CS)!;
-    await until(() => again.state !== "starting", "исход запуска");
-    expect(again.state).toBe("idle");
-    expect(holders.spawns).toHaveLength(2);
   });
 
   // чьё: тикет «session.call: форма ответа по методу»

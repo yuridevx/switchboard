@@ -2,7 +2,7 @@ package main
 
 // Установка машины: keeper install --base <https://адрес флота> [--name <флот>]. Приглашение машины — первой строкой stdin, у
 // службы Windows пароль пользователя — второй; секреты не в аргументах. Флот — из приглашения (флот:номер:секрет); redeem → machine.key;
-// keeper.json — адрес флота, имя машины из ответа и node из PATH; файл keeper — в папке флота; служба ОС этого флота.
+// keeper.json — адрес флота и имя машины из ответа; файл keeper — в папке флота; служба ОС этого флота.
 // Отказ — словом, на диске и в ОС ничего не меняется.
 import (
 	"bufio"
@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -98,13 +97,6 @@ func prepareConf(f installFlags, invite string) error {
 		return fmt.Errorf("keeper.json не прочитан: %w", err)
 	}
 	c.Base = strings.TrimSuffix(f.base, "/")
-	if c.Node == "" {
-		node, err := exec.LookPath("node")
-		if err != nil {
-			return fmt.Errorf("node не найден в PATH: %w", err)
-		}
-		c.Node, _ = filepath.Abs(node)
-	}
 	var r reply
 	ctx, cancel := context.WithTimeout(context.Background(), redeemWait)
 	defer cancel()
