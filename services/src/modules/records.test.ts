@@ -131,4 +131,13 @@ describe("наблюдение", () => {
     expect(await reports("kyura1")).toEqual(["экран Ани упал"]);
     expect(await reports("koleg1")).toEqual([]);
   });
+
+  it("ошибку с места в списке отказов видят те же, что в сводке: автор и админ; посторонний участник — нет", async () => {
+    const s = stand();
+    await s.ask("obs.report", { part: "web", level: "error", msg: "экран Ани упал" }, "kanya1");
+    const recent = async (key: string) => ((await s.ask("obs.recent", { name: "report" }, key)).result as { rows: ObsRow[] }).rows.map((r) => r.why);
+    expect(await recent("kanya1")).toEqual(["web: экран Ани упал"]);
+    expect(await recent("kyura1")).toEqual(["web: экран Ани упал"]);
+    expect(await recent("koleg1")).toEqual([]);
+  });
 });
