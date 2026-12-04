@@ -391,3 +391,42 @@ describe("сайты: база и панель", () => {
     expect(await s.ask("site.get", { name: "nope" })).toMatchObject({ ok: false, error: "no_site" });
   });
 });
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — чтение базы кадра не даёт: страница, читающая комментарии по кадру, не вызовет его сама
+describe("сайты: кадр страницам", () => {
+  it("выкладка и удаление — по кадру от .sites; запрос к базе — кадр, только если записал строки: и от сессии, и через вход сайта; чтение и ошибка SQL — ни одного", async () => {
+    const s = await fleet();
+    const { url } = (await put(s)).result!;
+    expect(s.pages()).toEqual([{ type: "changed", from: ".sites" }]);
+    const asSession = (q: string) => s.ask("site.db", { name: "inbox", sql: q }, "klaptop", CS);
+    const add = "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '0/1', 'Шаг', 'Почему так?', 1)";
+    // через настоящий вход сайта: запись комментария — один кадр, чтение — ноль
+    expect(await sql(s, url, add)).toEqual({ rows: [] });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".sites" }]);
+    expect((await sql(s, url, "SELECT text FROM sb_comments")).rows).toHaveLength(1);
+    expect(await sql(s, url, "SELEC nope")).toMatchObject({ error: "bad_sql" });
+    expect(s.pages()).toEqual([]);
+    // тот же запрос от сессии-хозяина
+    expect((await asSession("SELECT count(*) AS n FROM sb_comments")).result).toEqual({ rows: [{ n: 1 }] });
+    expect(await asSession("UPDATE sb_comments SET reply = 'x' WHERE id = 999")).toMatchObject({ ok: true });
+    expect(await s.ask("site.get", { name: "inbox" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([]);
+    expect(await asSession("UPDATE sb_comments SET reply = 'Потому что' WHERE id = 1")).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".sites" }]);
+    expect(await s.ask("site.remove", { name: "нет" })).toMatchObject({ ok: false });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("site.remove", { name: "inbox" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".sites" }]);
+  });
+
+  it("«отправить»: комментарии ушли тикетом — кадр от .sites (строки получили номер тикета) и кадр от .factory (новый тикет); черновиков нет — ни одного", async () => {
+    const s = await fleet();
+    const { url } = (await put(s)).result!;
+    await sql(s, url, "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '0/1', 'Шаг', 'Почему так?', 1)");
+    s.pages();
+    expect(await (await page(s, url, "/_sb/submit", {})).json()).toEqual({ ticket: "site-1", comments: 1 });
+    expect(s.pages().map((f) => f.from).sort()).toEqual([".factory", ".sites"]);
+    expect(await (await page(s, url, "/_sb/submit", {})).json()).toEqual({ ticket: null, comments: 0 });
+    expect(s.pages()).toEqual([]);
+  });
+});

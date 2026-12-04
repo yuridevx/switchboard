@@ -468,19 +468,12 @@ func TestSweepRemovesDeadRecordsOnly(t *testing.T) {
 	procs := filepath.Join(home, "procs")
 	holdApp(t, home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
 	live := recordOf(t, home, sessID)
-	stale := wire.WireProcRecord{Id: "s-00000000-0000-4000-8000-000000000002", Owner: "host", Proto: wire.WireHoldProto, Holder: 4100, Pid: 4101, Start: 1796300000000, Boot: "прежняя загрузка", Port: 1, Key: "6b6579"}
-	write := func(name string, v any) string {
-		b, _ := json.Marshal(v)
-		file := filepath.Join(procs, name)
-		if err := os.WriteFile(file, b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return file
-	}
+	stale := wire.WireProcRecord{Id: "s-00000000-0000-4000-8000-000000000002", Owner: "host", Proto: wire.WireHoldProto, Holder: int64(deadPid(t)), Pid: int64(deadPid(t)), Start: 1796300000000, Boot: "прежняя загрузка", Port: 1, Key: "6b6579"}
+	write := func(name string, v any) string { return fakeRecord(t, home, name, v) }
 	staleFile := write(wire.WireProcFileRecord(stale), stale)
 	staleLock := write(wire.WireProcFileLock(stale), nil)
 	orphan := write(wire.WireProcFileLock(wire.WireProcRecord{Id: "s-00000000-0000-4000-8000-000000000003", Start: 7}), nil)
-	old := write("site@laptop.json", map[string]any{"id": "site@laptop", "owner": "host", "pid": 4201, "port": 2, "key": "6b6579"})
+	old := write("site@laptop.json", map[string]any{"id": "site@laptop", "owner": "host", "pid": deadPid(t), "port": 2, "key": "6b6579"})
 	swept := hold.Sweep(procs)
 	if len(swept) != 1 || swept[0].Id != stale.Id {
 		t.Fatalf("убраны записи %+v — ждали одну, прежней загрузки", swept)
@@ -572,7 +565,7 @@ func TestGoldenCrashKeeperOwnerSkipsSeenAndAcks(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ln.Close()
-			rec := wire.WireProcRecord{Proto: 2, Pid: 4101, Start: 1796300000000, Port: int64(ln.Addr().(*net.TCPAddr).Port), Key: "6b6579"}
+			rec := wire.WireProcRecord{Proto: 2, Pid: int64(deadPid(t)), Start: 1796300000000, Port: int64(ln.Addr().(*net.TCPAddr).Port), Key: "6b6579"}
 			acks := make(chan []int64, 1)
 			go func() { // держатель сценария: приветствие, куски после подтверждённого, выход; читает подтверждения до последнего
 				conn, err := ln.Accept()

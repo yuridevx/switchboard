@@ -21,6 +21,8 @@ export interface Db {
   alarm(at: number | null): Promise<void>;
   /** Стереть объект целиком: таблицы, будильник. */
   wipe(): Promise<void>;
+  /** Счёт строк, прочитанных и записанных через этот вход: по нему хозяин чужого запроса (база сайта) узнаёт, была ли запись. */
+  spent: Spent;
 }
 
 /** Срок будильника пришёл: записи того же объекта — через db(схема), без обращения к себе по сети. */
@@ -32,14 +34,25 @@ export function onAlarm(module: string, run: Bell): void {
   BELLS.set(module, run);
 }
 
-const dbOf = (batch: (ops: Op[]) => Promise<Row[][]>, alarm: (at: number | null) => Promise<void>, wipe: () => Promise<void>): Db => ({
-  batch,
-  alarm,
-  wipe,
-  all: async <T>(sql: string, ...params: Value[]) => (await batch([[sql, ...params]]))[0] as T[],
-  first: async <T>(sql: string, ...params: Value[]) => ((await batch([[sql, ...params]]))[0]![0] ?? null) as T | null,
-  run: async (sql, ...params) => void (await batch([[sql, ...params]])),
-});
+/** Вход записей поверх одной пачки: run — пачка объекта с её счётом строк; счёт складывается во входе. */
+const dbOf = (run: (ops: Op[]) => Promise<{ rows: Row[][] } & Spent>, alarm: (at: number | null) => Promise<void>, wipe: () => Promise<void>): Db => {
+  const spent: Spent = { read: 0, written: 0 };
+  const batch = async (ops: Op[]) => {
+    const r = await run(ops);
+    spent.read += r.read;
+    spent.written += r.written;
+    return r.rows;
+  };
+  return {
+    batch,
+    alarm,
+    wipe,
+    spent,
+    all: async <T>(sql: string, ...params: Value[]) => (await batch([[sql, ...params]]))[0] as T[],
+    first: async <T>(sql: string, ...params: Value[]) => ((await batch([[sql, ...params]]))[0]![0] ?? null) as T | null,
+    run: async (sql, ...params) => void (await batch([[sql, ...params]])),
+  };
+};
 
 /** Имя объекта записей: флот, модуль и, если есть, область. */
 const nameOf = (fleet: string, module: string, scope?: string) => (scope ? `${fleet}/${module}/${scope}` : `${fleet}/${module}`);
@@ -91,7 +104,7 @@ export class Records extends DurableObject<Env> {
     const [fleet, module, scope] = name.split("/");
     const run = BELLS.get(module!);
     if (!run) throw new Error(`будильник ${name}: у модуля нет обработчика в этой сборке`);
-    await run(this.env, fleet!, (schema) => dbOf(async (ops) => this.run(schema, ops).rows, (at) => this.wake(name, at), () => this.wipe()), scope);
+    await run(this.env, fleet!, (schema) => dbOf(async (ops) => this.run(schema, ops), (at) => this.wake(name, at), () => this.wipe()), scope);
   }
 }
 
@@ -111,7 +124,7 @@ export function records(env: Env, fleet: string, module: string, schema: string[
       guard(async () => {
         const r = await stub.run(schema, ops);
         if (env.spent) ((env.spent.read += r.read), (env.spent.written += r.written));
-        return r.rows as Row[][];
+        return { rows: r.rows as Row[][], read: r.read, written: r.written };
       }),
     (at) => guard(async () => void (await stub.wake(name, at))),
     () => guard(async () => void (await stub.wipe())),

@@ -60,6 +60,9 @@ export class Session {
     this.said = new Set(this.waiting.keys());
   }
 
+  /** Модули, выключенные ядром в этой сессии после своей ошибки: имя → причина первой ошибки. Только в памяти — живёт, пока жив Host. */
+  readonly off = new Map<string, string>();
+
   get callsign(): string {
     return this.rec.callsign;
   }
