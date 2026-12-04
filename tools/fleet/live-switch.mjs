@@ -39,7 +39,7 @@ await check(async (t) => {
     // окно, которое считает живой процесс: должно совпасть с окном каталога
     const w = await t.call("session.call", { to: s.callsign, method: "contextUsage" });
     const cache = r.cache ? ` · кэш ${r.cache.until ? "до " + new Date(r.cache.until).toISOString().slice(11, 16) : "—"}${r.cache.size ? `, ${Math.round((100 * (r.cache.read ?? 0)) / r.cache.size)} % из кэша` : ""}` : "";
-    return `${(u.later ?? []).length ? "после хода перезапуск · " : ""}${short(reply.text)}${cache}${w.ok ? ` · окно процесса ${w.result?.maxTokens ?? w.result?.result?.maxTokens ?? "?"}` : ""}`;
+    return `${(u.later ?? []).length ? "после хода перезапуск · " : ""}${short(reply.text)}${cache}${w.ok ? ` · окно процесса ${w.result?.max ?? "?"}` : ""}`;
   });
 
   const target = pairs.find((p) => p !== pairs.at(-1));

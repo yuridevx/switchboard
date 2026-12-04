@@ -4,6 +4,7 @@
 import { join } from "node:path";
 import type { Options, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { PINNED } from "./pinned.ts";
+import replies from "./sdk-replies.json" with { type: "json" };
 import { marks, signal } from "./signal.ts";
 import { lineReader } from "./wire.ts";
 import type { Wire } from "./wire.ts";
@@ -163,6 +164,8 @@ export class FakeQuery {
   }
 }
 
+/** Ответы настоящего SDK по методам: запись с процесса claude 2.1.332 в коробке (SDK 0.3.332), длинные списки укорочены. */
+export const SDK_REPLIES: Record<string, unknown> = replies;
 const RECORDED = [
   "setModel", "applyFlagSettings", "getContextUsage", "supportedCommands", "supportedModels", "supportedAgents",
   "mcpServerStatus", "setPermissionMode", "listPermissionRules", "setMaxThinkingTokens", "toggleMcpServer", "reconnectMcpServer", "rewindFiles",
@@ -173,7 +176,7 @@ for (const name of RECORDED) {
   (FakeQuery.prototype as unknown as Record<string, unknown>)[name] = async function (this: FakeQuery, ...args: unknown[]) {
     this.calls.push({ name, args });
     signal();
-    return {};
+    return structuredClone(SDK_REPLIES[name] ?? {});
   };
 }
 
