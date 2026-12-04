@@ -4,11 +4,11 @@ import { BarChart } from "@mantine/charts";
 import { Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconSearch } from "@tabler/icons-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, sayError, sayWord } from "../api.ts";
 import { journalWord } from "../lib/journal.ts";
-import { Failed, partWord, useCall, useWide } from "../common.tsx";
+import { Failed, partWord, useCall, useSpanCall, useWide } from "../common.tsx";
 import { hostLine, HostSeries, SERIES_PERIODS } from "../lib/metrics.tsx";
 import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
@@ -216,8 +216,7 @@ function Series() {
   const machine = sp.get("m") ?? names[0] ?? null;
   const [period, setPeriod] = useState("24h");
   const span = SERIES_PERIODS.find(([id]) => id === period)![2];
-  const range = useMemo(() => { const until = Math.ceil(Date.now() / 60_000) * 60_000; return { until, since: until - span }; }, [span]);
-  const stats = useCall(obsStats, range, { refetch: 60_000 });
+  const stats = useSpanCall(obsStats, span, {}, { refetch: 60_000 });
   const long = span > 24 * 3_600_000;
   return (
     <Stack gap="sm">
@@ -239,8 +238,7 @@ function Series() {
 function Health() {
   const go = useNavigate();
   const wide = useWide();
-  const range = useMemo(() => ({ until: Date.now(), since: Date.now() - 2 * 3_600_000 }), []);
-  const stats = useCall(obsStats, range, { refetch: 15_000 });
+  const stats = useSpanCall(obsStats, 2 * 3_600_000, {}, { refetch: 15_000 });
   // сводка здоровья — одним запросом: машины, отказы за час, сбои частей и ошибки, пойманные на месте
   const h = useCall(obsHealth, {}, { refetch: 15_000 });
   const d = h.data;

@@ -3,7 +3,7 @@ import { obsSeries, type HostMetrics } from "@sb/protocol";
 import { AreaChart, BarChart, LineChart } from "@mantine/charts";
 import { SegmentedControl, Text } from "@mantine/core";
 import { useMemo, useState } from "react";
-import { Failed, STATE_WORD, useCall, useWide } from "../common.tsx";
+import { Failed, STATE_WORD, useSpanCall, useWide } from "../common.tsx";
 import { day, duration, hhmm } from "./time.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -86,11 +86,9 @@ export function HostSeries({ machine, period: given }: { machine: string; /** п
   const [own, setPeriod] = useState("24h");
   const period = given ?? own;
   const span = SERIES_PERIODS.find(([id]) => id === period)![2];
-  // граница периода выровнена по минуте: запрос не меняется на каждую отрисовку
-  const until = useMemo(() => Math.ceil(Date.now() / MIN) * MIN, [period, machine]);
-  const since = until - span;
-  const series = useCall(obsSeries, { machine, since, until, limit: Math.min(10_080, span / MIN) }, { refetch: 60_000 });
-  const points = useMemo(() => seriesPoints(series.data?.rows ?? [], since, until, wide ? 48 : 24), [series.data, since, until, wide]);
+  const series = useSpanCall(obsSeries, span, { machine, limit: Math.min(10_080, span / MIN) }, { refetch: 60_000 });
+  // точки раскладываются по окну своего ответа: новые минуты входят в график, а не отбрасываются по старой границе
+  const points = useMemo(() => (series.data ? seriesPoints(series.data.rows, series.data.since, series.data.until, wide ? 48 : 24) : []), [series.data, wide]);
   // подписи рядов переносятся в две строки: под них оставлено место, чтобы они не выходили за карточку
   const h = wide ? 190 : 160;
   const axis = { tickLine: "none" as const, gridAxis: "y" as const, withXAxis: wide, withLegend: true, legendProps: { verticalAlign: "bottom" as const, height: 52 } };
