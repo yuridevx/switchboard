@@ -217,6 +217,21 @@ describe("история отказала", () => {
     expect(document.querySelectorAll(".me")).toHaveLength(1);
   });
 
+  // чьё: факт — дев-флот, выкладка 47438433851: страница ушла с сессии, пока шла её история, и через 2 с подписалась на неё — уже с экрана другой
+  it("ушли с сессии, пока читалась её история: подписки на неё страница не ставит", async () => {
+    let open!: () => void;
+    const held = new Promise<void>((r) => (open = r));
+    stub = (name, input, real) => (name === "session.history" && input.to === C ? held.then(real) : real());
+    const { rerender } = renderHook(({ to }) => useTalk(to), { initialProps: { to: C } });
+    await waitFor(() => expect(asked("session.history")).toEqual([{ to: C, limit: 80 }]));
+    await act(() => vi.runAllTimersAsync());
+    rerender({ to: "site@laptop" });
+    await waitFor(() => expect(asked("session.watch")).toHaveLength(1));
+    await act(async () => (open(), void (await vi.runAllTimersAsync())));
+    await waitFor(() => expect(calls.every((c) => c.done)).toBe(true));
+    expect(asked("session.watch").map((i) => i.to)).toEqual(["site@laptop"]);
+  });
+
   // чьё: факт — коробка на Windows без истории (прогон ci 46811418376): страница отправила сообщение раньше подписки и его записей не увидела
   it("своё сообщение уходит после подписки на ленту: пока её нет, запрос message не идёт", async () => {
     mock.setAnalyticsDown(true);

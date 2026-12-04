@@ -121,6 +121,8 @@ export function useTalk(callsign: string): Talk {
     /** Подписка с места последней записи: записи после него и снимок живого — очередь ввода и идущие работы.
      *  gap — следующей записи у машины уже нет: её дочитывает история, подписка идёт с нового места; не дочитала — лента идёт с места машины. */
     const watch = async (again = true): Promise<void> => {
+      // с сессии ушли, пока читалась история: подписка осталась бы у машины за страницей, которая её не смотрит
+      if (!alive) return;
       const from = last;
       const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
       if (!r || !alive) return;
