@@ -268,6 +268,13 @@ describe("привязка сессии", () => {
     expect(api.hits).toHaveLength(0);
     expect(row().account).toBeUndefined();
     expect(journal("proxy").filter((l) => l.word === "unknown_session")).toHaveLength(4);
+    // строка отказа называет метод и путь; проверка связи claude (HEAD /api/hello, без секрета) — не вызов: 200 и ни строки, другой метод — отказ
+    expect(journal("proxy").find((l) => l.word === "unknown_session")).toMatchObject({ method: "POST", path: "/v1/messages" });
+    const hello = await fetch(`${proxyUrl()}/api/hello`, { method: "HEAD" });
+    expect([hello.status, await hello.text()]).toEqual([200, ""]);
+    expect((await fetch(`${proxyUrl()}/api/hello`)).status).toBe(403);
+    expect(journal("proxy").filter((l) => l.word === "unknown_session")).toHaveLength(5);
+    expect(journal("proxy").at(-1)).toMatchObject({ word: "unknown_session", method: "GET", path: "/api/hello" });
     // свой секрет пускает — в любом из двух заголовков входа
     expect((await ask({ authorization: `Bearer ${st!.kernel.secret(CS)}` })).status).toBe(200);
     expect((await ask({ "x-api-key": st!.kernel.secret(CS) })).status).toBe(200);

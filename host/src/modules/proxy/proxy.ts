@@ -28,6 +28,8 @@ const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "tr
 const CHECK_PROMPT = "Ответь одним словом: ok";
 /** Путь двери харнеса: сюда шлёт события хук-команда agy. */
 const HOOK_PATH = "/agy/hook";
+/** Проверка связи программы claude: при каждом старте процесса она шлёт её на адрес модели без секрета и без номера сессии. */
+const HELLO_PATH = "/api/hello";
 
 /** Перевод протокола нужен провайдеру Meta: у него Responses API, а не Messages. */
 /** Протоколы, которые прокси переводит в OpenAI Responses: Meta и ChatGPT — тот же перевод со своим диалектом. */
@@ -189,6 +191,8 @@ export function make(): Module {
 
   async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method === "POST" && req.url === HOOK_PATH) return hook(req, res);
+    // проверка связи — не вызов: секрета у неё нет, к провайдеру она не идёт, и отказ ей был бы строкой журнала на каждый запуск процесса
+    if (req.method === "HEAD" && req.url === HELLO_PATH) return void res.writeHead(200).end();
     const ac = new AbortController();
     calls.add(ac);
     res.on("close", () => {
@@ -206,7 +210,7 @@ export function make(): Module {
     const sid = door.session;
     // секрет — первым: без него нет ни чтения тела, ни маршрута, ни выбора аккаунта
     if (!admits(req, holder(door))) {
-      host.log.warn("proxy", { word: "unknown_session", why: `${sid || "без имени"}: секрет не предъявлен или чужой` });
+      host.log.warn("proxy", { word: "unknown_session", why: `${sid || "без имени"}: секрет не предъявлен или чужой`, method: req.method, path: req.url });
       return say("unknown_session", "секрет сессии не предъявлен");
     }
     const acc = checks.has(sid) ? null : accounts();
