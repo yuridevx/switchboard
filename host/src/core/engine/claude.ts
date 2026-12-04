@@ -8,7 +8,7 @@ import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../con
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryPlace } from "./memory.ts";
-import { formed, type CallMethod, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { formed, lineOwners, type CallMethod, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
@@ -232,14 +232,24 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       /** сообщение ввода в форме SDK: номер сообщения — uuid */
       /** история разговора, переведённого с другого харнеса: вложение в первое сообщение — блоком текста перед словами человека */
       let history = o.history;
+      /** строку ввода с сообщением узнаёт шлюз держателя — по номеру сообщения в ней */
+      const owners = lineOwners();
       const said = async function* (input: AsyncIterable<Input>) {
         for await (const { id, content: given, ...rest } of input) {
+          owners.expect(`"uuid":"${id}"`, id);
           const content = history ? [{ type: "text", text: attached(history) }, ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
           history = undefined;
           yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
         }
       };
-      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin, decide), ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
+      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin, decide), ...launchOptions(o), spawnClaudeCodeProcess: (p: Parameters<StartOpts["hold"]>[0]) => {
+        const hold = o.hold(p);
+        hold.gate = async (seq, line) => {
+          const id = owners.of(line);
+          if (id) o.mark(id, seq);
+        };
+        return hold;
+      } } });
 
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Step | null {
