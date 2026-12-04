@@ -61,7 +61,6 @@ export type KernelOptions = {
   agy?: () => string | undefined;
   holders: HolderApi;
   /** настройки модулей из host.json */
-  config?: Record<string, unknown>;
   /** соединение с объектом машины; по умолчанию — настоящее */
   connect?: (o: { onFrame: (f: Frame) => void; onState: (s: LinkState) => void }) => Link;
   /** провод к службам; по умолчанию — POST /call */
@@ -86,7 +85,7 @@ export class StartError extends Error {
 
 /** У имени запроса, кадра, ключа документа и решения — один хозяин: кто чем владеет и чем набор негоден (why пуст — годен). */
 function owners(mods: Module[]) {
-const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), decider: undefined as Module | undefined, source: undefined as Module | undefined, eliciter: undefined as Module | undefined, why: [] as string[] };
+const o = { requests: new Map<string, Module>(), frames: new Map<string, Module>(), specs: new Map<string, Module>(), decider: undefined as Module | undefined, window: undefined as Module | undefined, source: undefined as Module | undefined, eliciter: undefined as Module | undefined, why: [] as string[] };
 const why = o.why;
   const claim = (map: Map<string, Module>, what: string, name: string, m: Module) => {
     const first = map.get(name);
@@ -103,6 +102,10 @@ const why = o.why;
     if (m.decide) {
       if (o.decider) why.push(`решения: два хозяина — ${o.decider.name} и ${m.name}`);
       o.decider = m;
+    }
+    if (m.window) {
+      if (o.window) why.push(`окно счётчиков: два хозяина — ${o.window.name} и ${m.name}`);
+      o.window = m;
     }
     if (m.source) {
       if (o.source) why.push(`прошлое разговора: два хозяина — ${o.source.name} и ${m.name}`);
@@ -451,6 +454,7 @@ export class Kernel {
     const stopped = new Promise<null>((r) => (this.abort.signal.aborted ? r(null) : this.abort.signal.addEventListener("abort", () => r(null), { once: true })));
     for (const m of this.mods) {
       if (this.shutting) return;
+      m.window?.(() => this.meter.take());
       if (!m.start) continue;
       const why = await waitOr<string | null>(this.clock, Promise.race([Promise.resolve().then(() => m.start!(this.hostFacade(m))).then(() => null), stopped]), MODULE_MS, () => `start не вернулся за ${MODULE_MS / 1000} с`).catch((e: unknown) => errFields(e).why);
       if (why) this.refuseStart([`${m.name}: ${why}`]);
@@ -752,16 +756,12 @@ export class Kernel {
   hostFacade(m: Module): HostApi {
     let host = this.hosts.get(m);
     if (!host) {
-      const { home, fleet, base, build, key, config } = this.o;
+      const { home, build } = this.o;
       host = {
         machine: this.machine,
-        fleet,
-        base,
         dataDir: home,
         journalDir: this.o.journal ?? join(home, "journal"),
         build,
-        sdkVersion: this.version,
-        key,
         log: this.log.with({ module: m.name }),
         signal: this.abort.signal,
         secret: (name) => this.secret(name),
@@ -773,13 +773,12 @@ export class Kernel {
         call: (def, input, o) => this.call(def, input, o) as never,
         emit: (f) => void this.send(f),
         store: <T>() => this.disk.section<T>(m.name),
-        config: <T>() => (config?.[m.name] ?? {}) as T,
         cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
         module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
         // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
         memory: { of: (s) => this.engine(s.spec).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd) },
         clock: this.clock,
-        meter: this.meter,
+        meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
       };
       this.hosts.set(m, host);
     }

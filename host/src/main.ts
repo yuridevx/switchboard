@@ -40,11 +40,10 @@ function options() {
   if (!parsePass(key)) throw new Error(`нет пропуска машины в ${keyFile}`);
   const fleet = env.SB_FLEET ?? parsePass(key)!.fleet;
   const data = env.SB_DATA ?? join(home, "host", "data");
-  const config = existsSync(join(data, "host.json")) ? (JSON.parse(readFileSync(join(data, "host.json"), "utf8")) as Record<string, unknown>) : {};
   const bin = env.SB_CLAUDE;
   const functions = Object.fromEntries(Object.entries(sdk).filter(([, f]) => typeof f === "function")) as never;
   return {
-    home: data, journal: join(home, "journal"), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(), config,
+    home: data, journal: join(home, "journal"), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(),
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
     // файл agy — движок сессий на аккаунтах Antigravity; нет — такие сессии не запускаются
     agy: () => env.SB_AGY,

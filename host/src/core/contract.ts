@@ -1,7 +1,7 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
 import type { Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
-import type { Meter } from "./meter.ts";
+import type { Meter, Window } from "./meter.ts";
 
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
@@ -79,7 +79,6 @@ export interface SessionApi {
   stop(): Promise<void>;
   start(): Promise<void>;
   restart(): Promise<void>;
-  remove(): Promise<void>;
   /** раздел этого модуля у сессии */
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
@@ -150,6 +149,8 @@ export interface Module {
   /** прошлое разговора, которого нет в памяти харнеса на этой машине: модуль берёт его из своего хранилища, кладёт на место и открывает сессию
    *  (host.open с memory); dry — только проверка папки. Хозяин один */
   source?(ask: OpenAsk, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }>;
+  /** окно счётчиков Host: take отдаёт окно и начинает новое — модуль зовёт его своим тактом. Ядро даёт take перед start; хозяин один */
+  window?(take: () => Window): void;
   /** что модуль отдаёт другим модулям этого Host */
   api?: unknown;
   start?(host: HostApi): void | Promise<void>;
@@ -177,16 +178,10 @@ export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; dry?: boolean; 
 /** Host глазами модуля. */
 export interface HostApi {
   readonly machine: string;
-  readonly fleet: string;
-  /** адрес флота */
-  readonly base: string;
   readonly dataDir: string;
   /** папка журнала машины: строки Host, Keeper и держателей */
   readonly journalDir: string;
   readonly build: number;
-  readonly sdkVersion: string;
-  /** пропуск машины: заголовок сервера MCP и запросы службам */
-  readonly key: string;
   readonly log: Logger;
   readonly signal: AbortSignal;
   /** Секрет, с которым прокси машины пускает названного: сессию — по позывному, разовый запуск — по его номеру, харнес с общим входом — по имени харнеса.
@@ -206,8 +201,6 @@ export interface HostApi {
   emit(f: Frame): void;
   /** раздел модуля на машине */
   store<T>(): Store<T>;
-  /** настройка модуля из host.json */
-  config<T>(): T;
   /** команда claude */
   cli(args: string[], o?: { env?: Record<string, string>; input?: string }): Promise<{ code: number | null; out: string }>;
   /** модуль этого Host по имени: договор между модулями — его publicApi */
@@ -218,7 +211,7 @@ export interface HostApi {
   readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string, key?: string): string };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
-  /** счётчики Host за окно: сколько раз и сколько длилось */
+  /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */
   readonly meter: Meter;
 }
 
