@@ -58,6 +58,13 @@ describe("wholeConversation: подшивка границы сжатия", () =
     expect(byId(out, "b1").parentUuid).toBe("a1");
   });
 
+  it("служебная запись без номера в разговоре: граница без названного родителя подшита, цепочка от последнего сообщения доходит до первого", async () => {
+    const out = await whole([{ type: "custom-title", customTitle: "site" }, user("u1", null), assistant("a1", "u1"), boundary("b1"), user("u2", "b1"), assistant("a2", "u2")]);
+    const chain: string[] = [];
+    for (let at: string | null | undefined = "a2"; at; at = byId(out, at).parentUuid) chain.push(at);
+    expect(chain).toEqual(["a2", "u2", "b1", "a1", "u1"]);
+  });
+
   it("две границы: у каждой свой родитель — сообщение перед ней", async () => {
     const out = await whole([user("u1", null), assistant("a1", "u1"), boundary("b1"), user("u2", "b1"), assistant("a2", "u2"), boundary("b2"), user("u3", "b2")]);
     expect(byId(out, "b1").parentUuid).toBe("a1");
