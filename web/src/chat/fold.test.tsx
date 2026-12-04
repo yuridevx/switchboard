@@ -75,11 +75,15 @@ describe("эталон 24 · одна лента у двух харнесов", 
   const CLAUDE_NO = "The user doesn't want to proceed with this tool use. Reason: не надо", AGY_NO = "User rejected the tool call";
 
   // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись результата, а не слова харнеса в её тексте
-  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из записи", () => {
+  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из записи; слов харнеса на карточке нет", () => {
     const a = failed("claude", "Bash", CLAUDE_NO, { denied: true, why: "не надо" }), b = failed("agy", "run_command", AGY_NO, { denied: true, why: "не надо" });
     for (const v of [a, b]) {
       expect(toolState(v.tools.c1!, undefined, false)).toBe("denied");
-      expect(seen(v)).toContain("Отклонено: не надо");
+      const said = seen(v);
+      expect(said).toContain("Отклонено: не надо");
+      // слова харнеса об отказе — не вывод команды: на карточке их нет
+      expect(said).not.toContain("User rejected");
+      expect(said).not.toContain("doesn't want");
     }
   });
 

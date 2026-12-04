@@ -100,7 +100,8 @@ const Hint = ({ text }: { text: unknown }) => (text ? <div className="toolhint">
 function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   const look = toolLook(tool);
   const input = tool.input ?? {};
-  const out = tool.result?.text;
+  // у отказа человека текст результата — слова харнеса модели, а не вывод: карточка называет отказ и причину
+  const out = isDenied(tool) ? undefined : tool.result?.text;
   const pics = tool.result?.pics ?? [];
   const [html, setHtml] = useState(false);
   let body: ReactNode;
