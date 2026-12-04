@@ -10,13 +10,14 @@
 // заводит эта служба, устав его не называет.
 import {
   ANSWER_MAX, CALL_MS, changedWhat, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
-  type PlaceDef, type Ref, Refusal, under, within,
+  newId, type PlaceDef, type Ref, Refusal, under, within,
   docList, docBook, docGrep, docGet, docLog, docStore, docSession, docRemove, docCheck, docSay,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as history, spoken } from "../analytics/contract.ts";
-import { definition, event, projectFor, worked } from "../factory/contract.ts";
+import { ensure, on } from "../clock/contract.ts";
+import { definition, event, projectFor, raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
 import { headOf, MARK, notesOf, type Page, type PagePart, readPage, restOf, same, titleOf } from "./page.ts";
@@ -36,6 +37,17 @@ const SCHEMA = [
 /** Очередь на слово человека: ждущих секций в проекте не больше, чем он закрепил за QUEUE_DAYS дней, и не меньше QUEUE_MIN —
  *  стартовое число из дизайна, уточняется по времени его ответов. */
 const QUEUE_MIN = 8, QUEUE_DAYS = 7;
+/** Вид правила часов «очередь на слово» и его срок: раз в сутки служба считает ждущие секции проекта сама — авторы узнают об очереди
+ *  только с записью, а пока они не пишут, она стоит молча. Правило — на проект, имя — вид и проект. */
+const QUEUE = "docs.queue", DAY = 86_400_000;
+const HOUR = 3_600_000;
+/** Предел очереди на слово в момент now: done — сколько секций человек закрепил за QUEUE_DAYS дней. */
+async function limit(d: Db, now: number): Promise<{ done: number; max: number }> {
+  const done = (await d.first<{ n: number }>("SELECT count(*) AS n FROM log WHERE what = 'yes' AND who LIKE '~%' AND at > ?", now - QUEUE_DAYS * DAY))?.n ?? 0;
+  return { done, max: Math.max(QUEUE_MIN, done) };
+}
+/** Суточное правило очереди проекта: заводится с первым обращением к его документам, существующее не трогается. */
+const daily = (env: Env, fleet: string, project: string) => ensure(env, fleet, { id: `${QUEUE}/${project}`, kind: QUEUE, every: DAY, input: { project } });
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
 type DocRow = { id: string; place: string; kind: string; title: string; about: string; tags: string | null; state: Entity["state"]; quality: number | null; page: string; at: number; note: string | null; made: string | null; rev: number; notes: string | null; hash: string };
@@ -153,6 +165,7 @@ function linked(page: string, href: string): string | null {
 async function open(ctx: Ctx, named?: string) {
   const project = await projectFor(ctx, named);
   const def = await definition(ctx.env, ctx.fleet, project.id);
+  await daily(ctx.env, ctx.fleet, project.id);
   return { project, def, kinds: def?.kinds ?? [], places: def?.places ?? [], d: db(ctx.env, ctx.fleet, project.id) };
 }
 
@@ -178,6 +191,40 @@ async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: strin
     return undefined;
   }
 }
+
+// срок очереди на слово: ждущих больше предела и старшая ждёт дольше суток — тикет тому, кто очередь разберёт. Это пост правила
+// fixed; правила нет — сессия, которая последней предложила ждущую секцию. Открытый тикет получает заметку, второго нет.
+on(QUEUE, async (env, fleet, input, w) => {
+  const { project } = input as { project: string };
+  const d = db(env, fleet, project);
+  const waits = await d.all<Pick<PartRow, "id" | "doc" | "text" | "who" | "at">>("SELECT p.id, p.doc, p.text, p.who, p.at FROM parts p JOIN doc d ON d.id = p.doc WHERE p.state = 'ask' ORDER BY p.at, p.id");
+  const { done, max } = await limit(d, w.now);
+  if (waits.length <= max || w.now - waits[0]!.at <= DAY) return;
+  const age = (at: number) => `${Math.floor((w.now - at) / HOUR)} ч`;
+  const title = `Очередь на слово человека: ${waits.length} секций при пределе ${max}`;
+  const text = [
+    `Слова человека в проекте ждут ${waits.length} секций при пределе ${max} (за ${QUEUE_DAYS} дней он закрепил ${done}), старшая — ${age(waits[0]!.at)}: столько он не разберёт. Разбери очередь: на слове оставь цель и границы — то, что решает он; остальные секции сделай рабочими (сними с них data-part) или сведи в одну.`,
+    ...waits.map((p, n) => `${n + 1}. ${titleOf(p.text)} (документ page/${p.doc}, часть ${p.id}, ждёт ${age(p.at)})`),
+  ].join("\n");
+  const fields = { module: NAME, fleet, project, waits: waits.length, max };
+  const trace = newId("t");
+  try {
+    try {
+      const { id, note } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, trace, text: `${title}\n${text}` });
+      return w.log.info("очередь на слово выше предела: событие правила fixed", { ...fields, ticket: id, note });
+    } catch (e) {
+      if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
+    }
+    const lead = waits.findLast((p) => kindOf(p.who) === "session")?.who;
+    if (!lead) return w.log.info("очередь на слово выше предела, тикета нет: правила fixed нет, и ждущие секции предложила не сессия", fields);
+    const { id, note } = await raise(env, w, fleet, { project, to: lead, for: "1d", title, text, key: QUEUE, once: true, by: FROM, trace });
+    w.log.info("очередь на слово выше предела: тикет последнему автору", { ...fields, ticket: id, note, lead });
+  } catch (e) {
+    // исполнителю негде встать (сессии автора уже нет, пост не принял ключ) — отказ словом в журнал: завтра срок придёт снова
+    if (!(e instanceof Refusal)) throw e;
+    w.log.warn("очередь на слово выше предела, тикета нет", { ...fields, word: e.word, why: e.why });
+  }
+});
 
 /** Файл версии из хранилища флота, разобранный. */
 async function pageAt(env: Env, fleet: string, hash: string): Promise<Page | null> {
@@ -306,6 +353,7 @@ export const docs: Module = {
       if (!project) throw new Refusal("no_project", `сессия ${i.callsign} без проекта: документ кладёт сессия проекта`);
       const def = await definition(ctx.env, ctx.fleet, project), kinds = def?.kinds ?? [], places = def?.places ?? [];
       const d = db(ctx.env, ctx.fleet, project);
+      await daily(ctx.env, ctx.fleet, project);
       const p = await pageAt(ctx.env, ctx.fleet, i.hash);
       if (!p) throw new Refusal("no_file", `содержимого ${i.hash.slice(0, 12)} в хранилище нет: файл документа не загружен`);
       const head = headOf(p);
@@ -421,8 +469,7 @@ export const docs: Module = {
       const added = said ? [] : born;
       if (added.length) {
         const waits = b.parts.filter((x) => x.state === "ask" && x.doc !== i.doc).length + asks.length;
-        const done = (await d.first<{ n: number }>("SELECT count(*) AS n FROM log WHERE what = 'yes' AND who LIKE '~%' AND at > ?", now - QUEUE_DAYS * 86_400_000))?.n ?? 0;
-        const max = Math.max(QUEUE_MIN, done);
+        const { done, max } = await limit(d, now);
         if (waits > max) queue.push({ sign: "очередь", text: `слова человека в проекте ждут ${waits} секций при пределе ${max} (за ${QUEUE_DAYS} дней он закрепил ${done}): столько он не разберёт. На слово неси цель и границы — то, что решает он; из новых секций этой версии (${added.map((x) => `«${titleOf(x.words)}»`).join(", ")}) оставь рабочими остальные: сними с них data-part` });
       }
       const made = p.meta[HEAD.from] && p.meta[HEAD.by] ? { from: p.meta[HEAD.from]!, by: p.meta[HEAD.by]!, ...(p.meta[HEAD.commit] ? { commit: p.meta[HEAD.commit] } : {}) } : null;
