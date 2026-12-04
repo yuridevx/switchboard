@@ -2,7 +2,7 @@
 // Принимает приглашение в браузере, открывает сессию, пишет ей и ждёт ответа, сворачивает её дочернюю в списке, снимает с дочерней родителя.
 // Снимки шагов — dist/live/page. Ошибка страницы или строка error её консоли — красный.
 import path from "node:path";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
 await check(async (t) => {
@@ -44,12 +44,12 @@ await check(async (t) => {
     await page.reload();
     // кнопка «Показать» стоит только у родителя со свёрнутой дочерней: дочерняя известна странице и в список не раскрыта
     await t.wait("кнопка «Показать дочерние» после перезагрузки", () => list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).isVisible());
-    if (await row.count()) throw new Error("после перезагрузки дочерняя раскрыта");
+    if (await row.count()) throw new Failed("после перезагрузки дочерняя раскрыта");
     await shot("4-folded");
   });
   await t.step("дочерняя сняла родителя инструментом session_update — в списке она встала в корень, у бывшего родителя сворачивать нечего", async () => {
     const r = await t.mcp("tools/call", { name: "session_update", arguments: { to: kid.callsign, patch: { parent: null } } });
-    if (r.isError) throw new Error("session_update отказал: " + JSON.stringify(r).slice(0, 300));
+    if (r.isError) throw new Failed("session_update отказал: " + JSON.stringify(r).slice(0, 300));
     const list = page.locator('section[aria-label="Работа"]');
     // свёрнутая дочерняя вышла из-под родителя: её строка снова в списке, а кнопки «Показать дочерние» у родителя больше нет
     await t.wait("строка бывшей дочерней в корне списка", () => list.locator(`.row[data-call="${kid.callsign}"]`).isVisible());
@@ -60,7 +60,7 @@ await check(async (t) => {
     // отказ делает сама проверка — сообщением сессии, которой нет: строка наблюдения есть только у отказа
     const to = `nobody${t.tag}@${t.machine}`;
     const r = await t.call("message", { to, text: "?" });
-    if (r.ok) throw new Error(`сообщение несуществующей сессии ${to} принято`);
+    if (r.ok) throw new Failed(`сообщение несуществующей сессии ${to} принято`);
     await page.goto(t.base + "/#/observe");
     await t.wait("отказ запросу на экране «Наблюдение»", () => page.getByText(to).first().isVisible());
     await shot("6-observe");

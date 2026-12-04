@@ -1,12 +1,14 @@
 // Эталоны движка agy: сессию на аккаунте Antigravity ведёт официальный агент Google в режиме сервера ACP. На стенде — настоящее ядро,
 // модули аккаунтов, прокси и чата, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ANTIGRAVITY } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
+import { hookScript } from "../src/core/engine/agy.ts";
 import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as proxy } from "../src/modules/proxy/proxy.ts";
@@ -183,7 +185,7 @@ describe("движок agy", () => {
   // чьё: факт 2 дек. — с refresh-токеном agy обновляет вход мимо прокси и ломается; устав — вход человека не трогаем. Дизайн «Gemini во флоте», эталон 16
   // чьё: факт 3 дек. — на Windows-машине дев-флота без файла session/new отвечает «Authentication required», с файлом открывает разговор: файл кладётся на любой ОС
   // чьё: решение совета 3 дек. (дизайн «Пропуск машины не виден соседям») — в записи входа секрет Host для agy; файл — Host: пишется при каждом запуске
-  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; вместо токена — секрет Host, файл пишется при каждом запуске", async () => {
+  it("эталон 16 «Запись-заглушка»: запись входа без refresh-токена, вход consumer — файлом на любой ОС; вместо токена — секрет Host, файл сверяется при каждом запуске", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const login = join(st!.home, "agy", "antigravity-cli", "antigravity-oauth-token");
@@ -354,6 +356,49 @@ describe("движок agy", () => {
     expect(await Promise.all(calls)).toEqual([undefined, undefined, undefined]);
   });
 
+  // чьё: тикет «ошибка на подхваченный ход» — разбор «ядро Host»: ошибка подхваченного хода кончает его тем же путём, что ошибка своего
+  it("подмена Host посреди хода, agy отвечает на прежний session/prompt ошибкой: ход кончен записью «ошибка» со словами agy, сессия свободна, следующий ввод уходит agy", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("работай", 1);
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2 && again.state === "busy", "подключение к процессу agy");
+    agy.crash("Internal error: stream closed");
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "error", why: "Internal error: stream closed" });
+    await say("ещё", 2);
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "ещё" }]);
+  });
+
+  // чьё: тикет «общие файлы agy встают переименованием» — разбор «ядро Host»: папка данных одна на все сессии agy машины, хук живой сессии
+  // читает файлы на каждом вызове
+  it("общие файлы папки данных — запись входа, скрипт хука, файл хуков: запуск сессии с новым содержимым ставит файл целиком — открывший прежний файл читает прежнее, по имени — новое; с прежним содержимым файл не тронут", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const dir = join(st!.home, "agy");
+    const files = [join(dir, "antigravity-cli", "antigravity-oauth-token"), join(dir, "fleet-hook.mjs"), join(dir, "config", "hooks.json")];
+    const fresh = files.map((f) => readFileSync(f, "utf8"));
+    // прежнее содержимое — другое; читатель открыл файл до запуска второй сессии
+    const old = files.map((f) => `прежнее: ${f}`);
+    files.forEach((f, i) => writeFileSync(f, old[i]!));
+    // Windows не переименовывает поверх открытого файла: там запуск отказал бы словом, а файл остался бы прежним — читателя держим только на POSIX
+    const readers = process.platform === "win32" ? [] : files.map((f) => openSync(f, "r"));
+    await st!.open("other", GEMINI);
+    expect(readers.map((fd) => readFileSync(fd, "utf8"))).toEqual(old.slice(0, readers.length));
+    readers.forEach(closeSync);
+    expect(files.map((f) => readFileSync(f, "utf8"))).toEqual(fresh);
+    // временных файлов рядом не осталось
+    expect([dir, join(dir, "config"), join(dir, "antigravity-cli")].flatMap((d) => readdirSync(d)).filter((n) => n.endsWith(".part"))).toEqual([]);
+    // содержимое прежнее: время изменения файла то же
+    const past = new Date("2026-01-01T00:00:00Z");
+    for (const f of files) utimesSync(f, past, past);
+    await st!.open("third", GEMINI);
+    expect(files.map((f) => statSync(f).mtimeMs)).toEqual(files.map(() => past.getTime()));
+    expect(files.map((f) => readFileSync(f, "utf8"))).toEqual(fresh);
+  });
+
   // чьё: факт опыта 2 дек. 2026 — agy 1.5.21–1.5.22 на отказ вызова модели (401, 403, 429) кончает ход end_turn, отказ — текстом «⚠ … (code N)»
   it("отказ вызова модели: ход кончился end_turn с текстом «⚠ … (code N)» — запись конца «ошибка», причина — слова отказа без «⚠ »", async () => {
     await fleet();
@@ -364,6 +409,51 @@ describe("движок agy", () => {
     agy.end("end_turn");
     await until(() => st!.talk().some((r) => r.kind === "end") && s.state === "idle", "ход кончился");
     expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ kind: "end", stop: "error", why: "PERMISSION_DENIED (code 403): no_account: годных аккаунтов Antigravity нет" });
+  });
+});
+
+describe("запись результата инструмента: движок agy", () => {
+  const tools = () => st!.talk().flatMap((r) => (r.kind === "tool" ? [{ id: r.id, text: r.text, ...(r.error ? { error: true } : {}), ...(r.denied ? { denied: true } : {}), ...(r.why !== undefined ? { why: r.why } : {}) }] : []));
+  /** Вопрос agy о разрешении вызова id и ответ человека на него. */
+  const asked = async (agy: ReturnType<Stand["agy"]>, id: string) => {
+    const reply = agy.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
+    await until(() => row()?.ask?.id === id, `вопрос ${id} в строке`);
+    return { reply };
+  };
+
+  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека у agy: его ответ на session/request_permission, поля — при статусе failed этого вызова
+  it("человек отклонил вызов — запись результата несёт denied и причину; сбой инструмента, снятый ходом вопрос и запрет модуля — error без denied", async () => {
+    const guard = probe("guard", { before: () => "тикет не взят" });
+    await fleet(guard.module);
+    const { s } = await st!.open("site", { ...GEMINI, mode: "ask" });
+    const agy = st!.agy(CS);
+    await say("удали x", 1);
+    // отказ человека с причиной
+    const no = await asked(agy, "p-1");
+    expect((await st!.request("answer", { to: CS, ask: "p-1", answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
+    expect(await no.reply).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
+    agy.result("p-1", "User rejected the tool call", true);
+    // сбой инструмента: человека не спрашивали
+    agy.call("t-1", "run_command", "execute", { CommandLine: "false" });
+    agy.result("t-1", "exit status 1", true);
+    // запрет модуля точкой хода: хук отвечает отказом, agy называет вызов сбоем
+    const door = `${(await st!.kernel.parts(s)).launch.proxy}/agy/hook`;
+    const hooked = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${st!.kernel.secret("agy")}` }, body: JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls" } } }) });
+    expect(await hooked.json()).toEqual({ decision: "deny", reason: "тикет не взят" });
+    agy.call("t-2", "run_command", "execute", { CommandLine: "ls" });
+    agy.result("t-2", "тикет не взят", true);
+    // вопрос снят остановкой хода: человек не отвечал
+    const dropped = await asked(agy, "p-2");
+    agy.result("p-2", "cancelled", true);
+    agy.end("cancelled");
+    await dropped.reply;
+    await until(() => s.state === "idle", "ход кончился");
+    expect(tools()).toEqual([
+      { id: "p-1", text: "User rejected the tool call", error: true, denied: true, why: "не надо" },
+      { id: "t-1", text: "exit status 1", error: true },
+      { id: "t-2", text: "тикет не взят", error: true },
+      { id: "p-2", text: "cancelled", error: true },
+    ]);
   });
 });
 
@@ -404,6 +494,35 @@ describe("движок agy: точки хода хуками agy", () => {
       expect(c.endsWith(` ${door}`)).toBe(true);
     }
     expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
+  });
+
+  // чьё: устав — «у всех операций должен быть лимит»: запрос хука в дверь — под пределом вместе с телом ответа
+  it.each([
+    ["заголовки не пришли", false],
+    ["заголовки пришли, тело не дочитано", true],
+  ])("хук-команда, дверь молчит (%s) до предела хука: команда вышла сама с пустым ответом", async (_name, headers) => {
+    const silent = createServer((req, res) => {
+      if (headers) res.writeHead(200, { "content-type": "application/json" }), res.write('{"decision":');
+      req.resume();
+    });
+    await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
+    try {
+      const dir = mkdtempSync(join(tmpdir(), "sb2-hook-")), script = join(dir, "fleet-hook.mjs");
+      mkdirSync(join(dir, "antigravity-cli"));
+      writeFileSync(join(dir, "antigravity-cli", "antigravity-oauth-token"), JSON.stringify({ token: { access_token: "secret" } }));
+      // предел хука здесь — 50 мс: его отсчитывает сама команда, тест ждёт её выход
+      writeFileSync(script, hookScript(50));
+      const child = spawn(process.execPath, [script, `http://127.0.0.1:${(silent.address() as { port: number }).port}/agy/hook`], { stdio: ["pipe", "pipe", "inherit"] });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stdin.end('{"hook_event_name":"Stop"}');
+      const code = await new Promise<number | null>((r) => child.on("close", r));
+      expect(code).toBe(0);
+      expect(out).toBe("{}");
+    } finally {
+      silent.closeAllConnections();
+      await new Promise((r) => silent.close(r));
+    }
   });
 
   // чьё: находка совета к дизайну «Host и Keeper на диске» — Node приходит планом и лежит по версии, прежняя версия уходит с диска;

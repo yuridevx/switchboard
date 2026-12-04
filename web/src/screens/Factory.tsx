@@ -9,7 +9,6 @@
 import { factoryGet, factoryPause, peopleList, postSessions, ticketList, ticketNew, ticketSet, type FactoryDef, type FactoryState, type InputOf, type RuleDef, type Ticket } from "@sb/protocol";
 import { Badge, Button, Group, Select, Switch, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { IconClock, IconHandFinger, IconPlus, IconWebhook } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
@@ -21,7 +20,6 @@ import { ago, byDay, day, hhmm, leftWord } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 
-const REFETCH = 15_000;
 /** Подсказка с подробностями определения — тем, что не нужно видеть каждый день: по наведению, фокусу и касанию. */
 const TIP = { hover: true, focus: true, touch: true } as const;
 /** Вкладки: цех — без имени в адресе. */
@@ -34,12 +32,6 @@ const linePath = (project: string, line: string) => `/factory/${project}/line/${
 /** Позывной без машины — для тесной строки. */
 const callName = (call: string) => call.slice(0, call.indexOf("@"));
 const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && run();
-
-/** Запись прошла — чтения фабрики берутся заново. */
-function useRefresh() {
-  const qc = useQueryClient();
-  return () => Promise.all([qc.invalidateQueries({ queryKey: [ticketList.name] }), qc.invalidateQueries({ queryKey: [factoryGet.name] })]);
-}
 
 /** Знак состояния тикета: лампа цветом состояния. */
 function Mark({ t }: { t: Ticket }) {
@@ -103,19 +95,18 @@ export function Factory() {
   const { project, tab: named } = useParams();
   const tab: Tab = named === "backlog" || named === "inputs" ? named : "";
   const go = useNavigate();
-  const refresh = useRefresh();
   const [last, setLast] = useLocal("factory.project", "");
   const people = useCall(peopleList, {});
   // проекты, у которых применено определение, называет служба одним ответом
-  const all = useCall(factoryGet, {}, { refetch: REFETCH });
+  const all = useCall(factoryGet, {});
   const have = all.data?.projects ?? [];
   const pick = project ?? (have.find((p) => p.project === last) ?? have[0])?.project;
   useEffect(() => {
     if (!project && pick) go(factoryPath(pick), { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const one = useCall(factoryGet, project ? { project } : null, { refetch: REFETCH });
-  const list = useTickets(project ?? null, REFETCH);
+  const one = useCall(factoryGet, project ? { project } : null);
+  const list = useTickets(project ?? null);
   const f = one.data?.factory, tickets = list.tickets;
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
 
@@ -137,7 +128,7 @@ export function Factory() {
           </nav>
           <span className="grow" />
           <Tooltip label={`${f.repo} · применено ${hhmm(f.at)}`} events={TIP}><span className="chip mono" aria-label={`определение ${f.commit}`}>{f.commit.slice(0, 7)} · {ago(f.at)}</span></Tooltip>
-          <Switch label="Пауза" checked={f.paused} onChange={async (e) => { const on = e.currentTarget.checked; if (await act(factoryPause, { project, on })) await refresh(); }} />
+          <Switch label="Пауза" checked={f.paused} onChange={async (e) => { const on = e.currentTarget.checked; await act(factoryPause, { project, on }); }} />
           <Button size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => go(`/factory/${project}/new`)}>Тикет</Button>
         </header>
         {tab === "" ? <Floor {...view} /> : tab === "backlog" ? <Backlog {...view} /> : <Inputs {...view} />}
@@ -290,7 +281,7 @@ function Inputs({ f, tickets, open }: View) {
               <span className={r.cron ? "mono ftitle" : "ftitle"}>{ruleWord(r)}</span>
               {r.check && <span className="mono muted fid trunc" title={r.check.run}>{r.check.run} · {r.check.at}</span>}
             </div>
-            <span className="fwhere">→ {toWord(def, r.to)}</span>
+            <span className="fwhere">→ {r.to !== undefined ? toWord(def, r.to) : (def.cycles?.[r.cycle ?? ""]?.title ?? r.cycle)}</span>
             <span className="fwhen">{next !== undefined ? `через ${leftWord(next)}` : ""}</span>
             <div className="frule-made">
               {made.map((t) => <button key={t.id} type="button" className="fchip" data-ticket={t.id} onClick={() => open(t)}><Mark t={t} /><span className="mono">{t.id}</span>{whenWord(t)}</button>)}
@@ -306,10 +297,9 @@ function Inputs({ f, tickets, open }: View) {
 export function TicketPage() {
   const { project = "", id = "" } = useParams();
   const go = useNavigate();
-  const refresh = useRefresh();
   const sessions = useFleet((f) => f.sessions);
-  const one = useCall(factoryGet, { project }, { refetch: REFETCH });
-  const got = useCall(ticketList, { ticket: id }, { refetch: REFETCH });
+  const one = useCall(factoryGet, { project });
+  const got = useCall(ticketList, { ticket: id });
   const [note, setNote] = useState("");
   const [to, setTo] = useState<string | null>(null);
   const def = one.data?.factory?.def, t = got.data?.tickets[0];
@@ -320,7 +310,7 @@ export function TicketPage() {
   const acts = t.acts ?? [];
   const open = t.state !== "done";
   const set = async (input: Omit<InputOf<typeof ticketSet>, "ticket" | "note">, done: string) => {
-    if (await act(ticketSet, { ticket: t.id, ...(note.trim() ? { note: note.trim() } : {}), ...input }, done)) (setNote(""), await refresh());
+    if (await act(ticketSet, { ticket: t.id, ...(note.trim() ? { note: note.trim() } : {}), ...input }, done)) setNote("");
   };
   return (
     <RoutePage home={home} title={<><span className="mono">{t.id}</span> · {t.title}</>}>
@@ -331,7 +321,7 @@ export function TicketPage() {
         <Mark t={t} />
         <span data-state={t.state} className={t.state === "stop" ? "why" : undefined}>{t.state === "wait" ? sleepWord({}, t.start && t.start > Date.now() ? leftWord(t.start) : undefined) : t.state === "stop" ? `стоп: ${t.why ?? ""}` : stateWord(t)}</span>
         {t.after?.map((id) => <Button key={id} size="compact-xs" variant="default" className="mono" data-after={id} onClick={() => go(ticketPath(project, id))}>{id}</Button>)}
-        {open && t.state !== "work" && <Switch size="xs" label="Срочный" checked={!!t.first} onChange={async (e) => { const first = e.currentTarget.checked; if (await act(ticketSet, { ticket: t.id, first }, first ? "Срочный" : "Обычный")) await refresh(); }} />}
+        {open && t.state !== "work" && <Switch size="xs" label="Срочный" checked={!!t.first} onChange={async (e) => { const first = e.currentTarget.checked; await act(ticketSet, { ticket: t.id, first }, first ? "Срочный" : "Обычный"); }} />}
         {t.session && open && (sessions[t.session]
           ? <Button size="compact-xs" variant="default" className="mono" onClick={() => go(`/work/${t.session}`)}>{t.session}</Button>
           : <span className="mono muted">{t.session}</span>)}
@@ -384,8 +374,8 @@ export function TicketPage() {
 export function LinePage() {
   const { project = "", "*": line = "" } = useParams();
   const go = useNavigate();
-  const one = useCall(factoryGet, { project }, { refetch: REFETCH });
-  const list = useCall(ticketList, { project, key: line }, { refetch: REFETCH });
+  const one = useCall(factoryGet, { project });
+  const list = useCall(ticketList, { project, key: line });
   const def = one.data?.factory?.def;
   const home = factoryPath(project);
   const title = def?.places.find((p) => p.path === line)?.title ?? line;
@@ -408,7 +398,6 @@ const BACKLOG = "@";
 export function NewTicket() {
   const { project = "" } = useParams();
   const go = useNavigate();
-  const refresh = useRefresh();
   const one = useCall(factoryGet, { project });
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
@@ -417,7 +406,6 @@ export function NewTicket() {
   const def = one.data?.factory?.def;
   const create = async () => {
     if (!(await act(ticketNew, { project, title: title.trim(), text, ...(to === BACKLOG ? {} : { to }), ...(first ? { first } : {}) }, "Тикет создан"))) return;
-    await refresh();
     go(factoryPath(project, to === BACKLOG ? "backlog" : ""));
   };
   return (

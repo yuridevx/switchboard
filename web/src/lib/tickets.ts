@@ -26,9 +26,9 @@ const join = (qs: UseQueryResult<OutputOf<typeof ticketList>>[]): Tickets => ({
   refetch: () => qs.forEach((q) => void q.refetch()),
 });
 
-export function useTickets(project: string | null, refetch: number): Tickets {
+export function useTickets(project: string | null): Tickets {
   return useQueries({
-    queries: STATES.map((state) => ({ queryKey: [ticketList.name, { project, state }], queryFn: () => api.call(ticketList, { project: project!, state }), enabled: project !== null, refetchInterval: refetch, retry: false })),
+    queries: STATES.map((state) => ({ queryKey: [ticketList.name, { project, state }], queryFn: () => api.call(ticketList, { project: project!, state }), enabled: project !== null, retry: false })),
     combine: join,
   });
 }

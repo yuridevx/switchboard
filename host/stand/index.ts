@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach } from "vitest";
 import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type Link, type LinkState, type LogLine, type Ready, type Reply, type Transport } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
-import { Kernel, StartError } from "../src/core/kernel.ts";
+import { Kernel, launchPrint, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
 import { Disk, type CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
@@ -22,6 +22,9 @@ export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([..
 
 export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, SDK_REPLIES, PINNED, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
+
+/** Отпечаток запуска сессии прежнего Host на стенде без модулей с вкладом в запуск: с ним запись сессии стенда совпадает с тем, что соберёт новый. */
+const EMPTY_PRINT = launchPrint({});
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
 export const callEnd = (usage: Record<string, unknown> = {}, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_delta", usage } });
@@ -247,7 +250,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   mkdirSync(dir, { recursive: true });
   const machine = o.machine ?? "laptop";
   if (o.sessions) {
-    const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
+    const recs = o.sessions.map((r) => ({ serial: serialOf(r.callsign), spec: { name: r.callsign.split("@")[0], cwd: dir }, cwd: dir, sessionId: `sid-${r.callsign}`, sdk: o.sdkVersion ?? PINNED, applied: EMPTY_PRINT, stopped: false, by: "pult~yuri@example.com", since: 1, ...r }));
     const disk = new Disk(join(home, "store"));
     for (const r of recs) disk.saveRecord(r as CoreRecord);
     disk.close();

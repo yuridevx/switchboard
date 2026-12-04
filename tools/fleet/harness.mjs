@@ -13,10 +13,11 @@
 //   — сессии, папки и устройства выдаёт обвязка и убирает их при любом исходе; запрос, задевающий общее, проходит только по объявленной дорожке;
 //   — первый красный шаг останавливает проверку: следующие шаги стоят на том, что создал упавший;
 //   — красный шаг несёт слово причины обвязки: «модель отказала» (так кончился ход), «провайдер» (в журнале машины — ответы 5xx на вызовы модели
-//     за время шага), «утверждение» (упало утверждение проверки), «причина не установлена». «Проверка» или «продукт» — вердикт разбора;
+//     за время шага), «утверждение» (упало утверждение проверки: throw new Failed(…) или assert), «причина не установлена». «Проверка» или «продукт» — вердикт разбора;
 //   — красный шаг оставляет дело — файл рядом со снимками: запросы шага с их trace, свои сессии с хвостом разговора, где стояли страницы.
 //     По trace и метке след шага в журналах частей собирает tools/fleet/trace.mjs.
 // Название, дорожку и метку проверке даёт список (live.mjs) при запуске; одна своя проверка запускается через него же, по названию.
+import { AssertionError } from "node:assert";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -26,7 +27,7 @@ import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } fro
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
-import { said, say, tool, turn as script } from "./turn.mjs";
+import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
 export const MACHINES = ["dev-win", "dev-lin"];
@@ -123,6 +124,14 @@ export class Ended extends Error {
     this.stop = end.stop;
   }
 }
+/** Утверждение проверки не сошлось: проверка прочла флот и увидела не то, что утверждает. Им проверка и обвязка говорят «не то»;
+ *  признак утверждения один — AssertionError, поэтому assert из node:assert значит то же. Ошибка другого рода — брошенный fetch,
+ *  отказ запроса флота (Refused), ошибка страницы — не утверждение: по ней обвязка причину не называет. */
+export class Failed extends AssertionError {
+  constructor(words) {
+    super({ message: words });
+  }
+}
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
 export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
@@ -142,7 +151,7 @@ export function answerOf(records, tool, fits = () => true) {
   if (!call) {
     // вызова нет, потому что ход встал на отказе раньше: красный называет шаг сценария и слово отказа
     const no = refusedStep(records);
-    throw new Error(no ? `шаг ${no.k} отказан: ${no.text.split("\n")[0].slice(0, 160)} — вызова ${tool} после него нет` : `вызова ${tool} в разговоре нет`);
+    throw new Failed(no ? `шаг ${no.k} отказан: ${no.text.split("\n")[0].slice(0, 160)} — вызова ${tool} после него нет` : `вызова ${tool} в разговоре нет`);
   }
   const res = resultOf(records, call.id);
   return { call, text: res?.text ?? "", refused: !!res?.error };
@@ -177,7 +186,7 @@ export function kit(o) {
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
   const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
-  const tag = o.tag ?? newTag();
+  const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
   const deadline = clock.now() + budgetMs;
@@ -292,9 +301,9 @@ export function kit(o) {
     if (stopped) return;
     stopped = true;
     bad++;
-    // слово причины: отказ модели назван концом хода; упавшее утверждение — оно само; ожидание вышло за бюджет или ход оборвала ошибка —
-    // слово ставит сбор дела по журналу машины
-    const cause = e instanceof Ended ? (e.stop === "refused" ? REFUSED : null) : e instanceof Waited ? null : ASSERTED;
+    // слово причины: отказ модели назван концом хода; упавшее утверждение — оно само; всё остальное (ожидание вышло за бюджет, ход оборвала
+    // ошибка, запрос проверки не дошёл до флота, флот отказал, страница бросила) — слово ставит сбор дела по журналу машины
+    const cause = e instanceof Ended && e.stop === "refused" ? REFUSED : e instanceof AssertionError ? ASSERTED : null;
     fallen = { step: label, why: words(e), cause, from: stepAt, to: clock.now(), calls: calls.slice(-40) };
   };
   /** Строка красного шага — в вывод и в журнал шагов: после сбора дела, со словом причины. */
@@ -498,14 +507,14 @@ export function kit(o) {
           // ход кончился, а вызова в нём нет: ждать нечего — причину называет запись конца хода
           const end = after.find((r) => r.kind === "end");
           if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
-          if (end) throw new Error(`ход ${cs} кончился без вызова ${step.tool}`);
+          if (end) throw new Failed(`ход ${cs} кончился без вызова ${step.tool}`);
           seen += `, ${call ? "вызов сделан, записи результата ещё нет" : "вызова ещё нет"}`;
         }, () => seen);
         await must("session.stop", { to: cs });
         await wait(`${cs} остановлена`, async () => (await row())?.state === "stopped", () => seen);
         await must("session.start", { to: cs });
         await s.idle();
-        if (!res.error) throw new Error(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
+        if (!res.error) throw new Failed(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
         return String(res.text ?? "");
       },
       ended, after,

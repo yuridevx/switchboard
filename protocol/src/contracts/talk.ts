@@ -55,8 +55,13 @@ export const InRecord = z.object({
 /** Ответ модели — один вызов модели: части по порядку, модель и аккаунт вызова, его токены. */
 export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.string(), model: z.string().optional(), account: z.string().optional(), project: z.string().optional(), parts: z.array(OutPart), usage: Usage.optional() });
 /** Результат инструмента: id — номер вызова из ответа модели. Вложения — файлами флота: pics — картинки результата (имя, хэш, размер);
- *  more — файл с текстом целиком, когда он длиннее TEXT_MAX: в записи тогда его начало. */
-export const ToolRecord = z.object({ ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional() });
+ *  more — файл с текстом целиком, когда он длиннее TEXT_MAX: в записи тогда его начало. text — каким его дал харнес.
+ *  denied — вызов отклонил человек, why — его причина словами: их ставит движок по решению человека об этом вызове, а не по тексту результата.
+ *  denied стоит только вместе с error; сбой инструмента, снятый ходом вопрос и запрет модуля — error без denied. */
+export const ToolRecord = z.object({
+  ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
+  denied: z.literal(true).optional(), why: z.string().optional(),
+}).refine((r) => !r.denied || r.error === true, { message: "denied — только вместе с error", path: ["denied"] });
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });

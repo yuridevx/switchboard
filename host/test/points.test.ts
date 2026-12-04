@@ -168,8 +168,8 @@ describe("точки ядра: ядро сводит точки модулей",
     expect(Object.values(h).flat().some((m) => m.matcher !== undefined)).toBe(false);
   });
 
-  // чьё: устав — ошибку модуля ловит ядро; код — правило одно для любого вызова модуля вне запроса: строка журнала с модулем и сессией
-  it("ошибка модуля в точке: строка журнала с модулем, сессией и точкой; точка идёт без его вклада — ответы остальных модулей доходят, ход идёт", async () => {
+  // чьё: устав — ошибку модуля ловит ядро, модуль выключается в этой сессии: строка журнала с модулем и сессией одна — на первую ошибку
+  it("ошибка модуля в точке: строка журнала с модулем, сессией и точкой; модуль в сессии выключен — остальные его точки не зовутся, ответы остальных модулей доходят, ход идёт", async () => {
     const broken: Module = {
       name: "broken",
       compose: () => ({ points: {
@@ -186,8 +186,6 @@ describe("точки ядра: ядро сводит точки модулей",
     expect(await proc.hook("Stop", { stop_hook_active: false })).toEqual([{}]);
     expect(st.journal().filter((l) => l.module === "broken")).toMatchObject([
       { level: "error", msg: "points.turn", callsign: CS, word: "module_failed", why: "сломан" },
-      { level: "error", msg: "points.before", callsign: CS, word: "module_failed", why: "сломан" },
-      { level: "error", msg: "points.end", callsign: CS, word: "module_failed", why: "сломан" },
     ]);
     // ход идёт: сессия жива и ведёт следующий ход
     await st.turn(CS);
