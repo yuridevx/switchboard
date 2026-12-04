@@ -79,6 +79,8 @@ type Stored = {
 type Applied = { repo: string; sha: string; at: number; paused: number; json: string };
 /** Чтение тикета вместе с тем, с кого он заведён и кого ждёт. */
 const WITH = "t.*, p.parent, (SELECT group_concat(w.blocker) FROM waits w WHERE w.n = t.n) AS waits FROM tickets t LEFT JOIN parents p ON p.n = t.n";
+/** Сколько строк несёт один ответ списка тикетов; что не вошло, ответ называет числом more. */
+const LIST_MAX = 500;
 /** То же без текста — строка списка. */
 const ROW = WITH.replace("t.*", "t.n, t.title, '' AS text, t.dest, t.state, t.session, t.by, t.why, t.key, t.rule, t.returns, t.since, t.moved, t.until, t.start, t.rank, t.dropped");
 
@@ -976,10 +978,12 @@ export const factory: Module = {
       // предмет и всё, что ниже по пути: звено пути сравнивается целиком — сосед с общим началом имени не попадает
       if (i.key) (where.push("(t.key = ? OR substr(t.key, 1, ?) = ?)"), params.push(i.key, i.key.length + 1, `${i.key}/`));
       // строка списка — без текста: текст тикета читают по его номеру
-      const rows = await d(project).all<Stored>(`SELECT ${ROW} WHERE ${where.join(" AND ")} ORDER BY t.n DESC LIMIT 500`, ...params);
+      const rows = await d(project).all<Stored>(`SELECT ${ROW} WHERE ${where.join(" AND ")} ORDER BY t.n DESC LIMIT ${LIST_MAX}`, ...params);
+      // список упёрся в предел — считаем, сколько строк не вошло: усечение называется числом
+      const more = rows.length < LIST_MAX ? 0 : (await d(project).first<{ c: number }>(`SELECT count(*) AS c FROM tickets t WHERE ${where.join(" AND ")}`, ...params))!.c - rows.length;
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
       const busy = rows.some((s) => s.state === "stop") ? await watched(d(project)) : new Set<string>();
-      return { tickets: rows.map((s) => ticket(project, s, def, busy)) };
+      return { tickets: rows.map((s) => ticket(project, s, def, busy)), ...(more > 0 ? { more } : {}) };
     }),
 
     handle(ticketSet, async (i, ctx) => {

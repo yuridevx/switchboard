@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { Failed, Lamp, personWord, useCall } from "../common.tsx";
+import { type Tickets, useTickets } from "../lib/tickets.ts";
 import { inOrder, lineRows, needsHuman, ofDoer, postStep, ruleWord, sleepWord, STATE_LAMP, stateWord, targetsOf, VERDICT_WORD } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, hhmm, leftWord } from "../lib/time.ts";
@@ -96,7 +97,7 @@ const toWord = (def: FactoryDef, to: string) => def.posts[to]?.title ?? to;
 const whereWord = (def: FactoryDef, t: Ticket) => (t.to ? toWord(def, t.to) : "бэклог");
 const old = (a: Ticket, b: Ticket) => a.since - b.since;
 
-type View = { f: FactoryState; tickets: Ticket[]; open: (t: Ticket) => void };
+type View = { f: FactoryState; tickets: Ticket[]; more: Tickets["more"]; open: (t: Ticket) => void };
 
 export function Factory() {
   const { project, tab: named } = useParams();
@@ -114,15 +115,15 @@ export function Factory() {
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
   const one = useCall(factoryGet, project ? { project } : null, { refetch: REFETCH });
-  const list = useCall(ticketList, project ? { project } : null, { refetch: REFETCH });
-  const f = one.data?.factory, tickets = list.data?.tickets ?? [];
+  const list = useTickets(project ?? null, REFETCH);
+  const f = one.data?.factory, tickets = list.tickets;
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
 
   if (all.error) return <Failed error={all.error} retry={() => void all.refetch()} />;
   if (project && (one.error || list.error)) return <Failed error={one.error ?? list.error} retry={() => void (one.refetch(), list.refetch())} />;
-  if (!f || !project) return <div className="hole">{all.data && !have.length ? "Фабрик нет: ни у одного проекта нет определения." : null}</div>;
+  if (!f || !project || !list.ready) return <div className="hole">{all.data && !have.length ? "Фабрик нет: ни у одного проекта нет определения." : null}</div>;
 
-  const view: View = { f, tickets, open: (t) => go(ticketPath(project, t.id)) };
+  const view: View = { f, tickets, more: list.more, open: (t) => go(ticketPath(project, t.id)) };
   return (
     <div className="scroll">
       <div className="page factory">
@@ -243,7 +244,7 @@ function Floor({ f, tickets, open }: View) {
 }
 
 /** «Бэклог» — тикеты до и после работы: слева без исполнителя, старые первыми; справа закрытые по дням, свежие выше. */
-function Backlog({ f, tickets, open }: View) {
+function Backlog({ f, tickets, more, open }: View) {
   const def = f.def;
   const backlog = tickets.filter((t) => t.state !== "done" && !t.to).sort(old);
   const closed = tickets.filter((t) => t.state === "done").sort((a, b) => b.moved - a.moved);
@@ -253,6 +254,7 @@ function Backlog({ f, tickets, open }: View) {
         {backlog.length > 0
           ? <div className="ffloor flist">{backlog.map((t) => <TicketRow key={t.id} t={t} sub={`от ${byWord(t.by)}`} onOpen={() => open(t)} />)}</div>
           : <div className="fnone">Тикетов без исполнителя нет</div>}
+        {more.open > 0 && <div className="fnone" data-more="open">не вошло открытых: {more.open}</div>}
       </section>
       <section aria-label="Закрытые" className="fdays">
         {closed.length > 0
@@ -265,6 +267,7 @@ function Backlog({ f, tickets, open }: View) {
             </div>
           ))
           : <div className="fnone">Закрытых нет</div>}
+        {more.done > 0 && <div className="fnone" data-more="done">ещё {more.done} раньше</div>}
       </section>
     </div>
   );

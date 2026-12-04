@@ -56,6 +56,22 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
 
 describe("«Фабрика»", () => {
+  // чьё: тикет pmx6r0757-102 программы «качество по модулям» — список служб несёт не больше 500 строк: весь проект одним списком терял старые открытые
+  it("тикеты экран спрашивает по состоянию, а не весь проект; что в ответ не вошло, называет числом", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    const spy = vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const got = await call(def, input, o);
+      return def === ticketList && input.state === "done" ? { ...(got as object), more: 6417 } : got;
+    }) as never);
+    open("/factory/infra/backlog");
+    await waitFor(() => expect(ids(screen.getByLabelText("Закрытые"))).toEqual(["infra-35", "infra-34", "infra-33"]));
+    const asked = spy.mock.calls.filter((c) => c[0] === ticketList).map((c) => c[1] as { project?: string; state?: string });
+    expect(asked.every((i) => i.project === "infra" && i.state !== undefined)).toBe(true);
+    expect([...new Set(asked.map((i) => i.state))].sort()).toEqual(["done", "ready", "stop", "wait", "work"]);
+    expect(within(screen.getByLabelText("Закрытые")).getByText("ещё 6417 раньше")).toBeTruthy();
+    expect(document.querySelector('[data-more="open"]')).toBeNull();
+  });
+
   it("цех показывает тикеты в дорожках постов и сессий по позывному; вставший — и блоком «Нужен человек»; входы — своей вкладкой", async () => {
     open("/factory");
     // без проекта в адресе экран сам встаёт на проект с определением: их называет служба одним ответом
