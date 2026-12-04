@@ -16,7 +16,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, fetched, findModels, GEMINI, isAccount, keysLimits, keysList, keysModels, keysValue, LIMIT_WORD, MACHINE_RULES, READ_MS, Refusal, sessionHistory, ticketNew, type Account as AccountOut, type AccountKind, type Model, type Offer, type Protocol, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
 import { channelOf, channelsOf, choose, closed, FABLE, FIVE, isOff, ladder, nextReset, open, read, refusalHeaders, routed as inRoute, shown, steer, useOf, WEEK, type Account, type Ask, type Candidate, type Route as Reach } from "./limits.ts";
@@ -545,10 +545,12 @@ export function make(): Module {
     const token = tokens.get(name);
     if (!token || stopping) return;
     const t = now();
-    const res = await limit(fetch(`${(bases.get(name) ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${token}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) }), PROBE_MS, `Antigravity не ответил о квоте за ${PROBE_MS / 1000} с`);
-    if (res.status === 401) return void tokenRefused(name, undefined);
-    if (!res.ok) throw new Error(`Antigravity ответил о квоте ${res.status}`);
-    const j = (await res.json()) as { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
+    type Quota = { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
+    // предел — на весь запрос вместе с телом; к пределу и после ответа запрос снят
+    const { status, body: j } = await fetched(fetch, `${(bases.get(name) ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${token}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) },
+      async (res) => ({ status: res.status, body: res.ok ? ((await res.json()) as Quota) : undefined }), PROBE_MS, `Antigravity не ответил о квоте за ${PROBE_MS / 1000} с`, host.clock);
+    if (status === 401) return void tokenRefused(name, undefined);
+    if (!j) throw new Error(`Antigravity ответил о квоте ${status}`);
     const fresh: Record<string, { used: number; resets: number; at: number }> = {};
     for (const b of (j.groups ?? []).flatMap((g) => g.buckets ?? [])) {
       if (typeof b.bucketId !== "string" || typeof b.remainingFraction !== "number") continue;
