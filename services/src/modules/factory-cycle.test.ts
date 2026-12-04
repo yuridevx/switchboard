@@ -6,6 +6,7 @@ import type { Outside } from "../env.ts";
 import { appliedFleet } from "../../test/factory.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { drop, list } from "./clock/clock.ts";
+import { event as raised } from "./factory/factory.ts";
 
 const POST = (extra: Record<string, unknown> = {}) => ({ at: "@laptop", cwd: "~/work/post", key: "claude", model: "claude-opus-5-5", for: "1d", ...extra });
 const MEASURE = { at: "@laptop", run: "node measure.mjs red-main --since {since}", for: "60s" };
@@ -48,6 +49,15 @@ async function set(s: Stand, callsign: string, ticket: string, fields: Record<st
   return !r.ok && r.error === "unread" ? as(s, callsign, "ticket.set", { ticket, ...fields }) : r;
 }
 const event = async (s: Stand, on: string, text: string) => ((await s.ask("ticket.new", { project: "site", on, text })).result as { id: string }).id;
+/** Работа темы с оценкой, доведённая до первого этапа: она начинается с суда, круг 0; судья вернул её на find — круг 1. */
+async function work(s: Stand, on: string, text: string): Promise<string> {
+  const w = await event(s, on, text);
+  expect(await one(s, w)).toMatchObject({ state: "work", session: "analyst@laptop", stage: "accept", round: 0 });
+  expect(await set(s, "analyst@laptop", w, { verdict: "back", stage: "find", note: "Мера: 1" })).toMatchObject({ ok: true });
+  return w;
+}
+/** Открытые тикеты-голоса совета, старшие первыми. */
+const votes = async (s: Stand) => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets.filter((t) => t.title.startsWith("Голос:") && t.state !== "done").reverse();
 /** Машина отвечает на запуск команды: код выхода и вывод. */
 function checks(s: Stand, code: number, out = ""): void {
   s.state.answer = (f) => (f.id ? ok(f.id, f.type === "shell.run" ? { run: "r1", state: code ? "failed" : "done", code, out, started: 1, ms: 840 } : { got: f.type }) : null);
@@ -69,9 +79,9 @@ describe("фабрика: работа темы идёт по этапам ци�
   // эталон 80 — чьё: слово пользователя 4 дек. (дизайн «работа — тема одним циклом»: «да на все, режь на тикеты»)
   it("80 · «сдал» роли — следующий этап: тот же пост — та же сессия, другой — его очередь, последний — закрыта; сон на кусках и итог первого куска — тот же этап; выдача называет этап, круг, задание и итог прошлого", async () => {
     const { s } = await appliedFleet(def());
-    const w = await event(s, "dups", "дубль разбора ключа в двух модулях");
+    const w = await work(s, "dups", "дубль разбора ключа в двух модулях");
     expect(await one(s, w)).toMatchObject({ state: "work", to: "dev", session: "dev@laptop", stage: "find", round: 1 });
-    expect(gives(s, w)[0]!.text).toContain("Этап 1 из 3 — Поиск проблем (find), круг 1 из 3.\nСведи симптомы к причинам.");
+    expect(gives(s, w).at(-1)!.text).toContain("Этап 1 из 3 — Поиск проблем (find), круг 1 из 3.\nСведи симптомы к причинам.");
     await event(s, "dups", "второй симптом: дубль срока");
     // «сдал» первого этапа: работа не закрыта — следующий этап у того же поста и той же сессии, время входа новое
     const entered = (await one(s, w)).entered!;
@@ -106,7 +116,7 @@ describe("фабрика: работа темы идёт по этапам ци�
   // эталон 81 — чьё: слово пользователя 4 дек. (дизайн «работа — тема одним циклом»: возврат — следующий круг той же работы, предел кругов)
   it("81 · «вернул» роли — этап возврата и круг + 1; названный этап — только строго более ранний; rounds 3: два возврата идут, третий — «стоп»; исполнителя и предмет работе не меняют", async () => {
     const { s } = await appliedFleet(def());
-    const w = await event(s, "dups", "дубль");
+    const w = await work(s, "dups", "дубль");
     // работа всегда у поста этапа
     expect(await s.ask("ticket.set", { ticket: w, to: "coders" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("ticket.set", { ticket: w, key: "code/host" })).toMatchObject({ ok: false, error: "bad_input" });
@@ -141,7 +151,7 @@ describe("фабрика: работа темы идёт по этапам ци�
   // эталон 82 — чьё: слово пользователя 4 дек. (дизайн: возврат от машины остаётся внутри этапа, счётчик свой)
   it("82 · возврат от машины — этап и круг те же: проверка поста перед «сдал» и замечания проверяющих; чистый итог проверяющих — следующий этап; счётчик возвратов обнуляется на переходе", async () => {
     const { s } = await appliedFleet(def((d) => void d.on.push({ name: "eye", when: "done", to: "eye", posts: ["dev"], text: "Прочитай итог этапа." })));
-    const w = await event(s, "dups", "дубль");
+    const w = await work(s, "dups", "дубль");
     // проверка поста не прошла: тикет остался у сессии, этап и круг те же
     expect(await s.ask("ticket.set", { ticket: w, verdict: "back", note: "проверка «npm test» не прошла: код 1" }, "klaptop")).toMatchObject({ ok: true, result: { state: "work" } });
     expect(await one(s, w)).toMatchObject({ state: "work", stage: "find", round: 1, returns: 1 });
@@ -163,10 +173,10 @@ describe("фабрика: работа темы идёт по этапам ци�
   // эталон 83 — чьё: слово пользователя 4 дек. (дизайн: копии определения у тикета нет) и правило «данные флота меняются — без слепков»
   it("83 · новое определение: работа, чьего этапа больше нет, встаёт с причиной; у этапа другой пост — работа, которую не ведёт сессия, уходит ему", async () => {
     const { s, file } = await appliedFleet(def((d) => void d.on.push({ name: "docs", cycle: "work" })));
-    const gone = await event(s, "dups", "дубль");
+    const gone = await work(s, "dups", "дубль");
     await set(s, "dev@laptop", gone, { verdict: "done" });
     await set(s, "dev@laptop", gone, { in: "1d" });
-    const moved = await event(s, "docs", "дизайн разошёлся с кодом");
+    const moved = await work(s, "docs", "дизайн разошёлся с кодом");
     expect(await one(s, moved)).toMatchObject({ state: "work", session: "dev@laptop", stage: "find" });
     await set(s, "dev@laptop", moved, { in: "1d" });
     // dups получает цикл без этапа build; у этапа find цикла work — пост coders
@@ -289,6 +299,123 @@ describe("фабрика: этап-проверка и срок темы", () =>
     expect(closed.state).toBe("done");
     await ring(s, "tests");
     expect(measured().at(-1)).toBe(`node measure.mjs red-main --since ${closed.moved}`);
+    await finish(s);
+  });
+});
+
+describe("фабрика: этап-совет, мера-оценка и внешний симптом", () => {
+  const COUNCIL = (d: typeof DEF) => {
+    Object.assign(d.posts, { neon: POST(), astra: POST(), fable: POST() });
+    (d.cycles as Record<string, unknown>).agreed = { rounds: 3, stages: [
+      { name: "design", post: "dev" },
+      { name: "agree", title: "Совет", council: { posts: ["neon", "astra", "fable"], pass: 2 }, back: "design", text: "Решает ли дизайн причину самым простым способом?" },
+      { name: "build", post: "coders" },
+      { name: "check", check: true, in: "1h" },
+    ] };
+    d.on.push({ name: "flaky", title: "Работа: мигающие тесты", cycle: "agreed", check: MEASURE });
+  };
+  const NO = [{ at: "дизайн, шаг 2", text: "вторая очередь рядом с первой: сведи к одной" }];
+
+  // эталон 86 — чьё: слово пользователя 4 дек. (дизайн «работа — тема одним циклом»: голоса совета считает фабрика по договору проверяющих)
+  it("86 · совет 2 из 3: работа ждёт все голоса; два «за» — вперёд; меньше порога — назад с замечаниями, круг + 1; снятый голос — не «за»; голос встал — работа встаёт", async () => {
+    const { s } = await appliedFleet(def(COUNCIL));
+    const w = await event(s, "flaky", "мигает шаг «расход»");
+    expect(await set(s, "dev@laptop", w, { verdict: "done", note: "дизайн: один счёт на ответ" })).toMatchObject({ ok: true, result: { state: "wait" } });
+    // работа на этапе-совете спит без исполнителя; каждому посту совета — тикет-голос с текстом работы, итогом прошлого этапа и вопросом этапа
+    const at = await one(s, w);
+    expect(at).toMatchObject({ state: "wait", stage: "agree", round: 1 });
+    expect(at).not.toHaveProperty("to");
+    let [a, b, c] = await votes(s);
+    expect([a, b, c].map((v) => [v!.to, v!.session, v!.state])).toEqual([["neon", "neon@laptop", "work"], ["astra", "astra@laptop", "work"], ["fable", "fable@laptop", "work"]]);
+    expect(at.after).toEqual([a!.id, b!.id, c!.id]);
+    const ballot = gives(s, a!.id)[0]!.text as string;
+    expect(ballot).toContain("мигает шаг «расход»");
+    expect(ballot).toContain("Итог прошлого этапа — сдан: дизайн: один счёт на ответ");
+    expect(ballot).toContain("Вопрос этапа Совет: Решает ли дизайн причину самым простым способом?");
+    // работу совета не будят и не усыпляют: её двигают голоса
+    expect(await s.ask("ticket.set", { ticket: w, resume: true })).toMatchObject({ ok: false, error: "bad_state" });
+    // первый «против» работу не возвращает: ждут всех
+    expect(await set(s, "neon@laptop", a!.id, { verdict: "done", problems: NO })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(await one(s, w)).toMatchObject({ state: "wait", stage: "agree", after: [b!.id, c!.id] });
+    await set(s, "astra@laptop", b!.id, { verdict: "done", note: "да" });
+    expect(await one(s, w)).toMatchObject({ state: "wait", stage: "agree" });
+    // два «за» из трёх — вперёд, круг тот же
+    await set(s, "fable@laptop", c!.id, { verdict: "done" });
+    const built = await one(s, w);
+    expect(built).toMatchObject({ state: "work", to: "coders", stage: "build", round: 1 });
+    expect(built.notes!.map((n) => n.text)).toContain("совет: «за» 2 из 3, порог 2");
+    // круг 2: снятый голос — не «за»: «за» одно — назад на этап возврата, замечания «против» лежат в работе
+    await set(s, "coders@laptop", w, { verdict: "back", stage: "design", note: "дизайн не собрать" });
+    await set(s, "dev@laptop", w, { verdict: "done", note: "дизайн 2" });
+    [a, b, c] = await votes(s);
+    await set(s, "neon@laptop", a!.id, { verdict: "done" });
+    expect(await s.ask("ticket.set", { ticket: b!.id, drop: true })).toMatchObject({ ok: true });
+    await set(s, "fable@laptop", c!.id, { verdict: "done", problems: NO });
+    const back = await one(s, w);
+    expect(back).toMatchObject({ state: "work", to: "dev", session: "dev@laptop", stage: "design", round: 3 });
+    expect(back.notes!.map((n) => n.text)).toContain("совет: «за» 1 из 3, порог 2");
+    expect(gives(s, w).at(-1)!.text).toContain("вторая очередь рядом с первой: сведи к одной");
+    // круг 3: голос встал — работа встаёт с причиной
+    await set(s, "dev@laptop", w, { verdict: "done", note: "дизайн 3" });
+    [a] = await votes(s);
+    await set(s, "neon@laptop", a!.id, { verdict: "stop", note: "нет доступа к коду" });
+    expect(await one(s, w)).toMatchObject({ state: "stop", stage: "agree", round: 3, why: `голос ${a!.id} встал` });
+    // замечания несёт только проверка и голос совета
+    const plain = ((await s.ask("ticket.new", { project: "site", to: "coders", title: "Дело" })).result as { id: string }).id;
+    expect(await set(s, "coders@laptop", plain, { verdict: "done", problems: NO })).toMatchObject({ ok: false, error: "bad_input" });
+    await finish(s);
+  });
+
+  // эталон 87 — чьё: слово пользователя 4 дек. (дизайн: работа темы с оценкой начинается с последнего этапа; первая находка круга не тратит)
+  it("87 · мера-оценка: срок и симптом заводят работу на последнем этапе, круг 0; «за» судьи — закрыта; «против» — этап возврата, круг 1; работа открыта — срок молчит", async () => {
+    const { s } = await appliedFleet(def((d) => void Object.assign(d.on[0]!, { every: "6h" })));
+    const open = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets.filter((t) => t.on === "dups");
+    // соседняя тема tests с мерой-командой в эти же сроки зелёная: её работа не занимает пост dev
+    checks(s, 0);
+    await ring(s, "dups");
+    const [first] = await open();
+    expect(first).toMatchObject({ state: "work", to: "analyst", session: "analyst@laptop", stage: "accept", round: 0, by: ".factory" });
+    expect(gives(s, first!.id)[0]!.text).toContain("Число групп мажорных дубликатов.");
+    // работа открыта: срок не заводит ни тикета, ни заметки
+    await ring(s, "dups");
+    expect(await open()).toHaveLength(1);
+    expect((await one(s, first!.id)).notes).toEqual([]);
+    // «за» судьи: цель рубрики достигнута — работа закрыта, круг не начат
+    expect(await set(s, "analyst@laptop", first!.id, { verdict: "done", note: "Мера: 0" })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(await one(s, first!.id)).toMatchObject({ state: "done", stage: "accept", round: 0 });
+    // следующий срок — новая работа с новым номером; «против» — этап возврата, круг 1
+    await ring(s, "dups");
+    const second = (await open()).find((t) => t.state !== "done")!;
+    expect(second.id).not.toBe(first!.id);
+    await set(s, "analyst@laptop", second.id, { verdict: "back", note: "Мера: 2" });
+    expect(await one(s, second.id)).toMatchObject({ state: "work", to: "dev", stage: "build", round: 1 });
+    await s.ask("ticket.set", { ticket: second.id, drop: true });
+    // симптом тоже начинает с суда
+    const w = await event(s, "dups", "дубль срока");
+    expect(await one(s, w)).toMatchObject({ state: "work", session: "analyst@laptop", stage: "accept", round: 0 });
+    await finish(s);
+  });
+
+  // эталон 88 — чьё: слово пользователя 4 дек. (дизайн: внешний симптом на последнем этапе — этап возврата без расхода круга)
+  it("88 · внешний симптом на последнем этапе у роли — этап возврата, круг тот же, «за» судьи работу не закрывает; событие самого исполнителя этапа и симптом на раннем этапе — только заметка", async () => {
+    const { s } = await appliedFleet(def());
+    const w = await work(s, "dups", "дубль");
+    // ранний этап: симптом — заметка
+    await event(s, "dups", "ещё дубль");
+    expect(await one(s, w)).toMatchObject({ state: "work", stage: "find", round: 1 });
+    await set(s, "dev@laptop", w, { verdict: "done" });
+    await set(s, "dev@laptop", w, { verdict: "done" });
+    expect(await one(s, w)).toMatchObject({ state: "work", session: "analyst@laptop", stage: "accept", round: 1 });
+    // событие, вызванное самим судьёй (его действие в службе документов), внешним не считается
+    await raised(s.env, outside(s), s.fleet, { project: "site", rule: "dups", source: "name", by: ".docs", cause: "analyst@laptop", text: "секция сведена", trace: "t-own" });
+    expect(await one(s, w)).toMatchObject({ state: "work", session: "analyst@laptop", stage: "accept", round: 1 });
+    // внешний симптом: работа уходит на этап возврата, круг не потрачен; «сдал» судьи её уже не закрывает
+    await raised(s.env, outside(s), s.fleet, { project: "site", rule: "dups", source: "name", by: ".docs", cause: "dev@laptop", text: "секция нарушена: дубль вернулся", trace: "t-out" });
+    const back = await one(s, w);
+    expect(back).toMatchObject({ state: "work", to: "dev", session: "dev@laptop", stage: "build", round: 1 });
+    expect(gives(s, w).at(-1)!.text).toContain("секция нарушена: дубль вернулся");
+    expect(await set(s, "analyst@laptop", w, { verdict: "done", note: "Мера: 0" })).toMatchObject({ ok: false });
+    expect(await one(s, w)).toMatchObject({ state: "work", stage: "build", round: 1 });
     await finish(s);
   });
 });
