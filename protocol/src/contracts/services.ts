@@ -9,10 +9,17 @@ import { Plan, ProgramName, Serial } from "../wire.ts";
 /* ===== Выпуски (builds) ===== */
 
 /** Файл сборки. Файл части машины (сборка с частями) называет ещё отпечаток кода части (print) и сборку, в которой он собран (build):
- *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, которые нужны части host.
- *  Имя говорит, чей файл: host.tgz — часть host, keeper-<ос>-<процессор>[.exe] — часть keeper под свою систему. */
+ *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, на которых часть работает.
+ *  Имя говорит, чей файл: <часть>.tgz — архив части, которую Keeper ведёт процессом, keeper-<ос>-<процессор>[.exe] — часть keeper под
+ *  свою систему. */
 export const BuildFile = z.object({ name: z.string(), sha256: Hash, size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
 export type BuildFile = z.infer<typeof BuildFile>;
+/** Часть машины, чей это файл сборки: keeper-… — keeper; архив <часть>.tgz, который называет свои программы, — эта часть. Архив без
+ *  программ запустить не на чем — частью плана он не называется (посредник сборок до того, как каталог стал класть его в план). */
+export const partOf = (f: Pick<BuildFile, "name" | "needs">): string | undefined =>
+  f.name.startsWith("keeper-") ? "keeper" : f.name.endsWith(".tgz") && f.needs ? f.name.slice(0, -".tgz".length) : undefined;
+/** Слово сбоя части в журнале флота: его пишет машина с причиной, по нему зовут админов и кончают ожидание выкладки. */
+export const failWord = (part: string): string => part + ".failed";
 /** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
 export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Hash, size: z.number() });
 export type BuildProgram = z.infer<typeof BuildProgram>;

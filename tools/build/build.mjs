@@ -68,8 +68,8 @@ const packedPart = (name, title, bundle) => () => {
   return path.join(out, name + ".tgz");
 };
 part("host.tgz", print.host, { needs }, packedPart("host", "Host", hostBundle(root)));
-// посредник работает на том же Node, что Host; в план машины его файл встанет, когда служба машины научится вести вторую часть
-part("proxy.tgz", print.proxy, {}, packedPart("proxy", "Посредник", proxyBundle(root)));
+// посредник работает на том же Node, что Host, под тем же держателем: других программ ему не нужно
+part("proxy.tgz", print.proxy, { needs: needs.filter((n) => ["node", "holder"].includes(n.name)) }, packedPart("proxy", "Посредник", proxyBundle(root)));
 for (const platform of platforms) {
   part(keeperName(platform), print.keeper, {}, () => {
     const file = path.join(out, keeperName(platform));
