@@ -110,6 +110,28 @@ describe("копия своей памятью харнеса", () => {
     expect(recordsOf(st, T).map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
+  // чьё: тикет pmx6r0757-223 (hostcore-session-10) — очищенный разговор копии не возвращается
+  it("копия → очистка → остановка до первого хода → запуск: разговор пустой, не копия снова", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    await talk(st, ["Почини меню"]);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    const copy = st.kernel.sessions.get("copy@laptop")!;
+    expect(st.sdk.last("copy@laptop")!.options).toMatchObject({ resume: s.rec.sessionId, forkSession: true });
+    // /clear: харнес начал свой разговор заново
+    const fresh = "11111111-2222-4333-8444-555555555555";
+    st.proc("copy@laptop").send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
+    await until(() => copy.rec.sessionId === fresh, "новый разговор харнеса в записи");
+    // до первого хода файла нового разговора у харнеса нет
+    (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionInfo" ? undefined : name === "getSessionMessages" ? [] : {}) });
+    expect((await st.request("session.stop", { to: "copy@laptop" }, PULT)).ok).toBe(true);
+    expect((await st.request("session.start", { to: "copy@laptop" }, PULT)).ok).toBe(true);
+    await until(() => copy.state === "idle" && st!.sdk.of("copy@laptop").length === 2, "копия запущена снова");
+    const options = st.sdk.last("copy@laptop")!.options as Record<string, unknown>;
+    expect([options.sessionId, options.resume, options.forkSession]).toEqual([fresh, undefined, undefined]);
+    expect(copy.rec.fork).toBeUndefined();
+  });
+
   // чьё: код — копия целиком: имя источника с первым свободным номером, если не названо (sessions.ts, openFrom)
   it("копия целиком: имя источника с номером, отметка «из разговора T» без места, память — вся", async () => {
     st = await stand({ modules: [chat()] });

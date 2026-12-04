@@ -646,9 +646,9 @@ export class Kernel {
         if (!page.more || !page.records.length) break;
         before = page.records[0]!.seq;
       }
-      const tail = this.talk.after(talk, head.at(-1)?.seq ?? 0);
-      if (!tail && !head.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
-      records = [...head, ...(tail ?? [])];
+      const tail = this.talk.tail(talk, head.at(-1)?.seq ?? 0);
+      if (!tail.length && !head.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
+      records = [...head, ...tail];
     }
     const shown = visible(upto === undefined ? records : records.filter((r) => r.seq <= upto));
     const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);

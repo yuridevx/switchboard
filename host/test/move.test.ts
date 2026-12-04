@@ -251,6 +251,25 @@ describe("эталон 27 «Открытие досылает очередь»: 
     expect(marksOf(s.rec.talk)).toHaveLength(1);
   });
 
+  // чьё: тикет pmx6r0757-223 (hostcore-kernel-12) — потеря ходов не молчит
+  it("история флота кончается записью 2, на машине записи с 4 — отказ словом с номерами, прежний харнес не тронут; хвоста на машине нет — перевод проходит", async () => {
+    await olderFleet();
+    const s = st!.kernel.sessions.get(CS)!;
+    // история флота отдала всё, что у неё есть, а машина хвоста ещё не писала: хвост пустой
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head(), more: false });
+    expect(await st!.kernel.past("t-old")).toMatchObject({ text: expect.stringContaining("ГРАНАТ") });
+    await told("Продолжаем");
+    await st!.turn(CS, [answer("a4", [{ type: "text", text: "На машине: ответ" }])]);
+    expect(recordsOf("t-old").map((x) => x.seq)).toEqual([4, 5, 6]);
+    // запись 3 не дошла до истории и на машине её нет
+    st!.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: head().slice(0, 2), more: false });
+    const r = await st!.request("session.update", { to: CS, patch: GEMINI }, PULT);
+    expect(r).toMatchObject({ ok: false, error: "talk_gap" });
+    expect(r.why).toMatch(/записью 2.*следующая — 4.*записей 3–3/);
+    expect([shut(), st!.holders.agys.has(CS)]).toEqual([0, false]);
+    expect(s.rec.spec).toMatchObject(CLAUDE);
+  });
+
   // чьё: устав — «у всех операций должен быть лимит» (слово пользователя 2 нояб.)
   it("история отвечает «есть ещё» без конца — отказ timeout за общий предел чтения; прежний харнес не тронут", async () => {
     await olderFleet();
