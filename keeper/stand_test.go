@@ -44,17 +44,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv("KEEPER_TEST_CHILD") == "1" && len(os.Args) > 1 {
 		// программа holder плана стенда — этот тестовый файл под её именем: аргументы — как у программы держателя
 		me, _ := os.Executable()
-		program := filepath.Base(me) == exe("holder")
-		if program || os.Args[1] == "hold" {
+		if filepath.Base(me) == exe("holder") {
 			if d, err := time.ParseDuration(os.Getenv("KEEPER_TEST_OWNER_WAIT")); err == nil {
 				setOwnerWait(d)
 			}
 			holderProbes()
-			if program {
-				os.Exit(hold.Run(os.Args[1:]))
-			}
-			main()
-			return
+			os.Exit(hold.Run(os.Args[1:]))
 		}
 		switch a := os.Args[1]; {
 		case a == "run":
@@ -88,6 +83,7 @@ func TestMain(m *testing.M) {
 	fast.group = group
 	code := m.Run()
 	drop()
+	os.RemoveAll(filepath.Dir(holderFile()))
 	os.Exit(code)
 }
 
@@ -1446,10 +1442,23 @@ func holdApp(t *testing.T, home, id, owner string, env ...string) (heldFile, <-c
 	return h, exited
 }
 
+// holderFile — программа держателя стенда: этот тестовый файл под именем программы holder, в своей папке; копия одна на прогон.
+var holderFile = sync.OnceValue(func() string {
+	dir, err := os.MkdirTemp("", "sb-holder-")
+	if err != nil {
+		panic(err)
+	}
+	p := filepath.Join(dir, exe("holder"))
+	if err := copyFile(p, self()); err != nil {
+		panic(err)
+	}
+	return p
+})
+
 // holdWith — держатель с fakeApp и своими флагами; строки о себе нет — запись пустая, слова держателя — в его stderr.
 func holdWith(t *testing.T, home string, flags []string, env ...string) (heldFile, <-chan struct{}, func() string) {
 	t.Helper()
-	cmd := exec.Command(self(), append(append([]string{"hold"}, flags...), "--", self(), "app", "--pass", testKey)...)
+	cmd := exec.Command(holderFile(), append(flags, "--", self(), "app", "--pass", testKey)...)
 	cmd.Env = append(append(os.Environ(), "SB_HOME="+home, "SB_FLEET=home", "SB_MACHINE=win"), env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
