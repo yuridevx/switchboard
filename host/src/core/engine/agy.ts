@@ -10,7 +10,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 import { AGY, ANTIGRAVITY, attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
 import { formed, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
@@ -110,27 +109,45 @@ function outputOf(u: { rawOutput?: unknown; content?: Array<{ content?: { type?:
   return text || (raw === undefined ? "" : JSON.stringify(raw));
 }
 
-/** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента. */
-function connect(hold: Hold, on: { note(method: string, params: any): void; ask(method: string, params: any): Promise<unknown>; orphan(reply: { result?: any; error?: { message?: unknown } }): void }) {
+/** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента. Строка вывода — кусок держателя
+ *  с номером: разбор строки идёт сразу, в отводе, и всё, что строка породила, шаг называет её номером. on.line — до разбора строки
+ *  (false — кусок пришёл повторно и разбору не подлежит), on.done — после него. */
+function connect(hold: Hold, on: {
+  note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>; orphan(reply: { result?: any; error?: { message?: unknown } }): void;
+  line(unit: number, asks: boolean): boolean; done(unit: number): void;
+  /** ответ на запрос агента из куска unit уходит строкой ввода seq — до отправки */
+  answer(unit: number, seq: number): void;
+  /** строка с сообщением ввода id уходит под номером seq — до отправки */
+  mark(id: string, seq: number): void;
+}) {
+  /** ответ на запрос: обещанием — тому, кто ждёт вне разбора строки, или сразу, в разборе строки (now): его записи несут номер куска */
   const waits = new Map<string, { done(v: any): void; fail(e: Error): void }>();
   // номера запросов — со своей меткой соединения: процесс, переживший подмену Host, ещё ответит на запрос прежнего Host, и его номер
   // не должен совпасть с ждущим запросом нынешнего. Строковые номера agy возвращает как есть (опыт 3 дек. 2026, agy 1.5.22)
   const mark = randomUUID().slice(0, 8);
-  const decoder = new StringDecoder("utf8");
-  let n = 0, buf = "";
-  const send = (m: unknown) => void hold.stdin.write(JSON.stringify(m) + "\n");
-  hold.stdout.on("data", (d: Buffer) => {
-    buf += decoder.write(d);
-    for (let at = buf.indexOf("\n"); at >= 0; at = buf.indexOf("\n")) {
-      const line = buf.slice(0, at).trim();
-      buf = buf.slice(at + 1);
-      let m: any;
-      try {
-        m = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (m.method && m.id !== undefined) void on.ask(m.method, m.params).then((result) => send({ jsonrpc: "2.0", id: m.id, result }), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }));
+  let n = 0;
+  /** строки ввода по порядку записи: кусок запроса агента, на который строка отвечает, или сообщение ввода, которое она несёт, — либо
+   *  ничего. Шлюз держателя идёт тем же порядком */
+  const outbox: Array<number | string | undefined> = [];
+  const send = (m: unknown, of?: number | string) => {
+    outbox.push(of);
+    hold.stdin.write(JSON.stringify(m) + "\n");
+  };
+  hold.gate = async (seq) => {
+    const of = outbox.shift();
+    if (typeof of === "number") on.answer(of, seq);
+    else if (of !== undefined) on.mark(of, seq);
+  };
+  hold.onUnit = (seq, bytes) => {
+    let m: any;
+    try {
+      m = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
+    } catch {
+      m = undefined;
+    }
+    const asks = !!m?.method && m.id !== undefined;
+    if (on.line(seq, asks) && m) {
+      if (asks) void on.ask(m.method, m.params, seq).then((result) => send({ jsonrpc: "2.0", id: m.id, result }, seq), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }, seq));
       else if (m.method) on.note(m.method, m.params);
       else if (waits.has(m.id)) {
         const w = waits.get(m.id)!;
@@ -140,11 +157,17 @@ function connect(hold: Hold, on: { note(method: string, params: any): void; ask(
         // ответ на запрос прежнего Host: процесс пережил его подмену посреди хода
       } else if (m.result || m.error) on.orphan(m);
     }
-  });
+    on.done(seq);
+    // строку разобрал отвод: в stdout она не идёт
+    return false;
+  };
   // процесса больше нет — ждать ответа некому
   void hold.exited.then(() => { for (const w of waits.values()) w.fail(new Error("процесс agy вышел")); waits.clear(); });
+  const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); };
   return {
-    call: (method: string, params: unknown) => new Promise<any>((done, fail) => { const id = `${mark}:${++n}`; waits.set(id, { done, fail }); send({ jsonrpc: "2.0", id, method, params }); }),
+    call: (method: string, params: unknown) => new Promise<any>((done, fail) => ask(method, params, { done, fail })),
+    /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт */
+    now: ask,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
   };
 }
@@ -188,7 +211,23 @@ export function agyEngine(a: AgyOpts): Engine {
       const queue: Step[] = [];
       let wake = () => {};
       let over = false;
-      const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...s }); wake(); };
+      /** кусок вывода, который сейчас разбирается: шаги из его разбора несут его номер; 0 — шаг не из куска */
+      let unit = 0;
+      const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...(unit ? { seq: unit } : {}), ...s }); wake(); };
+      /** последний разобранный кусок и последний, названный ядру обработанным */
+      let read = 0, told = 0;
+      /** Граница: в памяти движка нет частей ответа, не ставших записью, и нет открытого вопроса агента — всё прочитанное сохранено
+       *  записями. Только до неё куски называются обработанными: повтор с границы даёт те же записи. Открытый вопрос кусок запроса
+       *  держит неподтверждённым — после смены Host он придёт снова, и вопрос задаётся заново. */
+      const settle = () => {
+        if (read === told || parts.length || open.size) return;
+        told = read;
+        const last = queue.at(-1);
+        if (last && last.seq === read) last.upto = read;
+        else queue.push({ records: [], live: [], lines: [], upto: read }), wake();
+      };
+      /** куски с вопросом агента, на который Host ещё не ответил */
+      const open = new Set<number>();
       void hold.exited.then(() => { dropAsks(); over = true; wake(); free(); });
 
       /** свой разговор agy; у нового его называет session/new */
@@ -263,6 +302,22 @@ export function agyEngine(a: AgyOpts): Engine {
       }
 
       const conn = connect(hold, {
+        line(seq, asks) {
+          unit = seq;
+          // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся
+          return !(asks && o.answered(seq));
+        },
+        done(seq) {
+          unit = 0;
+          read = seq;
+          settle();
+        },
+        mark: (id, seq) => o.mark(id, seq),
+        answer(seq, line) {
+          o.answer(seq, line);
+          open.delete(seq);
+          settle();
+        },
         note(method, params) {
           if (method !== "session/update") return;
           const u = params?.update ?? {};
@@ -270,7 +325,8 @@ export function agyEngine(a: AgyOpts): Engine {
           else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") emit({ records: tool(u), moved: true });
         },
-        async ask(method, params) {
+        async ask(method, params, seq) {
+          open.add(seq);
           // вопрос о разрешении: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method !== "session/request_permission") throw new Error(`${method}: Host этого не умеет`);
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
@@ -307,7 +363,7 @@ export function agyEngine(a: AgyOpts): Engine {
         history = undefined;
         busy = true;
         emit({ taken: [m.id], state: "busy", moved: true });
-        conn.call("session/prompt", { sessionId: sid, prompt }).then((r) => finish(String(r?.stopReason ?? "error"), r?.usage), (e: Error) => finish("error", undefined, e.message));
+        conn.now("session/prompt", { sessionId: sid, prompt }, { done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage), fail: (e) => finish("error", undefined, e.message) }, m.id);
       }
 
       const opened = (async (): Promise<boolean> => {

@@ -206,13 +206,17 @@ export type Stand = {
 };
 
 /** Копия папки данных идущего Host — как её застал бы обрыв в этот момент. Базу снимает сама база (vacuum into): файл открытой базы
- *  не копируется. Единственное место, которое знает, как снять хранилище. */
+ *  не копируется. Обрыв посреди операции базы (шаг куска вывода: запись уже в файле разговора, операция не закрыта) — файл базы и её
+ *  журнал записи копией: незакрытую операцию база на копии не увидит, как после настоящего обрыва. Единственное место, которое
+ *  знает, как снять хранилище. */
 function snapshot(st: Stand): string {
   const to = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
   const store = join(st.home, "store");
   cpSync(st.home, to, { recursive: true, filter: (src) => src !== store });
   mkdirSync(join(to, "store"));
-  (st.kernel.disk as unknown as { db: { exec(sql: string): void } }).db.exec(`vacuum into '${join(to, "store", "host.db").replaceAll("'", "''")}'`);
+  const disk = st.kernel.disk as unknown as { db: { exec(sql: string): void }; inTx: boolean };
+  if (!disk.inTx) disk.db.exec(`vacuum into '${join(to, "store", "host.db").replaceAll("'", "''")}'`);
+  else for (const f of ["host.db", "host.db-wal"]) if (existsSync(join(store, f))) cpSync(join(store, f), join(to, "store", f));
   return to;
 }
 

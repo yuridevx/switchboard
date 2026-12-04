@@ -1,6 +1,7 @@
 // Держатели процессов сессий глазами Host: хозяин по договору держателя (protocol/src/wire.ts, комментарий «Держатель»). Кадры и их разбор —
 // только функциями договора. Ключ с номером протокола, приветствие за срок, вывод кусками с номерами и подтверждением, ввод целыми
-// строками с номерами после приветствия; выход — последняя нумерованная единица.
+// строками с номерами после приветствия; выход — последняя нумерованная единица. Курсор хранит ядро сессии: клиент получает его при
+// подключении и подтверждает только то, что ядро назвало обработанным (ack) — либо то, что обработал прежний Host, когда оно пришло снова.
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -19,8 +20,8 @@ export type HoldSeen = { id: string; pid?: number; file?: HoldFile; off?: { word
 export type HoldSpec = { id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> };
 export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; records(): HoldSeen[] };
 /** Выход процесса: кадр держателя или слова о том, что держателя нет. word — слово отказа держателя или договора; left — сколько процессов
- *  осталось в группе ОС после снятия. */
-export type Exit = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean; word?: string; left?: number };
+ *  осталось в группе ОС после снятия; seq — номер выхода у держателя: ядро подтверждает его (ack), когда сохранило выход. */
+export type Exit = { code: number | null; signal: string | null; stderr: string; os_stop?: boolean; word?: string; left?: number; seq?: number };
 /** Приветствие держателя глазами ядра: старт держателя, последний подтверждённый кусок вывода и последняя принятая строка ввода. */
 export type Hello = { start: number; acked: number; in: number };
 
@@ -56,8 +57,10 @@ export class Hold extends EventEmitter {
   readonly exited: Promise<Exit>;
   /** приветствие держателя; не пришло — обещание не исполняется, конец скажет exited */
   readonly hello: Promise<Hello>;
-  /** отвод кусков вывода: номер и байты, в порядке stdout */
-  onUnit: (seq: number, bytes: Uint8Array) => void = () => {};
+  /** то же приветствие — сразу, как пришло: куски вывода идут следом за ним, и их разбору оно уже нужно */
+  greet: Hello | undefined;
+  /** отвод кусков вывода: номер и байты, по порядку. false — кусок в stdout не идёт: его разобрал сам отвод либо его не надо показывать читателю stdout */
+  onUnit: (seq: number, bytes: Uint8Array) => void | false = () => {};
   /** шлюз ввода: строка с этим номером уйдёт держателю, только когда обещание исполнится — до этого ядро надёжно записывает номер при ней */
   gate: (seq: number, line: Uint8Array) => Promise<void> = async () => {};
   private greeted!: (h: Hello) => void;
@@ -74,6 +77,7 @@ export class Hold extends EventEmitter {
   /** номер выхода: по его подтверждению соединение закрывается */
   private exitSeq = 0;
   private clock: Clock;
+  /** курсор хозяина: последний обработанный кусок. До приветствия — тот, что дало ядро; дальше его двигает ack */
   private cursor: HoldCursor | undefined;
   private lost = "";
 
@@ -127,8 +131,6 @@ export class Hold extends EventEmitter {
       this.finish({ code: null, signal: null, stderr: `держатель пропал: ${this.lost || "соединение закрыто"}` });
     });
     let take: ReturnType<typeof holdReader> | undefined;
-    /** курсор хозяина: последний обработанный кусок */
-    let cur: HoldCursor = { start: 0, seen: 0 };
     const frames = holdFrames((type, data) => {
       if (this.over) return;
       if (type === F.refuse) return this.refuse(utf8(data), "держатель отказал");
@@ -138,31 +140,29 @@ export class Hold extends EventEmitter {
         const g = HoldGreet.safeParse(JSON.parse(utf8(data)));
         if (!g.success || g.data.proto !== HOLD.proto) return this.refuse("proto", `приветствие держателя не по договору: ${utf8(data)}`);
         if (g.data.pid !== f.pid || g.data.start !== f.start) return this.refuse("bad_key", `приветствие называет процесс ${g.data.pid} и старт ${g.data.start}, запись — ${f.pid} и ${f.start}`);
-        // КУРСОР В ПАМЯТИ — единственное место прежней семантики, его снимает поток 5: пока ядро сессии курсор не хранит, курсора между
-        // запусками Host нет, и клиент принимает подтверждённое держателем за обработанное (подтверждает он сам, отдав кусок в stdout — ниже)
-        const adopted = holdAdopt(this.cursor ?? { start: g.data.start, seen: g.data.acked }, g.data);
-        if (adopted === "lost") return this.refuse("lost", `держатель подтвердил вывод по кусок ${g.data.acked}, а курсор хозяина — ${this.cursor?.seen}: обработанное потеряно`, true);
-        cur = adopted;
+        const adopted = holdAdopt(this.cursor, g.data);
+        if (adopted === "lost") return this.refuse("lost", `держатель подтвердил вывод по кусок ${g.data.acked}, а курсор хозяина — ${this.cursor?.start === g.data.start ? this.cursor.seen : "нет"}: обработанное потеряно`, true);
+        this.cursor = adopted;
         take = holdReader(g.data.acked);
         this.in = g.data.in;
         for (const b of this.waiting.splice(0)) sock.write(b);
-        this.greeted({ start: g.data.start, acked: g.data.acked, in: g.data.in });
+        this.greet = { start: g.data.start, acked: g.data.acked, in: g.data.in };
+        this.greeted(this.greet);
         return;
       }
       const exit = type === F.exit ? HoldExit.parse(JSON.parse(utf8(data))) : undefined;
       if (type !== F.output && !exit) return;
       const unit = exit ? { seq: exit.seq, bytes: new Uint8Array(0) } : parseHoldUnit(data);
-      const was = take(unit.seq, cur.seen);
+      const seen = this.cursor!.seen;
+      const was = take(unit.seq, seen);
       if (was === "gap") return this.refuse("bad_seq", `единица вывода ${unit.seq} не следующая по порядку`, true);
       if (exit) this.exitSeq = exit.seq;
-      if (was === "take" && !exit) {
-        this.stdout.write(Buffer.from(unit.bytes));
-        this.onUnit(unit.seq, unit.bytes);
-      }
-      // то же место прежней семантики (снимает поток 5): кусок считается обработанным, как только отдан в stdout, выход — как только получен
-      cur.seen = Math.max(cur.seen, unit.seq);
-      if (unit.seq === cur.seen) this.ack(unit.seq);
-      if (exit) this.finish({ code: exit.code, signal: exit.signal, stderr: exit.stderr, ...(exit.os_stop ? { os_stop: true } : {}), ...(exit.word ? { word: exit.word } : {}), left: exit.left });
+      // отвод — раньше stdout: читатель stdout получит кусок, о котором отвод уже знает
+      if (was === "take" && !exit && this.onUnit(unit.seq, unit.bytes) !== false) this.stdout.write(Buffer.from(unit.bytes));
+      // обработанное прежним Host пришло снова: подтверждается, как только дошла единица с номером курсора, — раньше подтверждение гонялось бы с повтором
+      if (was === "skip" && unit.seq === seen) this.ack(seen);
+      // выход, который прежний Host уже сохранил, процесса не возвращает: сессия узнаёт о нём так же
+      if (exit) this.finish({ code: exit.code, signal: exit.signal, stderr: exit.stderr, ...(exit.os_stop ? { os_stop: true } : {}), ...(exit.word ? { word: exit.word } : {}), left: exit.left, seq: exit.seq });
     });
     sock.on("data", (chunk: Buffer) => {
       try {
@@ -174,10 +174,12 @@ export class Hold extends EventEmitter {
     sock.write(holdFrame(F.key, json({ proto: HOLD.proto, key: f.key })));
   }
 
-  /** Обработано всё по seq включительно — держатель освобождает буфер; подтверждён выход — соединение закрыто, держатель уходит. */
+  /** Обработано всё по seq включительно — зовёт ядро, когда сохранило курсор: держатель освобождает буфер; подтверждён выход —
+   *  соединение закрыто, держатель уходит. */
   ack(seq: number): void {
     const sock = this.sock;
-    if (!sock || sock.destroyed) return;
+    if (this.cursor) this.cursor.seen = Math.max(this.cursor.seen, seq);
+    if (!sock || sock.destroyed || sock.writableEnded) return;
     sock.write(holdFrame(F.ack, holdUnit(seq)));
     if (this.exitSeq && seq >= this.exitSeq) sock.end();
   }
@@ -253,7 +255,8 @@ export class Holders {
 
   spawn = (s: HoldSpec): Hold => this.keep(s.id, this.api.spawn(s));
 
-  /** Процесс, оставшийся от прежнего Host: записи уже нет или к ней нельзя подключаться — отказ словом. cursor — курсор хозяина, если он его хранит. */
+  /** Процесс, оставшийся от прежнего Host: записи уже нет или к ней нельзя подключаться — отказ словом. cursor — курсор ядра сессии:
+   *  без него держатель, который уже что-то подтверждал, — lost. */
   attach(id: string, cursor?: HoldCursor): Hold {
     const r = this.records().find((x) => x.id === id);
     return this.keep(id, r?.file ? Promise.resolve(r.file) : Promise.reject(new Error(r?.off ? `${r.off.word} — ${r.off.why}` : "unknown_id")), cursor);
