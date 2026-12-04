@@ -80,7 +80,7 @@ func TestPlanWithBadPartNameIsRefused(t *testing.T) {
 	s.until("отказ плану", func() bool {
 		return s.n("plan_bad") == 1 && s.f.ledgerHas("keeper.failed", "негодным именем")
 	})
-	if h := hostPart(k); h.Pid != 0 || fileExists(filepath.Join(s.home, "host", "1")) || fileExists(filepath.Join(s.home, "plan.json")) || s.f.saidN("env") != 0 {
+	if h := hostPart(k); h.Pid != 0 || len(stateOf(k).Parts) != 2 || fileExists(filepath.Join(s.home, "host", "1")) || fileExists(filepath.Join(s.home, "plan.json")) || s.f.saidN("env") != 0 {
 		t.Fatalf("план с негодным именем части тронул машину: Host %+v: %s", h, journalText(s.home))
 	}
 }

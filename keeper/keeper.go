@@ -342,10 +342,15 @@ func (k *Keeper) actor() {
 		k.mu.Lock()
 		p := k.next
 		k.next = nil
-		if p != nil {
-			k.plan, k.applied = *p, false
-		}
 		k.mu.Unlock()
+		if p != nil && !k.named(*p) {
+			continue // отказанный план планом Keeper не становится: ни состояния, ни чистки по нему нет
+		}
+		k.locked(func() {
+			if p != nil {
+				k.plan, k.applied = *p, false
+			}
+		})
 		if p != nil {
 			if k.execute(*p) {
 				return
@@ -378,6 +383,20 @@ func (k *Keeper) execute(p plan) bool {
 	return false
 }
 
+// named — имена частей плана годятся: имя части — имя её папки в папке флота и id её держателя. Негодное — план не исполняется, отказ
+// словом в журналах машины и флота.
+func (k *Keeper) named(p plan) bool {
+	for _, part := range p.Parts {
+		if !files.Name(part.Name) {
+			why := fmt.Sprintf("план называет часть негодным именем %q — план не исполнен, части машины не тронуты", part.Name)
+			k.fault("plan_bad", "build", p.Build, "why", why)
+			k.ledger("keeper.failed", fmt.Sprintf("сборка %d — %s", p.Build, why), map[string]any{"build": p.Build})
+			return false
+		}
+	}
+	return true
+}
+
 // savePlan — план на диск без ссылок: они живут час.
 func (k *Keeper) savePlan(p plan) error {
 	p.Host.URL, p.Keeper.URL = "", ""
@@ -395,15 +414,6 @@ func (k *Keeper) run(p plan) bool {
 	// план без частей этот Keeper не исполняет: на диске остаётся прежний, рабочий — его и поднимет перезапуск. Такой план уходит
 	// на диск только вместе с подменой на Keeper его сборки (ниже)
 	if p.parted() {
-		// имя части — имя её папки в папке флота и id её держателя: негодное имя план не исполняет
-		for _, part := range p.Parts {
-			if !files.Name(part.Name) {
-				why := fmt.Sprintf("план называет часть негодным именем %q — план не исполнен, части машины не тронуты", part.Name)
-				k.fault("plan_bad", "build", p.Build, "why", why)
-				k.ledger("keeper.failed", fmt.Sprintf("сборка %d — %s", p.Build, why), map[string]any{"build": p.Build})
-				return false
-			}
-		}
 		if err := k.savePlan(p); err != nil {
 			k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
 		}

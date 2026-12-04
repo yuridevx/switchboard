@@ -116,6 +116,7 @@ func TestHostChangeAndFallLeaveProxyAlone(t *testing.T) {
 	if host2.Pid == host1.Pid {
 		t.Fatalf("Host сборки 2 — прежний процесс: %+v", host2)
 	}
+	s.planned() // барьер: план со сменой Host исполнен целиком
 	same("смена Host")
 	hold.Kill(host2.Pid)
 	s.until("Host поднят после падения", func() bool { h := hostPart(k); return h.State == "ready" && h.Pid != 0 && h.Pid != host2.Pid })
@@ -135,13 +136,13 @@ func TestProxyChangeLeavesHostAlone(t *testing.T) {
 	hosts := s.f.saidN("env")
 	s.f.setPlan(proxyPlan(s.f, 1, 2, port))
 	s.f.push(map[string]any{"type": "plan.changed"})
-	s.until("новый посредник взял порт", func() bool { return s.f.saidN("proxy ") == 2 })
+	s.until("новый посредник взял порт и ещё не «готов»: часть proxy — новый процесс в состоянии «запущена»", func() bool {
+		now := partOf(k, wire.WireMachinePartProxy)
+		return s.f.saidN("proxy ") == 2 && now.Pid != 0 && now.Pid != proxy.Pid && now.State == "started"
+	})
 	gone(t, "прежний посредник", proxy.Pid)
 	if call.alive() {
 		t.Fatal("соединение, открытое к прежнему посреднику, живо после его выхода")
-	}
-	if now := partOf(k, wire.WireMachinePartProxy); now.Pid == 0 || now.Pid == proxy.Pid || now.State != "started" {
-		t.Fatalf("до «готов» нового посредника: часть %+v, прежний pid %d", now, proxy.Pid)
 	}
 	same := func(when string) {
 		t.Helper()
