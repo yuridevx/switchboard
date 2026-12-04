@@ -221,7 +221,7 @@ func TestPartStateWordTable(t *testing.T) {
 				t.Fatalf("переход %s → %s: не слово договора", state, to)
 			}
 		}
-		k := &Keeper{host: host{state: state}}
+		k := &Keeper{parts: map[string]*part{"host": {name: "host", state: state}}}
 		if s := k.State(); s.Host.State != word || len(s.Parts) != 2 || s.Parts[1].State != state || s.Parts[1].Name != "host" || s.Parts[0].Name != "keeper" {
 			t.Fatalf("ответ о состоянии %s: %+v", state, s)
 		}
