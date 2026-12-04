@@ -1,7 +1,7 @@
 // Архив сессий: точки. Точка — место в разговоре флота, память харнеса и снимок папки: файлы блоками в R2 под именем хэша содержимого,
 // у каждой машины свои; реестр точек — в записях на машину. Разговор точка не хранит: его отдаёт история флота.
 import { type ArchPoint, type ArchSession, canReach, machineOf, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
-import { type Ctx, type Env, type Module, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -203,6 +203,8 @@ export const archive: Module = {
       for (const h of hashes) ops.push(["INSERT OR IGNORE INTO refs (hash, sid, point) VALUES (?, ?, ?)", h, i.sid, i.point]);
       ops.push(["SELECT point, at FROM points WHERE sid = ?", i.sid]);
       const got = await db(ctx.env, ctx.fleet, machine).batch(ops);
+      // точка записана — страницам «изменилось»; шаг «каких блоков не хватает» записей не меняет и кадра не даёт
+      await changed(ctx, NAME);
       // правило хранения: с каждой новой точкой линия сессии редеет; блоки без ссылок убираются
       const all = got.at(-1) as unknown as { point: string; at: number }[];
       const until = expiries(all);
@@ -309,6 +311,7 @@ export const archive: Module = {
       }
       if (i.point) await pointOf(ctx.env, ctx.fleet, machine, i.sid, i.point);
       const blocks = await drop(ctx.env, ctx.fleet, machine, i.sid, i.point ? [i.point] : "all");
+      await changed(ctx, NAME);
       ctx.log.info("архив: удалено", { machine, sid: i.sid, point: i.point, blocks });
       return {};
     }),
