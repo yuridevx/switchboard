@@ -81,10 +81,9 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     const input = parsed.data as Record<string, unknown>;
     to = def.target !== "service" && def.target !== "fleet" && typeof input.to === "string" ? input.to : undefined;
     if (who) allowed(def, who, input.to);
-    if (who && def.ownerOnly && !who.admin) {
-      const machine = machineOf(String(input.to));
-      const owner = (await within(platform.machines(fleet), CALL_MS, "платформа не назвала машины")).find((m) => m.name === machine)?.owner;
-      if (owner !== who.person) throw new Refusal("forbidden", `${def.name} — только владельцу машины ${machine} или админу флота`);
+    if (who && def.ownerOnly) {
+      const why = await within(platform.ownerOnly(fleet, who.person, def.name, machineOf(String(input.to))!), CALL_MS, "платформа не сверила право владельца");
+      if (why) throw new Refusal("forbidden", why);
     }
     if (def.target === "service") {
       const h = handlers.get(def.name);

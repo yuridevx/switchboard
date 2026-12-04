@@ -89,6 +89,14 @@ export class FleetObject extends DurableObject<Env> {
     return this.reach(person).has(machine);
   }
 
+  /** Право «только владельцу машины или админу флота» — пометка ownerOnly запроса в договоре. Считается только здесь:
+   *  спрашивают вход служб и путь кадра между машинами. Годится — null; нет — причина отказа forbidden. */
+  ownerOnly(person: string, name: string, machine: string): string | null {
+    if (this.isAdmin(person)) return null;
+    const owner = this.q<{ owner: string }>("SELECT owner FROM machines WHERE name = ?", machine)[0]?.owner;
+    return owner === person ? null : `${name} — только владельцу машины ${machine} или админу флота`;
+  }
+
   async who(key: string, as?: string): Promise<Who | { error: "bad_key" | "forbidden"; why?: string }> {
     const p = parsePass(key);
     if (!p) return { error: "bad_key", why: "пропуск не того вида" };
