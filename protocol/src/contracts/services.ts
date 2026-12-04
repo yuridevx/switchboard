@@ -3,7 +3,7 @@ import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../de
 import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
-import { ProxyRule } from "./rewrite.ts";
+import { ProxyRule, RuleScope } from "./rewrite.ts";
 import { Plan, ProgramName, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
@@ -619,6 +619,13 @@ export const reposSet = request("repos.set", { owner: "github", target: "service
 /** Правила флота списком, в порядке применения; запись заменяет список целиком. Пишет админ со своего устройства. */
 export const rewriteGet = request("rewrite.get", { owner: "rewrite", target: "service", reads: true, input: Empty, output: z.object({ rules: z.array(ProxyRule) }) });
 export const rewriteSet = request("rewrite.set", { owner: "rewrite", target: "service", admin: true, deviceOnly: true, input: z.object({ rules: z.array(ProxyRule) }), output: Done });
+/** Проверка правил на тексте движком правил — тем же, каким посредник машины правит запросы к модели: страница движок не повторяет.
+ *  Без rules — правила флота как есть. flaws — ошибки правил по имени (негодная регулярка); hits — сколько раз сработало каждое. */
+export const rulesTest = request("rules.test", {
+  owner: "rewrite", target: "service",
+  input: z.object({ text: z.string(), scope: RuleScope.optional(), model: z.string().optional(), rules: z.array(ProxyRule.partial().extend({ name: z.string() })).optional() }),
+  output: z.object({ after: z.string(), hits: z.record(z.string(), z.number()), flaws: z.record(z.string(), z.string()) }),
+});
 
 /* ===== Цены моделей (analytics) ===== */
 
