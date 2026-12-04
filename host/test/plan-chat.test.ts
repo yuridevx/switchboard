@@ -1,7 +1,7 @@
 // План тестов v2, разговор сессии: отказы словом, ответы на вопросы, вести и откат — свойства, которых не держал ни один тест.
 // Источник свойств — устав («система ловит», закрытый список веток) и код (помечено «чьё: код»).
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
@@ -68,6 +68,17 @@ describe("план v2: сообщения", () => {
     writeFileSync(join(st.dir, "release-NOTES.md"), "x");
     const r = await st.request("session.files", { to: CS, q: "notes" }, PULT);
     expect((r.result as { files: string[] }).files).toEqual(["release-NOTES.md"]);
+  });
+
+  // чьё: находка совета — список файлов папки, которой уже нет, выключал модуль разговора в сессии
+  it("файлы папки, которой уже нет: отказ словом bad_dir, модуль разговора в сессии включён", async () => {
+    st = await stand({ modules: [chat()] });
+    const cwd = join(st.dir, "ушла");
+    mkdirSync(cwd, { recursive: true });
+    await st.open("site", { cwd });
+    rmSync(cwd, { recursive: true });
+    expect(await st.request("session.files", { to: CS, q: "notes" }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
+    expect(row(CS).modulesFailed).toBeUndefined();
   });
 
   // чьё: код

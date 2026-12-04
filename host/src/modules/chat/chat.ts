@@ -67,7 +67,11 @@ async function files(cwd: string, q: string, signal: AbortSignal, now: () => num
   if (listed) return listed.filter(fit).slice(0, FILES_MAX);
   const until = now() + FILES_MS;
   const found: string[] = [];
-  for await (const e of await opendir(cwd, { recursive: true })) {
+  // папки сессии нет или она не читается — отказ словом: это вход запроса, а не ошибка модуля
+  const entries = await opendir(cwd, { recursive: true }).catch((e: unknown) => {
+    throw new Refusal("bad_dir", `папка сессии не читается: ${(e as Error).message}`);
+  });
+  for await (const e of entries) {
     if (signal.aborted) throw new Refusal("shutting_down", "обход папки остановлен");
     if (now() > until) throw new Refusal("timeout", `список файлов не собран за ${FILES_MS} мс`);
     if (!e.isFile()) continue;
