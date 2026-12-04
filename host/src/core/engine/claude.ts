@@ -89,6 +89,8 @@ function translator(sent: (id: string) => boolean, now: () => number) {
   const t = translate(sent, now);
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
+  /** незнакомые виды, о которых строка журнала уже есть: вид приходит сотнями сообщений, строка — одна на вид и процесс */
+  const strange = new Set<string>();
   return {
     step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[] } {
       const init = m?.type === "system" && m.subtype === "init";
@@ -99,8 +101,8 @@ function translator(sent: (id: string) => boolean, now: () => number) {
         lines.unshift({ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
       }
       const { records, live, unknown } = t.step(m);
-      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала
-      if (unknown) lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
+      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала, одна на вид
+      if (unknown && !strange.has(unknown)) strange.add(unknown), lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
       // режим сменили в самой сессии: имя режима — как в документе сессии
       const mode = typeof m?.permissionMode === "string" && !m.isReplay ? Object.keys(MODES).find((name) => MODES[name] === m.permissionMode) : undefined;
       return { records, live: mode ? [{ t: "mode", mode }, ...live] : live, lines };

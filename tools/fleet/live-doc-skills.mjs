@@ -6,7 +6,7 @@
 // Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
 import { FOLDER, PLACE, PROJECT, SKILL } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
-import { answerOf, check } from "./harness.mjs";
+import { answerOf, check, Failed } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
@@ -25,7 +25,7 @@ await check(async (t) => {
   await t.step("устав проекта применён: в нём вид документов с пометкой «скил»", async () => {
     const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
     const def = (await t.must("factory.get", { project: PROJECT })).factory.def;
-    if (!def.kinds.some((k) => k.name === SKILL && k.skill)) throw new Error(`вида скилов в уставе нет: ${JSON.stringify(def.kinds)}`);
+    if (!def.kinds.some((k) => k.name === SKILL && k.skill)) throw new Failed(`вида скилов в уставе нет: ${JSON.stringify(def.kinds)}`);
     return `коммит ${r.commit.slice(0, 7)}: вид ${SKILL}`;
   });
 
@@ -34,9 +34,9 @@ await check(async (t) => {
     await write(html(about1, step1));
     const reply = await author.turn(script(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "скил разбора" }), say("положено")));
     const put = answerOf(reply.records, "doc_put");
-    if (put.refused || JSON.parse(put.text).rev !== 1) throw new Error(`документ-скил не положен: ${put.text.slice(0, 300)}`);
+    if (put.refused || JSON.parse(put.text).rev !== 1) throw new Failed(`документ-скил не положен: ${put.text.slice(0, 300)}`);
     const k = (await t.must("doc.session", { project: PROJECT })).skills.find((x) => x.doc === doc);
-    if (k?.about !== about1 || !k.text.includes(step1) || k.by !== author.callsign) throw new Error(`скила в ответе службы нет или он не тот: ${JSON.stringify(k)}`);
+    if (k?.about !== about1 || !k.text.includes(step1) || k.by !== author.callsign) throw new Failed(`скила в ответе службы нет или он не тот: ${JSON.stringify(k)}`);
     return `${doc} · версия ${k.rev} · ${k.text.length} знаков`;
   });
 
@@ -47,25 +47,25 @@ await check(async (t) => {
       say(`{в контексте ${step1}}`),
     ));
     const use = answerOf(reply.records, "Skill");
-    if (use.refused) throw new Error(`инструмент Skill отказал: ${use.text.slice(0, 300)}`);
+    if (use.refused) throw new Failed(`инструмент Skill отказал: ${use.text.slice(0, 300)}`);
     // что текст скила дошёл до контекста, говорит дословная строка контекста — её называет двойник модели
-    if (t.lacks("mind") && !reply.scripted.includes(step1)) throw new Error(`текста скила нет в контексте после вызова: ${reply.scripted.slice(0, 300)}`);
+    if (t.lacks("mind") && !reply.scripted.includes(step1)) throw new Failed(`текста скила нет в контексте после вызова: ${reply.scripted.slice(0, 300)}`);
     return `Skill docs:${doc} → ${use.text.slice(0, 60)}`;
   });
 
   await t.step("правка скила на лету: новая версия документа доходит до той же сессии — её описание в списке скилов, её текст — по вызову", async () => {
     await write(html(about2, step2));
     const put = answerOf((await author.turn(script(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "скил разбора: на каждый красный эталон" }), say("положено")))).records, "doc_put");
-    if (put.refused) throw new Error(`вторая версия не положена: ${put.text.slice(0, 300)}`);
+    if (put.refused) throw new Failed(`вторая версия не положена: ${put.text.slice(0, 300)}`);
     // служба отдаёт компьютерам сессий уже вторую версию
     const k = (await t.must("doc.session", { project: PROJECT })).skills.find((x) => x.doc === doc);
-    if (k?.about !== about2 || !k.text.includes(step2)) throw new Error(`служба называет прежнюю версию скила: ${JSON.stringify(k)}`);
+    if (k?.about !== about2 || !k.text.includes(step2)) throw new Failed(`служба называет прежнюю версию скила: ${JSON.stringify(k)}`);
     // что новое дошло до контекста идущей сессии, говорят дословные строки контекста — их называет двойник модели
     if (!t.lacks("mind")) return `версия ${k.rev} у службы`;
     // сверка идёт на границе хода сессии, плагины Claude Code перечитывает вслед за ней: новое описание модель видит в ходе после этого
     await t.wait("новое описание скила в контексте той же сессии", async () => (await reader.turn(script(say(`{в контексте ${about2}}`)))).scripted.includes(about2));
     const reply = await reader.turn(script(tool("Skill", { skill: `docs:${doc}` }), say(`{в контексте ${step2}}`)));
-    if (!reply.scripted.includes(step2)) throw new Error(`по вызову пришёл прежний текст скила: ${reply.scripted.slice(0, 300)}`);
+    if (!reply.scripted.includes(step2)) throw new Failed(`по вызову пришёл прежний текст скила: ${reply.scripted.slice(0, 300)}`);
     return `описание и текст версии 2 у ${reader.callsign}, процесс тот же`;
   });
 });

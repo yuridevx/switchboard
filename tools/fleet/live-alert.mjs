@@ -6,7 +6,7 @@
 // Путь между ними — доставка от службы пушей до браузера на раннере — чужая сеть, и входом проверки он не бывает: 1 дек. 2026 служба приняла
 // пуши (sent 4), а уведомление за 210 с на раннер не дошло. Что сбой части зовёт админа, закреплено тестом служб (сбой части — одно оповещение).
 // Подписка и приглашение в конце убираются.
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 
 await check(async (t) => {
   let page, device = "";
@@ -51,7 +51,7 @@ await check(async (t) => {
       return r.devices.includes(device);
     }, () => `пушей послано: ${sends}, устройства ${device} среди принявших нет: ${r.devices.join(", ") || "никто не принял"}`);
     // отказ только что записанной подписке её не снял
-    if (!(await t.must("reach.devices", {})).devices.some((d) => d.id === device)) throw new Error(`устройство ${device} убрано`);
+    if (!(await t.must("reach.devices", {})).devices.some((d) => d.id === device)) throw new Failed(`устройство ${device} убрано`);
     return `приняли пуш: ${r.devices.length} · посылок: ${sends}`;
   });
 
