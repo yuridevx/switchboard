@@ -232,7 +232,12 @@ await check(async (t) => {
     const author = await t.session({ name: "eng-doc", project: DOCS });
     // файл страницы кладёт в папку сессии сама проверка: предмет шага — точка хода, а не запись файла моделью
     await t.node(author.machine, `fs.mkdirSync(${JSON.stringify(author.cwd + "/docs")}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${author.cwd}/${file}`)}, ${JSON.stringify(html)})`);
-    const put = answerOf((await author.turn(script(H.fleet("doc_put", { to: author.callsign, path: file, why: "проверка точек хода" }), say("положено")))).records, "doc_put");
+    // первый ход сессии зовёт инструмент сервера флота: дошли ли инструменты до харнеса, говорит его ответ на вызов — ход повторяется, пока они не дошли
+    let put;
+    await t.wait("инструменты сервера флота у сессии автора", async () => {
+      put = answerOf((await author.turn(script(H.fleet("doc_put", { to: author.callsign, path: file, why: "проверка точек хода" }), say("положено")))).records, "doc_put");
+      return !H.late(put.text);
+    }, () => put.text);
     if (put.refused) throw new Failed(`документ не положен: ${short(put.text, 200)}`);
     // новая сессия проекта: индекс с этим документом модуль документов даёт началу её разговора — точкой хода, а не системным промптом
     const p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
