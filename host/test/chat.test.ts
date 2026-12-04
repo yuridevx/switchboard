@@ -245,6 +245,34 @@ describe("chat", () => {
     });
   }
 
+  // чьё: приёмка hostb-chat-6: после подмены Host память модуля пуста, а ход идёт — дописанное человеком не первое сообщение хода
+  it("ход начал тикет, Host подменён посреди хода, человек дописал после подмены: ход кончился — «ход человека» нет", async () => {
+    const CS = "site@laptop";
+    const first = await stand({ modules: [chat()] });
+    const { s: was, proc } = await first.open("site");
+    const take = (n: number) => proc.send({ type: "assistant", uuid: `a${n}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
+    await first.request("message", { to: CS, text: "поправь шапку" }, "docs@server");
+    await until(() => proc.inputs.length === 1, "первое сообщение во вводе");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    take(0);
+    await until(() => was.rec.turn !== undefined, "ход начат");
+    await until(() => proc.buffered === 0, "вывод подтверждён хозяином");
+    const m = chat();
+    st = await crashed(first, { modules: [m] });
+    old = first;
+    const api = m.api as ChatApi;
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "busy", "подключение застало ход");
+    await st.request("message", { to: CS, text: "да, хвост — 3 с" }, ANYA);
+    await until(() => proc.inputs.length === 2, "второе сообщение во вводе");
+    take(1);
+    await until(() => api.word(CS) !== null, "ход взял сообщение человека");
+    proc.send({ type: "result", subtype: "success", result: "готово", session_id: "s" });
+    proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    await until(() => s.state === "idle", "ход кончился");
+    expect(api.human(CS)).toBe(false);
+  });
+
   it("у остановленной сессии сообщение — отказ stopped", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");

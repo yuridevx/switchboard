@@ -232,7 +232,9 @@ export function make(): Module {
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
     const id = r.id ?? "";
-    // ход, чей итог сам называет взятое, поля хода у ядра не получает: первое сообщение отмечает модуль
+    // первое сообщение любого хода: запись разговора ядро отдаёт раньше, чем ставит поле хода, поэтому поля на нём ещё нет.
+    // Условие по полю нужно одному случаю — Host подменён посреди хода: begun пуст, а ход идёт, и пришедшее сообщение — не первое.
+    // Кто поменяет в ядре порядок «запись → поле хода», сломает led: его держит тест «Host подменён … человек дописал после подмены».
     if (!s.info.turn && !begun.has(cs)) {
       begun.add(cs);
       const led = isHuman(r.from ?? "");
@@ -410,7 +412,6 @@ export function make(): Module {
         const v = voiced.get(cs);
         if (v?.taken && l.t === "delta" && l.part === "text" && !l.under) {
           voiced.delete(cs);
-        begun.delete(cs);
           host.log.info("voice.turn", { callsign: cs, cut: v.cut, model: s.spec.model, first_ms: host.clock.now() - v.at });
         }
         push(cs, l);
