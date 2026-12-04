@@ -146,6 +146,22 @@ describe("клиент держателя: ключ, приветствие, в�
     await clock.due(HOLD.greetMs);
     expect(await h.exited).toMatchObject({ code: null, word: "timeout" });
     await until(() => w.closed, "соединение закрыто");
+    // процесс без хозяина не остаётся: держателю ушло «убей»
+    expect(w.said().slice(1)).toEqual([F.kill]);
+  });
+
+  // чьё: факт — прод 4 дек., hz-ex44-1: Host, поднимая 39 сессий, 7,5 с не доходил до сокетов; 10 держателей получили ключ позже срока
+  // и ответили за 130 мс, а срок шёл с вызова подключения
+  it("срок приветствия идёт с подключения: время, пока Host не дошёл до сокета, держателю не засчитано", async () => {
+    const w = await wire();
+    const clock = new FakeClock();
+    const { h } = client(w.file, { clock });
+    // подключение вызвано, до сокета Host ещё не дошёл — а срок по часам уже прошёл
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    clock.advance(HOLD.greetMs);
+    await until(() => w.got.length === 1, "ключ у держателя");
+    w.greet();
+    expect(await Promise.race([h.hello.then(() => "приветствие"), h.exited.then((x) => x.word)])).toBe("приветствие");
   });
 
   it("приветствие называет другой процесс или другой старт, чем запись, — отказ, ввод не уходит", async () => {
