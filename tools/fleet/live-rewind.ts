@@ -141,11 +141,11 @@ await check(async (t: any) => {
   await stepPair("пара: ведущая сжимает и откатывает ведомого инструментами и получает вести", async () => {
     lead = await t.session({ name: "rwlead", pair: true });
     wing = lead.wing;
-    await exchange("готов", say("принято", "придёт итог ведомого"));
+    await exchange("ready-" + t.tag, say("принято", "придёт итог ведомого"));
     await lead.turn(script(tool("mcp__fleet__session_history", { to: wing.callsign }), tool("mcp__fleet__session_call", { to: wing.callsign, method: "compact" }), tool("mcp__fleet__session_rewind", { to: wing.callsign }), say("ведомый прочитан, сжат и очищен")));
     await cleared(wing);
     // барьер вместо паузы: следующий итог ведомого идёт ведущей той же дорогой, что и вести, — весть об очистке, будь она, пришла бы раньше него
-    const mark = "барьер-" + t.tag;
+    const mark = "barrier-" + t.tag;
     await exchange(mark);
     const got = await fromWing();
     // ведущая сама сжала и очистила ведомого: ответ инструмента она уже получила, вестей об этом нет
