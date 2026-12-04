@@ -5,22 +5,10 @@ import type { Task, Tool } from "./fold.ts";
 export { toolLook };
 export type Body = ToolBody;
 
-/* Форма Claude Code: уйдёт в договор с движком agy. Слова, которыми Claude Code пишет в текст результата инструмента отказ человека,
- * его ответ на вопрос и уход команды в фон, и номера строк, которыми он размечает прочитанный файл, — единственное место страницы, которое их знает. */
-const DENIED = /^(The user doesn't want to proceed with this tool use\.|User rejected|The user rejected)/;
-const ANSWERED = /^User has answered your questions:\s*/;
-const IN_BACKGROUND = /^Command running in background/;
-const LINE_NUMBER = /^\s*\d+[→\t]/gm;
-
 export const isShell = (tool: Tool) => tool.kind === "command";
 export const isAgent = (tool: Tool) => tool.kind === "agent";
-export const isDenied = (tool: Tool) => !!tool.result?.error && DENIED.test(tool.result.text);
-/** Причина отказа человека: текст после Reason:. */
-export const deniedWhy = (tool: Tool) => /Reason:\s*([\s\S]*)$/.exec(tool.result?.text ?? "")?.[1] ?? "";
-/** Прочитанный файл: текст результата без номеров строк. */
-export const readText = (tool: Tool) => (tool.result?.text ?? "").replace(LINE_NUMBER, "");
-/** Чем человек ответил на вопрос модели: текст результата без служебного начала. */
-export const answeredWith = (tool: Tool) => (tool.result?.text ?? "").replace(ANSWERED, "");
+/** Вызов отклонил человек: так сказала запись результата. */
+export const isDenied = (tool: Tool) => !!tool.result?.denied;
 
 const resultState = (tool: Tool) => (isDenied(tool) ? "denied" : tool.result?.error ? "error" : "ok");
 
@@ -52,4 +40,4 @@ export function editStat(tool: Tool): { plus: number; minus: number } | null {
 export const agentSteps = (tool: Tool, task?: Task): number => task?.steps ?? tool.steps.reduce((n, r) => n + (r.k === "reply" ? r.parts.filter((p) => p.k === "tool").length : 0), 0);
 
 /** Метка «в фоне» без задачи или у кончившейся. */
-export const startedInBackground = (tool: Tool, task?: Task) => (task ? task.bg && !!task.end : tool.input?.background === true || IN_BACKGROUND.test(tool.result?.text ?? ""));
+export const startedInBackground = (tool: Tool, task?: Task) => (task ? task.bg && !!task.end : tool.input?.background === true);
