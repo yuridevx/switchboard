@@ -187,6 +187,8 @@ export const HostMetrics = z.object({
   /** сообщений, ждущих во вводе всех сессий */
   queue: z.number(),
   provider: z.object({ n: z.number(), p50: z.number(), p95: z.number(), failed: z.number(), retries: z.number() }),
+  /** записи хранилища Host за окно: число и время записи базы, мс; у строки Host прежней сборки поля нет */
+  store: z.object({ n: z.number(), p50: z.number(), p95: z.number() }).optional(),
   /** процесс claude вышел сам; из них возобновлено */
   crashes: z.number(),
   resumes: z.number(),

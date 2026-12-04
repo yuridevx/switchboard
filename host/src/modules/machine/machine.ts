@@ -96,7 +96,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   /** окно счётчиков, отданное последним */
   let last: Window = { counts: {}, times: {} };
   let timer: unknown;
-  /** Числа Host: сессии и очередь — как есть сейчас; время провайдера, сбои и возобновления — за окно. */
+  /** Числа Host: сессии и очередь — как есть сейчас; время провайдера, записи хранилища, сбои и возобновления — за окно. */
   const numbers = (w: Window): HostMetrics => {
     const sessions: Record<string, number> = {};
     let queue = 0;
@@ -104,10 +104,11 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       sessions[s.state] = (sessions[s.state] ?? 0) + 1;
       queue += s.info.queue;
     }
-    const p = w.times.provider;
+    const p = w.times.provider, d = w.times["store.write"];
     return {
       at: host.clock.now(), build: host.build, sessions, queue,
       provider: { n: p?.n ?? 0, p50: p?.p50 ?? 0, p95: p?.p95 ?? 0, failed: w.counts["provider.failed"] ?? 0, retries: w.counts["provider.retry"] ?? 0 },
+      store: { n: d?.n ?? 0, p50: d?.p50 ?? 0, p95: d?.p95 ?? 0 },
       crashes: w.counts["session.crash"] ?? 0, resumes: w.counts["session.resume"] ?? 0,
     };
   };
