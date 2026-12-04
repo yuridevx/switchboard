@@ -358,19 +358,22 @@ describe("«Фабрика»", () => {
   it("Карточка «Линии»: строка на линию с работой — имя места, кто ведёт, что сдаёт, счёт; пустых линий нет; сверху — сколько линий ждут разбора", async () => {
     open("/factory/sb");
     const card = await waitFor(() => lane("Линии"));
-    // две линии в работе и одна только с очередью; у accounts, work и files работы у поста нет — строк нет
-    expect([...card.querySelectorAll("[data-line]")].map((x) => x.getAttribute("data-line"))).toEqual(["host/core", "host/chat", "host/proxy"]);
-    expect(lineOf("host/core")).toEqual(["ядро", "code", "Запуск без доустановки", "готово 2 · ждёт 5"]);
+    // корень линий у двух постов — кодеров и разбора: строка на линию одна; у work и files работы нет — строк нет
+    expect([...card.querySelectorAll("[data-line]")].map((x) => x.getAttribute("data-line"))).toEqual(["host/core", "host/chat", "host/accounts", "host/proxy"]);
+    // линию «ядро» ведут сессии обоих постов; в строке — тикет кодера, а не тикет разбора
+    expect(lineOf("host/core")).toEqual(["ядро", "code triage", "Запуск без доустановки", "готово 2 · ждёт 5"]);
+    // у accounts только тикет разбора в очереди поста разбора: счёт — сумма по постам
+    expect(lineOf("host/accounts")).toEqual(["accounts", "", "", "готово 1"]);
     // тикет дорожки (host/chat/rewind) — работа своей линии
     expect(lineOf("host/chat")).toEqual(["chat", "code-2", "Откат хода принимает пустой ввод", "готово 1 · ждёт 4"]);
     expect(lineOf("host/proxy")).toEqual(["proxy", "", "", "готово 3 · ждёт 3"]);
-    // разбора ждёт линия accounts: её самой в строках нет, счёт — одной строкой сверху
-    expect(card.querySelector("[data-triage]")!.textContent).toBe("Линий ждут разбора: 1");
+    // разбора ждут две линии: счёт — по линиям, а не по парам «пост, линия»
+    expect(card.querySelector("[data-triage]")!.textContent).toBe("Линий ждут разбора: 2");
   });
 
   it("Счёт линий и главный блокер — из ответа фабрики, а не свой счёт страницы; нет ждущих разбора и блокера — строк нет", async () => {
     const real = apiModule.api.call.bind(apiModule.api);
-    let answer = (f: any) => { f.load.code.lines["host/core"] = { work: ["code@laptop"], ready: 9, wait: 4, triage: true }; f.blocker = { id: "sb-4", title: "Держатель: выход по сигналу", waiting: 31 }; };
+    let answer = (f: any) => { f.load.code.lines["host/core"] = { work: ["code@laptop"], ready: 9, wait: 4, triage: true }; f.load.code.lines["host/proxy"].triage = f.load.triage.lines["host/proxy"].triage = true; f.blocker = { id: "sb-4", title: "Держатель: выход по сигналу", waiting: 31 }; };
     vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any) => {
       const r: any = await real(def, input);
       if (def === factoryGet && r.factory) answer(r.factory);
@@ -378,10 +381,10 @@ describe("«Фабрика»", () => {
     }) as never);
     open("/factory/sb");
     await waitFor(() => expect(lineOf("host/core")[3]).toBe("готово 9 · ждёт 4"));
-    expect(lane("Линии").querySelector("[data-triage]")!.textContent).toBe("Линий ждут разбора: 2");
+    expect(lane("Линии").querySelector("[data-triage]")!.textContent).toBe("Линий ждут разбора: 3");
     expect(document.querySelector("[data-blocker]")!.textContent).toBe("Держатель: выход по сигналуждут 31");
     cleanup();
-    answer = (f) => { for (const l of Object.values<any>(f.load.code.lines)) l.triage = false; delete f.blocker; };
+    answer = (f) => { for (const p of Object.values<any>(f.load)) for (const l of Object.values<any>(p.lines)) l.triage = false; delete f.blocker; };
     open("/factory/sb");
     await waitFor(() => lineOf("host/core"));
     expect(document.querySelector("[data-triage]")).toBeNull();
@@ -402,7 +405,7 @@ describe("«Фабрика»", () => {
     fireEvent.click(await found('.fline[data-line="host/core"]'));
     expect(screen.getByTestId("at").textContent).toBe("/factory/sb/line/host/core");
     const list = await waitFor(() => lane("Линия ядро"));
-    await waitFor(() => expect(ids(list)).toEqual(["sb-2", "sb-4", "sb-5", "sb-10", "sb-11", "sb-12", "sb-13", "sb-14"]));
+    await waitFor(() => expect(ids(list)).toEqual(["sb-2", "sb-23", "sb-4", "sb-5", "sb-10", "sb-11", "sb-12", "sb-13", "sb-14"]));
     // список по ключу линии отдают службы: страница спрашивает его, а не режет общий
     expect((await waitFor(() => apiModule.api.call(ticketList, { project: "sb", key: "host/chat" }))).tickets.map((t) => t.id).sort()).toEqual(["sb-15", "sb-16", "sb-17", "sb-18", "sb-3", "sb-6"]);
   });
