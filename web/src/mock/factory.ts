@@ -406,13 +406,13 @@ export function factoryHandlers(c: MockCtx): H {
     },
   });
 
-  /* ===== Switchboard: пост кодеров с линиями — местами под «Host»; две линии в работе, одна ждёт разбора, на одном тикете спят двенадцать ===== */
+  /* ===== Switchboard: пост кодеров и пост разбора с одним корнем линий — местами под «Host»; две линии в работе, две ждут разбора, на одном тикете спят двенадцать ===== */
   const sbFloor = floor({
     project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 22,
     def: {
       project: "sb", call: [ME],
-      posts: { code: { title: "Кодеры", at: "@laptop", cwd: "~/projects/switchboard", key: "claude", model: "claude-fable-5-2", for: "1d", size: 2, context: "thread", lineRoot: "host" } },
-      on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }, { name: "findings", title: "Разбор находок линии", to: "show@laptop" }],
+      posts: { code: { title: "Кодеры", at: "@laptop", cwd: "~/projects/switchboard", key: "claude", model: "claude-fable-5-2", for: "1d", size: 2, context: "thread", lineRoot: "host" }, triage: { title: "Разбор", at: "@laptop", cwd: "~/projects/switchboard", key: "claude", model: "claude-opus-5-5", for: "2h", context: "fresh", lineRoot: "host" } },
+      on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }, { name: "findings", title: "Разбор находок линии", to: "triage" }],
       kinds: SB_KINDS, places: SB_PLACES, tags: SB_TAG_DEFS, asks: ["Как идёт запрос"],
     },
     next: {},
@@ -425,8 +425,9 @@ export function factoryHandlers(c: MockCtx): H {
       // двенадцать спящих ждут одного решения: счёт по линиям — «ждёт», главный блокер — одной строкой
       const asleep = ["host/core", "host/core", "host/core", "host/core", "host/core", "host/chat", "host/chat", "host/chat", "host/chat", "host/proxy", "host/proxy", "host/proxy"];
       asleep.forEach((key, i) => add(10 + i, `Эталон ${key.slice(5)} · ${i + 1}`, "code", "wait", { key, after: ["sb-1"], since: T - (40 - i) * HOUR, moved: T - 2 * DAY }));
-      // находки линии accounts ждут разбора: открытый тикет правила входа с ключом ровно этой линии
-      add(22, "Разбор находок линии", "show@laptop", "ready", { by: FACTORY, on: "findings", key: "host/accounts", since: T - 3 * HOUR });
+      // находки линий accounts и «ядро» ждут разбора: открытый тикет правила входа с ключом ровно этой линии — у поста разбора с тем же корнем
+      add(22, "Разбор находок линии", "triage", "ready", { by: FACTORY, on: "findings", key: "host/accounts", since: T - 3 * HOUR });
+      add(23, "Разбор находок линии", "triage", "work", { by: FACTORY, on: "findings", key: "host/core", session: "triage@laptop", since: T - 20 * MIN, until: T + 100 * MIN });
     },
   });
 

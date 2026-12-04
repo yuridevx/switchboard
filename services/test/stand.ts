@@ -125,5 +125,15 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     return (await res.json()) as Reply;
   }
 
-  return { fleet, key, whos, seen, state, machines, platform, deps, env: e, http, ask };
+  /** Рассылки названному слушателю: host, keeper или page. */
+  const sent = (to: string) => seen.broadcasts.filter((b) => b.to.includes(to));
+
+  /** Кадры, ушедшие страницам, без следа запроса — и сброс счёта: что ушло с прошлого вызова. */
+  const pages = () => {
+    const got = sent("page").map(({ frame: { trace: _t, ...rest } }) => rest);
+    seen.broadcasts.length = 0;
+    return got;
+  };
+
+  return { fleet, key, whos, seen, sent, pages, state, machines, platform, deps, env: e, http, ask };
 }
