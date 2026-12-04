@@ -92,7 +92,7 @@ describe("ядро: открытие и документ", () => {
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
   });
 
-  it("режим auto идёт в опции запуска; session.call: правила, сжатие; расхода аккаунта в проходе нет; сведения — и у остановленной", async () => {
+  it("режим auto идёт в опции запуска; session.call: правила, сжатие; расхода аккаунта в проходе нет; у остановленной — отказ stopped", async () => {
     st = await stand();
     const { proc, q } = await st.open("site", { mode: "auto" });
     expect((q.options as any).permissionMode).toBe("auto");
@@ -102,7 +102,8 @@ describe("ядро: открытие и документ", () => {
     await st.request("session.call", { to: CS, method: "compact" });
     await until(() => proc.inputs.some((i) => i.message.content === "/compact"), "команда сжатия во вводе");
     await st.request("session.stop", { to: CS });
-    expect((await st.request("session.call", { to: CS, method: "getSessionInfo" })).ok).toBe(true);
+    // сведения о разговоре и заголовок проходом не идут: заголовок меняет session.update
+    for (const gone of ["getSessionInfo", "renameSession"]) expect(await st.request("session.call", { to: CS, method: gone })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await st.request("session.call", { to: CS, method: "interrupt" })).toMatchObject({ ok: false, error: "stopped" });
   });
 

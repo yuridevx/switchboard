@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, QueryPart, SessionApi } from "./contract.ts";
-import type { Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
+import type { CallMethod, Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import type { CoreRecord, Waiting } from "./store.ts";
@@ -235,6 +235,11 @@ export class Session {
     // заголовок живого разговора ставит процесс; остальные вопросы о разговоре процесса не требуют
     if (name === "renameSession" && wire) return wire.call(name, args);
     return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? wire.call(name, args) : Promise.reject(new Error("процесс сессии не запущен")));
+  }
+
+  /** Действие договора session.call у живого процесса: ответ — по форме метода, её держит движок. */
+  act(method: CallMethod, args: unknown[]): Promise<unknown> {
+    return this.run?.wire.act(method, args) ?? Promise.reject(new Error("процесс сессии не запущен"));
   }
 
   /** Правка режима и настроек живому процессу: false — вступит в силу только с новым процессом. */

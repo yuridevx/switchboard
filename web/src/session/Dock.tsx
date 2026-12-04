@@ -1,5 +1,5 @@
 // Над вводом: вопросы сбоку и то, что идёт сейчас, — субагенты и фоновые задачи с шагами, выводом и остановкой.
-import { sessionCall } from "@sb/protocol";
+import { callSession, sessionCall, type CallReply } from "@sb/protocol";
 import { IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, api, sayError } from "../api.ts";
@@ -11,15 +11,14 @@ import { Md, Rows } from "./Feed.tsx";
 import type { Aside } from "./talk.ts";
 
 const OUTPUT_EVERY_MS = 2000;
-type Output = { output?: string; total_bytes?: number; truncated?: boolean };
 
 /** Вывод фоновой задачи: перечитывается, пока открыт. */
-function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
-  const [got, setGot] = useState<Output | null>(null);
+export function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
+  const [got, setGot] = useState<CallReply<"taskOutput"> | null>(null);
   const [word, setWord] = useState("");
   useEffect(() => {
     let alive = true;
-    const ask = () => api.call(sessionCall, { to: callsign, method: "taskOutput", args: [id] }).then((r) => alive && setGot((r ?? {}) as Output), (e) => alive && setWord(sayError(e)));
+    const ask = () => callSession(api, callsign, "taskOutput", [id]).then((r) => alive && setGot(r), (e) => alive && setWord(sayError(e)));
     void ask();
     const timer = setInterval(ask, OUTPUT_EVERY_MS);
     return () => {
@@ -29,8 +28,8 @@ function TaskOutput({ callsign, id }: { callsign: string; id: string }) {
   }, [callsign, id]);
   return (
     <div className="bg-out">
-      {got?.truncated && <div className="muted" style={{ padding: "4px 10px 0", fontSize: 12 }}>конец вывода, всего {Math.round((got.total_bytes ?? 0) / 1024)} КБ</div>}
-      <pre>{word || (got ? got.output || "пока пусто" : "читаю…")}</pre>
+      {got?.truncated && <div className="muted" style={{ padding: "4px 10px 0", fontSize: 12 }}>конец вывода, всего {Math.round(got.total / 1024)} КБ</div>}
+      <pre>{word || (got ? got.text || "пока пусто" : "читаю…")}</pre>
     </div>
   );
 }

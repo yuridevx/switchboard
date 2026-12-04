@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, sessionCall, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, callSession, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
@@ -225,8 +225,8 @@ export function useTalk(callsign: string): Talk {
     const id = `aside-${++localSeq}`;
     setAsides((a) => [...a, { id, q, state: "wait" }]);
     const settle = (patch: Partial<Aside>) => setAsides((a) => a.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-    api.call(sessionCall, { to: callsign, method: "sideQuestion", args: [q] }).then(
-      (r) => settle({ state: "done", a: String((r as { response?: string } | null)?.response ?? "Claude не ответил") }),
+    callSession(api, callsign, "sideQuestion", [q]).then(
+      (r) => settle({ state: "done", a: r.text ?? "Claude не ответил" }),
       (e) => settle({ state: "bad", a: sayError(e) }),
     );
   }, [callsign]);

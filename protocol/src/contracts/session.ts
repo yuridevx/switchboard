@@ -3,6 +3,7 @@ import { Callsign, Done, Empty, frame, MachineAddr, Name, Person, request, SiteN
 import { FeedEvent, Live, Voice } from "./talk.ts";
 import { Note } from "./note.ts";
 import { Serial } from "../wire.ts";
+import type { Api } from "../client.ts";
 
 /** Состояния сессии. */
 export const SessionState = z.enum(["starting", "idle", "busy", "waiting", "stopping", "stopped", "failed"]);
@@ -179,21 +180,64 @@ export const sessionRemove = request("session.remove", {
   input: z.object({ to: Callsign, after_turn: z.boolean().optional() }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
 });
 
-/** Проход к методам SDK живой сессии: один список методов — здесь.
- *  compact — сжать контекст сейчас; permissionRules — правила разрешений сессии; renameSession — args: заголовок. */
-export const SDK_METHODS = [
-  "interrupt", "contextUsage", "commands", "agents", "mcpStatus", "mcpToggle", "mcpReconnect", "mcpAuthenticate",
-  "tasks", "taskStop", "taskOutput", "reload", "sideQuestion", "status", "hooks",
-  "renameSession", "getSessionInfo", "permissionRules", "compact",
-] as const;
+/** Действия над живой сессией: один список методов и форма ответа каждого — здесь. Ответ к форме приводит и сверяет движок харнеса на машине;
+ *  клиент его второй раз не разбирает. */
+const Nothing = z.object({});
+/** Состояние сервера MCP у сессии — как его называет Claude Agent SDK. */
+export const McpState = z.enum(["connected", "failed", "needs-auth", "pending", "disabled"]);
+export type McpState = z.infer<typeof McpState>;
+export const CALL_REPLY = {
+  /** прервать ход */
+  interrupt: Nothing,
+  /** сжать контекст сейчас */
+  compact: Nothing,
+  /** перечитать скилы, агентов и серверы плагинов */
+  reload: Nothing,
+  /** args: [имя сервера, включён] */
+  mcpToggle: Nothing,
+  /** args: имя сервера */
+  mcpReconnect: Nothing,
+  /** увести идущий вызов в фон; args: номер вызова */
+  tasks: Nothing,
+  /** остановить фоновую задачу; args: номер задачи */
+  taskStop: Nothing,
+  /** занятость контекста, токены: used из max; parts — чем занято, name готов для показа */
+  contextUsage: z.object({ used: z.int(), max: z.int(), parts: z.array(z.object({ name: z.string(), tokens: z.int() })) }),
+  /** серверы MCP сессии; tools — сколько инструментов у подключённого */
+  mcpStatus: z.array(z.object({ name: z.string(), status: McpState, error: z.string().optional(), tools: z.int().optional(), scope: z.string().optional() })),
+  /** правила разрешений сессии; source — откуда правило */
+  permissionRules: z.array(z.object({ rule: z.string(), behavior: z.enum(["allow", "deny", "ask"]), source: z.string() })),
+  /** хуки сессии; text — строка хука, как её показывает харнес */
+  hooks: z.array(z.object({ event: z.string(), matcher: z.string().optional(), text: z.string() })),
+  agents: z.array(z.object({ name: z.string(), about: z.string().optional() })),
+  /** команды «/»; hint — подсказка аргументов */
+  commands: z.array(z.object({ name: z.string(), about: z.string().optional(), hint: z.string().optional() })),
+  /** состояние харнеса строками, готовыми для показа */
+  status: z.object({ rows: z.array(z.object({ label: z.string(), value: z.string() })) }),
+  /** вывод фоновой задачи; total — размер всего вывода, байты; truncated — text несёт только его конец; args: номер задачи */
+  taskOutput: z.object({ text: z.string(), total: z.int(), truncated: z.boolean().optional() }),
+  /** вопрос сбоку, мимо разговора; text нет — харнес не ответил; args: вопрос */
+  sideQuestion: z.object({ text: z.string().optional() }),
+  /** вход на сервер MCP; url — страница входа; args: имя сервера */
+  mcpAuthenticate: z.object({ url: z.string().optional() }),
+} as const satisfies Record<string, z.ZodType>;
+export type SdkMethod = keyof typeof CALL_REPLY;
+/** Ответ метода session.call. */
+export type CallReply<M extends SdkMethod = SdkMethod> = z.infer<(typeof CALL_REPLY)[M]>;
+export const SDK_METHODS = Object.keys(CALL_REPLY) as [SdkMethod, ...SdkMethod[]];
 /** Методы, которые сессия зовёт у другой сессии инструментом: остальные — только страница. */
 export const TOOL_METHODS = ["interrupt", "compact", "reload", "mcpStatus", "mcpReconnect", "mcpToggle", "contextUsage", "status"] as const;
 export const sessionCall = request("session.call", {
   owner: "host", target: "session",
-  tool: "Действие над живой сессией: method — interrupt (прервать ход), compact (сжать разговор), reload (перечитать скилы, агентов и серверы плагинов), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — то, что вернул метод. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
+  tool: "Действие над живой сессией: method — interrupt (прервать ход), compact (сжать разговор), reload (перечитать скилы, агентов и серверы плагинов), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
   input: z.object({ to: Callsign, method: z.enum(SDK_METHODS), args: z.unknown().optional() }),
+  /** форма ответа — по методу: CALL_REPLY; тип по методу даёт callSession */
   output: z.unknown(),
 });
+
+/** Действие над живой сессией: тип ответа — по методу. Ответ со схемой сверил движок на машине: здесь он не разбирается. */
+export const callSession = <M extends SdkMethod>(api: Api, to: string, method: M, args?: unknown): Promise<CallReply<M>> =>
+  api.call(sessionCall, { to, method, ...(args === undefined ? {} : { args }) }) as Promise<CallReply<M>>;
 
 /* ===== Разговор ===== */
 
