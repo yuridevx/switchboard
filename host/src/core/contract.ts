@@ -72,6 +72,9 @@ export interface SessionApi {
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
   sdk(name: string, ...args: unknown[]): Promise<unknown>;
+  /** действие над разговором — сжать или начать заново: как дать его харнесу, знает движок. when — next: за идущим ходом, later: после всего
+   *  ждущего ввода. Харнес этого не умеет — отказ not_supported: во ввод ничего не идёт. Процесса в этот миг нет — действие ждёт его во вводе */
+  act(method: "compact" | "clear", when: "next" | "later"): Promise<void>;
   stop(): Promise<void>;
   start(): Promise<void>;
   restart(): Promise<void>;

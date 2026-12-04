@@ -25,20 +25,23 @@ const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", re
 const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
 
 /** Сообщение памяти Claude: что из него нужно месту отката. */
-type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
+type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { content?: unknown } };
 /** Сообщение, к которому можно откатить: реплика человека или задача от сессии, а не ответ инструмента. */
 const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message!.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
 const textOf = (m: Said): string => {
   const c = m.message?.content;
   return typeof c === "string" ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
 };
-/** Место отката к сообщению at в основном разговоре (сообщения субагентов — не его часть); без at — весь разговор. */
+/** Место отката к сообщению at в основном разговоре (сообщения субагентов — не его часть); без at — весь разговор.
+ *  Память Claude кончается сообщением перед at; после сжатия она начинается со сводки — с сообщения до неё Claude разговор не поднимает
+ *  («No message found with message.uuid»): такое место — отказ словом, и в показе тоже. */
 function rewindPoint(all: Said[], at: string | undefined): Cut {
   const said = all.filter((m) => !m.parent_tool_use_id);
   const i = at ? said.findIndex((m) => m.uuid === at) : 0;
   if (i < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
   if (at && !spoken(said[i]!)) throw new Refusal("bad_input", `${at} — не сообщение, а ответ инструмента`);
   const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
+  if (kept && i <= said.findLastIndex((m) => m.isCompactSummary)) throw new Refusal("bad_input", `сообщение ${at} — до сжатия разговора: после сжатия память харнеса начинается со сводки, откатить можно к сообщению после него или очистить разговор`);
   const text = at ? textOf(said[i]!) : "";
   return { gone: said.slice(i).filter((m) => m.type !== "system").length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
@@ -429,9 +432,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => run("reconnectMcpServer", m.name)));
             return formed(method, {});
           }
-          // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
-          if (method === "compact") return o.order("/compact", "next"), formed(method, {});
-          if (method === "clear") return void o.order("/clear", "now");
           if (method === "restoreFiles") {
             const r = ((await run("rewindFiles", args[0], { dryRun: args[1] === true })) ?? {}) as { canRewind?: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
             return (r.canRewind === false ? { no: r.error ?? "снимка файлов нет" } : { files: r.filesChanged ?? [], plus: r.insertions ?? 0, minus: r.deletions ?? 0 }) satisfies Restored;
@@ -453,6 +453,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
+    // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
+    order: (method) => `/${method}`,
     memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
 
     ask(name, id, cwd, args, upto) {

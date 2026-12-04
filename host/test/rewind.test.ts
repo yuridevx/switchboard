@@ -40,6 +40,29 @@ describe("откат разговора", () => {
     expect(q.calls.filter((c) => c.name === "rewindFiles" || c.name === "interrupt" || c.name === "close")).toEqual([]);
   });
 
+  // основание: опыт на настоящем разговоре Claude со сжатием (SDK 0.3.332) — сводка несёт isCompactSummary, чтение SDK начинается с границы;
+  // дев-флот, сборка 231: откат к сообщению до сжатия — «No message found with message.uuid», сессия failed
+  it("сообщение до сжатия разговора — отказ словом и в показе, и в откате: процесс и запись сессии прежние, сессия отвечает; к сообщению после сжатия откат идёт от сводки", async () => {
+    st = await stand({ modules: [chat()] });
+    const { q, s } = await st.open("site");
+    const sum = { ...user("sum", "This session is being continued from a previous conversation…"), isCompactSummary: true };
+    withTalk(st, [user("h1", "раз"), bot("a1", "раз"), user("h2", "два"), bot("a2", "два"), { type: "system", uuid: "b1", message: null }, sum, user("h3", "три"), bot("a3", "три"), user("h4", "четыре"), bot("a4", "четыре")]);
+    for (const dry of [true, false]) {
+      const r = await st.request("session.rewind", { to: CS, upto: "h2", ...(dry ? { dry } : {}) }, PULT);
+      expect(r).toMatchObject({ ok: false, error: "bad_input" });
+      expect(r.why).toContain("до сжатия");
+    }
+    // сама сводка — тоже до границы: память перед ней Claude не поднимает
+    expect(await st.request("session.rewind", { to: CS, upto: "sum" }, PULT)).toMatchObject({ ok: false, error: "bad_input" });
+    expect(st.sdk.of(CS)).toHaveLength(1);
+    expect(q.calls.filter((c) => c.name === "interrupt" || c.name === "close")).toEqual([]);
+    expect(s.rec.upto).toBeUndefined();
+    expect(s.state).toBe("idle");
+    expect((await st.request("session.rewind", { to: CS, upto: "h3", dry: true }, PULT)).result).toEqual({ gone: 4, text: "три" });
+    expect((await st.request("session.rewind", { to: CS, upto: "h4" }, PULT)).result).toEqual({ gone: 2, text: "четыре" });
+    expect(st.sdk.last(CS)!.options).toMatchObject({ resumeSessionAt: "a3" });
+  });
+
   it("только разговор: та же сессия поднята на разговоре, обрезанном до последней оставшейся записи; файлы не трогались; в ленте — след отката отметкой", async () => {
     st = await stand({ modules: [chat()] });
     const { q, s } = await st.open("site");

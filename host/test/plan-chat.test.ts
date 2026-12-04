@@ -237,18 +237,18 @@ describe("план v2: отказы отката", () => {
   });
 
   // закрытый список: «процесс claude умер — один resume, второй сбой до готовности — failed»
-  it("процесс не поднялся на обрезанном разговоре — open_failed; дальше ветка сбоя процесса с той же обрезкой", async () => {
+  it("процесс не поднялся на обрезанном разговоре — open_failed; записи сессии возвращена прежняя обрезка, один resume поднимает её на прежнем разговоре", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     withTalk(st, SIX);
-    st.holders.failInitNext = 2;
+    st.holders.failInitNext = 1;
     const rewinding = st.request("session.rewind", { to: CS, upto: "h3" }, PULT);
     await until(() => st!.holders.spawns.length === 2 && st!.holders.procs.get(CS)?.initializes === 1, "новый процесс");
-    st.holders.procs.get(CS)!.exit(1, "упал до готовности");
-    expect(await rewinding).toMatchObject({ ok: false, error: "open_failed" });
-    await until(() => st!.holders.spawns.length === 3 && st!.holders.procs.get(CS)?.initializes === 1, "resume");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resumeSessionAt: "a2" });
-    st.holders.procs.get(CS)!.exit(1, "упал снова");
-    await until(() => s.state === "failed", "failed");
+    st.holders.procs.get(CS)!.exit(1, "No message found with message.uuid of: a2");
+    expect(await rewinding).toMatchObject({ ok: false, error: "open_failed" });
+    expect(s.rec.upto).toBeUndefined();
+    await until(() => st!.sdk.of(CS).length === 3 && s.state === "idle", "resume на прежнем разговоре");
+    expect((st.sdk.last(CS)!.options as any).resumeSessionAt).toBeUndefined();
   });
 });

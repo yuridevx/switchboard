@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { holdSent, Refusal, TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
-import type { CallMethod, Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
+import { formed, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import { CURSOR, KEEP, type After, type CoreRecord, type Cursor, type Kept, type Waiting } from "./store.ts";
@@ -116,6 +116,8 @@ export class Session {
   answered = false;
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
+  /** Откат ждёт запуска на обрезанном разговоре: обрезка, что была до него, — её вернёт записи несостоявшийся запуск. */
+  private uncut: { upto: string | undefined } | null = null;
   /** сколько ходов кончилось: по счёту прерывание узнаёт конец своего хода */
   private turns = 0;
   private sent = "";
@@ -195,6 +197,7 @@ export class Session {
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
+        act: async (method, when) => void (await self.act(method, [when])),
         restart: () => quiet(self.restart()),
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start()),
@@ -417,7 +420,7 @@ export class Session {
           id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(rec.history ? { history: rec.history } : {}),
           ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), order: (content, priority) => this.input(content, { priority }), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -655,6 +658,12 @@ export class Session {
   private crashed(x: Exit, ready: boolean): void {
     const { k, callsign } = this;
     if (!ready) this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
+    // запуск на обрезанном откатом разговоре не состоялся: записи — прежняя обрезка, сессия остаётся со своим разговором
+    if (!ready && this.uncut) {
+      this.rec.upto = this.uncut.upto;
+      this.uncut = null;
+      this.save();
+    }
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
       k.log.info("session_os_stop", { callsign, stop: true, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
@@ -843,9 +852,13 @@ export class Session {
     return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? wire.call(name, args) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 
-  /** Действие над разговором у живого процесса: ответ действия договора session.call — по форме метода, её держит движок. */
-  act(method: CallMethod, args: unknown[]): Promise<unknown> {
-    return this.run?.wire.act(method, args) ?? Promise.reject(new Error("процесс сессии не запущен"));
+  /** Действие над разговором: ответ действия договора session.call — по форме метода, её держит движок. Сжатие и очистку харнес исполняет
+   *  вводом (Engine.order): он встаёт в очередь ввода сессии и процесса не ждёт — перезапуск процесса его не теряет. args[0] — когда:
+   *  не назван — compact за идущим ходом, clear сейчас. Остальное исполняет живой процесс. */
+  async act(method: CallMethod, args: unknown[]): Promise<unknown> {
+    if (method !== "compact" && method !== "clear") return this.run?.wire.act(method, args) ?? Promise.reject(new Error("процесс сессии не запущен"));
+    this.input(this.engine.order(method), { priority: whenOf(args[0], method === "compact" ? "next" : "now") });
+    return method === "compact" ? formed(method, {}) : undefined;
   }
 
   /** Правка режима и настроек живому процессу: false — вступит в силу только с новым процессом. */
@@ -1034,11 +1047,12 @@ export class Session {
    *  Ход уже прерван halt(): итог хода пришёл, а состояние idle может прийти следующим сообщением — второго прерывания нет. */
   rewind(at: string): Promise<void> {
     return this.renew(() => {
+      this.uncut = { upto: this.rec.upto };
       this.rec.upto = at;
       // ждавшие сообщения были к разговору, которого больше нет
       this.drop([...this.waiting.keys()]);
       this.paused = false;
-    });
+    }).finally(() => (this.uncut = null));
   }
 
   /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */

@@ -525,6 +525,9 @@ export function agyEngine(a: AgyOpts): Engine {
     },
 
     has: async (id) => existsSync(join(conversations, `${id}.db`)),
+    order(method) {
+      throw new Refusal("not_supported", `agy не умеет ${method}`);
+    },
     // память разговора agy — его база и всё с его номером в папке данных: рабочая папка в раскладку не входит
     memory: {
       files(id) {

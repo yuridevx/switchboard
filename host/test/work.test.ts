@@ -449,6 +449,28 @@ describe("дать работу сессии", () => {
     expect(big.proc.inputs.filter((i) => i.message.content === "/compact")).toHaveLength(1);
   });
 
+  // чьё: замечание ведущей потока 5 к тикету «сжатие и очистка из модулей — действием движка»: команда харнесу процесса не требует
+  it("процесса в этот миг нет (упал, новый ещё не запущен): тикет «заново» кладёт «/clear» во ввод перед собой — оба уходят новому процессу после запуска", async () => {
+    st = await paired();
+    const { proc } = await st.open("site", { key: "claude", model: FABLE });
+    await st.turn("site@laptop", [answer(120_000)]);
+    // запуск нового процесса ждёт ответа посредника на снимок сессий: пока тест его держит, процесса у сессии нет
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const snaps = () => st!.proxy.calls.filter((f) => f.type === "proxy.sessions").length;
+    const before = snaps();
+    st.proxy.handlers["proxy.sessions"] = (f) => held.then(() => ({ seats: (f as unknown as { sessions: Array<{ serial: string }> }).sessions.map((x) => ({ serial: x.serial })) }));
+    const spawned = st.holders.spawns.length;
+    proc.exit(1);
+    await until(() => snaps() > before, "запуск ждёт посредника");
+    expect((await give(st, "site", "site-1", { clear: true })).ok).toBe(true);
+    expect(st.holders.spawns.length).toBe(spawned);
+    release();
+    const next = await until(() => (st!.proc("site@laptop") !== proc && st!.proc("site@laptop")?.inputs.length === 2 ? st!.proc("site@laptop") : undefined), "очистка и тикет у нового процесса");
+    expect(inputsFrom(next, 0)).toMatchObject([{ text: "/clear" }, { text: expect.stringContaining('ticket="site-1"') }]);
+    expect(lines(st).filter((l) => l.kind === "edge_skipped")).toEqual([]);
+  });
+
   // эталон 27 — чьё: слово пользователя — пост говорит с человеком и берёт тикеты: ход с человеком не трогают
   it("27 · разговор с человеком граница не трогает: ни «/clear», ни «/compact»; после хода не человека — «/clear»; только что открытой сессии «/clear» нет", async () => {
     st = await paired();
