@@ -36,13 +36,22 @@ const call = async (type, fields = {}) => {
   if (!reply.ok) throw new Error(`${type}: ${reply.error} ${reply.why ?? ""}`);
   return reply.result;
 };
+// отметка времени шага в журнал: сколько занял шаг и сколько прошло от старта процесса — по ним видно, какая часть сборки гуляет
+let lapAt = 0;
+const lap = (what) => {
+  const now = performance.now();
+  console.log(`· ${what} — ${((now - lapAt) / 1000).toFixed(1)} с (от старта ${(now / 1000).toFixed(1)} с)`);
+  lapAt = now;
+};
 const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const keeperName = (platform) => `keeper-${PLATFORMS[platform].os}-${PLATFORMS[platform].arch}${platform.startsWith("win32") ? ".exe" : ""}`;
 
 // что каталог уже знает: части по отпечатку кода и программы по версии
 const catalog = fleet ? await call("builds.list") : { builds: [], programs: [] };
 const known = (name, print) => catalog.builds.flatMap((b) => b.parts ?? []).find((f) => f.name === name && f.print === print);
+lap("старт и каталог флота");
 const print = await prints(root);
+lap("отпечатки частей");
 for (const name of remake) print[name] += "-" + build;
 const all = pins(root).filter((p) => platforms.includes(p.platform));
 const needs = [...new Map(all.map((p) => [p.name, { name: p.name, version: p.version }])).values()];
@@ -52,6 +61,7 @@ const part = (name, print, extra, make) => {
   const old = known(name, print);
   if (old) return void files.push({ ...extra, name, print, build: old.build, sha256: old.sha256, size: old.size });
   const file = make();
+  lap(name);
   const f = { ...extra, name, print, build, sha256: sha256(file), size: fs.statSync(file).size };
   files.push(f);
   made.push({ sha256: f.sha256, file });
@@ -86,6 +96,7 @@ for (const p of all) {
   const { os, arch } = PLATFORMS[p.platform];
   if (catalog.programs?.some((x) => x.name === p.name && x.version === p.version && x.os === os && x.arch === arch)) continue;
   const a = fleet ? await packed(p) : null;
+  lap(`программа ${p.name} ${p.platform}`);
   if (!a) continue;
   programs.push({ name: p.name, version: p.version, os, arch, sha256: a.sha256, size: a.size });
   made.push({ sha256: a.sha256, file: a.file });
@@ -100,15 +111,19 @@ if (fleet) {
   // каталог записывает сборку, когда её файлы лежат в хранилище флота: первый ответ — ссылки на то, чего там нет; после загрузки запрос
   // повторяется, и ссылок в ответе быть не должно
   const input = { build, commit, digest: await digest(root), files, programs };
+  lap("отпечаток сборки");
   const { links } = await call("builds.upload", input);
+  lap("каталог назвал, чего нет в хранилище");
   for (const [sha, url] of Object.entries(links)) {
     const m = made.find((x) => x.sha256 === sha);
     // файла, который каталог знает, в хранилище нет, а у сборщика его нет тоже: прежняя часть или программа прежней версии
     if (!m) throw new Error(`сборка ${build} не записана: в хранилище флота нет файла ${sha.slice(0, 12)}, который называет каталог (${[...files, ...catalog.programs].find((f) => f.sha256 === sha)?.name ?? "?"}) — часть собрать заново: --remake`);
     const put = await fetch(url, { method: "PUT", body: await fs.openAsBlob(m.file), signal: AbortSignal.timeout(PUT_MS) });
     if (!put.ok) throw new Error(`загрузка ${path.basename(m.file)}: HTTP ${put.status}`);
+    lap(`загрузка ${path.basename(m.file)}`);
   }
   const left = Object.keys((await call("builds.upload", input)).links);
+  lap("запись сборки в каталог");
   if (left.length) throw new Error(`сборка ${build} не записана: после загрузки в хранилище флота нет ${left.map((sha) => sha.slice(0, 12)).join(", ")}`);
   console.log(`сборка ${build} загружена во флот ${fleet}`);
 }
