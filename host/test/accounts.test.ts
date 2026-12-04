@@ -5,6 +5,7 @@ import { createServer, type IncomingHttpHeaders, type Server, type ServerRespons
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { READ_MS } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as accounts, type AccountsApi } from "../src/modules/accounts/accounts.ts";
 import { choose, nextReset, open, pressure, type Account } from "../src/modules/accounts/limits.ts";
@@ -17,9 +18,12 @@ const servers: Server[] = [];
 /** Ответы поддельного Claude, чей поток тест держит открытым. */
 const held: ServerResponse[] = [];
 /** Отпустить удержанные потоки: Claude договорил. */
+/** Запросы, чьё соединение клиент оборвал, не дождавшись конца ответа: пути у провайдера. */
+const dropped: string[] = [];
 const release = () => { for (const r of held.splice(0)) r.end('event: message_stop\ndata: {"type":"message_stop"}\n\n'); };
 afterEach(async () => {
   release();
+  dropped.length = 0;
   await st?.stop();
   st = undefined;
   for (const s of servers.splice(0)) {
@@ -70,7 +74,7 @@ const book = (all: Record<string, Preset>) => Object.fromEntries(Object.entries(
 const pick = (all: Record<string, Preset>, channel: Channel = "other", warm: Record<string, number> = {}) => choose(book(all), { channel }, warm, T0);
 
 type Hit = { account: string; model: string; /** путь у провайдера */ path: string; headers: IncomingHttpHeaders };
-type Reply = { status?: number; headers?: Record<string, string>; /** тело ответа: у отказа — что написал провайдер */ body?: unknown; /** поток ответа открыт, пока тест его не отпустит */ hold?: boolean };
+type Reply = { status?: number; headers?: Record<string, string>; /** тело ответа: у отказа — что написал провайдер */ body?: unknown; /** поток ответа открыт, пока тест его не отпустит */ hold?: boolean; /** ответа нет вовсе: ни заголовков, ни тела */ silent?: boolean };
 const sec = (ms: number) => String(Math.floor(ms / 1000));
 const U = "anthropic-ratelimit-unified";
 /** Заголовки лимитов обычного ответа Claude. */
@@ -97,6 +101,10 @@ async function claudeApi(answer: (hit: Hit, n: number) => Reply): Promise<{ url:
       signal();
       // квоту Google отдаёт только клиенту, назвавшему себя agy (факт 2 дек.: иначе 403)
       const a = hit.path.endsWith(QUOTA) && !/antigravity/.test(String(req.headers["user-agent"] ?? "")) ? { status: 403 } : answer(hit, hits.length);
+      res.on("close", () => {
+        if (!res.writableFinished) dropped.push(hit.path), signal();
+      });
+      if (a.silent) return;
       if (a.hold) {
         // ответ начат и идёт: заголовки и первое событие ушли, конец — по release()
         res.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_${hits.length}`, ...a.headers });
@@ -1342,6 +1350,22 @@ describe("аккаунты Antigravity", () => {
     expect((await agyCall(s.callsign)).status).toBe(200);
     expect(asked()).toBe(n + 1);
     expect(generated(api.hits).map((h) => h.headers.authorization)).toEqual([`Bearer tok-${G1}`, `Bearer tok-${G1}`, `Bearer tok-${G1}-2`]);
+  });
+
+  // чьё: устав — «у всех операций должен быть лимит»: предел запроса квоты — на весь вызов вместе с телом, к пределу запрос снят
+  it.each([
+    ["заголовки не пришли", { silent: true }],
+    ["заголовки пришли, тело не дочитано", { hold: true }],
+  ])("запрос квоты Antigravity, %s к пределу: отказ словом в журнале и соединение с провайдером оборвано", async (_name, reply) => {
+    const api = await fleet({}, (hit) => (hit.path.endsWith(QUOTA) ? reply : {}), { agy: { [G1]: {} } });
+    st!.clock.advance(600_000);
+    await until(() => quotas(api.hits).length === 1, "запрос квоты у провайдера");
+    expect(dropped).toEqual([]);
+    st!.clock.advance(READ_MS - 2_000);
+    await until(() => journal("accounts").some((l) => l.account === G1 && /Antigravity не ответил о квоте за \d+ с/.test(l.why)), "отказ пробы в журнале");
+    await until(() => dropped.length === 1, "соединение запроса квоты оборвано");
+    expect(dropped[0]!.endsWith(QUOTA)).toBe(true);
+    expect(stored()[G1]!.limits).toEqual({});
   });
 
   // чьё: дизайн «Gemini во флоте» — «окна Antigravity в обходе аккаунтов»

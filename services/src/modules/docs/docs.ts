@@ -183,7 +183,7 @@ const fresh = (held: Held | null | undefined): PartState => (held ? "work" : "no
 async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: string; doc: string; text: string; held?: Held | null; /** нарушена: что и где расходится */ broken?: string }>): Promise<string | undefined> {
   if (!fix.length) return undefined;
   try {
-    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
+    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, cause: ctx.who.addr, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
     await d.run(`UPDATE parts SET ticket = ? WHERE id IN (${fix.map(() => "?").join(",")})`, id, ...fix.map((p) => p.id));
     return id;
   } catch (e) {

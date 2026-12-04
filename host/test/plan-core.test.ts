@@ -113,7 +113,8 @@ describe("план v2: процесс сессии", () => {
     const opening = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT);
     await until(() => st!.holders.procs.get(CS)?.failInit && st!.holders.procs.get(CS)!.initializes === 1, "молчащий процесс");
     st.clock.advance(60_000);
-    expect(await opening).toMatchObject({ ok: false, error: "open_failed" });
+    // сессия создана: открытие отвечает позывным и тем, что не вышло (hostcore-kernel-7)
+    expect(await opening).toMatchObject({ ok: true, result: { callsign: CS, failed: expect.stringContaining("процесс не поднялся") } });
     expect(logged("initialize_late")[0]).toMatchObject({ callsign: CS });
     expect(st.holders.ops.some((o) => o.op === "kill" && o.id === CS)).toBe(true);
     const s = st.kernel.sessions.get(CS)!;
@@ -146,13 +147,13 @@ describe("план v2: процесс сессии", () => {
   });
 
   // устав: «процесс claude умер — один resume, второй сбой до готовности — failed»
-  it("session.open: процесс вышел до готовности — open_failed, сессия в картине делает один resume; второй сбой — failed", async () => {
+  it("session.open: процесс вышел до готовности — ответ с позывным и причиной, сессия в картине делает один resume; второй сбой — failed", async () => {
     st = await stand();
     st.holders.failInitNext = 2;
     const opening = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT);
     await until(() => st!.holders.procs.get(CS)?.initializes === 1, "первый процесс");
     st.holders.procs.get(CS)!.exit(1, "упал до готовности");
-    expect(await opening).toMatchObject({ ok: false, error: "open_failed" });
+    expect(await opening).toMatchObject({ ok: true, result: { callsign: CS, failed: expect.stringContaining("упал до готовности") } });
     const s = st.kernel.sessions.get(CS)!;
     await until(() => st!.holders.spawns.length === 2 && st!.holders.procs.get(CS)?.initializes === 1, "resume");
     st.holders.procs.get(CS)!.exit(1, "упал снова");
