@@ -3,6 +3,7 @@ import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, 
 import { randomUUID } from "node:crypto";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
+import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
 import { OpenFailed, quiet, type Session } from "./session.ts";
@@ -12,15 +13,8 @@ import type { After } from "./store.ts";
 const RELOAD_MS = 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
 const REWIND_MS = 30_000;
-type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
-/** Сообщение, к которому можно откатить: реплика человека или задача от сессии, а не ответ инструмента. */
-const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message!.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
 /** Текст реплики человека; задача от сессии приходит в обёртке — её в поле ввода не возвращают. */
-function humanText(m: Said): string | undefined {
-  const c = m.message?.content;
-  const text = typeof c === "string" ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
-  return text && !text.startsWith("<") ? text : undefined;
-}
+const humanText = (text?: string) => (text && !text.startsWith("<") ? text : undefined);
 /** Имя ведомого пары. */
 const wingName = (lead: string) => `${sessionName(lead)}-wing`;
 
@@ -132,10 +126,8 @@ export function coreModule(k: Kernel): CoreModule {
   async function keptUpto(src: Session, upto: number): Promise<string> {
     const next = src.rec.talk ? k.talk.at(src.rec.talk, upto + 1) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
-    const said = (((await within(sdk(src.facade(self), "getSessionMessages", { includeSystemMessages: true }) as Promise<Said[]>, REWIND_MS, () => new Refusal("sdk_error", `${src.callsign}: харнес не отдал разговор за ${REWIND_MS / 1000} с`), k.clock)) ?? []) as Said[]).filter((m) => !m.parent_tool_use_id);
-    const at = said.findIndex((m) => m.uuid === next.id);
-    const kept = at < 0 ? undefined : said.slice(0, at).filter((m) => m.type !== "system").at(-1)?.uuid;
-    if (!kept) throw new Refusal("not_found", `${src.callsign}: в памяти харнеса нет сообщения записи ${upto + 1} или перед ним пусто`);
+    const { kept } = (await within(sdk(src.facade(self), "rewindPoint", next.id) as Promise<Cut>, REWIND_MS, () => new Refusal("sdk_error", `${src.callsign}: харнес не отдал разговор за ${REWIND_MS / 1000} с`), k.clock)) as Cut;
+    if (!kept) throw new Refusal("not_found", `${src.callsign}: в памяти харнеса перед сообщением записи ${upto + 1} пусто`);
     return kept;
   }
 
@@ -278,36 +270,31 @@ export function coreModule(k: Kernel): CoreModule {
     return { now: keys.filter((key) => !later.has(key)), later: [...later], ...(wing ? { wing } : {}) };
   }
 
-  /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — /clear самого Claude. */
+  /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — очистка: харнес начинает разговор заново. */
   async function rewind({ to, upto, files, dry }: { to: string; upto?: string; files?: boolean; dry?: boolean }, ctx: Ctx) {
       const s = session(to);
       const api = s.facade(self);
       if (!live(api)) throw new Refusal("stopped", `session.rewind ${to}: сессия ${api.state}`);
-      const step = <T>(name: string, ...a: unknown[]) =>
-        within(sdk(api, name, ...a) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — Claude не ответил за ${REWIND_MS / 1000} с`), k.clock);
-      const said = ((await step<Said[]>("getSessionMessages", { includeSystemMessages: true })) ?? []).filter((m) => !m.parent_tool_use_id);
-      const at = upto ? said.findIndex((m) => m.uuid === upto) : 0;
-      if (at < 0) throw new Refusal("not_found", `session.rewind ${to}: сообщения ${upto} в разговоре нет`);
-      if (upto && !spoken(said[at]!)) throw new Refusal("bad_input", `session.rewind ${to}: ${upto} — не сообщение, а ответ инструмента`);
-      const text = upto ? humanText(said[at]!) : undefined;
-      const gone = said.slice(at).filter((m) => m.type !== "system").length;
-      type Back = { canRewind?: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
-      const back = async (dryRun: boolean): Promise<Back> => {
-        const r = (await step<Back>("rewindFiles", upto, { dryRun })) ?? {};
-        if (r.canRewind === false) throw new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${r.error ?? "снимка нет"}`);
-        return r;
-      };
+      const step = <T>(name: string, asked: Promise<unknown>) =>
+        within(harness(to, name, asked) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock) as Promise<T>;
+      // место отката и возврат файлов готовит движок: форму памяти харнеса знает он
+      const cut = await step<Cut>("rewindPoint", api.sdk("rewindPoint", upto)).catch((e: unknown) => {
+        throw e instanceof Refusal ? new Refusal(e.word, `session.rewind ${to}: ${e.why}`) : e;
+      });
+      const text = humanText(cut.text);
+      const { gone, kept } = cut;
+      const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]));
+      const noFiles = (r: Restored) => ("no" in r ? new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${r.no}`) : undefined);
       // показ не отказывает из-за файлов: разговор откатить можно и без них — причина уходит в ответ
-      const probe = upto && files ? await step<Back>("rewindFiles", upto, { dryRun: true }).then((r) => r ?? {}) : undefined;
-      if (probe?.canRewind === false && !dry) throw new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${probe.error ?? "снимка нет"}`);
-      const changed = probe && probe.canRewind !== false ? probe : undefined;
-      const out = { gone, ...(text ? { text } : {}), ...(probe?.canRewind === false ? { nofiles: probe.error ?? "снимка файлов нет" } : {}), ...(changed ? { files: (changed.filesChanged ?? []).map((f) => tildePath(f)), plus: changed.insertions ?? 0, minus: changed.deletions ?? 0 } : {}) };
+      const probe = upto && files ? await back(true) : undefined;
+      if (probe && !dry && noFiles(probe)) throw noFiles(probe)!;
+      const changed = probe && !("no" in probe) ? probe : undefined;
+      const out = { gone, ...(text ? { text } : {}), ...(probe && "no" in probe ? { nofiles: probe.no } : {}), ...(changed ? { files: changed.files.map((f) => tildePath(f)), plus: changed.plus, minus: changed.minus } : {}) };
       if (dry) return out;
       const cutTalk = async () => {
-        const kept = upto && at > 0 ? said.slice(0, at).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
         if (!kept) {
-          // очистка и откат к первому сообщению: разговор начинается заново командой самого Claude — событие сброса придёт от него
-          api.input("/clear", { priority: "now" });
+          // очистка и откат к первому сообщению: разговор начинается заново действием движка — событие сброса придёт от харнеса
+          await step("clear", s.act("clear", []));
           rewound(s, ctx.from, "Разговор очищен: начат заново.");
           return out;
         }
@@ -316,7 +303,7 @@ export function coreModule(k: Kernel): CoreModule {
         } catch (e) {
           throw new Refusal("open_failed", `session.rewind ${to}: ${(e as Error).message}`);
         }
-        const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.filesChanged?.length ?? 0}` : ""}`;
+        const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
         s.rewound(upto!, ctx.from, words);
         rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${gone}${changed ? ", файлы возвращены" : ""}.`);
@@ -328,7 +315,10 @@ export function coreModule(k: Kernel): CoreModule {
       s.pause(true);
       try {
         if (!(await s.halt())) throw new Refusal("busy", `session.rewind ${to}: ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
-        if (changed) await back(false);
+        if (changed) {
+          const r = await back(false);
+          if (noFiles(r)) throw noFiles(r)!;
+        }
         return await cutTalk();
       } finally {
         s.pause(false);
@@ -402,7 +392,7 @@ export function coreModule(k: Kernel): CoreModule {
       return {};
     },
 
-    /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — /clear самого Claude. */
+    /** Откат разговора в той же сессии: показать → прервать ход → файлы → перезапуск на обрезанном разговоре → сказать. Без upto — очистка: харнес начинает разговор заново. */
     "session.rewind"(input: { to: string; upto?: string; files?: boolean; dry?: boolean }, ctx) {
       // показ ничего не правит; сам откат идёт в ряду правок сессии
       return input.dry ? rewind(input, ctx) : inLine(input.to, () => rewind(input, ctx));
@@ -412,11 +402,6 @@ export function coreModule(k: Kernel): CoreModule {
       if (!live(s.facade(self))) throw new Refusal("stopped", `session.call ${to}: ${method} — сессия ${s.state}`);
       // сессия зовёт у другой сессии только действия из закрытого списка
       if (kindOf(ctx.from) === "session" && !(TOOL_METHODS as readonly string[]).includes(method)) throw new Refusal("forbidden", `session.call ${to}: ${method} — сессии доступны ${TOOL_METHODS.join(", ")}`);
-      if (method === "compact") {
-        // сжатие — команда самого Claude: идёт вводом, как её набрал бы человек
-        s.input("/compact", { priority: "next" });
-        return {};
-      }
       const asked = harness(to, method, s.act(method, args === undefined ? [] : Array.isArray(args) ? args : [args]));
       // часов у движка нет: предел перечитывания держит ядро
       return method === "reload" ? within(asked, RELOAD_MS, () => new Refusal("sdk_error", `${to}: reload — харнес не ответил за ${RELOAD_MS / 1000} с`), k.clock) : asked;

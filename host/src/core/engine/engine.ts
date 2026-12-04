@@ -49,8 +49,18 @@ export function lineOwners(): { expect(sign: string, id: string): void; of(line:
 /** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
 export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
 
-/** Действие договора session.call, которое исполняет движок; compact — команда харнеса вводом: её ведёт ядро. */
-export type CallMethod = Exclude<SdkMethod, "compact">;
+/** Действие над живым разговором, которое исполняет движок: действия договора session.call и два действия ядра — clear (харнес начинает
+ *  разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
+ *  Как действие дать харнесу — методом процесса или командой во ввод (StartOpts.order), — знает движок. */
+export type CallMethod = SdkMethod | "clear" | "restoreFiles";
+
+/** Место отката в памяти харнеса (вопрос rewindPoint: Engine.ask, args: номер сообщения харнеса; без номера — весь разговор).
+ *  gone — сколько сообщений уйдёт; kept — сообщение, которым кончится память (нет — уходит всё: разговор начинается заново);
+ *  text — текст сообщения, к которому откатывают. Сообщения нет — отказ not_found; это ответ инструмента — bad_input. */
+export type Cut = { gone: number; kept?: string; text?: string };
+
+/** Возврат файлов к сообщению: что изменится (изменилось) либо no — почему файлы не вернуть. */
+export type Restored = { files: string[]; plus: number; minus: number } | { no: string };
 
 /** Ответ действия по форме договора: сверка — здесь и только здесь, клиент ответ второй раз не разбирает. Мимо формы — отказ с именем поля. */
 export function formed(method: SdkMethod, value: unknown): unknown {
@@ -109,6 +119,8 @@ export type StartOpts = Launching & {
   options: Record<string, unknown>;
   /** ввод сессии: следующее сообщение движок берёт, только когда процесс может его принять, — взятое считается отданным харнесу */
   input: AsyncIterable<Input>;
+  /** команда харнесу от действия движка: встаёт во ввод сессии тем же путём, что любой ввод; now — прервав идущий ход, next — за ним */
+  order(content: unknown, priority: "now" | "next"): void;
   /** строка ввода с сообщением id уходит держателю под номером seq: ядро пишет номер при сообщении — до отправки строки */
   mark(id: string, seq: number): void;
   /** Ответ Host на запрос программы из куска вывода unit уходит строкой ввода seq: ядро пишет номер при куске — до отправки строки. */
@@ -139,6 +151,6 @@ export interface Engine {
   /** Память харнеса на диске машины. files — файлы памяти разговора: корень и пути от него (разговора ещё нет — пусто); place — место под память
    *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его номером. */
   readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string; drop(id: string): void };
-  /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. upto — память после отката ещё хранит ушедшее. */
+  /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

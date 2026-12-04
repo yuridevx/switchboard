@@ -411,7 +411,7 @@ export class Session {
           id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(rec.history ? { history: rec.history } : {}),
           ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, options: parts.options, input: this.stream(run), order: (content, priority) => this.input(content, { priority }), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -828,7 +828,7 @@ export class Session {
     return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? wire.call(name, args) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 
-  /** Действие договора session.call у живого процесса: ответ — по форме метода, её держит движок. */
+  /** Действие над разговором у живого процесса: ответ действия договора session.call — по форме метода, её держит движок. */
   act(method: CallMethod, args: unknown[]): Promise<unknown> {
     return this.run?.wire.act(method, args) ?? Promise.reject(new Error("процесс сессии не запущен"));
   }

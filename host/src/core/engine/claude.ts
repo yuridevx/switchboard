@@ -3,12 +3,12 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { attached, Refusal, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
+import { attached, Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryPlace } from "./memory.ts";
-import { formed, lineOwners, type CallMethod, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { formed, lineOwners, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, isKept, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
@@ -24,9 +24,28 @@ const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", re
 /** Функции SDK о разговоре: id сессии и папку подставляет движок. */
 const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
 
+/** Сообщение памяти Claude: что из него нужно месту отката. */
+type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
+/** Сообщение, к которому можно откатить: реплика человека или задача от сессии, а не ответ инструмента. */
+const spoken = (m: Said) => m.type === "user" && !(Array.isArray(m.message?.content) && (m.message!.content as Array<{ type?: string }>).some((b) => b.type === "tool_result"));
+const textOf = (m: Said): string => {
+  const c = m.message?.content;
+  return typeof c === "string" ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
+};
+/** Место отката к сообщению at в основном разговоре (сообщения субагентов — не его часть); без at — весь разговор. */
+function rewindPoint(all: Said[], at: string | undefined): Cut {
+  const said = all.filter((m) => !m.parent_tool_use_id);
+  const i = at ? said.findIndex((m) => m.uuid === at) : 0;
+  if (i < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+  if (at && !spoken(said[i]!)) throw new Refusal("bad_input", `${at} — не сообщение, а ответ инструмента`);
+  const kept = at ? said.slice(0, i).filter((m) => m.type !== "system").at(-1)?.uuid : undefined;
+  const text = at ? textOf(said[i]!) : "";
+  return { gone: said.slice(i).filter((m) => m.type !== "system").length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
+}
+
 /** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
  *  Ответ читается осторожно (?.): чего в нём нет, называет сверка с формой — именем поля. */
-const ACTIONS: Record<Exclude<CallMethod, "reload">, [sdk: string, reply: (r: any) => unknown]> = {
+const ACTIONS: Record<Exclude<SdkMethod, "reload" | "compact">, [sdk: string, reply: (r: any) => unknown]> = {
   interrupt: ["interrupt", () => ({})],
   mcpToggle: ["toggleMcpServer", () => ({})],
   mcpReconnect: ["reconnectMcpServer", () => ({})],
@@ -407,6 +426,13 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => run("reconnectMcpServer", m.name)));
             return formed(method, {});
           }
+          // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
+          if (method === "compact") return o.order("/compact", "next"), formed(method, {});
+          if (method === "clear") return void o.order("/clear", "now");
+          if (method === "restoreFiles") {
+            const r = ((await run("rewindFiles", args[0], { dryRun: args[1] === true })) ?? {}) as { canRewind?: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
+            return (r.canRewind === false ? { no: r.error ?? "снимка файлов нет" } : { files: r.filesChanged ?? [], plus: r.insertions ?? 0, minus: r.deletions ?? 0 }) satisfies Restored;
+          }
           const [name, reply] = ACTIONS[method];
           return formed(method, reply(await run(name, ...args)));
         },
@@ -427,6 +453,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
 
     ask(name, id, cwd, args, upto) {
+      if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
       if (!SESSION_FNS.has(name)) return undefined;
       const last = args.at(-1);
       const named = typeof last === "object" && last !== null;
