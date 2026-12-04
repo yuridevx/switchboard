@@ -75,8 +75,8 @@ await check(async (t) => {
   await stepTurn("ход со страницы: сессия записала файл", async () => {
     await enter(turn(tool("Write", { file_path: `${s.cwd}/page.txt`, content: "первый\n" }), answer("записан первый")));
     await enter(turn(tool("Write", { file_path: `${s.cwd}/page.txt`, content: "второй\n" }), answer("записан второй")));
-    const text = (await s.file("page.txt")).trim();
-    if (!/второй/.test(text)) throw new Error("файл: " + JSON.stringify(text));
+    let text = "";
+    await t.wait("второй ход записал файл на диск машины", async () => /второй/.test((text = (await s.file("page.txt")).trim())), () => "файл: " + JSON.stringify(text));
     return "файл: " + text;
   });
 
@@ -98,8 +98,8 @@ await check(async (t) => {
     // после отката страница перечитывает разговор: ушедшее сообщение уходит из ленты, когда перечитка легла
     await page.locator(".feed-in .me").getByText("записан второй").first().waitFor({ state: "detached" });
     await s.idle();
-    const file = (await s.file("page.txt")).trim();
-    if (!/первый/.test(file) || /второй/.test(file)) throw new Error("файл на диске: " + JSON.stringify(file));
+    let file = "";
+    await t.wait("файл на диске машины вернулся к первому", async () => ((file = (await s.file("page.txt")).trim()), /первый/.test(file) && !/второй/.test(file)), () => "файл на диске: " + JSON.stringify(file));
     await box.fill("");
     await shot("rewound");
     return "файл: " + file;
@@ -115,7 +115,7 @@ await check(async (t) => {
   });
 
   await stepLive("вопрос сессии — карточкой ленты; ответ остаётся карточкой с выбранным вариантом", async () => {
-    const asked = turn(tool("AskUserQuestion", { questions: [{ question: "Какой цвет?", header: "Цвет", multiSelect: false, options: [{ label: "Красный", description: "красный цвет" }, { label: "Синий", description: "синий цвет" }] }] }), answer("выбрано: {итог 1}"));
+    const asked = turn(tool("AskUserQuestion", { questions: [{ question: "Какой цвет?", header: "Цвет", multiSelect: false, options: [{ label: "Красный", description: "красный цвет" }, { label: "Синий", description: "синий цвет" }] }] }), answer("выбрано"));
     await box.fill(asked);
     await box.press("Enter");
     const card = page.locator(".feed-in .askcard[data-open]");
@@ -229,7 +229,7 @@ await check(async (t) => {
     await shot("permission");
     await card.getByRole("button", { name: "Разрешить", exact: true }).click();
     await s.after(last(asked));
-    if ((await s.file(`../${path.posix.basename(s.cwd)}-out.txt`)) !== "ok") throw new Error("файл не создан после разрешения");
+    await t.wait("файл создан после разрешения", async () => (await s.file(`../${path.posix.basename(s.cwd)}-out.txt`)) === "ok");
     // следующие шаги идут в прежнем режиме; файл лежит в своей папке проверки — её убирает обвязка
     await mode("all");
   });
