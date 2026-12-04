@@ -1,6 +1,6 @@
 // Прокси модели на 127.0.0.1: через него идёт каждый запрос харнеса к модели. Чей запрос и где в его теле тексты, знает диалект — дверь харнеса
 // (dialect.ts); куда идти и чьим секретом — маршрут модуля аккаунтов на каждом вызове. Прокси только везёт вызов: ставит токен аккаунта или ключ провайдера и по слову соседа отдаёт ответ,
-// шлёт тот же вызов на следующий аккаунт или ждёт короткую паузу. Правила флота — из ключа proxy.rules настроек флота.
+// шлёт тот же вызов на следующий аккаунт или ждёт короткую паузу. Правила флота — у службы rewrite (rewrite.get).
 // Тела ответа не читает и переписку не пишет: её пишет сам claude в файл сессии; у отказа провайдера читает причину — она идёт в строку журнала вызова.
 // Недоступный прокси и оборванный поток claude повторяет сам.
 // Пускает прокси только с секретом названного (host.secret): адрес местный, и без секрета вызов модели на аккаунте флота получил бы любой процесс компьютера.
@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { PROXY_RULES, prefsGet, READ_MS, Refusal, within } from "@sb/protocol";
+import { READ_MS, Refusal, rewriteGet, within } from "@sb/protocol";
 import type { Clock } from "../../core/clock.ts";
 import type { HostApi, Module } from "../../core/contract.ts";
 import type { AccountsApi, Answered, Route } from "../accounts/contract.ts";
@@ -22,7 +22,8 @@ import { bytesOf, refusalText, send } from "./upstream.ts";
 type Json = Record<string, any>;
 const refuse = (word: string, why?: string) => new Refusal(word, why);
 
-const RULES = PROXY_RULES;
+/** вид кадра «изменилось» о правилах: его шлёт хозяин правил — служба rewrite */
+const RULES = "rewrite";
 const NAME = /^[A-Za-z0-9_-]+$/;
 /** Незаконченным вызовам при остановке: потом обрыв — claude повторит их на новом Host. */
 const STOP_MS = 5_000;
@@ -126,12 +127,11 @@ export function make(): Module {
   function loadRules(): Promise<ReturnType<typeof compile>> {
     loading ??= (async () => {
       try {
-        const r = await within(host.call(prefsGet, { scope: "fleet", prefix: RULES }), READ_MS, "нет ответа", host.clock).catch((e: unknown) => {
+        const r = await within(host.call(rewriteGet, {}), READ_MS, "нет ответа", host.clock).catch((e: unknown) => {
           const x = e as Refusal;
-          throw refuse("rules_unavailable", `prefs.get ${RULES}: ${x.word ?? "offline"}${x.why ? ` — ${x.why}` : ""}`);
+          throw refuse("rules_unavailable", `rewrite.get: ${x.word ?? "offline"}${x.why ? ` — ${x.why}` : ""}`);
         });
-        const list = (r.values[RULES] ?? []) as Rule[];
-        if (!Array.isArray(list)) throw refuse("rules_unavailable", `${RULES} — не список правил`);
+        const list = r.rules as Rule[];
         const next = compile(list);
         listed = list;
         for (const [name, why] of Object.entries(next.flaws)) host.log.warn("rule", { word: "bad_rule", why: `${name}: ${why} — правило не применяется` });
@@ -142,6 +142,11 @@ export function make(): Module {
       }
     })();
     return loading;
+  }
+
+  /** Перечитать правила вне вызова модели: не ответили — правила прежние, причина в журнале. */
+  function reread(): void {
+    void loadRules().catch((e) => host.log.warn("rule", { word: (e as { word?: string }).word ?? "rules_unavailable", why: `${(e as { why?: string }).why ?? e}: правила прежние` }));
   }
 
   /** Версия Muse: один запрос к каналу сервера из адреса ключа; не ответил — следующий вызов Meta спросит снова. */
@@ -356,9 +361,10 @@ export function make(): Module {
     },
     on: {
       changed(c) {
-        if (c.kind !== "pref" || c.name !== RULES) return;
-        void loadRules().catch((e) => host.log.warn("rule", { word: (e as { word?: string }).word ?? "rules_unavailable", why: `${(e as { why?: string }).why ?? e}: правила прежние` }));
+        if (c.kind === RULES) reread();
       },
+      // кадры «изменилось» за время обрыва не догоняются: правила читаются заново с каждой принятой связью
+      linked: reread,
     },
     /** Порт свой и тот же после перезапуска: процессы claude, которых держатели пережили, идут на прежний адрес. */
     async start(h) {

@@ -234,10 +234,11 @@ describe("план v2: правила", () => {
 
   // устав: «прямой запрос к Worker'у не прошёл — отказ словом»
   it("rules.test без rules: правила флота не прочитаны — отказ rules_unavailable", async () => {
-    st = await stand({ modules: [accounts(), proxy()] });
-    st.services.handlers["prefs.get"] = () => {
+    st = await stand({ modules: [accounts(), proxy()], start: false });
+    st.services.handlers["rewrite.get"] = () => {
       throw { word: "offline", message: "службы молчат" };
     };
+    await st.kernel.start();
     expect(await st.request("rules.test", { to: "@laptop", text: "internal.example", scope: "user" })).toMatchObject({ ok: false, error: "rules_unavailable" });
   });
 });
@@ -408,7 +409,6 @@ describe("план v2: прокси модели", () => {
     st = await stand({ ...(home ? { home } : {}), modules: [accounts(), proxy()] });
     st.services.handlers["keys.value"] = () => ({ value: "sk-real", protocol: "anthropic", base });
     st.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
     // тот же home — сессия уже есть: новый Host поднял её сам
     const s = st.kernel.sessions.get(CS) ?? (await st.open("site", { key: "team-key", model: "m" })).s;
     await until(() => s.state === "idle", "site idle");

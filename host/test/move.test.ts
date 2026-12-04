@@ -43,7 +43,6 @@ async function fleet(o: { window?: number; home?: string; sessions?: Array<Recor
   ] });
   st.services.handlers["keys.value"] = (f: any) => ({ value: `tok-${f.name}`, protocol: f.name === G1 ? "gemini" : "claude" });
   st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: o.window ?? 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 1_000_000 }] });
-  st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   await st.kernel.start();
   return st;
 }

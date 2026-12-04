@@ -435,14 +435,15 @@ describe("machine, proxy, profiles", () => {
   });
 
   it("правила прокси проверяются на тексте движком Host: текст после правил, срабатывания, ошибки правил; без rules — правила флота", async () => {
-    st = await stand({ modules: [proxy()] });
+    st = await stand({ modules: [proxy()], start: false });
     const domain = { name: "домен", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example", replacement: "example" };
     const broken = { name: "плохое", scopes: ["user"], kind: "regex", unit: "match", action: "delete", pattern: "(" };
+    st.services.handlers["rewrite.get"] = () => ({ rules: [{ ...domain, replacement: "fleet" }] });
+    await st.kernel.start();
     const r = (await st.request("rules.test", { to: "@laptop", text: "пиши на internal.example и foo", rules: [domain, broken] })).result as any;
     expect(r.after).toBe("пиши на example и foo");
     expect(r.hits).toEqual({ домен: 1 });
     expect(Object.keys(r.flaws)).toEqual(["плохое"]);
-    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [{ ...domain, replacement: "fleet" }] } });
     const fleet = (await st.request("rules.test", { to: "@laptop", text: "internal.example", scope: "user" })).result as any;
     expect(fleet.after).toBe("fleet");
     // правило прежней формы страницы — без scopes и kind — движок называет негодным: форма одна

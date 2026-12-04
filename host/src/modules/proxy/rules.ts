@@ -9,7 +9,7 @@ export type Scope = "system" | "user" | "assistant" | "tool_result";
 export const SCOPES: Scope[] = ["system", "user", "assistant", "tool_result"];
 
 /**
- * Правило как хранится в ключе proxy.rules области флота. on — выключено, только если false.
+ * Правило как хранит служба rewrite. on — выключено, только если false.
  * models — шаблоны имени модели запроса (* — любые знаки), пусто — все модели; icase — без учёта регистра.
  * replacement — для replace; у регулярки $1, ${имя} подставляют группы, $$ — знак $.
  */

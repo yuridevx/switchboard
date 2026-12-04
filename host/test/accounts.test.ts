@@ -145,7 +145,6 @@ async function fleet(all: Record<string, Preset>, answer: (hit: Hit, n: number) 
   st.services.handlers["keys.value"] = (f: any) =>
     f.name === "orca" ? { value: "sk-orca", protocol: "anthropic", base: api.url } : names.tokens[f.name] ? { ...names.tokens[f.name], protocol: names.list.includes(f.name) ? "claude" : "gemini", base: api.url } : { value: `tok-${f.name}`, protocol: "claude", base: api.url };
   st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : f.name === "gemini" ? AGY : ORCA });
-  st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   return { ...api, names };
 }
 const claude = (model = FABLE) => ({ key: "claude", model });

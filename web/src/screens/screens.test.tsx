@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   consent, createApi, fleetList, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
-  profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
+  profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -40,7 +40,7 @@ import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./settings/Invite.tsx";
 import { byWord } from "./settings/Passes.tsx";
 import { reachOf } from "./settings/People.tsx";
-import { newRule, ruleFlaw, ruleLine } from "./settings/Proxy.tsx";
+import { newRule, ProxyRules, ruleFlaw, ruleLine } from "./settings/Proxy.tsx";
 import { githubReturn } from "./settings/Rest.tsx";
 import { worker } from "./sw-harness.ts";
 import { Work } from "./Work.tsx";
@@ -523,7 +523,7 @@ describe("настройки", () => {
   });
   it("правила прокси: записи флота — в форме, которую читает Host; новое правило негодно, пока нечего искать", async () => {
     const m = quiet();
-    const rules = (m as any).state ? ((await m.transport.call({ type: "prefs.get", id: "1", scope: "fleet", prefix: "proxy." })).result as any).values["proxy.rules"] : [];
+    const rules = (await ask(m).call(rewriteGet, {})).rules;
     expect(rules.length).toBe(3);
     for (const r of rules) expect(ProxyRule.safeParse(r).success).toBe(true);
     expect(ruleFlaw(newRule())).toBe("нечего искать");
@@ -626,6 +626,23 @@ describe("экраны в отрисовке", () => {
     }));
   });
   afterEach(() => cleanup());
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила замены читаются и пишутся у хозяина rewrite
+  it("«Правила»: список — из rewrite.get, «Сохранить» пишет rewrite.set: перечитанный список равен форме", async () => {
+    page(<ProxyRules />, "/settings/proxy");
+    const save = () => screen.getByText("Сохранить").closest("button") as HTMLButtonElement;
+    // в общих настройках флота мока правил нет: три правила на экране — ответ rewrite.get
+    const cards = await screen.findByLabelText("Правило «Номера карт» включено") as HTMLInputElement;
+    expect(cards.checked).toBe(false);
+    expect(save().disabled).toBe(true);
+    fireEvent.click(cards);
+    expect(screen.getByText("Есть несохранённые правки")).toBeTruthy();
+    fireEvent.click(save());
+    // после записи экран перечитывает rewrite.get: запись ушла бы не хозяину — список остался бы прежним и правки «несохранёнными»
+    await waitFor(() => expect(screen.queryByText("Есть несохранённые правки")).toBeNull());
+    expect(save().disabled).toBe(true);
+    expect((screen.getByLabelText("Правило «Номера карт» включено") as HTMLInputElement).checked).toBe(true);
+  });
 
   it("«Работа»: проекты группами; свёрнутый проект помнит устройство и показывает лампы; фильтр «Все» добавляет чужие сессии", async () => {
     page(<Work />);

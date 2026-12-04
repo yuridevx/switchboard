@@ -69,7 +69,6 @@ async function fleet(answer: (hit: Hit) => Reply = () => ({}), o: { home?: strin
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }, ...Object.entries(KEYS).map(([name, k]) => ({ name, at: 1, tail: "tail", base: url, ...k }))] });
   st.services.handlers["keys.value"] = (f: any) => (KEYS[f.name] ? { value: `sk-${f.name}`, base: url, ...KEYS[f.name] } : { value: `tok-${f.name}`, protocol: "claude", base: url });
   st.services.handlers["keys.models"] = (f: any) => ({ models: CATALOGS[f.name] ?? [] });
-  st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   await st.kernel.start();
   return { url, hits, home };
 }
