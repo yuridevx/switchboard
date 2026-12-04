@@ -322,6 +322,17 @@ button.fchip:hover { color: var(--mantine-color-text); }
 .frow.two .lamp, .frow.two .fmark { align-self: center; }
 .frow.two .ftitle { white-space: normal; overflow-wrap: anywhere; }
 .fsubline { grid-column: 3 / -1; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* карточка «Линии»: строка на линию — имя, кто ведёт, что сдаёт, счёт; главный блокер — цветом предупреждения */
+.fline-top { padding: 8px 0; font-size: 13.5px; font-weight: 500; }
+.fline { display: grid; grid-template-columns: minmax(96px, 0.8fr) minmax(64px, 0.5fr) minmax(0, 2fr) auto; align-items: baseline; gap: 0 12px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; font-size: 13.5px; cursor: pointer; }
+.flist > .fline:first-child { border-top: 0; }
+.fline b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.fline:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.fline-who { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.fline-n { grid-column: -2; text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fline.hot { grid-template-columns: minmax(0, 1fr) auto; margin: 0 -12px; padding: 8px 12px; background: var(--st-waiting-weak); border-top-color: var(--st-waiting); box-shadow: 0 1px 0 var(--st-waiting); }
+.fline.hot .fline-n { color: var(--mantine-color-text); font-weight: 600; }
+.fline:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 .fcall { border: 1px solid var(--st-waiting); background: var(--st-waiting-weak); border-radius: 10px; padding: 2px 14px; }
 .fcall .frow { border-top-color: color-mix(in srgb, var(--st-waiting) 35%, transparent); font-size: 14.5px; padding: 9px 0; }
 .fcall .ftitle { font-weight: 500; }
@@ -373,6 +384,11 @@ button.fchip:hover { color: var(--mantine-color-text); }
   .ftrack:not(.one) .frail { flex: none; width: 14px; margin: 0 7px 0 4px; }
   .fat { display: inline; }
   .ftrack.one .ftile { flex: 1 1 100%; }
+  .fline { grid-template-columns: minmax(0, 1fr) auto; }
+  .fline-who { text-align: right; }
+  .fline-now { grid-column: 1; grid-row: 2; font-size: 12.5px; color: var(--muted); }
+  .fline-n { grid-column: 2; grid-row: 2; }
+  .fline.hot .fline-n { grid-row: 1; }
   .frow { grid-template-columns: 10px auto minmax(0, 1fr) auto; }
   .frow .ftitle { grid-column: 2 / -1; grid-row: 1; white-space: normal; }
   .frow .lamp, .frow .fmark { grid-row: 1; }

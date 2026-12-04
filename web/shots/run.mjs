@@ -84,6 +84,8 @@ const SHOTS = [
   ["fleet-profiles", "/fleet/profiles"],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
   ["factory", "/factory/infra"],
+  ["factory-lines", "/factory/sb"],
+  ["factory-line", "/factory/sb/line/host/core"],
   ["factory-sparse", "/factory/research"],
   ["factory-backlog", "/factory/infra/backlog"],
   ["factory-inputs", "/factory/infra/inputs"],

@@ -17,7 +17,7 @@ import * as apiModule from "../api.ts";
 import { ofDoer, ruleWord, sleepWord } from "../lib/factory.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
-import { Factory, NewTicket, TicketPage } from "./Factory.tsx";
+import { Factory, LinePage, NewTicket, TicketPage } from "./Factory.tsx";
 
 let mock: Mock;
 let link: { close(): void } | null = null;
@@ -30,6 +30,7 @@ function open(at: string) {
         <Route path="/factory/:project?/:tab?" element={<Factory />} />
         <Route path="/factory/:project/new" element={<NewTicket />} />
         <Route path="/factory/:project/t/:id" element={<TicketPage />} />
+        <Route path="/factory/:project/line/*" element={<LinePage />} />
         <Route path="/work/:callsign?" element={null} />
       </Routes>
     </MemoryRouter></QueryClientProvider></MantineProvider>,
@@ -333,5 +334,60 @@ describe("«Фабрика»", () => {
     // спящий по сроку заметкой тоже не просыпается: срок на месте
     expect(await waitFor(() => apiModule.api.call(ticketSet, { ticket: "infra-52", note: "выкладка сдвинулась" }))).toEqual({ id: "infra-52", state: "wait" });
     expect((await waitFor(() => ticket("infra-52"))).start).toBeGreaterThan(Date.now());
+  });
+  /** Строка линии карточки «Линии»: её слова по ячейкам. */
+  const found = (css: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(css); expect(el).not.toBeNull(); return el!; });
+  const lineOf = (line: string) => [...document.querySelector(`.fline[data-line="${line}"]`)!.children].map((x) => x.textContent);
+
+  it("Карточка «Линии»: строка на линию с работой — имя места, кто ведёт, что сдаёт, счёт; пустых линий нет; сверху — сколько линий ждут разбора", async () => {
+    open("/factory/sb");
+    const card = await waitFor(() => lane("Линии"));
+    // две линии в работе и одна только с очередью; у accounts, work и files работы у поста нет — строк нет
+    expect([...card.querySelectorAll("[data-line]")].map((x) => x.getAttribute("data-line"))).toEqual(["host/core", "host/chat", "host/proxy"]);
+    expect(lineOf("host/core")).toEqual(["ядро", "code", "Запуск без доустановки", "готово 2 · ждёт 5"]);
+    // тикет дорожки (host/chat/rewind) — работа своей линии
+    expect(lineOf("host/chat")).toEqual(["chat", "code-2", "Откат хода принимает пустой ввод", "готово 1 · ждёт 4"]);
+    expect(lineOf("host/proxy")).toEqual(["proxy", "", "", "готово 3 · ждёт 3"]);
+    // разбора ждёт линия accounts: её самой в строках нет, счёт — одной строкой сверху
+    expect(card.querySelector("[data-triage]")!.textContent).toBe("Линий ждут разбора: 1");
+  });
+
+  it("Счёт линий и главный блокер — из ответа фабрики, а не свой счёт страницы; нет ждущих разбора и блокера — строк нет", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    let answer = (f: any) => { f.load.code.lines["host/core"] = { work: ["code@laptop"], ready: 9, wait: 4, triage: true }; f.blocker = { id: "sb-4", title: "Держатель: выход по сигналу", waiting: 31 }; };
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any) => {
+      const r: any = await real(def, input);
+      if (def === factoryGet && r.factory) answer(r.factory);
+      return r;
+    }) as never);
+    open("/factory/sb");
+    await waitFor(() => expect(lineOf("host/core")[3]).toBe("готово 9 · ждёт 4"));
+    expect(lane("Линии").querySelector("[data-triage]")!.textContent).toBe("Линий ждут разбора: 2");
+    expect(document.querySelector("[data-blocker]")!.textContent).toBe("Держатель: выход по сигналуждут 31");
+    cleanup();
+    answer = (f) => { for (const l of Object.values<any>(f.load.code.lines)) l.triage = false; delete f.blocker; };
+    open("/factory/sb");
+    await waitFor(() => lineOf("host/core"));
+    expect(document.querySelector("[data-triage]")).toBeNull();
+    expect(document.querySelector("[data-blocker]")).toBeNull();
+  });
+
+  it("Главный блокер — одна выделенная строка: название и сколько ждут; нажатие открывает тикет", async () => {
+    open("/factory/sb");
+    const hot = await found("[data-blocker]");
+    expect(hot.textContent).toBe("Эталоны отложены: решение владельцаждут 12");
+    expect(document.querySelectorAll("[data-blocker]").length).toBe(1);
+    fireEvent.click(hot);
+    expect(screen.getByTestId("at").textContent).toBe("/factory/sb/t/sb-1");
+  });
+
+  it("Нажатие на линию открывает её тикеты по порядку выдачи: в работе, очередь, спящие — с дорожками линии и без чужих линий", async () => {
+    open("/factory/sb");
+    fireEvent.click(await found('.fline[data-line="host/core"]'));
+    expect(screen.getByTestId("at").textContent).toBe("/factory/sb/line/host/core");
+    const list = await waitFor(() => lane("Линия ядро"));
+    await waitFor(() => expect(ids(list)).toEqual(["sb-2", "sb-4", "sb-5", "sb-10", "sb-11", "sb-12", "sb-13", "sb-14"]));
+    // список по ключу линии отдают службы: страница спрашивает его, а не режет общий
+    expect((await waitFor(() => apiModule.api.call(ticketList, { project: "sb", key: "host/chat" }))).tickets.map((t) => t.id).sort()).toEqual(["sb-15", "sb-16", "sb-17", "sb-18", "sb-3", "sb-6"]);
   });
 });
