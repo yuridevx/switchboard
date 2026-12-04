@@ -25,7 +25,7 @@ await check(async (t) => {
     let seen = [];
     const hit = await t.wait("разговор со словом хода найден поиском по истории", async () => {
       seen = (await t.must("talk.find", { q: word, session: s.callsign })).talks;
-      return seen.find((x) => x.talk === talk && x.hit && said(x.hit.text, word));
+      return seen.find((x) => x.talk === talk && x.hit && said(x.hit.text, t.tag));
     }, () => `нашлось разговоров: ${seen.length}${seen[0] ? `, записей ${seen[0].records}` : ""}`);
     if (hit.session !== s.callsign) throw new Failed(`разговор записан на ${hit.session}, а ход шёл в ${s.callsign}`);
     return `разговор ${hit.talk} · записей ${hit.records} · слово — в записи ${hit.hit.seq}`;
