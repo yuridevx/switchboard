@@ -79,6 +79,8 @@ type Stored = {
 type Applied = { repo: string; sha: string; at: number; paused: number; json: string };
 /** Чтение тикета вместе с тем, с кого он заведён и кого ждёт. */
 const WITH = "t.*, p.parent, (SELECT group_concat(w.blocker) FROM waits w WHERE w.n = t.n) AS waits FROM tickets t LEFT JOIN parents p ON p.n = t.n";
+/** Сколько строк несёт один ответ списка тикетов; что не вошло, ответ называет числом more. */
+const LIST_MAX = 500;
 /** То же без текста — строка списка. */
 const ROW = WITH.replace("t.*", "t.n, t.title, '' AS text, t.dest, t.state, t.session, t.by, t.why, t.key, t.rule, t.returns, t.since, t.moved, t.until, t.start, t.rank, t.dropped");
 
@@ -289,7 +291,16 @@ async function bounce(env: Env, w: Outside, fleet: string, project: string, def:
   return true;
 }
 
-/** Итог тикета — тем, кому он нужен: тикету, с которого этот заведён, и тикетам, которые его ждут; каждому — одна заметка. Ждущий,
+/** Итог тикета без родителя — сессии, которая его завела, одним сообщением, как итог хода ведомого: у неё нет тикета, куда он лёг бы
+ *  заметкой. Не зовём саму исполнительницу, человека (он видит страницу) и автора события правила (ему замечания идут своим путём).
+ *  Сессии уже нет — строка журнала. */
+async function tell(w: Outside, fleet: string, project: string, s: Stored, text: string): Promise<void> {
+  if (s.rule || kindOf(s.by) !== "session" || s.by === s.session || s.by === s.dest || s.by === runOf(s)?.s) return;
+  const r = await toMachine(w, fleet, newId("t"), { type: "notice", to: s.by, kind: "result", text: `Тикет ${idOf(project, s.n)}: ${s.title}\n${text}` });
+  if (!r.ok) w.log.warn("итог тикета заведшей сессии не ушёл", { module: NAME, fleet, project, ticket: idOf(project, s.n), to: s.by, why: r.why });
+}
+
+/** Итог тикета — тем, кому он нужен: сессии, которая завела его не с тикета, тикету, с которого этот заведён, и тикетам, которые его ждут; каждому — одна заметка. Ждущий,
  *  у которого итог есть у всех названных, просыпается; ждущий с отложенным «сдал» закрывается словом своей сессии, а не «чистый» исход
  *  возвращает или ставит его сразу. Ответ — есть ли что раздать. */
 async function report(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, s: Stored, text: string, now: number, outcome: Outcome = "clean"): Promise<boolean> {
@@ -299,7 +310,9 @@ async function report(env: Env, w: Outside, fleet: string, project: string, def:
     ["DELETE FROM waits WHERE blocker = ? RETURNING n", s.n],
   ]);
   const waiting = (got[1] as unknown as { n: number }[]).map((x) => x.n);
-  const to = [...new Set([...(got[0] as unknown as { n: number }[]).map((x) => x.n), ...waiting])];
+  const parents = (got[0] as unknown as { n: number }[]).map((x) => x.n);
+  if (!parents.length) await tell(w, fleet, project, s, text);
+  const to = [...new Set([...parents, ...waiting])];
   if (!to.length) return false;
   await d.batch(to.map((n): Op => ["INSERT INTO notes (n, at, by, verdict, text) VALUES (?, ?, ?, NULL, ?)", n, now, FACTORY, text]));
   let woke = false;
@@ -536,6 +549,8 @@ async function settle(env: Env, w: Outside, fleet: string, project: string, def:
     await report(env, w, fleet, project, def, s, `${id} встал: ${s.why ?? ""}`, now, "fell");
   }
   if (s.state === "done" && was?.state !== "done") await report(env, w, fleet, project, def, s, `${id} ${s.dropped ? "снят" : "сдан"}${note ? `: ${note}` : ""}`, now, bad ? "bad" : "clean");
+  // возврат в очередь — тоже вердикт: родительскому тикету он не итог, а заведшая сессия иначе о нём не узнает
+  if (move === "back" && s.state === "ready" && !(await db(env, fleet, project).first("SELECT 1 FROM parents WHERE n = ?", s.n))) await tell(w, fleet, project, s, `${id} возвращён${note ? `: ${note}` : ""}`);
   await run(env, w, fleet, project, trace);
 }
 
@@ -976,10 +991,12 @@ export const factory: Module = {
       // предмет и всё, что ниже по пути: звено пути сравнивается целиком — сосед с общим началом имени не попадает
       if (i.key) (where.push("(t.key = ? OR substr(t.key, 1, ?) = ?)"), params.push(i.key, i.key.length + 1, `${i.key}/`));
       // строка списка — без текста: текст тикета читают по его номеру
-      const rows = await d(project).all<Stored>(`SELECT ${ROW} WHERE ${where.join(" AND ")} ORDER BY t.n DESC LIMIT 500`, ...params);
+      const rows = await d(project).all<Stored>(`SELECT ${ROW} WHERE ${where.join(" AND ")} ORDER BY t.n DESC LIMIT ${LIST_MAX}`, ...params);
+      // список упёрся в предел — считаем, сколько строк не вошло: усечение называется числом
+      const more = rows.length < LIST_MAX ? 0 : (await d(project).first<{ c: number }>(`SELECT count(*) AS c FROM tickets t WHERE ${where.join(" AND ")}`, ...params))!.c - rows.length;
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
       const busy = rows.some((s) => s.state === "stop") ? await watched(d(project)) : new Set<string>();
-      return { tickets: rows.map((s) => ticket(project, s, def, busy)) };
+      return { tickets: rows.map((s) => ticket(project, s, def, busy)), ...(more > 0 ? { more } : {}) };
     }),
 
     handle(ticketSet, async (i, ctx) => {

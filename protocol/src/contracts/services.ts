@@ -3,7 +3,7 @@ import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../de
 import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
-import { ProxyRule } from "./rewrite.ts";
+import { ProxyRule, RuleScope } from "./rewrite.ts";
 import { Plan, ProgramName, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
@@ -166,7 +166,7 @@ export const reachSubscribe = request("reach.subscribe", {
 });
 export const reachDevices = request("reach.devices", { owner: "reach", target: "service", input: Empty, output: z.object({ devices: z.array(DeviceRow) }) });
 /** device — номер устройства из reach.devices. Поле id здесь не работает: это имя занято конвертом кадра. */
-export const reachRemove = request("reach.remove", { owner: "reach", target: "service", input: z.object({ id: z.string().optional(), device: z.string() }), output: Done });
+export const reachRemove = request("reach.remove", { owner: "reach", target: "service", input: z.object({ device: z.string() }), output: Done });
 /** Код привязки чата Telegram: человек шлёт его боту, чат становится его устройством. */
 export const reachTelegram = request("reach.telegram", { owner: "reach", target: "service", input: Empty, output: z.object({ code: z.string(), bot: z.string() }) });
 /** Бот Telegram флота: токен хранится в записях флота, вебхук ставится на адрес этого флота. token null — отключить. Без полей — состояние. */
@@ -239,6 +239,12 @@ export const WINDOWS: Record<Channel, { five: string; week: string; cap?: { name
 };
 /** Канал словами — одно на флот. */
 export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные", gemini: "Gemini", "3p": "Claude и GPT" };
+/** Имя окна лимита словами — для строк журнала: строится из таблицы окон. У аккаунта Claude окна общие для его каналов — без имени канала;
+ *  свой потолок канала и окна каналов Antigravity называют канал. */
+export const LIMIT_WORD: Record<string, string> = Object.fromEntries(KINDS.flatMap((kind) => KIND_CHANNELS[kind].flatMap((ch) => {
+  const w = WINDOWS[ch], of = kind === CLAUDE ? "" : ` ${CHANNEL_WORD[ch]}`;
+  return [[w.week, `неделя${of}`], [w.five, `пять часов${of}`], ...(w.cap ? [[w.cap.name, `окно ${CHANNEL_WORD[ch]}`]] : [])];
+})));
 /** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
 export const channelOf = (model?: string | null, kind: AccountKind = CLAUDE): Channel =>
   kind === GEMINI ? (/^gemini/i.test(model ?? "") ? "gemini" : "3p") : /fable/i.test(model ?? "") ? "fable" : "other";
@@ -265,7 +271,7 @@ export type ProjectRoute = z.infer<typeof ProjectRoute>;
 export const keyTail = (value: string): string => value.slice(-4);
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
-  name: z.string(), protocol: z.string(), base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
+  name: z.string(), protocol: Protocol, base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
   /** у аккаунта: режимы каналов его вида; канал не назван — по счёту */
   channels: Channels.optional(),
   /** аккаунт Claude стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут раньше аккаунта вне плана */
@@ -560,7 +566,7 @@ export const keysRemove = request("keys.remove", {
 /** Значение ключа — только машине. until — когда спросить значение снова, мс: есть у ключа, чьё значение стареет (токен доступа аккаунта ChatGPT). */
 export const keysValue = request("keys.value", {
   owner: "keys", target: "service", machineOnly: true,
-  input: z.object({ name: z.string() }), output: z.object({ value: z.string(), protocol: z.string(), base: z.string().optional(), until: z.number().optional(), ...KeyOpts }),
+  input: z.object({ name: z.string() }), output: z.object({ value: z.string(), protocol: Protocol, base: z.string().optional(), until: z.number().optional(), ...KeyOpts }),
 });
 
 /* ===== План подписок (strategy) ===== */
@@ -619,6 +625,13 @@ export const reposSet = request("repos.set", { owner: "github", target: "service
 /** Правила флота списком, в порядке применения; запись заменяет список целиком. Пишет админ со своего устройства. */
 export const rewriteGet = request("rewrite.get", { owner: "rewrite", target: "service", reads: true, input: Empty, output: z.object({ rules: z.array(ProxyRule) }) });
 export const rewriteSet = request("rewrite.set", { owner: "rewrite", target: "service", admin: true, deviceOnly: true, input: z.object({ rules: z.array(ProxyRule) }), output: Done });
+/** Проверка правил на тексте движком правил — тем же, каким посредник машины правит запросы к модели: страница движок не повторяет.
+ *  Без rules — правила флота как есть. flaws — ошибки правил по имени (негодная регулярка); hits — сколько раз сработало каждое. */
+export const rulesTest = request("rules.test", {
+  owner: "rewrite", target: "service",
+  input: z.object({ text: z.string(), scope: RuleScope.optional(), model: z.string().optional(), rules: z.array(ProxyRule.partial().extend({ name: z.string() })).optional() }),
+  output: z.object({ after: z.string(), hits: z.record(z.string(), z.number()), flaws: z.record(z.string(), z.string()) }),
+});
 
 /* ===== Цены моделей (analytics) ===== */
 
@@ -687,9 +700,8 @@ export const ObsRow = z.object({
 export type ObsRow = z.infer<typeof ObsRow>;
 export const obsRecent = request("obs.recent", {
   owner: "obs", target: "service", tool: "Последние отказы флота со словом отказа, причиной и временем по частям. name — имя запроса (или его начало), of — один запрос по его trace.", example: {"limit":20}, reads: true,
-  // of — строки одного запроса по его trace. Поле trace здесь не работает: это имя занято конвертом кадра.
-  // name — имя запроса. Поле type здесь не работает: это имя занято конвертом кадра.
-  input: z.object({ type: z.string().optional(), name: z.string().optional(), trace: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
+  // of — строки одного запроса по его trace; name — имя запроса
+  input: z.object({ name: z.string().optional(), of: z.string().optional(), before: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ rows: z.array(ObsRow), more: z.boolean() }),
 });
 export const obsStats = request("obs.stats", {

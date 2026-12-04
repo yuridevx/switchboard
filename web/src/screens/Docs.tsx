@@ -12,7 +12,7 @@
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
-  PART_WORD, docBook, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, ticketList, under,
+  PART_WORD, docBook, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, under,
   type Entity, type EntityState, type KindDef, type Part, type SessionRow, type Ticket,
 } from "@sb/protocol";
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
@@ -26,6 +26,7 @@ import { newPath } from "../shell/NewSession.tsx";
 import { act } from "../api.ts";
 import { api } from "../api.ts";
 import { Failed, Lamp, useCall, useWide } from "../common.tsx";
+import { useTickets } from "../lib/tickets.ts";
 import { STATE_LAMP } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
 import { AddrOpen, docsPath, type FromFeed } from "../session/addr.ts";
@@ -433,7 +434,7 @@ function InfoView({ row }: { row: Entity }) {
           {group("На него ссылаются", "back", back.map((id) => <button key={id} type="button" className="tlink" onClick={() => t.toPage(id)}><span className="tlink-t">{title(id)}</span></button>))}
         </section>
       )}
-      {log.error ? <Failed error={log.error} retry={() => void log.refetch()} /> : log.data && <LogRows log={log.data.log} own />}
+      {log.error ? <Failed error={log.error} retry={() => void log.refetch()} /> : log.data && <LogRows log={log.data.log} more={log.data.more} own />}
     </div>
   );
 }
@@ -582,7 +583,7 @@ export function Docs() {
   const chat = picked && sessions[picked] ? picked : site.data?.by;
   const busy = chat ? sessions[chat]?.state === "busy" : false;
   const journal = useCall(docLog, pick && def ? { project: pick } : null);
-  const list = useCall(ticketList, pick && def ? { project: pick } : null, { refetch: EVERY });
+  const list = useTickets(pick && def ? pick : null, EVERY);
   const drafts = useCall(siteDb, has ? { name: siteName, sql: NOTES_SQL } : null, { refetch: EVERY });
   // документы перечитываются по событию: конец хода рабочей сессии и новая строка журнала проекта
   const fresh = useCallback(() => { for (const k of ["doc.book", "doc.list", "doc.get", "doc.log", "doc.session", "site.db", "ticket.list"]) void qc.invalidateQueries({ queryKey: [k] }); }, [qc]);
@@ -707,7 +708,7 @@ export function Docs() {
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} bind={bind} onNotes={fresh} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} onNotes={fresh} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat]!.spec.name}</span></Link> : undefined} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
-    : <Place key={at} at={at} tickets={list.data?.tickets ?? []} posts={def.posts} />;
+    : <Place key={at} at={at} tickets={list.tickets} posts={def.posts} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>

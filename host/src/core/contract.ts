@@ -58,8 +58,8 @@ export type InputOpts = {
   /** в запись разговора, процессу не идут: кто сказал и его слова без служебной обёртки; тег входящего от флота, файлы сообщения, сказано голосом */
   from?: string; words?: string; tag?: Tag; files?: FileNote[]; voice?: Voice;
 };
-/** Отметка в разговоре, которую ведёт модуль: место, время и разговор ставит ядро. */
-export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked" | "upto" | "way" | "from">;
+/** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
+export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "src" | "under" | "harness"> : never) : never;
 
 /** Сессия глазами модуля. */
 export interface SessionApi {

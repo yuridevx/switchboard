@@ -458,7 +458,7 @@ describe("аккаунты Antigravity", () => {
     // окна ещё не видели: строки есть, чисел нет
     expect(metersOf({ kind: "gemini", limits: [] })).toEqual([{ week: undefined, five: undefined, parts: [{ ch: "gemini", used: 0 }] }, { week: undefined, five: undefined, parts: [{ ch: "3p", used: 0 }] }]);
     // аккаунт — ключ флота вида claude или gemini: каналы строки — по виду; ключ провайдера в строки не идёт
-    const key = (name: string, protocol: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol, at: 1, tail: "…", ...o });
+    const key = (name: string, protocol: KeyRow["protocol"], o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol, at: 1, tail: "…", ...o });
     const cols = columns([key("c@b.c", "claude"), key("g@b.c", "gemini", { channels: { "3p": { mode: "off" } } }), key("orca", "anthropic")], [{ name: "g@b.c", kind: "gemini", ok: true, limits: gemini }]);
     expect(cols.map((c) => [c.name, c.kind, c.channels])).toEqual([["g@b.c", "gemini", { gemini: { mode: "auto" }, "3p": { mode: "off" } }], ["c@b.c", "claude", { fable: { mode: "auto" }, other: { mode: "auto" } }]]);
   });

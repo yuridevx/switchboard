@@ -153,3 +153,14 @@ test("вход для тестов: боевой файл, который зов
   assert.deepEqual(check(base).sort(), [`host/src/core/engine/claude.ts: ${why}`, `protocol/src/index.ts: ${why}`, `web/src/chat/Feed.tsx: ${why}`]);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+// чьё: устав — части пользуются друг другом только через контракт; вход пакета — то, что он объявил в exports
+test("вход пакета: объявленный в exports рядом с главным — годен; путь внутрь пакета мимо exports — правило красное", () => {
+  const base = tree({
+    "protocol/package.json": JSON.stringify({ name: "@sb/protocol", exports: { ".": "./src/index.ts", "./journal": "./src/journal.ts" } }),
+    "host/src/a.ts": 'import { dayFile } from "@sb/protocol/journal";\nimport { x } from "@sb/protocol";\n',
+    "host/src/b.ts": 'import { y } from "@sb/protocol/src/log.ts";\n',
+  });
+  assert.deepEqual(check(base), ["host/src/b.ts: импорт внутрь пакета @sb/protocol/src/log.ts — только объявленный вход @sb/protocol"]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

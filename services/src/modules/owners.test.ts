@@ -38,7 +38,7 @@ describe("хозяева служебных записей флота", () => {
       expect(r, o.set).toMatchObject({ ok: true });
       expect(await read(s, o.get), o.get).toMatchObject(stored(o));
     }
-    expect(s.seen.broadcasts.map((b) => [b.role, b.frame.type, b.frame.what])).toEqual([["host", "changed", "repos"], ["host", "changed", "rewrite"]]);
+    expect(s.seen.broadcasts.map((b) => [b.to, b.frame.type, b.frame.what])).toEqual([[["host"], "changed", "repos"], [["host"], "changed", "rewrite"]]);
     // сосед по службам читает список функцией договора модуля
     expect(await fleetRepos(s.env, s.fleet)).toEqual(["team/roles"]);
   });

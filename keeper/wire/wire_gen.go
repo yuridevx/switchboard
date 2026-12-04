@@ -101,7 +101,6 @@ type WireHello struct {
 	Proto int64  `json:"proto"`
 	Key   string `json:"key"`
 	Role  string `json:"role"`
-	As    string `json:"as,omitempty"`
 }
 
 type WireHelloOk struct {

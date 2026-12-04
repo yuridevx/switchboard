@@ -116,7 +116,7 @@ export class Session {
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         queue: () => [...self.waiting].map(([id, w]) => self.queued(id, w)),
         forget: (id) => self.drop([id]),
-        mark: (m) => self.record({ kind: "mark", ...(m.what === "open" ? { harness: self.harness } : {}), ...m }),
+        mark: (m) => self.record(m.what === "open" ? { kind: "mark", harness: self.harness, ...m } : { kind: "mark", ...m }),
         called: (c) => void (self.lastCall = c),
       };
       this.views.set(m, view);

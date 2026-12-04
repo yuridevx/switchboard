@@ -11,13 +11,13 @@ import { MdText, SourceToggle } from "./md.tsx";
 import { DocRow, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
 
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
-const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", no: "отклонил", drop: "снял", check: "проверка", gone: "убрал" };
+const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", drop: "снял", check: "проверка", gone: "убрал" };
 const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
 const timeOf = (at: number) => new Date(at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
 
 /** Строки журнала по дням. У строки: кто и что сделал, слова части или что нарисовано и ссылки —
  *  на документ (и часть на его странице), на версию, на разговор. own — журнал одного документа: его имя в строках не нужно. */
-export function LogRows({ log, own }: { log: LogEntry[]; own?: boolean }) {
+export function LogRows({ log, more, own }: { log: LogEntry[]; /** сколько строк постарше не вошло в ответ служб */ more?: number; own?: boolean }) {
   const t = useDocs();
   if (!log.length) return <div className="hole" data-log-none>В журнале пока ничего нет.</div>;
   return (
@@ -42,6 +42,7 @@ export function LogRows({ log, own }: { log: LogEntry[]; own?: boolean }) {
           ))}
         </section>
       ))}
+      {more ? <div className="fnone" data-log-more={more}>ещё {more} раньше</div> : null}
     </div>
   );
 }
@@ -51,7 +52,7 @@ export function LogPage({ row }: { row: Entity }) {
   const t = useDocs();
   const q = useCall(docLog, { project: t.project, place: row.place });
   if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
-  return <div className="scroll tlistp" data-journal>{q.data && <LogRows log={q.data.log} />}</div>;
+  return <div className="scroll tlistp" data-journal>{q.data && <LogRows log={q.data.log} more={q.data.more} />}</div>;
 }
 
 /* ===== Сессия: что документы проекта кладут в сессию — тем же текстом и в том же порядке, как его получит модель ===== */

@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { compileRules as compile, READ_MS, Refusal, rewriteGet, within, type ProxyRule as Rule, type RuleHits as Hits, type RuleScope as Scope } from "@sb/protocol";
+import { compileRules as compile, READ_MS, Refusal, rewriteGet, within, type ProxyRule as Rule, type RuleHits as Hits } from "@sb/protocol";
 import { bytesOf, countTokens, enter, HOOK_SECRET, messages, museVersion, refusalText, send, sendJson, type Entered } from "@sb/proxy";
 import type { Clock } from "../../core/clock.ts";
 import type { HostApi, Module } from "../../core/contract.ts";
@@ -28,6 +28,8 @@ const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "tr
 const CHECK_PROMPT = "Ответь одним словом: ok";
 /** Путь двери харнеса: сюда шлёт события хук-команда agy. */
 const HOOK_PATH = "/agy/hook";
+/** Проверка связи программы claude: при каждом старте процесса она шлёт её на адрес модели без секрета и без номера сессии. */
+const HELLO_PATH = "/api/hello";
 
 /** Перевод протокола нужен провайдеру Meta: у него Responses API, а не Messages. */
 /** Протоколы, которые прокси переводит в OpenAI Responses: Meta и ChatGPT — тот же перевод со своим диалектом. */
@@ -109,8 +111,6 @@ export function make(): Module {
   let port = 0;
   /** правила флота; null — ещё не прочитаны */
   let rules: ReturnType<typeof compile> | null = null;
-  /** список правил флота, как он записан: для проверки на тексте */
-  let listed: Rule[] = [];
   let loading: Promise<ReturnType<typeof compile>> | null = null;
   /** Версия Muse по серверу Meta: сервер — из адреса ключа. */
   const versions = new Map<string, Promise<string>>();
@@ -127,9 +127,7 @@ export function make(): Module {
           const x = e as Refusal;
           throw refuse("rules_unavailable", `rewrite.get: ${x.word ?? "offline"}${x.why ? ` — ${x.why}` : ""}`);
         });
-        const list = r.rules as Rule[];
-        const next = compile(list);
-        listed = list;
+        const next = compile(r.rules as Rule[]);
         for (const [name, why] of Object.entries(next.flaws)) host.log.warn("rule", { word: "bad_rule", why: `${name}: ${why} — правило не применяется` });
         rules = next;
         return next;
@@ -193,6 +191,8 @@ export function make(): Module {
 
   async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method === "POST" && req.url === HOOK_PATH) return hook(req, res);
+    // проверка связи — не вызов: секрета у неё нет, к провайдеру она не идёт, и отказ ей был бы строкой журнала на каждый запуск процесса
+    if (req.method === "HEAD" && req.url === HELLO_PATH) return void res.writeHead(200).end();
     const ac = new AbortController();
     calls.add(ac);
     res.on("close", () => {
@@ -210,7 +210,7 @@ export function make(): Module {
     const sid = door.session;
     // секрет — первым: без него нет ни чтения тела, ни маршрута, ни выбора аккаунта
     if (!admits(req, holder(door))) {
-      host.log.warn("proxy", { word: "unknown_session", why: `${sid || "без имени"}: секрет не предъявлен или чужой` });
+      host.log.warn("proxy", { word: "unknown_session", why: `${sid || "без имени"}: секрет не предъявлен или чужой`, method: req.method, path: req.url });
       return say("unknown_session", "секрет сессии не предъявлен");
     }
     const acc = checks.has(sid) ? null : accounts();
@@ -347,13 +347,6 @@ export function make(): Module {
     compose: () => ({ proxy: `http://127.0.0.1:${port}` }),
     requests: {
       "key.check": ({ name }: { name: string }) => keyCheck(name),
-      /** Проверка правил на тексте: тот же движок, что у запросов к модели. Без rules — правила флота как есть. */
-      async "rules.test"({ text, scope = "user", model = "", rules: given }: { text: string; scope?: Scope; model?: string; rules?: Rule[] }) {
-        if (!given && !rules) await loadRules();
-        const set = compile(given ?? listed);
-        const hits: Record<string, number> = {};
-        return { after: set.apply(scope, model, text, hits), hits, flaws: set.flaws };
-      },
     },
     on: {
       changed(c) {

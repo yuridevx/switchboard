@@ -123,7 +123,8 @@ export function newId(prefix = ""): string {
 
 export type AddrKind = "service" | "keeper" | "machine" | "session" | "person" | "device";
 
-const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+/** Правило имени: флот, машина, сессия, служба, устройство, проект. */
+export const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 const EMAIL = /^[^\s@~]+@[^\s@~]+\.[^\s@~]+$/;
 
 export function kindOf(a: unknown): AddrKind | null {

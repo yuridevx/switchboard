@@ -18,7 +18,7 @@ import (
 	"switchboard/keeper/hold"
 )
 
-const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | hold … | version; у run, check и uninstall — --name <флот>; uninstall снимает машину целиком: служба, процессы флота и папка флота с данными Host"
+const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | hold … | version; у run, check и uninstall — --name <флот>; uninstall снимает машину целиком: служба, процессы флота, запись в списке флота и папка флота с данными Host"
 
 // build — номер сборки: его ставит сборка (-ldflags "-X main.build=412"); у файла, собранного руками, — 0.
 var build = "0"
