@@ -202,10 +202,17 @@ func (t *Tree) empty(d time.Duration) int {
 	}
 }
 
-// reap — обычный выход программы: задание снято; с --detach-children оно не снимается: ушедшие держатели в нём не числятся, оставшиеся — в left. Возврат — сколько осталось.
+// reap — обычный выход программы: задание снято; с --detach-children оно не снимается: ушедшие держатели в нём не числятся, оставшиеся — в left
+// и живут дальше, как на Linux: с задания снят признак «закрыто — снять всех», иначе их сняло бы закрытие задания в End. «Убей» и смерть
+// держателя снимают всех по-прежнему. Возврат — сколько осталось.
 func (t *Tree) reap() int {
 	if t.detach {
 		n, _ := t.count()
+		if n > 0 {
+			var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+			info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
+			windows.SetInformationJobObject(t.job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+		}
 		return n
 	}
 	t.Kill()
