@@ -39,23 +39,23 @@ const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { en
  *  agy 1.5.21–1.5.22). Для флота это конец хода «ошибка» со словами отказа. */
 const REFUSED = /(?:^|\n)⚠ (.+ \(code \d{3}\).*)$/s;
 
+/** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
+const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
 /** Хук-команда agy: событие из stdin — в дверь прокси машины, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет.
- *  Секрет двери команда читает из файла входа рядом с собой: в её строке запуска секрета нет. */
-const HOOK_SCRIPT = `import { readFileSync } from "node:fs";
+ *  Секрет двери команда читает из файла входа рядом с собой: в её строке запуска секрета нет.
+ *  ms — предел запроса в дверь вместе с телом ответа: к нему запрос снят и ответ пустой — раньше, чем agy снимет саму команду. */
+export const hookScript = (ms = HOOK_S * 1000 - 2_000) => `import { readFileSync } from "node:fs";
 let s = "";
 process.stdin.on("data", (d) => (s += d)).on("end", async () => {
   let out = "{}";
   try {
     const secret = JSON.parse(readFileSync(new URL("./antigravity-cli/antigravity-oauth-token", import.meta.url), "utf8")).token.access_token;
-    const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + secret }, body: s || "{}" });
+    const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + secret }, body: s || "{}", signal: AbortSignal.timeout(${ms}) });
     if (r.ok) out = await r.text();
   } catch {}
   process.stdout.write(out);
 });
 `;
-/** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
-const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
-
 /** Общий файл папки данных agy встаёт целиком: файл рядом и переименование. Папка одна на все сессии agy машины, и живая сессия читает
  *  эти файлы на каждом вызове хука: читатель видит прежний файл или новый, обрезанного не бывает. Содержимое прежнее — файл не трогается. */
 function put(file: string, text: string, mode?: number): void {
@@ -68,7 +68,7 @@ function put(file: string, text: string, mode?: number): void {
 /** Файл хуков и скрипт хука в папке данных agy: door — дверь прокси машины для событий. Команда называет Node нынешнего Host: его держит сам Host. */
 function writeHooks(dir: string, door: string): void {
   const script = join(dir, "fleet-hook.mjs");
-  put(script, HOOK_SCRIPT);
+  put(script, hookScript());
   const one = { type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S };
   mkdirSync(join(dir, "config"), { recursive: true });
   put(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
