@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -45,6 +46,7 @@ func init() {
 			c := exec.Command(os.Args[0])
 			c.Env = append(os.Environ(), kinEnv+"="+kin)
 			c.Stdout = os.Stdout
+			c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS} // без консоли: иначе в задании числился бы и conhost потомка
 			if err := c.Start(); err != nil {
 				fmt.Println("сбой запуска потомка:", err)
 				os.Exit(3)
@@ -255,7 +257,7 @@ func TestSettleStaysWhenJobForbids(t *testing.T) {
 	}
 }
 
-// Задание отпускает (--detach-children), программа вышла сама: обычный потомок остался — left 1 — и живёт после закрытия задания, как на
+// Задание отпускает (--detach-children), программа вышла сама: обычный потомок остался — он в left — и живёт после закрытия задания, как на
 // Linux: обычный выход Host его потомков не снимает (скрипты shell_run переживают смену сборки Host). Источник: условие приёмки тикета
 // pmx6r0757-382 — снятие потомства обычным выходом включается одним местом, exitKillsAll.
 func TestPlainExitLeavesKin(t *testing.T) {
@@ -274,10 +276,11 @@ func TestPlainExitLeavesKin(t *testing.T) {
 	}
 	stdin.Close()
 	wait()
-	if left := tree.End(false); left != 1 {
+	// точного числа эталон не требует: рядом с потомком в задании ещё миг числится conhost вышедшей программы
+	if left, in := tree.End(false), jobPids(t, job); left < 1 || !in[plain] {
 		windows.TerminateJobObject(job, 1)
 		windows.CloseHandle(job)
-		t.Fatalf("после обычного выхода в задании осталось %d, а должен один обычный потомок", left)
+		t.Fatalf("после обычного выхода осталось %d, в задании %v, а обычный потомок %d должен числиться", left, in, plain)
 	}
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	err = windows.QueryInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
