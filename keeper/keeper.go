@@ -1,15 +1,19 @@
 package main
 
-// Keeper — исполнитель плана машины. План — ответ флота на builds.plan: сборка Host и файл Keeper. Один актор исполняет планы по одному и
+// Keeper — исполнитель плана машины. План — ответ флота на builds.plan: сборка Host и файл Keeper; план с частями (parts) называет каждую
+// часть по отпечатку кода и программы, которые ей нужны. Один актор исполняет планы по одному и
 // поднимает Host, который вышел сам. Кадры флота и выход процесса меняют состояние под одним мьютексом и будят актора.
-// plan.json — план, который исполняется: номер сборки и хэши, без ссылок (ссылка живёт час); без связи Keeper исполняет его с диска.
+// plan.json — план, который исполняется, целиком, без ссылок: ссылка прежних полей живёт час, ссылку на файл плана с частями Keeper просит
+// у каталога по отпечатку в момент скачивания. Без связи Keeper исполняет план с диска.
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,13 +36,14 @@ type Options struct {
 	// старт; замер шага 1 на дев-флоте: от запуска процесса до «готов» не больше 475 мс.
 	Ready time.Duration
 	Self  func() (string, error)
+	Group string // папка группы ОС Keeper; пусто — своя, из /proc/self/cgroup
 }
 
 func (o *Options) defaults() {
 	for _, d := range []struct {
 		v   *time.Duration
 		def time.Duration
-	}{{&o.Stop, time.Minute}, {&o.PlanWait, 30 * time.Second}, {&o.Ping, 10 * time.Second},
+	}{{&o.Stop, time.Minute}, {&o.PlanWait, 30 * time.Second}, {&o.Ping, wire.WirePingMs * time.Millisecond},
 		{&o.PauseFirst, time.Second}, {&o.PauseMax, time.Minute}, {&o.Download, time.Minute}, {&o.HolderWait, 30 * time.Second},
 		{&o.Ready, 2 * time.Minute}, {&o.Check, time.Minute}} {
 		if *d.v == 0 {
@@ -48,21 +53,81 @@ func (o *Options) defaults() {
 	if o.Self == nil {
 		o.Self = os.Executable
 	}
+	if o.Group == "" {
+		o.Group = ownGroup()
+	}
 }
 
-// planFile — файл сборки: ссылка живёт час и в plan.json не идёт, sha256 — содержимого.
+// planFile — файл сборки: ссылка живёт час и в plan.json не идёт, sha256 — содержимого. ask — файл плана с частями: ссылки в плане нет,
+// её даёт каталог по отпечатку в момент скачивания.
 type planFile struct {
 	URL    string `json:"url,omitempty"`
 	Sha256 string `json:"sha256"`
+	ask    bool
 }
 
-// plan — план машины: одна сборка, архив Host и файл Keeper. trace — вопроса builds.plan, который его принёс (в plan.json не идёт): строка
-// plan журнала связана с запросом.
+// linked — файл есть откуда скачать.
+func (f planFile) linked() bool { return f.URL != "" || f.ask }
+
+// need — программа, которая нужна части: имя и версия.
+type need = wire.WirePlanPartNeedsItem
+
+// plan — план машины: прежние поля — одна сборка, архив Host и файл Keeper; новые — ревизия назначения, части и программы. План с частями
+// исполняется по частям, без них — прежними полями. trace — вопроса builds.plan, который его принёс (в plan.json не идёт): строка plan
+// журнала связана с запросом.
 type plan struct {
-	Build  int      `json:"build"`
-	Host   planFile `json:"host"`
-	Keeper planFile `json:"keeper"`
-	trace  string
+	Build    int                    `json:"build"`
+	Host     planFile               `json:"host"`
+	Keeper   planFile               `json:"keeper"`
+	Rev      int64                  `json:"rev,omitempty"`
+	Parts    []wire.WirePlanPart    `json:"parts,omitzero"` // есть поле — план с частями, и пустой: назначенных частей нет
+	Programs []wire.WirePlanProgram `json:"programs,omitempty"`
+	trace    string
+}
+
+// parted — план с частями: поле parts в нём есть.
+func (p plan) parted() bool { return p.Parts != nil }
+
+// part — часть плана по имени; nil — план её не называет.
+func (p plan) part(name string) *wire.WirePlanPart {
+	for i := range p.Parts {
+		if p.Parts[i].Name == name {
+			return &p.Parts[i]
+		}
+	}
+	return nil
+}
+
+// target — что цепочка ставит частью host: сборка и её файл; у плана с частями — ещё отпечаток кода и программы части.
+type target struct {
+	build    int
+	file     *planFile // nil — сборка берётся с диска по своей метке
+	print    string
+	needs    []need
+	programs []wire.WirePlanProgram // программы плана: откуда взять ту, которой нет на диске
+}
+
+// same — o уже то, что называет t: у плана с частями — тот же отпечаток кода и тот же список программ, у плана прежних полей — та же сборка.
+func (t target) same(o target) bool {
+	if t.print == "" {
+		return t.build == o.build
+	}
+	return t.print == o.print && slices.Equal(t.needs, o.needs)
+}
+
+// hostTarget — часть host плана: у плана с частями — его часть host (false — план её не называет), иначе — сборка плана. Программы — по
+// имени: порядок в плане смены части не значит.
+func (p plan) hostTarget() (target, bool) {
+	if !p.parted() {
+		return target{build: p.Build, file: &p.Host}, true
+	}
+	part := p.part(wire.WireMachinePartHost)
+	if part == nil {
+		return target{}, false
+	}
+	needs := slices.Clone(part.Needs)
+	slices.SortFunc(needs, func(a, b need) int { return strings.Compare(a.Name, b.Name) })
+	return target{build: int(part.Build), file: &planFile{Sha256: part.Sha256, ask: true}, print: part.Print, needs: needs, programs: p.Programs}, true
 }
 
 // Состояние части — слова договора.
@@ -90,9 +155,12 @@ var hostWord = map[string]string{stNone: "stopped", stInstalling: "updating", st
 
 // host — Host глазами Keeper.
 type host struct {
-	state  string        // слово договора: none | installing | started | ready | stopping | failed
-	build  int           // сборка, с которой работает или работал процесс
+	state  string // слово договора: none | installing | started | ready | stopping | failed
+	build  int    // сборка, с которой работает или работал процесс
+	print  string // её отпечаток кода и программы процесса — у запущенного планом с частями
+	needs  []need
 	want   int           // сборка последнего исполненного плана
+	aim    target        // что этот план называл частью host
 	why    string        // причина сбоя или последнего выхода
 	since  time.Time     // с какого времени в этом состоянии
 	h      *held         // держатель процесса; nil — процесса у Keeper нет
@@ -114,14 +182,18 @@ type Keeper struct {
 	barOnce                   sync.Once
 	barWord, barWhy           string // слово и причина отказа; пишутся до закрытия barred
 	selfSha                   string
+	began                     time.Time
 
-	mu      sync.Mutex
-	plan    plan  // исполняется
-	next    *plan // ждёт
-	host    host
-	stopped bool
-	restart bool // запрошен перезапуск Host той же сборки
-	fell    bool // Host вышел сам: актор поднимает его или называет сбой
+	mu        sync.Mutex
+	plan      plan  // исполняется
+	next      *plan // ждёт
+	host      host
+	stopped   bool
+	restart   bool   // запрошен перезапуск Host той же сборки
+	fell      bool   // Host вышел сам: актор поднимает его или называет сбой
+	rev       int64  // ревизия последнего плана, все части которого встали
+	selfPrint string // отпечаток своего кода: его называет часть keeper плана, чей файл — тот, которым Keeper работает
+	selfWhy   string // почему не встал файл Keeper из плана
 
 	partsMu sync.Mutex // parts.json
 	asking  bool       // вопрос о плане в пути
@@ -140,7 +212,7 @@ func newKeeper(home string, o Options) (*Keeper, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	k := &Keeper{home: home, key: key, fleet: fleet, machine: c.Machine, o: o, c: c, j: j, ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		wake: make(chan struct{}, 1), barred: make(chan struct{}), host: host{state: stNone, since: time.Now()}}
+		wake: make(chan struct{}, 1), barred: make(chan struct{}), host: host{state: stNone, since: time.Now()}, began: time.Now()}
 	k.note("keeper_start", "build", buildNumber(), "pid", os.Getpid(), "os", osName())
 	return k, nil
 }
@@ -158,6 +230,7 @@ func (k *Keeper) Run() {
 		}
 		k.selfSha, _ = fileSha(me)
 	}
+	k.sweepGroups()
 	saved, ok := k.savedPlan()
 	if ok {
 		k.next = &saved
@@ -174,6 +247,7 @@ func (k *Keeper) Run() {
 		k.cancel()
 		if h != nil {
 			h.c.Close() // держатель живёт: Host остаётся у него
+			<-h.done    // чтение вывода кончено: после остановки Keeper в parts.json не пишет
 		}
 		k.links.Wait()
 		k.note("keeper_exit")
@@ -240,7 +314,10 @@ func (k *Keeper) actor() {
 	}
 }
 
-// execute — план целиком: Host, затем подмена себя — последним шагом. true — keeper подменил себя.
+// execute — план целиком. План прежних полей: Host, затем подмена себя — последним шагом. План с частями: первым Keeper применяет себя —
+// подменил файл и вышел, остальное по тому же плану с диска доводит новый Keeper; потом остальные части. Свой файл не встал — остальные
+// части этот Keeper не трогает: их ведёт Keeper из плана. Ревизию Keeper называет исполненной, когда встали все части плана.
+// true — keeper подменил себя.
 func (k *Keeper) execute(p plan) bool {
 	saved := p
 	saved.Host.URL, saved.Keeper.URL = "", ""
@@ -249,12 +326,51 @@ func (k *Keeper) execute(p plan) bool {
 		k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
 	}
 	kv := []any{"build", p.Build}
+	if p.Rev != 0 {
+		kv = append(kv, "rev", p.Rev)
+	}
 	if p.trace != "" {
 		kv = append(kv, "trace", p.trace)
 	}
 	k.note("plan", kv...)
-	k.applyHost(p)
-	return k.ctx.Err() == nil && k.selfUpdate(p)
+	t, hasHost := p.hostTarget()
+	if kp := p.part(wire.WireMachinePartKeeper); kp != nil {
+		if k.selfUpdate(int(kp.Build), planFile{Sha256: kp.Sha256, ask: true}) {
+			return true
+		}
+		stood := false
+		k.locked(func() {
+			if stood = k.selfWhy == ""; stood {
+				k.selfPrint = kp.Print
+			}
+		})
+		if !stood || k.ctx.Err() != nil {
+			return false
+		}
+	}
+	done := true
+	for _, part := range p.Parts {
+		if part.Name != wire.WireMachinePartKeeper && part.Name != wire.WireMachinePartHost {
+			k.fault("part_skipped", "part", part.Name, "why", "Keeper этой сборки такую часть не ведёт")
+			done = false
+		}
+	}
+	if hasHost {
+		done = k.applyHost(p, t) && done
+	}
+	if k.ctx.Err() != nil {
+		return false
+	}
+	if !p.parted() {
+		if k.selfUpdate(p.Build, p.Keeper) {
+			return true
+		}
+		k.locked(func() { done = done && k.selfWhy == "" })
+	}
+	if done {
+		k.locked(func() { k.rev = p.Rev })
+	}
+	return false
 }
 
 func (k *Keeper) hostDir() string  { return filepath.Join(k.home, "host") }
@@ -283,29 +399,39 @@ const (
 	byFall = "fall" // перезапуск после падения
 )
 
-// applyHost — вход цепочки «смена по плану»: процесс работает с этой сборкой — делать нечего. Сбой Host на сборке, готовой на диске, тот же
-// план не трогает: решают перезапуск и новый план; сборка, которая не встала на диск, — не «та же»: тот же план ставит её снова.
-func (k *Keeper) applyHost(p plan) {
+// applyHost — вход цепочки «смена по плану»: процесс уже то, что называет план (та же сборка; у плана с частями — тот же отпечаток кода и
+// те же программы), — делать нечего. Сбой Host на сборке, готовой на диске, тот же план не трогает: решают перезапуск и новый план; сборка
+// или программа части, которая не встала на диск, — не «та же»: тот же план ставит её снова. true — часть стоит, как назвал план.
+func (k *Keeper) applyHost(p plan, t target) bool {
 	k.mu.Lock()
 	x := &k.host
-	_, onDisk := k.installed(p.Build)
-	same := (x.state == stFailed || k.fell) && x.want == p.Build && onDisk == nil
+	same := (x.state == stFailed || k.fell) && t.same(x.aim) && k.onDisk(t)
 	if x.h != nil {
-		if same = x.build == p.Build; same {
+		if same = t.same(target{build: x.build, print: x.print, needs: x.needs}); same {
 			x.why = ""
 		}
 	}
-	x.want = p.Build
+	x.want, x.aim = p.Build, t
 	old := x.build
 	k.mu.Unlock()
-	if same || !k.chain(byPlan, p.Build, &p.Host) {
-		return
+	if same || !k.chain(byPlan, t) {
+		return k.stands(t)
 	}
-	if old != 0 && old != p.Build {
-		k.note("host_updated", "from", old, "to", p.Build)
-		k.ledger("host.updated", fmt.Sprintf("Host %d → %d", old, p.Build), map[string]any{"from": old, "to": p.Build})
+	if old != 0 && old != t.build {
+		k.note("host_updated", "from", old, "to", t.build)
+		k.ledger("host.updated", fmt.Sprintf("Host %d → %d", old, t.build), map[string]any{"from": old, "to": t.build})
 	}
-	k.prune(strconv.Itoa(p.Build), strconv.Itoa(old))
+	k.prune(strconv.Itoa(t.build), strconv.Itoa(old))
+	return k.stands(t)
+}
+
+// stands — часть host стоит, как назвал план: процесс этой цели работает и сказал «готов». «Тот же план упавшую сборку не трогает» и
+// «процесс запущен» этого ещё не значат.
+func (k *Keeper) stands(t target) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	x := &k.host
+	return x.h != nil && x.state == stReady && t.same(target{build: x.build, print: x.print, needs: x.needs})
 }
 
 // restarts — входы цепочки без плана: перезапуск по запросу (упавший Host поднимается так же) и перезапуск после падения. Первое падение —
@@ -318,33 +444,36 @@ func (k *Keeper) restarts() {
 	if !asked && !fell || k.ctx.Err() != nil {
 		return
 	}
-	build := x.build
-	if build == 0 {
-		build = x.want
+	// перезапускается то, что работало: та же сборка с теми же программами; ничего не работало — то, что называл план
+	t := target{build: x.build, print: x.print, needs: x.needs}
+	if t.build == 0 {
+		t = x.aim
 	}
 	// сборка плана сверяется с его отпечатком; другая — та, что работала, — берётся с диска по своей метке
-	var file *planFile
-	if p.Build == build && p.Host.Sha256 != "" {
-		file = &p.Host
+	t.file, t.programs = nil, p.Programs
+	if pt, ok := p.hostTarget(); ok && pt.build == t.build && pt.file.Sha256 != "" {
+		t.file = pt.file
 	}
+	build := t.build
 	switch {
 	case asked:
-		if k.chain(byAsk, build, file) {
+		if k.chain(byAsk, t) {
 			k.note("host_restart", "build", build)
 			k.ledger("host.restarted", fmt.Sprintf("Host %d перезапущен по запросу", build), map[string]any{"build": build})
 		}
 	case x.raised:
 		k.failHost(build, "второе падение: "+x.why)
 	default:
-		k.chain(byFall, build, file)
+		k.chain(byFall, t)
 	}
 }
 
-// chain — одна цепочка для смены по плану, перезапуска по запросу и перезапуска после падения: сборка на диске (скачать, сверить,
-// распаковать — что лежит с нужным отпечатком, не качается) → проверка новой → остановка прежней → запуск → «готов». До остановки прежняя
+// chain — одна цепочка для смены по плану, перезапуска по запросу и перезапуска после падения: сборка и программы части на диске (скачать,
+// сверить, распаковать — что лежит, не качается) → проверка новой → остановка прежней → запуск → «готов». До остановки прежняя
 // работает в своём состоянии: не скачалась, не сошлась, не проверилась — она не тронута, причина — в журналах машины и флота.
 // true — процесс запущен; сказал ли он «готов», говорит состояние.
-func (k *Keeper) chain(by string, build int, file *planFile) bool {
+func (k *Keeper) chain(by string, t target) bool {
+	build, file := t.build, t.file
 	k.locked(func() {
 		k.fell = false
 		if k.host.h == nil {
@@ -371,8 +500,12 @@ func (k *Keeper) chain(by string, build int, file *planFile) bool {
 		k.note("plan_waits", "build", build, "why", "сборки нет на диске, ссылки в плане нет — жду план флота")
 		return false
 	}
+	var progs map[string]string
 	if err == nil {
-		if err = k.checkHost(build, dir); err == nil {
+		progs, err = k.programs(t)
+	}
+	if err == nil {
+		if err = k.checkHost(build, dir, progs); err == nil {
 			k.note("host_check", "build", build, "by", by)
 		}
 	}
@@ -384,7 +517,7 @@ func (k *Keeper) chain(by string, build int, file *planFile) bool {
 	}
 	var h *held
 	if err == nil {
-		h, err = k.startHost(build, dir, by == byFall)
+		h, err = k.startHost(t, dir, progs, by == byFall)
 	}
 	if k.ctx.Err() != nil {
 		return false
@@ -460,12 +593,17 @@ func (k *Keeper) stopHost() error {
 }
 
 // startHost — процесс Host под новым держателем: node src/main.ts сборки, рабочая папка — данные Host. Потомки отпущены: держатели сессий
-// переживают и Host, и его держателя. Единственное место запуска Host; raised — он поднят после падения.
-func (k *Keeper) startHost(build int, dir string, raised bool) (*held, error) {
+// переживают и Host, и его держателя. Программы части держатель кладёт в запись о процессе: кто их называет, тот их держит.
+// Единственное место запуска Host; raised — он поднят после падения.
+func (k *Keeper) startHost(t target, dir string, progs map[string]string, raised bool) (*held, error) {
+	build := t.build
 	os.MkdirAll(k.hostData(), 0o700)
-	args := []string{"--id", "host", "--owner", "keeper", "--cwd", k.hostData(), "--detach-children", "--",
-		k.node(), filepath.Join(dir, "src", "main.ts")}
-	rec, err := spawnHolder(args, k.hostEnv(build), k.o.HolderWait)
+	args := []string{"--id", "host", "--owner", "keeper", "--cwd", k.hostData(), "--detach-children"}
+	for _, n := range t.needs {
+		args = append(args, "--program", n.Name+","+n.Version+","+progs[n.Name])
+	}
+	args = append(args, "--", k.node(progs), filepath.Join(dir, "src", "main.ts"))
+	rec, err := spawnHolder(args, k.hostEnv(build, progs), k.o.HolderWait)
 	if err != nil {
 		return nil, fmt.Errorf("запуск: %w", err)
 	}
@@ -473,14 +611,14 @@ func (k *Keeper) startHost(build int, dir string, raised bool) (*held, error) {
 	if err != nil {
 		return nil, fmt.Errorf("запуск: %w", err)
 	}
-	part := partState{Build: build, Pid: rec.Pid, Start: rec.Start, Boot: rec.Boot, State: stStarted, Raised: raised}
+	part := partState{Build: build, Print: t.print, Needs: t.needs, Pid: rec.Pid, Start: rec.Start, Boot: rec.Boot, State: stStarted, Raised: raised}
 	if err := k.savePart("host", part); err != nil {
 		h.c.Close()
 		return nil, fmt.Errorf("запуск: parts.json не записан: %w", err)
 	}
 	k.locked(func() {
 		x := &k.host
-		x.h, x.build, x.why, x.raised, x.ready = h, build, "", raised, make(chan struct{})
+		x.h, x.build, x.print, x.needs, x.why, x.raised, x.ready = h, build, t.print, t.needs, "", raised, make(chan struct{})
 		k.fell = false // падения до этого запуска он и закрыл
 		k.move(stStarted)
 	})
@@ -636,7 +774,8 @@ func (k *Keeper) adopt() {
 		close(ready)
 	}
 	k.locked(func() {
-		k.host = host{build: part.Build, want: part.Build, state: part.State, h: h, raised: part.Raised, ready: ready, since: time.Now()}
+		k.host = host{build: part.Build, print: part.Print, needs: part.Needs, want: part.Build, state: part.State, h: h, raised: part.Raised, ready: ready, since: time.Now(),
+			aim: target{build: part.Build, print: part.Print, needs: part.Needs}}
 	})
 	k.watch(h, part)
 	k.note("adopt", "pid", h.pid, "build", part.Build, "state", part.State, "acked", h.greet.Acked, "seen", part.Seen)
@@ -649,17 +788,21 @@ type keeperState struct {
 	Plan int64 `json:"plan"`
 }
 
-// State — ответ keeper.state: сборка Keeper, ОС, части с состоянием по договору и прежнее поле host — его читают страницы и выкладка.
+// State — ответ keeper.state: сборка Keeper, ОС, части с состоянием по договору — сам Keeper и Host, у каждой сборка и отпечаток кода, —
+// ревизия последнего плана, все части которого встали, и прежнее поле host — его читают страницы и выкладка. Отпечаток своего кода Keeper знает из плана:
+// часть keeper плана называет файл, которым он работает.
 func (k *Keeper) State() keeperState {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	x := k.host
-	part := wire.WireMachinePartStatus{Name: wire.WireMachinePartHost, State: x.state, Build: int64(x.build), Why: x.why, Since: x.since.UnixMilli()}
+	part := wire.WireMachinePartStatus{Name: wire.WireMachinePartHost, State: x.state, Build: int64(x.build), Print: x.print, Why: x.why, Since: x.since.UnixMilli()}
 	if x.h != nil {
 		part.Pid = int64(x.h.pid)
 	}
+	me := wire.WireMachinePartStatus{Name: wire.WireMachinePartKeeper, State: stReady, Build: int64(buildNumber()), Why: k.selfWhy, Since: k.began.UnixMilli(), Pid: int64(os.Getpid())}
+	me.Print = k.selfPrint
 	// plan — сборка последнего исполненного плана: расходится с host.build, пока новая сборка ставится или не встала
 	return keeperState{Plan: int64(x.want), WireKeeperState: wire.WireKeeperState{Build: int64(buildNumber()), Os: osName(), Pid: int64(os.Getpid()),
 		Host:  wire.WireKeeperStateHost{Build: part.Build, State: hostWord[x.state], Why: part.Why, Since: part.Since, Pid: part.Pid},
-		Parts: []wire.WireMachinePartStatus{part}}}
+		Parts: []wire.WireMachinePartStatus{me, part}, Rev: k.rev}}
 }

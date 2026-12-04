@@ -38,8 +38,8 @@ await check(async (t: any) => {
     u1 = await write("один\n", "одна строка");
     u2 = await write("один\nдва\n", "две строки");
     u3 = await write("один\nдва\nтри\n", "три строки");
-    const text = await s.file("note.txt");
-    if (!/три/.test(text)) throw new Error("файл после трёх ходов: " + JSON.stringify(text));
+    let text = "";
+    await t.wait("файл после трёх ходов на диске машины", async () => /три/.test((text = await s.file("note.txt"))), () => "файл: " + JSON.stringify(text));
     return `людских сообщений ${(await humans(s)).length}, файл: ${flat(text)}`;
   });
 
@@ -87,16 +87,20 @@ await check(async (t: any) => {
     return "людских сообщений 1";
   });
 
-  await stepRewind("сессия после отката помнит оставшееся и не помнит ушедшее", async () => {
-    // в разговоре после отката остался один вызов Write из трёх: модель считает их по тому разговору, который получила
+  // что модель помнит, называет только она сама: утверждение — за двойником, он считает вызовы по запросу, который получил.
+  // На флоте шаг утверждает состояние: ход на обрезанном разговоре принят и кончен
+  await stepRewind("ход после отката принят и кончен; за двойником модели — она помнит оставшееся и не помнит ушедшее", async () => {
+    // в разговоре после отката остался один вызов Write из трёх
     const reply = await s.turn(script(say("вызовов Write в разговоре: {вызовов Write}")));
-    if (!/разговоре: 1(?!\d)/.test(reply.text.toLowerCase())) throw new Error("ответ: " + reply.text.slice(0, 160));
+    if (reply.end.stop !== "done") throw new Error("конец хода после отката: " + JSON.stringify(reply.end).slice(0, 160));
+    if (!t.lacks("mind")) return `ход кончен на месте ${reply.end.seq}`;
+    if (!/разговоре: 1(?!\d)/.test(reply.scripted.toLowerCase())) throw new Error("ответ: " + reply.scripted.slice(0, 160));
     return "вызовов Write в разговоре: 1";
   });
 
   await stepRewind("откат «только разговор»: файл на диске прежний", async () => {
     const u = await write("четыре\n", "четыре");
-    if (!/четыре/.test(await s.file("note.txt"))) throw new Error("ход не записал файл");
+    await t.wait("ход записал файл на диск машины", async () => /четыре/.test(await s.file("note.txt")));
     const r = await t.must("session.rewind", { to: s.callsign, upto: u });
     if (!/четыре/.test(await s.file("note.txt"))) throw new Error("файл изменился при откате без файлов");
     if ((await humans(s)).some((e) => e.id === u)) throw new Error("сообщение осталось в разговоре");

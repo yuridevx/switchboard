@@ -350,8 +350,8 @@ export function make(): Module {
       },
     },
     on: {
-      changed(what) {
-        if (what === RULES) reread();
+      changed(c) {
+        if (c.kind === RULES) reread();
       },
       // кадры «изменилось» за время обрыва не догоняются: правила читаются заново с каждой принятой связью
       linked: reread,

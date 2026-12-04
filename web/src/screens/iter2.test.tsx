@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
 // архив (сессии без архива, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
-import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
+import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, lineKind, machineJournal, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -48,6 +48,18 @@ describe("выпуски: пачкой и по машинам", () => {
     await api.call(hostRestart, { to: ".keeper@laptop" });
     expect((await api.call(keeperState, { to: ".keeper@laptop" })).host.state).toBe("updating");
     await expect(api.call(hostRestart, { to: ".keeper@base2" })).rejects.toMatchObject({ word: "offline" });
+  });
+  // дизайн «Договор: три формы», блок 1 — вид строки считает одна функция договора, своего правила у мока нет
+  it("мок: журнал машины по виду — тем же правилом договора: отказы — строки запроса с отказом, остановки — уровень error", async () => {
+    const api = ask(quiet());
+    const of = async (kind: "stop" | "refuse" | "note") => (await api.call(machineJournal, { to: "@laptop", kind, limit: 200 })).lines;
+    const [stops, refuses, notes] = [await of("stop"), await of("refuse"), await of("note")];
+    expect(refuses.length).toBeGreaterThan(0);
+    expect(refuses.every((l) => l.msg === "request" && l.ok === false)).toBe(true);
+    expect(stops.length).toBeGreaterThan(0);
+    expect(stops.every((l) => l.level === "error")).toBe(true);
+    expect([...stops, ...refuses, ...notes].map(lineKind)).toEqual([...stops.map(() => "stop"), ...refuses.map(() => "refuse"), ...notes.map(() => "note")]);
+    expect(stops.length + refuses.length + notes.length).toBe(40);
   });
 });
 

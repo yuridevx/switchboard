@@ -2,8 +2,8 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, Refusal } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
+import { CALL_MS, changedWhat, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
 const NAME = "github";
@@ -135,19 +135,19 @@ export async function fleetRepos(env: Env, fleet: string): Promise<string[]> {
 
 export const github: Module = {
   name: NAME,
-  handlers: {
-    async "repos.get"(_i, ctx) {
+  handlers: [
+    handle(reposGet, async (_i, ctx) => {
       return { repos: await fleetRepos(ctx.env, ctx.fleet) };
-    },
+    }),
 
     /** Запись заменяет список целиком; машины узнают кадром «изменилось». */
-    async "repos.set"(i: { repos: string[] }, ctx) {
+    handle(reposSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
-      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: "repos", trace: ctx.trace }, "host");
+      await ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("repos"), trace: ctx.trace }, "host");
       return {};
-    },
+    }),
 
-    async "github.app"(_i, ctx) {
+    handle(githubApp, async (_i, ctx) => {
       const app = await readApp(ctx);
       if (!app) return { installed: false };
       const auth = jwt(app);
@@ -158,11 +158,11 @@ export const github: Module = {
       }
       const events = !!(await db(ctx.env, ctx.fleet).first("SELECT one FROM hook WHERE one = 1"));
       return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort(), events };
-    },
+    }),
 
     /** Без code — форма создания приложения для браузера; с code из возврата GitHub — приложение с ключом.
      *  Приложение уже есть — форму даёт только replace. org — организация-владелец нового приложения; не названа — оно в личном аккаунте человека. */
-    async "github.setup"(i: { code?: string; redirect?: string; org?: string; replace?: boolean }, ctx) {
+    handle(githubSetup, async (i, ctx) => {
       const had = await readApp(ctx);
       if (!i.code) {
         if (had && !i.replace) return { installed: true, url: installUrl(had.slug) };
@@ -180,10 +180,10 @@ export const github: Module = {
       ]);
       ctx.log.info("приложение GitHub заведено", { from: ctx.who.addr, app: id, slug, replaced: !!had });
       return { installed: true, url: installUrl(slug) };
-    },
+    }),
 
     /** Токен только к этому репозиторию и только на содержимое. */
-    async "github.token"(i: { repo: string }, ctx) {
+    handle(githubToken, async (i, ctx) => {
       if (!REPO.test(i.repo)) throw new Refusal("bad_input", "repo — не вида владелец/имя");
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
@@ -194,6 +194,6 @@ export const github: Module = {
       const { token, expires_at } = await issue(ctx, id, auth, { repositories: [i.repo.split("/")[1]], permissions: { contents: "write" } });
       ctx.log.info("токен GitHub выдан", { from: ctx.who.addr, repo: i.repo });
       return { token, expires: Date.parse(expires_at) };
-    },
-  },
+    }),
+  ],
 };

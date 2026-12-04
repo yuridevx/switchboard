@@ -4,16 +4,16 @@ import {
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
-import type { Ctx, Deps, Env, Module } from "./env.ts";
+import type { Bound, Ctx, Deps, Env, Module } from "./env.ts";
 import type { Spent } from "./records.ts";
 import { note } from "./modules/obs/contract.ts";
 
 
 /** Обработчики по имени запроса: у имени один модуль. */
-export function handlersOf(modules: Module[]): Map<string, { module: string; run: Module["handlers"][string] }> {
-  const all = new Map<string, { module: string; run: Module["handlers"][string] }>();
+export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> {
+  const all = new Map<string, { module: string; run: Bound["run"] }>();
   for (const m of modules)
-    for (const [name, run] of Object.entries(m.handlers)) {
+    for (const { name, run } of Array.isArray(m.handlers) ? m.handlers : Object.entries(m.handlers).map(([name, run]) => ({ name, run }))) {
       const def = contract.request(name);
       if (!def || def.target !== "service") throw new Error(`${m.name}: ${name} — не запрос службы в договоре`);
       if (all.has(name)) throw new Error(`${name}: два обработчика — ${all.get(name)!.module} и ${m.name}`);

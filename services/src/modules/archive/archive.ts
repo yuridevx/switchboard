@@ -1,7 +1,7 @@
 // Архив сессий: точки. Точка — место в разговоре флота, память харнеса и снимок папки: файлы блоками в R2 под именем хэша содержимого,
 // у каждой машины свои; реестр точек — в записях на машину. Разговор точка не хранит: его отдаёт история флота.
-import { type ArchPoint, type ArchSession, canReach, machineOf, Refusal, personOf } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
+import { type ArchPoint, type ArchSession, canReach, machineOf, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
+import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -19,6 +19,8 @@ const SCHEMA = [
   // место точки в разговоре флота: разговор и его последняя запись на момент точки
   "CREATE TABLE IF NOT EXISTS places (sid TEXT, point TEXT, talk TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (sid, point))",
   "CREATE INDEX IF NOT EXISTS places_talk ON places (talk)",
+  // постоянный номер сессии Host, с которым клали последнюю точку: по нему пометка «идёт сейчас»
+  "CREATE TABLE IF NOT EXISTS serials (sid TEXT PRIMARY KEY, serial TEXT NOT NULL)",
   // последняя уборка линии точек: когда и сколько убрано
   "CREATE TABLE IF NOT EXISTS sweeps (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER, points INTEGER, blocks INTEGER)",
 ];
@@ -94,6 +96,7 @@ async function drop(env: Env, fleet: string, machine: string, sid: string, names
       ["DELETE FROM refs WHERE sid = ?", sid],
       ["DELETE FROM points WHERE sid = ?", sid],
       ["DELETE FROM places WHERE sid = ?", sid],
+      ["DELETE FROM serials WHERE sid = ?", sid],
       ["DELETE FROM sessions WHERE sid = ?", sid],
     ]);
     for (const r of got[0]!) orphans.add(r.hash as string);
@@ -158,23 +161,19 @@ async function pointOf(env: Env, fleet: string, machine: string, sid: string, na
   return p;
 }
 
-/** Сессии, которые сейчас есть на машинах и не остановлены, и владельцы машин — пометки каталога. */
+/** Постоянные номера сессий, которые сейчас есть на машинах и не остановлены, и владельцы машин — пометки каталога. */
 async function marks(ctx: Ctx): Promise<{ live: Set<string>; owner: Map<string, string> }> {
   const [sessions, machines] = await Promise.all([ctx.platform.sessions(ctx.fleet), ctx.platform.machines(ctx.fleet)]);
   return {
-    live: new Set(sessions.filter((s) => s.state !== "stopped" && s.state !== "failed").map((s) => s.callsign)),
+    live: new Set(sessions.filter((s) => s.state !== "stopped" && s.state !== "failed").flatMap((s) => (s.serial ? [s.serial] : []))),
     owner: new Map(machines.map((m) => [m.name, m.owner])),
   };
 }
 
 export const archive: Module = {
   name: NAME,
-  handlers: {
-    async "points.put"(i: {
-      sid: string; callsign: string; point: string; base?: string; spec?: unknown; label?: string; cwd?: string; project?: string; git?: string;
-      talk?: string; seq?: number;
-      files: FileIn[]; commit?: boolean;
-    }, ctx) {
+  handlers: [
+    handle(pointsPut, async (i, ctx) => {
       const machine = machineOf(ctx.who.addr)!;
       const hashes = [...new Set(i.files.flatMap((f) => f.blocks))];
       const bad = hashes.find((h) => !HASH.test(h));
@@ -194,6 +193,7 @@ export const archive: Module = {
           i.sid, i.callsign, i.cwd ?? null, i.project ?? null, now, bytes,
         ],
         ["INSERT OR REPLACE INTO points (sid, point, at, label, bytes, git, files) VALUES (?, ?, ?, ?, ?, ?, ?)", i.sid, i.point, now, i.label ?? null, bytes, i.git ?? null, JSON.stringify(i.files)],
+        ["INSERT OR REPLACE INTO serials (sid, serial) VALUES (?, ?)", i.sid, i.serial],
         ...(i.spec ? [["INSERT OR REPLACE INTO specs (sid, spec) VALUES (?, ?)", i.sid, JSON.stringify(i.spec)] as Op] : []),
         ...(i.base ? [["INSERT OR REPLACE INTO bases (sid, point, base) VALUES (?, ?, ?)", i.sid, i.point, i.base] as Op] : []),
         ...(i.talk ? [["INSERT OR REPLACE INTO places (sid, point, talk, seq) VALUES (?, ?, ?, ?)", i.sid, i.point, i.talk, i.seq ?? 0] as Op] : []),
@@ -213,15 +213,15 @@ export const archive: Module = {
           ctx.log.info("точки с вышедшим сроком убраны", { machine, sid: i.sid, points: expired.length, blocks });
         }));
       return { upload: {}, done: true };
-    },
+    }),
 
     /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива машин, до которых человек достаёт, новые первыми.
      *  У разговора флота точек может не быть (сессия без архива): по talk это пустой ответ, а не отказ. */
-    async "points.list"(i: { machine?: string; sid?: string; talk?: string; before?: number; since?: number; limit?: number }, ctx) {
+    handle(pointsList, async (i, ctx) => {
       const limit = Math.min(i.limit ?? 50, 200);
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
-      const seen = (s: SessionRow, m: string) => session(s, m, { live: mark.live.has(s.callsign), owner: mark.owner.get(m) });
+      const seen = (s: SessionRow & { serial: string | null }, m: string) => session(s, m, { live: !!s.serial && mark.live.has(s.serial), owner: mark.owner.get(m) });
       if (i.sid || i.talk) {
         const hit = await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).catch((e: unknown) => {
           if (!i.sid && e instanceof Refusal && e.word === "not_found") return null;
@@ -236,14 +236,15 @@ export const archive: Module = {
         const places = await placesOf(ctx.env, ctx.fleet, machine, row.sid);
         // разговор сессии — тот, что она вела на последней точке
         const talk = places.get(pts[0]?.point ?? "")?.talk;
+        const serial = (await db(ctx.env, ctx.fleet, machine).first<{ serial: string }>("SELECT serial FROM serials WHERE sid = ?", row.sid))?.serial ?? null;
         return {
-          sessions: (await withDoc(ctx, [seen(row, machine)])).map((x) => ({ ...x, ...(talk ? { talk } : {}) })),
+          sessions: (await withDoc(ctx, [seen({ ...row, serial }, machine)])).map((x) => ({ ...x, ...(talk ? { talk } : {}) })),
           points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })), more: false,
         };
       }
       const per = await Promise.all(machinesOf(ctx, i.machine).map(async (m) => {
         const d = db(ctx.env, ctx.fleet, m);
-        const rows = await d.all<SessionRow>("SELECT * FROM sessions WHERE last < ? AND last >= ? ORDER BY last DESC LIMIT ?", before, since, limit + 1);
+        const rows = await d.all<SessionRow & { serial: string | null }>("SELECT s.*, n.serial FROM sessions s LEFT JOIN serials n ON n.sid = s.sid WHERE s.last < ? AND s.last >= ? ORDER BY s.last DESC LIMIT ?", before, since, limit + 1);
         // разговор флота каждой сессии — по её последней точке
         const talks = new Map((await d.all<{ sid: string; talk: string }>(
           "SELECT p.sid, p.talk FROM places p JOIN points pt ON pt.sid = p.sid AND pt.point = p.point WHERE pt.at = (SELECT max(at) FROM points WHERE sid = p.sid) AND p.sid IN (SELECT value FROM json_each(?))",
@@ -253,10 +254,10 @@ export const archive: Module = {
       }));
       const all = per.flat().sort((a, b) => b.last - a.last);
       return { sessions: await withDoc(ctx, all.slice(0, limit)), more: all.length > limit };
-    },
+    }),
 
     /** Обзор архива: по объекту записей каждой машины, до которой человек достаёт. */
-    async "points.stats"(i: { machine?: string }, ctx) {
+    handle(pointsStats, async (i, ctx) => {
       const machines = await Promise.all(
         machinesOf(ctx, i.machine).map(async (machine) => {
           const got = await db(ctx.env, ctx.fleet, machine).batch([
@@ -272,9 +273,9 @@ export const archive: Module = {
       const sum = (k: "sessions" | "points" | "blocks" | "bytes") => machines.reduce((n, m) => n + m[k], 0);
       const last = machines.flatMap((m) => (m.sweep ? [m.sweep] : [])).sort((a, b) => b.at - a.at)[0];
       return { sessions: sum("sessions"), points: sum("points"), blocks: sum("blocks"), bytes: sum("bytes"), ...(last ? { sweep: last } : {}), machines: machines.filter((m) => m.sessions || m.points) };
-    },
+    }),
 
-    async "points.get"(i: { sid?: string; talk?: string; session?: string; point?: string; move?: boolean; by?: string }, ctx) {
+    handle(pointsGet, async (i, ctx) => {
       const { machine, row } = await findBy(ctx, i);
       const sid = row.sid;
       if (i.move) {
@@ -295,9 +296,9 @@ export const archive: Module = {
       const base = await db(ctx.env, ctx.fleet, machine).first<{ base: string }>("SELECT base FROM bases WHERE sid = ? AND point = ?", sid, p.point);
       const place = (await placesOf(ctx.env, ctx.fleet, machine, sid)).get(p.point);
       return { session: { ...session(row, machine), ...(spec ? { spec: JSON.parse(spec.spec) } : {}), ...(place ? { talk: place.talk } : {}) }, point: { ...point(p), ...(base ? { base: base.base } : {}), ...place }, files };
-    },
+    }),
 
-    async "points.delete"(i: { sid: string; point?: string; expect?: string }, ctx) {
+    handle(pointsDelete, async (i, ctx) => {
       const { machine } = await find(ctx, i.sid);
       // хозяин сессии архива — владелец её машины
       const owner = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === machine)?.owner;
@@ -310,6 +311,6 @@ export const archive: Module = {
       const blocks = await drop(ctx.env, ctx.fleet, machine, i.sid, i.point ? [i.point] : "all");
       ctx.log.info("архив: удалено", { machine, sid: i.sid, point: i.point, blocks });
       return {};
-    },
-  },
+    }),
+  ],
 };

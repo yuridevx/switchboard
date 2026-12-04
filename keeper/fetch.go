@@ -2,6 +2,7 @@ package main
 
 // Сборка Host на диске: host/<сборка>/ — архив по ссылке плана, скачанный потоком, сверенный sha256 и распакованный; есть package-lock.json — npm ci;
 // build.sha256 — метка готовой сборки. Готовая сборка ставится с диска, без ссылки: ссылка из плана живёт час. host/data — данные Host.
+// Программа на диске: programs/<имя>/<версия>/<имя>[.exe] — той же цепочкой; файл пишется один раз и не переписывается.
 import (
 	"archive/tar"
 	"bytes"
@@ -22,7 +23,9 @@ import (
 	"strings"
 	"time"
 
+	"switchboard/keeper/files"
 	"switchboard/keeper/hold"
+	"switchboard/keeper/wire"
 )
 
 // installed — папка готовой сборки на диске.
@@ -32,6 +35,24 @@ func (k *Keeper) installed(build int) (string, error) {
 		return "", fmt.Errorf("download_failed: сборки %d нет на диске", build)
 	}
 	return dir, nil
+}
+
+// onDisk — всё, что цепочке нужно для запуска части, уже на диске: сборка и файл каждой её программы.
+func (k *Keeper) onDisk(t target) bool {
+	if _, err := k.installed(t.build); err != nil {
+		return false
+	}
+	for _, n := range t.needs {
+		if !fileExists(k.programFile(n)) {
+			return false
+		}
+	}
+	return true
+}
+
+// programFile — место файла программы этой версии в папке флота.
+func (k *Keeper) programFile(n need) string {
+	return filepath.Join(k.home, "programs", n.Name, n.Version, exe(n.Name))
 }
 
 // errNoLink — сборки нет на диске, а в плане нет ссылки: план с диска.
@@ -48,7 +69,7 @@ func (k *Keeper) installHost(build int, f planFile) (string, error) {
 	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == f.Sha256 {
 		return dir, nil
 	}
-	if f.URL == "" {
+	if !f.linked() {
 		return "", errNoLink
 	}
 	os.RemoveAll(dir)
@@ -90,9 +111,98 @@ func (b beat) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// programs — программы части на диске: путь файла каждой по имени. Какой нет — доставляется.
+func (k *Keeper) programs(t target) (map[string]string, error) {
+	paths := map[string]string{}
+	for _, n := range t.needs {
+		path, err := k.program(n, t.programs)
+		if err != nil {
+			return nil, err
+		}
+		paths[n.Name] = path
+	}
+	return paths, nil
+}
+
+// program — файл программы этой версии на диске. Лежит — не трогается: файл пишется один раз. Нет — та же цепочка, что у сборки: ссылка по
+// отпечатку, архив потоком на диск, сверка, распаковка рядом и переименование в папку версии: не сошлось — папки версии нет.
+func (k *Keeper) program(n need, from []wire.WirePlanProgram) (string, error) {
+	what := "программа " + n.Name + " " + n.Version
+	if !files.Name(n.Name) || !files.Name(n.Version) {
+		return "", fmt.Errorf("download_failed: %s: имя и версия должны годиться в имя папки", what)
+	}
+	path := k.programFile(n)
+	dir := filepath.Dir(path)
+	if fileExists(path) {
+		return path, nil
+	}
+	var f planFile
+	for _, p := range from {
+		if p.Name == n.Name && p.Version == n.Version {
+			f = planFile{Sha256: p.Sha256, ask: true}
+		}
+	}
+	if f.Sha256 == "" {
+		return "", fmt.Errorf("download_failed: %s: на диске её нет, и план её не называет", what)
+	}
+	archive, next := dir+".tgz", dir+".new"
+	os.RemoveAll(next)
+	os.MkdirAll(filepath.Dir(dir), 0o700)
+	defer os.Remove(archive)
+	defer os.RemoveAll(next)
+	err := k.fetch(what, f, archive)
+	if err == nil {
+		if err = unpack(archive, next); err != nil {
+			err = fmt.Errorf("download_failed: распаковка: %s: %v", what, err)
+		}
+	}
+	if err == nil && !fileExists(filepath.Join(next, exe(n.Name))) {
+		err = fmt.Errorf("download_failed: %s: в архиве нет файла %s", what, exe(n.Name))
+	}
+	if err == nil {
+		err = os.Rename(next, dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	k.note("program", "name", n.Name, "version", n.Version)
+	return path, nil
+}
+
+// askLink — ссылка на файл каталога по отпечатку: её просят в момент скачивания, в плане с частями ссылок нет.
+func (k *Keeper) askLink(what, sha string) (string, error) {
+	if k.c.Base == "" || k.key == "" || k.isBarred() {
+		return "", fmt.Errorf("download_failed: ссылка на %s: нет связи с флотом", what)
+	}
+	ctx, cancel := context.WithTimeout(k.ctx, k.o.PlanWait)
+	defer cancel()
+	var r reply
+	var res struct {
+		URL string `json:"url"`
+	}
+	err := k.post(ctx, map[string]any{"type": "builds.link", "id": "r" + newID(), "trace": "t" + newID(), "sha256": sha}, &r)
+	switch {
+	case ctx.Err() == context.DeadlineExceeded:
+		return "", fmt.Errorf("download_failed: ссылка на %s: builds.link не ответил за %v", what, k.o.PlanWait)
+	case err != nil:
+		return "", fmt.Errorf("download_failed: ссылка на %s: builds.link не ответил: %v", what, err)
+	case !r.OK:
+		return "", fmt.Errorf("download_failed: ссылка на %s: builds.link: %s %s", what, r.Error, r.Why)
+	case json.Unmarshal(r.Result, &res) != nil || res.URL == "":
+		return "", fmt.Errorf("download_failed: ссылка на %s: в ответе builds.link нет ссылки", what)
+	}
+	return res.URL, nil
+}
+
 // fetch — файл по ссылке потоком в dst, sha256 считается на лету. Предел — на простой потока, а не на весь файл. Не скачался или отпечаток
 // не сошёлся — файла на диске нет. В ошибке нет ссылки: её подпись — секрет.
 func (k *Keeper) fetch(what string, f planFile, dst string) error {
+	if f.URL == "" {
+		var err error
+		if f.URL, err = k.askLink(what, f.Sha256); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithCancel(k.ctx)
 	defer cancel()
 	idle := time.AfterFunc(k.o.Download, cancel)
@@ -135,21 +245,30 @@ func (k *Keeper) fetch(what string, f planFile, dst string) error {
 }
 
 // hostEnv — окружение Host сборки: с ним идут и запуск, и проверка. SB_BOOT — метка загрузки ОС: по ней Host сверяет записи о процессах
-// своих сессий.
-func (k *Keeper) hostEnv(build int) []string {
+// своих сессий. SB_CLAUDE и SB_AGY — готовые пути программ части: Host путей не выводит.
+func (k *Keeper) hostEnv(build int, progs map[string]string) []string {
 	me, _ := os.Executable()
-	return append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
+	env := append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
 		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.hostData(), "SB_HOLDER="+me, "SB_BOOT="+hold.Boot())
+	for _, p := range [][2]string{{wire.WireProgramNameClaude, "SB_CLAUDE"}, {wire.WireProgramNameAgy, "SB_AGY"}} {
+		if path := progs[p[0]]; path != "" {
+			env = append(env, p[1]+"="+path)
+		}
+	}
+	if k.o.Group != "" { // группа ОС Keeper: в ней держатель ведёт группы удерживаемых программ
+		env = append(env, "SB_CGROUP="+k.o.Group)
+	}
+	return env
 }
 
 // checkHost — проверка сборки до остановки прежней: node <сборка>/src/main.ts --check с окружением запуска. Годна — код 0 и строка JSON
 // {"ok":true}; не годна — {"ok":false,"why"}; не ответила за предел — отказ.
-func (k *Keeper) checkHost(build int, dir string) error {
+func (k *Keeper) checkHost(build int, dir string, progs map[string]string) error {
 	os.MkdirAll(k.hostData(), 0o700)
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.Check)
 	defer cancel()
-	c := exec.CommandContext(ctx, k.node(), filepath.Join(dir, "src", "main.ts"), "--check")
-	c.Env, c.Dir, c.WaitDelay = k.hostEnv(build), k.hostData(), waitDelay
+	c := exec.CommandContext(ctx, k.node(progs), filepath.Join(dir, "src", "main.ts"), "--check")
+	c.Env, c.Dir, c.WaitDelay = k.hostEnv(build, progs), k.hostData(), waitDelay
 	hold.Detached(c) // своя группа, без окна: у службы консоли нет
 	out, err := c.Output()
 	if k.ctx.Err() != nil {
@@ -267,8 +386,11 @@ func (k *Keeper) setup(dir string) error {
 // waitDelay — команда вышла или убита, а потомок держит её вывод.
 const waitDelay = 5 * time.Second
 
-// node — Node из keeper.json; не записан — из PATH.
-func (k *Keeper) node() string {
+// node — Node части: программа плана с частями; план её не называет — Node из keeper.json; не записан — из PATH.
+func (k *Keeper) node(progs map[string]string) string {
+	if path := progs[wire.WireProgramNameNode]; path != "" {
+		return path
+	}
 	if k.c.Node != "" {
 		return k.c.Node
 	}

@@ -391,10 +391,10 @@ describe("profiles", () => {
     const k = await kit();
     for (let i = 0; i < 60; i++) await k.minute();
     expect(k.asked("prefs.get")).toBe(1);
-    await k.next(() => k.s.link.deliver({ type: "changed", what: "profiles.repos" }));
+    await k.next(() => k.s.link.deliver({ type: "changed", what: "pref/profiles.repos" }));
     expect(k.asked("prefs.get")).toBe(2);
     // чужая настройка список не перечитывает
-    k.s.link.deliver({ type: "changed", what: "names" });
+    k.s.link.deliver({ type: "changed", what: "pref/names" });
     await k.minute();
     expect(k.asked("prefs.get")).toBe(2);
     await k.next(() => (k.s.link.drop(), k.s.link.open()));

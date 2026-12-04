@@ -4,7 +4,7 @@ import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule } from "./rewrite.ts";
-import { Plan } from "../wire.ts";
+import { Plan, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
 
@@ -68,7 +68,7 @@ export const ArchSession = z.object({
   spec: Spec.optional(),
   /** разговор флота, который сессия вела на последней точке: им её называют при открытии (session.open, source.talk) и по нему читают её историю */
   talk: z.string().optional(),
-  /** сессия с этим позывным сейчас есть на машине и не остановлена */
+  /** сессия, которая клала последнюю точку, сейчас есть на машине и не остановлена: сверка по её постоянному номеру */
   live: z.boolean().optional(),
   /** владелец машины: удалить сессию архива может он и админ */
   owner: z.string().optional(),
@@ -89,7 +89,8 @@ export type ArchPoint = z.infer<typeof ArchPoint>;
 export const pointsPut = request("points.put", {
   owner: "archive", target: "service", machineOnly: true,
   input: z.object({
-    sid: z.string(), callsign: Callsign, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
+    /** serial — постоянный номер сессии Host: по нему архив узнаёт, что сессия идёт сейчас; позывной — имя, его может занять другая сессия */
+    sid: z.string(), callsign: Callsign, serial: Serial, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
     cwd: z.string().optional(), project: z.string().optional(), git: z.string().optional(),
     /** место точки в разговоре флота */
     talk: z.string().optional(), seq: z.number().optional(),
@@ -342,7 +343,7 @@ export const Bill = z.object({ account: z.string(), invoice: z.string(), tier: z
 export type Bill = z.infer<typeof Bill>;
 /** План: по каждому аккаунту Claude флота — в плане ли он и его недели лимита. Считается на каждый запрос из часа сброса недели аккаунта. */
 export const strategyGet = request("strategy.get", {
-  owner: "strategy", target: "service", reads: true, example: {},
+  owner: "strategy", target: "service", reads: true, example: {}, uses: ["keys"],
   tool: "План подписок аккаунтов Claude. По каждому аккаунту: on — в плане ли он; windows — недели его лимита, отрезки между сбросами счётчика недели (from, to — мс). Непотраченное к концу окна сгорает; лимит выжжен — сессии ждут сброса. У аккаунта в плане с записанным платежом: paid — до какого часа оплачена подписка (кенсел нажат сразу после платежа — в этот час она кончается, после него аккаунт не берут), pay — час следующего платежа $200: за 36 часов до сброса недели; между paid и pay окон нет. bill — последний загруженный счёт аккаунта: номер, план, период, сумма.",
   input: Empty, output: z.object({ accounts: z.array(PlanAccount) }),
 });
@@ -393,7 +394,7 @@ export const pricesSet = request("prices.set", { owner: "analytics", target: "se
 /* ===== Аналитика (analytics) — ClickHouse в стороне ===== */
 
 export const analyticsQuery = request("analytics.query", {
-  owner: "analytics", target: "service",
+  owner: "analytics", target: "service", uses: ["prefs"],
   tool: "Расход флота: вызовы модели и токены — из записей ответа модели в истории разговоров. by — разрез (day, model, machine, session, person, project, account — аккаунт, на котором прошёл вызов), since и until — даты.", example: {"by":"day","since":"2026-11-01","until":"2026-11-15"}, reads: true,
   input: z.object({ by: z.enum(["day", "model", "machine", "session", "person", "project", "account"]), since: z.string(), until: z.string(), machine: z.string().optional() }),
   output: z.object({ rows: z.array(z.object({ key: z.string(), calls: z.number(), input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), cost: z.number().optional() })) }),

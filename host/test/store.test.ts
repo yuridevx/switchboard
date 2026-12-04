@@ -25,10 +25,12 @@ const fleetHome = () => {
   writeFileSync(join(store, "host-chat.json"), JSON.stringify({ machine: { port: 7 }, sessions: { "a@m": { unread: 2 }, "gone@m": { unread: 9 } } }));
   return home;
 };
-/** Сборка Host в папке флота: с базой или на файлах. */
+/** Сборка Host в папке флота: с базой или на файлах. Собирается рядом и встаёт на место переименованием: сторож видит либо ничего, либо готовую сборку. */
 const build = (home: string, n: number, db: boolean) => {
-  mkdirSync(join(home, "host", String(n), "src"), { recursive: true });
-  writeFileSync(join(home, "host", String(n), "src", "main.ts"), db ? 'join(dir, "host.db")' : "// сборка на файлах");
+  const draft = join(home, "host", `${n}.draft`);
+  mkdirSync(join(draft, "src"), { recursive: true });
+  writeFileSync(join(draft, "src", "main.ts"), db ? 'join(dir, "host.db")' : "// сборка на файлах");
+  renameSync(draft, join(home, "host", String(n)));
 };
 /** Процесс на месте Host с записью держателя procs/host.json. */
 const fakeHost = (home: string, tag: number) => {
@@ -64,6 +66,27 @@ afterEach(async () => {
 });
 
 describe("хранилище Host", () => {
+  // чьё: тикет pmx6r0757-81 (hostcore-store-1) — цена записи хранилища видна в окне счётчиков ядра
+  it("счётчик записи: строка — одна запись, операция из нескольких строк — одна запись; чтение в счёт не идёт; у Host записи — в окне ядра", async () => {
+    const took: number[] = [];
+    const d = new Disk(dir(), (ms) => took.push(ms));
+    d.saveRecord(rec("s-1", "a@m"));
+    d.section("mod", "s-1").set({ n: 1 });
+    d.section("mod", "s-1").get();
+    d.records();
+    expect(took).toHaveLength(2);
+    d.dropSession("s-1");
+    expect(took).toHaveLength(3);
+    expect(took.every((ms) => ms >= 0)).toBe(true);
+    d.close();
+    st = await stand();
+    st.kernel.meter.take();
+    await st.open("site");
+    const w = st.kernel.meter.take().times["store.write"]!;
+    expect(w.n).toBeGreaterThan(0);
+    expect([typeof w.p50, typeof w.p95]).toEqual(["number", "number"]);
+  });
+
   // чьё: решение 8 целевой архитектуры — строка на «хозяин × сессия»
   it("1 · правка раздела одной сессии меняет одну строку: соседние разделы и записи сессий прежние", () => {
     const d = new Disk(dir());

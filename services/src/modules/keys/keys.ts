@@ -2,8 +2,8 @@
 // Значение получает только машина. Настройки аккаунта — режимы каналов его вида — называет только список ключей; там же ручной порядок траты аккаунтов
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { ANTIGRAVITY, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelMode, type ChannelUse, type Model, type ProjectRoute, type Protocol } from "@sb/protocol";
-import type { Ctx, Env, Module, Outside } from "../../env.ts";
+import { ANTIGRAVITY, changedWhat, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 
@@ -29,7 +29,6 @@ type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; 
 type Route = { accounts: string[]; strategy?: boolean };
 type Stored = { name: string; provider: string; value: string; base: string | null; at: number; opts: string | null };
 type Seen = { name: string; win: string; used: number; resets: number | null; at: number };
-type Input = { name: string; protocol: string; value?: string; base?: string; channels?: Partial<Record<Channel, { mode?: ChannelMode; pull?: true }>>; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number };
 
 const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM keys LEFT JOIN keyopts ON keyopts.name = keys.name";
 /** Токен `claude setup-token` действует год. */
@@ -216,7 +215,7 @@ const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.f
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
 /** Настройки аккаунта — только в список ключей. */
 const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true, ...(optsOf(s).paid ? { paid: optsOf(s).paid } : {}) } : {}) } : {});
-const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: "keys", ...(c.trace ? { trace: c.trace } : {}) }, "host");
+const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: changedWhat("keys"), ...(c.trace ? { trace: c.trace } : {}) }, "host");
 
 /* ===== Вход для соседа: план подписок ===== */
 
@@ -299,8 +298,8 @@ async function catalog(ctx: Ctx, base: string, headers: Record<string, string>, 
 
 export const keys: Module = {
   name: NAME,
-  handlers: {
-    async "keys.list"(_i, ctx) {
+  handlers: [
+    handle(keysList, async (_i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const [rows, on, seen, routes, spend] = await Promise.all([
         d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at FROM limits ORDER BY name, win"),
@@ -319,9 +318,9 @@ export const keys: Module = {
         ...(spend ? { order: JSON.parse(spend.names) as string[] } : {}),
         ...(routes.length ? { routes: routes.map((r): ProjectRoute => ({ project: r.project, ...(JSON.parse(r.route) as Route) })) } : {}),
       };
-    },
+    }),
 
-    async "keys.set"(i: Input, ctx) {
+    handle(keysSet, async (i, ctx) => {
       // эти имена заняты провайдерами «аккаунты флота»
       if (isAccount(i.name)) throw new Refusal("bad_input", `имя ${i.name} занято: так в документе сессии зовутся аккаунты ${i.name === CLAUDE ? "Claude" : "Antigravity"} флота`);
       const d = db(ctx.env, ctx.fleet);
@@ -375,28 +374,28 @@ export const keys: Module = {
       // история не ответила — режим всё равно сменён
       if (turns.length) await line(ctx.env, ctx.fetch, ctx.fleet, turns).catch((e: unknown) => ctx.log.warn("строка истории о канале аккаунта не записалась", { module: NAME, account: i.name, ...errFields(e) }));
       return {};
-    },
+    }),
 
     /** Ручной порядок траты аккаунтов Claude: одна запись; null — порядок считает машина. */
-    async "keys.order"(i: { names: string[] | null }, ctx) {
+    handle(keysOrder, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (i.names) await d.run("INSERT OR REPLACE INTO spend (id, names) VALUES (1, ?)", JSON.stringify(i.names));
       else await d.run("DELETE FROM spend WHERE id = 1");
       await told(ctx);
       return {};
-    },
+    }),
 
     /** Куда подключён проект: к плану целиком либо к названным аккаунтам; пустой список без плана снимает подключение. */
-    async "keys.route"(i: ProjectRoute, ctx) {
+    handle(keysRoute, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const route: Route = i.strategy ? { accounts: [], strategy: true } : { accounts: i.accounts };
       if (i.strategy || i.accounts.length) await d.run("INSERT OR REPLACE INTO projects (project, route) VALUES (?, ?)", i.project, JSON.stringify(route));
       else await d.run("DELETE FROM projects WHERE project = ?", i.project);
       await told(ctx);
       return {};
-    },
+    }),
 
-    async "keys.remove"(i: { name: string; probe?: boolean }, ctx) {
+    handle(keysRemove, async (i, ctx) => {
       // проба: ничего не удаляет — человек видит, какие сессии останутся без ключа
       if (i.probe) return { sessions: (await sessionsOn(ctx)).get(i.name) ?? [] };
       const d = db(ctx.env, ctx.fleet);
@@ -413,11 +412,11 @@ export const keys: Module = {
       ]);
       await told(ctx);
       return {};
-    },
+    }),
 
     /** Окна аккаунта от машины: по окну остаётся последнее по времени. Обычные числа машинам не рассылаются — они берут их со списком ключей.
      *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят. */
-    async "keys.limits"(i: { name: string; limits: Array<{ name: string; used: number; resets?: number; at: number }> }, ctx) {
+    handle(keysLimits, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
@@ -436,9 +435,9 @@ export const keys: Module = {
           .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));
       }
       return {};
-    },
+    }),
 
-    async "keys.value"(i: { name: string }, ctx) {
+    handle(keysValue, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       if (!s) throw new Refusal("not_found", `ключа ${i.name} нет`);
@@ -455,10 +454,10 @@ export const keys: Module = {
         return { value: login.access, protocol: s.provider, until: login.until! - GOOGLE_AHEAD_MS, ...extras(s) };
       }
       return { value: s.value, protocol: s.provider, ...extras(s) };
-    },
+    }),
 
     /** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов (claude, gemini) — токеном первого включённого аккаунта этого вида, который провайдер принял. */
-    async "keys.models"(i: { name: string }, ctx) {
+    handle(keysModels, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (!isAccount(i.name)) {
         const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
@@ -486,6 +485,6 @@ export const keys: Module = {
         if (r.status !== 401 && r.status !== 403) break;
       }
       throw new Refusal("catalog_failed", `каталог ${who}: ${why}`);
-    },
-  },
+    }),
+  ],
 };

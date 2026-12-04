@@ -217,7 +217,7 @@ func TestPartStateWordTable(t *testing.T) {
 			}
 		}
 		k := &Keeper{host: host{state: state}}
-		if s := k.State(); s.Host.State != word || len(s.Parts) != 1 || s.Parts[0].State != state || s.Parts[0].Name != "host" {
+		if s := k.State(); s.Host.State != word || len(s.Parts) != 2 || s.Parts[1].State != state || s.Parts[1].Name != "host" || s.Parts[0].Name != "keeper" {
 			t.Fatalf("ответ о состоянии %s: %+v", state, s)
 		}
 	}

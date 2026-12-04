@@ -1,5 +1,5 @@
 // Провод страницы: мок флота или настоящий адрес. Код экранов один и тот же.
-import { type Api, CallError, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef } from "@sb/protocol";
+import { type Api, CallError, type CallReply, callSession, createApi, httpTransport, type InputOf, type OutputOf, redeem, type RequestDef, type SdkMethod, sessionCall } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { kvSet } from "./lib/kv.ts";
 import { sayWord } from "./lib/words.ts";
@@ -73,15 +73,19 @@ export const sayError = (e: unknown): string => (e instanceof CallError ? `${say
 
 /** Действие — запрос вне кэша чтений: отказ — красным тостом с запросом, адресатом и причиной; ответа тогда нет.
  *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. */
-export async function act<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, done?: string): Promise<OutputOf<D> | undefined> {
+export const act = <D extends RequestDef<any, any>>(def: D, input: InputOf<D>, done?: string): Promise<OutputOf<D> | undefined> =>
+  told(def.name, (input as { to?: unknown } | null)?.to, () => api.call(def, input), done);
+/** Действие над живой сессией: тип ответа — по методу. */
+export const actSession = <M extends SdkMethod>(to: string, method: M, args?: unknown, done?: string): Promise<CallReply<M> | undefined> =>
+  told(sessionCall.name, to, () => callSession(api, to, method, args), done);
+async function told<T>(name: string, to: unknown, run: () => Promise<T>, done?: string): Promise<T | undefined> {
   try {
-    const r = await api.call(def, input);
+    const r = await run();
     if (done) notifications.show({ message: done, color: "teal" });
     return r;
   } catch (e) {
-    const to = (input as { to?: unknown } | null)?.to;
     const offline = e instanceof CallError && e.word === "offline" && useFleet.getState().link !== "open";
-    if (!offline) notifications.show({ title: `Не получилось: ${def.name}${typeof to === "string" ? ` · ${to}` : ""}`, message: sayError(e), color: "red", autoClose: 7000 });
+    if (!offline) notifications.show({ title: `Не получилось: ${name}${typeof to === "string" ? ` · ${to}` : ""}`, message: sayError(e), color: "red", autoClose: 7000 });
     return undefined;
   }
 }
