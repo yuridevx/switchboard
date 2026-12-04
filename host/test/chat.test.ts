@@ -217,6 +217,34 @@ describe("chat", () => {
     expect(api.human(CS)).toBe(true);
   });
 
+  // чьё: тикет hostb-chat-6 (совет группы «модули Host Б»): кто начал ход и слово человека — из поля хода ядра и записей разговора, а не из памяти модуля
+  for (const [name, starter, led] of [["человек", PULT, true], ["тикет", "docs@server", false]] as const) {
+    it(`ход начал ${name}, человек дописал посреди хода, Host подменён посреди хода: «ход человека» — ${led ? "да" : "нет"}, слово — второе сообщение`, async () => {
+      const CS = "site@laptop";
+      const first = await stand({ modules: [chat()] });
+      const { s: was, proc } = await first.open("site");
+      const take = (n: number) => proc.send({ type: "assistant", uuid: `a${n}`, user_message_uuids: [proc.inputs[n]!.uuid], message: { content: [] } });
+      await first.request("message", { to: CS, text: "поправь шапку" }, starter);
+      await until(() => proc.inputs.length === 1, "первое сообщение во вводе");
+      proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+      take(0);
+      await until(() => was.rec.turn !== undefined, "ход начат");
+      await first.request("message", { to: CS, text: "да, хвост — 3 с" }, ANYA);
+      await until(() => proc.inputs.length === 2, "второе сообщение во вводе");
+      take(1);
+      await until(() => first.talk().filter((r) => r.kind === "in").length === 2, "ход взял второе сообщение");
+      // обрыв — после того как держатель получил подтверждения: неподтверждённое он отдал бы новому хозяину заново
+      await until(() => proc.buffered === 0, "вывод подтверждён хозяином");
+      const m = chat();
+      st = await crashed(first, { modules: [m] });
+      old = first;
+      const api = m.api as ChatApi;
+      await until(() => st!.kernel.sessions.get(CS)?.state === "busy", "подключение застало ход");
+      expect(api.human(CS)).toBe(led);
+      expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с" });
+    });
+  }
+
   it("у остановленной сессии сообщение — отказ stopped", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");

@@ -28,7 +28,7 @@ const MODELS_SHOWN = 12;
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
  *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
  *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string };
+type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** последний начатый ход начал человек: поле хода ядра концом хода снимается, а сосед спрашивает и между ходами */ led?: boolean };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
@@ -45,7 +45,7 @@ export type ChatApi = {
   /** Задачу сессии callsign дал from: ему пойдут её вопросы — как вопросы дочери идут родителю. Зовёт тот, кто даёт работу не сообщением.
    *  Сессия называется позывным: хранилище сессии у каждого модуля своё. */
   asked(callsign: string, from: string): void;
-  /** Идущий или последний ход сессии начал человек: его сообщение ход взял первым. Host только что поднялся и хода ещё не видел — нет. */
+  /** Идущий ход сессии начал человек: его сообщение ход взял первым; между ходами — последний законченный. Подмену Host переживает. */
   human(callsign: string): boolean;
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
    *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
@@ -88,14 +88,10 @@ export function make(): Module {
   const running = new Map<string, Map<string, Running>>();
   /** текст итога идущего хода */
   const results = new Map<string, string>();
-  /** сообщения человека, взятые в идущий ход: слова — из самой записи входящего, её несёт ядро */
-  const said = new Map<string, Array<{ who: string; words: string }>>();
   /** идущий ход уже взял своё первое сообщение */
   const begun = new Set<string>();
   /** сказанное голосом ждёт первого слова ответа: номер сообщения, когда принято и перебил ли человек; taken — ход его взял */
   const voiced = new Map<string, { id: string; at: number; cut: boolean; taken?: boolean }>();
-  /** идущий или последний ход начал человек */
-  const led = new Map<string, boolean>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Задача родителя, итог своей дочери и весть о своей работе запоминаются: ход, который их возьмёт, откроет задачу родителя.
@@ -232,29 +228,36 @@ export function make(): Module {
     b.events.push(event);
   }
 
-  /** Ход взял сообщение: первая запись хода говорит, кто его начал; сообщение человека — его слово для этого хода. */
+  /** Ход взял сообщение: первое говорит, кто начал ход, — это остаётся в записи модуля и после конца хода. */
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
     const id = r.id ?? "";
-    const from = r.from ?? "";
-    // сообщение человека — человек; тикет, команда, итог фоновой работы — нет
-    if (!begun.has(cs)) {
+    // ход, чей итог сам называет взятое, поля хода у ядра не получает: первое сообщение отмечает модуль
+    if (!s.info.turn && !begun.has(cs)) {
       begun.add(cs);
-      led.set(cs, isHuman(from));
-      said.set(cs, []);
+      const led = isHuman(r.from ?? "");
+      if (led !== (part(s).led === true)) merge(s, { led });
     }
-    // и первое, и пришедшее посреди работы
-    if (isHuman(from)) said.get(cs)!.push({ who: from, words: r.text });
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
     took(s, id);
   }
 
-  /** Хода больше нет: кто его начал и слово человека в нём забыты. */
-  function turnGone(cs: string): void {
-    begun.delete(cs);
-    said.delete(cs);
-    led.delete(cs);
+  /** Ход начал человек: сообщение человека — человек; тикет, команда, итог фоновой работы — нет. Кто начал идущий ход, помнит ядро;
+   *  между ходами — кто начал последний: его у ядра уже нет, он в записи модуля. */
+  function human(cs: string): boolean {
+    const s = host.session(cs);
+    if (!s) return false;
+    return s.info.turn ? isHuman(s.info.turn.from ?? "") : part(s).led === true;
+  }
+
+  /** Последнее сообщение человека, взятое идущим ходом, — и первое, и пришедшее посреди работы: из записей разговора с места начала хода. */
+  function word(cs: string): { who: string; words: string } | null {
+    const s = host.session(cs);
+    const turn = s?.info.turn;
+    if (!turn) return null;
+    const r = s.tail(turn.since - 1)?.findLast((x) => x.kind === "in" && !x.under && isHuman(x.from ?? ""));
+    return r?.kind === "in" ? { who: r.from!, words: r.text } : null;
   }
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */
@@ -274,7 +277,7 @@ export function make(): Module {
 
   return {
     name: "host-chat",
-    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human: (callsign) => led.get(callsign) === true, word: (callsign) => said.get(callsign)?.at(-1) ?? null } satisfies ChatApi,
+    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human, word } satisfies ChatApi,
     start(h) {
       host = h;
     },
@@ -387,8 +390,6 @@ export function make(): Module {
         if (r.kind === "end") {
           results.set(cs, r.text ?? "");
           begun.delete(cs);
-          // ход кончился — слово человека этого хода следующему не достаётся
-          said.delete(cs);
         }
       },
       live(s, l) {
@@ -409,14 +410,15 @@ export function make(): Module {
         const v = voiced.get(cs);
         if (v?.taken && l.t === "delta" && l.part === "text" && !l.under) {
           voiced.delete(cs);
+        begun.delete(cs);
           host.log.info("voice.turn", { callsign: cs, cut: v.cut, model: s.spec.model, first_ms: host.clock.now() - v.at });
         }
         push(cs, l);
       },
       state(s, state: SessionState, was: SessionState) {
         if (state === "starting") ask.reset(s.callsign);
-        // процесс ушёл без записи конца хода: кто начал тот ход и слово человека в нём следующему ходу не достаются
-        if (state === "starting" || state === "stopped" || state === "failed") turnGone(s.callsign);
+        // процесс ушёл без записи конца хода: следующий ход начнётся своим первым сообщением
+        if (state === "starting" || state === "stopped" || state === "failed") begun.delete(s.callsign);
         // сессия поднялась на новом Host: итог, который прежний Host не успел отдать, уходит родителю
         const owed = was === "starting" && (state === "idle" || state === "busy") ? part(s).owed : undefined;
         if (owed && s.spec.parent) {
@@ -447,7 +449,6 @@ export function make(): Module {
         running.delete(cs);
         results.delete(cs);
         voiced.delete(cs);
-        turnGone(cs);
         ask.forget(cs);
       },
     },
