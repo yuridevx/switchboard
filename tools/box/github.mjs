@@ -7,6 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { listen } from "./double.mjs";
 
 /** Репозиторий кусочков коробки: владелец/имя, как на GitHub. */
 export const REPO = "box/pieces";
@@ -87,5 +88,5 @@ export function serve(port, log = () => {}, state = "") {
     if (req.method === "POST" && url.pathname === `/app/installations/${INSTALL}/access_tokens`) return send(201, { token: "ghs_box_" + crypto.randomBytes(8).toString("hex"), expires_at: new Date(Date.now() + 3_600_000).toISOString() });
     send(404, { message: "Not Found" });
   });
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(server)));
+  return listen(server, port);
 }
