@@ -21,7 +21,7 @@
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
   CALL_MS, canReach, checkOutcome, checkRun, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
-  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
+  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -64,6 +64,8 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS waits_blocker ON waits (blocker)",
   // о чём разговор сессии поста: последний выданный ей тикет и его предмет — по ним решается «заново» и свой предмет в очереди
   "CREATE TABLE IF NOT EXISTS talks (session TEXT PRIMARY KEY, n INTEGER NOT NULL, key TEXT)",
+  // работа темы → этап цикла, на котором она стоит, круг и время входа на этап; у тикета без цикла строки нет
+  "CREATE TABLE IF NOT EXISTS works (n INTEGER PRIMARY KEY, stage TEXT NOT NULL, round INTEGER NOT NULL, entered INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
@@ -75,10 +77,12 @@ type Stored = {
   since: number; moved: number; term: number | null; until: number | null; start: number | null; rank: number; dropped: number; files: string | null;
   /** тикет, с которого этот заведён, и тикеты, которых он ждёт (номера через запятую), — у строки, прочитанной вместе с ними */
   parent?: number | null; waits?: string | null;
+  /** этап, круг и время входа на этап — у работы темы */
+  stage?: string | null; round?: number | null; entered?: number | null;
 };
 type Applied = { repo: string; sha: string; at: number; paused: number; json: string };
-/** Чтение тикета вместе с тем, с кого он заведён и кого ждёт. */
-const WITH = "t.*, p.parent, (SELECT group_concat(w.blocker) FROM waits w WHERE w.n = t.n) AS waits FROM tickets t LEFT JOIN parents p ON p.n = t.n";
+/** Чтение тикета вместе с тем, с кого он заведён, кого ждёт и на каком этапе цикла стоит. */
+const WITH = "t.*, p.parent, (SELECT group_concat(w.blocker) FROM waits w WHERE w.n = t.n) AS waits, k.stage, k.round, k.entered FROM tickets t LEFT JOIN parents p ON p.n = t.n LEFT JOIN works k ON k.n = t.n";
 /** Сколько строк несёт один ответ списка тикетов; что не вошло, ответ называет числом more. */
 const LIST_MAX = 500;
 /** То же без текста — строка списка. */
@@ -120,6 +124,7 @@ const ticket = (project: string, s: Stored, def: FactoryDef | null, busy: Set<st
   return {
     id, project, title: s.title, state: s.state, by: s.by, returns: s.returns, since: s.since, moved: s.moved,
     ...(s.dest ? { to: s.dest } : {}), ...(s.session ? { session: s.session } : {}), ...(s.why ? { why: s.why } : {}), ...(s.key ? { key: s.key } : {}),
+    ...(s.stage ? { stage: s.stage, round: s.round!, entered: s.entered! } : {}),
     ...(s.state === "stop" && !busy.has(id) ? { human: true } : {}),
     ...(s.rule ? { on: s.rule } : {}), ...(s.start ? { start: s.start } : {}), ...(s.until ? { until: s.until } : {}), ...(s.dropped ? { dropped: true } : {}),
     ...(s.rank < 0 ? { first: true } : {}), ...(s.waits ? { after: String(s.waits).split(",").map((n) => idOf(project, Number(n))) } : {}),
@@ -703,7 +708,7 @@ on(START, async (env, fleet, input, w) => {
 
 /* ===== Новый тикет и правила входа ===== */
 
-type Draft = { title: string; text: string; to: string | null; by: string; key?: string; rule?: string; term: number | null; start?: number; after?: number[]; first?: boolean; files?: FileIn[] };
+type Draft = { title: string; text: string; to: string | null; by: string; key?: string; rule?: string; term: number | null; start?: number; after?: number[]; first?: boolean; files?: FileIn[]; /** этап, с которого начинается работа темы */ stage?: string };
 
 /** Завести тикет: запись и её место — одной пачкой, тикет не виден «в очереди» раньше, чем узнал свою цель. Тикет со сроком или ожиданиями
  *  заводится спящим. Исполнителю негде встать — отказ. */
@@ -718,8 +723,9 @@ async function create(env: Env, w: Outside, fleet: string, project: string, def:
       t.title, t.text, t.to, t.by, t.key ?? null, t.rule ?? null, now, now, t.term, t.start ?? null, t.first ? FIRST : 0, t.files?.length ? JSON.stringify(t.files) : null,
     ],
     [`UPDATE tickets SET ${sets}${sleeps ? ", state = 'wait'" : ""} WHERE n = last_insert_rowid() RETURNING *`, ...params],
+    ...(t.stage ? [["INSERT INTO works (n, stage, round, entered) VALUES (last_insert_rowid(), ?, 1, ?)", t.stage, now] as [string, ...(string | number)[]]] : []),
   ]);
-  const made = got[1]![0] as unknown as Stored;
+  const made = { ...(got[1]![0] as unknown as Stored), ...(t.stage ? { stage: t.stage, round: 1, entered: now } : {}) };
   if (sleeps && (await slept(env, w, fleet, project, made, t.after ?? [], now))) return { ...made, state: "ready", start: null };
   return made;
 }
@@ -734,7 +740,7 @@ const ruleLine = (env: Env, w: Outside, fleet: string, project: string, rule: st
   history(env, w, fleet, { msg: "rule", kind: outcome, who: o.machine, text: o.text, data: { project, rule, source, ...o.data } });
 
 /** Событие правила входа: открытый тикет с тем же правилом и ключом получает его заметкой, а файлы — к своим; иначе — новый тикет посту правила.
- *  Спящий тикет заметка не будит. */
+ *  Спящий тикет заметка не будит. Новый тикет темы — работа: первый этап её цикла, круг 1; исполнитель — пост этапа. */
 async function found(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef, rule: RuleDef, f: Found, trace: string, now: number): Promise<{ id: string; note: boolean }> {
   const key = f.key ?? rule.key ?? rule.name;
   const d = db(env, fleet, project);
@@ -749,7 +755,8 @@ async function found(env: Env, w: Outside, fleet: string, project: string, def: 
     }
     return { id: idOf(project, open[0].n), note: true };
   }
-  const made = await create(env, w, fleet, project, def, { title: rule.title ?? rule.name, text: [rule.text, f.text].filter(Boolean).join("\n\n"), to: rule.to, by: f.by, key, rule: rule.name, term: null, files: f.files }, now);
+  const first = rule.cycle !== undefined ? def.cycles?.[rule.cycle]?.stages[0] : undefined;
+  const made = await create(env, w, fleet, project, def, { title: rule.title ?? rule.name, text: [rule.text, f.text].filter(Boolean).join("\n\n"), to: rule.to ?? first?.post ?? null, by: f.by, key, rule: rule.name, term: null, files: f.files, stage: first?.name }, now);
   await settle(env, w, fleet, project, def, null, made, "new", f.by, made.title, trace);
   return { id: idOf(project, made.n), note: false };
 }
@@ -795,6 +802,8 @@ export async function event(env: Env, w: Outside, fleet: string, e: Found & { pr
   const a = await applied(env, fleet, e.project);
   const rule = a?.def.on.find((r) => r.name === e.rule);
   if (!a || !rule) throw new Refusal("no_rule", `правила входа ${e.rule} у проекта ${e.project} нет${a ? `: есть ${a.def.on.map((r) => r.name).join(", ") || "ни одного"}` : ": определение не применено"}`);
+  // ключ темы — имя её правила: с чужим ключом у темы открылась бы вторая работа
+  if (rule.cycle !== undefined && e.key !== undefined && e.key !== rule.name) throw new Refusal("bad_input", `у темы ${rule.name} своего key нет: открытая работа темы одна — событие без key ляжет в неё заметкой`);
   // пост правила с корнем линий: событие называет ровно линию — дорожку называет тот, кто заводит кусок работы
   const key = e.key ?? rule.key ?? rule.name;
   lined(a.def, rule.to, key, true);
@@ -917,6 +926,38 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
     if (post.lineRoot && !def.places.some((x) => x.path === post.lineRoot)) errors.push(`posts.${name}.lineRoot: места ${post.lineRoot} нет в places`);
     for (const g of post.givers ?? []) if (!def.posts[g]) errors.push(`posts.${name}.givers: поста ${g} нет в posts`);
   }
+  for (const [name, cycle] of Object.entries(def.cycles ?? {})) {
+    const at = (i: number) => `cycles.${name}.stages[${i}]`;
+    const last = cycle.stages.length - 1;
+    const seen: string[] = [];
+    cycle.stages.forEach((stage, i) => {
+      const path = at(i);
+      if ([stage.post, stage.council, stage.check].filter((x) => x !== undefined).length !== 1) errors.push(`${path}: у этапа ровно один исполнитель — post, council или check`);
+      if (seen.includes(stage.name)) errors.push(`${path}.name: этап ${stage.name} уже есть`);
+      if (stage.back !== undefined && !seen.includes(stage.back)) errors.push(`${path}.back: этап возврата ${stage.back} — не более ранний этап цикла`);
+      seen.push(stage.name);
+      // ключ работы — тема, а не линия: пост с корнем линий этап не ведёт
+      for (const p of stagePosts(stage)) {
+        const where = `${path}.${stage.post !== undefined ? "post" : "council.posts"}`;
+        if (!def.posts[p]) errors.push(`${where}: поста ${p} нет в posts`);
+        else if (def.posts[p].lineRoot) errors.push(`${where}: у поста ${p} корень линий — этап цикла он не ведёт`);
+      }
+      if (stage.council && stage.council.pass > stage.council.posts.length) errors.push(`${path}.council.pass: порог больше числа постов совета`);
+      if (stage.check === undefined && (stage.in !== undefined || stage.wait !== undefined)) errors.push(`${path}: in и wait бывают у этапа-проверки`);
+      if (stage.wait !== undefined && stage.in === undefined) errors.push(`${path}.wait: предел ожидания бывает только с in`);
+      else if (stage.wait !== undefined && termMs(stage.wait) < termMs(stage.in!)) errors.push(`${path}.wait: предел ожидания — не меньше in`);
+      if (typeof stage.check === "object") {
+        if (i === last) errors.push(`${path}.check: последний этап — мера темы: check: true, пост или совет; своей команды у него нет`);
+        place(`${path}.check.at`, stage.check.at);
+        if (termMs(stage.check.for) > RULE_CHECK_MS) errors.push(`${path}.check.for: предел проверки — не больше ${RULE_CHECK_MS / 1000}s`);
+      }
+    });
+    // судья не автор: кто ведёт последний этап, другие этапы цикла не ведёт
+    const judges = stagePosts(cycle.stages[last]!);
+    cycle.stages.slice(0, last).forEach((stage, i) => {
+      for (const p of stagePosts(stage)) if (judges.includes(p)) errors.push(`${at(i)}: пост ${p} ведёт последний этап цикла — судья не автор: другие этапы он не ведёт`);
+    });
+  }
   const names = new Set<string>();
   def.on.forEach((rule, i) => {
     const path = `on[${i}]`;
@@ -929,7 +970,18 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
     if (rule.kinds && rule.when !== "doc") errors.push(`${path}.kinds: виды документов бывают у правила с when: doc`);
     for (const k of rule.kinds ?? []) if (!def.kinds.some((x) => x.name === k)) errors.push(`${path}.kinds: вида ${k} нет в kinds`);
     for (const p of rule.posts ?? []) if (!def.posts[p]) errors.push(`${path}.posts: поста ${p} нет в posts`);
-    if (rule.check && rule.every === undefined && rule.cron === undefined) errors.push(`${path}.check: проверка бывает у правила со сроком`);
+    // тема: правило с циклом вместо поста; её check — мера, команда этапов check: true её цикла, и срок ей не обязателен
+    if ((rule.to === undefined) === (rule.cycle === undefined)) errors.push(`${path}: у правила ровно одно из to и cycle`);
+    const cycle = rule.cycle !== undefined ? def.cycles?.[rule.cycle] : undefined;
+    if (rule.cycle !== undefined) {
+      if (!cycle) errors.push(`${path}.cycle: цикла ${rule.cycle} нет в cycles`);
+      if (rule.when) errors.push(`${path}: у темы — правила с cycle — события работы when нет`);
+      if (rule.key !== undefined) errors.push(`${path}.key: у темы своего ключа события нет: ключ — имя правила`);
+    }
+    const measured = !!cycle?.stages.some((s) => s.check === true);
+    if (cycle && measured && !rule.check) errors.push(`${path}.check: в цикле ${rule.cycle} есть этап check: true — теме нужна мера: check`);
+    if (cycle && !measured && rule.check) errors.push(`${path}.check: check темы — её мера, а в цикле ${rule.cycle} нет этапа check: true`);
+    if (rule.check && rule.cycle === undefined && rule.every === undefined && rule.cron === undefined) errors.push(`${path}.check: проверка бывает у правила со сроком`);
     if (rule.tz && !rule.cron) errors.push(`${path}.tz: часовой пояс бывает у cron`);
     if (rule.cron)
       try {
@@ -937,7 +989,7 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
       } catch (e) {
         errors.push(`${path}.cron: ${e instanceof Refusal ? e.why : e}`);
       }
-    if (!def.posts[rule.to]) errors.push(`${path}.to: поста ${rule.to} нет в posts`);
+    if (rule.to !== undefined && !def.posts[rule.to]) errors.push(`${path}.to: поста ${rule.to} нет в posts`);
     if (rule.check) {
       place(`${path}.check.at`, rule.check.at);
       if (termMs(rule.check.for) > RULE_CHECK_MS) errors.push(`${path}.check.for: предел проверки правила — не больше ${RULE_CHECK_MS / 1000}s`);
@@ -1002,6 +1054,7 @@ export const factory: Module = {
     }),
 
     handle(ticketSet, async (i, ctx) => {
+      if (i.stage !== undefined && i.verdict !== "back") throw new Refusal("bad_input", "stage — этап возврата работы темы: называется только с verdict back");
       const { project, n } = parse(i.ticket);
       await member(ctx, project);
       const d = db(ctx.env, ctx.fleet, project);
