@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkOutcome, FactoryDef, postSessions, stagePosts, termMs } from "./factory.ts";
+import { checkOutcome, FactoryDef, measureOutcome, postSessions, stagePosts, termMs } from "./factory.ts";
 
 describe("правила договора фабрики", () => {
   const check = { run: "npm test", for: "5m" };
@@ -15,6 +15,12 @@ describe("правила договора фабрики", () => {
     expect(checkOutcome(check, { state: "done", code: 0, out: "шум" })).toEqual({ good: true });
     expect(checkOutcome(check, { state: "failed", code: 2, out: " 1 failed\n" })).toEqual({ good: false, text: "проверка «npm test» не прошла: код 2\n1 failed" });
     expect(checkOutcome(check, { state: "done", code: 3 })).toEqual({ good: false, text: "проверка «npm test» не прошла: done" });
+  });
+  it("исход меры: код 0 — прошла, вывод — её число; код 75 — «рано»; остальное — не прошла", () => {
+    expect(measureOutcome(check, { state: "done", code: 0, out: " красных 0 из 31\n" })).toEqual({ word: "pass", text: "красных 0 из 31" });
+    expect(measureOutcome(check, { state: "failed", code: 75, out: "запусков 3 из 20" })).toMatchObject({ word: "early" });
+    expect(measureOutcome(check, { state: "failed", code: 1, out: "красных 4 из 31" })).toEqual({ word: "fail", text: "проверка «npm test» не прошла: код 1\nкрасных 4 из 31" });
+    expect(measureOutcome(check, { state: "timeout" })).toMatchObject({ word: "fail" });
   });
   it("исход проверки по пределу: не уложилась в свой срок", () => {
     expect(checkOutcome(check, { state: "timeout", out: "ждём" })).toEqual({ good: false, text: "проверка «npm test» не прошла: не уложилась в 5m\nждём" });
