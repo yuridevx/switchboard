@@ -960,7 +960,7 @@ describe("наблюдение: строка только об отказе", ()
     const seen: { name: string; sql: string }[] = [];
     const s = stand(undefined, { env: { RECORDS: spied(seen) } });
     const obs = () => seen.filter((x) => x.name === `${s.fleet}/obs`).map((x) => x.sql.split(" ")[0]);
-    expect((await s.ask("prefs.set", { scope: "me", name: "a", value: 1 })).ok).toBe(true);
+    expect((await s.ask("prefs.set", { name: "a", value: 1 })).ok).toBe(true);
     expect((await s.ask("message", { to: "site@laptop", text: "привет" })).ok).toBe(true);
     expect(obs()).toEqual([]);
     expect((await s.ask("obs.metrics", metrics(Date.now()), "klaptop")).ok).toBe(true);
@@ -1033,7 +1033,7 @@ describe("наблюдение: сводка и поиск", () => {
       { callsign: "b@server", state: "waiting", spec: { name: "b", cwd: "~" }, by: "~yuri@example.com", since: 1 },
       { callsign: "c@oleg-mac", state: "failed", spec: { name: "c", cwd: "~" }, by: "~oleg@example.com", since: 1 },
     ];
-    await s.ask("prefs.get", { scope: "me" });
+    await s.ask("prefs.get", {});
     await s.ask("keys.set", { name: "k", protocol: "p", value: "v" }, "kanya1");
     await s.ask("ledger.add", { what: "host.failed", machine: "laptop", text: "второе падение" }, "klaptop");
     await s.ask("obs.report", { part: "web", level: "error", msg: "экран «Работа» упал", stack: "at Work" }, "kanya1");

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  alertsGet, alertsSet, consent, createApi, fleetList, prefsSet, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
+  alertsGet, alertsSet, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
   profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
@@ -650,8 +650,6 @@ describe("экраны в отрисовке", () => {
 
   /** Запросы страницы за тест: что и с чем она звала. */
   const calls = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
-  /** В общую область настроек страница не пишет: запись принимает только хозяин. */
-  const fleetWrites = (spy: { mock: { calls: unknown[][] } }) => calls(spy, prefsSet).filter((i) => i.scope === "fleet");
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — список репозиториев читается и пишется у хозяина GitHub
   it("«Профили → Репозитории»: список — из repos.get; «убрать» и «добавить» пишут repos.set списком целиком", async () => {
@@ -665,7 +663,6 @@ describe("экраны в отрисовке", () => {
     await waitFor(() => expect(screen.getByLabelText("Убрать репозиторий team/extra")).toBeTruthy());
     expect(calls(spy, reposSet).at(-1)).toEqual({ repos: ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research", "team/extra"] });
     expect((await waitFor(() => apiModule.api.call(reposGet, {}))).repos).toContain("team/extra");
-    expect(fleetWrites(spy)).toEqual([]);
   });
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» — числа умолчаний знает служба наблюдения, страница своих не держит
@@ -689,7 +686,6 @@ describe("экраны в отрисовке", () => {
     fireEvent.click(prices!);
     await waitFor(() => expect(calls(spy, pricesSet)).toHaveLength(1));
     expect(Object.keys(calls(spy, pricesSet)[0].prices)).toEqual(["claude-fable", "claude-sonnet", "glm"]);
-    expect(fleetWrites(spy)).toEqual([]);
   });
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» — имя сессии для людей есть её заголовок в документе сессии
@@ -715,7 +711,6 @@ describe("экраны в отрисовке", () => {
     // имени в документе нет: до следующего заголовка разговора строка зовётся именем сессии
     await waitFor(() => expect(name().textContent).toBe("site"));
     expect(mock.state.sessions["site@laptop"].spec.title).toBeUndefined();
-    expect(fleetWrites(spy)).toEqual([]);
     link.close();
   });
 

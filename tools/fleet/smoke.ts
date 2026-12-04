@@ -10,8 +10,8 @@ await check(async (t) => {
   await ask(whoami, {}, (o) => ((me = o.addr), `${o.addr}, админ: ${o.admin}, машин: ${o.machines.length}`));
   await ask(peopleList, {}, (o) => `людей ${o.people.length}, проектов ${o.projects.length}`);
   await ask(passes, {}, (o) => `пропусков ${o.passes.length}`);
-  await ask(prefsSet, { scope: "me", name: "smoke", value: { at: Date.now() } }, () => "записано");
-  await ask(prefsGet, { scope: "me", prefix: "smoke" }, (o) => `ключей ${Object.keys(o.values).length}`);
+  await ask(prefsSet, { name: "smoke", value: { at: Date.now() } }, () => "записано");
+  await ask(prefsGet, { prefix: "smoke" }, (o) => `ключей ${Object.keys(o.values).length}`);
   await ask(ledgerRead, { limit: 5 }, (o) => `событий ${o.events.length}`);
   await ask(obsRecent, { limit: 5 }, (o) => `строк ${o.rows.length}; последняя: ${o.rows[0]?.type} ${JSON.stringify(o.rows[0]?.spans ?? [])}`);
   // эталон 18 дизайна «Расход Cloudflare и список документов» — факт: треть обращений браузеров к Worker'у служб шла за файлами страницы,

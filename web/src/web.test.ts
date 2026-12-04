@@ -124,7 +124,7 @@ describe("мок флота", () => {
       () => api.call(whoami, {}), () => api.call(peopleList, {}), () => api.call(passes, {}), () => api.call(sessionHistory, { to: "site@laptop" }), () => api.call(sessionWatch, { to: "site@laptop" }),
       () => api.call(sessionCall, { to: "site@laptop", method: "contextUsage" }), () => api.call(accountList, { to: "@laptop" }), () => api.call(profileList, { to: "@laptop" }), () => api.call(profileView, { to: "@laptop", pieces: ["base", "web"] }),
       () => api.call(machineDirs, { to: "@laptop" }), () => api.call(machineJournal, { to: "@server" }), () => api.call(keeperState, { to: ".keeper@server" }),
-      () => api.call(buildsList, {}), () => api.call(ledgerRead, {}), () => api.call(pointsList, {}), () => api.call(talkFind, {}), () => api.call(sessionHistory, { talk: "talk-site@laptop" }), () => api.call(reachDevices, {}), () => api.call(prefsGet, { scope: "me" }),
+      () => api.call(buildsList, {}), () => api.call(ledgerRead, {}), () => api.call(pointsList, {}), () => api.call(talkFind, {}), () => api.call(sessionHistory, { talk: "talk-site@laptop" }), () => api.call(reachDevices, {}), () => api.call(prefsGet, {}),
       () => api.call(keysList, {}), () => api.call(analyticsQuery, { by: "model", since: "2026-11-01", until: "2026-11-07" }), () => api.call(obsRecent, {}), () => api.call(obsStats, { since: T - 7_200_000, until: T }),
     ];
     for (const c of calls) await expect(c()).resolves.toBeDefined();
@@ -185,10 +185,10 @@ describe("мок флота", () => {
     expect(m.state.sessions["site@laptop"].spec.effort).toBe("low");
     await api.call(peopleSet, { person: "~oleg@example.com", projects: ["infra", "site"] });
     expect((await api.call(peopleList, {})).projects.find((p) => p.id === "site")!.members).toContain("~oleg@example.com");
-    // общая область настроек закрыта на запись, как у служб: запись в ней только снимается
-    await expect(api.call(prefsSet, { scope: "fleet", name: "labels", patch: { "docs@laptop": "Документация" } })).rejects.toThrow(/forbidden/);
-    await api.call(prefsSet, { scope: "fleet", name: "labels", value: null });
-    expect((await api.call(prefsGet, { scope: "fleet" })).values).toEqual({});
+    await api.call(prefsSet, { name: "view", value: { work: "board" } });
+    expect((await api.call(prefsGet, { prefix: "view" })).values).toEqual({ view: { work: "board" } });
+    await api.call(prefsSet, { name: "view", value: null });
+    expect((await api.call(prefsGet, { prefix: "view" })).values).toEqual({});
     const inv = await api.call(invite, { addr: "tablet~yuri@example.com" });
     expect((await api.call(passes, {})).passes[0]).toMatchObject({ kid: inv.kid, wait: true });
     await api.call(revoke, { kid: inv.kid });
@@ -230,7 +230,7 @@ describe("мок флота", () => {
     const api = createApi(m.transport);
     await api.call(message, { to: "crawler@base2", text: "?" }).catch(() => {});
     const before = (await api.call(obsRecent, { limit: 500 })).rows.length;
-    await api.call(prefsGet, { scope: "me" });
+    await api.call(prefsGet, {});
     expect((await api.call(obsRecent, { limit: 500 })).rows).toHaveLength(before);
     const { rows } = await api.call(obsRecent, { limit: 1 });
     expect(rows[0]).toMatchObject({ type: "message", to: "crawler@base2", word: "offline" });

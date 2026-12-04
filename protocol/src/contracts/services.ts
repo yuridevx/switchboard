@@ -156,22 +156,16 @@ export const reachBot = request("reach.bot", {
 
 /* ===== Настройки (prefs) ===== */
 
-/** Области: me — свои; fleet — общие записи флота (проекты доски, имена, правила прокси). Запись в fleet — машины получают кадр changed. */
-export const Scope = z.enum(["me", "fleet"]);
+/** Свои настройки человека: закреплённые сессии, порядок, вид. Только с его устройства: сессия идёт с пропуском машины и личного не читает и не пишет.
+ *  Ввод строгий: лишнее поле — отказ формы, а не молчаливая запись. prefix — только ключи с этим началом. */
 export const prefsGet = request("prefs.get", {
-  owner: "prefs", target: "service", tool: "Настройки: scope fleet — общие записи флота, me — свои; prefix — только ключи с этим началом.", example: {"scope":"fleet","prefix":"labels"}, reads: true,
-  input: z.object({ scope: Scope, prefix: z.string().optional() }), output: z.object({ values: z.record(z.string(), z.unknown()) }),
+  owner: "prefs", target: "service", deviceOnly: true, reads: true,
+  input: z.strictObject({ prefix: z.string().optional() }), output: z.object({ values: z.record(z.string(), z.unknown()) }),
 });
-/** Общие записи, которые пишет любой участник флота и его сессии: имена сессий и машин. Остальное в области fleet читают и исполняют машины и службы
- *  (репозитории профилей встают плагинами в сессии, правила прокси меняют запросы к моделям, цены, оповещения) — их пишет только админ со своего устройства.
- *  Список один: по нему служба настроек даёт право записи, по нему же клиент знает, что запись откажут. Новое имя вне списка — админское само. */
-export const MEMBER_PREFS: readonly string[] = ["labels"];
-/** Общую запись с этим именем пишет участник; нет — только админ со своего устройства. */
-export const memberPref = (name: string): boolean => MEMBER_PREFS.includes(name);
-/** Запись одной настройки; patch — заплатка поверх прежнего значения-объекта (ключ со значением null убирается). */
+/** Запись одной своей настройки: value — значение целиком, null — снять. */
 export const prefsSet = request("prefs.set", {
-  owner: "prefs", target: "service", tool: "Записать настройку: name — ключ, value — значение целиком или patch — заплатка объекта. Имена сессий и машин для людей — scope fleet, name labels, patch { \"site@laptop\": \"Сайт\", \"@laptop\": \"Ноутбук\" } (null убирает имя). Остальные записи scope fleet пишет только админ со своего устройства.", example: {"scope":"fleet","name":"labels","patch":{"site@laptop":"Сайт"}},
-  input: z.object({ scope: Scope, name: z.string(), value: z.unknown().optional(), patch: z.record(z.string(), z.unknown()).optional() }), output: Done,
+  owner: "prefs", target: "service", deviceOnly: true,
+  input: z.strictObject({ name: z.string(), value: z.unknown() }).refine((i) => i.value !== undefined, "нужно value: значение или null"), output: Done,
 });
 
 /* ===== Ключи флота (keys) ===== */

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { accountList, applyFrame, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -257,12 +257,6 @@ describe("инструменты: одна таблица для страниц�
     }
     expect(docTake.output.parse({ path: "docs/d.html", rev: 7 })).toEqual({ path: "docs/d.html", rev: 7 });
     expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
-  });
-  // чьё: слово ведущего программы «качество по модулям» (задача svcb-prefs-1): кто пишет общую запись флота, говорит договор —
-  // участнику один список имён, всё остальное, включая незнакомое имя, — админу
-  it("общие настройки: участник пишет только имена сессий; репозитории профилей, правила прокси, цены, оповещения и незнакомое имя — админу", () => {
-    expect(memberPref("labels")).toBe(true);
-    for (const name of ["profiles.repos", "obs.alerts", "prices", "proxy.rules", "proxy.что-то", "labels.x", "новое"]) expect(memberPref(name), name).toBe(false);
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера
