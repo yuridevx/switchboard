@@ -356,8 +356,11 @@ func (k *Keeper) execute(p plan) bool {
 	if k.ctx.Err() != nil {
 		return false
 	}
-	if !p.parted() && k.selfUpdate(p.Build, p.Keeper) {
-		return true
+	if !p.parted() {
+		if k.selfUpdate(p.Build, p.Keeper) {
+			return true
+		}
+		k.locked(func() { done = done && k.selfWhy == "" })
 	}
 	if done {
 		k.locked(func() { k.rev = p.Rev })
@@ -406,18 +409,24 @@ func (k *Keeper) applyHost(p plan, t target) bool {
 	x.want, x.aim = p.Build, t
 	old := x.build
 	k.mu.Unlock()
-	if same {
-		return true
-	}
-	if !k.chain(byPlan, t) {
-		return false
+	if same || !k.chain(byPlan, t) {
+		return k.stands(t)
 	}
 	if old != 0 && old != t.build {
 		k.note("host_updated", "from", old, "to", t.build)
 		k.ledger("host.updated", fmt.Sprintf("Host %d → %d", old, t.build), map[string]any{"from": old, "to": t.build})
 	}
 	k.prune(strconv.Itoa(t.build), strconv.Itoa(old))
-	return true
+	return k.stands(t)
+}
+
+// stands — часть host стоит, как назвал план: процесс этой цели работает и сказал «готов». «Тот же план упавшую сборку не трогает» и
+// «процесс запущен» этого ещё не значат.
+func (k *Keeper) stands(t target) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	x := &k.host
+	return x.h != nil && x.state == stReady && t.same(target{build: x.build, print: x.print, needs: x.needs})
 }
 
 // restarts — входы цепочки без плана: перезапуск по запросу (упавший Host поднимается так же) и перезапуск после падения. Первое падение —

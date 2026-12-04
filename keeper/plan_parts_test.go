@@ -220,6 +220,24 @@ func TestSamePlanRetriesProgramThatDidNotLand(t *testing.T) {
 	}
 }
 
+// Host новой ревизии запущен, но «готов» не сказал: ревизия не названа исполненной — ни сразу, ни когда тот же план пришёл снова.
+func TestRevNotNamedWhileHostNotReady(t *testing.T) {
+	s := newStand(t)
+	me, _ := os.ReadFile(self())
+	keeper := s.f.keeperPart("k1", 0, me)
+	s.f.setPlan(s.f.partsPlan(1, keeper, s.f.hostPart("h1", 1, "ok")))
+	k := s.start()
+	s.until("Host сборки 1 работает", running(k, 1))
+	s.done()
+	s.f.setPlan(s.f.partsPlan(2, keeper, s.f.hostPart("h2", 2, "crash")))
+	s.planned()
+	s.until("Host сборки 2 не встал", func() bool { return hostPart(k).State == "failed" })
+	s.done()
+	if rev := stateOf(k).Rev; rev != 1 {
+		t.Fatalf("ревизия плана, Host которого не готов, названа исполненной: %d (%s)", rev, k.StateJSON())
+	}
+}
+
 // Файл Keeper из плана не встал: остальные части этот Keeper не трогает — Host прежний, ревизия не названа исполненной; свой отпечаток
 // Keeper называет прежний, рядом — причина.
 func TestFailedSelfUpdateLeavesOtherParts(t *testing.T) {
