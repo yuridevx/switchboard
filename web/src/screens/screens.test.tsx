@@ -15,6 +15,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
+import { dragRow, layRows } from "../test-drag.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import { columns, limitTone, meterOf } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
@@ -645,6 +646,21 @@ describe("экраны в отрисовке", () => {
     await waitFor(() => expect(screen.queryByText("Есть несохранённые правки")).toBeNull());
     expect(save().disabled).toBe(true);
     expect((screen.getByLabelText("Правило «Номера карт» включено") as HTMLInputElement).checked).toBe(true);
+  });
+
+  // чьё: тикет pmx6r0757-409 — группу строк несёт сам список правил; жест её не видел, и строка никуда не падала
+  it("«Правила»: строка, перетащенная мышью на место первой, встаёт первой — и это несохранённая правка", async () => {
+    page(<ProxyRules />, "/settings/proxy");
+    await screen.findByLabelText("Правило «Номера карт» включено");
+    const box = document.querySelector(".dragbox") as HTMLElement;
+    const names = () => [...box.querySelectorAll("[data-drag-id] .grip")].map((g) => g.getAttribute("aria-label"));
+    const was = names();
+    expect(was).toHaveLength(3);
+    layRows();
+    await dragRow(box, box.querySelectorAll<HTMLElement>("[data-drag-id] .line")[2]!, 0);
+    vi.restoreAllMocks();
+    expect(names()).toEqual([was[2], was[0], was[1]]);
+    expect(screen.getByText("Есть несохранённые правки")).toBeTruthy();
   });
 
   /** Запросы страницы за тест: что и с чем она звала. */
