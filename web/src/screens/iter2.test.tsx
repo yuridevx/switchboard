@@ -4,12 +4,14 @@
 import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, lineKind, machineJournal, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { columns } from "../lib/accounts.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
@@ -212,21 +214,16 @@ describe("люди", () => {
 });
 
 describe("экраны второй итерации в отрисовке", () => {
-  let mock: Mock;
   function page(ui: ReactNode, at = "/fleet/releases") {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+    reads.clear(); // каждая отрисовка страницы теста читает заново
+    return render(<MantineProvider><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
   }
   beforeEach(async () => {
     localStorage.clear();
     apiModule.connect();
-    mock = apiModule.mock!;
-    // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-    await waitFor(() => new Promise<void>((done) => {
-      const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-    }));
+    await pageUp();
   });
-  afterEach(() => cleanup());
+  afterEach(() => (cleanup(), pageDown()));
 
   it("«Выпуски»: вид «По машинам» — строка на машину; выбор галочкой открывает закрепление пачкой; вид «Сборки» помнится на устройстве", async () => {
     page(<Releases />);
