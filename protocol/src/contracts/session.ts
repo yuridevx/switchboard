@@ -123,6 +123,8 @@ export const SessionRow = z.object({
   wait: z.number().optional(),
   /** ведущий пары — в строке ведомого */
   lead: Callsign.optional(),
+  /** модули, выключенные ядром в этой сессии после своей ошибки; выключенных нет — поля нет. Не хранится: Host собирает из состояния ядра, после его перезапуска поля нет */
+  modulesFailed: z.array(z.string()).min(1).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
 
