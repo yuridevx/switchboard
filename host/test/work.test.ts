@@ -141,6 +141,26 @@ describe("дать работу сессии", () => {
     expect(blocks[0]!.reason).toMatch(/^Тикет не сдан: site-1\./);
   });
 
+  // чьё: факт — таблица выданного жила в памяти модуля: после подмены Host конец прежнего хода ставил «стоп» тикету, которого ход не брал
+  it("тикет выдан и не взят, Host подменён: прежний ход кончился дважды — напоминания и «стопа» этому тикету нет; взят — правило прежнее", async () => {
+    const holders = new FakeHolders();
+    const first = await stand({ holders, modules: [chat(), work()] });
+    const a = await post(first, "dev-a");
+    await give(first, "dev-a", "site-1");
+    await until(() => a.proc.inputs.length === 1, "тикет во вводе");
+    await first.kernel.shutdown("подмена");
+    st = await stand({ holders, home: first.home, modules: [chat(), work()] });
+    await until(() => st!.kernel.sessions.get("dev-a@laptop")!.state === "idle", "attach");
+    ticketsAre(st, { id: "site-1", state: "work", session: "dev-a@laptop" });
+    // ход, шедший до подмены, тикета не брал: он ждёт в очереди ввода ядра
+    expect(reminded(await a.proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await a.proc.point("Stop", { stop_hook_active: true }))).toHaveLength(0);
+    expect(st.services.of("ticket.set")).toEqual([]);
+    // ход взял тикет — он в работе: конец хода без вердикта возвращается
+    await take(a.proc);
+    expect(reminded(await a.proc.point("Stop", { stop_hook_active: false }))).toHaveLength(1);
+  });
+
   it("работу даёт только служба «Фабрика»; сессии нет — отказ; сбой сессии с шагом на руках — тикету «стоп» с причиной", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc, s } = await post(st, "coder");
@@ -290,6 +310,18 @@ describe("дать работу сессии", () => {
     expect(stopped).toMatch(/^Тикет встал: /);
     expect(stopped).toContain("Это второй возврат — больше его не сдавай.");
   }, 60_000);
+
+  // чьё: факт — исключение точки ядро пишет в журнал и пускает действие: «сдал» уходил без проверки
+  it("проверка не запустилась — «сдал» не ушёл: сессии названа причина, возврата тикету нет", async () => {
+    // модуля оболочки на машине нет: запуск скрипта отвечает отказом
+    st = await stand({ modules: [chat(), work()] });
+    const { proc } = await st.open("dev");
+    st.services.handlers["ticket.list"] = (f) => ({ tickets: [{ id: f.ticket, project: "site", title: "Срезы", text: "", state: "work", session: "dev@laptop", by: "~yuri@example.com", returns: 0, since: 1, moved: 1, check: { run: "npm test", for: "30s" } }] });
+    const a = await proc.point("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "done", note: "готово" } });
+    expect(a.deny).toMatch(/^Тикет не принят: проверку поста «npm test» не удалось запустить — /);
+    expect(st.services.of("ticket.set")).toEqual([]);
+    expect(lines(st).filter((l) => l.kind === "checked")).toMatchObject([{ level: "warn", callsign: "dev@laptop" }]);
+  });
 
   // эталон 21 — чьё: слово пользователя 27 нояб. — «фабрика не форсит ответа по тикету, когда воркер останавливается»
   it("21 · второй ход без вердикта — «стоп»: напоминание, ход кончился снова — тикету «стоп» с последними словами сессии, блокировки нет", async () => {
