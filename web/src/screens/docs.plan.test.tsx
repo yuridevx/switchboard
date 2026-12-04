@@ -5,7 +5,7 @@
 // теги сессии — в ряду значков под полем чата и в форме открытия сессии.
 import { docBook, docGet, docLog, docRemove, docSay, docSession, docsSite, message, sessionOpen, sessionUpdate, siteDb } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
@@ -17,26 +17,26 @@ vi.hoisted(() => {
 });
 
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { useUi } from "../common.tsx";
 import { Conversation } from "../session/Conversation.tsx";
 import { NewForm } from "../shell/NewSession.tsx";
 import { Steps } from "../shell/Page.tsx";
-import { useFleet } from "../store/fleet.ts";
 import { Docs } from "./Docs.tsx";
 import { forShow } from "./docs/md.tsx";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
 
 let mock: Mock;
-let link: { close(): void } | null = null;
 /** Где страница и с каким состоянием перехода: часть, которую документ покажет. */
 const At = () => { const l = useLocation(); return <output data-testid="at" data-sel={(l.state as { sel?: string } | null)?.sel ?? ""}>{l.pathname}</output>; };
 const at = () => screen.getByTestId("at");
 function wrap(ui: ReactNode, to: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[to]}><At /><Steps />{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
+  reads.clear(); // каждая отрисовка страницы теста читает заново
+  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}><At /><Steps />{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 /** Экран «Документы» — теми же адресами, что в приложении. */
 const docs = (to: string) => wrap(
@@ -59,46 +59,42 @@ const toChat = (spy: { mock: { calls: unknown[][] } }) => called(spy, message).f
 beforeEach(async () => {
   apiModule.connect();
   mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт; связь остаётся — страница видит, как меняются сессии
-  await waitFor(() => new Promise<void>((done) => {
-    link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) });
-  }));
+  await pageUp();
   localStorage.clear();
   // вид текста для агента — отрисованный: выбор одного теста не переходит в другой
   setLocal("docs.md.source", false);
   setLocal("docs.session.tags.bot", []);
   useUi.setState({ inspector: false });
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
 describe("эталон «Расход Cloudflare и список документов» — экран «Документы»", () => {
   // эталон 9 — факт: экран каждые 15 секунд брал реестр проекта целиком и журнал целиком — у PoE2 сотни тысяч знаков на опрос без изменений
-  it("9 · экран спрашивает реестр по номеру строки журнала: номер не вырос — запросов реестра нет, дерево на месте; вырос — один запрос", async () => {
+  it("9 · реестр и журнал экран перечитывает по кадру «изменилось» службы документов: кадров нет — запросов нет, дерево на месте; документ убран — по одному запросу", async () => {
+    // чьё: дизайн «Страница узнаёт об изменении» — опроса журнала «после строки» у экрана нет: об изменении говорит хозяин записей
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/bot/at");
-    const books = () => called(spy, docBook).length, polls = () => called(spy, docLog).filter((i) => i.after !== undefined);
+    const books = () => called(spy, docBook).length, logs = () => called(spy, docLog).length;
     await waitFor(() => expect(books()).toBeGreaterThan(0));
-    await waitFor(() => expect(polls().length).toBeGreaterThan(0));
+    await waitFor(() => expect(logs()).toBeGreaterThan(0));
     // документ без закреплённого и предложений: его можно убрать
     // мок отвечает по часам теста: их двигает ожидание
     const book = await waitFor(() => apiModule.api.call(docBook, { project: "bot" }));
     const free = book.docs.find((d) => !book.parts.some((p) => p.doc === d.id))!;
-    const line = polls().at(-1).after as number;
     const shown = () => all("[data-doc]").map((x) => x.dataset.doc);
-    const before = { books: books(), polls: polls().length, shown: shown() };
-    // сроки опроса без изменений: опрос — только журнал «после строки», реестр не берётся, показанное на месте
-    await act(() => vi.advanceTimersByTimeAsync(45_000));
-    expect(polls().length).toBeGreaterThanOrEqual(before.polls + 2);
-    expect(polls().at(-1)).toEqual({ project: "bot", after: line });
-    expect(books()).toBe(before.books);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const before = { books: books(), logs: logs(), shown: shown() };
+    // минута без кадров: ни реестр, ни журнал не берутся, показанное на месте
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect([books(), logs()]).toEqual([before.books, before.logs]);
     expect(shown()).toEqual(before.shown);
-    // в журнале появилась строка — «убран»: следующий опрос приносит номер больше, экран один раз перечитывает реестр
+    // документ убран не этим экраном: служба сказала «изменилось» — реестр и журнал перечитаны по разу, хвост журнала несёт строку «убран»
     await waitFor(() => apiModule.api.call(docRemove, { project: "bot", doc: free.id }));
-    await act(() => vi.advanceTimersByTimeAsync(15_000));
     await waitFor(() => expect(books()).toBe(before.books + 1));
-    await waitFor(() => expect(polls().at(-1)).toEqual({ project: "bot", after: line + 1 }));
     await act(() => vi.advanceTimersByTimeAsync(45_000));
-    expect(books()).toBe(before.books + 1);
+    expect([books(), logs()]).toEqual([before.books + 1, before.logs + 1]);
+    const log = (await spy.mock.results[spy.mock.calls.findLastIndex((c) => c[0] === docLog)]!.value) as { log: Array<{ doc: string; what: string }> };
+    expect(log.log.some((e) => e.doc === free.id && e.what === "gone")).toBe(true);
   });
 });
 
@@ -330,15 +326,13 @@ describe("эталоны «Скилы из документов» — экран
     expect(charter.page).toBeTruthy();
     const spy = vi.spyOn(apiModule.api, "call");
     docs("/docs/bot/page/charter");
-    const frame = await waitFor(() => { const el = one<HTMLIFrameElement>("iframe.siteframe"); expect(el).toBeTruthy(); return el!; });
+    await waitFor(() => expect(one<HTMLIFrameElement>("iframe.siteframe")).toBeTruthy());
     await screen.findByLabelText("Сообщение сессии");
     const selects = () => called(spy, siteDb).filter((x) => /^SELECT .* FROM sb_comments WHERE ticket IS NULL/.test(x.sql));
     await waitFor(() => expect(selects().length).toBeGreaterThan(0));
     expect(toChat(spy)).toHaveLength(0);
-    // страница пишет комментарий в базу сайта и говорит пульту «комментарии изменились» — тем же путём, что панель сайта;
-    // отправитель — окно рамки страницы (у happy-dom оно пустое, сверка экрана «от своей рамки» всё равно проходит)
+    // страница пишет комментарий в базу сайта — тем же путём, что панель сайта; о записи экран узнаёт от службы сайтов кадром «изменилось»
     dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: charter.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, "добавь шаг дедупа", 1] } } }));
-    dispatchEvent(new MessageEvent("message", { data: { sb: "notes" }, source: frame.contentWindow }));
     const sent = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]!; });
     const [head, ...body] = sent.split("\n");
     expect(head).toBe(`[Бот / ${charter.title} · page/charter]`);
@@ -347,10 +341,9 @@ describe("эталоны «Скилы из документов» — экран
     await waitFor(() => expect(called(spy, siteDb).filter((x) => /^UPDATE sb_comments SET ticket = \? WHERE ticket IS NULL AND id IN \(\?\)$/.test(x.sql))).toHaveLength(1));
     expect(called(spy, siteDb).find((x) => x.sql.startsWith("UPDATE"))!.params).toEqual(["show@server", expect.any(Number)]);
     expect((await waitFor(() => apiModule.api.call(siteDb, { name: docsSite("bot"), sql: "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id" }))).rows).toEqual([]);
-    // страница снова говорит «комментарии изменились»: экран перечитал базу, второго сообщения нет
+    // пометка — запись базы сайта: служба сказала «изменилось», экран перечитал базу, второго сообщения нет
     const isSelect = (c: unknown[]) => c[0] === siteDb && /^SELECT .* FROM sb_comments WHERE ticket IS NULL/.test((c[1] as { sql: string }).sql);
-    const n = spy.mock.calls.length;
-    dispatchEvent(new MessageEvent("message", { data: { sb: "notes" }, source: frame.contentWindow }));
+    const n = spy.mock.calls.findIndex((c) => c[0] === siteDb && (c[1] as { sql: string }).sql.startsWith("UPDATE"));
     const i = await waitFor(() => { const k = spy.mock.calls.findIndex((c, j) => j >= n && isSelect(c)); expect(k).toBeGreaterThanOrEqual(0); return k; });
     expect(((await waitFor(() => spy.mock.results[i]!.value)) as { rows: unknown[] }).rows).toEqual([]);
     expect(toChat(spy)).toHaveLength(1);

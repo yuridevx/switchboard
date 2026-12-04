@@ -1,0 +1,150 @@
+/// <reference types="node" />
+// Эталоны дизайна «Страница узнаёт об изменении», шаг страницы: кэш чтений слушает кадр «изменилось» и повторный снимок картины.
+// Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-142.
+import { MantineProvider } from "@mantine/core";
+import { docBook, emptyPicture, keysList, keysOrder, peopleSet, prefsGet, prefsSet, CallError, strategyGet } from "@sb/protocol";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+import * as apiModule from "./api.ts";
+import { useCall, useMyPrefs } from "./common.tsx";
+import type { Mock } from "./mock/fleet.ts";
+import { reads } from "./reads.ts";
+import { Docs } from "./screens/Docs.tsx";
+import { Factory } from "./screens/Factory.tsx";
+import { People } from "./screens/settings/People.tsx";
+import { closePage, openPage } from "./shell/link.ts";
+import { useFleet } from "./store/fleet.ts";
+import { pageDown, pageUp } from "./test-page.ts";
+
+let mock: Mock;
+const show = (ui: ReactNode, to = "/") => render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}>{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
+/** Картина пришла: первый снимок соединения страницы. */
+const picture = () => waitFor(() => expect(useFleet.getState().you).not.toBeNull());
+/** Все чтения кэша получили ответ и новых запросов не идёт. */
+const settled = () => waitFor(() => expect(reads.isFetching()).toBe(0));
+/** Запрос не от экрана — с другого устройства того же флота: мок отвечает по часам теста. */
+const elsewhere = async <T,>(asked: Promise<T>): Promise<T> => (await vi.advanceTimersByTimeAsync(200), asked);
+/** Запросы страницы к флоту: имена по порядку. */
+const spyCalls = () => {
+  const spy = vi.spyOn(apiModule.api, "call");
+  return { names: () => spy.mock.calls.map((c) => (c[0] as { name: string }).name), count: (name: string) => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === name).length, clear: () => spy.mockClear() };
+};
+
+beforeEach(async () => {
+  apiModule.connect();
+  mock = apiModule.mock!;
+  await pageUp();
+  localStorage.clear();
+});
+afterEach(() => (cleanup(), pageDown(), vi.restoreAllMocks(), mock.stop()));
+
+/** Открытые чтения служб: настройки, документы, план подписок, ключи. */
+function Reads() {
+  const a = useCall(prefsGet, {}), b = useCall(docBook, { project: "bot" }), c = useCall(strategyGet, {}), d = useCall(keysList, {});
+  return <output data-testid="got">{[a, b, c, d].every((q) => q.data) ? "все" : ""}</output>;
+}
+
+describe("кэш чтений слушает кадр «изменилось»", () => {
+  it("чужая правка видна: запись о человеке изменилась — открытый список людей показывает новую строку по кадру, а не по опросу", async () => {
+    show(<People />);
+    await screen.findAllByText("Аня");
+    const anya = mock.state.people.find((p) => p.name === "Аня")!;
+    await elsewhere(apiModule.api.call(peopleSet, { person: anya.person, name: "Анна Сергеевна" }));
+    // до опроса (он шёл раз в 20 с) часы не доходят: ожидание идёт не дольше секунды
+    await screen.findAllByText("Анна Сергеевна");
+  });
+
+  it("кадр во время первой загрузки: запрос ушёл до записи — его ответ снят, чтение взято заново", async () => {
+    const anya = mock.state.people.find((p) => p.name === "Аня")!;
+    const calls = spyCalls();
+    const write = apiModule.api.call(peopleSet, { person: anya.person, name: "Анна Сергеевна" });
+    await vi.advanceTimersByTimeAsync(50);
+    // список открыт, пока запись в пути: кадр о ней застаёт первый запрос списка без ответа
+    show(<People />);
+    expect(calls.count("people.list")).toBe(1);
+    await vi.advanceTimersByTimeAsync(60);
+    await write;
+    await screen.findAllByText("Анна Сергеевна");
+    await settled();
+    expect(calls.count("people.list")).toBe(2);
+  });
+
+  it("только свой модуль: кадр службы ключей перечитывает ключи и план подписок, собранный из них; документы и настройки — нет", async () => {
+    show(<Reads />);
+    await waitFor(() => expect(screen.getByTestId("got").textContent).toBe("все"));
+    const calls = spyCalls();
+    await elsewhere(apiModule.api.call(keysOrder, { names: null }));
+    await waitFor(() => expect(calls.count("strategy.get")).toBe(1));
+    await settled();
+    expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("doc.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
+  });
+
+  it.each([
+    ["фабрики", "/factory/infra", <Routes key="f"><Route path="/factory/:project?/:tab?" element={<Factory />} /><Route path="*" element={null} /></Routes>],
+    ["документов", "/docs/bot", <Routes key="d"><Route path="/docs/:project?" element={<Docs />} /><Route path="*" element={null} /></Routes>],
+  ])("минута простоя — 0: экран %s открыт, кадров нет, сессия закончила ход — запросов нет", async (_name, to, ui) => {
+    show(ui, to);
+    // экран открылся целиком: с лентой рабочей сессии и её списками
+    await vi.advanceTimersByTimeAsync(5000);
+    await settled();
+    expect(reads.getQueryCache().getAll().length).toBeGreaterThan(2);
+    const calls = spyCalls();
+    vi.advanceTimersByTime(60_000);
+    // рабочая сессия проекта закончила ход: картина сказала «работает», потом «свободна»
+    const s = useFleet.getState().sessions["show@server"]!;
+    for (const state of ["busy", "idle"] as const) {
+      useFleet.getState().apply({ type: "roster.delta", rev: useFleet.getState().rev + 1, sessions: [{ callsign: s.callsign, row: { ...s, state } }] });
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(useFleet.getState().sessions["show@server"]!.state).toBe("idle");
+    expect(calls.names()).toEqual([]);
+  });
+
+  it("повторный снимок: первый снимок картины чтений не трогает; второй перечитывает каждое открытое чтение служб по разу, байты файла — нет", async () => {
+    // страница до входа: картины ещё нет, чтения уже открыты
+    closePage();
+    useFleet.setState(emptyPicture);
+    const bytes = vi.fn(async () => "байты");
+    const File = () => (useQuery({ queryKey: ["files.bytes", "h1"], queryFn: bytes, staleTime: Infinity, retry: false }), null);
+    show(<><Reads /><File /></>);
+    await waitFor(() => expect(screen.getByTestId("got").textContent).toBe("все"));
+    const calls = spyCalls();
+    openPage();
+    await picture();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls.names()).toEqual([]);
+    // связь рвалась и вернулась: соединение открыто заново, снимок пришёл второй раз
+    const rev = useFleet.getState().rev;
+    useFleet.setState({ rev: -1 });
+    openPage();
+    await waitFor(() => expect(useFleet.getState().rev).toBe(rev));
+    await waitFor(() => expect(calls.names().length).toBe(4));
+    await settled();
+    expect(calls.names().sort()).toEqual(["doc.book", "keys.list", "prefs.get", "strategy.get"]);
+    expect(bytes).toHaveBeenCalledTimes(1);
+  });
+
+  it("отказ записи личной настройки: в кэше остаётся прежнее значение, незаписанного нет", async () => {
+    await elsewhere(apiModule.api.call(prefsSet, { name: "work.view", value: "прежнее" }));
+    let save!: ReturnType<typeof useMyPrefs>["save"];
+    const Prefs = () => { const p = useMyPrefs(); save = p.save; return <output data-testid="view">{String(p.values["work.view"] ?? "")}</output>; };
+    show(<Prefs />);
+    await waitFor(() => expect(screen.getByTestId("view").textContent).toBe("прежнее"));
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def === prefsSet ? Promise.reject(new CallError("forbidden", "запись закрыта")) : call(def, input, o))) as never);
+    void save("work.view", "новое");
+    // запись видна сразу — до ответа флота
+    await waitFor(() => expect(screen.getByTestId("view").textContent).toBe("новое"));
+    await waitFor(() => expect(screen.getByTestId("view").textContent).toBe("прежнее"));
+    expect((reads.getQueryData([prefsGet.name, {}]) as { values: Record<string, unknown> }).values["work.view"]).toBe("прежнее");
+  });
+});

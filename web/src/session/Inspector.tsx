@@ -53,7 +53,6 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
   const later = useLater(s);
-  const qc = useQueryClient();
   return (
     <Stack gap="sm" p="md">
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
@@ -62,7 +61,7 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
       <Switch label={<>Быстрый режим <AfterTurn on={later.includes("fast")} /></>} disabled={off} checked={!!s.spec.fast} onChange={(e) => patchDoc(s, { fast: e.currentTarget.checked })} />
       <Switch label={<>Размышлять перед ответом <AfterTurn on={later.includes("thinking")} /></>} disabled={off} checked={!!s.spec.thinking} onChange={(e) => patchDoc(s, { thinking: e.currentTarget.checked })} />
       <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
-      <Switch label="Сохранять точки в архив" disabled={off} checked={!!s.spec.backup} onChange={(e) => (e.currentTarget.checked ? void patchDoc(s, { backup: true }) : stopBackup(s, () => qc.invalidateQueries({ queryKey: ["points.list"] })))} />
+      <Switch label="Сохранять точки в архив" disabled={off} checked={!!s.spec.backup} onChange={(e) => (e.currentTarget.checked ? void patchDoc(s, { backup: true }) : stopBackup(s))} />
       {(s.spec.pieces?.length ?? 0) > 1 && !off && (
         <div>
           <Text size="sm" fw={500} mb={4}>Порядок кусочков <AfterTurn on={later.includes("pieces")} /></Text>
@@ -157,7 +156,7 @@ export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: {
 }
 
 /** Снять «Сохранять точки в архив»: точки сессии удаляются сразу и без отмены — только после ввода её имени. */
-export function stopBackup(s: SessionRow, done: () => unknown) {
+export function stopBackup(s: SessionRow) {
   const name = s.callsign.slice(0, s.callsign.indexOf("@"));
   openStep({
     title: "Не сохранять точки в архив", name: "backup",
@@ -168,14 +167,12 @@ export function stopBackup(s: SessionRow, done: () => unknown) {
           const mine = (await act(pointsList, { machine: machineOfCall(s.callsign) }))?.sessions.find((a) => a.callsign === s.callsign);
           if (mine) await act(pointsDelete, { sid: mine.sid }, "Точки удалены из архива");
           close();
-          await done();
         }} />
     ),
   });
 }
 
 function Points({ s }: { s: SessionRow }) {
-  const qc = useQueryClient();
   const list = useCall(pointsList, { machine: machineOfCall(s.callsign) });
   const mine = list.data?.sessions.find((a) => a.callsign === s.callsign);
   const points = useCall(pointsList, mine ? { sid: mine.sid } : null);
@@ -186,7 +183,7 @@ function Points({ s }: { s: SessionRow }) {
       <Text size="sm">{head.word}</Text>
       {head.error && <Text size="sm" c="red" role="alert">{head.error}</Text>}
       <Group gap="xs">
-        <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена")) && qc.invalidateQueries({ queryKey: ["points.list"] })}>Сохранить точку</Button>
+        <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена"))}>Сохранить точку</Button>
         {mine?.talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(mine.talk)}`}>Открыть в архиве</Button>}
       </Group>
       <div className="timeline">

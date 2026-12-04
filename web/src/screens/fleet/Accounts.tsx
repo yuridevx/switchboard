@@ -179,7 +179,8 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   const failed = keys.error ?? list.error ?? strategy.error;
   // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от машины: ручной либо по лестнице выбора
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["keys.list"] }), qc.invalidateQueries({ queryKey: ["account.list"] }), qc.invalidateQueries({ queryKey: ["keys.models"] }), qc.invalidateQueries({ queryKey: ["strategy.get"] })]);
+  // записи служб перечитываются по кадру «изменилось»; ответ машины и лента журнала события не несут — их экран перечитывает сам
+  const refresh = () => qc.invalidateQueries({ queryKey: ["account.list"] });
   /** Счёт: из PDF в браузере вынимается текст, служба плана распознаёт поля и называет срок оплаты; сам файл никуда не уходит. */
   const bill = async (file: File) => {
     const text = await pdfText(file).catch((e: unknown) => void notifications.show({ title: "PDF не прочитан", message: e instanceof Error ? e.message : String(e), color: "red", autoClose: 7000 }));
@@ -217,7 +218,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   };
   return (
     <Stack>
-      {failed ? <Failed error={failed} retry={() => void refresh()} /> : null}
+      {failed ? <Failed error={failed} retry={() => void Promise.all([keys.refetch(), list.refetch(), strategy.refetch()])} /> : null}
       {part === "history" && <div className="card" data-card="history"><Moves /></div>}
       {part === "accounts" && <>
         <ClaudePools cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} manual={manual} onSave={(c, patch) => void save(c, patch)}
