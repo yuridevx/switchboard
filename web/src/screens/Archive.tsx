@@ -162,7 +162,7 @@ function useHistory(talk: string, reach?: number) {
   useEffect(() => {
     if (!first.data) return;
     setEvents(placed(first.data.records, first.data.troubles));
-    setMore(first.data.more);
+    setMore(first.data.cut);
     setLoading(false);
   }, [first.data]);
   const records = useMemo(() => events.filter(isRecord), [events]);
@@ -174,7 +174,7 @@ function useHistory(talk: string, reach?: number) {
     const r = await act(sessionHistory, { talk, before, limit });
     refused.current = !r;
     setLoading(false);
-    if (r) { setEvents((l) => [...placed(r.records, r.troubles), ...l]); setMore(r.more); }
+    if (r) { setEvents((l) => [...placed(r.records, r.troubles), ...l]); setMore(r.cut); }
   };
   const reached = reach === undefined || !more || (records[0]?.seq ?? 0) <= reach;
   useEffect(() => {

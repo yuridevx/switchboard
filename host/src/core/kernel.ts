@@ -660,7 +660,7 @@ export class Kernel {
         if (left <= 0) throw new Refusal("timeout", `история разговора ${talk}: не прочитана за ${CALL_MS / 1000} с — страницам нет конца`);
         const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
         head.unshift(...page.records);
-        if (!page.more || !page.records.length) break;
+        if (!page.cut || !page.records.length) break;
         before = page.records[0]!.seq;
       }
       const tail = this.talk.tail(talk, head.at(-1)?.seq ?? 0);

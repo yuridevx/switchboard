@@ -85,7 +85,7 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {
     },
     "session.start": (f) => (push(f.to, { state: "idle" }), {}),
     "project.set": () => ({}),
-    "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), more: false }),
+    "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), cut: false }),
     whoami: () => ({ person: "~t@box.test" }),
     invite: () => ({ kid: "k1", invite: "box:k1:secret" }),
     revoke: () => ({}),

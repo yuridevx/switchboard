@@ -18,7 +18,7 @@ type JournalQuery = { part?: string; level?: "info" | "warn" | "error"; before?:
 const RANK = { info: 0, warn: 1, error: 2 };
 
 /** Строки журнала машины до before, новые первыми. Чтение не держит поток Host; остановка Host его обрывает. */
-async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; more: boolean }> {
+async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; cut: boolean }> {
   const limit = q.limit ?? 200;
   const before = q.before ?? Number.MAX_SAFE_INTEGER;
   const names = await readdir(dir).catch(() => [] as string[]);
@@ -50,7 +50,7 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
     }
     found.push(...lines.sort((a, b) => b.t - a.t));
   }
-  return { lines: found.slice(0, limit), more: found.length > limit };
+  return { lines: found.slice(0, limit), cut: found.length > limit };
 }
 
 /** Как часто Host отдаёт свои числа службе наблюдения. */

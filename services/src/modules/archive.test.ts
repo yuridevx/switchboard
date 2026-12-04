@@ -39,7 +39,7 @@ async function save(s: Stand, sid: string, as = "klaptop", point = "p1") {
   return p;
 }
 
-const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: { point: string }[]; more: boolean };
+const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: { point: string }[]; cut: boolean };
 
 describe("архив сессий", () => {
   it("точка в два шага: ссылки на недостающие блоки, затем запись; недогруженная точка не записывается", async () => {

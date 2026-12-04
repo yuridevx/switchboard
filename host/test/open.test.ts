@@ -316,7 +316,7 @@ describe("открытие из точки архива", () => {
       { talk: "t-old", seq: 5, at: 5, session: "docs@server", kind: "out", harness: "claude", model: "claude-fable-5-2", parts: [{ t: "text", text: "Запомнил ЯШМА" }] },
       { talk: "t-old", seq: 6, at: 6, session: "docs@server", kind: "end", stop: "done" },
     ];
-    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: said.filter((r) => r.talk === f.talk), more: false });
+    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: said.filter((r) => r.talk === f.talk), cut: false });
     // точку сняла сессия Claude Code: в документе ключа нет
     st.services.handlers["points.get"] = (f) => ({
       session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },

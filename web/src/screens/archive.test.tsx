@@ -287,6 +287,6 @@ describe("мок: разговоры сессий архива", () => {
       const r = await answer(apiModule.api.call(sessionHistory, { talk: s.talk!, limit: 200 }));
       expect([s.callsign, r.records.length > 0, r.records.every((x) => x.talk === s.talk)]).toEqual([s.callsign, true, true]);
     }
-    expect(await answer(apiModule.api.call(sessionHistory, { talk: "talk-нет" }))).toEqual({ talk: "talk-нет", records: [], more: false });
+    expect(await answer(apiModule.api.call(sessionHistory, { talk: "talk-нет" }))).toEqual({ talk: "talk-нет", records: [], cut: false });
   });
 });

@@ -37,7 +37,7 @@ function clickhouse(s: Stand) {
 const T = Date.UTC(2026, 10, 15, 12, 0, 0);
 const line = (t: number, msg: string, fields: Record<string, unknown> = {}) => JSON.stringify({ t, level: "info", part: "host", msg, machine: "чужая", fleet: "чужой", ...fields });
 const write = (s: Stand, lines: string[], pos = 0, as = "klaptop", file = "host-2026-11-15.jsonl") => s.ask("log.write", { file, pos, lines }, as);
-const read = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("log.query", f, as)).result as { lines: LogRow[]; more: boolean };
+const read = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("log.query", f, as)).result as { lines: LogRow[]; cut: boolean };
 
 describe("история флота: журнал машин в ClickHouse", () => {
   // эталон: «Одна и та же пачка строк отправлена дважды» — чьё: код, так устроена аналитика точек
@@ -96,13 +96,13 @@ describe("история флота: журнал машин в ClickHouse", () 
     expect(got.lines.map((l) => [l.msg, l.machine])).toEqual([["account.token", "oleg-mac"], ["account.full", "laptop"], ["account.closed", "laptop"]]);
     expect(got.lines[1]).toEqual({ at: T + 3000, machine: "laptop", part: "host", level: "warn", msg: "account.full", account: "a@example.com", data: { inflight: 16 } });
     expect(got.lines[2]).toEqual({ at: T + 1000, machine: "laptop", part: "host", level: "info", msg: "account.closed", account: "a@example.com", kind: "week", text: "неделя выбрана до 18:00" });
-    expect(got.more).toBe(false);
+    expect(got.cut).toBe(false);
     // решение со счётом кандидатов — строкой route; отбор по сессии, уровню и времени
     expect((await read(s, { msg: "route" })).lines[0]).toMatchObject({ session: "docs@laptop", account: "a@example.com", data: { candidates: [{ account: "a@example.com", score: 0.98 }, { account: "b@example.com", score: 0.43 }] } });
     expect((await read(s, { session: "site@laptop" })).lines.map((l) => l.msg)).toEqual(["account.moved", "call"]);
     expect((await read(s, { level: "warn" })).lines.map((l) => l.msg)).toEqual(["account.token", "account.full"]);
     expect((await read(s, { since: T + 2000, before: T + 4000 })).lines.map((l) => l.msg)).toEqual(["account.full", "account.moved"]);
-    expect(await read(s, { limit: 2 })).toMatchObject({ lines: [{ msg: "account.token" }, { msg: "route" }], more: true });
+    expect(await read(s, { limit: 2 })).toMatchObject({ lines: [{ msg: "account.token" }, { msg: "route" }], cut: true });
     // человек видит строки только тех машин, до которых достаёт
     expect((await read(s, {}, "kanya1")).lines.map((l) => l.machine)).not.toContain("oleg-mac");
     expect((await read(s, {}, "koleg1")).lines.map((l) => l.msg)).toEqual(["account.token"]);

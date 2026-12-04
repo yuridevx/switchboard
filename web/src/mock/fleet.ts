@@ -533,7 +533,7 @@ export function createMock(o: MockOptions = {}) {
   };
   const page = <T>(list: T[], before: number | undefined, limit: number, at: (x: T) => number) => {
     const rest = before ? list.filter((x) => at(x) < before) : list;
-    return { items: rest.slice(0, limit), more: rest.length > limit };
+    return { items: rest.slice(0, limit), cut: rest.length > limit };
   };
 
   /** Что будет с папкой при открытии из точки — проверка машины. */
@@ -834,7 +834,7 @@ export function createMock(o: MockOptions = {}) {
       if (analyticsDown) throw new Refusal("analytics_unavailable", "ClickHouse не ответил за 10 с");
       const c = f.to !== undefined ? String(f.to) : [...talks.keys()].find((x) => talkOf(x) === f.talk);
       // разговора с таким номером в истории нет: записей нет
-      if (c === undefined) return { talk: String(f.talk), records: [], more: false };
+      if (c === undefined) return { talk: String(f.talk), records: [], cut: false };
       const all = visible(talk(c)).filter((r) => (f.before === undefined || r.seq < f.before) && (f.after === undefined || r.seq > f.after));
       const limit = Math.min(f.limit ?? 80, 200);
       const forward = f.after !== undefined && f.before === undefined;
@@ -842,7 +842,7 @@ export function createMock(o: MockOptions = {}) {
       const first = records[0]?.seq ?? 0, last = records.at(-1)?.seq ?? 0;
       // беда до первой записи разговора встаёт раньше неё — after: 0
       const told = records.length ? (troubles.get(c) ?? []).filter((t) => t.after <= last && (t.after >= first || (t.after === 0 && first === all[0]?.seq && !forward))) : [];
-      return { talk: talkOf(c), records, more: all.length > records.length, ...(told.length ? { troubles: told } : {}) };
+      return { talk: talkOf(c), records, cut: all.length > records.length, ...(told.length ? { troubles: told } : {}) };
     },
     /** Каталог разговоров из истории, новые первыми: у разговора — чей он, машина, последняя запись, сколько записей и заголовок — первое входящее.
      *  q — слово: разговоры, где оно есть; hit — место первой записи с ним и строка вокруг. */
@@ -1007,7 +1007,7 @@ export function createMock(o: MockOptions = {}) {
     "obs.recent": (f) => {
       const all = obs.filter((r) => (!f.name || r.type.startsWith(f.name)) && (!f.of || r.trace === f.of));
       const p = page(all, f.before, f.limit ?? 60, (r) => r.at);
-      return { rows: p.items, more: p.more };
+      return { rows: p.items, cut: p.cut };
     },
     "obs.stats": (f) => {
       const inRange = obs.filter((r) => r.at >= f.since && r.at <= f.until && r.type !== "report");
