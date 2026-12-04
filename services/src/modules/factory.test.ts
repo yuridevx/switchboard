@@ -205,3 +205,39 @@ describe("фабрика: тикет сессии", () => {
     expect(await s.ask("ticket.set", { ticket: "мусор", verdict: "done" })).toMatchObject({ ok: false, error: "no_ticket" });
   });
 });
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — кадр один на работу: его шлёт тот, кто её начал
+describe("фабрика: кадр страницам", () => {
+  const FED = [{ type: "changed", from: ".factory" }];
+  it("новый тикет, заметка и вердикт — по одному кадру от .factory, хотя работа двигает и раздаёт тикеты; чтение и отказ — ни одного", async () => {
+    const s = fleet();
+    expect(await s.ask("ticket.new", { project: "site", to: "coder@laptop", for: "1h", title: "Первый" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual(FED);
+    expect(await s.ask("ticket.new", { project: "site", to: "coder@laptop", for: "1h", title: "Второй" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual(FED);
+    await one(s, "site-1");
+    await s.ask("ticket.list", { project: "site" });
+    expect(await s.ask("ticket.new", { project: "site", to: "ghost@laptop", for: "1h", title: "Некому" })).toMatchObject({ ok: false });
+    expect(await s.ask("ticket.set", { ticket: "site-1" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await as(s, "review@laptop", "ticket.set", { ticket: "site-1", verdict: "done" })).toMatchObject({ ok: false, error: "not_yours" });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("ticket.set", { ticket: "site-2", note: "Учти стиль." })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual(FED);
+    // вердикт закрывает первый тикет и отдаёт сессии второй: движений два, кадр один
+    expect(await as(s, "coder@laptop", "ticket.set", { ticket: "site-1", verdict: "done" })).toMatchObject({ ok: true });
+    expect((await one(s, "site-2")).state).toBe("work");
+    expect(s.pages()).toEqual(FED);
+  });
+
+  it("переход по часам — запись вне запроса: срок работы вышел — тикет встал, один кадр от .factory; срок, которому нечего менять, — ни одного", async () => {
+    const s = fleet();
+    await s.ask("ticket.new", { project: "site", to: "coder@laptop", for: "20m", title: "Долгий" });
+    const t = (await one(s, "site-1")).until!;
+    s.pages();
+    expect(await fire(s.env, s.fleet, outside(s), t - 1000)).toBe(0);
+    expect(s.pages()).toEqual([]);
+    expect(await fire(s.env, s.fleet, outside(s), t + 1)).toBe(1);
+    expect((await one(s, "site-1")).state).toBe("stop");
+    expect(s.pages()).toEqual(FED);
+  });
+});

@@ -291,6 +291,20 @@ describe("план подписок: счёт называет срок опла
     expect((await plan(s, B)).bill).toBeUndefined();
   });
 
+  // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — план собран из записей ключей: о нём говорят они, свои записи плана — счета
+  it("кадр страницам: аккаунт встал в план — кадр от .keys, от .strategy нет; счёт записан — один кадр от .strategy; не счёт и чтение плана — ни одного", async () => {
+    const s = await billed();
+    s.pages();
+    await ok(s.ask("strategy.set", { account: A, on: true }));
+    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
+    expect(await s.ask("strategy.bill", { text: "не счёт" })).toMatchObject({ ok: false, error: "bad_bill" });
+    await plan(s);
+    expect(s.pages()).toEqual([]);
+    // счёт аккаунта вне плана срока не двигает: записи ключей прежние
+    await ok(s.ask("strategy.bill", { text: text({ email: B }) }));
+    expect(s.pages()).toEqual([{ type: "changed", from: ".strategy" }]);
+  });
+
   // решение при реализации: в счёте назван день, часа нет — срок, записанный часом платежа в тот же день, точнее
   it("14 · срок, записанный часом платежа в день конца периода, счёт не сдвигает; срок другого дня — сдвигает", async () => {
     expect(billPaid({ end: "2026-12-10" })).toBe(DEC10 + DAY);
