@@ -56,16 +56,17 @@ export type Conn = {
 /** Открытые соединения тестов: закрывает hangUp. */
 const open = new Set<WebSocket>();
 
-/** Закрыть соединения теста — afterEach каждого файла. */
-export function hangUp(): void {
-  for (const ws of open) {
+/** Закрыть соединения теста и дождаться, пока объект подтвердит каждое закрытие, — afterEach каждого файла.
+ * Объект в обработчике закрытия пишет в журнал («Host ушёл со связи»); строка после конца файла рвёт завершение vitest. */
+export async function hangUp(): Promise<void> {
+  await Promise.all([...open].map((ws) => new Promise<void>((done) => {
+    ws.addEventListener("close", () => done());
     try {
       ws.close(1000, "test_end");
     } catch {
-      // уже закрыто
+      done(); // уже закрыто
     }
-  }
-  open.clear();
+  })));
 }
 
 /** Открыть соединение с платформой; закрывает его hangUp. */
