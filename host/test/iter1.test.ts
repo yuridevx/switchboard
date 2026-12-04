@@ -119,6 +119,9 @@ describe("ядро: открытие и документ", () => {
     const { proc, q } = await st.open("site", { mode: "auto" });
     expect((q.options as any).permissionMode).toBe("auto");
     expect(await st.request("session.call", { to: CS, method: "usage" })).toMatchObject({ ok: false, error: "bad_input" });
+    // очистка и возврат файлов — действия движка, но не действия договора: проходом их не назвать, у них свои запросы с проверкой прав
+    for (const inner of ["clear", "restoreFiles"]) expect(await st.request("session.call", { to: CS, method: inner })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(q.calls.map((c) => c.name)).not.toContain("rewindFiles");
     await st.request("session.call", { to: CS, method: "permissionRules" });
     expect(q.calls.map((c) => c.name)).toContain("listPermissionRules");
     await st.request("session.call", { to: CS, method: "compact" });
