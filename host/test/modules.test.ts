@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,6 +102,28 @@ describe("points", () => {
     expect(f.size).toBe(Buffer.byteLength(line(1) + line(2) + line(3)));
     expect(f.blocks).toHaveLength(3);
     for (const b of blocks.values()) expect(b.toString("utf8").endsWith("\n")).toBe(true);
+  });
+
+  // тикет pmx6r0757-379: память, положенную из точки под копию, никто не называет, пока копия не открыта, — и после того, как она убрана
+  it("эталон «копия из точки без хода» · открытие отказало — положенной памяти нет; копия открыта и убрана до первого хода — памяти нет", async () => {
+    const text = JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n";
+    const hash = (await import("node:crypto")).createHash("sha256").update(text).digest("hex");
+    const blocks = await server(() => ({ body: gzipSync(Buffer.from(text)) }));
+    st = await stand({ modules: [points()] });
+    await st.open("site");
+    st.services.handlers["points.get"] = () => ({
+      session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1 },
+      point: { point: "p1", at: 1 },
+      files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${blocks.url}/b/${hash}` }] }],
+    });
+    const placed = join(memoryDir(st.dir), "sid-old.jsonl");
+    // имя занято: память уже легла, открытие отказало
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "site" }, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "name_taken" });
+    expect(existsSync(placed)).toBe(false);
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server" } })).toMatchObject({ ok: true });
+    expect(existsSync(placed)).toBe(true);
+    expect(await st.request("session.remove", { to: "docs-copy@laptop" })).toMatchObject({ ok: true });
+    expect(existsSync(placed)).toBe(false);
   });
 
   it("точка: блоки названы, недостающие загружены по ссылкам, вторым шагом точка записана; подъём кладёт файлы и открывает сессию", async () => {

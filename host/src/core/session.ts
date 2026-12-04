@@ -914,6 +914,7 @@ export class Session {
 
   private apply(run: Run, step: Step): void {
     if (step.conversation && step.conversation !== this.rec.sessionId) {
+      const was = [this.rec.sessionId, this.rec.fork];
       this.rec.sessionId = step.conversation;
       this.rec.upto = undefined;
       // харнес ведёт другой свой разговор: источник копии к нему не относится — запуск до первого хода начнёт его пустым, а не копией снова
@@ -921,6 +922,8 @@ export class Session {
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
       if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
       this.save();
+      // прежний разговор и источник копии эта сессия больше не называет: их память уходит, если не называет и никто другой
+      for (const id of was) if (id) this.k.release(id, this.rec.spec, this.callsign);
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
     if (this.rec.upto && step.moved) {

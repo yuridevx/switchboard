@@ -233,8 +233,11 @@ export function coreModule(k: Kernel): CoreModule {
       // вернул сам. Перевод не состоялся — прежние документ, номер разговора и история; прежний харнес поднимается снова на своём разговоре
       // посредник мог принять снимок с отказанной правкой: за откатом уходит снимок с прежним документом
       const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()));
+      const begun = s.rec.sessionId;
       if (moved) await s.renew(back).catch(() => {});
       else s.edit(back);
+      // несостоявшийся перевод: разговор, который успел начать новый харнес, никто не называет
+      if (moved) k.release(begun, next, to);
       throw e;
     }
     // режим и настройки живой сессии применяет её движок: сразу или — чего харнес не умеет на ходу — новым процессом после хода
@@ -265,7 +268,12 @@ export function coreModule(k: Kernel): CoreModule {
     if (moved) {
       // разговор флота тот же: в нём отметка «открыт историей»
       s.record({ kind: "mark", what: "open", way: "history", harness: s.harness, was: moved.was, by: ctx.from });
-      await launched;
+      // прежний процесс снят: память прежнего харнеса эта сессия больше не называет
+      try {
+        await launched;
+      } finally {
+        for (const id of [before.sessionId, before.fork]) if (id) k.release(id, before.spec, to);
+      }
     }
     const wing = pair ? await openWing(s, ctx) : undefined;
     s.sync();
