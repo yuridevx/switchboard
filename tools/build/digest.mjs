@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { pins, sdkVersion } from "./programs.mjs";
+import { lines, pins, sdkVersion, sourcePrint } from "./programs.mjs";
 
 /** Опции сборки Host — одни для сборки и для отпечатка. Сборка готовая: JS-часть SDK — внутри файла, версию SDK Host знает из сборки. */
 export const hostBundle = (root) => ({
@@ -32,8 +32,6 @@ const workerBundle = (root, part) => ({
 });
 
 const esbuild = (root) => createRequire(path.join(root, "package.json"))("esbuild");
-// переводы строк исходников на Windows и Linux разные: в отпечаток идут строки, а не байты файла
-const lines = (s) => s.replace(/\r\n/g, "\n");
 
 /** Собранный код части и исходные файлы, которые в него вошли. */
 async function bundle(root, part) {
@@ -57,15 +55,10 @@ export async function digest(root) {
 }
 
 function keeperPrint(root) {
-  const h = crypto.createHash("sha256");
   const keeper = path.join(root, "keeper");
   // исходники Keeper со всеми его пакетами: имя — путь от папки keeper с прямой чертой, одно на обеих системах
   const names = fs.readdirSync(keeper, { recursive: true }).map((n) => String(n).replaceAll("\\", "/"));
-  for (const name of names.filter((n) => (n.endsWith(".go") && !n.endsWith("_test.go")) || n === "go.mod" || n === "go.sum").sort()) {
-    h.update(name);
-    h.update(lines(fs.readFileSync(path.join(keeper, name), "utf8")));
-  }
-  return h.digest("hex");
+  return sourcePrint(keeper, names.filter((n) => (n.endsWith(".go") && !n.endsWith("_test.go")) || n === "go.mod" || n === "go.sum"));
 }
 
 /** Отпечаток Worker'а: собранный код и его настройка выкладки; у служб — ещё собранная страница (web/dist), её отдаёт тот же Worker. */

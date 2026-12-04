@@ -1,9 +1,10 @@
-// Программы машины — Node, claude, agy: одно место закрепления версий и источников и один вид поставки.
+// Программы машины — Node, claude, agy и держатель (holder): одно место закрепления версий и источников и один вид поставки.
 // Программа приходит на машину планом, отдельно от сборки: архив tar.gz с одним файлом <имя>[.exe], отпечаток — sha256 архива; Keeper
 // кладёт её в <папка флота>/programs/<имя>/<версия>/. Сборщик качает выпуск у издателя потоком, сверяет отпечатком издателя и
 // перекладывает в этот вид; готовые архивы лежат в кэше сборщика (SB2_PROGRAMS или ~/.cache/switchboard/programs) — второй раз издателя
 // не спрашивают. Версия claude — версия SDK из host/package.json, источник — пакет платформы по записи package-lock.json; версия agy — из
-// договора (ANTIGRAVITY.version); Node — 24.x не ниже 24.0: встроенная база Host.
+// договора (ANTIGRAVITY.version); Node — 24.x не ниже 24.0: встроенная база Host. Держатель — наша программа: издателя нет, сборщик
+// собирает её из keeper/holder; версия — отпечаток её кода, одна на обе системы: код не менялся — файл на машинах прежний.
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -33,6 +34,7 @@ const AGY = {
   },
 };
 const FETCH_MS = 30 * 60_000; // предел скачивания выпуска: сотни мегабайт
+const GO_MS = 10 * 60_000; // предел сборки программы держателя
 const UNPACK_MS = 5 * 60_000; // предел распаковки
 
 const exe = (name, platform) => name + (platform.startsWith("win32") ? ".exe" : "");
@@ -40,11 +42,45 @@ const exe = (name, platform) => name + (platform.startsWith("win32") ? ".exe" : 
 /** Версия SDK Host: она же версия программы claude. */
 export const sdkVersion = (root) => JSON.parse(fs.readFileSync(path.join(root, "host/package.json"), "utf8")).dependencies["@anthropic-ai/claude-agent-sdk"];
 
+// переводы строк исходников на Windows и Linux разные: в отпечаток идут строки, а не байты файла
+export const lines = (s) => s.replace(/\r\n/g, "\n");
+
+/** Отпечаток исходников Go: файлы names от папки dir — имя с прямой чертой и строки файла, по порядку имён. */
+export function sourcePrint(dir, names) {
+  const h = crypto.createHash("sha256");
+  for (const name of [...names].sort()) {
+    h.update(name);
+    h.update(lines(fs.readFileSync(path.join(dir, name), "utf8")));
+  }
+  return h.digest("hex");
+}
+
+/** Исходники программы держателя: пакет keeper/holder и пакеты модуля keeper, которые он ввозит, — по строкам import, вглубь; go.mod и go.sum. */
+export function holderSources(root) {
+  const keeper = path.join(root, "keeper");
+  const names = ["go.mod", "go.sum"], seen = new Set(), queue = ["holder"];
+  while (queue.length) {
+    const pkg = queue.pop();
+    if (seen.has(pkg)) continue;
+    seen.add(pkg);
+    for (const f of fs.readdirSync(path.join(keeper, pkg)).filter((n) => n.endsWith(".go") && !n.endsWith("_test.go"))) {
+      names.push(`${pkg}/${f}`);
+      for (const m of fs.readFileSync(path.join(keeper, pkg, f), "utf8").matchAll(/"switchboard\/keeper\/([\w/]+)"/g)) queue.push(m[1]);
+    }
+  }
+  return names;
+}
+
+/** Версия программы держателя: отпечаток её кода. Годится в имя папки. */
+export const holderVersion = (root) => sourcePrint(path.join(root, "keeper"), holderSources(root)).slice(0, 16);
+
 /** Закрепление: программа под каждую систему — откуда взять, чем сверить (отпечаток издателя) и какой файл архива издателя нужен
- *  (member; нет — выпуск и есть файл программы). agy — версия и выпуск одной записью, адреса обеих систем строятся из неё. */
+ *  (member; нет — выпуск и есть файл программы). agy — версия и выпуск одной записью, адреса обеих систем строятся из неё.
+ *  holder — без издателя: go — папка модуля и пакет, из которых сборщик собирает файл под систему. */
 export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
   const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8")).packages;
   const sdk = sdkVersion(root);
+  const holder = holderVersion(root);
   const agyBase = `https://storage.googleapis.com/antigravity-public/antigravity-cli/${agy.version}-${agy.release}`;
   return Object.keys(PLATFORMS).flatMap((platform) => {
     const win = platform.startsWith("win32");
@@ -56,6 +92,7 @@ export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
       { name: "claude", version: sdk, platform, url: pkg.resolved, hash: { alg: "sha512", hex: Buffer.from(pkg.integrity.slice(7), "base64").toString("hex") }, member: `package/${exe("claude", platform)}` },
       { name: "agy", version: agy.version, platform, hash: { alg: "sha512", hex: agy.sha512[platform] },
         ...(win ? { url: `${agyBase}/windows-x64/cli_windows_x64.exe` } : { url: `${agyBase}/linux-x64/cli_linux_x64.tar.gz`, member: "antigravity" }) },
+      { name: "holder", version: holder, platform, go: { dir: path.join(root, "keeper"), pkg: "./holder" } },
     ];
   });
 }
@@ -91,14 +128,28 @@ async function packOne(file, name, out) {
   })()), zlib.createGzip(), fs.createWriteStream(out));
 }
 
+/** Файл программы без издателя: go build пакета под систему — без путей сборщика и меток репозитория, версия вшита в файл. */
+async function goBuild(pin, file) {
+  const { os: GOOS, arch: GOARCH } = PLATFORMS[pin.platform];
+  const args = ["build", "-trimpath", "-buildvcs=false", "-ldflags", `-s -w -X switchboard/keeper/hold.Version=${pin.version}`, "-o", file, pin.go.pkg];
+  await new Promise((done, fail) => execFile("go", args, { cwd: pin.go.dir, env: { ...process.env, GOOS, GOARCH, CGO_ENABLED: "0" }, timeout: GO_MS }, (e, _out, err) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: сборка: ${err || e.message}`)) : done())));
+}
+
 /** Готовый архив программы в кэше сборщика: { file, sha256, size }. Лежит — издателя не спрашивают. Нет — выпуск качается потоком,
- *  сверяется отпечатком издателя, нужный файл перекладывается в один вид. Не скачался, не сошёлся, не распаковался — ошибка, в кэше ничего. */
+ *  сверяется отпечатком издателя, нужный файл перекладывается в один вид; программа без издателя собирается.
+ *  Не скачался, не сошёлся, не распаковался, не собрался — ошибка, в кэше ничего. */
 export async function packed(pin, dir = cacheDir()) {
   const out = path.join(dir, `${pin.name}-${pin.version}-${pin.platform}.tgz`);
   if (!fs.existsSync(out)) {
     fs.mkdirSync(dir, { recursive: true });
     const tmp = fs.mkdtempSync(path.join(dir, "get-"));
     try {
+      if (pin.go) {
+        await goBuild(pin, path.join(tmp, "built"));
+        await packOne(path.join(tmp, "built"), exe(pin.name, pin.platform), path.join(tmp, "packed"));
+        fs.renameSync(path.join(tmp, "packed"), out);
+        return { file: out, sha256: await sha256File(out), size: fs.statSync(out).size };
+      }
       const got = path.join(tmp, "release");
       const res = await fetch(pin.url, { signal: AbortSignal.timeout(FETCH_MS) });
       if (!res.ok || !res.body) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: издатель ответил ${res.status}`);

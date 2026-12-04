@@ -119,8 +119,10 @@ func (k *Keeper) programs(t target) (map[string]string, error) {
 		}
 		paths[n.Name] = path
 	}
-	if paths[wire.WireProgramNameNode] == "" {
-		return nil, fmt.Errorf("download_failed: часть host не называет программу node: запускать её нечем")
+	for _, name := range []string{wire.WireProgramNameNode, wire.WireProgramNameHolder} {
+		if paths[name] == "" {
+			return nil, fmt.Errorf("download_failed: часть host не называет программу %s: запускать её нечем", name)
+		}
 	}
 	return paths, nil
 }
@@ -254,11 +256,10 @@ func (k *Keeper) fetch(what string, f planFile, dst string) error {
 }
 
 // hostEnv — окружение Host сборки: с ним идут и запуск, и проверка. SB_BOOT — метка загрузки ОС: по ней Host сверяет записи о процессах
-// своих сессий. SB_CLAUDE и SB_AGY — готовые пути программ части: Host путей не выводит.
+// своих сессий. SB_HOLDER, SB_CLAUDE и SB_AGY — готовые пути программ части: Host путей не выводит.
 func (k *Keeper) hostEnv(build int, progs map[string]string) []string {
-	me, _ := os.Executable()
 	env := append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
-		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.hostData(), "SB_HOLDER="+me, "SB_BOOT="+hold.Boot())
+		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.hostData(), "SB_HOLDER="+progs[wire.WireProgramNameHolder], "SB_BOOT="+hold.Boot())
 	for _, p := range [][2]string{{wire.WireProgramNameClaude, "SB_CLAUDE"}, {wire.WireProgramNameAgy, "SB_AGY"}} {
 		if path := progs[p[0]]; path != "" {
 			env = append(env, p[1]+"="+path)

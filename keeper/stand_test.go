@@ -42,14 +42,21 @@ const sessID = "s-6f1c2a9e-0b7d-4c3a-9e2f-5d8a1b4c7e90"
 
 func TestMain(m *testing.M) {
 	if os.Getenv("KEEPER_TEST_CHILD") == "1" && len(os.Args) > 1 {
-		switch a := os.Args[1]; {
-		case a == "hold":
+		// программа holder плана стенда — этот тестовый файл под её именем: аргументы — как у программы держателя
+		me, _ := os.Executable()
+		program := filepath.Base(me) == exe("holder")
+		if program || os.Args[1] == "hold" {
 			if d, err := time.ParseDuration(os.Getenv("KEEPER_TEST_OWNER_WAIT")); err == nil {
 				setOwnerWait(d)
 			}
 			holderProbes()
+			if program {
+				os.Exit(hold.Run(os.Args[1:]))
+			}
 			main()
 			return
+		}
+		switch a := os.Args[1]; {
 		case a == "run":
 			// Keeper отдельным процессом: папка флота — SB_HOME, пределы — как в работе
 			main()
@@ -274,7 +281,7 @@ func fakeHost(mainTs string) {
 	case "session":
 		if !fileExists(filepath.Join(os.Getenv("SB_HOME"), "procs", sessID+".json")) {
 			me, _ := os.Executable()
-			if _, err := spawnHolder([]string{"--id", sessID, "--owner", "host", "--", me, "app"}, os.Environ(), time.Hour); err != nil {
+			if _, err := spawnHolder(os.Getenv("SB_HOLDER"), []string{"--id", sessID, "--owner", "host", "--", me, "app"}, os.Environ(), time.Hour); err != nil {
 				fmt.Fprintln(os.Stderr, "держатель сессии: "+err.Error())
 				os.Exit(1)
 			}
@@ -780,18 +787,23 @@ func (f *fleet) hostPlan(build int, mode string, extra map[string]string) map[st
 	host := f.put(tgz(files))
 	f.locked(func() { f.names[host["sha256"].(string)] = fmt.Sprintf("host-%d.tgz", build) })
 	host["name"], host["print"], host["build"] = "host", fmt.Sprintf("h%d-%s", build, host["sha256"].(string)[:8]), build
-	host["needs"] = []any{map[string]any{"name": "node", "version": "1"}}
+	host["needs"] = []any{map[string]any{"name": "holder", "version": "1"}, map[string]any{"name": "node", "version": "1"}}
 	me, _ := os.ReadFile(self())
 	var rev int
 	f.locked(func() { f.revs++; rev = f.revs })
 	return f.partsPlan(rev, f.keeperPart("k", 0, me), host)
 }
 
-// nodeArchive — архив программы node стенда: файл node — этот тестовый файл; собирается один раз.
-var nodeArchive = sync.OnceValue(func() []byte {
-	b, _ := os.ReadFile(self())
-	return tgz(map[string]string{exe("node"): string(b), "version": "1"})
-})
+// standPrograms — программы стенда, без которых часть host не запустить: node и holder версии 1, файл каждой — этот тестовый файл.
+// Архив собирается один раз.
+var standPrograms = map[string]func() []byte{"node": standArchive("node"), "holder": standArchive("holder")}
+
+func standArchive(name string) func() []byte {
+	return sync.OnceValue(func() []byte {
+		b, _ := os.ReadFile(self())
+		return tgz(map[string]string{exe(name): string(b), "version": "1"})
+	})
+}
 
 func (f *fleet) setPlan(p any) { f.locked(func() { f.plan = p }) }
 
@@ -811,22 +823,24 @@ func (f *fleet) keeperPart(print string, build int, file []byte) map[string]any 
 // hostPart — часть host плана: архив сборки с поведением mode и программы, которые ей нужны.
 func (f *fleet) hostPart(print string, build int, mode string, programs ...map[string]any) map[string]any {
 	p := f.put(tgz(map[string]string{"src/main.ts": mode + "\n", "print": print}))
-	needs, node := []any{}, false
+	needs, named := []any{}, map[any]bool{}
 	for _, g := range programs {
 		needs = append(needs, map[string]any{"name": g["name"], "version": g["version"]})
-		node = node || g["name"] == "node"
+		named[g["name"]] = true
 	}
-	if !node { // без node часть запускать нечем: тест её не назвал — нужна программа node стенда
-		needs = append(needs, map[string]any{"name": "node", "version": "1"})
+	for _, name := range []string{"holder", "node"} { // без них часть запускать нечем: тест не назвал — нужна программа стенда
+		if !named[name] {
+			needs = append(needs, map[string]any{"name": name, "version": "1"})
+		}
 	}
 	p["name"], p["print"], p["build"], p["needs"] = "host", print, build, needs
 	return p
 }
 
-// program — программа плана: архив с файлом <имя>[.exe]; у node файл — этот тестовый файл: им идут проверка и запуск Host.
+// program — программа плана: архив с файлом <имя>[.exe]; у node и holder файл — этот тестовый файл: ими идут проверка и запуск Host.
 func (f *fleet) program(name, version string) map[string]any {
 	body := name + " " + version
-	if name == "node" {
+	if standPrograms[name] != nil {
 		b, _ := os.ReadFile(self())
 		body = string(b)
 	}
@@ -862,12 +876,12 @@ func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[
 	old := func(p map[string]any) map[string]any {
 		return map[string]any{"url": f.srv.URL + "/files/" + p["sha256"].(string), "sha256": p["sha256"]}
 	}
-	// программа node стенда — в плане, когда её называет часть host: тест своей node части не дал
+	// программа стенда — в плане, когда её называет часть host: тест своей программы части не дал
 	for _, n := range host["needs"].([]any) {
-		if need := n.(map[string]any); need["name"] == "node" && need["version"] == "1" {
-			node := f.put(nodeArchive())
-			node["name"], node["version"] = "node", "1"
-			programs = append(programs, node)
+		if need := n.(map[string]any); standPrograms[need["name"].(string)] != nil && need["version"] == "1" {
+			g := f.put(standPrograms[need["name"].(string)]())
+			g["name"], g["version"] = need["name"], "1"
+			programs = append(programs, g)
 		}
 	}
 	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": programs}

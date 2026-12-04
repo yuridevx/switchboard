@@ -36,8 +36,8 @@ import (
 	"switchboard/keeper/wire"
 )
 
-// Version — версия программы держателя в записи о процессе: её ставит сборка (-ldflags "-X switchboard/keeper/hold.Version=…"), вход
-// `keeper hold` — номер сборки Keeper.
+// Version — версия программы держателя в записи о процессе: её ставит сборка программы holder (-ldflags
+// "-X switchboard/keeper/hold.Version=…") — отпечаток кода держателя; вход `keeper hold` — номер сборки Keeper.
 var Version = "0"
 
 // ExitWait — сколько держатель ждёт хозяина после выхода процесса.

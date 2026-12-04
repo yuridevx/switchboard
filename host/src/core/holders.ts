@@ -266,7 +266,7 @@ export class Holders {
   }
 }
 
-/** Настоящие держатели: файл keeper с командой hold, записи — procs/ папки флота; boot — метка загрузки ОС от Keeper; предел запуска — по часам ядра. */
+/** Настоящие держатели: программа держателя (SB_HOLDER), записи — procs/ папки флота; boot — метка загрузки ОС от Keeper; предел запуска — по часам ядра. */
 export function realHolders(home: string, bin: string | undefined, boot: string | undefined, clock: Clock): HolderApi {
   return {
     records() {
@@ -284,7 +284,7 @@ export function realHolders(home: string, bin: string | undefined, boot: string 
     spawn(s) {
       if (!bin) return Promise.reject(new Error("нет SB_HOLDER — файла держателя"));
       return new Promise((resolve, reject) => {
-        const args = ["hold", "--id", s.id, "--owner", "host", "--cwd", s.cwd ?? home, "--program", `${s.program.name},${s.program.version},${s.command}`, "--", s.command, ...s.args];
+        const args = ["--id", s.id, "--owner", "host", "--cwd", s.cwd ?? home, "--program", `${s.program.name},${s.program.version},${s.command}`, "--", s.command, ...s.args];
         const child = spawn(bin, args, { env: { ...s.env, SB_HOME: home }, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true });
         let out = "";
         let err = "";
