@@ -42,7 +42,7 @@ const sdk = (s: SessionApi, method: string, ...args: unknown[]): Promise<unknown
 export function coreModule(k: Kernel): Module {
   const self: Module = { name: "host" };
   const session = (callsign: string) => k.sessions.get(callsign)!;
-  const ledger = (what: string, callsign: string, text: string) => quiet(k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch(() => {}));
+  const ledger = (what: string, callsign: string, text: string) => quiet(k.call(ledgerAdd, { what, machine: k.machine, callsign, text }).catch((e: unknown) => k.log.warn("ledger", { callsign, what, why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
   /** Запрос паре: ведомый на этой или на другой машине — одна дорога. */
   const toWing = (def: typeof sessionStop, wing: string | undefined, ctx: Ctx) =>
     wing ? k.call(def, { to: wing }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => ctx.log.warn("wing", { to: wing, type: def.name, why: (e as Error).message })) : undefined;

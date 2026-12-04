@@ -92,6 +92,17 @@ describe("ядро: открытие и документ", () => {
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
   });
 
+  // чьё: устав — «система ловит»: отказ не проглочен, причина в журнале
+  it("журнал событий флота отказал при открытии — сессия открыта, в журнале машины строка warn с причиной", async () => {
+    st = await stand();
+    st.services.handlers["ledger.add"] = () => {
+      throw { word: "offline", message: "журнал событий не отвечает" };
+    };
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } })).ok).toBe(true);
+    await until(() => st!.journal().some((l) => l.msg === "ledger"), "строка об отказе журнала событий");
+    expect(st.journal().filter((l) => l.msg === "ledger")).toMatchObject([{ level: "warn", callsign: CS, what: "session.opened", why: expect.stringContaining("журнал событий не отвечает") }]);
+  });
+
   // чьё: правило «без слепков» (слово пользователя 3 дек.) — картина не показывает прежний режим
   it("режим сменили в самой сессии — строка с новым режимом уходит в картину сразу, состояние сессии прежнее", async () => {
     st = await stand();
