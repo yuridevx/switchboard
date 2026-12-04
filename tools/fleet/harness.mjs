@@ -479,12 +479,33 @@ export function kit(o) {
       send,
       /** Ход: сообщение и итог именно этого хода. more — поля сообщения; how — { fails: true }: ход может кончиться отказом или ошибкой. */
       turn: async (text, more, how) => ended(await send(text, more), how),
-      /** Ход с одним вызовом, от которого проверка ждёт отказ: слова отказа из записи результата. Вызов прошёл — красный.
-       *  Ожидаемый отказ — последний вызов в ходе: после отказа настоящая модель следующий вызов не делает. */
+      /** Ход с одним вызовом, от которого проверка ждёт отказ: слова отказа из записи результата этого вызова. Вызов прошёл — красный.
+       *  Ожидаемый отказ читается из записи результата; конца хода проверка не ждёт: что настоящая модель делает после отказа
+       *  (кончает ход, зовёт другое, задаёт вопрос человеку), её не касается. Ход останавливает сама обвязка — остановкой сессии,
+       *  она годна и свободной, и занятой, и ждущей ответа; затем сессия поднята и свободна, как после обычного хода. */
       async refusal(step) {
-        const a = answerOf((await s.turn(script(step, say("отказано")))).records, step.tool);
-        if (!a.refused) throw new Error(`${step.tool} не отказан: ${a.text.slice(0, 200)}`);
-        return a.text;
+        const uuid = await send(script(step, say("отказано")));
+        const res = await wait(`запись результата ${step.tool} у ${cs}`, async () => {
+          seen = `строка сессии — ${(await row())?.state ?? "нет"}`;
+          const all = await records();
+          const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
+          if (at < 0) return void (seen += ", сообщения среди записей ещё нет");
+          const after = all.slice(at + 1);
+          const call = callsOf(after, step.tool)[0];
+          const got = call && resultOf(after, call.id);
+          if (got) return got;
+          // ход кончился, а вызова в нём нет: ждать нечего — причину называет запись конца хода
+          const end = after.find((r) => r.kind === "end");
+          if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
+          if (end) throw new Error(`ход ${cs} кончился без вызова ${step.tool}`);
+          seen += `, ${call ? "вызов сделан, записи результата ещё нет" : "вызова ещё нет"}`;
+        }, () => seen);
+        await must("session.stop", { to: cs });
+        await wait(`${cs} остановлена`, async () => (await row())?.state === "stopped", () => seen);
+        await must("session.start", { to: cs });
+        await s.idle();
+        if (!res.error) throw new Error(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
+        return String(res.text ?? "");
       },
       ended, after,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
