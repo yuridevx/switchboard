@@ -94,3 +94,32 @@ test("хуки харнеса вне движка: модуль Host с ключ
   ]);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+// чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), блок «Чем держится»: гейт не пускает сравнение текста ответа мимо помощника обвязки
+test("сырой текст ответа в проверке: поле text итога хода и сборщик textOf — правило красное; метка, запись результата и текст за двойником — зелёные", () => {
+  const head = 'import { answerOf, check } from "./harness.mjs";';
+  const base = tree({
+    "tools/fleet/live-x.mjs": [head, 'import { textOf } from "./harness.mjs";', "await check(async (t) => {", "  const s = await t.session({ name: \"x\" });", "  const reply = await s.turn(\"раз\");",
+      "  if (!reply.text.includes(\"слово\")) throw new Error(\"нет\");", "  if ((await s.turn(\"два\")).text !== \"два\") throw new Error(\"нет\");", "  let next;", "  next = await s.after(\"три\");",
+      "  const { text } = await s.ended();", "  console.log(next.text, s.first.text, textOf(reply.records), text);", "});", ""].join("\n"),
+    "tools/fleet/live-y.ts": [head, "await check(async (t: any) => {", "  const s = await t.session({ name: \"y\" });", "  const reply = await s.turn(\"раз\");",
+      "  if (!reply.has(\"слово\") || !s.first.has()) throw new Error(\"метки нет\");", "  const put = answerOf(reply.records, \"doc_put\");", "  if (put.refused || !put.text.includes(\"rev\")) throw new Error(put.text);",
+      "  if (t.lacks(\"mind\") && reply.scripted !== \"раз\") throw new Error(reply.scripted);", "  const note = (await t.must(\"ticket.list\", {})).tickets[0].notes[0];", "  if (note.text !== \"сдано\" || reply.end.stop !== \"done\") throw new Error(note.text);",
+      "  await page.locator(\"nav a\").first().click();",
+      // то же имя в другой области — не итог хода: у ответа инструмента поле text своё
+      "  const said = async () => { const a = await s.turn(\"два\"); return a.has(); };", "  const a = answerOf(reply.records, \"Read\");", "  if (!a.text || !(await said())) throw new Error(a.text);", "});", ""].join("\n"),
+    // обвязка и её эталоны текст собирают сами — это их дело
+    "tools/fleet/harness.mjs": "export const textOf = (records) => records.map((r) => r.text).join(\"\");\nexport const reply = (s) => s.turn(\"раз\").text;\n",
+  });
+  const how = "метку ищет has(), итог инструмента — запись результата (answerOf), дословный текст — scripted за двойником модели";
+  assert.deepEqual(check(base), [
+    `tools/fleet/live-x.mjs:2: сборщик текста ответа textOf в проверке — ${how}`,
+    `tools/fleet/live-x.mjs:6: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:7: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:10: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:11: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:11: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:11: сборщик текста ответа textOf в проверке — ${how}`,
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});

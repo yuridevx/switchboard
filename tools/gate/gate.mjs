@@ -10,6 +10,9 @@
 //    Остальные читатели знают записи разговора и живые куски.
 // 8. Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
 //    точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
+// 9. Живая проверка не читает сырой текст ответа модели: у итога хода (ответ turn, ended, after, release и первый итог first) нет пути
+//    к тексту мимо обвязки — метку ищет has(), итог инструмента читается из записи результата, дословный текст — scripted, только за
+//    двойником модели. Правило видит устройство вызова: поле text у итога хода и сборщик текста textOf в файле проверки.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -122,6 +125,70 @@ function timers(base) {
   return bad;
 }
 
+/** Вызовы обвязки, чей ответ — итог хода, и поле сессии с итогом её первого хода. */
+const REPLY_CALLS = new Set(["turn", "ended", "after", "release"]);
+const REPLY_FIELD = "first";
+/** Сырой текст ответа модели в живой проверке: поле text у итога хода — прямо у вызова, у имени, которому итог присвоен, или разбором
+ *  итога на поля — и сборщик текста textOf. Каждое место — строкой с файлом и номером строки. */
+function replyText(rel, text) {
+  if (!LIVE.some((re) => re.test(rel))) return [];
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
+  const at = (n) => `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  const bare = (n) => {
+    while (ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n) || ts.isNonNullExpression(n) || ts.isAsExpression(n)) n = n.expression;
+    return n;
+  };
+  // имя — итог хода, когда ему в своей области видимости присвоен итог хода: объявлением или присваиванием. Области — блок, функция, файл
+  const scopes = new Map();
+  const isScope = (n) => ts.isSourceFile(n) || ts.isBlock(n) || ts.isFunctionLike(n) || ts.isCaseClause(n) || ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isCatchClause(n);
+  const scopeOf = (n) => {
+    while (!isScope(n)) n = n.parent;
+    return n;
+  };
+  const declared = (id) => {
+    for (let n = id.parent; n; n = n.parent) if (scopes.get(n)?.has(id.text)) return scopes.get(n).get(id.text);
+    return undefined;
+  };
+  const isReply = (e) => {
+    const n = bare(e);
+    if (ts.isCallExpression(n)) return ts.isPropertyAccessExpression(n.expression) && REPLY_CALLS.has(n.expression.name.text);
+    if (ts.isPropertyAccessExpression(n)) return n.name.text === REPLY_FIELD && !(ts.isCallExpression(n.parent) && n.parent.expression === n);
+    if (!ts.isIdentifier(n)) return false;
+    const d = declared(n);
+    if (!d || d.busy) return false;
+    d.busy = true;
+    const yes = d.from.some(isReply);
+    d.busy = false;
+    return yes;
+  };
+  const declare = (name, scope, from) => {
+    const names = scopes.get(scope) ?? scopes.set(scope, new Map()).get(scope);
+    names.set(name.text, { from: from ? [from] : [] });
+  };
+  const bad = [];
+  const how = "метку ищет has(), итог инструмента — запись результата (answerOf), дословный текст — scripted за двойником модели";
+  const collect = (n) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) declare(n.name, scopeOf(n.parent), n.initializer);
+    if (ts.isParameter(n) && ts.isIdentifier(n.name)) declare(n.name, n.parent);
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
+  const assign = (n) => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) declared(n.left)?.from.push(n.right);
+    ts.forEachChild(n, assign);
+  };
+  assign(sf);
+  const visit = (n) => {
+    if (ts.isIdentifier(n) && n.text === "textOf") bad.push(`${at(n)}: сборщик текста ответа textOf в проверке — ${how}`);
+    if (ts.isPropertyAccessExpression(n) && n.name.text === "text" && isReply(n.expression)) bad.push(`${at(n)}: сырой текст ответа модели (поле text итога хода) — ${how}`);
+    if (ts.isVariableDeclaration(n) && n.initializer && ts.isObjectBindingPattern(n.name) && isReply(n.initializer))
+      for (const el of n.name.elements) if (((el.propertyName ?? el.name).text) === "text") bad.push(`${at(el)}: сырой текст ответа модели (поле text итога хода) — ${how}`);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return bad;
+}
+
 /** Имена формы Claude Code в договоре и кто вправе их брать. */
 const CLAUDE_FORM = new Set(["claudeTranslator", "claudeCall"]);
 const CLAUDE_READERS = ["host/src/core/engine/"];
@@ -162,8 +229,19 @@ function harnessHooks(rel, text) {
   return bad;
 }
 
+/** Сырой текст ответа модели в живых проверках дерева. */
+function replies(base) {
+  const bad = [];
+  for (const dir of ["tools/fleet", "tools/telegram"]) {
+    const p = path.join(base, dir);
+    if (!fs.existsSync(p)) continue;
+    for (const e of fs.readdirSync(p, { withFileTypes: true })) if (e.isFile()) bad.push(...replyText(`${dir}/${e.name}`, fs.readFileSync(path.join(p, e.name), "utf8")));
+  }
+  return bad;
+}
+
 export function check(base = root) {
-  const bad = [...timers(base)];
+  const bad = [...timers(base), ...replies(base)];
   for (const pkg of Object.keys(ALLOWED)) bad.push(...cycles(base, pkg));
   for (const pkg of Object.keys(ALLOWED)) {
     const dir = path.join(base, pkg);
