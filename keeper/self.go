@@ -43,6 +43,12 @@ func (k *Keeper) selfUpdate(build int, f planFile) bool {
 	if k.ctx.Err() != nil {
 		return false
 	}
+	if err == errNoLink { // это не сбой: файл принесёт план флота
+		why := "файла Keeper плана нет, ссылку взять неоткуда — жду план флота"
+		k.locked(func() { k.selfWhy = why })
+		k.note("plan_waits", "build", build, "why", why)
+		return false
+	}
 	if err != nil {
 		return failed(err.Error())
 	}
