@@ -89,8 +89,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
   /** род вызова по его номеру — до его результата: по роду результат чтения отличается от вывода команды и поиска */
   const kinds = new Map<string, Action>();
   /** Последняя запись ответа каждого потока (основной разговор — "", субагент — номер его вызова) ждёт конца вызова модели: итоговые токены вызова
-   *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа. */
-  const held = new Map<string, { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }> }>();
+   *  SDK называет после последнего сообщения ответа. id — номер ответа у провайдера; first — счёт токенов из начала ответа; after — результаты
+   *  инструментов, пришедшие до конца вызова (процесс исполняет инструмент, не дожидаясь конца ответа): они идут за записью, счёт у ответа один. */
+  const held = new Map<string, { id: string; first: Record<string, any> | undefined; rec: Extract<EngineRecord, { kind: "out" }>; after: EngineRecord[] }>();
   /** граница сжатия пришла, сводка ещё нет; size — контекст после сжатия */
   let compacted: { size?: number } | null = null;
   let refused: string | null = null;
@@ -110,7 +111,7 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     if (!h) return [];
     held.delete(key);
     const usage = usageOf(final ? { ...h.first, ...given(final) } : h.first);
-    return [usage ? { ...h.rec, usage } : h.rec];
+    return [usage ? { ...h.rec, usage } : h.rec, ...h.after];
   };
   const releaseAll = (): EngineRecord[] => [...held.keys()].flatMap((k) => release(k));
 
@@ -131,9 +132,9 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
     const id = String(m.message?.id ?? m.uuid ?? "");
     const was = held.get(key);
     // тот же вызов модели следующим сообщением: счёт токенов уходит с последней его записью; другой вызов — прежний отдан как есть
-    const before = was && was.id === id ? (held.delete(key), [was.rec]) : release(key);
+    const before = was && was.id === id ? (held.delete(key), [was.rec, ...was.after]) : release(key);
     const model = typeof m.message?.model === "string" && m.message.model !== "<synthetic>" ? { model: m.message.model as string } : {};
-    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under } });
+    held.set(key, { id, first: was && was.id === id ? was.first : m.message?.usage, rec: { kind: "out", harness: "claude", ...model, parts, ...under }, after: [] });
     return [...mark(), ...before];
   }
 
@@ -150,7 +151,10 @@ export function claudeTranslator(sent: (id: string) => boolean = () => false, no
       const no = b.is_error ? denied(b.tool_use_id) : undefined;
       return [{ kind: "tool", id: b.tool_use_id, text, ...(picsOf(b.content).length ? { pics: picsOf(b.content) } : {}), ...(b.is_error ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}), ...under }];
     });
-    if (results.length) return [...release(key), ...mark(), ...results];
+    // вызов модели ещё идёт: результат ждёт за записью ответа — следующего её блока или конца вызова
+    const open = held.get(key);
+    if (results.length && open) return open.after.push(...mark(), ...results), [];
+    if (results.length) return [...mark(), ...results];
     // своё сообщение ядро записывает само; служебные вставки харнеса — не реплики
     if (m.isSynthetic || m.isMeta || (typeof m.uuid === "string" && sent(m.uuid))) return mark();
     const text = resultText(content);
