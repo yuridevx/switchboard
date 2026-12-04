@@ -28,8 +28,10 @@ const out = path.join(root, "dist", "builds", String(build));
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
+const CALL_MS = 60_000; // предел запроса флоту
+const PUT_MS = 10 * 60_000; // предел загрузки одного файла: программа — сотни мегабайт
 const call = async (type, fields = {}) => {
-  const res = await fetch(fleetEnv.SB2_BASE + "/call", { method: "POST", headers: { authorization: "Bearer " + pass(fleet, device), "content-type": "application/json" }, body: JSON.stringify({ type, id: "b" + build, ...fields }) });
+  const res = await fetch(fleetEnv.SB2_BASE + "/call", { method: "POST", headers: { authorization: "Bearer " + pass(fleet, device), "content-type": "application/json" }, body: JSON.stringify({ type, id: "b" + build, ...fields }), signal: AbortSignal.timeout(CALL_MS) });
   const reply = await res.json();
   if (!reply.ok) throw new Error(`${type}: ${reply.error} ${reply.why ?? ""}`);
   return reply.result;
@@ -91,12 +93,18 @@ if (fleet) {
   try {
     commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root }).toString().trim();
   } catch {}
-  // ссылки приходят только на то, чего в хранилище флота ещё нет: файл лежит по отпечатку своего содержимого
-  const { links } = await call("builds.upload", { build, commit, digest: await digest(root), files, programs });
-  for (const m of made) {
-    if (!links[m.sha256]) continue;
-    const put = await fetch(links[m.sha256], { method: "PUT", body: await fs.openAsBlob(m.file) });
+  // каталог записывает сборку, когда её файлы лежат в хранилище флота: первый ответ — ссылки на то, чего там нет; после загрузки запрос
+  // повторяется, и ссылок в ответе быть не должно
+  const input = { build, commit, digest: await digest(root), files, programs };
+  const { links } = await call("builds.upload", input);
+  for (const [sha, url] of Object.entries(links)) {
+    const m = made.find((x) => x.sha256 === sha);
+    // файла, который каталог знает, в хранилище нет, а у сборщика его нет тоже: прежняя часть или программа прежней версии
+    if (!m) throw new Error(`сборка ${build} не записана: в хранилище флота нет файла ${sha.slice(0, 12)}, который называет каталог (${[...files, ...catalog.programs].find((f) => f.sha256 === sha)?.name ?? "?"}) — часть собрать заново: --remake`);
+    const put = await fetch(url, { method: "PUT", body: await fs.openAsBlob(m.file), signal: AbortSignal.timeout(PUT_MS) });
     if (!put.ok) throw new Error(`загрузка ${path.basename(m.file)}: HTTP ${put.status}`);
   }
+  const left = Object.keys((await call("builds.upload", input)).links);
+  if (left.length) throw new Error(`сборка ${build} не записана: после загрузки в хранилище флота нет ${left.map((sha) => sha.slice(0, 12)).join(", ")}`);
   console.log(`сборка ${build} загружена во флот ${fleet}`);
 }

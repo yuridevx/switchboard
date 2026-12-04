@@ -118,23 +118,51 @@ const PROGRAMS = [
   { name: "claude", version: "0.3.1", os: "linux", arch: "amd64", sha256: sha("6"), size: 60 },
   { name: "claude", version: "0.3.1", os: "windows", arch: "amd64", sha256: sha("7"), size: 70 },
 ];
+type Links = { links: Record<string, string> };
+/** Сборка с частями в каталоге: файлы, на которые каталог дал ссылки, легли в хранилище флота, и запрос повторён — как делает сборщик. */
+async function put(s: ReturnType<typeof stand>, input: { build: number; files: unknown[]; programs?: unknown[] }): Promise<void> {
+  const { links } = (await s.ask("builds.upload", input)).result as Links;
+  for (const sha256 of Object.keys(links)) await s.env.FILES.put(`builds/${s.fleet}/sha256/${sha256}`, "файл");
+  expect(((await s.ask("builds.upload", input)).result as Links).links).toEqual({});
+}
 type PlanView = { build: number; rev?: number; host: { url: string; sha256: string }; parts?: { name: string; print: string; build: number; sha256: string; needs: unknown[] }[]; programs?: { name: string; version: string; sha256: string; file: string }[] };
 
 describe("выпуски: части и программы", () => {
-  it("загрузка: ссылки — по отпечатку содержимого и только на то, чего в хранилище нет; каталог знает части и программы", async () => {
+  it("загрузка: ссылки — по отпечатку содержимого и только на то, чего в хранилище нет; сборка записана, когда её файлы лежат", async () => {
     const s = stand();
     await s.env.FILES.put(`builds/${s.fleet}/sha256/${sha("4")}`, "уже лежит");
-    const up = (await s.ask("builds.upload", { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS })).result as { links: Record<string, string> };
+    const input = { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS };
+    const up = (await s.ask("builds.upload", input)).result as Links;
     expect(Object.keys(up.links).sort()).toEqual(["1", "2", "3", "5", "6", "7"].map(sha));
     expect(up.links[sha("1")]).toContain(`/builds/${s.fleet}/sha256/${sha("1")}?`);
+    // загрузка оборвалась на последнем файле: каталог не знает ни сборки, ни её программ — следующая сборка на них не сошлётся
+    for (const c of ["1", "2", "3", "5", "6"]) await s.env.FILES.put(`builds/${s.fleet}/sha256/${sha(c)}`, "файл");
+    expect(Object.keys(((await s.ask("builds.upload", input)).result as Links).links)).toEqual([sha("7")]);
+    expect((await s.ask("builds.list")).result).toMatchObject({ builds: [], programs: [] });
+    expect(await s.ask("builds.deploy", { build: 500 })).toMatchObject({ ok: false, error: "not_found" });
+    await s.env.FILES.put(`builds/${s.fleet}/sha256/${sha("7")}`, "файл");
+    expect(((await s.ask("builds.upload", input)).result as Links).links).toEqual({});
     const list = (await s.ask("builds.list")).result as { builds: { build: number; parts?: { name: string; print: string; build: number }[] }[]; programs: unknown[] };
     expect(list.programs).toHaveLength(4);
     expect(list.builds[0]!.parts!.map((p) => [p.name, p.print, p.build])).toEqual([["host.tgz", "h1", 500], ["keeper-linux-amd64", "k1", 500], ["keeper-windows-amd64.exe", "k1", 500]]);
   });
 
+  it("загрузка: файла прежней части или программы, которую каталог знает, в хранилище нет — ссылка на него, сборка не записана; файлы разного вида в одной сборке — отказ", async () => {
+    const s = stand();
+    await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
+    await s.env.FILES.delete(`builds/${s.fleet}/sha256/${sha("2")}`);
+    await s.env.FILES.delete(`builds/${s.fleet}/sha256/${sha("6")}`);
+    // сборка 501 называет прежний Keeper и программы, которых сама не несёт
+    const next = { build: 501, files: parts({ print: "h2", build: 501, c: "8" }, { print: "k1", build: 500, c: "2" }) };
+    await s.env.FILES.put(`builds/${s.fleet}/sha256/${sha("8")}`, "файл");
+    expect(Object.keys(((await s.ask("builds.upload", next)).result as Links).links).sort()).toEqual([sha("2"), sha("6")]);
+    expect(((await s.ask("builds.list")).result as { builds: { build: number }[] }).builds.map((b) => b.build)).toEqual([500]);
+    expect(await s.ask("builds.upload", { build: 502, files: [FILES[0]!, ...next.files.slice(1)] })).toMatchObject({ ok: false, error: "bad_input" });
+  });
+
   it("план Keeper, который читает части: части по отпечатку, программы под его ОС, ревизия растёт с каждым назначением", async () => {
     const s = stand();
-    await s.ask("builds.upload", { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
+    await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
     await s.ask("builds.deploy", { build: 500 });
     const plan = (await s.ask("builds.plan", { os: "windows", parts: true }, "klaptop")).result as PlanView;
     expect(plan).toMatchObject({ build: 500, rev: 1, host: { sha256: sha("1") } });
@@ -145,7 +173,7 @@ describe("выпуски: части и программы", () => {
     ]);
     expect(plan.programs!.map((p) => [p.name, p.version, p.sha256])).toEqual([["node", "24.1.0", sha("5")], ["claude", "0.3.1", sha("7")]]);
     // тот же отпечаток Keeper в следующей сборке — прежний файл и прежний номер; Host — новый
-    await s.ask("builds.upload", { build: 501, files: parts({ print: "h2", build: 501, c: "8" }, { print: "k1", build: 500, c: "2" }) });
+    await put(s, { build: 501, files: parts({ print: "h2", build: 501, c: "8" }, { print: "k1", build: 500, c: "2" }) });
     await s.ask("builds.deploy", { build: 501 });
     const next = (await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result as PlanView;
     expect(next).toMatchObject({ build: 501, rev: 2 });
@@ -154,14 +182,14 @@ describe("выпуски: части и программы", () => {
     await s.ask("builds.deploy", { build: 500, machine: "laptop" });
     expect((await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result).toMatchObject({ build: 500, rev: 3 });
     // программы части под эту систему в каталоге нет — отказ словом
-    await s.ask("builds.upload", { build: 502, files: parts({ print: "h3", build: 502, c: "a" }, { print: "k1", build: 500, c: "2" }).map((f) => (f.needs ? { ...f, needs: [{ name: "agy", version: "1.0.0" }] } : f)) });
+    await put(s, { build: 502, files: parts({ print: "h3", build: 502, c: "a" }, { print: "k1", build: 500, c: "2" }).map((f) => (f.needs ? { ...f, needs: [{ name: "agy", version: "1.0.0" }] } : f)) });
     await s.ask("builds.deploy", { build: 502, machine: "laptop" });
     expect(await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
   });
 
   it("переход: вопрос без поля parts получает план новейшей сборки без частей, как она записана; закрепление на сборке без частей — её план при любом вопросе", async () => {
     const s = stand();
-    await s.ask("builds.upload", { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
+    await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
     await s.ask("builds.deploy", { build: 500 });
     // сборки без частей нет: другую каталог не подставляет
     expect(await s.ask("builds.plan", { os: "linux" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });

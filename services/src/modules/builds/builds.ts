@@ -62,16 +62,28 @@ export const builds: Module = {
     }),
 
     handle(buildsUpload, async (i, ctx) => {
-      for (const f of i.files) if (f.print !== undefined && f.build === undefined) throw new Refusal("bad_input", `файл части ${f.name}: нужна сборка, где он собран`);
-      // сборка, её отпечаток и новые программы — одной записью
-      await db(ctx.env, ctx.fleet).batch([
+      const d = db(ctx.env, ctx.fleet);
+      const write = (): Op[] => [
         ["INSERT OR REPLACE INTO builds (build, at, sha, note, files) VALUES (?, ?, ?, ?, ?)", i.build, Date.now(), i.commit ?? null, i.note ?? null, JSON.stringify(i.files)],
         i.digest ? ["INSERT OR REPLACE INTO digests (build, digest) VALUES (?, ?)", i.build, i.digest] : ["DELETE FROM digests WHERE build = ?", i.build],
         ...(i.programs ?? []).map((p): Op => ["INSERT OR REPLACE INTO programs (name, version, os, arch, sha256, size) VALUES (?, ?, ?, ?, ?, ?)", p.name, p.version, p.os, p.arch, p.sha256, p.size]),
-      ]);
-      const content = [...new Set([...i.files.filter((f) => f.print !== undefined).map((f) => f.sha256), ...(i.programs ?? []).map((p) => p.sha256)])];
+      ];
+      if (!parted(i.files)) {
+        // сборка прежнего вида: файлы — по номеру и имени, запись сразу
+        await d.batch(write());
+        const links: Record<string, string> = {};
+        for (const f of i.files) links[f.name] = await link(ctx.env, "PUT", fileKey(ctx.fleet, i.build, f.name));
+        return { links };
+      }
+      for (const f of i.files) if (f.print === undefined || f.build === undefined) throw new Refusal("bad_input", `файл ${f.name}: в сборке с частями каждому файлу нужны отпечаток кода и сборка, где он собран`);
+      // сборка с частями записана, только когда её файлы лежат: части и программы, которые им нужны, — новые и те, что каталог уже знает.
+      // Чего-то нет — в ответе ссылки на загрузку, записи нет: оборванная загрузка не оставляет в каталоге сборку без файлов
+      const given = i.programs ?? [];
+      const needs = i.files.flatMap((f) => f.needs ?? []);
+      const known = (await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs")).filter((k) => needs.some((n) => n.name === k.name && n.version === k.version) && !given.some((g) => g.name === k.name && g.version === k.version && g.os === k.os && g.arch === k.arch));
+      const content = [...new Set([...i.files, ...given, ...known].map((f) => f.sha256))];
       const links = await uploadLinks(ctx.env, content, (sha) => contentKey(ctx.fleet, sha));
-      for (const f of i.files) if (f.print === undefined) links[f.name] = await link(ctx.env, "PUT", fileKey(ctx.fleet, i.build, f.name));
+      if (!Object.keys(links).length) await d.batch(write());
       return { links };
     }),
 

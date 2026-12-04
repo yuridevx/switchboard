@@ -1,7 +1,10 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { behind, rollLine, rollWait } from "./machines.mjs";
+import { behind, fell, rollLine, rollWait } from "./machines.mjs";
+
+/** «Встала» этих тестов: Host на связи назвал сборку. */
+const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
 
 /** Флот-двойник: картина и каталог по шагам ожидания; последний шаг повторяется. */
 const fleet = (steps) => {
@@ -20,7 +23,7 @@ test("закреплённую на прежней сборке не ждут: �
     { stable: 8, pins: { b: 7 }, machines: [row("a", 7), row("b", 7)] },
     { stable: 8, pins: { b: 7 }, machines: [row("a", 8), row("b", 7)] },
   ]);
-  const r = await rollWait(f.call, 8, ["a", "b"], { wait: f.wait });
+  const r = await rollWait(f.call, 8, ["a", "b"], { wait: f.wait, late: onBuild(8) });
   assert.deepEqual(r, { on: ["a"], skipped: [{ name: "b", why: "закреплена на сборке 7" }] });
   assert.equal(f.steps(), 1);
 });
@@ -30,7 +33,7 @@ test("ушедшую со связи во время ожидания не жд�
     { stable: 8, machines: [row("a", 7), row("b", 7)] },
     { stable: 8, machines: [row("a", 8), row("b", 7, false)] },
   ]);
-  const r = await rollWait(f.call, 8, ["a", "b"], { wait: f.wait });
+  const r = await rollWait(f.call, 8, ["a", "b"], { wait: f.wait, late: onBuild(8) });
   assert.deepEqual(r, { on: ["a"], skipped: [{ name: "b", why: "не на связи" }] });
   assert.equal(rollLine({ build: 8, back: 7, ...r, was: 3, lost: [], failed: [] }), "машины — сборка 8 (откат 7) на a; не ждали: b — не на связи; сессий до 3, пропало 0, новых сбоев 0");
 });
@@ -40,13 +43,13 @@ test("служба подменяет себя при живом Host — маш
     { stable: 8, machines: [{ ...row("a", 7), keeper: false }] },
     { stable: 8, machines: [row("a", 8)] },
   ]);
-  assert.deepEqual(await rollWait(f.call, 8, ["a"], { wait: f.wait }), { on: ["a"], skipped: [] });
+  assert.deepEqual(await rollWait(f.call, 8, ["a"], { wait: f.wait, late: onBuild(8) }), { on: ["a"], skipped: [] });
   assert.equal(f.steps(), 1);
 });
 
 test("назначенная и на связи не встала за предел — ошибка с её именем", async () => {
   const f = fleet([{ stable: 8, machines: [row("a", 7)] }]);
-  await assert.rejects(rollWait(f.call, 8, ["a"], { wait: f.wait, limit: -1 }), /не встали на сборку 8.*: a$/);
+  await assert.rejects(rollWait(f.call, 8, ["a"], { wait: f.wait, limit: -1, late: onBuild(8) }), /не встали на сборку 8.*: a$/);
 });
 
 const want = { rev: 7, keeper: { print: "k1", build: 40 }, host: { print: "h2", build: 41 } };
@@ -60,6 +63,8 @@ test("машина встала: ревизия исполнена, отпеча
 test("машина не встала — причина словами: служба молчит, ревизия прежняя, часть не та, Host не готов, Host не на связи", () => {
   assert.match(behind(null, online, want), /не отвечает/);
   assert.match(behind(state({ rev: 6 }), online, want), /ревизия 7 не исполнена \(названа 6\)/);
+  // ревизия одна на флот: пока ждали, закрепили другую машину — эта назвала более позднюю, и она встала
+  assert.equal(behind(state({ rev: 8 }), online, want), "");
   // Keeper прежнего вида ревизий и частей не называет: машина ещё на переходе
   assert.match(behind({ build: 39, host: { build: 39, state: "running" } }, online, want), /Keeper машины не читает части \(сборка Keeper 39\)/);
   assert.match(behind(state({ parts: [{ name: "keeper", print: "k0", build: 39, state: "ready" }, state().parts[1]] }), online, want), /Keeper не тот/);
@@ -76,4 +81,13 @@ test("чего машине не хватает, называет предел; 
   const g = fleet([{ stable: 8, machines: [row("a", 7)] }]);
   await assert.rejects(rollWait(g.call, 8, ["a"], { wait: g.wait, late: async () => { throw new Error("a: Host 8 — check_failed"); } }), /check_failed/);
   assert.equal(g.steps(), 0);
+});
+
+test("сбой части относится к назначению по сборке: номер назначенной или сборка её части; сбой прежнего плана — нет", () => {
+  const e = (what, build) => ({ what, text: `${what} ${build}`, data: { build } });
+  // машина ещё доводила прежний план (сборка 39), когда пришло назначение 42: его сбой ожидание не кончает
+  assert.equal(fell([e("host.failed", 39), e("host.updated", 41)], 42, want), undefined);
+  assert.equal(fell([e("host.failed", 39), e("keeper.failed", 40)], 42, want).text, "keeper.failed 40");
+  assert.equal(fell([e("host.failed", 41)], 42, want).text, "host.failed 41");
+  assert.equal(fell([e("host.failed", 42)], 42, want).text, "host.failed 42");
 });

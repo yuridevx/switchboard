@@ -320,10 +320,18 @@ func (k *Keeper) execute(p plan) bool {
 	if k.run(p) {
 		return true
 	}
-	if k.ctx.Err() == nil {
+	// план без частей не исполнялся: что держит папки, он не называет — чистки по нему нет
+	if k.ctx.Err() == nil && p.parted() {
 		k.prune(p)
 	}
 	return false
+}
+
+// savePlan — план на диск без ссылок: они живут час.
+func (k *Keeper) savePlan(p plan) error {
+	p.Host.URL, p.Keeper.URL = "", ""
+	b, _ := json.Marshal(p)
+	return files.Write(filepath.Join(k.home, "plan.json"), b)
 }
 
 // run — исполнение плана без чистки; true — keeper подменил себя.
@@ -334,11 +342,12 @@ func (k *Keeper) run(p plan) bool {
 			k.selfWhy, k.selfWaits = "", false // план свой файл Keeper не называет: исход прежнего плана к нему не относится
 		}
 	})
-	saved := p
-	saved.Host.URL, saved.Keeper.URL = "", ""
-	b, _ := json.Marshal(saved)
-	if err := files.Write(filepath.Join(k.home, "plan.json"), b); err != nil {
-		k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
+	// план без частей этот Keeper не исполняет: на диске остаётся прежний, рабочий — его и поднимет перезапуск. Такой план уходит
+	// на диск только вместе с подменой на Keeper его сборки (ниже)
+	if p.parted() {
+		if err := k.savePlan(p); err != nil {
+			k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
+		}
 	}
 	kv := []any{"build", p.Build}
 	if p.Rev != 0 {
@@ -350,7 +359,7 @@ func (k *Keeper) run(p plan) bool {
 	k.note("plan", kv...)
 	t, hasHost := p.hostTarget()
 	if kp := p.part(wire.WireMachinePartKeeper); kp != nil {
-		if k.selfUpdate(int(kp.Build), planFile{Sha256: kp.Sha256, ask: true}) {
+		if k.selfUpdate(int(kp.Build), planFile{Sha256: kp.Sha256, ask: true}, nil) {
 			return true
 		}
 		stood := false
@@ -376,8 +385,9 @@ func (k *Keeper) run(p plan) bool {
 		return false
 	}
 	if !p.parted() {
-		// план без частей — сборка прежнего вида: её исполняет её же Keeper. Этот подменяет себя им; остальное не трогает
-		if k.selfUpdate(p.Build, p.Keeper) {
+		// план без частей — сборка прежнего вида: её исполняет её же Keeper. Этот подменяет себя им; остальное не трогает.
+		// План встаёт на диск, когда файл того Keeper проверен: он стартует с ним; подмена не вышла — на диске прежний план
+		if k.selfUpdate(p.Build, p.Keeper, func() error { return k.savePlan(p) }) {
 			return true
 		}
 		why := "план без частей: Keeper этой сборки исполняет только планы с частями — части машины не тронуты"

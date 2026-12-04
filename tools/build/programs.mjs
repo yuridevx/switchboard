@@ -96,7 +96,8 @@ async function packOne(file, name, out) {
 export async function packed(pin, dir = cacheDir()) {
   const out = path.join(dir, `${pin.name}-${pin.version}-${pin.platform}.tgz`);
   if (!fs.existsSync(out)) {
-    const tmp = fs.mkdtempSync(path.join(fs.mkdirSync(dir, { recursive: true }) ?? dir, "get-"));
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = fs.mkdtempSync(path.join(dir, "get-"));
     try {
       const got = path.join(tmp, "release");
       const res = await fetch(pin.url, { signal: AbortSignal.timeout(FETCH_MS) });

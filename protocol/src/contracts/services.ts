@@ -25,7 +25,9 @@ export const buildsList = request("builds.list", {
   output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build), programs: z.array(BuildProgram) }),
 });
 /** Запись сборки и ссылки для загрузки её файлов (CI). Файл части и программа лежат по отпечатку содержимого: ссылка — под ключом sha256
- *  и только на то, чего в хранилище флота ещё нет. Файл без print — сборка прежнего вида: ссылка под именем файла. */
+ *  и только на то, чего в хранилище флота ещё нет — из файлов сборки, её программ и программ каталога, которые нужны её частям.
+ *  Сборка с частями записана, когда ссылок в ответе нет: чего-то не хватает — каталог её не знает; сборщик грузит недостающее и
+ *  повторяет запрос. Файлы без print — сборка прежнего вида: запись сразу, ссылки под именами файлов. */
 export const buildsUpload = request("builds.upload", {
   owner: "builds", target: "service", admin: true,
   input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(BuildFile), programs: z.array(BuildProgram).optional() }),

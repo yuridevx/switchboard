@@ -79,12 +79,22 @@ func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
 		t.Fatal("план без частей исполнен: " + journalText(s.home))
 	}
+	// подмена не состоялась: плана без частей на диске нет — перезапуск Keeper поднял бы прежний, рабочий; чистки по такому плану нет
+	s.planned()
+	if _, err := os.Stat(filepath.Join(s.home, "plan.json")); !os.IsNotExist(err) || s.n("cleanup") != 0 {
+		t.Fatalf("неисполненный план без частей лёг на диск или по нему шла чистка (plan.json: %v): %s", err, journalText(s.home))
+	}
 	s.f.setPlan(old(next))
 	t.Setenv("KEEPER_TEST_VERSION", "5")
 	s.f.push(map[string]any{"type": "plan.changed"})
 	waitChan(t, "Keeper вышел после подмены", k.Done())
 	if got, _ := fileSha(target); got != sha(next) || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
 		t.Fatal("план без частей: свой файл не подменён или Host тронут: " + journalText(s.home))
+	}
+	// Keeper той сборки стартует со своим планом: он лёг на диск вместе с подменой, без ссылок
+	var saved plan
+	if b, _ := os.ReadFile(filepath.Join(s.home, "plan.json")); json.Unmarshal(b, &saved) != nil || saved.Build != 5 || saved.Keeper.URL != "" {
+		t.Fatalf("план без частей не передан новому Keeper: %+v", saved)
 	}
 }
 
