@@ -1,10 +1,11 @@
 // Секрет сессии: номер и подпись посредника. Источник свойств — дизайн «Посредник и ключи», блок «Секрет сессии», и условия совета 3 дек.
 // (Neon, Fable: до первого снимка отказ временный).
+import { execFileSync } from "node:child_process";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { logger, PROXY_DOOR, proxySecret, proxySessions } from "@sb/protocol";
-import { aclOf, owner } from "../src/files.ts";
+import { aclOf } from "../src/files.ts";
 import { ROOT_FILE, start } from "../src/proxy.ts";
 import { ROOT_BYTES, StartError } from "../src/secret.ts";
 import { FakeHost } from "../stand/index.ts";
@@ -75,7 +76,7 @@ describe("секрет сессии", () => {
   it("корень секретов и файл двери открыты только владельцу", async () => {
     const s = await up();
     for (const file of [join(s.data, ROOT_FILE), join(s.data, PROXY_DOOR)]) {
-      if (process.platform === "win32") expect(aclOf(file).map((who) => who.toLowerCase())).toEqual([owner().toLowerCase()]);
+      if (process.platform === "win32") expect(aclOf(file).map((who) => who.toLowerCase())).toEqual([execFileSync("whoami", { encoding: "utf8" }).trim().toLowerCase()]);
       else expect(statSync(file).mode & 0o777).toBe(0o600);
     }
   });

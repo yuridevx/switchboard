@@ -1,24 +1,24 @@
 // Файлы посредника с доступом только владельцу: корень секретов и файл двери. На Linux — права 600; на Windows права файла ничего не закрывают,
-// там — список доступа: наследование снято, право есть только у пользователя, под которым работает посредник.
+// там — список доступа из одной записи: пользователь, под которым работает посредник.
 import { execFileSync } from "node:child_process";
 import { chmodSync, renameSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { READ_MS } from "@sb/protocol";
 
-const icacls = () => join(process.env.SystemRoot ?? "C:\\Windows", "System32", "icacls.exe");
-/** Пользователь процесса, как его называет Windows: с доменом или именем компьютера. */
-export const owner = () => (process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${userInfo().username}` : userInfo().username);
+const system = (...path: string[]) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", ...path);
+/** Список доступа ставится целиком: наследование снято, одна запись — пользователь процесса. Правка записей по одной (icacls /grant) оставила бы
+ *  чужие явные записи: у файла в папке без наследуемых прав они есть с рождения — SYSTEM и администраторы. Путь идёт окружением, не текстом команды. */
+const OWNER_ONLY = "$s = New-Object System.Security.AccessControl.FileSecurity; $s.SetAccessRuleProtection($true, $false); $s.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule([System.Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'Allow'))); [System.IO.File]::SetAccessControl($env:SB_OWNED_FILE, $s)";
 
 /** Закрыть файл всем, кроме владельца. */
 export function ownerOnly(file: string): void {
   if (process.platform !== "win32") return void chmodSync(file, 0o600);
-  execFileSync(icacls(), [file, "/inheritance:r", "/grant:r", `${owner()}:F`], { stdio: "pipe", timeout: READ_MS });
+  execFileSync(system("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", OWNER_ONLY], { stdio: "pipe", timeout: READ_MS, env: { ...process.env, SB_OWNED_FILE: file } });
 }
 
 /** Кому открыт файл на Windows: строки списка доступа. */
 export function aclOf(file: string): string[] {
-  const out = execFileSync(icacls(), [file], { encoding: "utf8", timeout: READ_MS });
+  const out = execFileSync(system("icacls.exe"), [file], { encoding: "utf8", timeout: READ_MS });
   return [...out.matchAll(/(\S[^\r\n]*?):\(/g)].map((m) => m[1]!.replace(file, "").trim());
 }
 
