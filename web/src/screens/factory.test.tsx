@@ -130,7 +130,7 @@ describe("«Фабрика»", () => {
     const all = (await waitFor(() => apiModule.api.call(ticketList, { project: "infra" }))).tickets;
     // у исполнителя сначала в работе, потом вставший, потом очередь, как её раздают службы: срочный, потом старшие; спящие — последними
     expect(ofDoer("coders", all).map((t) => t.id)).toEqual(["infra-53", "infra-54", "infra-39", "infra-59", "infra-38", "infra-58", "infra-55"]);
-    expect(f.def.on.map(ruleWord)).toEqual(["каждые 10m", "0 9 * * 1 · Europe/Kyiv", "адрес с секретом", "по имени", "по имени"]);
+    expect(f.def.on.map(ruleWord)).toEqual(["каждые 10m", "0 9 * * 1 · Europe/Kyiv", "адрес с секретом", "по имени", "по имени", "каждые 6h", "0 6 * * 1", "0 8 * * * · Europe/Kyiv"]);
     const by = (id: string) => all.find((t) => t.id === id)!;
     expect(sleepWord(by("infra-55"))).toBe("ждёт #57");
     expect(sleepWord(by("infra-52"), "20м")).toBe("спит ещё 20м");
@@ -405,5 +405,118 @@ describe("«Фабрика»", () => {
     await waitFor(() => expect(ids(list)).toEqual(["sb-2", "sb-23", "sb-4", "sb-5", "sb-10", "sb-11", "sb-12", "sb-13", "sb-14"]));
     // список по ключу линии отдают службы: страница спрашивает его, а не режет общий
     expect((await waitFor(() => apiModule.api.call(ticketList, { project: "sb", key: "host/chat" }))).tickets.map((t) => t.id).sort()).toEqual(["sb-15", "sb-16", "sb-17", "sb-18", "sb-3", "sb-6"]);
+  });
+});
+
+// чьё: слово пользователя 4 дек. — дизайн «работа — тема одним циклом», секция «Вкладка „Схема“ на экране фабрики» (тикет pmx6r0757-315)
+describe("«Фабрика»: вкладка «Схема»", () => {
+  const node = (id: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(`[data-node="${id}"]`); expect(el).not.toBeNull(); return el!; });
+  const nodes = (kind: string) => [...document.querySelectorAll<HTMLElement>(`.fm-${kind}`)].map((x) => x.dataset.node!.slice(kind.length + 1));
+  const edges = (kind: string) => [...document.querySelectorAll("[data-edge]")].map((x) => x.getAttribute("data-edge")!).filter((e) => e.startsWith(kind + ":")).map((e) => e.slice(kind.length + 1));
+  /** Ответ фабрики с правкой: остальное — как у мока. */
+  function patched(patch: (f: any) => void) {
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const got: any = structuredClone(await call(def, input, o));
+      if (def === factoryGet && got.factory) patch(got.factory);
+      return got;
+    }) as never);
+  }
+  const phone = () => { const real = window.matchMedia.bind(window); vi.spyOn(window, "matchMedia").mockImplementation((q: string) => real(q === "(min-width: 861px)" ? "(min-width: 100000px)" : q)); };
+
+  it("Три столбца из определения: входы, роли, циклы с этапами; линии «вход → роль», «этап → роль», следующий этап и возврат", async () => {
+    open("/factory/infra");
+    fireEvent.click(await screen.findByRole("tab", { name: "Схема" }));
+    expect(screen.getByTestId("at").textContent).toBe("/factory/infra/map");
+    await node("rule:disk");
+    expect(nodes("rule")).toEqual(["disk", "retro", "alerts", "model", "stop", "tests", "dups", "fixed"]);
+    expect(nodes("post")).toEqual(["nightcheck", "backup", "coders", "postmortem", "council-neon", "council-astra", "council-fable"]);
+    expect(nodes("stage")).toEqual(["code/find", "code/design", "code/agree", "code/build", "code/check", "fix/do", "fix/check", "judge/do", "judge/check", "reconcile/fix", "reconcile/check"]);
+    // вход даёт работу роли; у темы роли нет — её линии идут к этапам
+    expect(edges("give")).toEqual(["rule:disk>post:nightcheck", "rule:retro>post:backup", "rule:alerts>post:postmortem", "rule:model>post:nightcheck", "rule:stop>post:nightcheck"]);
+    // этап ведёт роль, совет — каждый его пост, проверку — никто
+    expect(edges("lead").filter((e) => e.startsWith("stage:code/"))).toEqual(["stage:code/find>post:postmortem", "stage:code/design>post:postmortem", "stage:code/agree>post:council-neon", "stage:code/agree>post:council-astra", "stage:code/agree>post:council-fable", "stage:code/build>post:postmortem"]);
+    expect(edges("next").filter((e) => e.startsWith("stage:fix/"))).toEqual(["stage:fix/do>stage:fix/check"]);
+    // возврат — этап из определения, не назван — первый; у первого этапа возврата нет
+    expect(edges("back")).toEqual(["stage:code/design>stage:code/find", "stage:code/agree>stage:code/design", "stage:code/build>stage:code/find", "stage:code/check>stage:code/find", "stage:fix/check>stage:fix/do", "stage:judge/check>stage:judge/do", "stage:reconcile/check>stage:reconcile/fix"]);
+    // редактора нет: на вкладке ни одного поля ввода
+    expect(document.querySelector(".fmap input, .fmap textarea, .fmap select")).toBeNull();
+  });
+
+  it("Тема — два пути: с мерой-командой имя ведёт к первому этапу, расписание — к последнему; с оценкой оба ведут к последнему; без расписания путь один", async () => {
+    patched((f) => { f.def.on.push({ name: "quick", title: "Работа: малая", cycle: "fix", check: { at: "@server", run: "node m.mjs", for: "60s" } }); });
+    open("/factory/infra/map");
+    await node("rule:tests");
+    const of = (kind: string, rule: string) => edges(kind).filter((e) => e.startsWith(`rule:${rule}>`)).map((e) => e.split(">")[1]);
+    expect([of("name", "tests"), of("schedule", "tests")]).toEqual([["stage:code/find"], ["stage:code/check"]]);
+    expect([of("name", "dups"), of("schedule", "dups")]).toEqual([["stage:judge/check"], ["stage:judge/check"]]);
+    expect([of("name", "fixed"), of("schedule", "fixed")]).toEqual([["stage:reconcile/check"], ["stage:reconcile/check"]]);
+    expect([of("name", "quick"), of("schedule", "quick")]).toEqual([["stage:fix/do"], []]);
+    // пути названы на рисунке и в подробностях темы
+    expect([...document.querySelectorAll(".fm-way")].map((x) => x.textContent).slice(0, 2)).toEqual(["по имени", "по расписанию"]);
+    fireEvent.click(await node("rule:tests"));
+    const detail = document.querySelector<HTMLElement>('[data-detail="rule:tests"]')!;
+    expect(within(detail).getByText("по имени").nextSibling!.textContent).toBe("1. Поиск проблем");
+    expect(within(detail).getByText("по расписанию").nextSibling!.textContent).toBe("5. Проверка числом");
+  });
+
+  it("Число работ на этапе — счёт из ответа фабрики, а не длина списка тикетов; под схемой — работы этапа из списка: номер и круг, нажатие открывает тикет", async () => {
+    patched((f) => { f.stages = { code: { build: 7 } }; });
+    open("/factory/infra/map");
+    const build = await node("stage:code/build");
+    expect(build.querySelector(".fm-count")!.textContent).toBe("7");
+    expect(build.querySelector(".fm-count")!.getAttribute("aria-label")).toBe("работ на этапе 7");
+    // счёт только там, где работы есть
+    expect((await node("stage:judge/do")).querySelector(".fm-count")).toBeNull();
+    fireEvent.click(build);
+    const detail = document.querySelector<HTMLElement>('[data-detail="stage:code/build"]')!;
+    expect([...detail.querySelectorAll("[data-work]")].map((x) => x.textContent)).toEqual(["infra-45 · круг 2"]);
+    fireEvent.click(detail.querySelector("[data-work]")!);
+    expect(screen.getByTestId("at").textContent).toBe("/factory/infra/t/infra-45");
+  });
+
+  it("Счёт мока — по живым работам: этап работы темы называет её тикет", async () => {
+    const f = (await waitFor(() => apiModule.api.call(factoryGet, { project: "infra" }))).factory!;
+    expect(f.stages).toEqual({ code: { build: 1 }, reconcile: { check: 1 }, judge: { do: 1 } });
+  });
+
+  it("Нажатие на узел — его связи яркие, остальное гаснет, подробности определения под схемой; второе нажатие снимает выбор", async () => {
+    open("/factory/infra/map");
+    const backup = await node("post:backup");
+    expect(document.querySelector(".fm-node.dim, .fm-node.near, [data-detail]")).toBeNull();
+    fireEvent.click(backup);
+    expect(backup.className).toContain("sel");
+    const lit = [...document.querySelectorAll<HTMLElement>(".fm-node.near")].map((x) => x.dataset.node);
+    expect(lit).toEqual(["rule:retro", "post:backup", "stage:judge/check", "stage:reconcile/check"]);
+    expect(document.querySelectorAll(".fm-node.dim").length).toBe(8 + 7 + 11 - lit.length);
+    expect([...document.querySelectorAll(".fm-edge.near")].map((x) => x.getAttribute("data-edge"))).toEqual(["give:rule:retro>post:backup", "lead:stage:judge/check>post:backup", "lead:stage:reconcile/check>post:backup"]);
+    const detail = document.querySelector<HTMLElement>('[data-detail="post:backup"]')!;
+    expect(within(detail).getByText("ведёт этапы").nextSibling!.textContent).toBe("Работа с оценкой — Оценка по рубрике; Сводящий цикл — Сверка");
+    expect(within(detail).getByText("получает от входов").nextSibling!.textContent).toBe("Недельная ретроспектива");
+    // этап: кто ведёт и куда возвращает
+    fireEvent.click(await node("stage:code/agree"));
+    const stage = document.querySelector<HTMLElement>('[data-detail="stage:code/agree"]')!;
+    expect(document.querySelector('[data-detail="post:backup"]')).toBeNull();
+    expect(within(stage).getByText("ведёт").nextSibling!.textContent).toBe("совет: Совет · Neon, Совет · Astra, Совет · Fable — нужно 2 «за»");
+    expect(within(stage).getByText("«назад» ведёт на").nextSibling!.textContent).toBe("2. Дизайн решения");
+    fireEvent.click(await node("stage:code/agree"));
+    expect(document.querySelector("[data-detail], .fm-node.sel")).toBeNull();
+  });
+
+  it("Узкий экран: столбцы друг под другом, линий между столбцами нет — связь называет строка узла; этапы цикла связаны по-прежнему", async () => {
+    phone();
+    open("/factory/infra/map");
+    const disk = await node("rule:disk"), post = await node("post:nightcheck"), stage = await node("stage:code/find");
+    expect(new Set([disk, post, stage].map((x) => x.style.left)).size).toBe(1);
+    expect(parseFloat(disk.style.top) < parseFloat(post.style.top) && parseFloat(post.style.top) < parseFloat(stage.style.top)).toBe(true);
+    expect([edges("give"), edges("lead"), edges("name"), edges("schedule")].flat()).toEqual([]);
+    expect(edges("next").length).toBe(7);
+    expect(edges("back").length).toBe(7);
+    expect(disk.querySelector(".fm-sub")!.textContent).toContain("→ Оператор");
+    // тема: знак входа и номер этапа — по имени на первый, по расписанию на пятый
+    const ways = (await node("rule:tests")).querySelector<HTMLElement>("[data-ways]")!;
+    expect(ways.textContent).toBe("Цикл кода→ 1→ 5");
+    expect([...ways.querySelectorAll("[aria-label]")].map((x) => x.getAttribute("aria-label"))).toEqual(["по имени", "по расписанию"]);
+    expect((await node("stage:code/find")).querySelector(".fm-sub")!.textContent).toBe("Разбор сбоев");
   });
 });

@@ -90,6 +90,8 @@ const SHOTS = [
   ["factory-sparse", "/factory/research"],
   ["factory-backlog", "/factory/infra/backlog"],
   ["factory-inputs", "/factory/infra/inputs"],
+  ["factory-map", "/factory/infra/map"],
+  ["factory-map-stage", "/factory/infra/map", async (p) => void (await p.locator('[data-node="stage:code/build"]').click())],
   ["factory-ticket", "/factory/infra/t/infra-41"],
   ["factory-ticket-stop", "/factory/infra/t/infra-39"],
   ["factory-new", "/factory/infra/new"],

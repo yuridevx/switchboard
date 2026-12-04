@@ -24,8 +24,8 @@
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
-  CALL_MS, canReach, checkOutcome, checkRun, type CycleDef, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
-  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
+  CALL_MS, canReach, checkOutcome, checkRun, cycleEntry, type CycleDef, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
+  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -389,7 +389,7 @@ function body(id: string, s: Stored, last: { back?: string; notes: Fresh[]; at?:
     ...(last.prev && !last.back ? ["", `Итог прошлого этапа — ${last.prev.verdict === "back" ? "вернули" : "сдан"}${last.prev.text ? `: ${last.prev.text}` : ""}`] : []),
     ...(last.back ? ["", `Вернули с замечанием: ${last.back}`] : []),
     ...(last.notes.length ? ["", pack(id, last.notes)] : []),
-    ...(at ? ["", `Это работа темы: verdict "done" сдаёт этап — работа уйдёт ${at.i + 1 < at.cycle.stages.length ? `на этап ${at.cycle.stages[at.i + 1]!.name}` : "в закрытые: этап последний"}; verdict "back" вернёт её на этап ${at.stage.back ?? at.cycle.stages[0]!.name} следующим кругом${at.i > 0 ? ` (другой, более ранний этап — "stage")` : ""}. Куски работы — дочерние тикеты (ticket_new), только на этот круг: усыпи работу до их итогов — after.`] : []),
+    ...(at ? ["", `Это работа темы: verdict "done" сдаёт этап — работа уйдёт ${at.i + 1 < at.cycle.stages.length ? `на этап ${at.cycle.stages[at.i + 1]!.name}` : "в закрытые: этап последний"}; verdict "back" вернёт её на этап ${stageBack(at.cycle, at.stage).name} следующим кругом${at.i > 0 ? ` (другой, более ранний этап — "stage")` : ""}. Куски работы — дочерние тикеты (ticket_new), только на этот круг: усыпи работу до их итогов — after.`] : []),
     "",
     `Работа кончается вердиктом — инструмент ticket_set: {"ticket":"${id}","verdict":"done","note":"что сделано"}. Вернуть с замечанием — verdict "back"; нужен человек — verdict "stop" с вопросом в note. Ждёшь чужого тикета — усыпи свой: {"ticket":"${id}","after":["номер тикета"],"note":"чего ждёшь"} — он вернётся тебе с итогом; ждёшь времени — {"ticket":"${id}","in":"40m"}.`,
   ].join("\n");
@@ -699,12 +699,10 @@ function stageOf(def: FactoryDef | null, s: Pick<Stored, "rule" | "stage">): At 
 type Step = { stage: StageDef; round: number } | { done: true } | { stop: string };
 /** «Вперёд»: следующий этап цикла, круг тот же; за последним этапом работа закрыта. */
 const ahead = (at: At, round: number): Step => (at.i + 1 < at.cycle.stages.length ? { stage: at.cycle.stages[at.i + 1]!, round } : { done: true });
-/** Этап возврата из определения; не назван — первый этап цикла. */
-const backOf = (at: At): StageDef => at.cycle.stages.find((x) => x.name === at.stage.back) ?? at.cycle.stages[0]!;
 /** «Назад»: этап возврата из определения (нет — первый) либо названный — только строго более ранний; круг + 1, круг сверх предела — «стоп». */
 function behind(at: At, round: number, named?: string): Step {
   const earlier = at.cycle.stages.slice(0, at.i);
-  const to = named === undefined ? backOf(at) : earlier.find((x) => x.name === named);
+  const to = named === undefined ? stageBack(at.cycle, at.stage) : earlier.find((x) => x.name === named);
   if (!to) throw new Refusal("bad_input", `этап возврата ${named} — не более ранний этап цикла: раньше этапа ${at.stage.name} — ${earlier.map((x) => x.name).join(", ") || "этапов нет"}`);
   return round + 1 > at.cycle.rounds ? { stop: `круг ${round + 1} сверх предела цикла — ${at.cycle.rounds}` } : { stage: to, round: round + 1 };
 }
@@ -957,10 +955,9 @@ async function found(env: Env, w: Outside, fleet: string, project: string, def: 
   }
   // тема с мерой-командой начинает с первого этапа, круг 1; тема с оценкой (последний этап — пост или совет) — с суда, круг 0:
   // первый суд и есть «до», первая находка круга не тратит
-  const stages = rule.cycle !== undefined ? def.cycles?.[rule.cycle]?.stages : undefined;
-  const judged = stages?.at(-1)?.check === undefined;
-  const first = judged ? stages?.at(-1) : stages?.[0];
-  const round = judged ? 0 : 1;
+  const entry = rule.cycle !== undefined && def.cycles?.[rule.cycle] ? cycleEntry(def.cycles[rule.cycle]!) : undefined;
+  const first = entry?.name;
+  const round = entry?.judged ? 0 : 1;
   let made = await create(env, w, fleet, project, def, { title: rule.title ?? rule.name, text: [rule.text, f.text].filter(Boolean).join("\n\n"), to: rule.to ?? null, by: f.by, key, rule: rule.name, term: null, files: f.files, stage: first?.name, round }, now);
   // работа темы входит на свой этап тем же переходом, что ведёт её дальше: исполнителя ставит он
   if (first) made = (await go(env, w, fleet, project, def, made, { stage: first, round }, { by: f.by, verdict: null, note: "" }, now)).s;
@@ -977,7 +974,7 @@ async function symptom(env: Env, w: Outside, fleet: string, project: string, def
   if (!was || !at || "why" in at || at.i === 0 || at.i !== at.cycle.stages.length - 1 || at.stage.check !== undefined) return;
   const by = postOf(def.posts, f.cause ?? f.by)?.name;
   if (by !== undefined && stagePosts(at.stage).includes(by)) return;
-  const to = backOf(at);
+  const to = stageBack(at.cycle, at.stage);
   const note = `внешний симптом на этапе ${at.stage.name}: работа возвращена на этап ${to.name}, круг тот же`;
   const { s, word } = await go(env, w, fleet, project, def, was, { stage: to, round: was.round! }, { by: FACTORY, verdict: "back", note }, now);
   await settle(env, w, fleet, project, def, was, s, word, FACTORY, note, trace);
@@ -1598,9 +1595,16 @@ export const factory: Module = {
       const top = await d.first<{ n: number; title: string; waiting: number }>(
         "SELECT w.blocker AS n, b.title, count(*) AS waiting FROM waits w JOIN tickets s ON s.n = w.n AND s.state = 'wait' JOIN tickets b ON b.n = w.blocker GROUP BY w.blocker ORDER BY waiting DESC, w.blocker LIMIT 1",
       );
+      // счёт работ по этапам — из всех открытых работ тем: цикл называет правило работы по применённому определению
+      const works = await d.all<{ rule: string; stage: string; n: number }>("SELECT t.rule, k.stage, count(*) AS n FROM works k JOIN tickets t ON t.n = k.n WHERE t.state <> 'done' AND t.rule IS NOT NULL GROUP BY t.rule, k.stage");
+      const stages: FactoryState["stages"] = {};
+      for (const x of works) {
+        const cycle = a.def.on.find((r) => r.name === x.rule)?.cycle;
+        if (cycle !== undefined) (stages[cycle] ??= {})[x.stage] = (stages[cycle]![x.stage] ?? 0) + x.n;
+      }
       const base = ruleTimers(project);
       const due = Object.fromEntries((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t.at]));
-      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
+      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, stages, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
       return { factory: state };
     }),
 

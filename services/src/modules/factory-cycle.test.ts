@@ -419,3 +419,21 @@ describe("фабрика: этап-совет, мера-оценка и внеш
     await finish(s);
   });
 });
+
+describe("фабрика: счёт работ по этапам", () => {
+  // эталон 89 — чьё: слово пользователя 4 дек. (дизайн «работа — тема одним циклом»: счёт работ по этапам отдаёт factory_get, как счёт линий)
+  it("89 · счёт работ по этапам в factory_get — из открытых работ тем: цикл → этап → число; переход меняет этап счёта, обычный тикет и закрытая работа в счёт не идут", async () => {
+    const { s } = await appliedFleet(def());
+    const stages = async () => ((await s.ask("factory.get", { project: "site" })).result as { factory: FactoryState }).factory.stages;
+    expect(await stages()).toEqual({});
+    const w = await work(s, "dups", "дубль разбора ключа в двух модулях");
+    const t = await event(s, "tests", "красный шаг сборки");
+    expect((await s.ask("ticket.new", { project: "site", to: "coders", title: "Дело без темы" })).ok).toBe(true);
+    expect(await stages()).toEqual({ work: { find: 1 }, code: { do: 1 } });
+    expect(await set(s, "dev@laptop", w, { verdict: "done", note: "причина одна" })).toMatchObject({ ok: true });
+    expect(await stages()).toEqual({ work: { build: 1 }, code: { do: 1 } });
+    expect(await s.ask("ticket.set", { ticket: t, drop: true })).toMatchObject({ ok: true });
+    expect(await stages()).toEqual({ work: { build: 1 } });
+    await finish(s);
+  });
+});
