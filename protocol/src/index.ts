@@ -16,5 +16,6 @@ export * from "./contracts/rewrite.ts";
 export * from "./contracts/machine.ts";
 export * from "./contracts/fleet.ts";
 export * from "./contracts/services.ts";
+export * from "./contracts/proxy.ts";
 export * from "./contracts/factory.ts";
 export * from "./contracts/docs.ts";

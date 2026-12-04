@@ -265,11 +265,44 @@ export const KeyRow = z.object({
   limits: z.array(Limit).optional(),
 });
 export type KeyRow = z.infer<typeof KeyRow>;
+/** Канал аккаунта в лестнице — итог правила службы: mode — режим; rank — место аккаунта в ручном порядке траты, с нуля (нет — человек его не ставил
+ *  либо аккаунт ведёт план подписок); pressure — давление: остаток канала на оставшиеся до срока часы, в неделях; behind — давление выше черты темпа:
+ *  аккаунт недобирает; until — канал сессиям закрыт: час, когда откроется, мс; 0 — час неизвестен (окно без часа сброса, вход не принят,
+ *  подписка не оплачена); поля нет — открыт; pull — час «все сюда», мс. */
+export const LadderChannel = z.object({
+  mode: ChannelMode, rank: z.number().int().nonnegative().optional(), pressure: z.number().nonnegative(), behind: z.literal(true).optional(),
+  until: z.number().nonnegative().optional(), pull: z.number().optional(),
+});
+export type LadderChannel = z.infer<typeof LadderChannel>;
+/** Аккаунт в лестнице: tail — версия значения его ключа («вход умер» относится к версии: отказ старой не закрывает новую); ok — вход принят, why — почему нет;
+ *  seenAt — свежесть окон: когда флот последний раз видел ответ аккаунта, мс (0 — не видел); led — аккаунт ведёт план подписок: его берут только сессии
+ *  проектов, подключённых к плану; channels — каналы его вида. */
+export const LadderAccount = z.object({
+  name: z.string(), kind: z.enum(KINDS), tail: z.string(), ok: z.boolean(), why: z.string().optional(), seenAt: z.number().nonnegative(), led: z.literal(true).optional(),
+  channels: z.object({ fable: LadderChannel.optional(), other: LadderChannel.optional(), gemini: LadderChannel.optional(), "3p": LadderChannel.optional() }),
+});
+export type LadderAccount = z.infer<typeof LadderAccount>;
+/** Лестница аккаунтов флота — одним ответом по всем каналам и проектам: факты, из которых машина рассаживает сессии. Считает служба ключей из окон лимитов,
+ *  режимов, ручного порядка и плана; сырых окон в ней нет. routes — к каким аккаунтам подключены проекты; at — час, на который она посчитана, мс. */
+export const Ladder = z.object({ at: z.number(), accounts: z.array(LadderAccount), routes: z.array(ProjectRoute) });
+export type Ladder = z.infer<typeof Ladder>;
+/** Лестница — только машине: её читает посредник при открытии канала с Host, по слову «изменилось» и в час ближайшего «закрыт до». */
+export const keysLadder = request("keys.ladder", {
+  owner: "keys", target: "service", machineOnly: true, reads: true,
+  input: Empty, output: Ladder,
+});
 /** Окна аккаунта от машины — из ответа Claude или из ответа Antigravity о квоте: машина сообщает их, когда числа изменились, и не реже порога свежести, пока аккаунт отвечает.
- *  Служба хранит по окну последнее по времени at; так машины не пробуют аккаунт, о котором флот уже знает свежее. Только машине. */
+ *  Служба хранит по окну последнее по времени at; так машины не пробуют аккаунт, о котором флот уже знает свежее. Только машине.
+ *  ok — окна пришли в успешном ответе аккаунта: пять часов, записанные выбранными, но в таком ответе не названные, уже не выбраны.
+ *  dead — «вход умер»: провайдер не принял значение версии tail (отказ старой версии новую не закрывает); project — проект сессии, чей это был вызов.
+ *  Ответ — свежая лестница: закрытие аккаунта машина узнаёт из ответа на своё же сообщение об отказе. */
 export const keysLimits = request("keys.limits", {
   owner: "keys", target: "service", machineOnly: true,
-  input: z.object({ name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })) }), output: Done,
+  input: z.object({
+    name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })),
+    ok: z.literal(true).optional(), dead: z.object({ tail: z.string(), project: z.string().optional() }).optional(),
+  }),
+  output: Ladder,
 });
 export const keysList = request("keys.list", {
   owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта), аккаунты Antigravity (protocol gemini) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым). order — ручной порядок траты аккаунтов; routes — к каким аккаунтам подключены проекты. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
@@ -314,6 +347,78 @@ export function findModels<T extends Offer>(words: string, offers: T[]): T[] {
     const hay = flat([o.key, o.model, o.name ?? "", o.family ?? ""].join(" "));
     return parts.every((p) => hay.includes(p));
   });
+}
+/** Факт лестницы — аккаунт в канале и проекте одной сессии: строка лестницы службы, уже отобранная под её канал и подключение её проекта.
+ *  Открыт — режим не «выключен» и until не назван. */
+export type Rung = { account: string; mode: ChannelMode; rank?: number; pressure: number; behind?: true; led?: true; until?: number };
+/** Кандидат — открытый факт с тем, что знает только машина: warm — тёплые сессии аккаунта на ней; score — квадрат давления, делённый на (1 + тёплые):
+ *  вдвое теснее — вчетверо важнее, занятый уступает свободному. */
+export type Candidate<R extends Rung = Rung> = R & { warm: number; score: number };
+/** Решение: лучший аккаунт; wait — открытых нет: когда ближайший откроется, мс. */
+export type Choice<R extends Rung = Rung> = { account?: string; candidates: Candidate<R>[]; wait?: number };
+/** Порог переноса тёплой сессии: давление того аккаунта выше в полтора раза (счёт — в STEER_GAP² раз). Без порога сессии качались бы между аккаунтами,
+ *  идущими вровень, и каждый перенос стоил бы перезаписи кэша разговора. Решение агента 1 дек., проверено моделью host/test/controller.test.ts. */
+export const STEER_GAP = 1.5;
+const SCORE_EPS = 1e-9;
+const TIER: Record<ChannelMode, number> = { off: -1, auto: 0, first: 1 };
+
+/** Кандидаты сессии: открытые факты, не пропущенные вызовом, со счётом. */
+function seated<R extends Rung>(rungs: R[], warm: Record<string, number>, skip: (name: string) => boolean): Candidate<R>[] {
+  return rungs.filter((r) => r.mode !== "off" && r.until === undefined && !skip(r.account)).map((r) => {
+    const w = warm[r.account] ?? 0;
+    return { ...r, warm: w, score: (r.pressure * r.pressure) / (1 + w) };
+  });
+}
+
+/** Стоит ли x выше y на лестнице: режим; при равном — аккаунт из ручного порядка раньше остальных, двое из него — по месту; затем счёт;
+ *  при равном счёте — аккаунт под планом подписок, затем у кого меньше тёплых. */
+function above(x: Candidate, y: Candidate): boolean {
+  if (TIER[x.mode] !== TIER[y.mode]) return TIER[x.mode] > TIER[y.mode];
+  if (x.rank !== undefined || y.rank !== undefined) return (x.rank ?? Infinity) < (y.rank ?? Infinity);
+  if (Math.abs(x.score - y.score) > SCORE_EPS) return x.score > y.score;
+  if (!x.led !== !y.led) return !!x.led;
+  return x.warm < y.warm;
+}
+const top = <R extends Rung>(list: Candidate<R>[]): Candidate<R> | undefined => list.reduce<Candidate<R> | undefined>((b, c) => (!b || above(c, b) ? c : b), undefined);
+
+/** Одно правило сравнения аккаунтов на флот: его зовут машина — с тёплыми сессиями, для рассадки, — и служба ключей — без них, для порядка строк страницы.
+ *  Вход — факты лестницы, а не окна: давление и «недобирает» считает хозяин окон.
+ *  Выбор аккаунта новой или остывшей сессии: верхний на лестнице. В счёте давление делится на (1 + тёплые сессии): занятый аккаунт уступает свободному,
+ *  и сессии, открытые разом, расходятся по аккаунтам сами. skip — аккаунты, которые этот вызов уже пробовал или машина сейчас взять не может.
+ *  Час ожидания — по всем фактам: пропущенный в этом вызове откроется тем же сбросом. */
+export function chooseAccount<R extends Rung>(rungs: R[], warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false): Choice<R> {
+  const list = seated(rungs, warm, skip);
+  const best = top(list);
+  if (best) return { account: best.account, candidates: list };
+  const times = rungs.filter((r) => r.mode !== "off" && r.until).map((r) => r.until!);
+  return { candidates: list, ...(times.length ? { wait: Math.min(...times) } : {}) };
+}
+
+/** Аккаунты в порядке лестницы — как их возьмёт новая сессия: сначала открытые, сверху вниз; за ними остальные в порядке входа. */
+export function orderAccounts(rungs: Rung[], warm: Record<string, number> = {}): string[] {
+  const open = seated(rungs, warm, () => false).sort((x, y) => (above(x, y) ? -1 : above(y, x) ? 1 : 0)).map((c) => c.account);
+  return [...open, ...rungs.map((r) => r.account).filter((n) => !open.includes(n))];
+}
+
+/** Контроллер: куда перевести тёплую сессию с аккаунта bound — или никуда. Сессия уходит вверх по лестнице и никогда вниз:
+ *  на аккаунт с режимом выше; при том же режиме — на стоящий выше в ручном порядке либо на недобирающий, чей счёт больше в STEER_GAP² раз.
+ *  Счёт тот же, что у выбора новой сессии: иначе выбор расселял бы сессии, а перенос сгонял обратно.
+ *  На аккаунт, который идёт по темпу, сессию не переводят: его лимит не сгорит и так, а перенос стоит перезаписи кэша.
+ *  Толпой на один аккаунт сессии не уйдут: каждая перенесённая занимает его в счёте, и следующей он уже не так выгоден.
+ *  Ответ — аккаунт и причина словами для строки истории. */
+export function steerAccount(rungs: Rung[], bound: string, warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false): { account: string; why: string } | undefined {
+  const list = seated(rungs, warm, skip);
+  const me = list.find((c) => c.account === bound);
+  if (!me) return undefined;
+  const better = (x: Candidate): string | undefined => {
+    if (TIER[x.mode] !== TIER[me.mode]) return TIER[x.mode] > TIER[me.mode] ? "режим «первым»" : undefined;
+    if (x.rank !== undefined && me.rank !== undefined) return x.rank < me.rank ? "выше в порядке траты" : undefined;
+    // сессия стоит в ручном порядке, тот аккаунт — нет: он ниже
+    if (me.rank !== undefined) return undefined;
+    return x.behind && x.score > STEER_GAP * STEER_GAP * me.score + SCORE_EPS ? "давление выше" : undefined;
+  };
+  const to = top(list.filter((c) => c.account !== bound && better(c)));
+  return to ? { account: to.account, why: better(to)! } : undefined;
 }
 /** probe — проба: ничего не удаляет, отвечает, какие сессии сейчас идут на ключе. */
 export const keysRemove = request("keys.remove", {

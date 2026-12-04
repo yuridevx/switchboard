@@ -1,8 +1,9 @@
 // Договор — это код: запрос описан один раз, со схемой ввода и ответа. Им пользуются страница, Host, службы, сервер MCP и скрипты.
 import { z } from "zod";
 
-/** Куда идёт запрос: сессии, машине (Host), keeper машины, службе или объекту флота. */
-export type Target = "session" | "machine" | "keeper" | "service" | "fleet";
+/** Куда идёт запрос: сессии, машине (Host), keeper машины, службе, объекту флота или посреднику машины — proxy: такой запрос шлёт только Host
+ *  по местному каналу, через вход служб он не ходит. */
+export type Target = "session" | "machine" | "keeper" | "service" | "fleet" | "proxy";
 
 export interface RequestDef<I = unknown, O = unknown> {
   kind: "request";
