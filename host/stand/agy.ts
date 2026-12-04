@@ -132,6 +132,14 @@ export class FakeAgy extends FakeHeld {
     this.reply(id, { stopReason, ...(usage ? { usage } : {}) });
   }
 
+  /** Ход кончился ошибкой: на идущий session/prompt — ошибка JSON-RPC. */
+  crash(message: string): void {
+    if (this.turn === undefined) throw new Error(`${this.id}: хода нет — завершать нечего`);
+    const id = this.turn;
+    this.turn = undefined;
+    this.fail(id, -32603, message);
+  }
+
   /** Ответить на все session/set_model, на которые процесс молчал. */
   releaseModel(): void {
     for (const id of this.heldModel.splice(0)) this.reply(id, {});
