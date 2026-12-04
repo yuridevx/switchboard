@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ok, type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
-import { placePage } from "./sites/contract.ts";
+import { dropPage, placePage } from "./sites/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
 
 const A = "a".repeat(64), B = "b".repeat(64), C = "c".repeat(64);
@@ -328,6 +328,18 @@ describe("сайты: база и панель", () => {
     await page(s, url, "/_sb/submit", {});
     const last = (await tickets()).find((t) => t.text?.includes("Теперь шаг на месте."))!;
     expect(last.to).toBe(CODER);
+  });
+
+  // чьё: факт — коробка, прогон 47360088542: два первых doc_put проекта шли разом, второй падал на UNIQUE sites.name
+  it("две первые страницы одного проекта разом: адрес один, обе положены, обе в списке сайта; третья и удаление разом — тоже без потерь", async () => {
+    const s = await fleet();
+    const place = (path: string, hash: string, by = CS) => placePage(s.env, s.fleet, { name: "docs-site", project: "site", path, hash, size: 14, by });
+    await Promise.all([place("plan.html", A), place("dodge.html", B, CODER)]);
+    const url = ((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url;
+    expect([(await page(s, url, "/plan.html")).status, (await page(s, url, "/dodge.html")).status]).toEqual([200, 200]);
+    // адрес уже есть: добавка и удаление страниц разом не теряют друг друга
+    await Promise.all([place("flow.html", C), dropPage(s.env, s.fleet, "docs-site", "plan.html"), place("roll.html", A)]);
+    expect(await Promise.all(["plan", "dodge", "flow", "roll"].map(async (p) => (await page(s, url, `/${p}.html`)).status))).toEqual([404, 200, 200, 200]);
   });
 
   // чьё: слово пользователя 2 дек. — жёлтая метка «прочитал» и клавиша A в документах сняты; 3 дек. — «Да» секции «Жёлтого на

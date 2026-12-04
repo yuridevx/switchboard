@@ -165,31 +165,48 @@ export async function published(env: Env, fleet: string, name: string): Promise<
   return rec ? { url: `https://${row!.label}${env.SITES_HOST}/`, site: await rec.json<Site>() } : null;
 }
 
-/** Поставить страницу документа на адрес проекта — вход для службы документов. Адреса ещё нет — заводится: имя называет служба
- *  документов, адрес с секретом выдаётся здесь. Остальные страницы адреса не трогаются. by — сессия, положившая версию. */
-export async function placePage(env: Env, fleet: string, i: { name: string; project: string; path: string; hash: string; size: number; by: string }): Promise<void> {
-  const db = names(env, fleet);
-  let label = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))?.label;
-  const rec = label ? await env.FILES.get(siteKey(label)) : null;
-  const site: Site = rec ? await rec.json<Site>() : { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: false, files: {} };
-  site.files[i.path] = { hash: i.hash, size: i.size, by: i.by };
-  // у страницы документа меток «просмотрено» нет: слово человека о ней — «да» у секции или комментарий (слово пользователя 2 дек.)
-  site.marks = false;
-  if (!label) {
-    label = `${i.name}-${secret()}`;
-    await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
+/** Сколько раз правка записи сайта перечитывает запись, которую успел сменить сосед: у операции есть предел. */
+const REVISE_MAX = 5;
+
+/** Правка записи сайта под адресом: запись кладётся, только если с прочтения её никто не сменил (условная запись хранилища), иначе правка
+ *  идёт заново по свежей записи — страницы, положенные разом, не теряют друг друга. change вернула null — править нечего. */
+async function revise(env: Env, label: string, change: (was: Site | null) => Site | null): Promise<void> {
+  for (let n = 0; n < REVISE_MAX; n++) {
+    const rec = await env.FILES.get(siteKey(label));
+    const next = change(rec ? await rec.json<Site>() : null);
+    if (!next) return;
+    const only = rec ? { etagMatches: rec.etag } : new Headers({ "if-none-match": "*" });
+    if (await env.FILES.put(siteKey(label), JSON.stringify(next), { httpMetadata: { contentType: "application/json" }, onlyIf: only })) return;
   }
-  await env.FILES.put(siteKey(label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" } });
+  throw new Refusal("busy", `запись сайта ${label} меняют разом: ${REVISE_MAX} попыток правки не прошли — повторите`);
+}
+
+/** Поставить страницу документа на адрес проекта — вход для службы документов. Адреса ещё нет — заводится: имя называет служба
+ *  документов, адрес с секретом выдаётся здесь, одной пачкой записей — у двух первых страниц проекта, положенных разом, адрес один.
+ *  Остальные страницы адреса не трогаются. by — сессия, положившая версию. */
+export async function placePage(env: Env, fleet: string, i: { name: string; project: string; path: string; hash: string; size: number; by: string }): Promise<void> {
+  const rows = await names(env, fleet).batch([
+    ["INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT (name) DO NOTHING", i.name, `${i.name}-${secret()}`],
+    ["SELECT label FROM sites WHERE name = ?", i.name],
+  ]);
+  await revise(env, rows[1]![0]!.label as string, (was) => {
+    const site: Site = was ?? { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: false, files: {} };
+    site.files[i.path] = { hash: i.hash, size: i.size, by: i.by };
+    // у страницы документа меток «просмотрено» нет: слово человека о ней — «да» у секции или комментарий (слово пользователя 2 дек.)
+    site.marks = false;
+    return site;
+  });
 }
 
 /** Убрать страницу документа с адреса проекта. Адреса или страницы нет — убирать нечего. */
 export async function dropPage(env: Env, fleet: string, name: string, path: string): Promise<void> {
   const row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", name);
-  const rec = row ? await env.FILES.get(siteKey(row.label)) : null;
-  if (!rec) return;
-  const site = await rec.json<Site>();
-  delete site.files[path];
-  await env.FILES.put(siteKey(row!.label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" } });
+  if (!row) return;
+  await revise(env, row.label, (site) => {
+    if (!site?.files[path]) return null;
+    delete site.files[path];
+    return site;
+  });
 }
 
 /** Запрос на адрес сайта: файлы сайта, скрипт панели, база и отправка комментариев. Адрес не сайта — null: запрос идёт дальше по входу служб. */
