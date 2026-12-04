@@ -596,17 +596,23 @@ export class Kernel {
 
   // ───────────────────────── сессии ─────────────────────────
 
+  /** Проверка и заполнение ключей документа у модуля — с пределом вклада и старта: не вернулся — отказ словом. Применение правки (applied)
+   *  сюда не входит: смена модели у живого процесса ждёт его 30 с своим пределом и сама возвращает прежнее (эталон 24). */
+  bounded<T>(m: Module, what: string, fn: () => T | Promise<T>): Promise<T> {
+    return within(Promise.resolve().then(fn), MODULE_MS, `${m.name}: ${what} не вернулся за ${MODULE_MS / 1000} с`, this.clock);
+  }
+
   /** Ключи документа проверяют их хозяева: негодное значение — отказ словом хозяина. */
   async checkSpec(patch: Record<string, unknown>, s: Session | null): Promise<void> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
       const owner = this.specOwners.get(key);
       if (!owner) throw new Refusal("bad_spec", `ключ ${key}: хозяина нет на этой машине`);
-      await owner.spec![key]!(value, s ? s.facade(owner) : null);
+      await this.bounded(owner, `spec.${key}`, () => owner.spec![key]!(value, s ? s.facade(owner) : null));
     }
     const whole = { ...s?.rec.spec, ...patch } as Spec;
     const keys = Object.keys(patch).filter((key) => patch[key] !== undefined);
-    for (const m of this.mods) await m.doc?.(whole, keys);
+    for (const m of this.mods) if (m.doc) await this.bounded(m, "doc", () => m.doc!(whole, keys));
   }
 
   /** Движок, который ведёт харнес сессии с таким документом: аккаунты Antigravity — agy, остальные провайдеры — Claude Code. */
@@ -692,7 +698,8 @@ export class Kernel {
       let parent: Promise<Spec | undefined> | undefined;
       for (const [key, owner] of this.specOwners) {
         if ((spec as Record<string, unknown>)[key] !== undefined || !owner.fill?.[key]) continue;
-        const value = await owner.fill[key]!(spec, await (parent ??= o.parent?.() ?? Promise.resolve(undefined)));
+        const from = await (parent ??= o.parent?.() ?? Promise.resolve(undefined));
+        const value = await this.bounded(owner, `fill.${key}`, () => owner.fill![key]!(spec, from));
         if (value !== undefined) (spec as Record<string, unknown>)[key] = value;
       }
       await this.checkSpec(spec as Record<string, unknown>, null);
