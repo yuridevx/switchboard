@@ -398,7 +398,9 @@ export class Session {
       this.past = undefined;
       this.save();
       this.launched = start;
-      k.log.info("launch", { callsign: this.callsign, start, sdk: rec.sdk, sessionId: rec.sessionId });
+      // ms — сколько запуск занял цикл событий Host: всё это время он не обслуживал сокеты
+      const began = performance.now();
+      const launched = () => k.log.info("launch", { callsign: this.callsign, start, sdk: rec.sdk, sessionId: rec.sessionId, ms: Math.round(performance.now() - began) });
       let open!: () => void;
       const opened = new Promise<void>((r) => (open = r));
       const run: Run = { n, kind, wire: null as never, opened, open, ready: false, print: parts.print, handed: new Set() };
@@ -426,8 +428,10 @@ export class Session {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
         run.dead = true;
         run.held?.destroy();
+        launched();
         return this.crashed({ code: null, signal: null, stderr: (e as Error).message }, false);
       }
+      launched();
       this.run = run;
       run.read = (async () => {
         try {
@@ -587,7 +591,7 @@ export class Session {
       if (kind === "attach" || parts.conflicts.length || this.building !== n) return;
       await this.k.snapshot().catch((e: Error & { why?: string }) => Promise.reject(new Error(`посредник не принял сессию: ${e.why ?? e.message}`)));
     };
-    Promise.all([given ?? this.k.parts(this), this.plan(kind)]).then(async (got) => (await known(got[0]), got)).then(
+    Promise.all([given ?? this.k.parts(this), this.plan(kind)]).then(async (got) => (await known(got[0]), await this.k.turn(), got)).then(
       ([parts, start]) => this.post({ t: "built", n, kind, parts, start }),
       (e: Error) => this.post({ t: "unbuilt", n, why: e.message }),
     );
@@ -927,6 +931,7 @@ export class Session {
 
   private apply(run: Run, step: Step): void {
     if (step.conversation && step.conversation !== this.rec.sessionId) {
+      const was = [this.rec.sessionId, this.rec.fork];
       this.rec.sessionId = step.conversation;
       this.rec.upto = undefined;
       // харнес ведёт другой свой разговор: источник копии к нему не относится — запуск до первого хода начнёт его пустым, а не копией снова
@@ -934,6 +939,8 @@ export class Session {
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
       if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
       this.save();
+      // прежний разговор и источник копии эта сессия больше не называет: их память уходит, если не называет и никто другой
+      for (const id of was) if (id) this.k.release(id, this.rec.spec, this.callsign);
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
     if (this.rec.upto && step.moved) {

@@ -5,16 +5,16 @@
 /* раскладка: сверху вся система одной схемой; ниже — файл изнутри и текст для агента из него, путь «положить / взять», чьи страницы на сайте, «Да на все», доказательства, перенос, эталоны картинками, развилки, гейт, порядок */
 :root {
   --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
-  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7; --chg: #fff3b0;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7;
   --lock: #2f4fa8; --lock-soft: #e3e9f8; --ask: #a86a00; --ask-soft: #fbefd2; --fail: #c0392b; --fail-soft: #f9e2df;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
-  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26;
   --lock: #8fa8f0; --lock-soft: #222c4a; --ask: #f0b040; --ask-soft: #3a2c12; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
-  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26;
   --lock: #8fa8f0; --lock-soft: #222c4a; --ask: #f0b040; --ask-soft: #3a2c12; --fail: #ef8a80; --fail-soft: #43201d; color-scheme: dark }
 body { background: var(--bg); color: var(--fg); font: 15px/1.5 Inter, system-ui, sans-serif; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 96px; }
 main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
@@ -26,7 +26,6 @@ h3 { margin: 0; font: 600 14px Inter, sans-serif; }
 section { display: flex; flex-direction: column; gap: 14px; border-radius: 14px; scroll-margin-top: 16px; padding: 14px; margin: -14px; }
 section.read > h2::after { content: " ✓ прочитал"; font: 500 12px Inter, sans-serif; color: var(--accent); }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
-.chg { background: var(--chg); border-radius: 4px; }
 .say { border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 10px 10px 0; padding: 10px 14px; min-height: 44px; }
 .say b { font-weight: 600; }
 .say pre { margin: 8px 0 0; }
@@ -193,7 +192,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       <button class="ar" data-i="p-a3">→</button>
       <button data-i="p-check">Система<small>шапка · замок · части</small></button>
       <button class="ar" data-i="p-a4">→</button>
-      <button data-i="p-rev">Версия 4<small><span class="chg" data-chg="arch-ver">хэш файла · страница на сайте · журнал</span></small></button>
+      <button data-i="p-rev">Версия 4<small><span>хэш файла · страница на сайте · журнал</span></small></button>
     </div>
   </div>
   <div class="card">
@@ -210,7 +209,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на шаг или стрелку.</div>
 </section>
 
-<section id="word" data-block class="chg" data-chg="u-word">
+<section id="word" data-block>
   <h2>Закреплённое меняет сессия — по вашему слову</h2>
   <div class="card">
     <div class="rail">
@@ -220,14 +219,14 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       <button class="ar" data-i="v-a2">→</button>
       <button class="new" data-i="v-put">положить «по слову»</button>
       <button class="ar" data-i="v-a3">→</button>
-      <button data-i="v-host">Компьютер сессии<small><span class="chg" data-chg="arch3-word-host">в ходе есть ваше сообщение?</span></small></button>
+      <button data-i="v-host">Компьютер сессии<small><span>в ходе есть ваше сообщение?</span></small></button>
       <button class="ar" data-i="v-a4">→</button>
       <button data-i="v-done">🔒 изменено<small>в журнале — ваши слова из сообщения</small></button>
     </div>
   </div>
   <div class="lanes">
     <div class="card lane">
-      <h3><span class="chg" data-chg="arch3-word-none">В ходе нет вашего сообщения</span></h3>
+      <h3><span>В ходе нет вашего сообщения</span></h3>
       <div class="rail">
         <button data-i="v-tick">тикет или другая сессия</button>
         <button class="ar" data-i="v-b1">→</button>
@@ -245,7 +244,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       </div>
     </div>
   </div>
-  <div class="card lane chg" data-chg="arch3-word-mid">
+  <div class="card lane">
     <h3>Сообщение посреди работы — тоже слово</h3>
     <div class="rail">
       <button data-i="v3-busy">сессия занята<small>ход начат тикетом</small></button>
@@ -260,7 +259,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на шаг или стрелку.</div>
 </section>
 
-<section id="repo" data-block class="chg" data-chg="u-repo">
+<section id="repo" data-block>
   <h2>Ссылка на код</h2>
   <div class="card">
     <div class="rail">
@@ -270,13 +269,13 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       <button class="ar" data-i="r-a2">→</button>
       <button data-i="r-store">связь в системе<small>рядом со ссылками на документ и место</small></button>
       <button class="ar" data-i="r-a3">→</button>
-      <button data-i="r-ask">«кто говорит об этом коде»<small><span class="chg" data-chg="arch2-code-ask">вопрос той же строкой, что в ссылке</span></small></button>
+      <button data-i="r-ask">«кто говорит об этом коде»<small><span>вопрос той же строкой, что в ссылке</span></small></button>
     </div>
   </div>
   <div class="say">Нажми на шаг.</div>
 </section>
 
-<section id="watch" data-block class="chg" data-chg="u-watch">
+<section id="watch" data-block>
   <h2>Подписка и оповещения</h2>
   <div class="lanes">
     <div class="card lane">
@@ -286,7 +285,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
         <button class="ar" data-i="w-a1">→</button>
         <button class="new" data-i="w-call">один вызов<small>подписать · снять · статус</small></button>
         <button class="ar" data-i="w-a2">→</button>
-        <button data-i="w-list">подписки сессии<small>документ или место; пока жива сессия<span class="chg" data-chg="arch2-watch-local"> · отвечает её компьютер</span></small></button>
+        <button data-i="w-list">подписки сессии<small>документ или место; пока жива сессия<span> · отвечает её компьютер</span></small></button>
       </div>
     </div>
     <div class="card lane">
@@ -304,7 +303,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       <button class="ar" data-i="e-a1">→</button>
       <button data-i="e-sig">«изменилось»<small>сигнал флота, без данных</small></button>
       <button class="ar" data-i="e-a2">→</button>
-      <button data-i="e-host">Компьютер сессии<small><span class="chg" data-chg="arch2-cursor">что нового после строки журнала</span></small></button>
+      <button data-i="e-host">Компьютер сессии<small><span>что нового после строки журнала</span></small></button>
       <button class="ar" data-i="e-a3">→</button>
       <button class="new" data-i="e-note">заметка в ход<small>в начале хода и после пачки инструментов</small></button>
     </div>
@@ -312,7 +311,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на шаг или стрелку.</div>
 </section>
 
-<section id="brief" data-block class="chg" data-chg="u-brief">
+<section id="brief" data-block>
   <h2>Что сессия знает о документах</h2>
   <div class="two">
     <div class="file">
@@ -322,7 +321,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       <button class="band ask" data-i="b-note">Заметки об изменениях<small>в ход · по подпискам</small></button>
     </div>
     <div class="agent">
-      <div class="rail chg" data-chg="arch3-brief-owner">
+      <div class="rail">
         <button data-i="b3-text">один текст описания<small>в договоре документов, рядом с описаниями инструментов</small></button>
         <button class="ar" data-i="b3-a1">→</button>
         <button data-i="b3-host">компьютер сессии<small>добавка к системному промпту</small></button>
@@ -345,7 +344,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на слой или строку.</div>
 </section>
 
-<section id="prompt" data-block class="chg" data-chg="u-prompt">
+<section id="prompt" data-block>
   <h2>Тексты для сильных моделей</h2>
   <div class="grid">
     <button class="card tile" data-i="z-reason"><b>причина и место</b><span>закреплённое приходит со словами человека и местом, где действует, а не голым запретом</span></button>
@@ -369,7 +368,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на правило или шаг.</div>
 </section>
 
-<section id="write" data-block class="chg" data-chg="u-write">
+<section id="write" data-block>
   <h2>Агенты пишут документы по тем же правилам</h2>
   <div class="card">
     <div class="rail">
@@ -403,7 +402,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       <button data-i="h-s6">закрепить без причины</button>
     </div>
   </div>
-  <div class="card lane chg" data-chg="u-doctor">
+  <div class="card lane">
     <h3>Доктор документов — свой проход, скилом фабрики</h3>
     <div class="rail">
       <button data-i="o-scope">место проекта<small>по тикету сверки</small></button>
@@ -421,7 +420,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на слой, правило или признак.</div>
 </section>
 
-<section id="check" data-block class="chg" data-chg="u-check2">
+<section id="check" data-block>
   <h2>Проверка страницы: три ступени</h2>
   <div class="card dia">
     <svg viewBox="0 0 1000 250" role="img" aria-label="Три ступени: механика системы, классификация малой моделью, доктор сильной модели; малая модель только запускает сильную">
@@ -477,7 +476,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на ступень, проверку, правило или карточку.</div>
 </section>
 
-<section id="runner" data-block class="chg" data-chg="u-runner2">
+<section id="runner" data-block>
   <h2>Проверяющий: ведущий и тень</h2>
   <div class="card dia">
     <svg viewBox="0 0 1000 310" role="img" aria-label="Проверяющий: задание ведущему и теневым исполнителям, одна форма ответа, фабрика действует только по ведущему, доктор и эталонный набор дают правду для сравнения">
@@ -509,7 +508,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   <div class="say">Нажми на блок, стрелку или карточку.</div>
 </section>
 
-<section id="site" data-block class="chg" data-chg="u-site">
+<section id="site" data-block>
   <h2>Адрес документов заводит система</h2>
   <div class="lanes">
     <div class="card lane">
@@ -540,7 +539,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     </div>
   </div>
   <div class="lanes">
-    <div class="card lane chg" data-chg="arch2-site-who">
+    <div class="card lane">
       <h3>Комментарий со страницы</h3>
       <div class="rail">
         <button data-i="c-put">«поставить страницу»<small>имя · хэш · проект · кто положил</small></button>
@@ -550,7 +549,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
         <button data-i="c-tick">тикет автору версии<small>комментарии этой страницы</small></button>
       </div>
     </div>
-    <div class="card lane chg" data-chg="arch2-site-addr">
+    <div class="card lane">
       <h3>Кто называет адрес</h3>
       <div class="rail">
         <button data-i="q-docs">Система документов<small>одна знает имя адреса</small></button>
@@ -593,10 +592,10 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     <button class="card tile" data-i="x-cover"><b>72 %</b><span>чисел дизайна видно на его странице — остальное нужно агенту текстом</span></button>
     <button class="card tile" data-i="x-size"><b>4,7 МБ</b><span>рабочего текста дизайнов в 26 файлах репозитория</span></button>
     <button class="card tile" data-i="x-cut"><b>40 тыс. знаков</b><span>после этого текст в вызове обрывался</span></button>
-    <button class="card tile chg" data-chg="u-x-batch" data-i="x-batch"><b>2 из 2</b><span>заметок хука посреди хода дошли до модели — опыт на SDK флота</span></button>
-    <button class="card tile chg" data-chg="u-x-limit" data-i="x-limit"><b>14 008 &gt; 10 000</b><span>оглавление PoE2 длиннее предела добавки: до модели сейчас доходит только начало</span></button>
-    <button class="card tile chg" data-chg="u-x-mem" data-i="x-mem"><b>родная память</b><span>индекс в 13,9 тыс. знаков доходит целиком, но правку посреди разговора не подхватывает</span></button>
-    <button class="card tile chg" data-chg="u-x-pages" data-i="x-pages"><b>27,8 тыс. знаков</b><span>оглавление тремя добавками одного хука дошло до модели целиком; после сжатия — тоже</span></button>
+    <button class="card tile" data-i="x-batch"><b>2 из 2</b><span>заметок хука посреди хода дошли до модели — опыт на SDK флота</span></button>
+    <button class="card tile" data-i="x-limit"><b>14 008 &gt; 10 000</b><span>оглавление PoE2 длиннее предела добавки: до модели сейчас доходит только начало</span></button>
+    <button class="card tile" data-i="x-mem"><b>родная память</b><span>индекс в 13,9 тыс. знаков доходит целиком, но правку посреди разговора не подхватывает</span></button>
+    <button class="card tile" data-i="x-pages"><b>27,8 тыс. знаков</b><span>оглавление тремя добавками одного хука дошло до модели целиком; после сжатия — тоже</span></button>
     <button class="card tile" data-i="x-exp"><b>31 из 31</b><span>частей прочитано из настоящих страниц за 0,1–0,2 с</span></button>
   </div>
   <div class="say">Нажми на число.</div>
@@ -629,35 +628,35 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     <div class="card et"><h3>4 · Замок по элементу <small>чьё: код</small></h3><div class="flow"><span>элемента 🔒 нет</span><i>→</i><span class="no">отказ: закреплённое пропало</span></div></div>
     <div class="card et"><h3>5 · Замена — предложением <small>чьё: код</small></h3><div class="flow"><span>новый элемент «вместо 🔒»</span><i>→</i><span class="ok">🟡 ждёт слова, 🔒 стоит</span></div></div>
     <div class="card et"><h3>6 · Взять <small>слово</small></h3><div class="flow"><span>взять</span><i>→</i><span class="ok">файл байт в байт тот же</span></div></div>
-    <div class="card et"><h3>7 · Мимо не положить <small>слово</small></h3><div class="flow"><span class="chg" data-chg="u-et7">выкладка папкой на адрес документов</span><i>→</i><span class="no">отказ: имя занято</span></div></div>
+    <div class="card et"><h3>7 · Мимо не положить <small>слово</small></h3><div class="flow"><span>выкладка папкой на адрес документов</span><i>→</i><span class="no">отказ: имя занято</span></div></div>
     <div class="card et"><h3>8 · Поиск по тексту <small>слово</small></h3><div class="flow"><span>слово из рабочего текста</span><i>→</i><span class="ok">документ найден</span></div></div>
     <div class="card et"><h3>9 · Шапка <small>факт</small></h3><div class="flow"><span>нет места или вида</span><i>→</i><span class="no">отказ: шапка не полна</span></div></div>
     <div class="card et"><h3>10 · Да на все <small>слово</small></h3><div class="flow"><span>10 ждут слова</span><i>→</i><span>одно нажатие</span><i>→</i><span class="ok">10 «да» собраны</span></div></div>
-    <div class="card et chg" data-chg="u-et11"><h3>11 · Подписка <small>слово</small></h3><div class="flow"><span>подписать место</span><i>→</i><span>перезапуск</span><i>→</i><span class="ok">статус: место в списке</span></div></div>
-    <div class="card et chg" data-chg="u-et12"><h3>12 · Оповещение в ход <small>слово</small></h3><div class="flow"><span>подписана · документ положил другой</span><i>→</i><span class="ok">одна заметка в следующем ходе</span></div></div>
-    <div class="card et chg" data-chg="u-et13"><h3>13 · Без подписки тихо <small>слово</small></h3><div class="flow"><span>не подписана · вид обычный</span><i>→</i><span class="ok">заметки нет</span></div></div>
-    <div class="card et chg" data-chg="u-et14"><h3>14 · Всем <small>слово</small></h3><div class="flow"><span>вид «всем» · подписок нет</span><i>→</i><span class="ok">заметка есть</span></div></div>
-    <div class="card et chg" data-chg="u-et15"><h3>15 · Ссылка на код <small>слово</small></h3><div class="flow"><span>документ → репозиторий · путь</span><i>→</i><span>вопрос по файлу в этой папке</span><i>→</i><span class="ok">документ найден</span></div></div>
-    <div class="card et chg" data-chg="u-et16"><h3>16 · Описание <small>слово</small></h3><div class="flow"><span>сессия флота</span><i>→</i><span class="ok">в системном промпте раздел «Документы проекта»</span></div></div>
-    <div class="card et chg" data-chg="u-et17"><h3>17 · Адрес сам <small>факт</small></h3><div class="flow"><span>устав без сайта · первый документ</span><i>→</i><span class="ok">страница открывается</span></div></div>
-    <div class="card et chg" data-chg="arch2-et18"><h3>18 · Комментарий автору версии <small>чьё: код</small></h3><div class="flow"><span>комментарий на странице документа</span><i>→</i><span class="ok">тикет сессии, положившей версию</span></div></div>
-    <div class="card et chg" data-chg="u-et19"><h3>19 · По слову <small>слово</small></h3><div class="flow"><span><span class="chg" data-chg="arch3-et19">ход начат тикетом · посреди хода взято сообщение человека</span> · слова 🔒 изменены · пометка «по слову»</span><i>→</i><span class="ok">🔒 новое, в журнале слова человека</span></div></div>
-    <div class="card et chg" data-chg="u-et20"><h3>20 · Не по слову <small>слово</small></h3><div class="flow"><span><span class="chg" data-chg="arch3-et20">в ходе только тикет</span> · пометка «по слову»</span><i>→</i><span class="no">отказ: слова человека нет</span></div></div>
-    <div class="card et chg" data-chg="u-et21"><h3>21 · Заметка посреди хода <small>факт</small></h3><div class="flow"><span>подписана · идёт пачка инструментов</span><i>→</i><span class="ok">заметка до следующего шага модели</span></div></div>
-    <div class="card et chg" data-chg="u-et22"><h3>22 · Оглавление страницами <small>факт</small></h3><div class="flow"><span>оглавление 25 тыс. знаков</span><i>→</i><span>три добавки, каждая ≤ 10 000</span><i>→</i><span class="ok">последняя строка дошла до модели</span></div></div>
-    <div class="card et chg" data-chg="u-et23"><h3>23 · Место и слова <small>слово</small></h3><div class="flow"><span>закреплённая часть в оглавлении</span><i>→</i><span class="ok">с местом действия и словами человека</span></div></div>
-    <div class="card et chg" data-chg="u-et24"><h3>24 · Признак назван <small>слово</small></h3><div class="flow"><span>часть со словом «НИКОГДА» капсом</span><i>→</i><span class="ok">положено, в ответе замечание</span></div></div>
-    <div class="card et chg" data-chg="u-et25"><h3>25 · Чисто — тихо <small>слово</small></h3><div class="flow"><span>документ без признаков</span><i>→</i><span class="ok">замечаний нет</span></div></div>
-    <div class="card et chg" data-chg="u-et26"><h3>26 · Механика страницы <small>слово</small></h3><div class="flow"><span>рисунок шириной 980 · ссылка в никуда</span><i>→</i><span class="ok">положено, два замечания</span></div></div>
-    <div class="card et chg" data-chg="u-et27"><h3>27 · Событие «положен» <small><span class="chg" data-chg="arch3-et27">чьё: код</span></small></h3><div class="flow"><span>два документа положены подряд</span><i>→</i><span class="ok">один тикет посту из устава, в нём оба</span></div></div>
-    <div class="card et chg" data-chg="u-et28"><h3>28 · Малая запускает сильную <small>слово</small></h3><div class="flow"><span>ведущий: «не соблюдено»</span><i>→</i><span class="ok">тикет доктору</span><span>ведущий: всё соблюдено</span><i>→</i><span class="ok">ничего</span></div></div>
-    <div class="card et chg" data-chg="u-et29"><h3>29 · Одна форма ответа <small>слово</small></h3><div class="flow"><span>ответ сессии · ответ решателя</span><i>→</i><span class="ok">одинаковые строки журнала</span></div></div>
-    <div class="card et chg" data-chg="u-et30"><h3>30 · Тень молчит <small>слово</small></h3><div class="flow"><span>тень: «не соблюдено», ведущий: «соблюдено»</span><i>→</i><span class="ok">строка журнала есть, тикета доктору нет</span></div></div>
-    <div class="card et chg" data-chg="u-et31"><h3>31 · Прогон по эталону <small>слово</small></h3><div class="flow"><span>набор из 3 частей · исполнитель-подделка</span><i>→</i><span class="ok">согласие 2 из 3, доктор не запущен</span></div></div>
+    <div class="card et"><h3>11 · Подписка <small>слово</small></h3><div class="flow"><span>подписать место</span><i>→</i><span>перезапуск</span><i>→</i><span class="ok">статус: место в списке</span></div></div>
+    <div class="card et"><h3>12 · Оповещение в ход <small>слово</small></h3><div class="flow"><span>подписана · документ положил другой</span><i>→</i><span class="ok">одна заметка в следующем ходе</span></div></div>
+    <div class="card et"><h3>13 · Без подписки тихо <small>слово</small></h3><div class="flow"><span>не подписана · вид обычный</span><i>→</i><span class="ok">заметки нет</span></div></div>
+    <div class="card et"><h3>14 · Всем <small>слово</small></h3><div class="flow"><span>вид «всем» · подписок нет</span><i>→</i><span class="ok">заметка есть</span></div></div>
+    <div class="card et"><h3>15 · Ссылка на код <small>слово</small></h3><div class="flow"><span>документ → репозиторий · путь</span><i>→</i><span>вопрос по файлу в этой папке</span><i>→</i><span class="ok">документ найден</span></div></div>
+    <div class="card et"><h3>16 · Описание <small>слово</small></h3><div class="flow"><span>сессия флота</span><i>→</i><span class="ok">в системном промпте раздел «Документы проекта»</span></div></div>
+    <div class="card et"><h3>17 · Адрес сам <small>факт</small></h3><div class="flow"><span>устав без сайта · первый документ</span><i>→</i><span class="ok">страница открывается</span></div></div>
+    <div class="card et"><h3>18 · Комментарий автору версии <small>чьё: код</small></h3><div class="flow"><span>комментарий на странице документа</span><i>→</i><span class="ok">тикет сессии, положившей версию</span></div></div>
+    <div class="card et"><h3>19 · По слову <small>слово</small></h3><div class="flow"><span><span>ход начат тикетом · посреди хода взято сообщение человека</span> · слова 🔒 изменены · пометка «по слову»</span><i>→</i><span class="ok">🔒 новое, в журнале слова человека</span></div></div>
+    <div class="card et"><h3>20 · Не по слову <small>слово</small></h3><div class="flow"><span><span>в ходе только тикет</span> · пометка «по слову»</span><i>→</i><span class="no">отказ: слова человека нет</span></div></div>
+    <div class="card et"><h3>21 · Заметка посреди хода <small>факт</small></h3><div class="flow"><span>подписана · идёт пачка инструментов</span><i>→</i><span class="ok">заметка до следующего шага модели</span></div></div>
+    <div class="card et"><h3>22 · Оглавление страницами <small>факт</small></h3><div class="flow"><span>оглавление 25 тыс. знаков</span><i>→</i><span>три добавки, каждая ≤ 10 000</span><i>→</i><span class="ok">последняя строка дошла до модели</span></div></div>
+    <div class="card et"><h3>23 · Место и слова <small>слово</small></h3><div class="flow"><span>закреплённая часть в оглавлении</span><i>→</i><span class="ok">с местом действия и словами человека</span></div></div>
+    <div class="card et"><h3>24 · Признак назван <small>слово</small></h3><div class="flow"><span>часть со словом «НИКОГДА» капсом</span><i>→</i><span class="ok">положено, в ответе замечание</span></div></div>
+    <div class="card et"><h3>25 · Чисто — тихо <small>слово</small></h3><div class="flow"><span>документ без признаков</span><i>→</i><span class="ok">замечаний нет</span></div></div>
+    <div class="card et"><h3>26 · Механика страницы <small>слово</small></h3><div class="flow"><span>рисунок шириной 980 · ссылка в никуда</span><i>→</i><span class="ok">положено, два замечания</span></div></div>
+    <div class="card et"><h3>27 · Событие «положен» <small><span>чьё: код</span></small></h3><div class="flow"><span>два документа положены подряд</span><i>→</i><span class="ok">один тикет посту из устава, в нём оба</span></div></div>
+    <div class="card et"><h3>28 · Малая запускает сильную <small>слово</small></h3><div class="flow"><span>ведущий: «не соблюдено»</span><i>→</i><span class="ok">тикет доктору</span><span>ведущий: всё соблюдено</span><i>→</i><span class="ok">ничего</span></div></div>
+    <div class="card et"><h3>29 · Одна форма ответа <small>слово</small></h3><div class="flow"><span>ответ сессии · ответ решателя</span><i>→</i><span class="ok">одинаковые строки журнала</span></div></div>
+    <div class="card et"><h3>30 · Тень молчит <small>слово</small></h3><div class="flow"><span>тень: «не соблюдено», ведущий: «соблюдено»</span><i>→</i><span class="ok">строка журнала есть, тикета доктору нет</span></div></div>
+    <div class="card et"><h3>31 · Прогон по эталону <small>слово</small></h3><div class="flow"><span>набор из 3 частей · исполнитель-подделка</span><i>→</i><span class="ok">согласие 2 из 3, доктор не запущен</span></div></div>
   </div>
 </section>
 
-<section id="forks" data-block class="chg" data-chg="u-forks">
+<section id="forks" data-block>
   <h2>Решено и открыто</h2>
   <div class="card fork"><h3>Решено — слово пользователя 30 нояб.</h3>
     <div class="opts">
@@ -680,7 +679,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
       <div class="opt rec"><b>что можно по слову</b>Всё, что можете вы: закрепить, заменить, снять.</div>
     </div>
   </div>
-  <div class="card fork chg" data-chg="u-fork-mem3"><h3>Открыто: чем оглавление попадает в сессию</h3>
+  <div class="card fork"><h3>Открыто: чем оглавление попадает в сессию</h3>
     <div class="opts">
       <div class="opt rec"><b>рекомендую</b>Страницами добавок хука. Компьютер сессии режет оглавление по местам проекта, каждая страница до 10 000 знаков; отдаёт в начале разговора и после сжатия, изменения между ними — заметками. Так велит и документация: новое во время разговора — добавкой, а не правкой системного промпта. Проверено опытом.</div>
       <div class="opt"><b>иначе</b>Файлом инструкций в папке сессии: до 4 МиБ, Claude Code сам перечитывает его после сжатия. По документации путь рабочий, в моём стенде не воспроизвёлся — нужен опыт на стенде компьютера сессии.</div>
@@ -699,7 +698,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     <div class="card tile"><b>2 → 1</b><span>вызовов на один документ</span></div>
   </div>
   <pre>Гейт: дубликаты ответственности 1 → 0 · состояния 3 → 0 · логики 1 → 0 · смысла 2 → 0 · других 0 → 0 · лишние коммуникации 2 → 0 · циклы 0 → 0
-Числа: модули 0 → 0 · имена контракта: <span class="chg" data-chg="arch-gate-names">запросы документов 7 → 9 (+ «взять», + запись версии от компьютера сессии к системе: имя, хэш, два поля слов)</span>, поля «положить» 16 → 4, <span class="chg" data-chg="arch-gate-fields">поля документа: − «страница новее документа», + хэш файла версии; вход сайта для соседей 3 → 3 (− «текст страницы», + «поставить страницу документа»); записи: текст прежних версий убран — у версии хэш файла</span>, отказы 5 → 6 (− «нет элемента предложения», − «страницы нет на сайте», + «слова закреплённого изменены», + «шапка не полна», + отказ выкладке) · каналы 0 → 0 · секреты 0 → 0 · настройки 0 → 0
+Числа: модули 0 → 0 · имена контракта: <span>запросы документов 7 → 9 (+ «взять», + запись версии от компьютера сессии к системе: имя, хэш, два поля слов)</span>, поля «положить» 16 → 4, <span>поля документа: − «страница новее документа», + хэш файла версии; вход сайта для соседей 3 → 3 (− «текст страницы», + «поставить страницу документа»); записи: текст прежних версий убран — у версии хэш файла</span>, отказы 5 → 6 (− «нет элемента предложения», − «страницы нет на сайте», + «слова закреплённого изменены», + «шапка не полна», + отказ выкладке) · каналы 0 → 0 · секреты 0 → 0 · настройки 0 → 0
 Работа: большая — меняет договор записи документа и владение страницами сайта проекта
 Сделано:
   1. Юнификация · текст документа · один файл вместо «страница + текст в вызове + выжимка + файл в репозитории» · выигрыш: мест 4 → 1
@@ -707,35 +706,35 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   3. Дубликат логики · текст для агента · складывает только система, из страницы · выигрыш: расхождение слов 22 из 31 → 0
   4. Дубликат ответственности · страницы сайта проекта · страницы документов кладёт только система документов · выигрыш: «страница новее документа» убрана
   5. Удаление раньше добавления · отказы «нет элемента предложения», «страницы нет на сайте», поле свободной части, список предложений в вызове — убраны
-<span class="chg" data-chg="arch-gate-done">  6. Цикл и дубликат состояния · чьи страницы · адрес страницы выводится из имени документа, папка документов сайта занята правилом адреса; сайт списка документов не держит и систему документов не зовёт · выигрыш: копий списка страниц 1 → 0, стрелок «сайт → документы» 1 → 0
+<span>  6. Цикл и дубликат состояния · чьи страницы · адрес страницы выводится из имени документа, папка документов сайта занята правилом адреса; сайт списка документов не держит и систему документов не зовёт · выигрыш: копий списка страниц 1 → 0, стрелок «сайт → документы» 1 → 0
   7. Дубликат состояния · версии · версия хранит хэш файла, текст прежней версии складывается из её файла; в записях — только строки последней версии для поиска · выигрыш: копий текста на версию 1 → 0
   8. Юнификация · «взять» · хэш последней версии отдаёт существующее чтение документа, файл скачивает существующий путь хранилища флота · выигрыш: новых запросов к системе 1 → 0
   9. Явное · шапка · теги, состояние вида, качество, заметка и «из чего построено» — в шапке той же формой, что четыре обязательных; документ, закреплённый целиком, держит та же сверка слов</span>
-<span class="chg" data-chg="u-gate">Добавлено по слову пользователя 30 нояб. (до прохода архитектора по добавкам):
-  10. Ссылка на код · третий род существующей ссылки («документ», «место», «код»), новой таблицы и нового запроса нет · имена: <span class="chg" data-chg="arch2-gate-10">поля списка документов + 1 (код — той же строкой, что в ссылке)</span>
-  11. Оповещения · сигнал — существующий «изменилось», новых кадров 0; отбор «что нового сессии» считает одно место — система (<span class="chg" data-chg="arch2-gate-11">журнал документов + 2 поля: «после строки», «для кого»; ответ списка документов + 1: номер последней строки журнала</span>); подписки хранит одно место — раздел сессии на её компьютере · запросы документов 9 → 10 (+ подписка<span class="chg" data-chg="arch2-gate-11b"> — отвечает компьютер сессии, в систему не идёт</span>), поле вида в уставе + 1 («всем»), хуки компьютера сессии 2 → 3
+<span>Добавлено по слову пользователя 30 нояб. (до прохода архитектора по добавкам):
+  10. Ссылка на код · третий род существующей ссылки («документ», «место», «код»), новой таблицы и нового запроса нет · имена: <span>поля списка документов + 1 (код — той же строкой, что в ссылке)</span>
+  11. Оповещения · сигнал — существующий «изменилось», новых кадров 0; отбор «что нового сессии» считает одно место — система (<span>журнал документов + 2 поля: «после строки», «для кого»; ответ списка документов + 1: номер последней строки журнала</span>); подписки хранит одно место — раздел сессии на её компьютере · запросы документов 9 → 10 (+ подписка<span> — отвечает компьютер сессии, в систему не идёт</span>), поле вида в уставе + 1 («всем»), хуки компьютера сессии 2 → 3
   12. Дубликат смысла · знание об инструментах документов стояло в двух текстах (инструкции сервера флота и добавка к оглавлению) → одно описание в инструкциях сервера; добавка несёт только оглавление · 2 → 1
   13. Удаление раньше добавления · «сайт проекта»: поле сайта в уставе, отказ «в уставе не назван сайт», занятая папка на сайте, главная страница — убраны; адрес заводит система · настройки устава − 1, отказы 6 → 5
-<span class="chg" data-chg="u-gate-word">  По слову пользователя 30 нояб.: сессия меняет закреплённое по сообщению человека · признак «ход начал человек» — существующий, у компьютера сессии; новой проверки, хранилища и канала нет · имена: поле «положить» + 1 («по слову»), запись версии + 2 (чьё слово, слова) · прежнее «закрепляет только человек со своего устройства» заменено: «…или сессия в ходе, начатом его сообщением»
+<span>  По слову пользователя 30 нояб.: сессия меняет закреплённое по сообщению человека · признак «ход начал человек» — существующий, у компьютера сессии; новой проверки, хранилища и канала нет · имена: поле «положить» + 1 («по слову»), запись версии + 2 (чьё слово, слова) · прежнее «закрепляет только человек со своего устройства» заменено: «…или сессия в ходе, начатом его сообщением»
   Опыт 30 нояб.: хук после пачки инструментов — 2 вызова из 2, заметка дошла до модели (SDK 0.3.332, двойник модели)</span>
-<span class="chg" data-chg="u-gate-prompt">  Тексты для сильных моделей (слово пользователя 30 нояб.: «следовать правилам Anthropic по промптингу для сильных моделей», «не повторять то, что лечит доктор»): аудит промптов Claude Code по нынешним текстам — нажима 0, находок 4, все закрыты дизайном · правило о закреплённом: 3 формулировки в 3 местах → 1 · оглавление: 14 008 знаков при пределе 10 000 → в пределе · новых механизмов 0
+<span>  Тексты для сильных моделей (слово пользователя 30 нояб.: «следовать правилам Anthropic по промптингу для сильных моделей», «не повторять то, что лечит доктор»): аудит промптов Claude Code по нынешним текстам — нажима 0, находок 4, все закрыты дизайном · правило о закреплённом: 3 формулировки в 3 местах → 1 · оглавление: 14 008 знаков при пределе 10 000 → в пределе · новых механизмов 0
   Опыт 30 нояб.: добавка 8 996 знаков дошла целиком, 14 072 — конец не дошёл (SDK 0.3.332, двойник модели)</span>
-<span class="chg" data-chg="u-gate-write">  Правила письма (слово пользователя 30 нояб.: «правила доктор-аудита встроить в нашу документацию, чтобы и наши агенты не совершали ошибок»): правила — в одном месте, в справке; суть — строкой в описании; при записи система называет 6 признаков (поле ответа «положить» + 1); полный аудит — роль сверки фабрики, кода системы 0
+<span>  Правила письма (слово пользователя 30 нояб.: «правила доктор-аудита встроить в нашу документацию, чтобы и наши агенты не совершали ошибок»): правила — в одном месте, в справке; суть — строкой в описании; при записи система называет 6 признаков (поле ответа «положить» + 1); полный аудит — роль сверки фабрики, кода системы 0
   Возможности SDK (вопрос пользователя «может лучше не через хук, а через фичи SDK»): описание — добавкой SDK к системному промпту вместо инструкций сервера; оглавление и заметки остаются добавкой хука — она и есть документированная возможность SDK для текста посреди разговора; родная память — развилка
   Опыт 30 нояб.: индекс родной памяти 13 878 знаков дошёл целиком; добавка к системному промпту дошла; правка индекса между ходами не дошла</span>
-<span class="chg" data-chg="u-gate-doctor">  Свой доктор (слово пользователя 30 нояб.: «и возможно даже свой доктор-флоу написать»): скил фабрики, а не служба — журнал, части и предложения у системы уже есть; кода системы 0, имён договора 0</span>
-<span class="chg" data-chg="u-gate-check">  Проверка страницы (слово пользователя 30 нояб.: «система линтинга страниц или даже проверки от Haiku, хорошо продуманной, без сложных задач, или Jev AI»): три ступени · механика — в записи версии, замечания одним полем ответа (в него же уходит прежнее «каких блоков вида нет») · закрытые вопросы — пост фабрики по событию «положен»: правило входа от системы + 1 (было 4), находки — существующим путём комментариев страницы, нового хранилища и канала 0 · вызовов модели из кода системы 0, секретов + 0
+<span>  Свой доктор (слово пользователя 30 нояб.: «и возможно даже свой доктор-флоу написать»): скил фабрики, а не служба — журнал, части и предложения у системы уже есть; кода системы 0, имён договора 0</span>
+<span>  Проверка страницы (слово пользователя 30 нояб.: «система линтинга страниц или даже проверки от Haiku, хорошо продуманной, без сложных задач, или Jev AI»): три ступени · механика — в записи версии, замечания одним полем ответа (в него же уходит прежнее «каких блоков вида нет») · закрытые вопросы — пост фабрики по событию «положен»: правило входа от системы + 1 (было 4), находки — существующим путём комментариев страницы, нового хранилища и канала 0 · вызовов модели из кода системы 0, секретов + 0
   Разбор Jev: форма задачи подходит, но нет цитаты, русский не заявлен, независимых замеров нет, нужен новый поставщик — не сейчас; исполнитель вопросов сменяем</span>
-<span class="chg" data-chg="u-gate-runner">  Проверяющий (слово пользователя 30 нояб.: «спроектировать доп. систему, чтобы это делать и можно было тестить разные подходы, например Jev против Haiku; для Haiku пока отдельной служебной сессией»): модули служб + 1 · запросы + 2 (ответ исполнителя, прогон) · поле устава + 1 (ведущий и теневые) · правило входа от системы + 0: служебная сессия получает работу путём постов фабрики · журнал, ключи флота, комментарии страницы — существующие · система документов знает о проверках одно: сообщить «положен»
+<span>  Проверяющий (слово пользователя 30 нояб.: «спроектировать доп. систему, чтобы это делать и можно было тестить разные подходы, например Jev против Haiku; для Haiku пока отдельной служебной сессией»): модули служб + 1 · запросы + 2 (ответ исполнителя, прогон) · поле устава + 1 (ведущий и теневые) · правило входа от системы + 0: служебная сессия получает работу путём постов фабрики · журнал, ключи флота, комментарии страницы — существующие · система документов знает о проверках одно: сообщить «положен»
   Ответы пользователя 30 нояб.: сайт проекта убрать · признаки — замечанием · оглавление: «а можно на уровне SDK» — добавка хука и есть возможность SDK; файл инструкций — опыт первым шагом (в стенде главной сессии не воспроизвёлся)</span>
-<span class="chg" data-chg="u-gate-final">  Ответы пользователя 30 нояб. (вторые вопросы): «слабая модель детектит сильную… для классификации, соблюдено или нет, а не для факт-чека» — малая модель находок не пишет: вход службы сайтов «написать комментарий» из прошлого прохода снят (− 1), вместо него событие фабрике «не соблюдено» (правило входа от системы: «положен» и «проверка», 4 → 6) · «нужна тень для своей аналитики, кто лучше; для фабрики всё только от ведущей» — поле устава «ведущий и тень» возвращено (+ 1); доктор отвечает на те же вопросы в той же форме — третьего вида ответа нет · эталонный набор размечает сильная модель, человек правит — документ проекта, новых имён 0
+<span>  Ответы пользователя 30 нояб. (вторые вопросы): «слабая модель детектит сильную… для классификации, соблюдено или нет, а не для факт-чека» — малая модель находок не пишет: вход службы сайтов «написать комментарий» из прошлого прохода снят (− 1), вместо него событие фабрике «не соблюдено» (правило входа от системы: «положен» и «проверка», 4 → 6) · «нужна тень для своей аналитики, кто лучше; для фабрики всё только от ведущей» — поле устава «ведущий и тень» возвращено (+ 1); доктор отвечает на те же вопросы в той же форме — третьего вида ответа нет · эталонный набор размечает сильная модель, человек правит — документ проекта, новых имён 0
   Оглавление («довести опыты до конца… менеджить индекс самому и сказать об этом Claude»): предел 10 000 знаков — на одну добавку; оглавление страницами нескольких добавок одного хука; описание в системном промпте называет порядок · новых механизмов 0
   Опыты 30 нояб. (SDK 0.3.332, двойник модели, запросы записаны): 3 добавки × 9 268 знаков — все дошли; после сжатия 2 добавки — дошли; добавка к системному промпту при возобновлении — прежняя до сжатия, новая после; прочитанный файл и родная память — правку между ходами модель не видит; файл инструкций — в стенде не дошёл, путь не проверен</span>
-<span class="chg" data-chg="u-gate-docs">  Документация SDK (разбор 30 нояб.): предел добавки — на каждую строку отдельно, несколько добавок одного события доходят все; системный промпт у живой сессии не меняется, новое советуют слать добавкой хука; после возобновления Claude Code повторяет сохранённый текст добавки, а не зовёт хук заново — оглавление первому ходу процесса компьютер сессии даёт сам, как сейчас · рекомендация «страницами добавок» стоит на документированном и проверена опытом</span>
+<span>  Документация SDK (разбор 30 нояб.): предел добавки — на каждую строку отдельно, несколько добавок одного события доходят все; системный промпт у живой сессии не меняется, новое советуют слать добавкой хука; после возобновления Claude Code повторяет сохранённый текст добавки, а не зовёт хук заново — оглавление первому ходу процесса компьютер сессии даёт сам, как сейчас · рекомендация «страницами добавок» стоит на документированном и проверена опытом</span>
 Развилки пользователю:
   решены 30 нояб.: рабочий текст в том же файле · страницы кладёт только система документов · документ целиком — рабочий текст свободен · ссылка на код из документа · подписка одним вызовом · всем — виды из устава · заметка в следующий ход строкой · подписка живёт, пока жива сессия · описание в системном промпте
   1. «Сайт проекта» как своя вещь · рекомендую: убрать, адрес заводит система · иначе: сайт в уставе, документам — занятая папка · не скажете иначе — убрать</span>
-<span class="chg" data-chg="arch2-gate">Проход архитектора по добавкам (пункты 10–13):
+<span>Проход архитектора по добавкам (пункты 10–13):
 Гейт: дубликаты ответственности 0 → 0 · состояния 0 → 0 · логики 2 → 0 · смысла 1 → 0 · других 0 → 0 · лишние коммуникации 1 → 0 · циклы 0 → 0
   14. Дубликат смысла · ссылка на код · одна строка «репозиторий/путь» в разметке, в связи, в тексте для агента и в вопросе · выигрыш: форм 3 → 1, поля вопроса 2 → 1
   15. Явное · оповещения · «что нового» считается от строки журнала, которую назвала система, а не от времени: часы компьютера сессии и системы не сравниваются; пропущенный сигнал догоняет следующий · выигрыш: источников времени 2 → 1
@@ -743,7 +742,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   17. Дубликат логики · адрес документов · имя адреса знает только система документов: экран и сессии берут готовый адрес страницы из списка, служба сайтов видит пометку адреса, а не правило имени · выигрыш: мест правила 3 → 1
   18. Явное · комментарий со страницы · вход «поставить страницу» несёт проект и автора версии: тикет идёт ему, служба сайтов систему документов не спрашивает · выигрыш: стрелок «сайт → документы» остаётся 0; + эталон 18
   Сверено: описание в инструкциях сервера помещается — 3,4 тыс. знаков из предела 4,1 тыс.; добавку после пачки инструментов Claude Code принимает документированно; служба документов → служба сайтов → фабрика, круга нет</span>
-<span class="chg" data-chg="arch3-gate">Третий проход архитектора (слово, тексты, правила письма, проверка страницы, проверяющий):
+<span>Третий проход архитектора (слово, тексты, правила письма, проверка страницы, проверяющий):
 Гейт: дубликаты ответственности 2 → 0 · состояния 1 → 0 · логики 0 → 0 · смысла 2 → 0 · других 1 → 0 · лишние коммуникации 2 → 0 · циклы 1 → 0
 Числа: модули служб + 1 → + 1 · запросы + 2 → + 2 (открыть прогон и взять задание, отдать ответы) · правило входа от системы 4 → 5 («положен») · поле устава + 1 → + 0 · вход службы сайтов для соседей + 1 («комментарии от службы») · поля записи версии + 2 → + 1 (чьё слово; слова — существующее поле) · вход модуля разговора + 1 (сообщение человека в идущем ходе) · вызовов модели из кода системы 0, с решателем — 1 · эталоны 31 → 31
   19. Цикл · проверяющий · система документов его не зовёт: событие «положен» идёт существующим правилом входа фабрики, проверяющий только читает документы · выигрыш: стрелок «документы → проверяющий» 1 → 0
@@ -763,18 +762,18 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
 <section id="order" data-block>
   <h2>Порядок реализации</h2>
   <div class="steps">
-    <div class="step"><b>1</b><div><h3>Система читает файл</h3><p>Шапка, части со словами, рабочий текст; текст для агента складывается из страницы; замок сверяет слова; поиск идёт и по тексту; <span class="chg" data-chg="arch-step1">версия хранит хэш файла, текст прежней версии складывается из её файла.</span></p><p class="done">эталоны 1–5, 8, 9 зелёные — <code>node tools/test/run.mjs services</code>; эталонов документов 18 → 23.</p></div></div>
+    <div class="step"><b>1</b><div><h3>Система читает файл</h3><p>Шапка, части со словами, рабочий текст; текст для агента складывается из страницы; замок сверяет слова; поиск идёт и по тексту; <span>версия хранит хэш файла, текст прежней версии складывается из её файла.</span></p><p class="done">эталоны 1–5, 8, 9 зелёные — <code>node tools/test/run.mjs services</code>; эталонов документов 18 → 23.</p></div></div>
     <div class="step"><b>2</b><div><h3>Положить и взять с диска</h3><p>Компьютер сессии читает файл и отдаёт его в хранилище; обратный путь ставит файл в папку.</p><p class="done">эталоны 1 и 6 — <code>node tools/test/run.mjs host</code>; файл 1 МБ уходит вызовом меньше 300 байт.</p></div></div>
-    <div class="step"><b>3</b><div><h3><span class="chg" data-chg="u-step3">Адрес документов заводит система · поле сайта из устава убрано · </span>Один хозяин страниц документов</h3><p><span class="chg" data-chg="arch-step3">Страницы документов встают в папку документов сайта, ставит их только система документов; выкладка папкой с файлом в этой папке получает отказ;</span> пометка «страница новее документа» убрана.</p><p class="done">эталон 7 зелёный; <span class="chg" data-chg="arch2-step3">эталон 18 зелёный — комментарий со страницы приходит тикетом автору версии;</span> <code>git grep -c stale -- protocol/src/contracts/docs.ts</code> — 0.</p></div></div>
-    <div class="step chg" data-chg="u-step-link"><b>+</b><div><h3>Ссылка на код</h3><p>Система читает ссылку «репозиторий · путь» из разметки, хранит связью, отвечает на вопрос по пути.</p><p class="done">эталон 15 зелёный — <code>node tools/test/run.mjs services</code>.</p></div></div>
-    <div class="step chg" data-chg="u-step-watch"><b>+</b><div><h3>Подписка и оповещения</h3><p>Вызов подписки и раздел сессии; сигнал «изменилось» от системы документов; отбор нового в журнале<span class="chg" data-chg="arch2-step-watch"> — от строки, которую назвала система</span>; заметка в начале хода и после пачки инструментов; вид «всем» в уставе.</p><p class="done">эталоны 11–14 зелёные — <code>node tools/test/run.mjs host services</code>; живая проверка: вторая сессия получает заметку в следующем ходе.</p></div></div>
-    <div class="step chg" data-chg="u-step-brief"><b>+</b><div><h3>Описание в системном промпте</h3><p><span class="chg" data-chg="arch3-step-brief">Текст описания — в договоре документов; компьютер сессии ставит его добавкой SDK к системному промпту; строка о документах из инструкций сервера флота убрана;</span> добавка к оглавлению — только оглавление и подписки.</p><p class="done">эталон 16 зелёный — <code>node tools/test/run.mjs <span class="chg" data-chg="arch3-step-brief-cmd">host</span></code>.</p></div></div>
-    <div class="step chg" data-chg="u-step-word"><b>+</b><div><h3>Закреплённое по слову</h3><p>Пометка «по слову» у «положить»; компьютер сессии принимает её только в ходе, <span class="chg" data-chg="arch3-step-word">в который взято сообщение человека — началом или посреди работы; модуль разговора держит сообщения идущего хода одним списком,</span> и передаёт системе его слова.</p><p class="done">эталоны 19 и 20 зелёные — <code>node tools/test/run.mjs host services</code>.</p></div></div>
-    <div class="step chg" data-chg="u-step-prompt"><b>+</b><div><h3>Тексты и предел оглавления</h3><p>Оглавление режется на страницы по местам, каждая в пределе добавки; закреплённое идёт с местом и словами человека; добавка и заметки — утверждениями; правило о закреплённом — в одном месте.</p><p class="done">эталоны 22 и 23 зелёные; аудит промптов Claude Code по инструкциям сервера, добавке и описаниям инструментов — находок высокой и средней уверенности 0.</p></div></div>
-    <div class="step chg" data-chg="u-step-write"><b>+</b><div><h3>Правила письма</h3><p>Раздел справки, строка в описании, шесть признаков в ответе «положить» и у части, которая ждёт слова; рецепт сверки — в скиле своей фабрики.</p><p class="done">эталоны 24 и 25 зелёные — <code>node tools/test/run.mjs services</code>.</p></div></div>
-    <div class="step chg" data-chg="u-step-doctor"><b>+</b><div><h3>Доктор документов</h3><p>Скил в наборе фабрики: опись места, журнал частей, восемь правил и три свои проверки; рабочее правит, закреплённому предлагает замену, итог — разбор.</p><p class="done">прогон в коробке на документе с тремя подложенными дефектами: две правки рабочего текста, одно предложение замены, в разборе три находки.</p></div></div>
-    <div class="step chg" data-chg="u-step-check"><b>+</b><div><h3>Проверка страницы</h3><p>Механика страницы в записи версии и её замечания в ответе; событие «документ положен» правилом входа.</p><p class="done">эталоны 26 и 27 зелёные — <code>node tools/test/run.mjs services</code>.</p></div></div>
-    <div class="step chg" data-chg="u-step-runner"><b>+</b><div><h3>Проверяющий</h3><p>Служба с вопросником, заданием и одной формой ответа; ведущий и тень из устава; ответ ведущего «не соблюдено» — событие фабрике для доктора; каждый ответ — строкой журнала; прогон по эталонному набору. Эталонный набор размечает сессия сильной модели, вы правите. Решатель встаёт в тень, когда есть доступ и ключ.</p><p class="done">эталоны 28–31 зелёные — <code>node tools/test/run.mjs services</code>; прогон Haiku по эталонному набору из 100 частей PoE2: согласие числом по каждому вопросу; неделя потока: доля «не соблюдено», подтверждённых доктором.</p></div></div>
+    <div class="step"><b>3</b><div><h3><span>Адрес документов заводит система · поле сайта из устава убрано · </span>Один хозяин страниц документов</h3><p><span>Страницы документов встают в папку документов сайта, ставит их только система документов; выкладка папкой с файлом в этой папке получает отказ;</span> пометка «страница новее документа» убрана.</p><p class="done">эталон 7 зелёный; <span>эталон 18 зелёный — комментарий со страницы приходит тикетом автору версии;</span> <code>git grep -c stale -- protocol/src/contracts/docs.ts</code> — 0.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Ссылка на код</h3><p>Система читает ссылку «репозиторий · путь» из разметки, хранит связью, отвечает на вопрос по пути.</p><p class="done">эталон 15 зелёный — <code>node tools/test/run.mjs services</code>.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Подписка и оповещения</h3><p>Вызов подписки и раздел сессии; сигнал «изменилось» от системы документов; отбор нового в журнале<span> — от строки, которую назвала система</span>; заметка в начале хода и после пачки инструментов; вид «всем» в уставе.</p><p class="done">эталоны 11–14 зелёные — <code>node tools/test/run.mjs host services</code>; живая проверка: вторая сессия получает заметку в следующем ходе.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Описание в системном промпте</h3><p><span>Текст описания — в договоре документов; компьютер сессии ставит его добавкой SDK к системному промпту; строка о документах из инструкций сервера флота убрана;</span> добавка к оглавлению — только оглавление и подписки.</p><p class="done">эталон 16 зелёный — <code>node tools/test/run.mjs <span>host</span></code>.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Закреплённое по слову</h3><p>Пометка «по слову» у «положить»; компьютер сессии принимает её только в ходе, <span>в который взято сообщение человека — началом или посреди работы; модуль разговора держит сообщения идущего хода одним списком,</span> и передаёт системе его слова.</p><p class="done">эталоны 19 и 20 зелёные — <code>node tools/test/run.mjs host services</code>.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Тексты и предел оглавления</h3><p>Оглавление режется на страницы по местам, каждая в пределе добавки; закреплённое идёт с местом и словами человека; добавка и заметки — утверждениями; правило о закреплённом — в одном месте.</p><p class="done">эталоны 22 и 23 зелёные; аудит промптов Claude Code по инструкциям сервера, добавке и описаниям инструментов — находок высокой и средней уверенности 0.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Правила письма</h3><p>Раздел справки, строка в описании, шесть признаков в ответе «положить» и у части, которая ждёт слова; рецепт сверки — в скиле своей фабрики.</p><p class="done">эталоны 24 и 25 зелёные — <code>node tools/test/run.mjs services</code>.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Доктор документов</h3><p>Скил в наборе фабрики: опись места, журнал частей, восемь правил и три свои проверки; рабочее правит, закреплённому предлагает замену, итог — разбор.</p><p class="done">прогон в коробке на документе с тремя подложенными дефектами: две правки рабочего текста, одно предложение замены, в разборе три находки.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Проверка страницы</h3><p>Механика страницы в записи версии и её замечания в ответе; событие «документ положен» правилом входа.</p><p class="done">эталоны 26 и 27 зелёные — <code>node tools/test/run.mjs services</code>.</p></div></div>
+    <div class="step"><b>+</b><div><h3>Проверяющий</h3><p>Служба с вопросником, заданием и одной формой ответа; ведущий и тень из устава; ответ ведущего «не соблюдено» — событие фабрике для доктора; каждый ответ — строкой журнала; прогон по эталонному набору. Эталонный набор размечает сессия сильной модели, вы правите. Решатель встаёт в тень, когда есть доступ и ключ.</p><p class="done">эталоны 28–31 зелёные — <code>node tools/test/run.mjs services</code>; прогон Haiku по эталонному набору из 100 частей PoE2: согласие числом по каждому вопросу; неделя потока: доля «не соблюдено», подтверждённых доктором.</p></div></div>
     <div class="step"><b>4</b><div><h3>Экран</h3><p>«Да на все» в обзоре «Ждёт слова»; чип «страница новее документа» убран.</p><p class="done"><code>node docs/designs/docs-one-file/shots.mjs</code> — жесты 10 из 10; тесты фронта зелёные.</p></div></div>
     <div class="step"><b>5</b><div><h3>Справка и скил своей фабрики</h3><p>Как устроен файл документа, как положить и взять, рецепт переноса копий.</p><p class="done">тест справки называет «взять» и новый отказ — <code>node tools/test/run.mjs services</code>.</p></div></div>
     <div class="step"><b>6</b><div><h3>Живая проверка</h3><p>Весь путь на флоте в коробке: положить с диска, взять, замок по словам, поиск.</p><p class="done"><code>node tools/fleet/live.mjs</code>, строка «документы» — шагов 5 → 8.</p></div></div>
@@ -791,8 +790,8 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
   const SAY = {
     "n-author": ["Сессия-автор.", "Рисует или правит файл страницы у себя на диске обычными инструментами. Диск — черновик: источник — то, что положено в систему."],
     "n-file": ["Документ — один файл.", "В нём всё: страница для человека, части, которые закреплены или предложены, и рабочий текст для агентов. Второго файла, выжимки и копии в репозитории нет."],
-    "n-lock": ["Замок.", "Система сверяет новую версию с закреплённым: элемент части на месте и слова те же. Иначе версия не принимается. <span class='chg' data-chg='arch-say-whole'>Документ, закреплённый целиком, держит та же сверка: слова всей видимой страницы те же; рабочий текст агента остаётся свободным.</span>"],
-    "n-text": ["Текст для агента.", "Система складывает его из файла сама при каждой версии: блоки страницы по порядку, пояснения узлов, части с пометкой 🔒 и 🟡, рабочий текст. Руками его никто не пишет. <span class='chg' data-chg='arch-say-text'>В записях системы — только строки последней версии для поиска; пометки 🔒 и 🟡 ставятся при чтении, из нынешнего состояния частей.</span>"],
+    "n-lock": ["Замок.", "Система сверяет новую версию с закреплённым: элемент части на месте и слова те же. Иначе версия не принимается. <span>Документ, закреплённый целиком, держит та же сверка: слова всей видимой страницы те же; рабочий текст агента остаётся свободным.</span>"],
+    "n-text": ["Текст для агента.", "Система складывает его из файла сама при каждой версии: блоки страницы по порядку, пояснения узлов, части с пометкой 🔒 и 🟡, рабочий текст. Руками его никто не пишет. <span>В записях системы — только строки последней версии для поиска; пометки 🔒 и 🟡 ставятся при чтении, из нынешнего состояния частей.</span>"],
     "n-human": ["Человек.", "Смотрит страницу в пульте. У элемента части говорит «Да» или «Нет». Тот же файл в виде «для агента» показывает и рабочий текст."],
     "n-all": ["Все сессии.", "На старте получают оглавление проекта с закреплённым дословно; документ читают текстом; ищут по словам — теперь и по рабочему тексту." + J({ tool: "doc_list", input: { q: "медиана шести" }, output: { docs: [{ id: "d-grace", title: "Изящество мувера: мера и храповик" }] } })],
     "a-put": ["Положить.", "Вызов называет путь файла; текст в вызове не едет." + J({ tool: "doc_put", input: { to: "design@server", path: "docs/d-grace.html", why: "добавил режим «хвост боя»", words: "мера должна различать бой и хвост боя" }, output: { doc: "d-grace", rev: 4 } })],
@@ -803,7 +802,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     "a-yes": ["Слово человека.", "«Да» закрепляет предложенную часть, «Нет» убирает. Закрепить может только человек со своего устройства."],
     "a-read": ["Чтение.", "Сессии не читают страницу — им отдаётся текст." + J({ tool: "doc_get", input: { doc: "d-grace" }, output: { md: "# Изящество мувера: мера и храповик\n…\n🔒 Планка числа — лучшая медиана шести подряд часов…\n…\n## Рабочий текст\n…" } })],
 
-    "f-head": ["Шапка файла.", "Имя документа — имя файла. Остальное — обычные поля страницы; из имени и описания складывается оглавление проекта. <span class='chg' data-chg='arch-say-head'>Необязательное — теги, состояние вида, качество, заметка, «из чего построено» — такими же полями шапки; в вызове их нет.</span>" + J('<title>Изящество мувера: мера и храповик</title>\n<meta name="description" content="Семь чисел о следе тела, храповик и красные эталоны">\n<meta name="doc-place" content="bot/move">\n<meta name="doc-kind" content="design">')],
+    "f-head": ["Шапка файла.", "Имя документа — имя файла. Остальное — обычные поля страницы; из имени и описания складывается оглавление проекта. <span>Необязательное — теги, состояние вида, качество, заметка, «из чего построено» — такими же полями шапки; в вызове их нет.</span>" + J('<title>Изящество мувера: мера и храповик</title>\n<meta name="description" content="Семь чисел о следе тела, храповик и красные эталоны">\n<meta name="doc-place" content="bot/move">\n<meta name="doc-kind" content="design">')],
     "f-node": ["Узел с пояснением.", "Видимый текст и пояснение по нажатию — рабочее: сессия меняет его сама. В текст для агента идёт и то, и другое." + J('<g data-tip="Идеал: кратчайший путь от старта до цели. Против него считается лишний путь.">…кратчайший путь…</g>')],
     "f-fix": ["Закреплённая часть.", "Элемент с именем части. Слова части — его пояснение, а если пояснения нет — его текст. Закрепил человек; сессия эти слова не меняет." + J('<g data-part="d-grace-ratchet" data-held="number"\n   data-tip="Планка числа — лучшая медиана шести подряд часов; двигается только к идеалу.">…</g>')],
     "f-ask": ["Предложенная часть.", "Такой же элемент, которого система ещё не знает как закреплённый, — предложение. Заменить закреплённое — новый элемент со словом «вместо»." + J('<g data-part="d-grace-ratchet-2" data-instead="d-grace-ratchet"\n   data-tip="Планка числа — лучшая медиана восьми подряд часов.">…</g>')],
@@ -822,9 +821,9 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     "p-a3": ["Сообщение системе.", "Имя файла, хэш и два поля слов."],
     "p-check": ["Система.", "Читает шапку и разметку файла. Отказы — словами." + J({ ok: false, error: "fixed_changed: слова закреплённой части d-grace-ratchet на странице изменены. Верни слова или предложи замену: новый элемент с data-instead" })],
     "p-a4": ["Запись.", "Одним действием: страница на сайте проекта, версия, строка журнала."],
-    "p-rev": ["Версия.", "<span class='chg' data-chg='arch-say-rev'>Версия — хэш файла: сам файл лежит в хранилище флота и не меняется. Текст прежней версии складывается из её файла по запросу; отдельной копии текста на версию нет.</span> Журнал помнит, кто, что и с каких слов." + J({ doc: "d-grace", rev: 4 })],
+    "p-rev": ["Версия.", "<span>Версия — хэш файла: сам файл лежит в хранилище флота и не меняется. Текст прежней версии складывается из её файла по запросу; отдельной копии текста на версию нет.</span> Журнал помнит, кто, что и с каких слов." + J({ doc: "d-grace", rev: 4 })],
     "k-need": ["Правка.", "Сессии не нужен репозиторий, где документ «лежит на самом деле»: такого места нет."],
-    "k-a1": ["Запрос файла.", "По имени документа. <span class='chg' data-chg='arch-say-take'>Компьютер сессии узнаёт хэш последней версии обычным чтением документа и скачивает файл из хранилища флота тем же путём, каким в папку сессии приходят файлы сообщений. Нового запроса к системе нет.</span>"],
+    "k-a1": ["Запрос файла.", "По имени документа. <span>Компьютер сессии узнаёт хэш последней версии обычным чтением документа и скачивает файл из хранилища флота тем же путём, каким в папку сессии приходят файлы сообщений. Нового запроса к системе нет.</span>"],
     "k-call": ["Взять.", "Файл последней версии встаёт в названную папку." + J({ tool: "doc_take", input: { to: "coder@server", doc: "d-grace", dir: "docs" }, output: { path: "docs/d-grace.html", rev: 4 } })],
     "k-a2": ["Файл у сессии.", "Тот же, что положен: хэш сверен."],
     "k-edit": ["Правка.", "Рабочее сессия меняет сама; закреплённое — только предложением замены."],
@@ -837,24 +836,24 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     "v-a2": ["Запись.", "Тем же вызовом «положить», с одной пометкой."],
     "v-put": ["Положить «по слову».", "Пометка говорит: изменения закреплённого в этой версии — слово человека. Без неё всё по-прежнему: новая часть ждёт слова, изменённые слова 🔒 — отказ." + J({ tool: "doc_put", input: { to: "design@server", path: "docs/d-grace.html", why: "планка по восьми часам", word: true } })],
     "v-a3": ["Проверка.", "Делает программа на компьютере сессии, не модель."],
-    "v-host": ["Чьё слово.", "<span class='chg' data-chg='arch3-say-v-host'>Модуль разговора на компьютере сессии уже видит каждое сообщение, которое взял идущий ход, и от кого оно. В ходе есть ваше сообщение — пометка принята; слова для журнала берутся из самого сообщения, а не со слов модели. По тому же списку он отличает ход, начатый человеком, от хода по тикету — второго учёта нет.</span>"],
+    "v-host": ["Чьё слово.", "<span>Модуль разговора на компьютере сессии уже видит каждое сообщение, которое взял идущий ход, и от кого оно. В ходе есть ваше сообщение — пометка принята; слова для журнала берутся из самого сообщения, а не со слов модели. По тому же списку он отличает ход, начатый человеком, от хода по тикету — второго учёта нет.</span>"],
     "v-a4": ["Системе.", "Версия уходит с вашим именем и вашими словами."],
     "v-done": ["Изменено.", "Каждая затронутая часть получает строку журнала: ваше слово, ваше сообщение, разговор. Подписанные сессии и виды «всем» получают заметку." + J({ doc: "d-grace", part: "d-grace-ratchet", who: "~owner@example.com", what: "yes", text: "Планка числа — лучшая медиана восьми подряд часов", words: "планка — по восьми часам, закрепи", session: "design@server" })],
-    "v-tick": ["Не ваше слово.", "<span class='chg' data-chg='arch3-say-v-tick'>В идущем ходе только тикет фабрики, сообщение другой сессии или итог фоновой работы. Ваши слова, пересказанные в тексте тикета, — не ваше сообщение.</span>"],
+    "v-tick": ["Не ваше слово.", "<span>В идущем ходе только тикет фабрики, сообщение другой сессии или итог фоновой работы. Ваши слова, пересказанные в тексте тикета, — не ваше сообщение.</span>"],
     "v-b1": ["Попытка.", "Сессия ставит пометку «по слову»."],
     "v-put2": ["Положить «по слову».", "Тот же вызов с той же пометкой."],
-    "v-b2": ["Проверка.", "<span class='chg' data-chg='arch3-say-v-b2'>В идущем ходе нет ни одного сообщения человека.</span>"],
-    "v-no": ["Отказ.", "<span class='chg' data-chg='arch3-say-v-no'>Словом. Остаётся прежний путь: предложить часть и ждать «Да» у элемента страницы.</span>" + J({"ok":false,"error":"no_word: в этом ходе нет сообщения человека. Предложи замену — она будет ждать слова"})],
+    "v-b2": ["Проверка.", "<span>В идущем ходе нет ни одного сообщения человека.</span>"],
+    "v-no": ["Отказ.", "<span>Словом. Остаётся прежний путь: предложить часть и ждать «Да» у элемента страницы.</span>" + J({"ok":false,"error":"no_word: в этом ходе нет сообщения человека. Предложи замену — она будет ждать слова"})],
     "v-new": ["Закрепить новое.", "Новая часть в файле сразу закреплена, а не ждёт «Да»."],
     "v-swap": ["Заменить слова.", "Слова закреплённой части на странице изменены — система принимает их как новые закреплённые."],
     "v-drop": ["Снять замок.", "Метка части убрана из файла — часть становится рабочей."],
-    "v3-busy": ["Сессия занята.", "<span class='chg' data-chg='arch3-say-v3-busy'>Обычное дело: сессия работает по тикету или по сообщению другой сессии, а вы пишете ей, не дожидаясь конца хода.</span>"],
-    "v3-a1": ["Ваше сообщение.", "<span class='chg' data-chg='arch3-say-v3-a1'>Встаёт во ввод сессии и берётся на ближайшей границе шага модели — как любое сообщение занятой сессии.</span>"],
-    "v3-msg": ["Сообщение взято.", "<span class='chg' data-chg='arch3-say-v3-msg'>Процесс сессии сам называет, какие сообщения взял идущий ход. Ваше сообщение теперь в этом ходе, хотя начал его тикет.</span>"],
-    "v3-a2": ["Учёт.", "<span class='chg' data-chg='arch3-say-v3-a2'>Тем же местом, где компьютер сессии уже отмечает, что сообщение взято.</span>"],
-    "v3-list": ["Сообщения хода.", "<span class='chg' data-chg='arch3-say-v3-list'>Один список на идущий ход: от кого и какими словами. Первое в нём отвечает на вопрос «кто начал ход», последнее от человека — «чьё слово». Отдельного признака для документов нет.</span>" + J({"turn":[{"from":".factory","text":"тикет 3611: свести планку…"},{"from":"~owner@example.com","text":"планка — по восьми часам, закрепи"}]})],
-    "v3-a3": ["Вопрос модуля документов.", "<span class='chg' data-chg='arch3-say-v3-a3'>Один вопрос модулю разговора: есть ли в идущем ходе сообщение человека, чьё оно и какими словами.</span>"],
-    "v3-ok": ["Принято.", "<span class='chg' data-chg='arch3-say-v3-ok'>Версия уходит системе с вашим именем и словами этого сообщения. Сообщения человека в ходе нет — отказ, как в соседнем ряду.</span>"],
+    "v3-busy": ["Сессия занята.", "<span>Обычное дело: сессия работает по тикету или по сообщению другой сессии, а вы пишете ей, не дожидаясь конца хода.</span>"],
+    "v3-a1": ["Ваше сообщение.", "<span>Встаёт во ввод сессии и берётся на ближайшей границе шага модели — как любое сообщение занятой сессии.</span>"],
+    "v3-msg": ["Сообщение взято.", "<span>Процесс сессии сам называет, какие сообщения взял идущий ход. Ваше сообщение теперь в этом ходе, хотя начал его тикет.</span>"],
+    "v3-a2": ["Учёт.", "<span>Тем же местом, где компьютер сессии уже отмечает, что сообщение взято.</span>"],
+    "v3-list": ["Сообщения хода.", "<span>Один список на идущий ход: от кого и какими словами. Первое в нём отвечает на вопрос «кто начал ход», последнее от человека — «чьё слово». Отдельного признака для документов нет.</span>" + J({"turn":[{"from":".factory","text":"тикет 3611: свести планку…"},{"from":"~owner@example.com","text":"планка — по восьми часам, закрепи"}]})],
+    "v3-a3": ["Вопрос модуля документов.", "<span>Один вопрос модулю разговора: есть ли в идущем ходе сообщение человека, чьё оно и какими словами.</span>"],
+    "v3-ok": ["Принято.", "<span>Версия уходит системе с вашим именем и словами этого сообщения. Сообщения человека в ходе нет — отказ, как в соседнем ряду.</span>"],
     "x-batch": ["Опыт с заметкой посреди хода.", "SDK флота 0.3.332, двойник модели: два вызова инструмента подряд, хук после пачки вызван 2 раза из 2, его заметка дошла до модели строкой контекста. Тот же опыт без остальных хуков — то же."],
 
     "z-reason": ["Причина и место.", "Правило Anthropic для новых моделей: давать причину, а не только приказ, и писать у запрета его границы — слово «никогда» модель читает как абсолют. Поэтому закреплённая часть приходит сессии вместе со словами человека и местом проекта, где она действует." + J("🔒 Боссов акта 1 бот не обходит — действует: бот / бой и ниже\n   сказал владелец 28 нояб.: «бот должен уметь убивать всех боссов 1 акта, никого не избегать»")],
@@ -966,7 +965,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
 
     "r-doc": ["Документ.", "Говорит о куске кода — и называет его ссылкой, а не словами в тексте."],
     "r-a1": ["Разметка.", "Ссылка стоит в файле страницы, как ссылки на другие документы."],
-    "r-link": ["Ссылка на код.", "Третий род ссылки рядом со ссылкой на документ и на место: репозиторий и путь в нём. <span class='chg' data-chg='arch2-say-link'>Одна строка: в этой же форме её хранит связь, показывает текст для агента и принимает вопрос.</span>" + J('<a data-to="repo/home-p2lab/poe2/bot/Falcon.Fight">бой</a>')],
+    "r-link": ["Ссылка на код.", "Третий род ссылки рядом со ссылкой на документ и на место: репозиторий и путь в нём. <span>Одна строка: в этой же форме её хранит связь, показывает текст для агента и принимает вопрос.</span>" + J('<a data-to="repo/home-p2lab/poe2/bot/Falcon.Fight">бой</a>')],
     "r-a2": ["Чтение.", "Система находит ссылку в разметке при записи версии."],
     "r-store": ["Связь.", "Хранится там же, где связи между документами. В тексте для агента стоит в «Связях»." + J("## Связи\nссылается на: repo/home-p2lab/poe2/bot/Falcon.Fight\nссылается на: page/d-fight-core")],
     "r-a3": ["Вопрос.", "Тем же списком документов, что поиск по словам."],
@@ -974,7 +973,7 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
 
     "w-sess": ["Сессия.", "Сама решает, за чем следить: система за неё не угадывает."],
     "w-a1": ["Вызов.", "Один и тот же — подписать, снять и спросить статус."],
-    "w-call": ["Подписка.", "Подписать, снять и узнать статус — одним вызовом; без полей он отвечает статусом. Цель — документ или место проекта: место покрывает все свои документы и те, что появятся. <span class='chg' data-chg='arch2-say-watch'>Отвечает компьютер сессии из её раздела: в систему документов вызов не идёт. Какие виды приходят всем, называет оглавление проекта.</span>" + J({ tool: "doc_watch", input: { on: ["at/bot/move", "page/d-fight-plan"], off: ["page/d-grace"] }, output: { watch: ["at/bot/move", "page/d-fight-plan"] } })],
+    "w-call": ["Подписка.", "Подписать, снять и узнать статус — одним вызовом; без полей он отвечает статусом. Цель — документ или место проекта: место покрывает все свои документы и те, что появятся. <span>Отвечает компьютер сессии из её раздела: в систему документов вызов не идёт. Какие виды приходят всем, называет оглавление проекта.</span>" + J({ tool: "doc_watch", input: { on: ["at/bot/move", "page/d-fight-plan"], off: ["page/d-grace"] }, output: { watch: ["at/bot/move", "page/d-fight-plan"] } })],
     "w-a2": ["Запись.", "На компьютере сессии, в её разделе хранилища."],
     "w-list": ["Подписки сессии.", "Живут, пока жива сессия: переживают перезапуск, сжатие и очистку разговора. Список сессия видит в оглавлении после каждого сжатия."],
     "g-kind": ["Вид «всем».", "Устав проекта помечает виды документов, изменения которых должна знать каждая сессия." + J({ kinds: [{ name: "charter", title: "Устав", all: true }, { name: "rules", title: "Правила", all: true }, { name: "design", title: "Дизайны" }] })],
@@ -984,21 +983,21 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     "e-a1": ["Сигнал.", "Система документов сообщает флоту, что в проекте есть новое."],
     "e-sig": ["«Изменилось».", "Существующий сигнал флота компьютерам сессий: называет, что изменилось, данных не несёт. Тем же сигналом уже ходят настройки и ключи." + J({ type: "changed", what: "docs/poe2" })],
     "e-a2": ["Пометка.", "Компьютер сессии помечает сессии проекта: есть что спросить."],
-    "e-host": ["Что нового.", "На ближайшей границе хода компьютер сессии спрашивает журнал документов после строки, на которой кончилась прошлая заметка, — по подпискам сессии и видам «всем». Отбор делает система; свои изменения сессии не приходят. <span class='chg' data-chg='arch2-say-cursor'>Строку называет сама система: оглавление приходит с номером последней строки журнала, каждый ответ двигает его дальше. Часы компьютера и системы не сравниваются; сигнал, пропущенный при обрыве связи, догоняет следующий.</span>" + J({ request: "журнал документов", input: { after: "log-411", for: ["at/bot/move", "page/d-fight-plan"] }, output: { log: [{ id: "log-412", doc: "d-fight-plan", rev: 7, who: "design@server", what: "drew", text: "срез 3 разбит на два" }] } })],
+    "e-host": ["Что нового.", "На ближайшей границе хода компьютер сессии спрашивает журнал документов после строки, на которой кончилась прошлая заметка, — по подпискам сессии и видам «всем». Отбор делает система; свои изменения сессии не приходят. <span>Строку называет сама система: оглавление приходит с номером последней строки журнала, каждый ответ двигает его дальше. Часы компьютера и системы не сравниваются; сигнал, пропущенный при обрыве связи, догоняет следующий.</span>" + J({ request: "журнал документов", input: { after: "log-411", for: ["at/bot/move", "page/d-fight-plan"] }, output: { log: [{ id: "log-412", doc: "d-fight-plan", rev: 7, who: "design@server", what: "drew", text: "срез 3 разбит на два" }] } })],
     "e-a3": ["Добавка.", "Штатным путём Claude Code — добавкой хука; свой канал не нужен."],
-    "e-note": ["Заметка в ход.", "Встаёт в начале следующего хода и после пачки вызовов инструментов — так её увидит и сессия посреди долгой работы. Простаивающую сессию не будит. <span class='chg' data-chg='u-note-fact'>Написана утверждениями о фактах, приходит один раз.</span>" + J("Документы проекта изменились с прошлого хода:\n- «Бой: план хода», версия 7, design@server: «срез 3 разбит на два». Текст — doc_get d-fight-plan.\n- В «Уставе» закреплено словом владельца: «Боссов акта 1 бот не обходит».")],
+    "e-note": ["Заметка в ход.", "Встаёт в начале следующего хода и после пачки вызовов инструментов — так её увидит и сессия посреди долгой работы. Простаивающую сессию не будит. <span>Написана утверждениями о фактах, приходит один раз.</span>" + J("Документы проекта изменились с прошлого хода:\n- «Бой: план хода», версия 7, design@server: «срез 3 разбит на два». Текст — doc_get d-fight-plan.\n- В «Уставе» закреплено словом владельца: «Боссов акта 1 бот не обходит».")],
 
-    "b-desc": ["Описание системы.", "Короткий постоянный раздел в системном промпте сессии — как описание памяти у Claude Code. <span class='chg' data-chg='u-desc-sdk'>Его ставит компьютер сессии штатной добавкой SDK к системному промпту: так он точно в системном промпте и не зависит от предела инструкций сервера.</span> <span class='chg' data-chg='u-desc-rules'>Тон ровный, у правила есть причина, запретов списком нет.</span>" + J("Документы проекта\nТекст проекта — устав, правила, дизайны, заметки — живёт в системе документов; она его единственный источник, поэтому копия в репозитории устаревает с первой чужой версией.\nВ документе размечено: 🔒 закреплено словом человека и действует в своём месте проекта и ниже; 🟡 предложено и ждёт его слова; остальное — рабочее, его ты меняешь сама.\nЗакреплённое меняется словом человека: в ходе, где есть его сообщение, — правкой файла с пометкой «по слову»; в остальных — предложением замены.\ndoc_list — оглавление места, поиск по словам, документы о куске кода. doc_get — текст документа. doc_take и doc_put — взять файл на правку и положить обратно. doc_watch — подписки на изменения и их статус.\nОглавление места полезно взять перед работой в нём: в нём то, что там закреплено.")],
+    "b-desc": ["Описание системы.", "Короткий постоянный раздел в системном промпте сессии — как описание памяти у Claude Code. <span>Его ставит компьютер сессии штатной добавкой SDK к системному промпту: так он точно в системном промпте и не зависит от предела инструкций сервера.</span> <span>Тон ровный, у правила есть причина, запретов списком нет.</span>" + J("Документы проекта\nТекст проекта — устав, правила, дизайны, заметки — живёт в системе документов; она его единственный источник, поэтому копия в репозитории устаревает с первой чужой версией.\nВ документе размечено: 🔒 закреплено словом человека и действует в своём месте проекта и ниже; 🟡 предложено и ждёт его слова; остальное — рабочее, его ты меняешь сама.\nЗакреплённое меняется словом человека: в ходе, где есть его сообщение, — правкой файла с пометкой «по слову»; в остальных — предложением замены.\ndoc_list — оглавление места, поиск по словам, документы о куске кода. doc_get — текст документа. doc_take и doc_put — взять файл на правку и положить обратно. doc_watch — подписки на изменения и их статус.\nОглавление места полезно взять перед работой в нём: в нём то, что там закреплено.")],
     "b-index": ["Оглавление.", "Что закреплено — дословно, какие документы есть, на что сессия подписана. Приходит в начале разговора и после каждого сжатия, как сейчас."],
     "b-note": ["Заметки.", "Только то, что изменилось после оглавления, и только по подпискам и видам «всем»."],
     "b-what": ["Что это.", "Одна строка о том, где источник текста."],
     "b-kinds": ["Три рода содержимого.", "Что нельзя менять, что ждёт слова, что сессия решает сама."],
     "b-tools": ["Инструменты.", "По строке на инструмент: что он делает. Подробности — в справке флота."],
     "b-how": ["Принцип.", "Три правила работы — коротко."],
-    "b3-text": ["Один текст.", "<span class='chg' data-chg='arch3-say-b3-text'>Описание системы документов написано один раз — в договоре документов, там же, где описания её инструментов. Ни компьютер сессии, ни сервер флота своей версии не держат.</span>"],
-    "b3-a1": ["Добавка.", "<span class='chg' data-chg='arch3-say-b3-a1'>Модуль документов на компьютере сессии отдаёт текст ядру тем же путём, каким ядро уже ставит строку о флоте.</span>"],
-    "b3-host": ["Сессия флота.", "<span class='chg' data-chg='arch3-say-b3-host'>Получает описание в системном промпте от своего компьютера. Строки о документах в инструкциях сервера флота нет.</span>"],
-    "b3-out": ["Внешний клиент.", "<span class='chg' data-chg='arch3-say-b3-out'>Claude, подключённый к флоту снаружи, идёт без компьютера сессии: он видит описания инструментов документов и раздел справки — как сейчас. Второго текста описания для него нет.</span>"],
+    "b3-text": ["Один текст.", "<span>Описание системы документов написано один раз — в договоре документов, там же, где описания её инструментов. Ни компьютер сессии, ни сервер флота своей версии не держат.</span>"],
+    "b3-a1": ["Добавка.", "<span>Модуль документов на компьютере сессии отдаёт текст ядру тем же путём, каким ядро уже ставит строку о флоте.</span>"],
+    "b3-host": ["Сессия флота.", "<span>Получает описание в системном промпте от своего компьютера. Строки о документах в инструкциях сервера флота нет.</span>"],
+    "b3-out": ["Внешний клиент.", "<span>Claude, подключённый к флоту снаружи, идёт без компьютера сессии: он видит описания инструментов документов и раздел справки — как сейчас. Второго текста описания для него нет.</span>"],
 
     "s-doc": ["Система документов.", "Ставит страницу после замка. Убрать документ — убрать и страницу."],
     "s-a0": ["Адрес страницы.", "Его не называют и не запоминают: он выводится из имени документа." + J("d-grace  →  https://‹адрес проекта›/d-grace.html")],
@@ -1006,9 +1005,9 @@ code { font: 12.5px "JetBrains Mono", ui-monospace, monospace; background: var(-
     "s-a2": ["Показ.", "Страница открывается в пульте и по ссылке."],
     "s-kit": ["Панель.", "То, ради чего страница отдаётся как сайт: у элемента части — «Да» и «Нет», комментарий — к любому элементу. Комментарии получает сессия, которая положила версию."],
     "s-gone1": ["Сайт в уставе.", "Поле убрано: проекту нечего называть и настраивать."],
-    "s-gone2": ["Выкладка папкой.", "На адрес документов папку не выложить: <span class='chg' data-chg='arch2-say-gone2'>адрес помечен как адрес документов,</span> отказ словом. Папка в репозитории перестаёт быть вторым источником." + J({ ok: false, error: "taken: имя docs-poe2 занято документами проекта; документ кладут doc_put" })],
+    "s-gone2": ["Выкладка папкой.", "На адрес документов папку не выложить: <span>адрес помечен как адрес документов,</span> отказ словом. Папка в репозитории перестаёт быть вторым источником." + J({ ok: false, error: "taken: имя docs-poe2 занято документами проекта; документ кладут doc_put" })],
     "s-gone3": ["Главная страница.", "Оглавление человеку — экран «Документы», агентам — оглавление проекта. Отдельной главной страницы у адреса нет."],
-    "d-docs": ["Система документов.", "После замка зовёт один вход службы сайтов: «поставить страницу документа» — имя и хэш файла<span class='chg' data-chg='arch2-say-put'>, проект и сессия, положившая версию</span>. Убрать документ — тем же входом убрать страницу."],
+    "d-docs": ["Система документов.", "После замка зовёт один вход службы сайтов: «поставить страницу документа» — имя и хэш файла<span>, проект и сессия, положившая версию</span>. Убрать документ — тем же входом убрать страницу."],
     "d-a1": ["Одна стрелка.", "Документы знают службу сайтов, она документов — нет. Круга между двумя службами нет."],
     "d-site": ["Служба сайтов.", "Отдаёт страницу человеку, держит панель и базу комментариев — то же, что для любого сайта флота."],
     "c-put": ["Вход «поставить страницу».", "Система документов передаёт всё, что сайту раньше сообщала выкладка: проект и сессию, положившую версию. Спрашивать документы службе сайтов незачем."],
