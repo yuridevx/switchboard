@@ -7,7 +7,6 @@ export * from "./picture.ts";
 export * from "./tools.ts";
 export * from "./troubles.ts";
 export * from "./words.ts";
-export * from "./claude.ts";
 export * from "./wire.ts";
 export * from "./contracts/session.ts";
 export * from "./contracts/talk.ts";

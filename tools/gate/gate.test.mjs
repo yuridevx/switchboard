@@ -87,20 +87,6 @@ test("тест части: настоящий таймер и предел ож�
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-// чьё: слово пользователя 2 дек. — «протокол записи истории универсальный»; дизайн «Gemini во флоте»: форму Claude SDK знает одно место — движок
-test("форма Claude Code вне движка: модуль Host, служба и страница, взявшие переводчик из договора, — правило красное", () => {
-  const base = tree({
-    "host/src/core/engine/claude.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-    "host/src/modules/chat/chat.ts": 'import { claudeTranslator, type TalkRecord } from "@sb/protocol";\nexport const t = claudeTranslator;\nexport type R = TalkRecord;\n',
-    "services/src/modules/archive/archive.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-    "web/src/screens/archive/records.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-    "web/src/session/talk.test.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-  });
-  const why = "claudeTranslator — форму Claude Code читает только движок Claude в Host; остальным — записи разговора";
-  // порядок — порядок пакетов в правиле
-  assert.deepEqual(check(base), [`services/src/modules/archive/archive.ts: ${why}`, `host/src/modules/chat/chat.ts: ${why}`, `web/src/screens/archive/records.ts: ${why}`]);
-});
-
 // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», шаг «Точки ядра для модулей»: хуков SDK в модулях 0
 test("хуки харнеса вне движка: модуль Host с ключом hooks во вкладе и имя хука SDK в коде Host — правило красное; движок, точки модуля, комментарий и своё слово hooks — нет", () => {
   const base = tree({

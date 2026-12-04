@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
+import { claudeEngine } from "../src/core/engine/claude.ts";
+import { claudeTranslator } from "../src/core/engine/translate.ts";
 import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
 import { toMetaRequest } from "@sb/proxy";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
@@ -103,6 +105,32 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(troubles({ type: "result", subtype: "success", is_error: false, result: "готово" })).toEqual([]);
     expect(troubles({ type: "system", subtype: "notification", text: "к сведению", priority: "low" })).toEqual([]);
     expect(troubles({ type: "system", subtype: "hook_response", hook_name: "Stop", outcome: "success", exit_code: 0 })).toEqual([]);
+  });
+
+  // чьё: слово пользователя 16 нояб. — гейт архитектора: одно правило считается в одном месте (беду называет таблица бед).
+  // Страница рисует то, что дал переводчик: слов о беде он ленте не отдаёт — только конец хода и состояние
+  it("беду называет один: сообщения Claude, которые таблица называет бедой, переводчик словами не переводит — заметок 0; повтор запроса — заметка хода", () => {
+    const stepOf = (event: object) => claudeTranslator().step(event);
+    const loud = TROUBLE_SAMPLES.filter((s) => s.level !== "info");
+    expect(loud.length).toBeGreaterThanOrEqual(14);
+    for (const s of loud) {
+      const { records, live } = stepOf(s.event);
+      expect([s.name, records.filter((r) => r.kind !== "end"), live.filter((l) => l.t !== "status")]).toEqual([s.name, [], []]);
+    }
+    expect(stepOf(TROUBLE_SAMPLES.find((s) => s.name === "повтор запроса")!.event).live).toMatchObject([{ t: "note", what: "retry" }]);
+  });
+
+  // чьё: факт — карточка «переводчик Claude» программы «качество по модулям»: шаг на сообщение незнакомого вида был пустым, потеря без следа
+  it("сообщение незнакомого вида: шаг переводчика несёт его имя, движок пишет строку журнала с этим именем; знакомый вид без перевода — шаг без имени", async () => {
+    expect(claudeTranslator().step({ type: "hologram", text: "новое в SDK" })).toEqual({ records: [], live: [], unknown: "hologram" });
+    expect(claudeTranslator().step({ type: "system", subtype: "hologram" }).unknown).toBe("system:hologram");
+    expect(claudeTranslator().step({ type: "auth_status", isAuthenticating: false, output: [] })).toEqual({ records: [], live: [] });
+    // стенд сообщение вне закреплённой версии SDK не шлёт: движок — на своём входе, с поддельным query()
+    const engine = claudeEngine({ query: () => (async function* () { yield { type: "hologram", text: "новое в SDK" }; })(), functions: {} }, "0.0.0");
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {} } as never);
+    const steps = [];
+    for await (const step of wire.steps) steps.push(step);
+    expect(steps.map((x) => x.lines)).toEqual([[{ level: "warn", msg: "sdk.unknown", word: "hologram", why: "сообщение Claude незнакомого вида не переведено: hologram" }]]);
   });
 
   // чьё: код — так страница делала до дизайна (прерванный ход строки ошибки не давал); признак — факт: опыт 16 нояб., итог несёт terminal_reason aborted_streaming
