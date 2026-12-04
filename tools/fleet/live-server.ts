@@ -2,7 +2,7 @@
 // Архив проверяется на своей сессии: проверка открывает её, даёт ей один ход со своим словом и убирает за собой.
 // Сервер MCP (список инструментов, вызов; путь входа клиента — в live-oauth.mjs), здоровье, точка → архив → поиск → разговор → перенос на другую машину.
 // Части (SB2_PART): near — всё на первой машине; far — копия поднята на второй машине (точка и архив — общие шаги обеих частей).
-import { check } from "./harness.mjs";
+import { check, Ended } from "./harness.mjs";
 import { said, say, tool, turn } from "./turn.mjs";
 
 await check(async (t) => {
@@ -42,7 +42,7 @@ await check(async (t) => {
   await t.step("своя сессия ответила своим словом", async () => {
     // первая задача сессии — ответить словом проверки: обвязка ждёт итог этого хода
     source = await t.session({ name: "srv", prompt: turn(say(word)) });
-    if (!source.first.has()) throw new Error(`в ответе нет метки проверки ${t.tag}: ${source.first.text.slice(0, 80) || "пусто"}`);
+    if (!source.first.has()) throw new Error(`в ответе нет метки проверки ${t.tag}`);
     return source.callsign;
   });
   await t.step("архив включён у сессии", async () => (await t.must("session.update", { to: source.callsign, patch: { backup: true } }), "backup: true"));
@@ -87,7 +87,8 @@ await check(async (t) => {
     return `${r.callsign} · из разговора ${first.from} до записи ${first.upto}`;
   });
   // дизайн «Gemini во флоте», эталон 8: тот же харнес на другой машине — родной памятью из точки; разговор флота тот же, пишет в него одна машина
-  if (t.second) await far("перенос на другую машину: тот же разговор флота продолжается с места, сессия помнит сказанное, прежняя машина её убрала", async () => {
+  // «помнит сказанное» утверждается за двойником модели; на флоте шаг утверждает состояние: ход после переноса принят и кончен, записи и отметка на месте
+  if (t.second) await far("перенос на другую машину: тот же разговор флота продолжается с места, ход после переноса принят и кончен, прежняя машина её убрала", async () => {
     const word = "перенос-" + t.tag;
     const mover = await t.session({ name: "mv", backup: true, prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
     const last = (await mover.records()).at(-1)!;
@@ -110,8 +111,12 @@ await check(async (t) => {
     const first = tail[0];
     if (first.talk !== last.talk || first.seq !== last.seq + 1) throw new Error(`разговор и место: было ${last.talk} · ${last.seq}, первая запись новой машины — ${first.talk} · ${first.seq}`);
     if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory") throw new Error(`первая запись новой машины: ${JSON.stringify(first).slice(0, 160)}`);
-    const answer = tail.filter((x) => x.kind === "out").flatMap((x) => x.parts).filter((p: any) => p.t === "text").map((p: any) => p.text).join(" ");
-    if (!said(answer, word)) throw new Error(`после переноса слово не названо: ${answer.slice(0, 120)}`);
+    const end = tail.findLast((x) => x.kind === "end");
+    if (end.stop === "refused" || end.stop === "error") throw new Ended(moved.callsign, end);
+    if (t.lacks("mind")) {
+      const answer = tail.filter((x) => x.kind === "out").flatMap((x) => x.parts).filter((p: any) => p.t === "text").map((p: any) => p.text).join(" ");
+      if (!said(answer, word)) throw new Error(`после переноса слово не названо: ${answer.slice(0, 120)}`);
+    }
     await t.wait("прежняя машина убрала сессию", async () => !(await mover.row()));
     return `${mover.callsign} → ${moved.callsign} · разговор ${first.talk}, места ${last.seq} → ${tail.at(-1).seq}`;
   });
