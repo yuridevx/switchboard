@@ -88,8 +88,7 @@ export function make(): Module {
   const running = new Map<string, Map<string, Running>>();
   /** текст итога идущего хода */
   const results = new Map<string, string>();
-  /** слова сообщений человека, ждущих во вводе, по номеру сообщения; и сообщения человека, взятые в идущий ход, по сессии */
-  const spoken = new Map<string, string>();
+  /** сообщения человека, взятые в идущий ход: слова — из самой записи входящего, её несёт ядро */
   const said = new Map<string, Array<{ who: string; words: string }>>();
   /** идущий ход уже взял своё первое сообщение */
   const begun = new Set<string>();
@@ -123,7 +122,6 @@ export function make(): Module {
   function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { tag?: Tag; files?: FileIn[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
     const waits = s.state !== "idle";
     s.input(body, { priority, uuid, from, words: text, ...more });
-    if (isHuman(from)) spoken.set(uuid, text);
     return { queued: waits, uuid };
   }
 
@@ -246,11 +244,17 @@ export function make(): Module {
       said.set(cs, []);
     }
     // и первое, и пришедшее посреди работы
-    if (isHuman(from) && spoken.has(id)) said.get(cs)!.push({ who: from, words: spoken.get(id)! });
-    spoken.delete(id);
+    if (isHuman(from)) said.get(cs)!.push({ who: from, words: r.text });
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
     took(s, id);
+  }
+
+  /** Хода больше нет: кто его начал и слово человека в нём забыты. */
+  function turnGone(cs: string): void {
+    begun.delete(cs);
+    said.delete(cs);
+    led.delete(cs);
   }
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */
@@ -324,7 +328,6 @@ export function make(): Module {
           throw new Refusal("sdk_error", `${to}: отмена сообщения — ${(e as Error).message}`);
         });
         if (r === false) return { cancelled: false };
-        spoken.delete(uuid);
         s.forget(uuid);
         return { cancelled: true };
       },
@@ -414,6 +417,8 @@ export function make(): Module {
       },
       state(s, state: SessionState, was: SessionState) {
         if (state === "starting") ask.reset(s.callsign);
+        // процесс ушёл без записи конца хода: кто начал тот ход и слово человека в нём следующему ходу не достаются
+        if (state === "starting" || state === "stopped" || state === "failed") turnGone(s.callsign);
         // сессия поднялась на новом Host: итог, который прежний Host не успел отдать, уходит родителю
         const owed = was === "starting" && (state === "idle" || state === "busy") ? part(s).owed : undefined;
         if (owed && s.spec.parent) {
@@ -444,6 +449,7 @@ export function make(): Module {
         running.delete(cs);
         results.delete(cs);
         voiced.delete(cs);
+        turnGone(cs);
         ask.forget(cs);
       },
     },
