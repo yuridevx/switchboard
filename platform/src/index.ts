@@ -1,13 +1,12 @@
 // Вход платформы: адреса соединений, заведение флота и вход привязки для служб.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
+import { fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, NAME, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
 import { type Audience, type PlatformApi, ROUTES } from "./contract.ts";
 import { type Drop, type Env, fleetStub, log, machineStub } from "./env.ts";
 
 export { FleetObject } from "./fleet.ts";
 export { MachineObject } from "./machine.ts";
 
-const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** Имя в списке заведённых флотов? Одно чтение ключа с пределом; негодное имя — нет без чтения.

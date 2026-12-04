@@ -31,7 +31,7 @@ const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; since?: number };
 /** Куда подключён проект — как лежит в записи. */
 type Route = { accounts: string[]; strategy?: boolean };
-type Stored = { name: string; provider: string; value: string; base: string | null; at: number; opts: string | null };
+type Stored = { name: string; provider: Protocol; value: string; base: string | null; at: number; opts: string | null };
 type Seen = { name: string; win: string; used: number; resets: number | null; at: number };
 
 const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM keys LEFT JOIN keyopts ON keyopts.name = keys.name";
@@ -511,7 +511,7 @@ export const keys: Module = {
         const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
         if (!s || kindOf(s.provider)) throw new Refusal("no_key", s ? `${i.name} — аккаунт ${s.provider === CLAUDE ? "Claude" : "Antigravity"}: его модели — в каталоге ${s.provider}` : `ключа ${i.name} нет`);
         if (s.provider === CHATGPT) return chatgptCatalog(ctx, i.name);
-        const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider as Protocol);
+        const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
         if ("status" in r) throw new Refusal("catalog_failed", `каталог ${i.name}: ${r.why}`);
         return r;
       }

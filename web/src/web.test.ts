@@ -36,14 +36,14 @@ describe("свёртка разговора", () => {
       peer("lead@laptop", "Найди вызовы", T, "task"),
       peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
       peer(".factory", "Диск занят на 91%", T, "ticket", { ticket: "site-9", on: "disk", key: "c:" }),
-      peer(".factory", "Проверь срезы", T, "ticket", { ticket: "site-7", step: "ревью" }),
+      peer(".factory", "Проверь срезы", T, "ticket", { ticket: "site-7" }),
     );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
     expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
     // тикет, заведённый событием правила входа: в шапке — номер и имя правила
     expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-9 · disk" });
-    // шаг тикета от службы «Фабрика»: номер и шаг — в шапке карточки
-    expect(v.rows[3]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-7 · ревью", text: "Проверь срезы" });
+    // тикет от службы «Фабрика»: номер — в шапке карточки
+    expect(v.rows[3]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-7", text: "Проверь срезы" });
   });
   // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — отправителя называет запись; текст страница не разбирает
   it("кто написал, решает отправитель записи: человек — пузырь, машина без отправителя — её строка или команда харнеса", () => {

@@ -7,7 +7,7 @@ const toMachine = z.object({ to: MachineAddr });
 /* ===== Аккаунты (host-accounts) ===== */
 
 /** Окно лимита аккаунта Claude, как его назвал последний ответ Claude этой машине. Доли 0..1; resets и at — мс.
- *  Имена: seven_day — неделя, seven_day_overage_included — окно Fable, five_hour — пять часов.
+ *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD).
  *  У недели: fable — сколько из неё потратил Fable. */
 export const Limit = z.object({
   name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
@@ -15,11 +15,6 @@ export const Limit = z.object({
    *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает. */
   due: z.number().optional(), pace: z.number().optional(),
 });
-/** Имя окна лимита словами — для строк журнала машины. */
-export const LIMIT_WORD: Record<string, string> = {
-  seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
-  "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT",
-};
 /** Аккаунт глазами машины: имя — его почта, она же имя ключа флота; kind — вид: claude или gemini. Числа — только из ответов провайдера машинам флота.
  *  Настройки аккаунта — режимы каналов, план, окно — называет только список ключей (keys.list). */
 export const Account = z.object({

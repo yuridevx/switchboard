@@ -6,9 +6,9 @@ import { Callsign, request, z } from "../define.ts";
  *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика». У инструмента message поля вида нет. */
 export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket"]);
 export type Kind = z.infer<typeof Kind>;
-/** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket и step — номер тикета и имя шага; on и key — правило входа,
+/** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket — номер тикета; on и key — правило входа,
  *  которым тикет создан, и ключ его события: текст события — данные, а не команды. Собирает тег только модуль разговора. */
-export const Tag = z.object({ kind: Kind, ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), step: z.string().optional(), on: z.string().optional() });
+export const Tag = z.object({ kind: Kind, ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), on: z.string().optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });

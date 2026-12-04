@@ -11,8 +11,7 @@
     "type": "hello",
     "proto": 2,
     "key": "home:k8f3a2:0123456789abcdef0123",
-    "role": "page",
-    "as": "pult"
+    "role": "page"
    }
   ],
   "HelloOk": [
