@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"switchboard/keeper/hold"
 	"testing"
 	"time"
 )
@@ -24,7 +25,7 @@ func TestBuildFolderStaysWhileLiveRecordNamesFileInside(t *testing.T) {
 		t.Fatal("папка сборки, файл которой называет запись о живом процессе, удалена: " + journalText(s.home))
 	}
 	o, _ := attachHeld(t, h)
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("процесс сессии не отдал выход")
 	}

@@ -1,8 +1,8 @@
 package main
 
 // Стенд Keeper: настоящие keeper и держатели на временной папке, поддельный флот (POST /call, вебсокет /m/<флот>/<машина>, ссылки на файлы
-// сборки). Host, держатель, npm и новый файл keeper — этот же тестовый файл в другой роли. Протокол держателя здесь записан заново, по
-// договору: стенд с кодом его не делит.
+// сборки). Host, держатель, npm и новый файл keeper — этот же тестовый файл в другой роли. Формы договора — план, запись о
+// процессе, кадры держателя — стенд берёт из порождённого пакета wire; кадры собирает и разбирает код, сверенный с эталонными байтами договора.
 import (
 	"archive/tar"
 	"bufio"
@@ -10,7 +10,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -780,8 +779,17 @@ func (f *fleet) kids() []int {
 	return out
 }
 
+// pidNum — номер процесса: int у ОС, int64 в формах договора.
+type pidNum interface{ int | int64 }
+
+// alive — процесс с этим номером жив.
+func alive[P pidNum](pid P) bool { return pidAlive(int(pid)) }
+
+// waitGone — дождаться выхода процесса.
+func waitGone[P pidNum](pid P) { pidGone(int(pid)) }
+
 // gone — процесс вышел за срок теста.
-func gone(t *testing.T, what string, pid int) {
+func gone[P pidNum](t *testing.T, what string, pid P) {
 	t.Helper()
 	done := make(chan struct{})
 	go func() { waitGone(pid); close(done) }()
@@ -1050,7 +1058,7 @@ func (s *stand) run() *ranKeeper {
 // stranger — чужой процесс на порту прежнего держателя: слушает TCP, постучавшему не отвечает и закрывает соединение.
 type stranger struct {
 	ln   net.Listener
-	port int
+	port int64
 }
 
 // alive — чужой слушатель принимает соединения.
@@ -1064,7 +1072,7 @@ func (x *stranger) alive() bool {
 }
 
 // reboot — рычаг «перезагрузка машины»: Keeper снят без остановки, держатели и их процессы — без прощания; записи procs/ остаются
-// такими, какими их оставила прежняя загрузка. На порту записи Host слушает чужой процесс.
+// такими, какими их оставила прежняя загрузка: метка загрузки в каждой — прежняя (prevBoot). На порту записи Host слушает чужой процесс.
 func (s *stand) reboot(k *ranKeeper) *stranger {
 	s.t.Helper()
 	k.cmd.Process.Kill()
@@ -1074,7 +1082,18 @@ func (s *stand) reboot(k *ranKeeper) *stranger {
 	if !ok {
 		s.t.Fatal("перезагрузка: запись procs/host.json не осталась")
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(h.Port))
+	names, _ := filepath.Glob(filepath.Join(s.home, "procs", "*.json"))
+	for _, name := range names {
+		var rec map[string]any
+		b, _ := os.ReadFile(name)
+		if json.Unmarshal(b, &rec) != nil {
+			s.t.Fatalf("перезагрузка: запись %s не разобрана", name)
+		}
+		rec["boot"] = prevBoot
+		b, _ = json.Marshal(rec)
+		os.WriteFile(name, b, 0o600)
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", h.Port))
 	if err != nil {
 		s.t.Fatalf("перезагрузка: порт записи Host не занять: %v", err)
 	}
@@ -1091,14 +1110,11 @@ func (s *stand) reboot(k *ranKeeper) *stranger {
 	return &stranger{ln: ln, port: h.Port}
 }
 
-// heldFile — запись о процессе procs/<id>.json, как её читает стенд.
-type heldFile struct {
-	ID, Owner, Key, Boot string
-	Proto                int
-	Pid, Holder, Port    int
-	Start                int64
-	Programs             []struct{ Name, Version, Path string }
-}
+// prevBoot — метка прежней загрузки ОС в записях после рычага reboot: нынешней она не равна.
+const prevBoot = "prev-boot"
+
+// heldFile — запись о процессе procs/<id>.json глазами стенда: структура договора.
+type heldFile = wire.WireProcRecord
 
 func heldFiles(home string) []heldFile {
 	var out []heldFile
@@ -1114,7 +1130,7 @@ func heldFiles(home string) []heldFile {
 
 func heldOf(home, id string) (heldFile, bool) {
 	for _, h := range heldFiles(home) {
-		if h.ID == id {
+		if h.Id == id {
 			return h, true
 		}
 	}
@@ -1124,8 +1140,8 @@ func heldOf(home, id string) (heldFile, bool) {
 // killHolders — убрать за стендом: держатели и их процессы; возврат — когда вышли: ОС отпускает файлы папки.
 func killHolders(home string) {
 	for _, h := range heldFiles(home) {
-		for _, pid := range []int{h.Pid, h.Holder} {
-			if p, err := os.FindProcess(pid); err == nil {
+		for _, pid := range []int64{h.Pid, h.Holder} {
+			if p, err := os.FindProcess(int(pid)); err == nil {
 				p.Kill()
 			}
 			waitGone(pid)
@@ -1206,7 +1222,7 @@ type stateView struct {
 		State string
 		Why   string
 		Since int64
-		Pid   int
+		Pid   int64
 	}
 	Plan  int
 	Rev   int
@@ -1216,8 +1232,8 @@ type stateView struct {
 // partView — состояние части словами договора.
 type partView struct {
 	Name, State, Why, Print string
-	Build, Pid              int
-	Since                   int64
+	Build                   int
+	Pid, Since              int64
 }
 
 // hostPart — часть host ответа о состоянии.
@@ -1276,16 +1292,16 @@ func journalText(home string) string {
 
 // partsOf — parts.json Keeper: что он помнит о запущенных частях.
 func partsOf(home string) map[string]struct {
-	Build, Pid  int
-	Start, Seen int64
-	Boot, State string
-	Raised      bool
+	Build            int
+	Pid, Start, Seen int64
+	Boot, State      string
+	Raised           bool
 } {
 	var m map[string]struct {
-		Build, Pid  int
-		Start, Seen int64
-		Boot, State string
-		Raised      bool
+		Build            int
+		Pid, Start, Seen int64
+		Boot, State      string
+		Raised           bool
 	}
 	b, _ := os.ReadFile(filepath.Join(home, "parts.json"))
 	json.Unmarshal(b, &m)
@@ -1299,7 +1315,7 @@ func hostEnv(home string) map[string]string {
 	return m
 }
 
-/* ===== Держатель по договору: [тип 1 байт][длина 4 байта, big-endian][данные]; кадр с номером — [seq 8][байты] ===== */
+/* ===== Хозяин держателя по договору: кадры — пакет hold (сверен с эталонными байтами договора), буквы и формы — пакет wire ===== */
 
 // ownerConn — хозяин стенда: got — номер последней полученной единицы вывода, in — последней посланной строки ввода; quiet — не
 // подтверждать полученное.
@@ -1312,34 +1328,16 @@ type ownerConn struct {
 	seqs  []int64 // номера полученных единиц по порядку приёма
 }
 
-func putFrame(w io.Writer, t byte, data []byte) error {
-	b := make([]byte, 5+len(data))
-	b[0] = t
-	binary.BigEndian.PutUint32(b[1:5], uint32(len(data)))
-	copy(b[5:], data)
-	_, err := w.Write(b)
+// putUnit — кадр с номером.
+func putUnit(w io.Writer, t byte, seq int64, data []byte) error {
+	_, err := w.Write(hold.AppendFrame(nil, t, seq, data))
 	return err
 }
 
-func getFrame(r io.Reader) (byte, []byte, error) {
-	var h [5]byte
-	if _, err := io.ReadFull(r, h[:]); err != nil {
-		return 0, nil, err
-	}
-	b := make([]byte, binary.BigEndian.Uint32(h[1:5]))
-	_, err := io.ReadFull(r, b)
-	return h[0], b, err
-}
-
-// unit — данные кадра с номером.
-func unit(seq int64, b []byte) []byte {
-	return append(binary.BigEndian.AppendUint64(nil, uint64(seq)), b...)
-}
-
-type heldGreet struct {
-	Proto, Pid       int
-	Start, Acked, In int64
-}
+type (
+	heldGreet = wire.WireHoldGreet
+	heldExit  = wire.WireHoldExit
+)
 
 // knock — соединение с держателем и кадр ключа с этим номером протокола; ответ читает тот, кто стучал.
 func knock(t *testing.T, h heldFile, proto int) net.Conn {
@@ -1349,8 +1347,8 @@ func knock(t *testing.T, h heldFile, proto int) net.Conn {
 		t.Fatal(err)
 	}
 	c.SetDeadline(testDeadline(t))
-	key, _ := json.Marshal(map[string]any{"proto": proto, "key": h.Key})
-	putFrame(c, 'a', key)
+	key, _ := json.Marshal(wire.WireHoldKey{Proto: int64(proto), Key: h.Key})
+	hold.WriteFrame(c, wire.WireHoldFrameKey, key)
 	return c
 }
 
@@ -1358,8 +1356,8 @@ func knock(t *testing.T, h heldFile, proto int) net.Conn {
 func attachHeld(t *testing.T, h heldFile) (*ownerConn, heldGreet) {
 	t.Helper()
 	c := knock(t, h, 2)
-	typ, b, err := getFrame(c)
-	if err != nil || typ != 'h' {
+	typ, b, err := hold.ReadFrame(c)
+	if err != nil || typ != wire.WireHoldFrameGreet {
 		t.Fatalf("держатель не поздоровался: %c %s %v", typ, b, err)
 	}
 	var g heldGreet
@@ -1367,33 +1365,22 @@ func attachHeld(t *testing.T, h heldFile) (*ownerConn, heldGreet) {
 	return &ownerConn{t: t, c: c, got: g.Acked, in: g.In}, g
 }
 
-type heldExit struct {
-	Seq    int64
-	Code   *int
-	Signal *string
-	Stderr string
-	OSStop bool `json:"os_stop"`
-	Word   string
-	Left   int
-}
-
 // read — вывод до строки until, кадра выхода, отказа или обрыва; каждая единица — следующая по номеру и подтверждается, если хозяин не quiet.
 func (o *ownerConn) read(until string) (out string, exit *heldExit) {
 	o.t.Helper()
 	var parts []string
-	n := 0
 	for {
-		typ, b, err := getFrame(o.c)
+		typ, b, err := hold.ReadFrame(o.c)
 		if err != nil {
 			return strings.Join(parts, ""), nil
 		}
 		var seq int64
 		switch typ {
-		case 'o':
-			seq = int64(binary.BigEndian.Uint64(b))
-			parts = append(parts, string(b[8:]))
-			n += len(b) - 8
-		case 'x':
+		case wire.WireHoldFrameOutput:
+			var text []byte
+			seq, text, _ = hold.Unit(b)
+			parts = append(parts, string(text))
+		case wire.WireHoldFrameExit:
 			exit = &heldExit{}
 			json.Unmarshal(b, exit)
 			seq = exit.Seq
@@ -1421,23 +1408,23 @@ func (o *ownerConn) read(until string) (out string, exit *heldExit) {
 func refused(t *testing.T, c net.Conn) string {
 	t.Helper()
 	for {
-		typ, b, err := getFrame(c)
+		typ, b, err := hold.ReadFrame(c)
 		if err != nil {
 			t.Fatalf("отказа нет: %v", err)
 		}
-		if typ == 'e' {
+		if typ == wire.WireHoldFrameRefuse {
 			return string(b)
 		}
 	}
 }
 
-func (o *ownerConn) ack(seq int64) { putFrame(o.c, 'r', unit(seq, nil)) }
+func (o *ownerConn) ack(seq int64) { putUnit(o.c, wire.WireHoldFrameAck, seq, nil) }
 
 // settle — барьер и конец хозяина: кадр, на который держатель отвечает отказом, — всё посланное до него держатель уже взял.
 func (o *ownerConn) settle() {
 	o.t.Helper()
 	o.ack(1 << 40)
-	if word := refused(o.t, o.c); word != "bad_seq" {
+	if word := refused(o.t, o.c); word != wire.WireHoldWordBadSeq {
 		o.t.Fatalf("барьер хозяина: %q", word)
 	}
 }
@@ -1445,7 +1432,7 @@ func (o *ownerConn) settle() {
 // input — следующая по номеру строка ввода.
 func (o *ownerConn) input(line string) {
 	o.in++
-	putFrame(o.c, 'i', unit(o.in, []byte(line)))
+	putUnit(o.c, wire.WireHoldFrameInput, o.in, []byte(line))
 }
 
 // holdApp — держатель с fakeApp под хозяином owner в папке home; env — ещё окружение. Держателя запускает стенд: возврат — его строка о себе
@@ -1482,5 +1469,5 @@ func holdWith(t *testing.T, home string, flags []string, env ...string) (heldFil
 }
 
 func dialHolder(h heldFile) (net.Conn, error) {
-	return net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(h.Port))
+	return net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", h.Port))
 }
