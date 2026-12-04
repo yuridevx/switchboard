@@ -3,7 +3,6 @@ import { sessionOpen, sessionStop, type ArchSession, type InputOf, type OpenChec
 import { Button, Group, SegmentedControl, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
-import { useMachineName } from "../../common.tsx";
 import { ModelPicker, offerWord, useOffers } from "../../session/ModelPicker.tsx";
 import { nFiles } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -57,7 +56,6 @@ export function stepsOf(kind: RaiseKind, s: ArchSession, machine: string, liveRu
 export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s: ArchSession; point?: string; onDone: (callsign: string) => void; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
   const live = useFleet((f) => f.sessions[s.callsign]);
-  const nameOf = useMachineName();
   const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
   // перенос — на другую машину; откат — на своей
   const all = useFleet((f) => f.sessions);
@@ -119,7 +117,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
     <Stack gap="sm">
       {kind === "rollback"
         ? <Text size="sm"><span className="mono">{s.callsign}</span> вернётся к точке: разговор после неё останется только в архиве.{running ? " Идущий ответ будет прерван, сессия остановлена и запущена с точки." : ""}{files === "point" ? " Нынешние файлы папки останутся веткой git «до отката»." : ""}</Text>
-        : <Select label="Машина" data={targets.map((m) => ({ value: m, label: nameOf(m) + (m === s.machine ? " · здесь была" : near.includes(m) ? " · проект уже здесь" : "") }))} value={machine} onChange={(m) => (setMachine(m), setCheck(null))} allowDeselect={false} error={!targets.length ? "Других машин на связи нет" : undefined} />}
+        : <Select label="Машина" data={targets.map((m) => ({ value: m, label: m + (m === s.machine ? " · здесь была" : near.includes(m) ? " · проект уже здесь" : "") }))} value={machine} onChange={(m) => (setMachine(m), setCheck(null))} allowDeselect={false} error={!targets.length ? "Других машин на связи нет" : undefined} />}
       {(kind === "copy" || kind === "raise") && <TextInput label="Имя сессии" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} error={badName ? "латиница, цифры, дефис" : undefined} />}
       {kind !== "rollback" && <TextInput label="Папка" className="mono" value={cwd} onChange={(e) => (setCwd(e.currentTarget.value), setCheck(null))} />}
       <ModelPicker field value={doc} onPick={(o) => setDoc({ key: o.key, model: o.model })} face={<span className={doc.model ? undefined : "muted"}>{offerWord(offers, doc.model)}</span>} />

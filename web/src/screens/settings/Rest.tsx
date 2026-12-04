@@ -1,10 +1,10 @@
 // «Настройки»: GitHub, имена сессий и машин, это устройство.
-import { githubApp, githubSetup, parsePass, prefsSet, whoami } from "@sb/protocol";
-import { Badge, Button, Group, Stack, Table, Text, TextInput } from "@mantine/core";
+import { githubApp, githubSetup, parsePass, whoami } from "@sb/protocol";
+import { Badge, Button, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, isMock, keyStore } from "../../api.ts";
-import { confirmDanger, Failed, personWord, useCall, useLabels } from "../../common.tsx";
+import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
 import { confirmWipe } from "../../shell/Gate.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { ThisDevicePush } from "./Alerts.tsx";
@@ -86,36 +86,6 @@ export function GitHub() {
           ) : <Text size="sm">Создать его может админ флота.</Text>}
         </div>
       )}
-    </Stack>
-  );
-}
-
-/** Имена для людей: у сессий и у машин. Имя встаёт вместо адреса по всей странице. */
-export function Names() {
-  const qc = useQueryClient();
-  const sessions = useFleet((f) => f.sessions);
-  const machines = useFleet((f) => f.machines);
-  const labels = useLabels();
-  const save = async (key: string, v: string) => (await act(prefsSet, { scope: "fleet", name: "labels", patch: { [key]: v.trim() || null } })) && qc.invalidateQueries({ queryKey: ["prefs.get"] });
-  const field = (key: string, what: string) => (
-    <TextInput size="xs" aria-label={`Имя для ${what}`} defaultValue={labels.of(key) ?? ""} key={labels.of(key) ?? ""}
-      onBlur={(e) => e.currentTarget.value !== (labels.of(key) ?? "") && save(key, e.currentTarget.value)}
-      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { e.currentTarget.value = labels.of(key) ?? ""; e.currentTarget.blur(); } }} />
-  );
-  return (
-    <Stack>
-      <div className="table-wrap">
-        <Table verticalSpacing={6} horizontalSpacing="md" className="stack">
-          <Table.Thead><Table.Tr><Table.Th>Машина</Table.Th><Table.Th>Имя для людей</Table.Th></Table.Tr></Table.Thead>
-          <Table.Tbody>{Object.keys(machines).sort().map((m) => <Table.Tr key={m}><Table.Td className="mono">{m}</Table.Td><Table.Td>{field("@" + m, m)}</Table.Td></Table.Tr>)}</Table.Tbody>
-        </Table>
-      </div>
-      <div className="table-wrap">
-        <Table verticalSpacing={6} horizontalSpacing="md" className="stack">
-          <Table.Thead><Table.Tr><Table.Th>Сессия</Table.Th><Table.Th>Имя для людей</Table.Th></Table.Tr></Table.Thead>
-          <Table.Tbody>{Object.keys(sessions).sort().map((c) => <Table.Tr key={c}><Table.Td className="mono">{c}</Table.Td><Table.Td>{field(c, c)}</Table.Td></Table.Tr>)}</Table.Tbody>
-        </Table>
-      </div>
     </Stack>
   );
 }

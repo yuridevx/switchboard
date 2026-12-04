@@ -62,4 +62,22 @@ describe("заголовок сессии", () => {
     await st.proc(CS).settle();
     expect(s.row().title).toBe("sbdev · дизайн: шапка");
   });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), эталон «имя сессии: записал · снял»
+  it("title: null снимает имя из документа и строки: заголовок снова даёт харнес, прежнее имя на следующем ходе не возвращается", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    const asked: string[] = [];
+    (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (asked.push(name), name === "getSessionInfo" ? { summary: "Чинит шапку сайта" } : name === "getSessionMessages" ? [] : {}) });
+    expect((await st.request("session.update", { to: CS, patch: { title: "sbdev · дизайн: шапка" } })).ok).toBe(true);
+    expect(s.row().title).toBe("sbdev · дизайн: шапка");
+    expect((await st.request("session.update", { to: CS, patch: { title: null } })).ok).toBe(true);
+    expect(s.rec.spec.title).toBeUndefined();
+    expect(s.row().title).toBeUndefined();
+    await st.request("message", { to: CS, text: "почини шапку" });
+    await st.turn(CS, [], "сделано");
+    await until(() => title(st!) === "Чинит шапку сайта", "заголовок харнеса в строке");
+    // имя человека в разговор харнеса не писалось: вернуться оттуда ему неоткуда
+    expect(asked).not.toContain("renameSession");
+  });
 });

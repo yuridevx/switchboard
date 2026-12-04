@@ -40,7 +40,6 @@ export type FeedEnv = {
   /** номер вызова инструмента, который ждёт решения человека */
   waiting?: string;
   /** как звать отправителя: имя сессии из настроек */
-  name?(addr: string): string;
 };
 const Env = createContext<FeedEnv>({ canAct: false });
 export const FeedEnvProvider = Env.Provider;
@@ -319,7 +318,7 @@ function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
     <div className={`peer via-${r.via}`}>
       <Text size="xs" className="muted peer-from">
         {r.via === "session" ? <Icon name="messages-square" size={13} /> : null}
-        <span><span className="mono">{r.from ? (env.name?.(r.from) ?? r.from) : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
+        <span><span className="mono">{r.from ? r.from : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
       </Text>
       <div className={long && !whole ? "peer-clamp" : undefined}><Md text={r.text} /></div>
       {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
@@ -344,7 +343,7 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const env = useContext(Env);
   const [whole, setWhole] = useState(false);
   const look = PEER[r.kind ?? "message"] ?? PEER.message!;
-  const name = env.name?.(r.from) ?? r.from;
+  const name = r.from;
   const long = r.text.length > LONG;
   // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
   const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;

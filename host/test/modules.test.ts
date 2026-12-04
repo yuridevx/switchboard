@@ -336,7 +336,7 @@ describe("profiles", () => {
     writeFileSync(join(piece, "skills", "deploy", "SKILL.md"), "---\nname: deploy\ndescription: выкладка\n---\nтекст");
     writeFileSync(join(piece, "settings.json"), JSON.stringify({ env: { TEAM: "kit" }, outputStyle: "kit:short" }));
     st = await stand({ home, modules: [profiles({ git: async () => ({ code: 0, out: "" }) })] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     const { q } = await st.open("site", { pieces: ["team/kit/base"] });
     const opts = q.options as any;
     expect(opts.plugins).toEqual([{ type: "local", path: piece }]);
@@ -364,7 +364,7 @@ describe("profiles", () => {
     };
     st = await stand({ home, modules: [profiles({ git })], start: false });
     const s = st;
-    s.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    s.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     s.services.handlers["github.token"] = () => ({ token: "t", expires: s.clock.now() + 3600_000 });
     await s.kernel.start();
     const next = async (kick: () => void) => {
@@ -387,17 +387,17 @@ describe("profiles", () => {
   });
 
   // эталон 17 — чьё: код; обрыв связи — факт: кадры «изменилось» за время обрыва не догоняются
-  it("17 · список репозиториев читается, когда связь с флотом принята, и по кадру «изменилось»: сведения подряд — запрос настроек один; кадр — второй; связь оборвалась и вернулась — третий", async () => {
+  it("17 · список репозиториев читается, когда связь с флотом принята, и по кадру «изменилось»: сведения подряд — запрос списка один; кадр — второй; связь оборвалась и вернулась — третий", async () => {
     const k = await kit();
     for (let i = 0; i < 60; i++) await k.minute();
-    expect(k.asked("prefs.get")).toBe(1);
-    await k.next(() => k.s.link.deliver({ type: "changed", what: "pref/profiles.repos" }));
-    expect(k.asked("prefs.get")).toBe(2);
-    // чужая настройка список не перечитывает
+    expect(k.asked("repos.get")).toBe(1);
+    await k.next(() => k.s.link.deliver({ type: "changed", what: "repos" }));
+    expect(k.asked("repos.get")).toBe(2);
+    // кадр о чужой записи список не перечитывает
     k.s.link.deliver({ type: "changed", what: "pref/names" });
     await k.minute();
-    expect(k.asked("prefs.get")).toBe(2);
+    expect(k.asked("repos.get")).toBe(2);
     await k.next(() => (k.s.link.drop(), k.s.link.open()));
-    expect(k.asked("prefs.get")).toBe(3);
+    expect(k.asked("repos.get")).toBe(3);
   });
 });

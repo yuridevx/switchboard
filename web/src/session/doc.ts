@@ -1,5 +1,5 @@
 // Документ сессии на странице: правка одним запросом, пометка «после хода».
-import { sessionUpdate, type SessionRow, type SpecPatch } from "@sb/protocol";
+import { sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { act } from "../api.ts";
@@ -13,8 +13,8 @@ const useLaterStore = create<{ keys: Record<string, string[]>; put(c: string, ke
 /** Слияние пометок «после хода»: новое добавляется, применённое сразу — снимается. */
 export const mergeLater = (was: string[], now: string[], later: string[]): string[] => [...new Set([...was.filter((k) => !now.includes(k)), ...later])];
 
-export async function patchDoc(s: SessionRow, patch: Omit<SpecPatch, "wing"> & { wing?: string | null }, opts: { pair?: boolean } = {}): Promise<boolean> {
-  const r = await act(sessionUpdate, { to: s.callsign, patch: patch as never, ...(opts.pair ? { pair: true } : {}) });
+export async function patchDoc(s: SessionRow, patch: SpecEdit, opts: { pair?: boolean } = {}): Promise<boolean> {
+  const r = await act(sessionUpdate, { to: s.callsign, patch, ...(opts.pair ? { pair: true } : {}) });
   if (!r) return false;
   const st = useLaterStore.getState();
   st.put(s.callsign, mergeLater(st.keys[s.callsign] ?? [], r.now ?? [], r.later ?? []));

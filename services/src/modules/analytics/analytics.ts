@@ -2,15 +2,17 @@
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
 import { canReach, hiddenBy, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
-import { fleetPref } from "../prefs/contract.ts";
 import { records } from "../../records.ts";
 
 const NAME = "analytics";
 /** Записи модуля: цены моделей флота одной записью. История — в ClickHouse, ей эти записи не нужны. */
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, ["CREATE TABLE IF NOT EXISTS prices (one INTEGER PRIMARY KEY CHECK (one = 1), value TEXT NOT NULL)"]);
 
-/** Таблица цен флота — общая настройка `prices`: модель (или начало её имени) → доллары за миллион токенов. */
-const prices = (env: Env, fleet: string) => fleetPref<Prices>(env, fleet, "prices");
+/** Таблица цен флота: модель (или начало её имени) → доллары за миллион токенов. Не задана — пустая. */
+async function prices(env: Env, fleet: string): Promise<Prices> {
+  const r = await db(env, fleet).first<{ value: string }>("SELECT value FROM prices WHERE one = 1");
+  return r ? (JSON.parse(r.value) as Prices) : {};
+}
 
 /** Стоимость вызовов модели по таблице цен: берётся самое длинное имя, с которого начинается модель. Цены нет — стоимости нет. */
 export function costOf(table: Prices | null, model: string, t: { input: number; output: number; cacheRead: number; cacheWrite: number }): number | undefined {
@@ -200,8 +202,7 @@ export const analytics: Module = {
   name: NAME,
   handlers: {
     async "prices.get"(_i: unknown, ctx: Ctx) {
-      const r = await db(ctx.env, ctx.fleet).first<{ value: string }>("SELECT value FROM prices WHERE one = 1");
-      return { prices: r ? (JSON.parse(r.value) as Prices) : {} };
+      return { prices: await prices(ctx.env, ctx.fleet) };
     },
 
     /** Запись заменяет цены целиком. */

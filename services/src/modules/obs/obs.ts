@@ -4,7 +4,6 @@ import { type AlertPrefs, errFields, type HostMetrics, type LedgerEvent, machine
 import type { Env, Module, Outside } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
-import { fleetPref } from "../prefs/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 
 const NAME = "obs";
@@ -39,7 +38,7 @@ const REPORT = "report";
 export const PART_FAILS = ["host.failed", "keeper.failed"];
 
 /* ===== Оповещения =====
-   Настройка флота `obs.alerts`: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
+   Настройка оповещений флота: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
 
 /** Машина без связи дольше этого — оповещение, если настройка не говорит иначе. */
 const OFFLINE_MIN = 10;
@@ -53,15 +52,20 @@ const WINDOW_MS = 5 * 60_000;
 /** Одна причина — одно оповещение за этот промежуток. */
 const GAP_MS = 30 * 60_000;
 
+/** Настройка оповещений флота; не задана — пустая: действуют значения службы. */
+async function alertPrefs(env: Env, fleet: string): Promise<AlertPrefs> {
+  const r = await db(env, fleet).first<{ value: string }>("SELECT value FROM notify WHERE one = 1");
+  return r ? (JSON.parse(r.value) as AlertPrefs) : {};
+}
 
 /** Позвать админов (или названных в настройке) о сбое. Та же причина в пределах получаса — молчит. */
-async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs | null): Promise<number> {
-  const p = prefs === undefined ? await fleetPref<AlertPrefs>(env, fleet, "obs.alerts") : prefs;
-  if (p?.off) return 0;
+async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs): Promise<number> {
+  const p = prefs ?? (await alertPrefs(env, fleet));
+  if (p.off) return 0;
   const now = Date.now();
   const fresh = await db(env, fleet).all("INSERT INTO alerts (kind, at) VALUES (?1, ?2) ON CONFLICT (kind) DO UPDATE SET at = excluded.at WHERE alerts.at < ?3 RETURNING kind", kind, now, now - GAP_MS);
   if (!fresh.length) return 0;
-  const to = p?.to?.length ? p.to : await w.platform.admins(fleet);
+  const to = p.to?.length ? p.to : await w.platform.admins(fleet);
   const sent = await Promise.all(to.map((person) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to: person, title, text, kind: "alert", subject: kind, force: true })));
   w.log.warn("оповещение о сбое", { module: NAME, fleet, kind, to: to.join(","), sent: sent.reduce((n, s) => n + s.devices.length, 0), why: text });
   return to.length;
@@ -70,18 +74,18 @@ async function alert(env: Env, fleet: string, w: Outside, kind: string, title: s
 /** Сверка картины флота: машина без связи дольше порога и сессия со сбоем — оповещение. Причина — этот уход машины и этот сбой сессии:
  *  пока они те же, второго оповещения нет. */
 export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<number> {
-  const p = await fleetPref<AlertPrefs>(env, fleet, "obs.alerts");
-  if (p?.off) return 0;
+  const p = await alertPrefs(env, fleet);
+  if (p.off) return 0;
   const now = Date.now();
   const [machines, sessions] = await Promise.all([w.platform.machines(fleet), w.platform.sessions(fleet)]);
   let told = 0;
-  const limit = (p?.offline ?? OFFLINE_MIN) * 60_000;
+  const limit = (p.offline ?? OFFLINE_MIN) * 60_000;
   if (limit > 0)
     for (const m of machines)
       if (!m.online && now - m.since >= limit)
         told += await alert(env, fleet, w, `machine.offline/${m.name}/${m.since}`, `Машина ${m.name} без связи`, `нет связи ${Math.round((now - m.since) / 60_000)} мин`, p);
   const gone = new Set(machines.filter((m) => !m.online).map((m) => m.name));
-  if (p?.failed !== false)
+  if (p.failed !== false)
     for (const s of sessions)
       // сессия машины без связи — последнее известное: о ней уже сказано уходом машины
       if (s.state === "failed" && !gone.has(machineOf(s.callsign) ?? ""))
@@ -113,8 +117,8 @@ export async function note(env: Env, fleet: string, r: ObsRow, w?: Outside): Pro
   ]);
   if (!w) return;
   const { n } = got[1]![0] as { n: number };
-  const p = await fleetPref<AlertPrefs>(env, fleet, "obs.alerts");
-  if (n >= (p?.min ?? MIN))
+  const p = await alertPrefs(env, fleet);
+  if (n >= (p.min ?? MIN))
     await alert(env, fleet, w, "rate", "Флот: много отказов", `${n} отказов за 5 минут; последний — ${r.type}: ${r.word ?? ""}${r.why ? ` (${r.why})` : ""}`, p).catch((e) =>
       w.log.error("оповещение не ушло", { module: NAME, fleet, ...errFields(e) }),
     );
@@ -137,8 +141,7 @@ export const obs: Module = {
   handlers: {
     /** set — что задано во флоте; defaults — значения службы для незаданного. */
     async "alerts.get"(_i, ctx) {
-      const r = await db(ctx.env, ctx.fleet).first<{ value: string }>("SELECT value FROM notify WHERE one = 1");
-      return { set: r ? (JSON.parse(r.value) as AlertPrefs) : {}, defaults: { min: MIN, offline: OFFLINE_MIN } };
+      return { set: await alertPrefs(ctx.env, ctx.fleet), defaults: { min: MIN, offline: OFFLINE_MIN } };
     },
 
     /** Запись заменяет настройку целиком. */

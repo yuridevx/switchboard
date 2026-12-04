@@ -122,11 +122,11 @@ export function whyMine(p: Picture, s: SessionRow, pins: string[]): string {
 }
 
 /** Группы по машинам: тот же список, другой разрез. */
-export function groupsByMachine(rows: SessionRow[], name: (machine: string) => string = (m) => m): Array<{ project: string; name: string; rows: SessionRow[] }> {
+export function groupsByMachine(rows: SessionRow[]): Array<{ project: string; name: string; rows: SessionRow[] }> {
   const by = new Map<string, SessionRow[]>();
   for (const s of rows) {
     const m = machineOfCall(s.callsign);
     (by.get(m) ?? (by.set(m, []), by.get(m)!)).push(s);
   }
-  return [...by].map(([m, list]) => ({ project: "@" + m, name: name(m), rows: list })).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  return [...by].map(([m, list]) => ({ project: "@" + m, name: m, rows: list })).sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }

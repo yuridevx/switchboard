@@ -1,5 +1,5 @@
 // Вторая итерация на моке флота: пара, вложения, итог вопроса, «Работа» и «Вам» — как их видит человек.
-import type { Ask, SessionRow } from "@sb/protocol";
+import { sessionUpdate, type Ask, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -175,6 +175,19 @@ describe("пара", () => {
     expect(focus.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(focus);
     expect(focus.getAttribute("aria-pressed")).toBe("true");
+  });
+  it("«Обзор»: очищенные заголовок и стиль ответа уходят null — поле снимается", async () => {
+    // источник: карточка web-Work-10
+    const calls = vi.spyOn(apiModule.api, "call");
+    Object.assign(session("docs@laptop").spec, { title: "шапка", style: "Explanatory" });
+    page(<Inspector s={session("docs@laptop")} tab="doc" />);
+    for (const [label, key] of [["Заголовок", "title"], ["Стиль ответа", "style"]] as const) {
+      const input = await screen.findByLabelText(label);
+      fireEvent.change(input, { target: { value: "" } });
+      fireEvent.blur(input);
+      await waitFor(() => expect(session("docs@laptop").spec).not.toHaveProperty(key));
+    }
+    expect(calls.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => (input as { patch: unknown }).patch)).toEqual([{ title: null }, { style: null }]);
   });
   it("«Обзор» и «Журнал» инспектора у пары — в две колонки: ведущий и ведомый", async () => {
     page(<Inspector s={session("lead@laptop")} other={session("wing@laptop")} tab="doc" />);

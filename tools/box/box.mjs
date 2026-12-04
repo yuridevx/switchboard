@@ -155,7 +155,7 @@ async function up() {
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
   const gitconfig = github.seed(state, { "factory.json": JSON.stringify(definition(defs), null, 2), [`${queue.FOLDER}/factory.json`]: JSON.stringify(queue.definition(defs), null, 2), [`${queue.FOLDER_ONE}/factory.json`]: JSON.stringify(queue.definition(defs, 1), null, 2), [`${docs.FOLDER}/factory.json`]: JSON.stringify(docs.definition(defs), null, 2), [`${checks.FOLDER}/factory.json`]: JSON.stringify(checks.definition(defs), null, 2) });
   await call("github.setup", { code: "box" }, admin);
-  await call("prefs.set", { scope: "fleet", name: "profiles.repos", value: [github.REPO] }, admin);
+  await call("repos.set", { repos: [github.REPO] }, admin);
   // сборка идёт в каталог флота тем же шагом, которым её доводит выкладка; машины ставит и держит служба машины из этой сборки
   // шаг идёт рядом, коробку не останавливая: её двойник модели и соединения со службами живут в этом же процессе
   const rolled = await new Promise((done) => spawn(process.execPath, [path.join(root, "tools/deploy/machines.mjs"), FLEET, DEVICE], { cwd: root, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, SB2_DEV: dev } }).on("exit", done));

@@ -197,6 +197,20 @@ describe("ядро Host", () => {
     expect(await st.request("session.update", { to: "lead-wing@laptop", patch: { parent: null } })).toMatchObject({ ok: false, error: "pair_inside" });
   });
 
+  // чьё: карточка web-Work-10 — «договор принимает null для этих полей, как для ведомого и родителя»
+  it("patch с null снимает проект, стиль и заголовок: ключей в документе и в строке картины нет", async () => {
+    st = await stand({ modules: [chat()] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    const { s } = await st.open("site", { project: "site", style: "Explanatory", title: "шапка" });
+    expect(s.rec.spec).toMatchObject({ project: "site", style: "Explanatory", title: "шапка" });
+    for (const key of ["project", "style", "title"]) {
+      expect(await st.request("session.update", { to: "site@laptop", patch: { [key]: null } })).toMatchObject({ ok: true });
+      expect(s.rec.spec).not.toHaveProperty(key);
+      expect(st.link.rows("site@laptop").at(-1)!.row).not.toHaveProperty(`spec.${key}`);
+    }
+    expect(s.rec.spec.cwd).toBe(st.dir);
+  });
+
   it("пара: стоп и удаление ведущего уносят ведомого", async () => {
     st = await stand();
     await st.open("wing");

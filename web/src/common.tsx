@@ -4,7 +4,7 @@ import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Component, type ReactNode, useLayoutEffect, useMemo } from "react";
+import { Component, type ReactNode, useLayoutEffect } from "react";
 import { create } from "zustand";
 import { act, api, quietly, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
@@ -63,15 +63,13 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, 
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
   const mark = rowMark(s, me) ?? (wing ? rowMark(wing, me) : null);
-  const labels = useLabels();
-  const label = labels.of(s.callsign);
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
       <Lamp state={s.state} offline={offline} />
       <div style={{ minWidth: 0 }}>
         <div className="t trunc">
-          {label ?? s.title ?? s.spec.name}
-          {wing && <span className="pairmate"><span className="arrow"> ▸ </span><Lamp state={wing.state} offline={offline} /> {labels.of(wing.callsign) ?? wing.title ?? wing.spec.name}</span>}
+          {s.title ?? s.spec.name}
+          {wing && <span className="pairmate"><span className="arrow"> ▸ </span><Lamp state={wing.state} offline={offline} /> {wing.title ?? wing.spec.name}</span>}
         </div>
         {(parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{s.callsign}</span>}{parts.call && (wing ? "" : treeWord(s))}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
       </div>
@@ -90,21 +88,8 @@ export function useSessionCall<M extends SdkMethod>(to: string | null, method: M
   return useQuery({ queryKey: [sessionCall.name, { to, method }], queryFn: () => callSession(api, to!, method), enabled: to !== null, retry: false });
 }
 
-/** Имена для людей: общая запись флота `labels` — позывной сессии или «@машина» → имя. of — имя, если человек его дал; name — имя, иначе сам адрес. */
-export function useLabels(): { of(addr: string): string | undefined; name(addr: string): string } {
-  const q = useCall(prefsGet, { scope: "fleet", prefix: "labels" });
-  const labels = (q.data?.values.labels as Record<string, string> | undefined) ?? NO_LABELS;
-  return useMemo(() => ({ of: (a: string) => labels[a] || undefined, name: (a: string) => labels[a] || a }), [labels]);
-}
-const NO_LABELS: Record<string, string> = {};
 /** Правка документа сессии вступит в силу после идущего хода. */
 export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду значков — точкой, слово в подсказке */ brief?: boolean }) => (!on ? null : brief ? <span className="after-turn brief" role="img" aria-label="после хода" title="после хода" /> : <span className="after-turn">после хода</span>);
-/** Имя машины для людей; нет — её имя во флоте. */
-export const useMachineName = () => {
-  const labels = useLabels();
-  return (machine: string) => labels.of("@" + machine) ?? machine;
-};
-
 /** Свои настройки человека: закреплённые сессии, порядок, вид. Запись видна сразу. */
 export function useMyPrefs() {
   const qc = useQueryClient();

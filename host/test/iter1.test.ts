@@ -86,7 +86,8 @@ describe("ядро: открытие и документ", () => {
     expect(r.result).toMatchObject({ later: ["cwd"] });
     expect((r.result as any).now.sort()).toEqual(["fast", "model", "style", "thinking", "title"]);
     expect(first.calls.find((c) => c.name === "applyFlagSettings")!.args[0]).toEqual({ fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false });
-    expect(first.calls.find((c) => c.name === "renameSession")!.args[0]).toBe("Новый заголовок");
+    // имя живёт в документе и записи сессии: в разговор харнеса оно не пишется
+    expect(first.calls.some((c) => c.name === "renameSession")).toBe(false);
     expect(s.row().title).toBe("Новый заголовок");
     await until(() => st!.sdk.of(CS).length === 2 && s.state === "idle", "перезапуск с новой папкой");
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
@@ -460,9 +461,7 @@ describe("machine, proxy, profiles", () => {
       writeFileSync(join(piece, "notes.txt"), "файл, который Claude не подключит");
     }
     st = await stand({ home, modules: [profiles({ git: async () => ({ code: 0, out: "" }) })] });
-    st.services.handlers["prefs.get"] = () => ({ values: {} });
-    expect(await st.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "no_repos" });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     const synced = (await st.request("profile.sync", { to: "@laptop" })).result as any;
     expect(synced.repos).toMatchObject([{ repo: "team/kit", state: "ok" }]);
@@ -488,7 +487,7 @@ describe("machine, proxy, profiles", () => {
       return { code: 0, out: args.includes("rev-parse") ? (o.cwd.endsWith("team__kit") ? head : "x") : "" };
     };
     st = await stand({ home, modules: [profiles({ git })] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit", "team/other"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit", "team/other"] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, pieces: ["team/kit/base"] } });
     await st.request("session.open", { to: "@laptop", spec: { name: "far", cwd: st.dir, pieces: ["team/other/base"] } });
