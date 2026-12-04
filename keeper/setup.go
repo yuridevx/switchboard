@@ -74,6 +74,9 @@ func install(args []string, fleet string, in *bufio.Reader, newService func(flee
 	if err != nil {
 		return err
 	}
+	if err := ownHome(home, fleet); err != nil {
+		return err
+	}
 	c, err := readConf(home)
 	if err != nil {
 		return fmt.Errorf("keeper.json не прочитан: %w", err)
@@ -89,7 +92,7 @@ func install(args []string, fleet string, in *bufio.Reader, newService func(flee
 	}
 	c.Machine = machine
 	// приглашение погашено: дальше любой отказ убирает записанное этим запуском
-	wrote := []string{filepath.Join(home, "machine.key"), filepath.Join(home, "keeper.json")}
+	var wrote []string
 	undo := func(err error) error {
 		for _, p := range wrote {
 			os.Remove(p)
@@ -97,12 +100,14 @@ func install(args []string, fleet string, in *bufio.Reader, newService func(flee
 		os.Remove(home) // пустая папка флота; с чужим содержимым остаётся
 		return fmt.Errorf("%w — приглашение погашено, записанное установкой убрано: нужно новое приглашение", err)
 	}
-	if err := files.Write(wrote[0], []byte(key+"\n")); err != nil {
+	if err := files.Write(filepath.Join(home, "machine.key"), []byte(key+"\n")); err != nil {
 		return undo(err)
 	}
+	wrote = append(wrote, filepath.Join(home, "machine.key"))
 	if err := c.write(home); err != nil {
 		return undo(err)
 	}
+	wrote = append(wrote, filepath.Join(home, "keeper.json"))
 	bin, placed, err := placeSelf(home)
 	if placed {
 		wrote = append(wrote, bin)
@@ -186,6 +191,15 @@ func fileStat(p string) os.FileInfo { s, _ := os.Stat(p); return s }
 // heldWait — срок на один держатель при снятии: подключение, выход его процесса после «убей», выход самого держателя.
 var heldWait = time.Minute
 
+// ownHome — папка home — этого флота: пропуск в ней, если есть, того же флота. Папку называет и SB_HOME — у сессии флота он стоит
+// всегда и указывает на её флот: команда про другой флот чужую папку не берёт.
+func ownHome(home, fleet string) error {
+	if key, has := machineKey(home); key != "" && has != fleet {
+		return fmt.Errorf("папка %s — не флота %s: пропуск в ней флота %q; папку флота называет SB_HOME — убери его из окружения команды", home, fleet, has)
+	}
+	return nil
+}
+
 // uninstall — машина снята целиком: служба остановлена и убрана → процессы флота остановлены → папка флота удалена вместе с данными Host.
 // Отказ на шаге — словом, дальше не идёт; повтор команды доводит до конца.
 func uninstall(fleet string, svc service, out io.Writer) error {
@@ -193,16 +207,15 @@ func uninstall(fleet string, svc service, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if fileStat(home) == nil {
-		// папки нет: остаться могла только служба
-		if err := svc.Remove(); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "папки флота %s нет: служба %s убрана, если была\n", home, serviceName(fleet))
-		return nil
+	if err := ownHome(home, fleet); err != nil {
+		return err
 	}
 	if err := svc.Remove(); err != nil {
 		return err
+	}
+	if fileStat(home) == nil {
+		fmt.Fprintf(out, "папки флота %s нет: служба %s убрана, если была\n", home, serviceName(fleet))
+		return nil
 	}
 	n, err := stopHeld(home)
 	if err != nil {
@@ -220,14 +233,13 @@ func uninstall(fleet string, svc service, out io.Writer) error {
 	return nil
 }
 
-// stopHeld — процессы флота на машине остановлены: по записям procs каждый держатель получает «убей» — он снимает группу ОС своего
-// процесса целиком — и выходит сам. Сначала части Keeper: живой Host поднял бы сессии заново. Возврат — сколько остановлено. Живая запись
-// осталась или запись не по договору — отказ словом.
+// stopHeld — процессы флота на машине остановлены: каждый живой держатель получает «убей» — он снимает группу ОС своего процесса целиком —
+// и выходит сам. Сначала части Keeper: живой Host поднял бы сессии заново. Возврат — сколько остановлено. Процесс, до которого по договору
+// не дотянуться, жив — отказ словом; после остановки кто-то жив или стартует — тоже.
 func stopHeld(home string) (int, error) {
 	dir := filepath.Join(home, "procs")
 	n := 0
 	for _, own := range []bool{true, false} {
-		hold.Sweep(dir)
 		rs, err := heldRecords(dir)
 		if err != nil {
 			return n, err
@@ -242,36 +254,61 @@ func stopHeld(home string) (int, error) {
 			n++
 		}
 	}
-	hold.Sweep(dir)
 	rs, err := heldRecords(dir)
-	if err == nil && len(rs) > 0 {
-		err = fmt.Errorf("после остановки живы процессы флота: %d, первый — id %s (pid %d, держатель %d): его подняли заново — повтори", len(rs), rs[0].Id, rs[0].Pid, rs[0].Holder)
+	if err != nil {
+		return n, err
 	}
-	return n, err
+	if len(rs) > 0 {
+		return n, fmt.Errorf("после остановки живы процессы флота: %d, первый — id %s (pid %d, держатель %d): его подняли заново — повтори", len(rs), rs[0].Id, rs[0].Pid, rs[0].Holder)
+	}
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		if strings.HasSuffix(e.Name(), ".lock") && hold.Busy(filepath.Join(dir, e.Name())) {
+			return n, fmt.Errorf("держатель стартует (замок %s занят, записи ещё нет) — повтори", e.Name())
+		}
+	}
+	return n, nil
 }
 
-// heldRecords — записи procs о живых процессах. Запись прежнего протокола уборка не трогает: её держатель говорит по-другому, замка у неё
-// нет — жив ли её процесс, говорит ОС. Мёртвая (прежняя загрузка или ни процесса, ни держателя) снятию не мешает; живая — отказ, который
-// называет запись и номера процессов: их останавливают руками.
+// heldRecords — записи procs, чьи держатели живы: держатель нынешнего договора жив, пока занят замок его записи. Про остальные записи —
+// держатель умер без уборки, запись прежнего протокола (ни замка, ни метки загрузки у неё нет) — жив ли процесс, говорит ОС: жив — отказ,
+// который называет запись и номера процессов, их останавливают руками; мёртв или запись прежней загрузки — снятию не мешает. Записи
+// не убираются: папка удаляется целиком, а отказ должен повториться.
 func heldRecords(dir string) ([]wire.WireProcRecord, error) {
-	names, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	es, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("папка записей о процессах не прочитана: %w", err)
+	}
 	var rs []wire.WireProcRecord
-	for _, name := range names {
+	for _, e := range es {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
 		var r wire.WireProcRecord
-		b, err := os.ReadFile(name)
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if os.IsNotExist(err) {
 			continue // запись убрал её держатель
 		}
-		if err != nil || json.Unmarshal(b, &r) != nil {
-			return nil, fmt.Errorf("запись о процессе %s не читается (%v): чей процесс за ней, не узнать — проверь и убери её руками, затем повтори", filepath.Base(name), err)
+		if err == nil {
+			err = json.Unmarshal(b, &r)
 		}
-		if r.Proto == wire.WireHoldProto {
+		if err != nil {
+			return nil, fmt.Errorf("запись о процессе %s не читается (%v): чей процесс за ней, не узнать — проверь и убери её руками, затем повтори", e.Name(), err)
+		}
+		if r.Boot != "" && r.Boot != hold.Boot() {
+			continue // прежняя загрузка: её процессов нет
+		}
+		now := r.Proto == wire.WireHoldProto
+		if now && hold.Busy(filepath.Join(dir, wire.WireProcFileLock(r))) {
 			rs = append(rs, r)
 			continue
 		}
-		if r.Boot == hold.Boot() && (hold.Alive(int(r.Pid)) || hold.Alive(int(r.Holder))) {
-			return nil, fmt.Errorf("запись %s прежнего протокола держателя (%d), её процесс жив: id %s, pid %d, держатель %d — останови их руками и повтори",
-				filepath.Base(name), r.Proto, r.Id, r.Pid, r.Holder)
+		why := "её держатель мёртв, а процесс жив"
+		if !now {
+			why = fmt.Sprintf("запись прежнего протокола держателя (%d), её процесс или держатель жив", r.Proto)
+		}
+		if hold.Alive(int(r.Pid)) || (!now && hold.Alive(int(r.Holder))) {
+			return nil, fmt.Errorf("запись %s: %s — id %s, pid %d, держатель %d: останови их руками и повтори", e.Name(), why, r.Id, r.Pid, r.Holder)
 		}
 	}
 	return rs, nil
@@ -293,6 +330,9 @@ func killHeld(r wire.WireProcRecord) error {
 	}
 	if h.exit == nil {
 		return errors.New(h.lost)
+	}
+	if h.exit.Left > 0 {
+		return fmt.Errorf("после «убей» в его группе ОС осталось процессов: %d", h.exit.Left)
 	}
 	if !hold.WaitGone(int(r.Holder), heldWait) {
 		return fmt.Errorf("держатель не вышел за %v", heldWait)

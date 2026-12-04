@@ -38,18 +38,25 @@ await check(async (t) => {
   };
   const invite = await t.must("invite", { addr: "@" + machine });
   const again = await t.must("invite", { addr: "@" + machine + "b" });
-  // убрать за собой при любом исходе, по порядку: машина с компьютера — служба ОС, процессы, папка, — затем пропуска: с ними флот убирает и строки машин
+  // убрать за собой при любом исходе: пропуска — с ними флот убирает и строки машин; машину с компьютера — только поставленную этим прогоном
+  let installed = false;
   t.defer(`служба и машина ${machine}`, async (go) => {
-    const r = await run(["uninstall", "--name", t.fleet], [], fs.existsSync(placed) ? placed : keeper);
-    if (r.code !== 0) throw new Error(`машина не снята: ${r.out.split("\n").at(-1)}`);
+    const r = installed ? await run(["uninstall", "--name", t.fleet], [], fs.existsSync(placed) ? placed : keeper) : { code: 0 };
     await go("revoke", { kid: again.kid });
-    return go("revoke", { kid: invite.kid });
+    await go("revoke", { kid: invite.kid });
+    if (r.code !== 0) throw new Error(`машина не снята: ${r.out.split("\n").at(-1)}`);
   });
 
   await t.step("keeper install принял приглашение и поставил службу ОС", async () => {
     if (win && !process.env.SB2_INSTALL_PASSWORD) throw new Error("на Windows нужен SB2_INSTALL_PASSWORD — пароль пользователя службы");
+    if (win) {
+      // неверный пароль — отказ до приёма приглашения: то же приглашение ниже принимается
+      const bad = await run(["install", "--base", fleetEnv.SB2_BASE], [invite.invite, process.env.SB2_INSTALL_PASSWORD + "-не-тот"]);
+      if (bad.code === 0 || !bad.out.includes("не принят ОС") || fs.existsSync(home)) throw new Error(`неверный пароль: код ${bad.code}, папка флота ${fs.existsSync(home)}: ${bad.out.split("\n").at(-1)}`);
+    }
     const r = await run(["install", "--base", fleetEnv.SB2_BASE], [invite.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
     if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    installed = true;
     return `служба switchboard2-keeper-${t.fleet}, папка флота ~/.switchboard2/${t.fleet}`;
   });
 
@@ -86,12 +93,15 @@ await check(async (t) => {
     const left = pids.filter(alive);
     if (left.length || fs.existsSync(home)) throw new Error(`живых процессов ${left.length} (${left.join(", ")}), папка флота ${fs.existsSync(home) ? "осталась" : "удалена"}`);
     if (!r.out.includes("данными Host")) throw new Error(`вывод не называет цену снятия: ${r.out}`);
+    if (win && !r.out.includes("ОС удалит его при перезагрузке")) throw new Error(`работающий файл не отдан ОС на удаление: ${r.out}`);
+    installed = false;
     return `остановлено процессов ${pids.length}, папки нет`;
   });
 
   await t.step("после снятия машина ставится снова — тем приглашением, которому отказал повтор", async () => {
     const r = await run(["install", "--base", fleetEnv.SB2_BASE], [again.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
     if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    installed = true;
     await t.wait(`${machine}b на связи`, async () => (await t.must("fleet.list", {})).machines.find((m) => m.name === machine + "b")?.online);
     return `${machine}b на связи`;
   });

@@ -88,14 +88,16 @@ type winService struct {
 
 func osService(fleet string) service { return &winService{fleet: fleet} }
 
-// exists — служба этого имени есть: спрашивает подключённый менеджер служб.
-func exists(m *mgr.Mgr, name string) bool {
+// open — служба этого имени; nil без ошибки — такой службы нет. Любой другой отказ менеджера служб — ошибка, а не «имя свободно».
+func open(m *mgr.Mgr, name string) (*mgr.Service, error) {
 	s, err := m.OpenService(name)
-	if err != nil {
-		return false
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil, nil
 	}
-	s.Close()
-	return true
+	if err != nil {
+		return nil, fmt.Errorf("служба %s не открыта: %w", name, err)
+	}
+	return s, nil
 }
 
 // checkPassword — пароль пользователя верен: вход ОС (LogonUser, сетевой вход — особых прав пользователю не нужно). Неверный пароль
@@ -123,26 +125,27 @@ func checkPassword(username, password string) error {
 }
 
 func (w *winService) Check(in *bufio.Reader) error {
-	w.password, _ = readLine(in)
-	if w.password == "" {
-		return errors.New("пароль пользователя для службы — второй строкой stdin")
-	}
-	var err error
-	if w.user, err = user.Current(); err != nil {
-		return err
-	}
-	if err := checkPassword(w.user.Username, w.password); err != nil {
-		return err
-	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return fmt.Errorf("менеджер служб недоступен — службу ставит администратор: %w", err)
 	}
 	defer m.Disconnect()
-	if exists(m, serviceName(w.fleet)) {
+	s, err := open(m, serviceName(w.fleet))
+	if err != nil {
+		return err
+	}
+	if s != nil {
+		s.Close()
 		return fmt.Errorf("%s уже стоит: сначала keeper uninstall", serviceName(w.fleet))
 	}
-	return nil
+	w.password, _ = readLine(in)
+	if w.password == "" {
+		return errors.New("пароль пользователя для службы — второй строкой stdin")
+	}
+	if w.user, err = user.Current(); err != nil {
+		return err
+	}
+	return checkPassword(w.user.Username, w.password)
 }
 
 func (w *winService) Register(bin string) error {
@@ -183,11 +186,8 @@ func (w *winService) Remove() error {
 		return fmt.Errorf("менеджер служб недоступен — службу снимает администратор: %w", err)
 	}
 	defer m.Disconnect()
-	if !exists(m, name) {
-		return nil
-	}
-	s, err := m.OpenService(name)
-	if err != nil {
+	s, err := open(m, name)
+	if s == nil {
 		return err
 	}
 	defer s.Close()
@@ -212,30 +212,35 @@ func (w *winService) Remove() error {
 }
 
 // removeHome — папка флота удалена целиком. Работающий файл Windows удалить не даёт, а переименовать даёт: свой файл из папки флота
-// переносится рядом с ней (тот же том), папка удаляется, и последним шагом ОС получает файл на удаление при перезагрузке. left — где он лежит.
+// переносится рядом с ней (тот же том), ОС получает его на удаление при перезагрузке, и папка удаляется. left — где он лежит.
 func removeHome(home, fleet string) (left string, err error) {
 	me, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
+	home = filepath.Clean(home)
 	if left, err = moveOut(me, home, fleet); err != nil {
 		return "", err
-	}
-	if err := os.RemoveAll(home); err != nil {
-		return left, err
 	}
 	if left != "" {
 		p, _ := windows.UTF16PtrFromString(left)
 		if err := windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT); err != nil {
-			return left, fmt.Errorf("папка удалена, а файл %s ОС на удаление не приняла (%v) — удали его руками", left, err)
+			return left, fmt.Errorf("работающий файл keeper перенесён в %s, а ОС на удаление его не приняла (%v): папка флота не тронута — повтори команду этим файлом, после удали его руками", left, err)
 		}
+	}
+	if err := os.RemoveAll(home); err != nil {
+		if left != "" {
+			return left, fmt.Errorf("%w; работающий файл keeper перенесён в %s (ОС удалит его при перезагрузке) — повтори команду им", err, left)
+		}
+		return "", err
 	}
 	return left, nil
 }
 
-// moveOut — работающий файл me, если он лежит в папке флота, перенесён рядом с ней; прежний такой файл заменяется.
+// moveOut — работающий файл me, если он лежит в папке флота, перенесён рядом с ней; прежний такой файл заменяется. Имена Windows
+// сравниваются без регистра.
 func moveOut(me, home, fleet string) (string, error) {
-	if rel, err := filepath.Rel(home, me); err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+	if rel, err := filepath.Rel(strings.ToLower(home), strings.ToLower(me)); err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 		return "", nil
 	}
 	left := filepath.Join(filepath.Dir(home), serviceName(fleet)+".removed.exe")

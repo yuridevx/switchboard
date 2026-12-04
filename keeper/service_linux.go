@@ -85,9 +85,17 @@ func (s systemd) Check(*bufio.Reader) error {
 	return nil
 }
 
+// Register — linger раньше юнита: отказ в нём приходит, пока служба ещё не запущена и ничего не подняла.
 func (s systemd) Register(bin string) error {
 	path, err := s.unitPath()
 	if err != nil {
+		return err
+	}
+	u, err := user.Current()
+	if err != nil {
+		return err
+	}
+	if _, err := command("loginctl", "enable-linger", u.Username); err != nil {
 		return err
 	}
 	if err = files.Write(path, []byte(unitText(bin, s.fleet))); err == nil {
@@ -97,14 +105,10 @@ func (s systemd) Register(bin string) error {
 			}
 		}
 	}
-	if err == nil {
-		var u *user.User
-		if u, err = user.Current(); err == nil {
-			_, err = command("loginctl", "enable-linger", u.Username)
-		}
-	}
 	if err != nil {
-		s.Remove() // от несостоявшейся службы в ОС ничего не остаётся; причина отказа — первая
+		// от несостоявшейся службы в ОС ничего не остаётся; причина отказа — первая
+		s.Remove()
+		os.Remove(path)
 	}
 	return err
 }

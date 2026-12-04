@@ -6,7 +6,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -222,26 +224,35 @@ func TestNameAndHome(t *testing.T) {
 	}
 }
 
-// oldRecord — запись о процессе прежнего протокола держателя: к такому держателю не подключиться.
-func oldRecord(t *testing.T, home, id, boot string, pid int) string {
-	b, _ := json.Marshal(wire.WireProcRecord{Proto: wire.WireHoldProto - 1, Id: id, Owner: "host", Pid: int64(pid), Holder: int64(pid), Boot: boot})
+// oldRecord — запись о процессе, как её писал держатель прежнего протокола: ни номера протокола, ни метки загрузки, ни замка.
+func oldRecord(t *testing.T, home, id string, pid int) string {
 	file := filepath.Join(home, "procs", id+".json")
 	os.MkdirAll(filepath.Dir(file), 0o700)
-	if err := os.WriteFile(file, b, 0o600); err != nil {
+	text := fmt.Sprintf(`{"id":%q,"owner":"host","pid":%d,"holder":%d,"port":1,"key":"k"}`, id, pid, pid)
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return file
 }
 
+// deadPid — номер процесса, который уже вышел.
+func deadPid(t *testing.T) int {
+	cmd := exec.Command(self(), "version")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
 // Снятие машины с живыми Host и сессией: служба убрана первой, процессов флота 0, папки флота нет; вывод называет цену — данные Host.
-// Мёртвая запись прежнего протокола снятию не мешает.
+// Запись прежнего протокола, чей процесс вышел, снятию не мешает.
 func TestUninstallRemovesMachine(t *testing.T) {
 	s := newStand(t)
 	t.Setenv("SB_HOME", s.home)
 	s.f.setPlan(s.f.hostPlan(1, "session", nil))
 	k := s.start()
 	s.until("Host с сессией запущен", func() bool { return running(k, 1)() && s.f.saidHas("session") })
-	oldRecord(t, s.home, "stale", "прежняя загрузка", os.Getpid())
+	oldRecord(t, s.home, "stale", deadPid(t))
 	held := heldFiles(s.home)
 	svc := &fakeService{onRemove: k.Stop} // остановка службы: Keeper вышел, Host и сессия живут у держателей
 	var out bytes.Buffer
@@ -261,26 +272,65 @@ func TestUninstallRemovesMachine(t *testing.T) {
 	}
 }
 
-// Живой процесс под записью прежнего протокола — отказ, который называет запись и pid; папка цела. Процесс остановлен руками — повтор
-// команды идёт тем же путём «службы нет, папка есть» и доводит снятие.
+// Живой процесс под записью прежнего протокола — отказ, который называет запись и pid; папка цела, и повтор отказывает так же. Процесс
+// вышел — та же запись не мешает: повтор команды идёт путём «службы нет, папка есть» и доводит снятие.
 func TestUninstallRefusesThenFinishes(t *testing.T) {
 	s := newStand(t)
 	t.Setenv("SB_HOME", s.home)
-	file := oldRecord(t, s.home, "sess-old", hold.Boot(), os.Getpid())
+	oldRecord(t, s.home, "sess-old", os.Getpid())
 	svc := &fakeService{}
 	var out bytes.Buffer
-	err := uninstall("home", svc, &out)
-	if err == nil || !strings.Contains(err.Error(), "sess-old") || !strings.Contains(err.Error(), "прежнего протокола") || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
-		t.Fatalf("отказ: %v", err)
+	for i := 0; i < 2; i++ {
+		err := uninstall("home", svc, &out)
+		if err == nil || !strings.Contains(err.Error(), "id sess-old") || !strings.Contains(err.Error(), "прежнего протокола") || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
+			t.Fatalf("отказ %d: %v", i+1, err)
+		}
+		if !fileExists(filepath.Join(s.home, "machine.key")) {
+			t.Fatal("отказ снятия тронул папку флота")
+		}
 	}
-	if !fileExists(filepath.Join(s.home, "machine.key")) {
-		t.Fatal("отказ снятия тронул папку флота")
-	}
-	os.Remove(file)
+	oldRecord(t, s.home, "sess-old", deadPid(t))
 	if err := uninstall("home", svc, &out); err != nil {
 		t.Fatal(err)
 	}
-	if fileExists(s.home) || strings.Join(svc.calls, " ") != "remove remove" {
+	if fileExists(s.home) || strings.Join(svc.calls, " ") != "remove remove remove" {
 		t.Fatalf("после повтора: папка %v, вызовы службы %v", fileExists(s.home), svc.calls)
+	}
+}
+
+// Держатель нынешнего договора убит, а его процесс жив: отказ с id и pid, запись и папка на месте.
+func TestUninstallRefusesOnOrphanProcess(t *testing.T) {
+	s := newStand(t)
+	t.Setenv("SB_HOME", s.home)
+	b, _ := json.Marshal(wire.WireProcRecord{Proto: wire.WireHoldProto, Id: "orphan", Owner: "host", Pid: int64(os.Getpid()), Holder: int64(deadPid(t)), Boot: hold.Boot(), Start: 1})
+	file := filepath.Join(s.home, "procs", "orphan.json")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, b, 0o600)
+	err := uninstall("home", &fakeService{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "id orphan") || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
+		t.Fatalf("отказ: %v", err)
+	}
+	if !fileExists(file) {
+		t.Fatal("отказ убрал запись: повтор снял бы папку при живом процессе")
+	}
+	os.Remove(file) // уборка стенда снимает процессы записей, а в этой — сам тест
+}
+
+// Папка из SB_HOME — другого флота: снятие и установка отказывают до службы и до приёма приглашения, папка цела.
+func TestForeignHomeIsRefused(t *testing.T) {
+	s := newStand(t) // пропуск стенда — флота home
+	t.Setenv("SB_HOME", s.home)
+	svc := &fakeService{}
+	if err := uninstall("test", svc, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "SB_HOME") {
+		t.Fatalf("снятие: %v", err)
+	}
+	redeems := 0
+	s.f.redeem = func(map[string]any) map[string]any { redeems++; return map[string]any{"ok": false, "error": "x"} }
+	err := install([]string{"--base", s.f.srv.URL}, "", bufio.NewReader(strings.NewReader("test:i7x2q9:abcdefabcdefabcdefab\n")), func(string) service { return svc })
+	if err == nil || !strings.Contains(err.Error(), "SB_HOME") {
+		t.Fatalf("установка: %v", err)
+	}
+	if key, fleet := machineKey(s.home); len(svc.calls) != 0 || redeems != 0 || key != testKey || fleet != "home" {
+		t.Fatalf("вызовы службы %v, приёмов приглашения %d, пропуск флота %q", svc.calls, redeems, fleet)
 	}
 }
