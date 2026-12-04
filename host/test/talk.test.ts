@@ -1,7 +1,8 @@
 // Эталоны записи разговора: сообщения процесса сессии становятся записями одной формы с местами подряд в файле разговора журнала машины.
 // Источник — дизайн «Gemini во флоте: один разговор, любые харнесы»: слово пользователя 2 дек. — «протокол записи истории универсальный с восстановлением».
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +12,7 @@ import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
 import { Disk } from "../src/core/store.ts";
+import { TalkLog } from "../src/core/talk.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -518,5 +520,31 @@ describe("индекс записей разговора", () => {
     expect(next.kernel.disk.inputs(serial)).toEqual([]);
     expect(next.kernel.talk.find(id, uuid)).toBe(7);
     expect(next.kernel.sessions.get(CS)!.rec.seq).toBe(7);
+  });
+});
+
+// чьё: тикет pmx6r0757-223 (hostcore-talk-4) — под хэшем лежит только целое содержимое
+describe("вложение записи", () => {
+  it("обрезанный файл под хэшем заменяется целым; обрывок оборванной записи под хэш не встаёт, повтор кладёт целое", () => {
+    const home = mkdtempSync(join(tmpdir(), "sb2-talk-"));
+    const disk = new Disk(join(home, "store"));
+    const log = new TalkLog(join(home, "journal"), disk);
+    const blobs = join(home, "journal", TALK_BLOBS);
+    mkdirSync(blobs, { recursive: true });
+    const body = Buffer.from("x".repeat(4096));
+    const hash = createHash("sha256").update(body).digest("hex");
+    // запись прежней сборки оборвалась посреди файла: под хэшем целого — обрезок
+    writeFileSync(join(blobs, hash), body.subarray(0, 100));
+    expect(log.blob(body)).toEqual({ hash, size: 4096 });
+    expect(readFileSync(join(blobs, hash)).equals(body)).toBe(true);
+    // запись оборвалась до переименования: обрывок лежит рядом, под хэшем ничего нет
+    const next = Buffer.from("y".repeat(4096));
+    const h2 = createHash("sha256").update(next).digest("hex");
+    writeFileSync(join(blobs, `${h2}.part`), next.subarray(0, 100));
+    expect(existsSync(join(blobs, h2))).toBe(false);
+    log.blob(next);
+    expect(readFileSync(join(blobs, h2)).equals(next)).toBe(true);
+    expect(readdirSync(blobs).sort()).toEqual([hash, h2].sort());
+    disk.close();
   });
 });
