@@ -6,8 +6,8 @@ import type { Frame, MachineRow } from "@sb/protocol";
 import { fleetStub, machineStub } from "../src/env.ts";
 import { api, boot, type Conn, connect, E, hangUp, host, newFleet, page, pass } from "./kit.ts";
 
-afterEach(() => {
-  hangUp();
+afterEach(async () => {
+  await hangUp();
   vi.useRealTimers();
 });
 

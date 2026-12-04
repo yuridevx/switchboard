@@ -1,7 +1,7 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { behind, fell, pinnedAway, rollLine, rollWait, standWait } from "./machines.mjs";
+import { behind, buildParts, fell, pinnedAway, rollLine, rollWait, standWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
@@ -68,12 +68,25 @@ test("машина не встала — причина словами: служ
   // Keeper прежнего вида ревизий и частей не называет: машина ещё на переходе
   assert.match(behind({ build: 39, host: { build: 39, state: "running" } }, online, want), /Keeper машины не читает части \(сборка Keeper 39\)/);
   assert.match(behind(state({ parts: [{ name: "keeper", print: "k0", build: 39, state: "ready" }, state().parts[1]] }), online, want), /Keeper не тот/);
-  assert.match(behind(state({ parts: [state().parts[0], { name: "host", print: "h1", build: 40, state: "ready" }] }), online, want), /Host не тот/);
+  assert.match(behind(state({ parts: [state().parts[0], { name: "host", print: "h1", build: 40, state: "ready" }] }), online, want), /Host — не та/);
   assert.match(behind(state({ parts: [state().parts[0], { name: "host", print: "h2", build: 41, state: "started" }] }), online, want), /Host started/);
   assert.match(behind(state(), { ...online, build: 40 }, want), /Host сборки 41 не на связи/);
   assert.match(behind(state(), { ...online, online: false }, want), /не на связи/);
 });
 
+
+test("части назначения — те, что называет сборка: посредник с программами — третья; машина встала, когда и он тот и готов", () => {
+  const files = [{ name: "host.tgz", print: "h2", build: 41, needs: [] }, { name: "proxy.tgz", print: "p3", build: 37, needs: [] }, { name: "keeper-linux-amd64", print: "k1", build: 40 }, { name: "keeper-windows-amd64.exe", print: "k1", build: 40 }];
+  const three = { rev: 7, ...buildParts(files) };
+  assert.deepEqual(three, { ...want, proxy: { print: "p3", build: 37 } });
+  // архив без программ (посредник прежних сборок) частью не называется: его не ждут
+  assert.deepEqual(buildParts(files.map(({ needs, ...f }) => (f.name === "proxy.tgz" ? f : { ...f, needs }))), { host: want.host, keeper: want.keeper });
+  const proxy = (more = {}) => ({ name: "proxy", print: "p3", build: 37, state: "ready", ...more });
+  assert.equal(behind(state({ parts: [...state().parts, proxy()] }), online, three), "");
+  assert.match(behind(state(), online, three), /часть proxy — не та/);
+  assert.match(behind(state({ parts: [...state().parts, proxy({ print: "p2" })] }), online, three), /часть proxy — не та/);
+  assert.match(behind(state({ parts: [...state().parts, proxy({ state: "failed" })] }), online, three), /часть proxy failed/);
+});
 
 test("чего машине не хватает, называет предел; сбой, названный машиной, кончает ожидание сразу", async () => {
   const f = fleet([{ stable: 8, machines: [row("a", 7)] }]);
