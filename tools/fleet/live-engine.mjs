@@ -82,7 +82,7 @@ await check(async (t) => {
     const sent = answerOf(records, "message");
     if (sent.refused) throw new Error(`сервер инструментов отказал: ${short(sent.text, 160)}`);
     // отправителя сервер берёт из заголовка позывного, а не из слов модели
-    const got = await t.wait(`входящее от ${s.callsign} у ${peer.callsign}`, async () => (await peer.records()).find((r) => r.kind === "in" && r.from === s.callsign && said(r.text, word)));
+    const got = await t.wait(`входящее от ${s.callsign} у ${peer.callsign}`, async () => (await peer.records()).find((r) => r.kind === "in" && r.from === s.callsign && said(r.text, tag)));
     return `${fleetTool(sent.call.tool)} · у адресата запись ${got.seq} от ${got.from}`;
   });
 
@@ -287,7 +287,7 @@ await check(async (t) => {
     // запись результата команды прошлого хода — в том же разговоре
     const kept = answerOf(await l.records(), H.command("").tool, (i) => JSON.stringify(i).includes(word));
     if (!kept.text.includes(word)) throw new Error(`записи прошлого хода после запуска нет: ${short(kept.text)}`);
-    if (t.lacks("mind") && !said(reply.scripted, word)) throw new Error(`после запуска слово не названо: ${short(reply.scripted)}`);
+    if (t.lacks("mind") && !said(reply.scripted, tag)) throw new Error(`после запуска слово не названо: ${short(reply.scripted)}`);
     return `ход после запуска кончен на месте ${reply.end.seq}`;
   });
 
@@ -310,7 +310,7 @@ await check(async (t) => {
     // на флоте: ход после отметки принят и кончен; слово из прошлого разговора называет двойник модели
     const reply = await b.turn(script(say("слово: {прошлый итог}")));
     if (reply.end.stop !== "done") throw new Error(`ход открытого разговора: ${short(reply.end)}`);
-    if (t.lacks("mind") && !said(reply.scripted, word)) throw new Error(`слово не названо: ${short(reply.scripted)}`);
+    if (t.lacks("mind") && !said(reply.scripted, tag)) throw new Error(`слово не названо: ${short(reply.scripted)}`);
     return `${r.callsign} · из разговора ${first.from} до записи ${first.upto} · ход кончен на месте ${reply.end.seq}`;
   });
 

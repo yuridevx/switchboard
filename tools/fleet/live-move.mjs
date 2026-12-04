@@ -18,7 +18,7 @@ await check(async (t) => {
     const row = await s.row();
     home = { key: row.spec.key, model: row.spec.model };
     const reply = await s.turn(script(say("кодовое слово: " + word)));
-    if (!reply.has(word)) throw new Error(`в ответе нет метки проверки ${word}`);
+    if (!reply.has()) throw new Error(`в ответе нет метки проверки ${tag}`);
     talk = (await s.records())[0].talk;
     return `${home.key} · ${home.model} · разговор ${talk}`;
   });
@@ -37,7 +37,7 @@ await check(async (t) => {
     const reply = await s.turn(script(say("помню: {в контексте кодовое слово}")));
     const { records } = reply;
     if (reply.end.stop !== "done") throw new Error(`ход после перевода: ${short(reply.end)}`);
-    if (t.lacks("mind") && !has(reply.scripted, word)) throw new Error(`слово из истории не названо: ${short(reply.scripted)}`);
+    if (t.lacks("mind") && !has(reply.scripted, tag)) throw new Error(`слово из истории не названо: ${short(reply.scripted)}`);
     // вложение записью не становится: входящие разговора — слова проверки, без истории
     const said = (await s.records()).filter((x) => x.kind === "in").find((x) => x.text.includes("История этого разговора"));
     if (said) throw new Error(`история попала в запись входящего: ${short(said.text)}`);

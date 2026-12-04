@@ -16,7 +16,7 @@ await check(async (t) => {
   if (pairs.length < 2) throw new Error("нужно: <флот> <устройство> <машина> <key/model> <key/model> …");
   let s;
   /** Метка хода n — своя случайная: по ней строка сессии узнаёт этот ход. */
-  const mark = (n) => `ход${n}x${t.tag}`;
+  const mark = (n) => `n${n}x${t.tag}`;
   /** Ход n: команда печатает его число; ответ — метка хода и число прошлого хода. */
   const task = (n) => script(TOOLS.command(`echo ${n * 11}`), say(`${mark(n)}, прошлое число: {прошлый итог}`));
   /** Что напечатала команда хода — из записи её результата в ленте. */
@@ -57,10 +57,10 @@ await check(async (t) => {
   const target = pairs.find((p) => p !== pairs.at(-1));
   await t.step(`посреди хода ${pairs.at(-1)} → ${target}`, async () => {
     // ход стоит на команде, пока проверка его не отпустит: смена приходит именно посреди хода
-    const hold = await s.hold(say(mark("посреди")));
+    const hold = await s.hold(say(mark("mid")));
     await t.must("session.update", { to: s.callsign, patch: doc(target) });
     const reply = await hold.release();
-    await settled(mark("посреди"));
+    await settled(mark("mid"));
     return `смена принята · команда хода: ${echoed(reply, "отпущено")}`;
   });
 
