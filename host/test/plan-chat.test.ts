@@ -124,6 +124,45 @@ describe("план v2: вопросы и разрешения", () => {
     expect(await asked).toMatchObject({ behavior: "allow", updatedPermissions: [{ type: "setMode", mode: "acceptEdits" }] });
   });
 
+  // тикет pmx6r0757-90: разрешает только названное действие
+  it("нераспознанный ответ на разрешение, план и форму — отказ bad_input: вопрос остаётся в строке, инструмент не разрешён", async () => {
+    st = await stand({ modules: [chat()] });
+    const settled = (p: Promise<unknown>) => {
+      const box = { done: false };
+      void p.then(() => (box.done = true));
+      return box;
+    };
+    const bad = async (cs: string, id: string, answer: unknown) => {
+      expect(await st!.request("answer", { to: cs, ask: id, answer }, PULT)).toMatchObject({ ok: false, error: "bad_input" });
+      expect(row(cs).ask).toMatchObject({ id });
+    };
+
+    const { asked: a } = await ask("a", "Bash", { command: "rm -rf dist" }, "p-a");
+    const sa = settled(a);
+    for (const answer of ["мусор", { action: "мусор" }, {}, null, 1]) await bad("a@laptop", "p-a", answer);
+    expect(sa.done).toBe(false);
+    // вопрос открыт: названное действие его решает
+    expect((await st.request("answer", { to: "a@laptop", ask: "p-a", answer: "deny" }, PULT)).ok).toBe(true);
+    expect(await a).toMatchObject({ behavior: "deny" });
+
+    const { asked: b } = await ask("b", "ExitPlanMode", { plan: "1. Починить меню" }, "p-b", {}, "plan");
+    const sb = settled(b);
+    await bad("b@laptop", "p-b", "мусор");
+    expect(sb.done).toBe(false);
+    expect((await st.request("answer", { to: "b@laptop", ask: "p-b", answer: "allow" }, PULT)).ok).toBe(true);
+    expect(await b).toMatchObject({ behavior: "allow" });
+
+    const { proc } = await st.open("c");
+    const c = proc.elicit({ serverName: "почта", message: "Нужны данные", requestedSchema: { type: "object", properties: {} } });
+    const sc = settled(c);
+    const form = await until(() => row("c@laptop").ask, "вопрос-форма в строке");
+    // пустой ответ формы — не «принять»
+    for (const answer of ["мусор", {}, { content: { server: "x" } }]) await bad("c@laptop", form.id, answer);
+    expect(sc.done).toBe(false);
+    expect((await st.request("answer", { to: "c@laptop", ask: form.id, answer: { action: "decline" } }, PULT)).ok).toBe(true);
+    expect(await c).toEqual({ action: "decline" });
+  });
+
   // устав: graceful shutdown — «доводит или отдаёт текущее»
   it("ход снял вопрос: его нет в строке, в ленте — «cancelled», Claude получил deny; поздний ответ — already_answered", async () => {
     st = await stand({ modules: [chat()] });
