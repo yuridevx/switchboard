@@ -16,34 +16,34 @@ await check(async (t) => {
 
   await t.step("приглашение принято, картина пришла", async () => {
     page = await t.page({ console: true });
-    await page.getByText("Работа", { exact: true }).first().waitFor();
+    await t.wait("раздел «Работа» на странице", () => page.getByText("Работа", { exact: true }).first().isVisible());
     await shot("1-home");
   });
   await t.step("сессия открыта из «Работы»", async () => {
     await page.goto(t.base + "/#/work/" + s.callsign);
-    await page.getByPlaceholder(/Сообщение/).waitFor();
+    await t.wait("поле сообщения сессии", () => page.getByPlaceholder(/Сообщение/).isVisible());
     await shot("2-session");
   });
   await t.step("сообщение отправлено и ответ модели пришёл в ленту", async () => {
     const box = page.getByPlaceholder(/Сообщение/);
     await box.fill(turn(say(word)));
     await box.press("Enter");
-    await page.getByText("Ответь текстом: " + word).first().waitFor();
+    await t.wait("своё сообщение в ленте", () => page.getByText("Ответь текстом: " + word).first().isVisible());
     // ход за этим сообщением принят и кончен — по записи конца хода
     await s.after("Ответь текстом: " + word);
     // ответ модели — блок ответа ленты со своей меткой проверки: метка ищется без учёта регистра и окружающих слов
-    await page.locator(".reply").filter({ hasText: word }).first().waitFor();
+    await t.wait("ответ модели в ленте", () => page.locator(".reply").filter({ hasText: word }).first().isVisible());
     await shot("3-answered");
   });
   await t.step("родитель сворачивает дочернюю в свою строку; после перезагрузки страницы она свёрнута", async () => {
     const list = page.locator('section[aria-label="Работа"]');
     const row = list.locator(`.row[data-call="${kid.callsign}"]`);
-    await row.waitFor();
+    await t.wait("строка дочерней в списке", () => row.isVisible());
     await list.getByRole("button", { name: "Свернуть дочерние: " + s.callsign }).click();
-    await row.waitFor({ state: "detached" });
+    await t.wait("строка дочерней свёрнута", async () => !(await row.count()));
     await page.reload();
     // кнопка «Показать» стоит только у родителя со свёрнутой дочерней: дочерняя известна странице и в список не раскрыта
-    await list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).waitFor();
+    await t.wait("кнопка «Показать дочерние» после перезагрузки", () => list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).isVisible());
     if (await row.count()) throw new Error("после перезагрузки дочерняя раскрыта");
     await shot("4-folded");
   });
@@ -52,8 +52,8 @@ await check(async (t) => {
     if (r.isError) throw new Error("session_update отказал: " + JSON.stringify(r).slice(0, 300));
     const list = page.locator('section[aria-label="Работа"]');
     // свёрнутая дочерняя вышла из-под родителя: её строка снова в списке, а кнопки «Показать дочерние» у родителя больше нет
-    await list.locator(`.row[data-call="${kid.callsign}"]`).waitFor();
-    await list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).waitFor({ state: "detached" });
+    await t.wait("строка бывшей дочерней в корне списка", () => list.locator(`.row[data-call="${kid.callsign}"]`).isVisible());
+    await t.wait("кнопки «Показать дочерние» у бывшего родителя нет", async () => !(await list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).count()));
     await shot("5-root");
   });
   await t.step("экран «Наблюдение» показывает отказ запросу", async () => {
@@ -62,7 +62,7 @@ await check(async (t) => {
     const r = await t.call("message", { to, text: "?" });
     if (r.ok) throw new Error(`сообщение несуществующей сессии ${to} принято`);
     await page.goto(t.base + "/#/observe");
-    await page.getByText(to).first().waitFor();
+    await t.wait("отказ запросу на экране «Наблюдение»", () => page.getByText(to).first().isVisible());
     await shot("6-observe");
   });
 });

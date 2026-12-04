@@ -10,18 +10,18 @@ await check(async (t) => {
     page = await t.page({ width: 1440, height: 900 });
     // экран с постоянным адресом: «Работа» сама переходит к свежей сессии, а рядом идут другие проверки и открывают свои
     await page.goto(`${t.base}/#/settings`);
-    await page.getByRole("heading", { name: "Настройки" }).first().waitFor();
-    await page.locator('.screen[aria-busy="false"]').waitFor({ state: "attached" });
+    await t.wait("заголовок «Настройки»", () => page.getByRole("heading", { name: "Настройки" }).first().isVisible());
+    await t.wait("экран настроек прочитан", () => page.locator('.screen[aria-busy="false"]').count());
     // комментарии подключаются отдельным куском сборки: Ctrl+C слушают, когда их панель встала в страницу
-    await page.locator(".pc-bar").waitFor({ state: "attached" });
+    await t.wait("панель комментариев встала в страницу", () => page.locator(".pc-bar").count());
     await page.keyboard.press("Control+KeyC");
-    await page.locator("body.pc-on").waitFor({ state: "attached" });
+    await t.wait("режим комментариев включён", () => page.locator("body.pc-on").count());
   });
   await t.step("клик в режиме комментариев не доходит до страницы", async () => {
     before = page.url();
     await page.locator("nav a").first().click();
     // клик забрали комментарии: открылось их поле, а переход не случился
-    await page.locator(".pc-pop textarea").waitFor();
+    await t.wait("поле комментария открыто", () => page.locator(".pc-pop textarea").isVisible());
     if (page.url() !== before) throw new Error(`клик в режиме комментариев дошёл до страницы: ${page.url()}`);
   });
   await t.step("пачка ушла со страницы", async () => {
@@ -29,7 +29,7 @@ await check(async (t) => {
     await page.click('.pc-pop [data-a="ok"]');
     await page.click('.pc-bar [data-pc="send"]');
     // ушла — кнопки «Передать Claude» больше нет; не ушла — список с причиной
-    await page.locator('.pc-bar:not(:has([data-pc="send"])), .pc-list small').first().waitFor({ state: "attached" });
+    await t.wait("пачка ушла: кнопки «Передать» нет или страница назвала отказ", () => page.locator('.pc-bar:not(:has([data-pc="send"])), .pc-list small').first().count());
     const failed = await page.locator(".pc-list small").allInnerTexts();
     if (failed.length) throw new Error(failed.join(" | "));
   });

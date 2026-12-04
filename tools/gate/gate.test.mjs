@@ -25,6 +25,7 @@ test("таймер в проверке: подложенный вызов тай
   assert.deepEqual(check(base), [
     "tools/fleet/live-x.mjs:3: таймер в проверке (setTimeout) — ждите сигнал через обвязку",
     "tools/fleet/live-x.mjs:4: таймер в проверке (page.waitForTimeout) — ждите сигнал через обвязку",
+    "tools/fleet/live-x.mjs:5: ожидание страницы без имени (waitFor) — ждите t.wait обвязки: имя ожидания и чтение состояния страницы",
     "tools/fleet/live-x.mjs:5: своё число предела (timeout: 8000) — предел один, бюджет обвязки",
     "tools/fleet/smoke.ts:1: таймер в проверке (AbortSignal.timeout) — ждите сигнал через обвязку",
   ]);
@@ -36,9 +37,32 @@ test("обвязка и текст не в счёт: таймер в обвяз�
   const base = tree({
     "tools/fleet/harness.mjs": "export const realClock = { setTimeout: (fn, ms) => setTimeout(fn, ms) };\n",
     "tools/fleet/harness.test.mjs": "await new Promise((r) => setTimeout(r, 5));\n",
-    "tools/fleet/live-y.mjs": ['const command = \'node -e "setTimeout(() => console.log(1), 30000)"\';', "await page.locator(\"nav\").waitFor();", "await t.wait(\"файл на диске\", () => read());", ""].join("\n"),
+    "tools/fleet/live-y.mjs": ['const command = \'node -e "setTimeout(() => console.log(1), 30000)"\';', "await t.wait(\"навигация на странице\", () => page.locator(\"nav\").isVisible());", "await t.wait(\"файл на диске\", () => read());", ""].join("\n"),
   });
   assert.deepEqual(check(base), []);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: правило живых проверок — отдельно приходящее состояние ждёт t.wait с именем; факт: выкладка 47264494503, шаг «телефон: файл 10 МиБ…»
+// стоял 2,5 минуты в card.waitFor() и событии download — красный не назвал, чего страница не показала
+test("ожидание страницы без имени в проверке: waitFor, waitForFunction, waitForEvent, waitForURL и expect — правило красное; t.wait с чтением страницы и ожидание в обвязке — нет", () => {
+  const base = tree({
+    "tools/fleet/live-x.mjs": [
+      'import { check } from "./harness.mjs";',
+      "await check(async (t) => {",
+      "  await card.waitFor();",
+      "  await page.waitForFunction(() => !document.querySelector(\"[data-step]\"));",
+      "  const got = page.waitForEvent(\"download\");",
+      "  await page.waitForURL((u) => u.pathname === \"/callback\");",
+      "  await expect(card).toBeVisible();",
+      "  await t.wait(\"карточка файла на странице\", () => card.isVisible());",
+      "});",
+      "",
+    ].join("\n"),
+    "tools/fleet/harness.mjs": "export const entered = (p) => p.locator(\"nav\").waitFor();\n",
+  });
+  const how = "ждите t.wait обвязки: имя ожидания и чтение состояния страницы";
+  assert.deepEqual(check(base), ["waitFor", "waitForFunction", "waitForEvent", "waitForURL", "expect"].map((name, i) => `tools/fleet/live-x.mjs:${i + 3}: ожидание страницы без имени (${name}) — ${how}`));
   fs.rmSync(base, { recursive: true, force: true });
 });
 

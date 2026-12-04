@@ -2,6 +2,7 @@
 // Поддельный флот — провод общего клиента: запросы отвечает таблица, картина приходит кадрами. Время идёт только по advance().
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
 import { ALONE, answerOf, dropTicket, kit, textOf } from "./harness.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
@@ -154,22 +155,47 @@ test("бюджет вышел: одна красная строка с «жда�
   assert.equal(Object.keys(s.sessions).length, 0);
 });
 
-// чьё: факт 1 дек. 2026 — шаг «формы аккаунтов» дважды краснел строкой «стояла вне ожиданий обвязки», и причину по ней назвать было нельзя
-test("бюджет вышел, пока шаг ждал страницу: красная строка называет, где страница стояла", async () => {
-  // поддельная страница: ожидание её элемента не кончается; на вопрос «где стоишь» отвечает своим местом
-  const never = new Promise(() => {});
+/** Поддельная страница: вход принят сразу; её элемент не виден и нажатие на него не кончается; на вопрос «где стоишь» отвечает where;
+ *  shots — куда клали снимки. */
+function fakePage({ where }) {
+  const never = new Promise(() => {}), shots = [];
   const page = {
-    on() {}, goto: async () => {}, waitForFunction: async () => {}, context: () => ctx, url: () => "",
-    locator: (sel) => ({ first: () => ({ waitFor: async () => {} }), waitFor: () => never, evaluate: async () => (sel === "html" ? "#/fleet/claude · экран занят чтениями · «Флот»" : undefined) }),
+    on() {}, goto: async () => {}, context: () => ctx, url: () => "http://box.test/#/work", screenshot: async ({ path: file }) => void shots.push(file),
+    locator: (sel) => ({ first: () => ({ isVisible: async () => true }), isVisible: async () => false, click: () => never, evaluate: async () => (sel === "html" ? where : undefined) }),
   };
   const ctx = { setDefaultTimeout() {}, setDefaultNavigationTimeout() {}, pages: () => [], newPage: async () => page };
-  const s = stand({ kit: { base: "http://box.test", launch: async () => ({ newContext: async () => ctx, close: async () => {} }) } });
+  return { page, shots, launch: async () => ({ newContext: async () => ctx, close: async () => {} }) };
+}
+
+// чьё: факт 1 дек. 2026 — шаг «формы аккаунтов» дважды краснел строкой «стояла вне ожиданий обвязки», и причину по ней назвать было нельзя
+test("бюджет вышел, пока шаг стоял в действии страницы: красная строка называет, где страница стояла, и кладёт её снимок", async () => {
+  // поддельная страница: нажатие на её элемент не кончается; на вопрос «где стоишь» отвечает своим местом
+  const { page, launch, shots } = fakePage({ where: "#/fleet/claude · экран занят чтениями · «Флот»" });
+  const s = stand({ kit: { base: "http://box.test", launch } });
   const code = await s.finish(s.t.run(async (t) => {
     const p = await t.page();
-    await t.step("экран аккаунтов открыт", () => p.locator("[data-card=claude]").waitFor());
+    await t.step("экран аккаунтов открыт", () => p.locator("[data-card=claude]").click());
   }), 6000);
   assert.equal(code, 1);
   assert.deepEqual(s.out, ["✗ экран аккаунтов открыт · причина не установлена · ждал: шаг «экран аккаунтов открыт» · видел: проверка стояла вне ожиданий обвязки; страница: #/fleet/claude · экран занят чтениями · «Флот» · бюджет 5 с вышел"]);
+  assert.deepEqual(shots.map((f) => path.basename(f)), ["fail-1.png"]);
+  assert.ok(page);
+});
+
+// чьё: факт — выкладки 47264494503 и 47267015290: шаг «телефон: файл 10 МиБ…» стоял в card.waitFor() и событии download, красный не назвал,
+// чего страница не показала, и снимка не оставил; правило живых проверок — отдельно приходящее состояние ждёт t.wait с именем
+test("ожидание страницы с именем: карточка не появилась за бюджет — красная строка называет ожидание и что страница показывала, снимок страницы лежит", async () => {
+  const { launch, shots } = fakePage({ where: "#/work/files · экран свободен" });
+  const s = stand({ kit: { base: "http://box.test", launch } });
+  const code = await s.finish(s.t.run(async (t) => {
+    const p = await t.page();
+    await t.step("телефон: файл в папку сессии и обратно", async () => {
+      await t.wait("карточка файла на странице", () => p.locator(".fileshow").isVisible(), () => "карточек big.bin: 0");
+    });
+  }), 6000);
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ телефон: файл в папку сессии и обратно · причина не установлена · ждал: карточка файла на странице · видел: карточек big.bin: 0 · бюджет 5 с вышел"]);
+  assert.deepEqual(shots.map((f) => path.basename(f)), ["fail-1.png"]);
 });
 
 // чьё: факт истории — на Windows 47 красных шагов от 22 причин (эталон «Первый красный останавливает»)

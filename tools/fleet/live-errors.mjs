@@ -75,18 +75,18 @@ await check(async (t) => {
   await t.step("страница: причина отказа в ленте сессии — 1 из 1", async () => {
     page = await t.page({ width: 1280, height: 900, colorScheme: "light" });
     await page.goto(t.base + "/#/work/" + s.callsign);
-    await own().waitFor({ state: "attached" });
+    await t.wait("строка беды с причиной отказа в ленте", () => own().count());
     await page.screenshot({ path: path.join(t.shots(), `errors-${t.machine}-1280-light.png`) });
     return `строк беды ${await rows().count()}`;
   });
   await t.step("страница перезагружена: причина на месте — 1 из 1", async () => {
     await page.reload();
-    await own().waitFor({ state: "attached" });
+    await t.wait("строка беды с причиной отказа в ленте после перезагрузки", () => own().count());
     const n = await rows().count();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });
     // снимок — когда страница уже встала в новую ширину и тёмную тему
-    await page.waitForFunction(() => innerWidth === 390 && matchMedia("(prefers-color-scheme: dark)").matches);
+    await t.wait("страница приняла раскладку 390 и тёмную тему", () => page.evaluate(() => innerWidth === 390 && matchMedia("(prefers-color-scheme: dark)").matches));
     await page.screenshot({ path: path.join(t.shots(), `errors-${t.machine}-390-dark.png`) });
     return `строк беды ${n}`;
   });
