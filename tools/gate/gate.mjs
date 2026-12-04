@@ -1,5 +1,5 @@
 // Гейт импортов v2: проверяет устройство кода, а не текст.
-// 1. Пакет зовёт другой пакет только по имени `@sb/<пакет>` (вход пакета), не относительным путём внутрь.
+// 1. Пакет зовёт другой пакет только по имени входа, который тот объявил в exports своего package.json (`@sb/<пакет>`, `@sb/protocol/journal`), не путём внутрь.
 // 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← proxy; protocol ← web; временно proxy ← host. Обратных и лишних нет.
 // 3. Модуль (`src/modules/<имя>/`) зовёт соседний модуль только через его `contract.ts`.
 // 5. Колец импортов между файлами пакета нет (импорт только типов кольцом не считается; тесты, мок и стенд не в счёт).
@@ -40,6 +40,15 @@ function files(dir, out = []) {
   }
   return out;
 }
+
+/** Объявленные входы пакета: ключи exports его package.json. */
+const entries = (base, pkg) => {
+  try {
+    return new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(base, pkg, "package.json"), "utf8")).exports ?? {}));
+  } catch {
+    return new Set();
+  }
+};
 
 const moduleOf = (pkg, file) => {
   const m = path.relative(path.join(root, pkg, "src", "modules"), file).split(path.sep);
@@ -240,7 +249,8 @@ export function check(base = root) {
         const name = imp.fileName;
         if (name.startsWith("@sb/")) {
           const target = name.slice(4).split("/")[0];
-          if (name !== "@sb/" + target) bad.push(`${rel}: импорт внутрь пакета ${name} — только вход @sb/${target}`);
+          // вход пакета — то, что он сам объявил в exports своего package.json: главный и названные рядом (файловая часть договора — «@sb/protocol/journal»)
+          if (name !== "@sb/" + target && !entries(base, target).has("." + name.slice(4 + target.length))) bad.push(`${rel}: импорт внутрь пакета ${name} — только объявленный вход @sb/${target}`);
           if (target !== pkg && !ALLOWED[pkg].includes(target)) bad.push(`${rel}: ${pkg} не может зависеть от ${target}`);
           continue;
         }
