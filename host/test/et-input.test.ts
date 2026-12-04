@@ -35,7 +35,7 @@ async function opened(): Promise<{ st: Stand; proc: FakeProc; rows(): Array<[str
 async function fallen(st: Stand, proc: FakeProc): Promise<FakeProc> {
   st.holders.failInitNext = 1;
   proc.exit(1);
-  await until(() => st.proc(CS) !== proc && st.proc(CS).initializes === 1, "новый процесс поднимается");
+  await until(() => st.proc(CS) !== proc && st.proc(CS)?.initializes === 1, "новый процесс поднимается");
   return st.proc(CS);
 }
 const uuids = (p: FakeProc) => p.inputs.map((i) => i.uuid);
@@ -77,7 +77,7 @@ describe("очередь ввода — строки базы", () => {
     await st.settle(CS);
     expect([uuids(proc), rows()]).toEqual([[], [[id, false]]]);
     proc.exit(1);
-    await until(() => st.proc(CS) !== proc && st.proc(CS).inputs.length === 1, "сообщение у нового процесса");
+    await until(() => st.proc(CS) !== proc && st.proc(CS)?.inputs.length === 1, "сообщение у нового процесса");
     expect([uuids(st.proc(CS)), s.state, rows()]).toEqual([[id], "idle", [[id, true]]]);
   });
 

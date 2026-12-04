@@ -158,6 +158,8 @@ export class Kernel {
   readonly log: Logger;
   /** счётчики окна: сбои и возобновления процессов, время провайдера, записи хранилища (store.write) — модуль машины отдаёт их службе наблюдения */
   readonly meter = meter();
+  /** очередь запусков: конец последнего занятого оборота цикла событий */
+  private lane: Promise<void> = Promise.resolve();
   readonly o: KernelOptions;
   shutting: Promise<void> | undefined;
   private requestOwners = new Map<string, Module>();
@@ -462,6 +464,13 @@ export class Kernel {
     const m = this.eliciter;
     const answer = m ? await this.guard(m, "elicit", s, () => m.elicit!(s.facade(m), request, opts)) : undefined;
     return answer ?? { action: "decline" };
+  }
+
+  /** Запуски процессов сессий — по одному на оборот цикла событий: между двумя запусками Host доходит до сокетов и таймеров. Сессии,
+   *  поднятые разом (смена Host), иначе запускаются одной цепочкой: подключения к держателям, их приветствия и ответы служб ждут её
+   *  конца, а пределы судят чужой ответ по часам стоящего Host. */
+  turn(): Promise<void> {
+    return (this.lane = this.lane.then(() => new Promise<void>((r) => setImmediate(r))));
   }
 
   // ───────────────────────── старт ─────────────────────────
