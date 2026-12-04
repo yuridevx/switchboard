@@ -916,6 +916,21 @@ describe("наблюдение: оповещение о сбоях", () => {
     expect(pushes(s)).toHaveLength(2);
   });
 
+  it("сбой части объявляет только машина и только о себе: человеку — отказ без оповещения, названная соседка не читается", async () => {
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
+    await subscribe(s, "kyura1");
+    const fails = async () => ((await s.ask("ledger.read", { what: "host.failed" })).result as { events: LedgerEvent[] }).events.map((e) => [e.who, e.machine]);
+    const human = await s.ask("ledger.add", { what: "host.failed", machine: "laptop", text: "выдумано" }, "kanya1");
+    expect(human.error).toBe("forbidden");
+    expect(pushes(s)).toEqual([]);
+    expect(await fails()).toEqual([]);
+    // машина называет соседнюю — в журнале и в сводке здоровья её собственное имя
+    expect((await s.ask("ledger.add", { what: "host.failed", machine: "laptop", text: "x" }, "kolegm")).ok).toBe(true);
+    expect(await fails()).toEqual([["@oleg-mac", "oleg-mac"]]);
+    expect(pushes(s)).toHaveLength(1);
+    expect(((await s.ask("obs.health")).result as { failures: LedgerEvent[] }).failures.map((f) => f.machine)).toEqual(["oleg-mac"]);
+  });
+
   it("получатели и выключатель — настройка флота; сбой аналитики после повторов очереди тоже зовёт", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid(), CH_URL: "https://ch.example" } });
     await subscribe(s, "kyura1");
