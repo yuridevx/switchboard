@@ -11,10 +11,16 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
 /** Что одно событие харнеса дало флоту. records, live, lines — записи разговора, живые куски ленты и строки журнала машины.
  *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; answered — модель ответила в основном разговоре;
  *  ended — конец хода; conversation — харнес ведёт другой свой разговор (cleared — он начал его заново: очистка);
- *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего. */
+ *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего.
+ *  Шаг и куски вывода держателя. seq — кусок, из которого шаг получен: его записи несут этот номер источником, и пришедший повторно
+ *  кусок обязан дать те же записи в том же порядке; у куска — не больше одного шага с записями. upto — обработано всё по этот кусок
+ *  включительно: ядро кладёт курсор той же операцией базы, что последствия шага, и подтверждает держателю; кусок без последствий движок
+ *  называет так же, пустым шагом, — иначе буфер держателя не освобождается. keep — память движка между кусками изменилась: ядро
+ *  хранит её при курсоре, не разбирая (null — памяти больше нет), и отдаёт движку нового Host (StartOpts.kept). */
 export type Step = {
   records: EngineRecord[]; live: Live[]; lines: Line[];
   state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean;
+  seq?: number; upto?: number; keep?: unknown;
 };
 
 /** Ввод сессии: номер сообщения, содержимое и поля срочности — их понимает движок. */
@@ -22,10 +28,15 @@ export type Input = { id: string; content: unknown } & Record<string, unknown>;
 
 /** Чьё сообщение несёт строка ввода процесса. Движок называет примету строки (expect), когда отдаёт сообщение харнесу; шлюз ввода
  *  держателя спрашивает о каждой строке (of): управляющие строки харнеса примет не несут. Пока примет нет, строки не читаются. */
-export function lineOwners(): { expect(sign: string, id: string): void; of(line: Uint8Array): string | undefined } {
+export function lineOwners(): { expect(sign: string, id: string): void; of(line: Uint8Array): string | undefined; waits(id: string): boolean } {
   const signs = new Map<string, string>();
   return {
     expect: (sign, id) => void signs.set(sign, id),
+    /** строка этого сообщения шлюз ещё не проходила; спросившему отвечают один раз */
+    waits(id) {
+      for (const [sign, of] of signs) if (of === id) return signs.delete(sign), true;
+      return false;
+    },
     of(line) {
       if (!signs.size) return undefined;
       const bytes = Buffer.from(line.buffer, line.byteOffset, line.byteLength);
@@ -100,6 +111,13 @@ export type StartOpts = Launching & {
   input: AsyncIterable<Input>;
   /** строка ввода с сообщением id уходит держателю под номером seq: ядро пишет номер при сообщении — до отправки строки */
   mark(id: string, seq: number): void;
+  /** Ответ Host на запрос программы из куска вывода unit уходит строкой ввода seq: ядро пишет номер при куске — до отправки строки. */
+  answer(unit: number, seq: number): void;
+  /** Кусок вывода unit пришёл повторно, а ответ на его запрос держатель уже принял: запрос второй раз не исполняется и не отвечается. */
+  answered(unit: number): boolean;
+  /** Память движка, сохранённая прежним Host при курсоре (Step.keep): есть только у подключения к тому же держателю. Форму проверяет
+   *  движок: не его — процесс снимается, сессия начинает начисто. */
+  kept?: unknown;
   /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */
   hold(o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }): Hold;
   /** номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро */

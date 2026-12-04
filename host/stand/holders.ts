@@ -116,7 +116,7 @@ export class FakeProc extends FakeHeld {
   ask(tool: string, input: Record<string, unknown>, toolUseID = `toolu_${++this.seq}`): Promise<any> {
     return new Promise((resolve) => {
       this.asks.set(toolUseID, { tool, input, resolve });
-      this.write({ $: "can_use_tool", tool, input, toolUseID });
+      this.write({ type: "control_request", request_id: toolUseID, $: "can_use_tool", tool, input, toolUseID });
     });
   }
 
@@ -124,7 +124,7 @@ export class FakeProc extends FakeHeld {
   askWith(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>, toolUseID = `toolu_${++this.seq}`): Promise<any> {
     return new Promise((resolve) => {
       this.asks.set(toolUseID, { tool, input, opts, resolve });
-      this.write({ $: "can_use_tool", tool, input, toolUseID, opts });
+      this.write({ type: "control_request", request_id: toolUseID, $: "can_use_tool", tool, input, toolUseID, opts });
     });
   }
 
@@ -138,7 +138,7 @@ export class FakeProc extends FakeHeld {
     const id = `h${++this.seq}`;
     return new Promise((resolve) => {
       this.waits.set(id, resolve);
-      this.write({ $: "hook", id, event, input: { hook_event_name: event, ...input }, toolUseID });
+      this.write({ type: "control_request", request_id: id, $: "hook", id, event, input: { hook_event_name: event, ...input }, toolUseID });
     });
   }
 
@@ -155,7 +155,7 @@ export class FakeProc extends FakeHeld {
     const id = `e${++this.seq}`;
     return new Promise((resolve) => {
       this.waits.set(id, resolve);
-      this.write({ $: "elicit", id, request });
+      this.write({ type: "control_request", request_id: id, $: "elicit", id, request });
     });
   }
 }

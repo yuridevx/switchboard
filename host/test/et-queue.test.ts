@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { crashed, FakeHolders, stand, until, type Stand } from "../stand/index.ts";
-import type { Held2 } from "../stand/held2.ts";
 
 const all: Stand[] = [];
 const keep = (s: Stand): Stand => (all.push(s), s);
@@ -383,9 +382,9 @@ describe("очередь сессии: что ядро называет моду
     // ход взял сообщение: процесс повторил его со своим номером
     proc.send({ type: "user", uuid: "u-1", session_id: "s", message: { role: "user", content: "привет" } });
     proc.send(running);
-    // обрыв — после того, как держатель получил подтверждение вывода: неподтверждённое эхо он отдал бы новому Host заново
-    const w = proc.wire as Held2;
-    await until(() => s.state === "busy" && s.rec.turn && w.acked === w.last, "ход начат, вывод подтверждён");
+    // обрыв — когда ход начат; подтверждения вывода ждать не надо: неподтверждённое эхо держатель отдаст новому Host заново,
+    // а тот узнает его запись по источнику и второй раз не напишет (тикет pmx6r0757-65)
+    await until(() => !!(s.state === "busy" && s.rec.turn), "ход начат");
     const seq = first.talk().find((r) => r.kind === "in")!.seq;
     expect(host.session(CS)!.info.turn).toEqual({ from: PULT, since: seq });
     const st = keep(await crashed(first, { modules: [mod()] }));
@@ -393,6 +392,7 @@ describe("очередь сессии: что ядро называет моду
     expect(host.session(CS)!.info.turn).toEqual({ from: PULT, since: seq });
     // слова человека модуль берёт из записей разговора с этого места
     expect(host.session(CS)!.tail(seq - 1)).toMatchObject([{ kind: "in", from: PULT, text: "привет" }]);
+    expect(st.talk().filter((r) => r.kind === "in")).toHaveLength(1);
     endTurn(st);
     await until(() => st.kernel.sessions.get(CS)!.state === "idle", "ход кончился");
     expect(host.session(CS)!.info.turn).toBeUndefined();

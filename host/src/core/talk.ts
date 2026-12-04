@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Refusal, TALK_BLOBS, TALK_FILE, type TalkRecord } from "@sb/protocol";
-import type { CoreRecord, Disk, TalkPtr } from "./store.ts";
+import { srcKey, type CoreRecord, type Disk, type TalkPtr } from "./store.ts";
 
 const NL = 0x0a;
 
@@ -20,7 +20,8 @@ export class TalkLog {
   }
 
   /** Запись — строкой в файл дня, затем указатель на неё в базу. Тем же шагом базы — запись сессии rec с номером последней записи:
-   *  номер не производный, файл дня уйдёт в историю и с машины исчезнет. Упал между файлом и базой — указатель достроит старт. */
+   *  номер не производный, файл дня уйдёт в историю и с машины исчезнет. Упал между файлом и базой — указатель достроит старт.
+   *  Внутри операции базы (шаг куска вывода) указатель ложится вместе с ней: файл — сразу, база — одной операцией с курсором. */
   append(r: TalkRecord, rec?: CoreRecord): void {
     const file = `talk-${new Date(r.at).toISOString().slice(0, 10)}.jsonl`;
     const line = Buffer.from(JSON.stringify(r) + "\n");
@@ -33,7 +34,7 @@ export class TalkLog {
       closeSync(fd);
     }
     this.disk.tx(() => {
-      this.disk.putPtr({ talk: r.talk, seq: r.seq, file, pos, len: line.length - 1, ...(r.kind === "in" && r.id ? { msg: r.id } : {}) });
+      this.disk.putPtr({ talk: r.talk, seq: r.seq, file, pos, len: line.length - 1, ...(r.kind === "in" && r.id ? { msg: r.id } : {}), ...(r.src ? { src: srcKey(r.src) } : {}) });
       this.disk.putTalkFile(file, pos + line.length);
       if (rec) this.disk.saveRecord(rec);
     });
@@ -67,8 +68,8 @@ export class TalkLog {
   }
 
   /** Строки файла дня с места from — в индекс. Последняя строка, недописанная при падении, закрывается переводом строки: следующая запись
-   *  к ней не приклеится. Строка, которая не читается, указателя не получает. Входящее, найденное здесь, уже запись разговора — его строка
-   *  ввода снимается: Host мог упасть между записью в файл и снятием строки. */
+   *  к ней не приклеится. Строка, которая не читается, указателя не получает. Достройка восстанавливает только указатели: строку ввода
+   *  взятого сообщения снимает операция базы с курсором — кусок вывода, записанный в файл без неё, придёт снова. */
   private index(file: string, from: number): void {
     const path = join(this.dir, file);
     const fd = openSync(path, "r");
@@ -93,8 +94,8 @@ export class TalkLog {
         }
         if (typeof r?.talk !== "string" || typeof r.seq !== "number") continue;
         const msg = r.kind === "in" && r.id ? r.id : undefined;
-        this.disk.putPtr({ talk: r.talk, seq: r.seq, file, pos: from + start, len: end - start, ...(msg ? { msg } : {}) });
-        if (msg) this.disk.dropInputId(msg);
+        const src = r.src && typeof r.src.start === "number" && typeof r.src.seq === "number" && typeof r.src.i === "number" ? srcKey(r.src) : undefined;
+        this.disk.putPtr({ talk: r.talk, seq: r.seq, file, pos: from + start, len: end - start, ...(msg ? { msg } : {}), ...(src ? { src } : {}) });
       }
       this.disk.putTalkFile(file, from + tail.length + (torn ? 1 : 0));
     });
@@ -164,6 +165,11 @@ export class TalkLog {
   /** Запись разговора на месте seq; в файлах машины её нет — undefined. */
   at(talk: string, seq: number): TalkRecord | undefined {
     return this.read(() => [this.disk.ptr(talk, seq)].filter((p) => !!p))[0];
+  }
+
+  /** Запись разговора с этим источником: кусок вывода уже дал её — она в файле. */
+  from(talk: string, src: { start: number; seq: number; i: number }): TalkRecord | undefined {
+    return this.read(() => [this.disk.ptrSrc(talk, srcKey(src))].filter((p) => !!p))[0];
   }
 
   /** Место входящего с этим номером сообщения. */
