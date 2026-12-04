@@ -29,7 +29,7 @@ func TestFailedInstallIsRetriedBySamePlan(t *testing.T) {
 	}
 	b, _ := os.ReadFile(filepath.Join(s.home, "plan.json"))
 	var saved plan
-	if json.Unmarshal(b, &saved) != nil || saved.Build != 2 || saved.Host.Sha256 == "" || saved.Keeper.Sha256 == "" || strings.Contains(string(b), "url") {
+	if json.Unmarshal(b, &saved) != nil || saved.Build != 2 || saved.Host.Sha256 == "" || saved.Keeper.Sha256 == "" || saved.Host.Url != "" || saved.Keeper.Url != "" {
 		t.Fatalf("plan.json — номер и хэши без ссылок: %s", b)
 	}
 }
@@ -104,7 +104,7 @@ func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	}
 	// Keeper той сборки стартует со своим планом: он лёг на диск вместе с подменой, без ссылок
 	var saved plan
-	if b, _ := os.ReadFile(filepath.Join(s.home, "plan.json")); json.Unmarshal(b, &saved) != nil || saved.Build != 5 || saved.Keeper.URL != "" {
+	if b, _ := os.ReadFile(filepath.Join(s.home, "plan.json")); json.Unmarshal(b, &saved) != nil || saved.Build != 5 || saved.Keeper.Url != "" {
 		t.Fatalf("план без частей не передан новому Keeper: %+v", saved)
 	}
 }
