@@ -158,7 +158,7 @@ async function open(ctx: Ctx, named?: string) {
 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 /** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они узнают сверкой (doc.session). */
-const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("docs", project), trace: ctx.trace }, "host");
+const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("docs", project), trace: ctx.trace }, ["host"]);
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
