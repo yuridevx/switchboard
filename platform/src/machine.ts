@@ -1,7 +1,7 @@
 // Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, fail, PING_MS, type Frame, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
+import { CALL_MS, contract, fail, PING_MS, type Frame, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, fleetStub, helloLimit, log, machineStub, send, shut } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
@@ -292,7 +292,11 @@ export class MachineObject extends DurableObject<Env> {
     const from = typeof f.from === "string" && machineOf(f.from) === machine ? f.from : c.addr;
     const t0 = Date.now();
     let r: Reply | null;
-    if (!(await fleet.reaches(c.person, other))) r = f.id ? fail(f.id, "forbidden", "владелец машины " + machine + " не достаёт до " + other) : null;
+    // права — те же, что на входе служб: «достаёт», а у запроса с пометкой ownerOnly — владелец адресата или админ флота
+    const why = !(await fleet.reaches(c.person, other))
+      ? "владелец машины " + machine + " не достаёт до " + other
+      : contract.request(f.type)?.ownerOnly ? await fleet.ownerOnly(c.person, f.type, other) : null;
+    if (why) r = f.id ? fail(f.id, "forbidden", why) : null;
     else r = await machineStub(this.env, c.fleet, other).deliver(c.fleet, other, { ...f, from });
     if (r) send(ws, { ...r, trace: r.trace ?? f.trace, spans: [...(r.spans ?? []), { part: "platform", ms: Date.now() - t0 }] });
   }

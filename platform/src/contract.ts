@@ -19,6 +19,8 @@ export interface PlatformApi {
   alive(fleet: string, kids: string[]): Promise<string[]>;
   /** Проход соединений /f/<флот> и /m/<флот>/<машина> от служб как есть. */
   fetch(request: Request): Promise<Response>;
+  /** Право запроса с пометкой ownerOnly: человек — владелец машины или админ флота. Годится — null; нет — причина отказа forbidden. */
+  ownerOnly(fleet: string, person: string, name: string, machine: string): Promise<string | null>;
   /** Машины флота. */
   machines(fleet: string): Promise<MachineRow[]>;
   /** Строки сессий флота: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */

@@ -85,6 +85,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),
+    ownerOnly: async (_f, person, name, machine) =>
+      [...whos.values()].some((w) => w.person === person && w.admin) || machines.find((m) => m.name === machine)?.owner === person ? null : `${name} — только владельцу машины ${machine} или админу флота`,
     machines: async () => machines,
     sessions: async () => state.sessions,
     admins: async () => state.admins,
