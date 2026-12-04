@@ -40,6 +40,28 @@ func init() {
 		fmt.Println(child.Process.Pid)
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
+	case "host": // как Host: обычный потомок и потомок-держатель, который уходит из задания запустившего
+		for _, kin := range []string{"child", "settler"} {
+			c := exec.Command(os.Args[0])
+			c.Env = append(os.Environ(), kinEnv+"="+kin)
+			c.Stdout = os.Stdout
+			if err := c.Start(); err != nil {
+				fmt.Println("сбой запуска потомка:", err)
+				os.Exit(3)
+			}
+			if kin == "child" {
+				fmt.Println(c.Process.Pid)
+			}
+		}
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "settler": // называет себя после Settle: номер — того процесса, что остался жить
+		if err := Settle(""); err != nil {
+			fmt.Println("сбой ухода из задания:", err)
+			os.Exit(3)
+		}
+		fmt.Println(os.Getpid(), os.Getenv(settledEnv) == "")
+		fallthrough
 	case "child":
 		r, w, _ := os.Pipe() // живёт, пока его не снимут
 		defer w.Close()
@@ -156,5 +178,78 @@ func TestStartOutsideJobRefused(t *testing.T) {
 			Kill(int(pid))
 			t.Fatalf("после отказа (%v) остался процесс %d", err, pid)
 		}
+	}
+}
+
+// hostTree — программа «как Host» в задании: возврат — её номер, номер обычного потомка, номер потомка-держателя после Settle и ожидание выхода.
+func hostTree(t *testing.T, tree *Tree) (pid, plain, settler int, wait func() (int, string)) {
+	inR, inW, _ := os.Pipe()
+	outR, outW, _ := os.Pipe()
+	t.Cleanup(func() { inW.Close(); outR.Close() })
+	t.Setenv(kinEnv, "host")
+	pid, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: inR, Stdout: outW, Stderr: outW})
+	inR.Close()
+	outW.Close()
+	if err != nil {
+		tree.End(true)
+		t.Fatalf("запуск: %v", err)
+	}
+	r := bufio.NewReader(outR)
+	first, _ := r.ReadString(0x0A)
+	second, _ := r.ReadString(0x0A)
+	var clean bool
+	if _, err := fmt.Sscan(first+second, &plain, &settler, &clean); err != nil || !clean {
+		Kill(settler)
+		tree.End(true)
+		t.Fatalf("потомки не назвали себя или метка ухода досталась дальше: %q %q", first, second)
+	}
+	t.Cleanup(func() { Kill(settler) })
+	return pid, plain, settler, wait
+}
+
+// Задание отпускает (--detach-children): держатель-потомок после Settle жив и в задании не числится, обычный потомок числится; «убей»
+// снимает программу и обычного потомка — left 0, держатель живёт. Источник: тикет pmx6r0757-382 — потомок Host держал папку флота после
+// снятия Host, потому что задание отпускало всех.
+func TestSettledHolderLeavesJob(t *testing.T) {
+	tree, err := NewTree("", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, plain, settler, wait := hostTree(t, tree)
+	if in := jobPids(t, tree.job); !in[pid] || !in[plain] || in[settler] {
+		tree.End(true)
+		t.Fatalf("в задании %v; программа %d и обычный потомок %d должны числиться, держатель %d — нет", in, pid, plain, settler)
+	}
+	tree.Kill()
+	wait()
+	if left := tree.End(true); left != 0 {
+		t.Fatalf("после снятия в задании осталось %d", left)
+	}
+	if gone, err := WaitGone(plain, kinLimit); !gone {
+		t.Fatalf("обычный потомок %d пережил снятие задания: %v", plain, err)
+	}
+	if alive, err := Alive(settler); !alive {
+		t.Fatalf("держатель %d снят вместе с заданием запустившего: %v", settler, err)
+	}
+}
+
+// Задание выход не разрешает: Settle работает как есть — держатель остаётся в задании тем же процессом и снимается вместе с ним.
+func TestSettleStaysWhenJobForbids(t *testing.T) {
+	tree, err := NewTree("", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, plain, settler, wait := hostTree(t, tree)
+	if in := jobPids(t, tree.job); !in[pid] || !in[plain] || !in[settler] {
+		tree.End(true)
+		t.Fatalf("в задании %v; программа %d, потомок %d и держатель %d должны числиться все", in, pid, plain, settler)
+	}
+	tree.Kill()
+	wait()
+	if left := tree.End(true); left != 0 {
+		t.Fatalf("после снятия в задании осталось %d", left)
+	}
+	if gone, err := WaitGone(settler, kinLimit); !gone {
+		t.Fatalf("держатель %d пережил снятие задания, из которого не выходил: %v", settler, err)
 	}
 }

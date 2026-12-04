@@ -13,7 +13,8 @@ import (
 )
 
 // Tree — группа ОС программы: задание Windows. Программа рождается сразу в нём — задание стоит в атрибутах запуска; держатель умер — задание
-// закрыто, его процессы сняты. С --detach-children потомки выходят из задания сами (так Host отпускает держатели своих сессий).
+// закрыто, его процессы сняты. С --detach-children задание отпускает потомка, запущенного с выходом из задания: так уходит держатель сессии (Settle),
+// остальные потомки Host остаются в задании и снимаются вместе с ним.
 type Tree struct {
 	mu     sync.Mutex // «убей» идёт своей горутиной рядом с концом программы
 	job    windows.Handle
@@ -38,8 +39,38 @@ type jobCount struct {
 // createJob — создание задания: шов эталона «задание создать нельзя».
 var createJob = windows.CreateJobObject
 
-// Settle — на Windows держателю переносить себя некуда: из задания запустившего его выпускает само задание.
-func Settle(string) error { return nil }
+// settledEnv — метка второго шага Settle: процесс уже запущен с выходом из задания и повторно не уходит.
+const settledEnv = "SB_HOLD_SETTLED"
+
+// Settle — держатель уходит из задания того, кто его запустил: иначе снятие этого задания сняло бы и его. Задание отпускает только того,
+// кто запущен с CREATE_BREAKAWAY_FROM_JOB, поэтому держатель запускает себя заново с этим признаком и теми же вводом и выводом, а сам
+// выходит: строку о себе пишет уже второй процесс. Держатель не в задании или задание выход не разрешает — работает как есть. Перезапуск
+// не удался — ErrNoGroup, программа не запущена.
+func Settle(string) error {
+	if os.Getenv(settledEnv) != "" {
+		os.Unsetenv(settledEnv) // метка — только этому процессу: программе и её потомкам она не достаётся
+		return nil
+	}
+	// нулевой описатель — ближайшее задание самого процесса; он не в задании — отказ системы
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+	if err != nil || info.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK == 0 {
+		return nil
+	}
+	me, err := os.Executable()
+	if err != nil {
+		return noGroup(err)
+	}
+	next := exec.Command(me, os.Args[1:]...)
+	next.Env = append(os.Environ(), settledEnv+"=1")
+	next.Stdin, next.Stdout, next.Stderr = os.Stdin, os.Stdout, os.Stderr
+	next.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB | windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
+	if err := next.Start(); err != nil {
+		return noGroup(err)
+	}
+	os.Exit(0)
+	return nil
+}
 
 // NewTree — задание для ещё не запущенной программы.
 func NewTree(_, _ string, detach bool) (*Tree, error) {
@@ -51,7 +82,7 @@ func NewTree(_, _ string, detach bool) (*Tree, error) {
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	if detach {
-		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
 	}
 	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
 	if err == nil {
@@ -171,7 +202,7 @@ func (t *Tree) empty(d time.Duration) int {
 	}
 }
 
-// reap — обычный выход программы: задание снято; отпущенные (--detach-children) в задании не числятся и живут. Возврат — сколько осталось.
+// reap — обычный выход программы: задание снято; с --detach-children оно не снимается: ушедшие держатели в нём не числятся, оставшиеся — в left. Возврат — сколько осталось.
 func (t *Tree) reap() int {
 	if t.detach {
 		n, _ := t.count()

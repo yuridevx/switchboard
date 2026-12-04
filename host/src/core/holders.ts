@@ -296,7 +296,9 @@ export function realHolders(home: string, bin: string | undefined, boot: string 
           clock.clearTimeout(timer);
           reject(e);
         });
-        child.on("exit", (code) => {
+        // close, а не exit: на Windows держатель перезапускает себя с выходом из задания Host — первый процесс выходит сразу, строку
+        // о себе пишет второй в те же трубы; close приходит, когда трубы закрыты всеми
+        child.on("close", (code) => {
           clock.clearTimeout(timer);
           reject(new Error(`держатель вышел с кодом ${code}: ${err.trim()}`));
         });
@@ -305,7 +307,7 @@ export function realHolders(home: string, bin: string | undefined, boot: string 
           out += d;
           if (!out.includes("\n")) return;
           clock.clearTimeout(timer);
-          child.removeAllListeners("exit");
+          child.removeAllListeners("close");
           child.stdout.destroy();
           child.stderr.destroy();
           child.unref();
