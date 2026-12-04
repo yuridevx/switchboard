@@ -8,7 +8,7 @@ import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../con
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryDrop, memoryFiles, memoryPlace } from "./memory.ts";
-import { formed, lineOwners, whenOf, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { formed, lineOwners, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, isKept, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
@@ -414,6 +414,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         close: () => q.close(),
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
+          // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт
+          if (name === "setModel") return q.setModel(args[0]);
           return q[name](...args);
         },
         async act(method, args) {
@@ -427,9 +429,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             await Promise.all(mcpServers.filter((m) => m.name.startsWith("plugin:") && m.status === "connected").map((m) => run("reconnectMcpServer", m.name)));
             return formed(method, {});
           }
-          // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
-          if (method === "compact") return o.order("/compact", whenOf(args[0], "next")), formed(method, {});
-          if (method === "clear") return void o.order("/clear", whenOf(args[0], "now"));
           if (method === "restoreFiles") {
             const r = ((await run("rewindFiles", args[0], { dryRun: args[1] === true })) ?? {}) as { canRewind?: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
             return (r.canRewind === false ? { no: r.error ?? "снимка файлов нет" } : { files: r.filesChanged ?? [], plus: r.insertions ?? 0, minus: r.deletions ?? 0 }) satisfies Restored;
@@ -451,6 +450,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
+    // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
+    order: (method) => `/${method}`,
     memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
 
     ask(name, id, cwd, args, upto) {

@@ -340,6 +340,28 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect(logged(st, "restart")).toHaveLength(1);
   });
 
+  // чьё: находка совета о проде 4 дек. — срок ожидания «свободна» после итога хода не должен сработать посреди следующего хода
+  it("итог хода без «свободна», процесс сам взял следующее сообщение: перезапуск после хода ждёт конца нового хода, ввод посреди него не закрыт", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    const dir = join(st.dir, "other");
+    mkdirSync(dir);
+    await busy(st);
+    expect((await st.request("session.update", { to: CS, patch: { cwd: dir } }, PULT)).result).toEqual({ now: [], later: ["cwd"] });
+    s.input("следующее", { priority: "next", uuid: "u-next", from: PULT, words: "следующее" });
+    await until(() => proc.inputs.length === 1, "сообщение в очереди процесса");
+    proc.play("tool", (m) => m.type === "result");
+    await until(() => st.clock.pending().includes(30_000), "итог хода принят: сессия ждёт «свободна»");
+    proc.send({ type: "assistant", uuid: "a-next", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
+    await until(() => !!s.rec.turn, "новый ход идёт");
+    st.clock.advance(30_000);
+    await proc.settle();
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    endTurn(st);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца нового хода");
+    expect(st.holders.spawns[1]!.cwd).toBe(dir);
+  });
+
   it("подключение застало ход, а набор запуска другой: перезапуск ждёт конца хода", async () => {
     const mod = (home: string): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: home } }) });
     const first = keep(await stand({ modules: [mod("/opt/tool-1")] }));

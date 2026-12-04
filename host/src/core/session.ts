@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { holdSent, Refusal, TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
-import type { CallMethod, Engine, Input, Launch, Launching, Step, Tuning, Wire } from "./engine/engine.ts";
+import { formed, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import { CURSOR, KEEP, type After, type CoreRecord, type Cursor, type Kept, type Waiting } from "./store.ts";
@@ -418,7 +418,7 @@ export class Session {
           id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(rec.history ? { history: rec.history } : {}),
           ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), order: (content, priority) => this.input(content, { priority }), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -496,7 +496,7 @@ export class Session {
       // ход прерван перед снятием: дальше — закрытие ввода
       if (run.closing === "turn") return this.close(run);
       // итог хода процесс шлёт раньше состояния «свободна», а конец хода записывается по состоянию: строка сессии, непрочитанное, зов человека.
-      // Операция «после хода» ждёт его; не назвал за ступень — срабатывает как есть
+      // Операция «после хода» ждёт его; не назвал за ступень и нового хода не начал — срабатывает как есть
       if (this.rec.after && isBusy(this.state)) this.arm("calm", STEP_MS, { t: "late", n: 0, what: "calm" });
     },
 
@@ -523,7 +523,8 @@ export class Session {
         this.save();
         return this.sync();
       }
-      if (ev.what === "calm") return void (rec.after && this.fire(rec.after));
+      // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
+      if (ev.what === "calm") return void (rec.after && !rec.turn && this.fire(rec.after));
       const run = this.run;
       if (!run || run.n !== ev.n) return;
       const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
@@ -843,9 +844,13 @@ export class Session {
     return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? wire.call(name, args) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 
-  /** Действие над разговором у живого процесса: ответ действия договора session.call — по форме метода, её держит движок. */
-  act(method: CallMethod, args: unknown[]): Promise<unknown> {
-    return this.run?.wire.act(method, args) ?? Promise.reject(new Error("процесс сессии не запущен"));
+  /** Действие над разговором: ответ действия договора session.call — по форме метода, её держит движок. Сжатие и очистку харнес исполняет
+   *  вводом (Engine.order): он встаёт в очередь ввода сессии и процесса не ждёт — перезапуск процесса его не теряет. args[0] — когда:
+   *  не назван — compact за идущим ходом, clear сейчас. Остальное исполняет живой процесс. */
+  async act(method: CallMethod, args: unknown[]): Promise<unknown> {
+    if (method !== "compact" && method !== "clear") return this.run?.wire.act(method, args) ?? Promise.reject(new Error("процесс сессии не запущен"));
+    this.input(this.engine.order(method), { priority: whenOf(args[0], method === "compact" ? "next" : "now") });
+    return method === "compact" ? formed(method, {}) : undefined;
   }
 
   /** Правка режима и настроек живому процессу: false — вступит в силу только с новым процессом. */

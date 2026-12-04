@@ -210,19 +210,20 @@ export function make(): Module {
     if (c.size > 0) caches.set(s.callsign, c);
   }
 
-  /** Сжатие — действием сессии: как дать его харнесу, знает движок. Харнес сжатия не умеет или процесса нет — причина в журнал, во ввод ничего не идёт. */
+  /** Сжатие — действием сессии: как дать его харнесу, знает движок. Харнес сжатия не умеет — причина в журнал, во ввод ничего не идёт. */
   function compact(s: SessionApi, when: "next" | "later", msg: string, why: string, size: number): Promise<boolean> {
     return s.act("compact", when).then(
       () => (host.log.info(msg, { callsign: s.callsign, size, why }), true),
-      (e: unknown) => (host.log.info(msg, { callsign: s.callsign, size, word: (e as Refusal).word ?? "no_process", why: `${why} — не сжат: ${(e as Error).message}` }), false),
+      (e: unknown) => (host.log.info(msg, { callsign: s.callsign, size, word: (e as Refusal).word, why: `${why} — не сжат: ${(e as Error).message}` }), false),
     );
   }
 
-  /** Команда живому процессу с пределом шага по часам машины. */
+  /** Команда живому процессу с пределом шага по часам машины. Предел — здесь и только здесь: движку идёт сигнал отказа, по нему поздний ответ процесса сменой не считается. */
   function swap(s: SessionApi, name: string): Promise<void> {
     return new Promise((done, fail) => {
-      const timer = host.clock.setTimeout(() => fail(Object.assign(new Error(`провайдер не ответил за ${SWAP_MS / 1000} с`), { late: true })), SWAP_MS);
-      s.sdk("setModel", name).then(() => done(), fail).finally(() => host.clock.clearTimeout(timer));
+      const gone = new AbortController();
+      const timer = host.clock.setTimeout(() => (gone.abort(), fail(Object.assign(new Error(`провайдер не ответил за ${SWAP_MS / 1000} с`), { late: true }))), SWAP_MS);
+      s.sdk("setModel", name, gone.signal).then(() => done(), fail).finally(() => host.clock.clearTimeout(timer));
     });
   }
 

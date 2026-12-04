@@ -51,9 +51,11 @@ export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: 
 
 /** Действие над живым разговором, которое исполняет движок: действия договора session.call и два действия ядра — clear (харнес начинает
  *  разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
- *  Как действие дать харнесу — методом процесса или командой во ввод (StartOpts.order), — знает движок.
+ *  Как действие дать харнесу — методом процесса (Wire.act) или командой во ввод (Engine.order), — знает движок.
  *  У compact и clear args[0] — когда (When): не назван — compact за идущим ходом, clear сейчас. */
 export type CallMethod = SdkMethod | "clear" | "restoreFiles";
+/** Действия, которые харнес исполняет вводом, а не процессом: сжать разговор и начать его заново. */
+export type Order = "compact" | "clear";
 /** Когда действие над разговором встаёт во ввод: now — прервав идущий ход, next — за ним, later — после всего ждущего ввода. */
 export type When = "now" | "next" | "later";
 export const whenOf = (v: unknown, otherwise: When): When => (v === "now" || v === "next" || v === "later" ? v : otherwise);
@@ -87,7 +89,7 @@ export type Wire = {
   /** метод харнеса по его имени — для ядра и модулей: чего он не умеет — отказ словом */
   call(name: string, args: unknown[]): Promise<unknown>;
   /** действие договора session.call: ответ приведён к форме метода и сверен с ней; чего харнес не умеет — отказ not_supported */
-  act(method: CallMethod, args: unknown[]): Promise<unknown>;
+  act(method: Exclude<CallMethod, Order>, args: unknown[]): Promise<unknown>;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом; чего он не знает — отказ словом */
   tune(t: Tuning): Promise<boolean>;
   /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
@@ -125,8 +127,6 @@ export type StartOpts = Launching & {
   options: Record<string, unknown>;
   /** ввод сессии: следующее сообщение движок берёт, только когда процесс может его принять, — взятое считается отданным харнесу */
   input: AsyncIterable<Input>;
-  /** команда харнесу от действия движка: встаёт во ввод сессии тем же путём, что любой ввод */
-  order(content: unknown, priority: When): void;
   /** строка ввода с сообщением id уходит держателю под номером seq: ядро пишет номер при сообщении — до отправки строки */
   mark(id: string, seq: number): void;
   /** Ответ Host на запрос программы из куска вывода unit уходит строкой ввода seq: ядро пишет номер при куске — до отправки строки. */
@@ -162,6 +162,9 @@ export interface Engine {
   /** Память харнеса на диске машины. files — файлы памяти разговора: корень и пути от него (разговора ещё нет — пусто); place — место под память
    *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его номером. */
   readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string; drop(id: string): void };
+  /** Ввод, которым харнес исполняет действие над разговором: процесса не требует — ядро кладёт его в очередь ввода сессии, и он уходит
+   *  харнесу, когда процесс его примет. Харнес действия не умеет — отказ not_supported. */
+  order(method: Order): unknown;
   /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

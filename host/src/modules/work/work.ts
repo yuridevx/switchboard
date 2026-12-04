@@ -102,7 +102,7 @@ export function make(): Module {
             // очистка — действием сессии: харнес её не умеет — причина в журнал, тикет идёт в тот же разговор
             edge = await s.act("clear", "later").then(
               () => " · разговор заново",
-              (e: unknown) => (host.log.info("work", { callsign, kind: "edge_skipped", word: (e as Refusal).word ?? "no_process", why: `${word(i.ticket)}: разговор не начат заново — ${(e as Error).message}` }), ""),
+              (e: unknown) => (host.log.info("work", { callsign, kind: "edge_skipped", word: (e as Refusal).word, why: `${word(i.ticket)}: разговор не начат заново — ${(e as Error).message}` }), ""),
             );
           } else if (await host.module<ModelApi>(MODEL_MODULE)?.squeeze(s)) edge = " · разговор сжат";
         }
