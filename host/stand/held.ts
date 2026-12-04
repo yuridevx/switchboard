@@ -38,6 +38,8 @@ export abstract class FakeHeld {
   readonly serial: string;
   readonly pid: number;
   readonly command: string;
+  /** программа сессии, как её назвал хозяин при запуске: имя харнеса и версия */
+  readonly program?: { name: string; version: string };
   readonly args: string[];
   readonly cwd?: string;
   readonly env: Record<string, string | undefined>;
@@ -62,12 +64,13 @@ export abstract class FakeHeld {
   private server: net.Server | null = null;
   private lines = lineReader((x) => this.line(x));
 
-  constructor(k: HeldBy, id: string, pid: number, o: { command?: string; args?: string[]; cwd?: string; env?: Record<string, string | undefined>; key?: string; serial?: string; old?: boolean } = {}) {
+  constructor(k: HeldBy, id: string, pid: number, o: { command?: string; args?: string[]; cwd?: string; env?: Record<string, string | undefined>; key?: string; serial?: string; old?: boolean; program?: { name: string; version: string } } = {}) {
     this.holders = k;
     this.id = id;
     this.serial = o.serial ?? id;
     this.pid = pid;
     this.command = o.command ?? "claude";
+    this.program = o.program;
     this.args = o.args ?? [];
     this.cwd = o.cwd;
     this.env = o.env ?? {};
