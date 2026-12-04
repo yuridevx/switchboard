@@ -3,7 +3,7 @@
 // (возврат, проснувшийся), ждёт её. Спящий тикет будят итог каждого названного тикета, срок и resume — заметка не будит. Итог тикета ложится
 // заметкой от .factory в тикет-родитель и в ждущие. Пауза не выдаёт тикетов. Посты — сессии, которые уже есть в моке флота.
 // «Инфра» — плотная фабрика: тикеты во всех состояниях. «Исследования» — редкая: посты с длинными названиями, два тикета и пауза.
-import { FACTORY, postSessions, Refusal, termMs, type FactoryDef, type FactoryState, type Ticket, type TicketAct, type TicketNote, type Verdict } from "@sb/protocol";
+import { FACTORY, postSessions, Refusal, termMs, under, type FactoryDef, type FactoryState, type Ticket, type TicketAct, type TicketNote, type Verdict } from "@sb/protocol";
 import { BOT_KINDS, BOT_PLACES, BOT_TAG_DEFS, SB_KINDS, SB_PLACES, SB_TAG_DEFS } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 
@@ -123,9 +123,24 @@ export function factoryHandlers(c: MockCtx): H {
         const mine = tickets.filter((t) => t.to === name);
         const ready = mine.filter((t) => t.state === "ready");
         const oldest = ready.length ? now() - Math.min(...ready.map((t) => t.moved)) : undefined;
-        return [name, { work: mine.filter((t) => t.state === "work").length, ready: ready.length, first: ready.filter((t) => t.first).length, ...(oldest !== undefined ? { oldest } : {}) }];
+        const root = def.posts[name]!.lineRoot;
+        return [name, { work: mine.filter((t) => t.state === "work").length, ready: ready.length, first: ready.filter((t) => t.first).length, ...(oldest !== undefined ? { oldest } : {}), ...(root ? { lines: lines(root, mine) } : {}) }];
       }));
-    const state = (): FactoryState => ({ project, ...fac, def, load: load(), next });
+    /** Счёт по линиям поста с корнем линий — из живых тикетов: линия — место прямо под корнем; triage — открыт тикет правила входа с ключом ровно этой линии. */
+    const lines = (root: string, mine: Row[]) =>
+      Object.fromEntries(def.places.map((p) => p.path).filter((path) => path.startsWith(`${root}/`) && !path.slice(root.length + 1).includes("/")).map((line) => {
+        const here = mine.filter((t) => t.key !== undefined && under(line, t.key));
+        const count = (state: Row["state"]) => here.filter((t) => t.state === state).length;
+        return [line, { work: [...new Set(here.filter((t) => t.state === "work" && t.session).map((t) => t.session!))], ready: count("ready"), wait: count("wait"), triage: tickets.some((t) => t.on && t.key === line && t.state !== "done") }];
+      }));
+    /** Главный блокер: тикет, итога которого ждёт больше всего спящих. */
+    function blocker(): FactoryState["blocker"] {
+      const n = new Map<string, number>();
+      for (const t of tickets) if (t.state === "wait") for (const id of t.after ?? []) n.set(id, (n.get(id) ?? 0) + 1);
+      const top = [...n].sort((a, b) => b[1] - a[1] || num(a[0]) - num(b[0]))[0];
+      return top && { id: top[0], title: byId(top[0])!.title, waiting: top[1] };
+    }
+    const state = (): FactoryState => { const top = blocker(); return { project, ...fac, def, load: load(), ...(top ? { blocker: top } : {}), next }; };
 
     return {
       project, fac, tickets, state, actsOf, view,
@@ -135,7 +150,7 @@ export function factoryHandlers(c: MockCtx): H {
         return { paused: fac.paused };
       },
       list(f: any) {
-        const rows = tickets.filter((t) => (!f.state || t.state === f.state) && (!f.to || t.to === f.to) && (!f.session || t.session === f.session));
+        const rows = tickets.filter((t) => (!f.state || t.state === f.state) && (!f.to || t.to === f.to) && (!f.session || t.session === f.session) && (!f.key || (t.key !== undefined && under(f.key, t.key))));
         return { tickets: rows.sort((a, b) => num(b.id) - num(a.id)).map((t) => view(t, false)) };
       },
       create(f: any) {
@@ -391,8 +406,29 @@ export function factoryHandlers(c: MockCtx): H {
     },
   });
 
-  /* ===== Switchboard: устав без ролей — сайт и виды сущностей; тикеты идут сессиям по позывному ===== */
-  const sbFloor = floor({ project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 0, def: { project: "sb", call: [ME], posts: {}, on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }], kinds: SB_KINDS, places: SB_PLACES, tags: SB_TAG_DEFS, asks: ["Как идёт запрос"] }, next: {}, fill() {} });
+  /* ===== Switchboard: пост кодеров с линиями — местами под «Host»; две линии в работе, одна ждёт разбора, на одном тикете спят двенадцать ===== */
+  const sbFloor = floor({
+    project: "sb", repo: "example/switchboard", commit: "32a02bc3", paused: false, seq: 22,
+    def: {
+      project: "sb", call: [ME],
+      posts: { code: { title: "Кодеры", at: "@laptop", cwd: "~/projects/switchboard", key: "claude", model: "claude-fable-5-2", for: "1d", size: 2, context: "thread", lineRoot: "host" } },
+      on: [{ name: "fixed", title: "Свести к закреплённому", to: "show@laptop" }, { name: "findings", title: "Разбор находок линии", to: "show@laptop" }],
+      kinds: SB_KINDS, places: SB_PLACES, tags: SB_TAG_DEFS, asks: ["Как идёт запрос"],
+    },
+    next: {},
+    fill(add) {
+      add(1, "Эталоны отложены: решение владельца", undefined, "ready", { since: T - 2 * DAY });
+      add(2, "Запуск без доустановки", "code", "work", { key: "host/core", session: "code@laptop", since: T - 50 * MIN, until: T + 23 * HOUR });
+      add(3, "Откат хода принимает пустой ввод", "code", "work", { key: "host/chat/rewind", session: "code-2@laptop", since: T - 30 * MIN, until: T + 23 * HOUR });
+      const queued: Array<[string, string]> = [["host/core", "Держатель: выход по сигналу"], ["host/core/store", "Хранилище: запись после перезапуска"], ["host/chat", "Сжатие при простое"], ["host/proxy", "Прокси: отказ словом на негодный токен"], ["host/proxy", "Смена модели посреди хода"], ["host/proxy/keys", "Порядок ключей из записи флота"]];
+      queued.forEach(([key, title], i) => add(4 + i, title, "code", "ready", { key, since: T - (20 - i) * HOUR }));
+      // двенадцать спящих ждут одного решения: счёт по линиям — «ждёт», главный блокер — одной строкой
+      const asleep = ["host/core", "host/core", "host/core", "host/core", "host/core", "host/chat", "host/chat", "host/chat", "host/chat", "host/proxy", "host/proxy", "host/proxy"];
+      asleep.forEach((key, i) => add(10 + i, `Эталон ${key.slice(5)} · ${i + 1}`, "code", "wait", { key, after: ["sb-1"], since: T - (40 - i) * HOUR, moved: T - 2 * DAY }));
+      // находки линии accounts ждут разбора: открытый тикет правила входа с ключом ровно этой линии
+      add(22, "Разбор находок линии", "show@laptop", "ready", { by: FACTORY, on: "findings", key: "host/accounts", since: T - 3 * HOUR });
+    },
+  });
 
   const floors = [infra, research, botFloor, sbFloor];
   const own = (project: unknown) => {
