@@ -1,7 +1,7 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
 import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
-import { type Env, type Module, handle } from "../../env.ts";
+import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "analytics";
@@ -205,9 +205,10 @@ export const analytics: Module = {
       return { prices: await prices(ctx.env, ctx.fleet) };
     }),
 
-    /** Запись заменяет цены целиком. */
+    /** Запись заменяет цены целиком; страницы узнают кадром «изменилось». Строки журнала и истории — измерения: кадра не дают. */
     handle(pricesSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO prices (one, value) VALUES (1, ?)", JSON.stringify(i.prices));
+      await changed(ctx, NAME);
       return {};
     }),
 

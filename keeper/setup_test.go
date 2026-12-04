@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -226,14 +225,7 @@ func TestNameAndHome(t *testing.T) {
 
 // oldRecord — запись о процессе, как её писал держатель прежнего протокола: ни номера протокола, ни метки загрузки, ни замка.
 func oldRecord(t *testing.T, home, id string, pid int) string {
-	file := filepath.Join(home, "procs", id+".json")
-	os.MkdirAll(filepath.Dir(file), 0o700)
-	text := fmt.Sprintf(`{"id":%q,"owner":"host","pid":%d,"holder":%d,"port":1,"key":"k"}`, id, pid, pid)
-	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Remove(file) }) // раньше уборки стенда: она снимает процессы записей, а в этой может стоять сам тест
-	return file
+	return fakeRecord(t, home, id+".json", map[string]any{"id": id, "owner": "host", "pid": pid, "holder": pid, "port": 1, "key": "k"})
 }
 
 // deadPid — номер процесса, который уже вышел.
@@ -354,11 +346,7 @@ func TestUninstallFinishesWhenFleetRefuses(t *testing.T) {
 func TestUninstallRefusesOnOrphanProcess(t *testing.T) {
 	s := newStand(t)
 	t.Setenv("SB_HOME", s.home)
-	b, _ := json.Marshal(wire.WireProcRecord{Proto: wire.WireHoldProto, Id: "orphan", Owner: "host", Pid: int64(os.Getpid()), Holder: int64(deadPid(t)), Boot: hold.Boot(), Start: 1})
-	file := filepath.Join(s.home, "procs", "orphan.json")
-	os.MkdirAll(filepath.Dir(file), 0o700)
-	os.WriteFile(file, b, 0o600)
-	t.Cleanup(func() { os.Remove(file) }) // раньше уборки стенда: она снимает процессы записей, а в этой — сам тест
+	file := fakeRecord(t, s.home, "orphan.json", wire.WireProcRecord{Proto: wire.WireHoldProto, Id: "orphan", Owner: "host", Pid: int64(os.Getpid()), Holder: int64(deadPid(t)), Boot: hold.Boot(), Start: 1})
 	err := uninstall("home", &fakeService{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "id orphan") || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
 		t.Fatalf("отказ: %v", err)
