@@ -29,8 +29,8 @@ describe("канал Host ↔ посредник: семь сообщений", 
     expect(takes(proxySessions.output, { seats: [{ account: A }] })).toBe(false);
   });
   it("proxy.secret: номер сессии, общий вход и дверь событий Antigravity, имя разового запуска — и ничего другого", () => {
-    for (const id of [S, "agy", "agy-hook", R]) expect(takes(proxySecret.input, { id })).toBe(true);
-    for (const id of ["site@laptop", "host", "r-1", "", undefined]) expect(takes(proxySecret.input, { id })).toBe(false);
+    for (const id of [S, "agy", "agy-hook", R]) expect(takes(proxySecret.input, { who: id })).toBe(true);
+    for (const id of ["site@laptop", "host", "r-1", "", undefined]) expect(takes(proxySecret.input, { who: id })).toBe(false);
     expect(takes(proxySecret.output, { secret: `${S}.c2lnbg` })).toBe(true);
     expect(takes(proxySecret.output, { secret: "" })).toBe(false);
   });
@@ -57,8 +57,8 @@ describe("канал Host ↔ посредник: семь сообщений", 
     for (const bad of [{ account: A }, { serial: S, cut: false }, { serial: S, wait: "9" }]) expect(takes(proxySeat.payload, bad)).toBe(false);
   });
   it("proxy.probe: имя запуска, секрет и аккаунт", () => {
-    expect(takes(proxyProbe.payload, { id: R, secret: `${R}.c2lnbg`, account: A })).toBe(true);
-    for (const bad of [{ id: R, secret: "x" }, { id: S, secret: "x", account: A }, { id: R, account: A }]) expect(takes(proxyProbe.payload, bad)).toBe(false);
+    expect(takes(proxyProbe.payload, { run: R, secret: `${R}.c2lnbg`, account: A })).toBe(true);
+    for (const bad of [{ run: R, secret: "x" }, { run: S, secret: "x", account: A }, { run: R, account: A }]) expect(takes(proxyProbe.payload, bad)).toBe(false);
   });
 });
 

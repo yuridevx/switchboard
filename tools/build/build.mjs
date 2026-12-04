@@ -1,9 +1,9 @@
-// Сборка v2: части машины — архив Host и файлы Keeper — и программы поставки. node tools/build/build.mjs <номер> [--upload <флот> [устройство]] [--own]
+// Сборка v2: части машины — архивы Host и посредника и файлы Keeper — и программы поставки. node tools/build/build.mjs <номер> [--upload <флот> [устройство]] [--own]
 // Архив Host готовый: src/main.ts — весь код Host одним файлом вместе с JS-частью SDK; на машине он только распаковывается.
 // Часть, чей отпечаток кода уже есть в каталоге флота, не собирается и не грузится: сборка называет прежний файл и номер сборки, где он
 // собран, — этот номер вшит в файл Keeper. Программы (tools/build/programs.mjs) берутся из кэша сборщика; каталогу уходят только те версии,
 // которых он ещё не знает. --own — Keeper и программы только под систему этого компьютера: так собирает флот в коробке.
-// --remake <часть> — собрать часть (host или keeper) заново и под новым отпечатком, хотя её код не менялся: так живая проверка выкладки
+// --remake <часть> — собрать часть (host, proxy или keeper) заново и под новым отпечатком, хотя её код не менялся: так живая проверка выкладки
 // меняет одну часть машины.
 // --upload: загрузить в каталог флота запросом builds.upload пропуском ~/.switchboard-dev/v2-<флот>-<устройство>.pass; файлы идут потоком.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { digest, hostBundle, prints } from "./digest.mjs";
+import { digest, hostBundle, prints, proxyBundle } from "./digest.mjs";
 import { OWN, packed, pins, PLATFORMS } from "./programs.mjs";
 import { fleetEnv, pass } from "../dev.mjs";
 
@@ -57,15 +57,19 @@ const part = (name, print, extra, make) => {
   made.push({ sha256: f.sha256, file });
 };
 
-part("host.tgz", print.host, { needs }, () => {
-  const stage = path.join(out, "host");
+/** Архив части на Node: весь её код одним файлом src/main.ts и package.json. */
+const packedPart = (name, title, bundle) => () => {
+  const stage = path.join(out, name);
   fs.mkdirSync(path.join(stage, "src"), { recursive: true });
-  require("esbuild").buildSync({ ...hostBundle(root), outfile: path.join(stage, "src/main.ts"), banner: { js: "// Host Switchboard v2, сборка " + build + ". Собранный файл: правки — в исходниках host." } });
-  fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify({ name: "sb-host", version: "0.0." + build, private: true, type: "module" }, null, 2) + "\n");
-  execFileSync(process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar", ["-czf", path.join(out, "host.tgz"), "-C", stage, "src", "package.json"]);
+  require("esbuild").buildSync({ ...bundle, outfile: path.join(stage, "src/main.ts"), banner: { js: `// ${title} Switchboard v2, сборка ${build}. Собранный файл: правки — в исходниках ${name}.` } });
+  fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify({ name: "sb-" + name, version: "0.0." + build, private: true, type: "module" }, null, 2) + "\n");
+  execFileSync(process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar", ["-czf", path.join(out, name + ".tgz"), "-C", stage, "src", "package.json"]);
   fs.rmSync(stage, { recursive: true, force: true });
-  return path.join(out, "host.tgz");
-});
+  return path.join(out, name + ".tgz");
+};
+part("host.tgz", print.host, { needs }, packedPart("host", "Host", hostBundle(root)));
+// посредник работает на том же Node, что Host; в план машины его файл встанет, когда служба машины научится вести вторую часть
+part("proxy.tgz", print.proxy, {}, packedPart("proxy", "Посредник", proxyBundle(root)));
 for (const platform of platforms) {
   part(keeperName(platform), print.keeper, {}, () => {
     const file = path.join(out, keeperName(platform));

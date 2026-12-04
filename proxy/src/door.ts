@@ -1,0 +1,105 @@
+// Дверь посредника на 127.0.0.1: сюда идут вызовы программ моделей — к модели и к инструментам флота. Адрес местный: без секрета вызов
+// на ключах флота получил бы любой процесс компьютера, поэтому секрет сверяется первым — до чтения тела, маршрута и выбора аккаунта.
+// Три исхода: окончательный отказ, временный отказ (посредник ещё не слышал Host — программа модели повторит сама), вызов идёт.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import { AGY_ENTRY, AGY_HOOK, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
+import { StartError, type Secrets } from "./secret.ts";
+import { TOOLS_PATH, type Tools } from "./tools.ts";
+
+/** Что посредник знает от Host. sessions — последний снимок живых сессий по номеру; null — снимка ещё не было. runs — идущие разовые запуски. */
+export type Known = { sessions: Map<string, ProxySession> | null; runs: Map<string, ProxyPair> };
+/** Кто пришёл: сессия снимка, разовый запуск или общий вход Antigravity. */
+export type Caller = { id: SecretId; session?: ProxySession; run?: ProxyPair };
+export type Door = { listen(port: number): Promise<number>; stop(ms: number): Promise<void> };
+
+/** Статус отказа двери: временный отказ программа модели повторяет сама, остальные — нет. Статуса 401 у двери нет: по нему программа
+ *  модели начинает свой вход на сервере инструментов. */
+const STATUS: Record<string, number> = { not_ready: 503, stopping: 503, idle: 504, upstream: 502, bad_key: 502, not_supported: 501 };
+
+/** Что предъявлено у двери: программа модели шлёт слово своего ключа в Authorization или в x-api-key. */
+function presented(req: IncomingMessage): string[] {
+  const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
+  const key = req.headers["x-api-key"];
+  return [bearer, typeof key === "string" ? key : undefined].filter((x): x is string => !!x);
+}
+
+export function door(o: { known: Known; secrets: Secrets; tools: Tools; clock: Timer; log: Logger }): Door {
+  const sockets = new Set<Socket>();
+  const calls = new Set<AbortController>();
+  let stopping = false;
+  let idle = () => {};
+
+  /** Исход двери для предъявленного секрета: кто пришёл либо отказ словом. */
+  function admit(req: IncomingMessage): Caller {
+    const id = presented(req).map((given) => o.secrets.who(given)).find((x) => x !== null);
+    // дверь событий Antigravity — у Host: её секрет здесь не пускает
+    if (!id || id === AGY_HOOK) throw new Refusal("unknown_session", "секрет не предъявлен или чужой");
+    if (id === AGY_ENTRY) return { id };
+    if (RunId.safeParse(id).success) {
+      const run = o.known.runs.get(id);
+      if (!run) throw new Refusal("unknown_session", `разовый запуск ${id} кончился`);
+      return { id, run };
+    }
+    if (!o.known.sessions) throw new Refusal("not_ready", "посредник ещё не получил от Host список живых сессий: повторите вызов");
+    const session = o.known.sessions.get(id);
+    if (!session) throw new Refusal("unknown_session", `сессии ${id} нет среди живых`);
+    return { id, session };
+  }
+
+  async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const say = (e: unknown) => {
+      const { word = "upstream", why } = e instanceof Refusal ? e : { why: (e as Error).message };
+      o.log.warn("door", { word, why, path: req.url });
+      if (res.headersSent) return void res.destroy();
+      const status = STATUS[word] ?? 403;
+      // тело запроса не читается: соединение после отказа закрывается
+      res.writeHead(status, { "content-type": "application/json", connection: "close", ...(status === 503 ? { "retry-after": "1" } : {}) });
+      res.end(JSON.stringify({ type: "error", error: { type: word, message: why ? `${word}: ${why}` : word } }));
+    };
+    if (stopping) return say(new Refusal("stopping", "посредник останавливается: новых вызовов не принимает"));
+    const ac = new AbortController();
+    calls.add(ac);
+    res.on("close", () => {
+      // программа модели отключилась — её запрос снят
+      if (!res.writableFinished) ac.abort();
+      calls.delete(ac);
+      if (!calls.size) idle();
+    });
+    try {
+      const who = admit(req);
+      if (req.url === TOOLS_PATH || req.url?.startsWith(`${TOOLS_PATH}/`) || req.url?.startsWith(`${TOOLS_PATH}?`)) {
+        // к инструментам флота пускает только секрет самой живой сессии: позывной общего входа и разового запуска назвать некому
+        if (!who.session) throw new Refusal("forbidden", "инструменты флота — только сессии по её секрету");
+        return await o.tools(req, res, who.session, ac.signal);
+      }
+      throw new Refusal("not_supported", "вызовы моделей эта сборка посредника не везёт");
+    } catch (e) {
+      if (!ac.signal.aborted) say(e);
+    }
+  }
+
+  const server = createServer((req, res) => void serve(req, res));
+  server.on("connection", (s) => {
+    sockets.add(s);
+    s.on("close", () => sockets.delete(s));
+  });
+  return {
+    /** Порт свой и тот же после перезапуска: процессы сессий, пережившие его, идут на прежний адрес. Занят — посредник не стартует. */
+    listen: (port) =>
+      new Promise<number>((done, failed) => {
+        server.once("error", (e) => failed(new StartError(`порт двери ${port} на 127.0.0.1 не открыть: ${(e as NodeJS.ErrnoException).code === "EADDRINUSE" ? "занят другим процессом" : e.message}`)));
+        server.listen(port, "127.0.0.1", () => done((server.address() as { port: number }).port));
+      }),
+    /** Новое не принимается, начатые вызовы дорабатывают до предела; что не успело — обрывается: программа модели повторит. */
+    async stop(ms) {
+      stopping = true;
+      const done = new Promise<void>((r) => (idle = r));
+      server.close();
+      server.closeIdleConnections();
+      if (calls.size) await within(done, ms, "вызовы не кончились", o.clock).catch(() => o.log.info("door", { stop: true, why: `незаконченных вызовов ${calls.size}: оборваны — программа модели повторит их` }));
+      for (const c of calls) c.abort();
+      for (const s of sockets) s.destroy();
+    },
+  };
+}
