@@ -1,6 +1,6 @@
-// Настройки: свои записи человека. В колонке scope — человек.
+// Настройки: свои записи человека. В колонке scope — человек. Запись — страницам кадр «изменилось»: второе устройство человека видит правку первого.
 import { prefsGet, prefsSet } from "@sb/protocol";
-import { type Env, type Module, handle } from "../../env.ts";
+import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "prefs";
@@ -23,6 +23,7 @@ export const prefs: Module = {
       const d = db(ctx.env, ctx.fleet);
       if (i.value === null) await d.run("DELETE FROM prefs WHERE scope = ? AND name = ?", ctx.who.person, i.name);
       else await d.run("INSERT OR REPLACE INTO prefs (scope, name, value) VALUES (?, ?, ?)", ctx.who.person, i.name, JSON.stringify(i.value));
+      await changed(ctx, NAME);
       return {};
     }),
   ],

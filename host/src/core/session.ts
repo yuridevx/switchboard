@@ -136,6 +136,9 @@ export class Session {
     if (rec.after) this.arm("after", rec.after.at + AFTER_MS - k.clock.now(), { t: "late", n: 0, what: "after" });
   }
 
+  /** Модули, выключенные ядром в этой сессии после своей ошибки: имя → причина первой ошибки. Только в памяти — живёт, пока жив Host. */
+  readonly off = new Map<string, string>();
+
   get callsign(): string {
     return this.rec.callsign;
   }

@@ -28,7 +28,7 @@ func TestRebootSkipsRecordOfPreviousBoot(t *testing.T) {
 	var rec map[string]any
 	b, _ := os.ReadFile(file)
 	json.Unmarshal(b, &rec)
-	rec["boot"], rec["pid"], rec["holder"] = "prev-boot", other.Process.Pid, other.Process.Pid
+	rec["boot"], rec["pid"], rec["holder"] = prevBoot, other.Process.Pid, other.Process.Pid
 	b, _ = json.Marshal(rec)
 	os.WriteFile(file, b, 0o600)
 	asks := s.f.asksN()

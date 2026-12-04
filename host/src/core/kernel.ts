@@ -221,11 +221,29 @@ export class Kernel {
     return o.why;
   }
 
-  /** Вызов кода модуля вне запроса: ошибка — строка журнала, модуль работает дальше. */
-  private guard<T>(m: Module, where: string, callsign: string | undefined, fn: () => T): T | undefined {
+  /** Ошибка модуля в сессии (не отказ словом) выключает его в ней, пока жив Host: запросам этой сессии он отказывает, его точки, события и поля
+   *  строки не зовутся; в соседних сессиях работает. Причина — первая ошибка; строка сессии называет модуль в modulesFailed. В хранилище не пишется:
+   *  после перезапуска Host модуль включён. Само ядро (модуль host) не выключается: без него сессию не остановить и не убрать. */
+  private off(m: Module, s: Session, why: string): void {
+    if (m === this.mods[0] || s.off.has(m.name)) return;
+    s.off.set(m.name, why);
+  }
+
+  /** Вызов кода модуля вне запроса: ошибка — строка журнала; в сессии модуль после неё выключен, вне сессии работает дальше. Выключенного не зовёт. */
+  private guard<T>(m: Module, where: string, s: Session | undefined, fn: () => T): T | undefined {
+    if (s?.off.has(m.name)) return undefined;
+    const callsign = s?.callsign;
     const failed = (e: unknown) => {
       if (e instanceof Refusal) this.log.warn(where, { module: m.name, callsign, word: e.word, why: e.why });
-      else this.log.error(where, { module: m.name, callsign, word: "module_failed", ...errFields(e) });
+      else {
+        const fields = errFields(e);
+        this.log.error(where, { module: m.name, callsign, word: "module_failed", ...fields });
+        if (s) {
+          this.off(m, s, fields.why);
+          // сборка строки сама назовёт выключенный модуль; из неё строку не шлём
+          if (where !== "row") s.sync();
+        }
+      }
       return undefined;
     };
     try {
@@ -238,13 +256,14 @@ export class Kernel {
 
   /** Вызов всем модулям сессии по порядку списка. */
   each(s: Session, where: string, fn: (mod: Module, view: SessionApi) => unknown): void {
-    for (const m of this.mods) this.guard(m, where, s.callsign, () => fn(m, s.facade(m)));
+    for (const m of this.mods) this.guard(m, where, s, () => fn(m, s.facade(m)));
   }
 
   rowsOf(s: Session): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    for (const m of this.mods) if (m.row) Object.assign(out, this.guard(m, "row", s.callsign, () => m.row!(s.facade(m))) ?? {});
+    for (const m of this.mods) if (m.row) Object.assign(out, this.guard(m, "row", s, () => m.row!(s.facade(m))) ?? {});
     for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+    if (s.off.size) out.modulesFailed = [...s.off.keys()];
     return out;
   }
 
@@ -372,14 +391,14 @@ export class Kernel {
 
   /** Точки хода сессии — одна пятёрка из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
    *  по порядку списка модулей: тексты складываются; у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
-   *  Ошибка модуля — как любая его ошибка вне запроса: строка журнала, точка идёт без его вклада. Предел точки — наибольший из названных. */
+   *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада, модуль в сессии выключен. Предел точки — наибольший из названных. */
   private points(s: Session, subs: Array<{ m: Module; p: ModulePoints }>): ModulePoints {
     /** ответы подписчиков точки по порядку; enough — ответ, после которого остальных не зовём */
     const ask = async <T>(name: PointName, call: (p: ModulePoints) => T | void | Promise<T | void>, enough: (r: T) => boolean = () => false): Promise<T[]> => {
       const got: T[] = [];
       for (const { m, p } of subs) {
         if (!p[name]) continue;
-        const r = await this.guard(m, `points.${name}`, s.callsign, () => call(p));
+        const r = await this.guard(m, `points.${name}`, s, () => call(p));
         if (r === undefined) continue;
         got.push(r as T);
         if (enough(r as T)) break;
@@ -418,13 +437,13 @@ export class Kernel {
   private async decide(s: Session, tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult> {
     const m = this.decider;
     if (!m) return (s.rec.spec.mode ?? "all") === "all" ? { behavior: "allow", updatedInput: input } : { behavior: "deny", message: "нет модуля вопросов" };
-    const answer = await this.guard(m, "decide", s.callsign, () => m.decide!(s.facade(m), input, { ...opts, tool } as DecideOpts));
+    const answer = await this.guard(m, "decide", s, () => m.decide!(s.facade(m), input, { ...opts, tool } as DecideOpts));
     return answer ?? { behavior: "deny", message: "module_failed" };
   }
 
   private async elicit(s: Session, request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown> {
     const m = this.eliciter;
-    const answer = m ? await this.guard(m, "elicit", s.callsign, () => m.elicit!(s.facade(m), request, opts)) : undefined;
+    const answer = m ? await this.guard(m, "elicit", s, () => m.elicit!(s.facade(m), request, opts)) : undefined;
     return answer ?? { action: "decline" };
   }
 
@@ -618,12 +637,19 @@ export class Kernel {
     if (!parsed.success) return done(fail(id, "bad_input", `${f.type}: ${parsed.error.issues.map((i) => `${i.path.join(".")} — ${i.message}`).join("; ")}`), m.name);
     if (def.target === "session" && !this.sessions.has(to ?? "")) return done(fail(id, "not_found", `${f.type}: сессии ${String(f.to)} нет на ${this.machine}`), m.name);
     if (def.target === "machine" && machineOf(to ?? "") !== this.machine) return done(fail(id, "not_found", `${f.type}: ${String(f.to)} — не эта машина`), m.name);
+    const s = def.target === "session" ? this.sessions.get(to ?? "") : undefined;
+    const first = s?.off.get(m.name);
+    if (first !== undefined) return done(fail(id, "module_failed", `${m.name}: выключен в сессии ${s!.callsign} после ошибки — ${first}`), m.name);
     try {
       return done(ok(id, await handler(parsed.data, this.ctx(m, f))), m.name);
     } catch (e) {
       if (e instanceof Refusal) return done(fail(id, e.word, e.why), m.name);
       const { why, stack } = errFields(e);
       this.log.error("module_failed", { module: m.name, type: f.type, trace: f.trace, why, stack });
+      if (s) {
+        this.off(m, s, why);
+        s.sync();
+      }
       return done(fail(id, "module_failed", `${m.name}: ${why}`), m.name);
     }
   }
@@ -793,7 +819,7 @@ export class Kernel {
     this.disk.dropSession(s.rec.serial);
     this.log.info("remove", { callsign: s.callsign });
     this.send({ type: "session.state", callsign: s.callsign, row: null });
-    for (const m of this.mods) this.guard(m, "on.removed", s.callsign, () => m.on?.removed?.(s.callsign));
+    for (const m of this.mods) this.guard(m, "on.removed", s, () => m.on?.removed?.(s.callsign));
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────

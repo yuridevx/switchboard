@@ -126,6 +126,8 @@ export const SessionRow = z.object({
   /** ключи документа, чья правка вступит в силу после хода, с новым процессом — то же слово, что later в ответе session.update;
    *  ничего не ждёт — поля нет. Ядро Host собирает его из отложенной операции записи сессии */
   later: z.array(z.string()).min(1).optional(),
+  /** модули, выключенные ядром в этой сессии после своей ошибки; выключенных нет — поля нет. Не хранится: Host собирает из состояния ядра, после его перезапуска поля нет */
+  modulesFailed: z.array(z.string()).min(1).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
 

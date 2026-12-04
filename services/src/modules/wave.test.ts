@@ -533,7 +533,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     // ни один из токенов входа в список не попадает
     expect(JSON.stringify(list)).not.toContain("rt-");
     expect(JSON.stringify(list)).not.toContain(access(exp, "a1"));
-    expect(s.seen.broadcasts.map((b) => (b.frame as { what?: string }).what)).toEqual(["keys"]);
+    expect(s.sent("host").map((b) => (b.frame as { what?: string }).what)).toEqual(["keys"]);
     auth(s, () => Response.json({ error: { code: "refresh_token_expired", message: "Your refresh token has expired" } }, { status: 401 }));
     expect(await s.ask("keys.set", { name: "gpt2", protocol: "chatgpt", value: "rt-dead" })).toMatchObject({ ok: false, error: "bad_token", why: expect.stringContaining("refresh_token_expired") });
     expect(await s.ask("keys.value", { name: "gpt2" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
@@ -561,7 +561,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     expect((await value(s)).result).toMatchObject({ value: access(far, "a3") });
     expect(asked(s).map((a) => a.refresh_token)).toEqual(["rt-0", "rt-1", "rt-2"]);
     // «ключи изменились» ушло один раз — при записи ключа человеком
-    expect(s.seen.broadcasts).toHaveLength(1);
+    expect(s.sent("host")).toHaveLength(1);
   });
 
   // чьё: карточка svca-keys-1 совета 3 дек. — все машины приходят за значением в один час
