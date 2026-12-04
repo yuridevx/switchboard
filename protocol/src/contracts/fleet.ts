@@ -1,7 +1,7 @@
 // Объект флота: кто пришёл, люди, проекты, пропуска и картина флота.
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
 import { SessionRow, SessionState } from "./session.ts";
-import { Hello, HelloOk } from "../wire.ts";
+import { Hello, type HelloOk } from "../wire.ts";
 
 export const PassRow = z.object({
   kid: z.string(),
@@ -145,14 +145,11 @@ export const rosterDelta = frame("roster.delta", {
   }),
 });
 
-/** Первое сообщение соединения. role: page — к объекту флота; host, keeper, watch — к объекту машины. */
-export const hello = frame("hello", {
-  owner: "fleet",
-  payload: Hello.omit({ type: true }),
-});
+/** Первое сообщение соединения. role: page — к объекту флота; host, keeper, watch — к объекту машины. Приёмник сверяет его схемой: это вход во флот. */
+export const hello = frame("hello", { owner: "fleet", payload: Hello });
 
 /** Зритель ушёл: объект машины → Host, когда у адреса не осталось соединений с этой машиной. from — адрес зрителя. */
-export const watcherGone = frame("watcher.gone", { owner: "platform", payload: z.object({}) });
+export const watcherGone = frame<{ from: string }>("watcher.gone", { owner: "platform" });
 
 /** Соединение с объектом машины принято: ответ на hello ролям host, keeper и watch. Странице ответом служит roster. */
-export const helloOk = frame("hello.ok", { owner: "platform", payload: HelloOk.omit({ type: true }) });
+export const helloOk = frame<Omit<z.infer<typeof HelloOk>, "type">>("hello.ok", { owner: "platform" });

@@ -245,7 +245,7 @@ async function ladder(d: Db): Promise<Ladder> {
   }
   return ladderOf(accounts, spend ? (JSON.parse(spend.names) as string[]) : undefined, routes.map(routeOf), Date.now());
 }
-const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: changedWhat("keys"), ...(c.trace ? { trace: c.trace } : {}) }, "host");
+const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: changedWhat("keys"), ...(c.trace ? { trace: c.trace } : {}) }, ["host"]);
 
 /* ===== Вход для соседа: план подписок ===== */
 
