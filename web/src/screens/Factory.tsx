@@ -19,14 +19,15 @@ import { inOrder, lineRows, needsHuman, ofDoer, postStep, ruleWord, sleepWord, S
 import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, hhmm, leftWord } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
+import { FactoryMap } from "./factory/Map.tsx";
 import { useFleet } from "../store/fleet.ts";
 
 const REFETCH = 15_000;
 /** Подсказка с подробностями определения — тем, что не нужно видеть каждый день: по наведению, фокусу и касанию. */
 const TIP = { hover: true, focus: true, touch: true } as const;
 /** Вкладки: цех — без имени в адресе. */
-type Tab = "" | "backlog" | "inputs";
-const TABS: Array<[Tab, string]> = [["", "Цех"], ["backlog", "Бэклог"], ["inputs", "Входы"]];
+type Tab = "" | "backlog" | "inputs" | "map";
+const TABS: Array<[Tab, string]> = [["", "Цех"], ["backlog", "Бэклог"], ["inputs", "Входы"], ["map", "Схема"]];
 const factoryPath = (project: string, tab: Tab = "") => `/factory/${project}${tab ? `/${tab}` : ""}`;
 const byWord = (by: string) => (by.startsWith("~") ? personWord(by) : by);
 const ticketPath = (project: string, id: string) => `/factory/${project}/t/${id}`;
@@ -101,7 +102,7 @@ type View = { f: FactoryState; tickets: Ticket[]; more: Tickets["more"]; open: (
 
 export function Factory() {
   const { project, tab: named } = useParams();
-  const tab: Tab = named === "backlog" || named === "inputs" ? named : "";
+  const tab: Tab = named === "backlog" || named === "inputs" || named === "map" ? named : "";
   const go = useNavigate();
   const refresh = useRefresh();
   const [last, setLast] = useLocal("factory.project", "");
@@ -140,7 +141,7 @@ export function Factory() {
           <Switch label="Пауза" checked={f.paused} onChange={async (e) => { const on = e.currentTarget.checked; if (await act(factoryPause, { project, on })) await refresh(); }} />
           <Button size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => go(`/factory/${project}/new`)}>Тикет</Button>
         </header>
-        {tab === "" ? <Floor {...view} /> : tab === "backlog" ? <Backlog {...view} /> : <Inputs {...view} />}
+        {tab === "" ? <Floor {...view} /> : tab === "backlog" ? <Backlog {...view} /> : tab === "map" ? <FactoryMap f={f} tickets={tickets} open={view.open} /> : <Inputs {...view} />}
       </div>
     </div>
   );

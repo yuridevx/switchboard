@@ -247,7 +247,7 @@ export function factoryHandlers(c: MockCtx): H {
 
   /* ===== «Инфра»: плотная фабрика ===== */
   const infra = floor({
-    project: "infra", repo: REPO, commit: "a41c9e7d2f0b6c8e1a3d5f7092b4c6e8d0f1a2b3", paused: false, seq: 59,
+    project: "infra", repo: REPO, commit: "a41c9e7d2f0b6c8e1a3d5f7092b4c6e8d0f1a2b3", paused: false, seq: 61,
     def: {
       project: "infra", call: [ME],
       posts: {
@@ -255,6 +255,28 @@ export function factoryHandlers(c: MockCtx): H {
         backup: { title: "Хранитель копий", at: "@base2", cwd: "~/ops", key: "claude", model: "claude-opus-5-5", pieces: [`${REPO}/roles/keeper`], for: "1d" },
         coders: { title: "Кодеры служб", at: "@server", cwd: "~/ops", key: "claude", model: "claude-opus-5-5", pieces: [`${REPO}/roles/coder`], for: "8h", size: 2, check: { run: "sh checks/gate.sh {id}", for: "20m" } },
         postmortem: { title: "Разбор сбоев", at: "@server", cwd: "~/ops", key: "claude", model: "claude-opus-5-5", pieces: [`${REPO}/roles/analyst`], for: "4h" },
+        "council-neon": { title: "Совет · Neon", at: "@server", cwd: "~/ops", key: "gemini", model: "gemini-4-neon-high", for: "1h" },
+        "council-astra": { title: "Совет · Astra", at: "@server", cwd: "~/ops", key: "chatgpt", model: "gpt-6.2-astra", for: "1h" },
+        "council-fable": { title: "Совет · Fable", at: "@server", cwd: "~/ops", key: "claude", model: "claude-fable-5-2", for: "1h" },
+      },
+      cycles: {
+        code: {
+          title: "Цикл кода", rounds: 3,
+          stages: [
+            { name: "find", title: "Поиск проблем", by: { post: "postmortem" }, text: "Сведи симптомы к причинам, запиши меру «до»." },
+            { name: "design", title: "Дизайн решения", by: { post: "postmortem" }, text: "Одно решение на причину." },
+            { name: "agree", title: "Совет", by: { posts: ["council-neon", "council-astra", "council-fable"], pass: 2 }, back: "design" },
+            { name: "build", title: "Код кусками", by: { post: "postmortem" }, text: "Куски кодерам — только на этот круг." },
+            { name: "check", title: "Проверка числом", by: { check: true }, in: "1d", back: "find" },
+          ],
+        },
+        reconcile: {
+          title: "Сводящий цикл", rounds: 2,
+          stages: [
+            { name: "check", title: "Сверка", by: { post: "backup" }, text: "Дизайны против кода: воплощён, совпадает, жив." },
+            { name: "fix", title: "Свести", by: { post: "nightcheck" }, back: "check" },
+          ],
+        },
       },
       on: [
         { name: "disk", title: "Место на дисках", every: "10m", to: "nightcheck", key: "disk", check: { at: "@server", run: "node checks/disk.mjs", for: "60s" } },
@@ -262,6 +284,8 @@ export function factoryHandlers(c: MockCtx): H {
         { name: "alerts", title: "Тревоги мониторинга", hook: true, to: "postmortem" },
         { name: "model", title: "Ответила не та модель", to: "nightcheck" },
         { name: "stop", title: "Тикет встал", to: "nightcheck" },
+        { name: "tests", title: "Работа: тесты и живые проверки", to: "postmortem", cycle: "code", every: "6h", check: { at: "@server", run: "node checks/red-main.mjs tests", for: "60s" } },
+        { name: "designs", title: "Работа: дизайны сведены", to: "backup", cycle: "reconcile", cron: "0 8 * * *", tz: "Europe/Kyiv" },
       ],
       kinds: [], places: [], tags: [], asks: [],
     },
@@ -269,6 +293,8 @@ export function factoryHandlers(c: MockCtx): H {
     fill(add) {
       // пост «Оператор»: его сессия занята тикетом, отданным ей по позывному; в очереди — находка правила и вставший тикет
       add(43, "Предел запросов на входе", "nightcheck@server", "work", { session: "nightcheck@server", since: T - 35 * MIN, until: T + 85 * MIN, term: 2 * HOUR, text: "Вход отдаёт 502 под нагрузкой. Готово: план с числами нагрузки и порогом, подтверждённым журналом." });
+      add(58, "Работа: тесты и живые проверки", "postmortem", "wait", { by: FACTORY, on: "tests", key: "tests", stage: "build", round: 2, since: T - 26 * HOUR, text: "Мера: красные от мигающих шагов на запуски главной ветки — 33 из 144, цель 0." });
+      add(59, "Работа: дизайны сведены", "backup", "ready", { by: FACTORY, on: "designs", key: "designs", stage: "check", round: 1, since: T - 40 * MIN });
       add(49, "Место на дисках", "nightcheck", "ready", { by: FACTORY, on: "disk", key: "disk", since: T - 6 * MIN, text: "проверка «node checks/disk.mjs» не прошла: код 1\n/var занят на 91 %", notes: [note(1, FACTORY, "проверка «node checks/disk.mjs» не прошла: код 1\n/var занят на 92 %")] });
       add(41, "Перенос журналов в архив", "nightcheck", "stop", {
         by: "audit@server", since: T - 25 * MIN, ran: "nightcheck@server", why: "нужно согласие: переносить журналы старше 90 дней?",

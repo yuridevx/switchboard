@@ -84,6 +84,8 @@ export const RuleDef = z.strictObject({
   name: Name, every: Term.optional(), cron: z.string().min(1).optional(), tz: z.string().min(1).optional(), check: RuleCheck.optional(), hook: z.literal(true).optional(),
   when: RuleWhen.optional(), kinds: z.array(z.string().min(1)).min(1).optional(), posts: z.array(Name).min(1).optional(), shadow: z.literal(true).optional(),
   to: z.string().min(1), title: z.string().optional(), text: z.string().optional(), key: z.string().optional(),
+  /** цикл темы: тикет правила — работа, которую служба ведёт по этапам цикла с этим именем */
+  cycle: Name.optional(),
 });
 export type RuleDef = z.infer<typeof RuleDef>;
 /** Состояние документа фабрики: слова состояний у каждого вида свои. */
@@ -118,6 +120,15 @@ export type TagDef = z.infer<typeof TagDef>;
  *  Служба «Документы»: fixed — закреплённая часть, к которой жизнь надо свести: человек только что закрепил её (свести или
  *  написать проверку) либо проверка или сессия сообщила, что она нарушена (ключ — имя правила: открытый тикет копит такие
  *  события); кто сводит и к какому сроку — у правила; правила нет — событие остаётся строкой журнала документа. */
+/** Исполнитель этапа цикла: пост (роль); совет — посты и порог голосов «за»; проверка — мера темы, команда check её правила, без модели. */
+export const StageBy = z.union([z.strictObject({ post: Name }), z.strictObject({ posts: z.array(Name).min(2), pass: z.number().int().min(1) }), z.strictObject({ check: z.literal(true) })]);
+export type StageBy = z.infer<typeof StageBy>;
+/** Этап цикла: имя, слово для людей, исполнитель, этап возврата на слово «назад» (нет — первый), выдержка перед этапом и что на нём сделать. */
+export const StageDef = z.strictObject({ name: Name, title: z.string().optional(), by: StageBy, back: Name.optional(), in: Term.optional(), text: z.string().optional() });
+export type StageDef = z.infer<typeof StageDef>;
+/** Цикл работы: этапы по порядку и предел кругов — работа, вернувшаяся больше этого числа раз, встаёт. */
+export const CycleDef = z.strictObject({ title: z.string().optional(), rounds: z.number().int().min(1), stages: z.array(StageDef).min(1) });
+export type CycleDef = z.infer<typeof CycleDef>;
 export const MACHINE_RULES = { account: "account", model: "model", stop: "stop", fixed: "fixed" } as const;
 export const FactoryDef = z.strictObject({
   project: Name,
@@ -132,6 +143,8 @@ export const FactoryDef = z.strictObject({
   places: z.array(PlaceDef).default([]),
   /** теги проекта: по ним сессии получают закреплённое, заметки и индекс */
   tags: z.array(TagDef).default([]),
+  /** циклы работ: этапы, исполнители, возвраты и предел кругов */
+  cycles: z.record(Name, CycleDef).optional(),
   /** готовые просьбы рабочей сессии: что роль умеет показать срезом */
   asks: z.array(z.string()).default([]),
 });
@@ -167,6 +180,8 @@ export const Ticket = z.object({
   /** встал и ждёт человека: надзиратель (пост правила stop) им не занят. Правило знают службы, страница его не повторяет */
   human: z.boolean().optional(),
   key: z.string().optional(),
+  /** этап цикла, на котором стоит работа, и её круг */
+  stage: z.string().optional(), round: z.number().optional(),
   /** правило входа, которое завело тикет */
   on: z.string().optional(),
   /** спит до этого момента, мс: рядом с after — предел ожидания */
