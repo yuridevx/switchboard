@@ -939,23 +939,30 @@ type Found = { key?: string; text: string; files?: FileIn[]; by: string; /** ч�
 const ruleLine = (env: Env, w: Outside, fleet: string, project: string, rule: string, source: Source, outcome: string, o: { machine?: string; text?: string; data?: Record<string, unknown> } = {}) =>
   history(env, w, fleet, { msg: "rule", kind: outcome, who: o.machine, text: o.text, data: { project, rule, source, ...o.data } });
 
+/** Повод пришёл снова: последний открытый тикет с этим правилом (null — тикет без правила) и ключом получает текст заметкой. author —
+ *  только тикет, заведённый им. Ответ — номер тикета; открытого нет — undefined. */
+async function noted(d: Db, rule: string | null, key: string | null, by: string, text: string, now: number, author: string | null = null): Promise<number | undefined> {
+  const open = await d.all<{ n: number }>(
+    "INSERT INTO notes (n, at, by, verdict, text) SELECT n, ?1, ?2, NULL, ?3 FROM tickets WHERE rule IS ?4 AND key IS ?5 AND (?6 IS NULL OR by = ?6) AND state <> 'done' ORDER BY n DESC LIMIT 1 RETURNING n",
+    now, by, text, rule, key, author,
+  );
+  return open[0]?.n;
+}
+
 /** Событие правила входа: открытый тикет с тем же правилом и ключом получает его заметкой, а файлы — к своим; иначе — новый тикет посту правила.
  *  Спящий тикет заметка не будит: работе на этапе-проверке симптом — только заметка, судит мера. Новый тикет темы — работа: первый этап
  *  её цикла, круг 1; исполнитель — у этапа. */
 async function found(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef, rule: RuleDef, f: Found, trace: string, now: number): Promise<{ id: string; note: boolean }> {
   const key = f.key ?? rule.key ?? rule.name;
   const d = db(env, fleet, project);
-  const open = await d.all<{ n: number }>(
-    "INSERT INTO notes (n, at, by, verdict, text) SELECT n, ?, ?, NULL, ? FROM tickets WHERE rule = ? AND key = ? AND state <> 'done' ORDER BY n DESC LIMIT 1 RETURNING n",
-    now, f.by, f.text || `событие правила «${rule.name}»`, rule.name, key,
-  );
-  if (open[0]) {
+  const open = await noted(d, rule.name, key, f.by, f.text || `событие правила «${rule.name}»`, now);
+  if (open !== undefined) {
     if (f.files?.length) {
-      const had = await d.first<{ files: string | null }>("SELECT files FROM tickets WHERE n = ?", open[0].n);
-      await d.run("UPDATE tickets SET files = ? WHERE n = ?", JSON.stringify([...(had?.files ? (JSON.parse(had.files) as FileIn[]) : []), ...f.files]), open[0].n);
+      const had = await d.first<{ files: string | null }>("SELECT files FROM tickets WHERE n = ?", open);
+      await d.run("UPDATE tickets SET files = ? WHERE n = ?", JSON.stringify([...(had?.files ? (JSON.parse(had.files) as FileIn[]) : []), ...f.files]), open);
     }
-    if (rule.cycle !== undefined) await symptom(env, w, fleet, project, def, open[0].n, f, trace, now);
-    return { id: idOf(project, open[0].n), note: true };
+    if (rule.cycle !== undefined) await symptom(env, w, fleet, project, def, open, f, trace, now);
+    return { id: idOf(project, open), note: true };
   }
   // тема с мерой-командой начинает с первого этапа, круг 1; тема с оценкой (последний этап — пост или совет) — с суда, круг 0:
   // первый суд и есть «до», первая находка круга не тратит
@@ -1012,9 +1019,11 @@ async function make(env: Env, w: Outside, fleet: string, i: Asked): Promise<{ de
   return { def, made };
 }
 
-/** Тикет от соседней службы: проект называет она, участие в проекте не сверяется — пришедшего с пропуском за ней нет. Ответ — номер тикета. */
-export async function raise(env: Env, w: Outside, fleet: string, i: Asked & { trace: string }): Promise<{ id: string }> {
-  const r = await asked(env, w, fleet, i);
+/** Тикет от соседней службы: проект называет она, участие в проекте не сверяется — пришедшего с пропуском за ней нет. Ответ — номер тикета.
+ *  once — повод повторяется: открытый тикет этой службы с тем же ключом получает текст заметкой (note: true), второй не заводится. */
+export async function raise(env: Env, w: Outside, fleet: string, i: Asked & { trace: string; once?: boolean }): Promise<{ id: string; note: boolean }> {
+  const open = i.once ? await noted(db(env, fleet, i.project), null, i.key ?? null, i.by, i.text || i.title, Date.now(), i.by) : undefined;
+  const r = open !== undefined ? { id: idOf(i.project, open), note: true } : { ...(await asked(env, w, fleet, i)), note: false };
   await said(w, fleet, i.trace);
   return r;
 }
