@@ -70,6 +70,13 @@ const CALM = new Set([
   "system:hook_started", "system:hook_progress", "system:task_notification", "system:task_started", "system:task_updated", "system:task_progress",
   "system:background_tasks_changed", "system:thinking_tokens", "system:session_state_changed", "system:worker_shutting_down", "system:commands_changed",
   "system:memory_recall", "system:elicitation_complete",
+  // Служебные сообщения процесса claude вне объявлений типов SDK (@internal): их форма — в схемах самого claude закреплённой версии.
+  // command_lifecycle — путь сообщения ввода по очереди процесса (queued, started, completed, cancelled…): о взятом сообщении ядро узнаёт из хода.
+  "command_lifecycle",
+  // имя разговора: на старте процесса и после каждой смены — это имя, которое дал сам Host; заголовком владеет ядро и читает его в конце хода
+  "system:session_title_changed",
+  // команда в shell изменила репозиторий (commit, push, merge, rebase): знак «перечитай» без данных; сам вызов уже в ленте
+  "system:vcs_state_changed",
 ]);
 
 /** У вида сообщения есть место: таблица бед или «не беда». */
