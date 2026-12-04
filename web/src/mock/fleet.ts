@@ -1,7 +1,8 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
 import {
-  type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogRow, type MachineRow,
+  type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
+  type CallReply,
   CLAUDE, GEMINI, GEMINI_CHANNELS, KIND_CHANNELS, KINDS, WINDOWS, channelOf, isAccount, type AccountKind, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
@@ -410,11 +411,13 @@ export function createMock(o: MockOptions = {}) {
   }
   const journal = (machine: string) => {
     const parts = ["host", "host", "keeper", "holder", "host"];
-    const msgs: Array<[string, "info" | "warn" | "error"]> = [
+    const msgs: Array<[string, "info" | "warn" | "error", Partial<LogLine>?]> = [
       ["запрос message принят", "info"], ["сессия site: ход начат", "info"], ["план получен: сборка 412", "info"], ["процесс claude запущен, pid 18420", "info"], ["сессия site: ход окончен за 53 с", "info"],
       ["аккаунт work@example.com: вход устарел", "warn"], ["сессия hotfix: процесс вышел с кодом 1", "error"], ["сессия hotfix: второй сбой до готовности — failed", "error"], ["точка p6 сохранена: 4 блока, 212 КБ", "info"], ["правила прокси перечитаны: 3", "info"],
+      // отказ запросу — строка формы запроса, как её пишет Host
+      ["request", "warn", { type: "profile.view", from: MY_ADDR, ms: 12, ok: false, word: "no_profile", why: "base: такой папки нет" }],
     ];
-    return Array.from({ length: 40 }, (_, i) => ({ t: T - i * 83_000, part: parts[i % parts.length], level: msgs[i % msgs.length][1], msg: msgs[i % msgs.length][0], machine, trace: "t" + (0x9c41 + i * 977).toString(36) }));
+    return Array.from({ length: 40 }, (_, i) => ({ t: T - i * 83_000, part: parts[i % parts.length], level: msgs[i % msgs.length][1], msg: msgs[i % msgs.length][0], ...msgs[i % msgs.length][2], machine, trace: "t" + (0x9c41 + i * 977).toString(36) }));
   };
   let analyticsDown = false;
 
@@ -733,26 +736,26 @@ export function createMock(o: MockOptions = {}) {
         setRow(c, { state: "idle", doing: undefined });
         return {};
       }
+      // ответы — в форме договора (CALL_REPLY): как их отдаёт движок на машине
       if (f.method === "contextUsage") {
-        const max = windowOf(sessions[c].spec), total = sessions[c].cache?.size ?? Math.round(0.3 * max);
-        const cat = (name: string, share: number, kind = "used") => ({ name, tokens: Math.round(total * share), color: "#888", kind });
-        return { categories: [cat("Messages", 0.55), cat("System tools", 0.2), cat("Memory files", 0.1), cat("MCP tools", 0.08), cat("Skills", 0.05), cat("System prompt", 0.02), { name: "Free space", tokens: max - total, color: "#ccc", kind: "free" }], totalTokens: total, maxTokens: max, rawMaxTokens: max, percentage: (total / max) * 100, gridRows: [], model: sessions[c].spec.model ?? M, memoryFiles: [], mcpTools: [], agents: [] };
+        const max = windowOf(sessions[c].spec), used = sessions[c].cache?.size ?? Math.round(0.3 * max);
+        const part = (name: string, share: number) => ({ name, tokens: Math.round(used * share) });
+        return { used, max, parts: [part("Разговор", 0.55), part("Инструменты", 0.2), part("CLAUDE.md и память", 0.1), part("Инструменты MCP", 0.08), part("Скилы", 0.05), part("Системная подсказка", 0.02), { name: "Свободно", tokens: max - used }] } satisfies CallReply<"contextUsage">;
       }
       if (f.method === "mcpStatus") {
-        const tools = (n: number) => Array.from({ length: n }, (_, i) => ({ name: "tool_" + i }));
-        return [{ name: "fleet", status: "connected", tools: tools(24) }, { name: "playwright", status: "connected", tools: tools(21) }, { name: "github", status: "needs-auth" }, { name: "sentry", status: "failed", error: "сервер не ответил за 30 с" }].map((s) => (mcpOff.has(s.name) ? { name: s.name, status: "disabled" } : s));
+        const list: CallReply<"mcpStatus"> = [{ name: "fleet", status: "connected", tools: 24 }, { name: "playwright", status: "connected", tools: 21 }, { name: "github", status: "needs-auth" }, { name: "sentry", status: "failed", error: "сервер не ответил за 30 с" }];
+        return list.map((s) => (mcpOff.has(s.name) ? { name: s.name, status: "disabled" as const } : s));
       }
       if (f.method === "mcpToggle") return void (args[1] ? mcpOff.delete(args[0]) : mcpOff.add(args[0])), {};
-      if (f.method === "mcpReconnect" || f.method === "reload" || f.method === "taskStop") return {};
-      if (f.method === "mcpAuthenticate") return { authUrl: "https://github.com/login/oauth/authorize?client_id=mock&state=" + args[0] };
-      if (f.method === "tasks") return true;
-      if (f.method === "taskOutput") return { output: "> dev\n> vite\n\n  VITE v8.3.7  ready in 412 ms\n  ➜  Local:   http://localhost:5173/\n", total_bytes: 96, truncated: false };
-      if (f.method === "commands") return [{ name: "compact", description: "Сжать контекст", argumentHint: "" }, { name: "clear", description: "Начать разговор заново", argumentHint: "" }, { name: "review", description: "Ревью текущих правок", argumentHint: "[что смотреть]" }, { name: "deliver", description: "Довести принятое до конца", argumentHint: "" }, { name: "design", description: "Дизайн в персоне архитектора", argumentHint: "" }];
-      if (f.method === "agents") return [{ name: "Explore", description: "Поиск по коду: только чтение" }, { name: "critic", description: "Критик прототипа по живой странице" }];
-      if (f.method === "status") return { sections: [{ rows: [{ label: "Version", value: "2.1.321" }, { label: "Session ID", value: "7c1e0a52-9d3b" }, { label: "Peer address", value: "x" }] }] };
-      if (f.method === "hooks") return { hooks: [{ event: "PreToolUse", matcher: "Bash", displayText: "node .claude/hooks/gate.mjs" }, { event: "Stop", matcher: "", displayText: "node .claude/hooks/summary.mjs" }] };
-      if (f.method === "permissionRules") return { state: { rules: [{ behavior: "allow", source: "projectSettings", rule: "Bash(npm run *)" }, { behavior: "deny", source: "userSettings", rule: "Read(~/secrets/**)" }, { behavior: "ask", source: "session", rule: "Bash(git push *)" }] } };
-      if (f.method === "sideQuestion") return { response: `Коротко: «${String(args[0]).slice(0, 60)}» — да, это уже учтено в текущей правке; подробности будут в итоге хода.` };
+      if (f.method === "mcpReconnect" || f.method === "reload" || f.method === "taskStop" || f.method === "tasks") return {};
+      if (f.method === "mcpAuthenticate") return { url: "https://github.com/login/oauth/authorize?client_id=mock&state=" + args[0] } satisfies CallReply<"mcpAuthenticate">;
+      if (f.method === "taskOutput") return (String(args[0]).startsWith("big") ? { text: "…\n  ➜  Local:   http://localhost:5173/\n", total: 48_000, truncated: true } : { text: "> dev\n> vite\n\n  VITE v8.3.7  ready in 412 ms\n  ➜  Local:   http://localhost:5173/\n", total: 96, truncated: false }) satisfies CallReply<"taskOutput">;
+      if (f.method === "commands") return [{ name: "compact", about: "Сжать контекст" }, { name: "clear", about: "Начать разговор заново" }, { name: "review", about: "Ревью текущих правок", hint: "[что смотреть]" }, { name: "deliver", about: "Довести принятое до конца" }, { name: "design", about: "Дизайн в персоне архитектора" }] satisfies CallReply<"commands">;
+      if (f.method === "agents") return [{ name: "Explore", about: "Поиск по коду: только чтение" }, { name: "critic", about: "Критик прототипа по живой странице" }] satisfies CallReply<"agents">;
+      if (f.method === "status") return { rows: [{ label: "Версия", value: "2.1.321" }, { label: "Номер", value: "7c1e0a52-9d3b" }] } satisfies CallReply<"status">;
+      if (f.method === "hooks") return [{ event: "PreToolUse", matcher: "Bash", text: "node .claude/hooks/gate.mjs" }, { event: "Stop", text: "node .claude/hooks/summary.mjs" }] satisfies CallReply<"hooks">;
+      if (f.method === "permissionRules") return [{ behavior: "allow", source: "projectSettings", rule: "Bash(npm run *)" }, { behavior: "deny", source: "userSettings", rule: "Read(~/secrets/**)" }, { behavior: "ask", source: "session", rule: "Bash(git push *)" }] satisfies CallReply<"permissionRules">;
+      if (f.method === "sideQuestion") return { text: `Коротко: «${String(args[0]).slice(0, 60)}» — да, это уже учтено в текущей правке; подробности будут в итоге хода.` } satisfies CallReply<"sideQuestion">;
       if (f.method === "compact") {
       setRow(c, { compacting: true });
       setTimeout(() => {

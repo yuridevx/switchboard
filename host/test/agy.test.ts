@@ -285,6 +285,14 @@ describe("движок agy", () => {
     await say("два", 2);
   });
 
+  // чьё: тикет «session.call: форма ответа по методу»
+  it("session.call: чего agy не умеет — отказ not_supported словом, а не sdk_error", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    expect(await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).toMatchObject({ ok: true, result: {} });
+  });
+
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу
   it("вопрос о разрешении висит, ход прерван: после конца хода сессия свободна — ответ на снятый вопрос «занята» не возвращает", async () => {
     await fleet();

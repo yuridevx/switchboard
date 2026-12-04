@@ -15,6 +15,7 @@ import { useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Conversation, pairKey } from "./Conversation.tsx";
+import { TaskOutput } from "./Dock.tsx";
 import { Diff, TodoList } from "./Feed.tsx";
 import { HtmlFrame } from "./html.tsx";
 import { Inspector } from "./Inspector.tsx";
@@ -185,6 +186,24 @@ describe("пара", () => {
     page(<Inspector s={session("lead@laptop")} other={session("wing@laptop")} tab="log" />);
     await waitFor(() => expect(document.querySelectorAll(".pairlog > div")).toHaveLength(2));
     expect(document.querySelector(".pairlog")!.textContent).toContain("▸ wing@laptop");
+  });
+  // чьё: тикет «session.call: форма ответа по методу» — страница читает поля договора, строки готовы для показа
+  it("вкладка «Контекст» инспектора на полях договора: занятость и части, серверы, правила, хуки, субагенты, состояние", async () => {
+    page(<Inspector s={session("site@laptop")} tab="ctx" />);
+    const text = () => document.body.textContent ?? "";
+    await waitFor(() => expect(text()).toContain("Версия"));
+    for (const seen of ["Разговор", "Инструменты MCP", "24 инструмента", "нужен вход", "сбой", "можно", "Bash(npm run *)", "настройки проекта", "PreToolUse", "node .claude/hooks/gate.mjs", "Explore", "Поиск по коду: только чтение", "2.1.321"]) expect(text(), seen).toContain(seen);
+    // процент страница считает сама из used и max
+    expect(text()).toContain("420 тыс из 1,0 млн · 42%");
+  });
+  it("карточка вывода фоновой задачи: полный вывод — без строки о размере; обрезанный — «конец вывода, всего … КБ»", async () => {
+    page(<TaskOutput callsign="site@laptop" id="t1" />);
+    await waitFor(() => expect(document.querySelector(".bg-out pre")!.textContent).toContain("VITE v8.3.7"));
+    expect(document.querySelector(".bg-out")!.textContent).not.toContain("конец вывода");
+    cleanup();
+    page(<TaskOutput callsign="site@laptop" id="big-1" />);
+    await waitFor(() => expect(document.querySelector(".bg-out")!.textContent).toContain("конец вывода, всего 47 КБ"));
+    expect(document.querySelector(".bg-out pre")!.textContent).toContain("localhost:5173");
   });
   it("в «Работе» пара — одной строкой «ведущий ▸ ведомый»; своей строки у ведомого нет; строка объясняет, почему она моя", async () => {
     setLocal("work.filter", "all");

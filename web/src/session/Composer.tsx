@@ -4,12 +4,12 @@
 import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
-import { answer, sessionCall, sessionFiles, type SessionRow } from "@sb/protocol";
+import { answer, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { act } from "../api.ts";
-import { useCall } from "../common.tsx";
+import { useCall, useSessionCall } from "../common.tsx";
 import { speech } from "../speech/index.ts";
 import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
 import { useVoice } from "./voice.ts";
@@ -20,10 +20,9 @@ export type ComposerHandle = { setText(text: string): void; /** вернуть �
 /** Команды самой страницы рядом с командами Claude. */
 const OWN: Pick[] = [{ label: "/btw", about: "спросить сбоку, мимо разговора", insert: "/btw " }, { label: "/model", about: "выбрать модель: слова поиска", insert: "/model " }];
 
-/** Команды «/» из списка SDK: имя со слешем, подсказка аргументов, отбор по началу. Список SDK — массив; у старых версий — в поле commands. */
-export function commandPicks(list: unknown, typed: string): Pick[] {
-  const raw = (Array.isArray(list) ? list : ((list as { commands?: unknown[] } | null)?.commands ?? [])) as Array<{ name?: string; description?: string; about?: string; argumentHint?: string }>;
-  const all = [...raw.map((c) => ({ label: "/" + String(c.name ?? "").replace(/^\//, ""), about: [c.argumentHint, c.description ?? c.about].filter(Boolean).join(" · ") || undefined })).map((c) => ({ ...c, insert: c.label + " " })), ...OWN];
+/** Команды «/» сессии: имя со слешем, подсказка аргументов, отбор по началу. */
+export function commandPicks(raw: CallReply<"commands"> = [], typed: string): Pick[] {
+  const all = [...raw.map((c) => ({ label: "/" + c.name.replace(/^\//, ""), about: [c.hint, c.about].filter(Boolean).join(" · ") || undefined })).map((c) => ({ ...c, insert: c.label + " " })), ...OWN];
   // своя команда страницы закрывает одноимённую команду Claude: «/model» ставит модель документом сессии
   const own = new Set(OWN.map((c) => c.label));
   return all.filter((c, i) => c.label.startsWith("/" + typed) && (i >= raw.length || !own.has(c.label))).slice(0, 12);
@@ -66,7 +65,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   const turn = s.state === "busy" || s.state === "starting";
   const dead = s.state === "stopped" || s.state === "failed" || s.state === "stopping";
   const slash = /^\/(\S*)$/.exec(text);
-  const commands = useCall(sessionCall, slash && !dead ? { to: s.callsign, method: "commands" } : null);
+  const commands = useSessionCall(slash && !dead ? s.callsign : null, "commands");
   /** «@слово» в конце — файлы папки сессии; чтение идёт общим входом с кэшем: отказ виден в полосе наверху */
   const file = slash ? null : /(?:^|\s)@(\S*)$/.exec(text);
   const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1]! } : null);

@@ -695,7 +695,7 @@ export function make(): Module {
       const line = { ...(route.callsign === PROBE ? { probe: true } : { callsign: route.callsign }), path: r.path, status: r.status, ms: r.ms, hops: r.hops, ...(r.model ? { model: r.model } : {}), ...(r.rules ? { rules: r.rules } : {}), ...(typeof req === "string" ? { req } : {}), ...refused };
       const name = route.account;
       // итог вызова — сессии: аккаунт (или ключ провайдера), которым ушёл именно этот вызов, встаёт в запись ответа
-      host.session(route.callsign)?.called({ ...(name ?? route.name ? { account: name ?? route.name } : {}), status: r.status, ...(r.why ? { why: r.why } : {}) });
+      host.session(route.callsign)?.called(name ?? route.name ? { account: name ?? route.name } : {});
       if (!name) {
         host.log[r.status < 400 ? "info" : "warn"]("call", { ...line, key: route.name });
         return { act: "pass" };

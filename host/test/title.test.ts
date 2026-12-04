@@ -33,6 +33,24 @@ describe("заголовок сессии", () => {
     expect(s.row().title).toBe("sbdev · дизайн: шапка");
   });
 
+  // чьё: правило «без слепков» (слово пользователя 3 дек.) — имя из документа в записи не повторяется
+  it("заголовок записан один раз: имя из документа — в документе, имя от харнеса — в записи; копии имени документа в записи нет", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.request("session.open", { to: "@laptop", spec: { name: "named", cwd: st.dir, title: "sbdev · дизайн: шапка" }, prompt: "Почини шапку сайта" });
+    const named1 = st.kernel.sessions.get("named@laptop")!;
+    expect([named1.rec.spec.title, named1.rec.title, named1.row().title]).toEqual(["sbdev · дизайн: шапка", undefined, "sbdev · дизайн: шапка"]);
+    // харнес переименовал разговор сессии без имени в документе: заголовок один — в записи
+    const { s } = await st.open("site");
+    named(st, () => ({ summary: "Чинит шапку сайта" }));
+    await st.request("message", { to: CS, text: "почини шапку" });
+    await st.turn(CS, [], "сделано");
+    await until(() => title(st!) === "Чинит шапку сайта", "заголовок харнеса в строке");
+    expect([s.rec.spec.title, s.rec.title]).toEqual([undefined, "Чинит шапку сайта"]);
+    // человек назвал её в документе: запись имени не копирует, строка показывает имя документа
+    expect((await st.request("session.update", { to: CS, patch: { title: "Шапка" } })).ok).toBe(true);
+    expect([s.rec.spec.title, s.rec.title, title(st)]).toEqual(["Шапка", "Чинит шапку сайта", "Шапка"]);
+  });
+
   // чьё: код — у сессии, названной в её документе, заголовок один: сводка харнеса его не затирает
   it("ход после переименования оставляет имя из документа сессии: сводка харнеса его не меняет", async () => {
     st = await stand({ modules: [chat()] });

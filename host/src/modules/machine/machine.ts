@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord, within } from "@sb/protocol";
+import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
@@ -16,9 +16,6 @@ const FILE = /^[a-z]+-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 type JournalQuery = { part?: string; level?: "info" | "warn" | "error"; before?: number; limit?: number; of?: string; session?: string; since?: number; kind?: "stop" | "refuse" | "note" };
 const RANK = { info: 0, warn: 1, error: 2 };
-const STOPS = /^(session_failed|session_exited|session_os_stop|stop|stop_late|shutdown|shutdown_late|exit|link_stopped|orphan_kill|initialize_late|sdk\.result|sdk\.rate_limit|host_failed)$/;
-/** Вид строки: stop — остановки и сбои, refuse — отказы запросам, note — остальное. */
-export const lineKind = (l: LogLine): "stop" | "refuse" | "note" => (l.msg === "request" ? (l.ok === false ? "refuse" : "note") : STOPS.test(l.msg) || l.level === "error" ? "stop" : "note");
 
 /** Строки журнала машины до before, новые первыми. Чтение не держит поток Host; остановка Host его обрывает. */
 async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; more: boolean }> {

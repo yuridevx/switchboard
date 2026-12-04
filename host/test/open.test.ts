@@ -393,3 +393,15 @@ describe("открытие из точки архива", () => {
     expect(s.state).toBe("stopped");
   });
 });
+
+// чьё: устав — «у всех операций должен быть лимит» (слово пользователя 2 нояб.); предел тот же, что у вклада и старта модуля
+describe("модуль не вернулся из проверки документа", () => {
+  it("doc модуля не возвращается — session.open отказывает словом timeout за 12 с, сессии нет", async () => {
+    const stuck = { name: "stuck", doc: () => new Promise<void>(() => {}) };
+    st = await stand({ modules: [stuck] });
+    const asked = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT);
+    await st.clock.due(12_000);
+    expect(await asked).toMatchObject({ ok: false, error: "timeout" });
+    expect(st.kernel.sessions.has(CS)).toBe(false);
+  });
+});
