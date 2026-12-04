@@ -124,9 +124,12 @@ await check(async (t: any) => {
       return a?.ok === false && a;
     }, () => seen);
     if (!out.why) throw new Failed("аккаунт выбыл без причины");
-    // своя метка в имени аккаунта: строка о нём — только своя
+    // своя метка в имени аккаунта: строка о нём — только своя. Пробует аккаунт посредник той машины, что успела первой: строка — в её журнале
     let told: any;
-    await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => (told = (await t.must("machine.journal", { to: machine, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS)), () => "строки нет");
+    await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => {
+      for (const m of [t.machine, t.second].filter(Boolean)) told ??= (await t.must("machine.journal", { to: "@" + m, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS);
+      return told;
+    }, () => "строки нет");
     if (told.word !== "bad_token") throw new Failed("строка account.token о негодном аккаунте не та: " + JSON.stringify(told));
     const s = await open("hop", { key: KIND, model: cheap });
     const row = await settled(s, "аккаунт", (r) => r.account);
@@ -236,6 +239,16 @@ await check(async (t: any) => {
     const talk = JSON.stringify((await s.records()).filter((r: any) => r.kind === "in" || r.kind === "out" || r.kind === "tool"));
     const leak = REFUSAL_WORDS.exec(talk);
     if (leak) throw new Failed("отказ лимита дошёл до разговора сессии: " + talk.slice(Math.max(0, leak.index - 80), leak.index + 80));
+    // аккаунт возвращён в этом же шаге: свежий токен, «обновить лимиты» — посредник пробует его, служба открывает окно. Следующей проверке
+    // нужны оба аккаунта, а уборка в конце проверки ответа службы не ждёт
+    await reread(() => t.must("keys.set", { name: full, protocol: KIND, base, value: value(`${t.tag}-0000000000000000`) }));
+    await t.must("account.list", { fresh: true });
+    let seen = "аккаунта в списке нет";
+    await t.wait(`окна ${full} открыты у службы ключей`, async () => {
+      const a = (await t.must("account.list", {})).accounts.find((x: any) => x.name === full);
+      seen = JSON.stringify(a?.limits ?? null).slice(0, 240);
+      return a?.ok && a.limits.length && a.limits.every((l: any) => l.used < 1);
+    }, () => seen);
     return `${full}: 429 посреди хода → ${row.account}; команда хода: ${ran.text.trim().slice(0, 40)}`;
   });
 

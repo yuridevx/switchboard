@@ -19,15 +19,15 @@ const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 /** shift — сдвиг первого обхода, свой у машины: посредники флота стартуют разом, а пробовать аккаунт должна одна. */
 export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; keys: Keys; send: Channel["send"]; clock: Timer; now(): number; log: Logger; shift: number }) {
-  /** идущие пробы: на аккаунт — одна */
-  const going = new Set<string>();
+  /** идущие пробы: на аккаунт — одна; у пробы Claude — номер её разового запуска */
+  const going = new Map<string, string>();
   let round: unknown;
   let stopped = false;
 
   /** Окна аккаунта Antigravity: имя окна — как у Google, доля — потраченное. */
   async function quota(name: string): Promise<void> {
     if (going.has(name) || stopped) return;
-    going.add(name);
+    going.set(name, "");
     try {
       const key = await o.keys.take(name), t = o.now();
       type Quota = { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
@@ -36,6 +36,7 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
         async (res) => ({ status: res.status, body: res.ok ? ((await res.json()) as Quota) : undefined }), READ_MS, `Antigravity не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
       if (status === 401) {
         o.keys.refused(name, key.tail);
+        o.log.error("account.token", { account: name, probe: true, word: "bad_token", why: `${name}: Antigravity не принял вход аккаунта (401)` });
         return await o.ladder.report(name, {}, { dead: { tail: key.tail } });
       }
       if (!j) throw new Error(`Antigravity ответил о квоте ${status}`);
@@ -59,9 +60,9 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
     if (going.has(name) || stopped) return;
     const id = `r-${randomUUID()}`;
     if (!o.send(proxyProbe, { run: id, secret: o.secrets.of(id), account: name })) return;
-    going.add(name);
+    going.set(name, id);
     o.known.runs.set(id, { account: name });
-    o.clock.setTimeout(() => (o.known.runs.delete(id), going.delete(name)), RUN_MS);
+    o.clock.setTimeout(() => (o.known.runs.delete(id), going.get(name) === id && going.delete(name)), RUN_MS);
   }
 
   const probe = (a: LadderAccount) => (a.kind === GEMINI ? void quota(a.name) : run(a.name));
@@ -79,6 +80,10 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
   return {
     quota,
     stale,
+    /** Аккаунт ответил вызову пробы: окна сообщены — проба кончена, следующее «обновить лимиты» пробует его снова, не дожидаясь конца запуска. */
+    answered(name: string): void {
+      going.delete(name);
+    },
     /** Обход идёт с первого открытия канала: пока Host посредником не пользуется, сессий у него нет и пробовать аккаунты незачем. */
     start(): void {
       if (round === undefined) rounds(o.shift % ROUND_MS);

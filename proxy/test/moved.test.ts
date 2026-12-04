@@ -242,6 +242,16 @@ describe("квота Antigravity", () => {
     expect(frames(host, "proxy.probe")).toHaveLength(0);
   });
 
+  // чьё: код — отказ входа (401) на запрос квоты: аккаунт выбыл, происшествие — строкой журнала, как у отказа вызову
+  it("запрос квоты, вход не принят (401): службе — «вход умер», в журнале строка account.token", async () => {
+    const { s } = await stale();
+    await round(s);
+    await reply(s, 0, 401, {}, "{}");
+    await until(() => asked(s, "keys.limits").length === 1, "«вход умер» сообщён");
+    expect(asked(s, "keys.limits")[0]!.input).toMatchObject({ name: G, dead: { tail: expect.any(String) } });
+    expect(lines(s, "account.token")).toMatchObject([{ level: "error", account: G, word: "bad_token" }]);
+  });
+
   // чьё: дизайн «Gemini во флоте» — Antigravity окно в отказе не называет: после 429 окна аккаунта спрашиваются запросом квоты
   it("отказ 429 вызову модели: окна аккаунта спрашиваются запросом квоты, выбранное окно уходит службе и в журнал", async () => {
     const { s, host } = await model([rung(G, {}, { kind: "gemini" })], [agy]);

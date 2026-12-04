@@ -22,7 +22,9 @@ const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
   return async function seen(c: Sent, r: Answered): Promise<Verdict> {
     const t = o.now(), name = c.account, fresh = read(r.headers, t);
-    const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
+    const req = r.headers["request-id"];
+    // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
+    const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
     if (r.status === 401) {
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, и проектом сессии
       line("token");

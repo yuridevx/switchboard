@@ -183,11 +183,16 @@ describe("вызов модели", () => {
     expect(probe).toMatchObject([{ account: A }]);
     // лестница выше ставит B, но вызов пробы уходит названным аккаунтом
     const res = ask(s, probe[0]!.secret);
-    expect(by(await reply(s, 0, 200, WEEK))).toBe(A);
+    expect(by(await reply(s, 0, 200, { ...WEEK, "request-id": "req_probe" }))).toBe(A);
     expect((await res).status).toBe(200);
     await until(() => asked(s, "keys.limits").length === 1 && frames(host, "proxy.called").length, "окна пробы сообщены");
     expect(asked(s, "keys.limits")[0]!.input).toMatchObject({ name: A, ok: true, limits: [{ name: "seven_day", used: 0.4 }] });
     expect(frames(host, "proxy.called")).toMatchObject([{ run: probe[0]!.run, account: A, status: 200 }]);
+    // чьё: код — номер запроса провайдера стоит в строке вызова
+    expect(s.journal.filter((l) => l.msg === "call")).toMatchObject([{ probe: true, account: A, status: 200, req: "req_probe" }]);
+    // аккаунт ответил — проба кончена: следующее нажатие пробует его снова, не дожидаясь конца разового запуска
+    await host.call(proxyChanged, { what: "limits", at: T0 });
+    await until(() => frames(host, "proxy.probe").filter((f) => (f as { account: string }).account === A).length === 2, "вторая проба аккаунта");
   });
 
   it("остановка: идущий вызов модели дорабатывает до ответа", async () => {
