@@ -98,6 +98,8 @@ export interface Engine {
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */
   has(id: string): Promise<boolean>;
+  /** Чего запуск ждёт до start: у agy — исхода скачивания файла программы. Нет — ждать нечего. */
+  before?(start: Launch): Promise<void>;
   /** Память харнеса на диске машины. files — файлы памяти разговора: корень и пути от него (разговора ещё нет — пусто); place — место под память
    *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка. */
   readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string };

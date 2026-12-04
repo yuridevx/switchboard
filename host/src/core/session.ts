@@ -270,6 +270,7 @@ export class Session {
     const { k, rec } = this;
     this.setState("starting");
     const [parts, start] = await Promise.all([given ?? k.parts(this), this.plan(kind)]);
+    await this.engine.before?.(start);
     if (this.state !== "starting" || k.shutting) return;
     if (parts.conflicts.length) {
       const why = parts.conflicts.join("; ");
