@@ -64,8 +64,21 @@ export type After = { op: "remove" | "move" | "restart"; at: number; by?: string
  *  given — отметка «отдаётся»: запуск держателя и номер строки ввода, которой сообщение ему уходит; пишется до отправки. */
 export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; given?: { start: number; seq: number } };
 
-/** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего. */
-export type TalkPtr = { talk: string; seq: number; file: string; pos: number; len: number; msg?: string };
+/** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего;
+ *  src — источник записи одной строкой (srcKey): по нему запись куска, пришедшего повторно, находится и второй раз не пишется. */
+export type TalkPtr = { talk: string; seq: number; file: string; pos: number; len: number; msg?: string; src?: string };
+/** Источник записи разговора ключом индекса: старт держателя, номер куска вывода и номер записи внутри куска. */
+export const srcKey = (s: { start: number; seq: number; i: number }): string => `${s.start}:${s.seq}:${s.i}`;
+
+/** Курсор вывода держателя у сессии — строка базы, одна на сессию: start — старт держателя, чьи куски читаются; seen — последний обработанный
+ *  кусок. Обработан ли кусок, решает только он: кусок после него приходит снова. Той же операцией базы, что двигает курсор, ложится всё,
+ *  что кусок породил.
+ *  said — ответы на запросы программы, чей кусок ещё не обработан: номер куска запроса → номер строки ввода, которой ушёл ответ. */
+export type Cursor = { start: number; seen: number; said?: Record<string, number> };
+/** Хозяин строк курсора и памяти движка в разделах базы — ядро. Память движка — своей строкой: она пишется, только когда изменилась,
+ *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
+export const CURSOR = "core.cursor", KEEP = "core.keep";
+export type Kept = { start: number; keep: unknown };
 
 /** Версия схемы базы: другая — Host не стартует, базу переносит агент. */
 const SCHEMA = 1;
@@ -80,7 +93,7 @@ export class StoreError extends Error {}
 
 export class Disk {
   private db: DatabaseSync;
-  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs" | "delInputId" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
+  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
   /** запись идёт внутри операции tx: в счёт идёт вся операция, а не её строки */
   private inTx = false;
@@ -130,11 +143,11 @@ export class Disk {
       putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
       delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
       delInputs: this.db.prepare("delete from input where serial = ?"),
-      delInputId: this.db.prepare("delete from input where id = ?"),
-      putPtr: this.db.prepare("insert or replace into talk (talk, seq, file, pos, len, msg) values (?, ?, ?, ?, ?, ?)"),
+      putPtr: this.db.prepare("insert or replace into talk (talk, seq, file, pos, len, msg, src) values (?, ?, ?, ?, ?, ?, ?)"),
       ptr: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq = ?"),
       ptrs: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq > ? order by seq"),
       ptrMsg: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and msg = ?"),
+      ptrSrc: this.db.prepare("select talk, seq, file, pos, len from talk where src = ? and talk = ?"),
       ptrLast: this.db.prepare("select max(seq) as seq from talk where talk = ?"),
       delPtrs: this.db.prepare("delete from talk where file = ?"),
       files: this.db.prepare("select file, size from talk_file"),
@@ -177,13 +190,9 @@ export class Disk {
     this.write(() => this.q.delInput.run(serial, id));
   }
 
-  /** Входящее с этим номером уже стало записью разговора: его строки ввода больше нет. */
-  dropInputId(id: string): void {
-    this.write(() => this.q.delInputId.run(id));
-  }
-
-  /** Несколько записей базы одной операцией: все или ни одной. */
+  /** Несколько записей базы одной операцией: все или ни одной. Операция внутри операции — её часть: ложится вместе с внешней. */
   tx(fn: () => void): void {
+    if (this.inTx) return fn();
     this.write(() => {
       this.inTx = true;
       this.db.exec("begin");
@@ -221,7 +230,7 @@ export class Disk {
   // ───────────────────────── индекс записей разговора: производный от файлов дня ─────────────────────────
 
   putPtr(p: TalkPtr): void {
-    this.write(() => this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null));
+    this.write(() => this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null, p.src ?? null));
   }
 
   ptr(talk: string, seq: number): TalkPtr | undefined {
@@ -236,6 +245,11 @@ export class Disk {
   /** Указатель входящего с этим номером сообщения. */
   ptrMsg(talk: string, msg: string): TalkPtr | undefined {
     return this.q.ptrMsg.get(talk, msg) as TalkPtr | undefined;
+  }
+
+  /** Указатель записи разговора с этим источником: кусок вывода уже дал её прежнему Host. */
+  ptrSrc(talk: string, src: string): TalkPtr | undefined {
+    return this.q.ptrSrc.get(src, talk) as TalkPtr | undefined;
   }
 
   /** Наибольший номер записи разговора в индексе; записей нет — 0. */

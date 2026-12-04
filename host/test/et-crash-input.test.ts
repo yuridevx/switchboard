@@ -1,6 +1,6 @@
 // Эталон перехода потоку 5 «база и сессия» — «обрыв на вводе». Сообщение принято, и отправителю отвечено; Host исчез. После старта
 // нового Host исходный текст у процесса ровно один раз: не передан держателю — передан; передан, но ходом не взят — не повторяется;
-// Сценарий «держатель уже другой» этого эталона — в ветке потока 7: его закрывает изменение 6.
+// держатель уже другой — исход назван неизвестным, молчаливого повтора нет.
 // чьё: договор protocol/src/wire.ts, комментарий «Держатель», раздел «Ввод»; вход — inputOnce и inputCut из protocol/golden/wire.json.
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
@@ -69,5 +69,27 @@ describe("эталон перехода: обрыв Host на вводе", () =>
     await next.settle(CS);
     expect(got(proc)).toBe(1);
     expect(next.talk().filter((r) => r.kind === "in" && r.text === TEXT)).toHaveLength(1);
+  });
+
+  it(`б · ${row("unknown").about}: исход назван неизвестным, молчаливого повтора нет`, async () => {
+    const c = row("unknown");
+    const { st, proc, w, holders } = await opened();
+    const mark = { start: w.start, seq: w.in + 1 };
+    const sent = await st.request("message", { to: CS, text: TEXT });
+    expect(sent).toMatchObject({ ok: true });
+    await until(() => got(proc) === 1, "текст у прежнего процесса");
+    // машина перезагружена: прежнего процесса нет, сессия возобновится на новом держателе
+    await holders.reboot();
+    const next = keep(await crashed(st, { modules: [chat()] }));
+    await until(() => next.kernel.sessions.get(CS)!.state === "idle" && holders.procs.has(CS), "сессия возобновлена на новом держателе");
+    const fresh = next.proc(CS);
+    const now = fresh.wire as Held2;
+    expect(holdSent(mark, { start: now.start, in: now.in })).toBe(c.is);
+    await next.settle(CS);
+    // молча текст новому процессу не повторён
+    expect(got(fresh)).toBe(0);
+    // и не потерян без следа: исход назван — номер сообщения виден в записях разговора или в кадрах флоту
+    const id = (sent as { result: { uuid: string } }).result.uuid;
+    expect(JSON.stringify([next.talk(), next.link.sent])).toContain(id);
   });
 });

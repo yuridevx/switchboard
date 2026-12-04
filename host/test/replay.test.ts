@@ -34,6 +34,13 @@ async function replay(name: Scenario): Promise<void> {
   /** хозяева процесса по порядку: query() движка, сообщения SDK, шаги движка, вопросы разрешения */
   const owners: Array<{ wire: Wire; input: ReturnType<typeof queue<Input>>; msgs: ReturnType<typeof queue<any>>; steps: Step[]; asks: ReturnType<typeof queue<{ ask: Record<string, unknown>; answer: (r: any) => void }>>; over: Promise<void> }> = [];
   const pending: Array<Promise<unknown>> = [];
+  /** шаг движка дошёл до теста: сигнал тому, кто ждёт шагов */
+  let stepped: (() => void) | null = null;
+  const reach = async (cond: () => boolean): Promise<void> => {
+    while (!cond()) await new Promise<void>((r) => (stepped = r));
+  };
+  /** ответы на запросы процесса, которые движок назвал ядру: у какого query(), кусок запроса и номер строки ввода с ответом */
+  const answers: Array<{ q: number; unit: number; seq: number }> = [];
   const start = (): void => {
     const q = owners.length + 1;
     const msgs = queue<any>(), asks = queue<{ ask: Record<string, unknown>; answer: (r: any) => void }>(), input = queue<Input>();
@@ -55,12 +62,12 @@ async function replay(name: Scenario): Promise<void> {
     }, "0.0.0");
     const wire = engine.start({
       callsign: "site@laptop", id: "00000000-0000-4000-8000-000000000002", cwd: process.cwd(), start: q === 1 ? "spawn" : "attach",
-      env: {}, servers: {}, free: false, options: { permissionMode: "default" }, points: {}, input: input.stream(), mark: () => {}, hold: player.hold as never, sent: () => false, now: () => 0,
+      env: {}, servers: {}, free: false, options: { permissionMode: "default" }, points: {}, input: input.stream(), mark: () => {}, answer: (unit, seq) => void answers.push({ q, unit, seq }), answered: () => false, hold: player.hold as never, sent: () => false, now: () => 0,
       decide: (tool, given, opts) => new Promise((answer) => asks.push({ ask: { at: "ask", q, tool, input: given, toolUseID: opts.toolUseID }, answer })),
       elicit: async () => ({}),
     });
     const over = (async () => {
-      for await (const s of wire.steps) steps.push(s);
+      for await (const s of wire.steps) (steps.push(s), stepped?.());
     })();
     owners.push({ wire, input, msgs, steps, asks, over });
   };
@@ -92,9 +99,33 @@ async function replay(name: Scenario): Promise<void> {
   // движок перевёл записанное: состояния сессии и концы ходов — те же, что в записи, у того же хозяина
   for (const [i, o] of owners.entries()) {
     const mine = events.filter((e) => e.at === "msg" && e.q === i + 1) as Array<Extract<(typeof events)[number], { at: "msg" }>>;
+    await reach(() => o.steps.filter((s) => s.seq !== undefined).length >= mine.length);
     expect(o.steps.flatMap((s) => s.state ?? [])).toEqual(mine.flatMap((e) => (e.state ? STATES[e.state]! : [])));
     expect(o.steps.filter((s) => s.ended)).toHaveLength(mine.filter((e) => e.type === "result").length);
   }
+  // куски настоящего вывода: строки записи по хозяевам, с номерами, как их дал бы держатель
+  const outs: number[] = [], ins: number[] = [], asked = new Map<string, { q: number; unit: number }>(), expected: typeof answers = [];
+  let at = 0;
+  for (const e of events) {
+    if (e.at === "attach") at++;
+    else if (e.at === "out") {
+      outs[at] = (outs[at] ?? 0) + 1;
+      if (e.line.type === "control_request") asked.set(e.line.request_id, { q: at + 1, unit: outs[at]! });
+    } else if (e.at === "in") {
+      ins[at] = (ins[at] ?? 0) + 1;
+      const a = e.line.type === "control_response" ? asked.get(e.line.response.request_id) : undefined;
+      // ответ уходит тому же хозяину, что получил кусок запроса: подключившийся хозяин куска не видел
+      if (a && a.q === at + 1) expected.push({ ...a, seq: ins[at]! });
+    }
+  }
+  for (const [i, o] of owners.entries()) {
+    const mine = events.filter((e) => e.at === "msg" && e.q === i + 1);
+    // каждое сообщение SDK движок связал со своим куском, и каждый кусок — и служебный, без сообщения — назван обработанным
+    expect(o.steps.filter((s) => s.seq !== undefined), "шагов с номером куска — сколько сообщений SDK").toHaveLength(mine.length);
+    expect(Math.max(0, ...o.steps.map((s) => s.upto ?? 0)), "обработано по последний кусок").toBe(outs[i] ?? 0);
+  }
+  // строку ответа на запрос процесса движок узнал на настоящей строке SDK
+  expect(answers).toEqual(expected);
   for (const o of owners) o.wire.close();
   player.exit();
   await Promise.all(owners.map((o) => o.over));

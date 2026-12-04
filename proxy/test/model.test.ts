@@ -99,14 +99,19 @@ describe("вызов модели", () => {
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S2, account: B, status: 200 }, { serial: S1, account: A, status: 200 }]);
   });
 
-  it("обрыв канала с Host идущий вызов не рвёт, следующий идёт по последнему снимку", async () => {
+  // эталон перехода потока 7, дизайн host-s7 «Вызов переживает Host». чьё: совет потока 7, круг 2 — провайдер принял вызов, Host оборван,
+  // и только потом ответ: клиент получает ответ на тот же вызов, без повтора
+  it("обрыв канала с Host идущий вызов не рвёт и не повторяет, следующий идёт по последнему снимку", async () => {
     const { s, host, secret } = await model([rung(A)]);
     const res = ask(s, secret);
     const q = await sent(s, 0);
     host.drop();
     await until(() => s.journal.some((l) => l.msg === "channel" && /канал закрыт/.test(l.why ?? "")), "посредник увидел обрыв канала");
+    // обрыв принятый вызов не снял и второй раз к провайдеру не послал
+    expect([s.provider.seen.length, q.closed]).toEqual([1, false]);
     q.res.writeHead(200, { "content-type": "application/json" }).end('{"ok":1}');
     expect(await (await res).text()).toBe('{"ok":1}');
+    expect(s.provider.seen).toHaveLength(1);
     const next = ask(s, secret);
     await reply(s, 1);
     expect((await next).status).toBe(200);

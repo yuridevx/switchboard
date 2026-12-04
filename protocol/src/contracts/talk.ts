@@ -66,7 +66,7 @@ export const ToolRecord = z.object({
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
 /** Событие разговора — не реплика. У каждого вида what своя форма: поля чужого вида в отметке не стоят. */
-export const MARKS = ["compact", "open", "clear", "answer"] as const;
+export const MARKS = ["compact", "open", "clear", "answer", "dropped"] as const;
 const Mark = { ...Base, kind: z.literal("mark") };
 /** Сжатие: text — сводка, size — контекст после сжатия, токены. */
 export const CompactMark = z.object({ ...Mark, what: z.literal("compact"), text: z.string().optional(), size: z.number().optional() });
@@ -83,7 +83,12 @@ export const AnswerMark = z.object({
   ...Mark, what: z.literal("answer"), id: z.string(), by: z.string().optional(),
   asked: z.object({ q: z.unknown(), answer: z.unknown().optional(), via: z.literal("push").optional() }),
 });
-export const MarkRecord = z.discriminatedUnion("what", [CompactMark, OpenMark, ClearMark, AnswerMark]);
+/** Принятое сообщение снято с очереди ввода и записью «входящее» не стало: id — его номер, from — кто отправил, text — его слова,
+ *  why — причина словами (отдано процессу, а он вышел, не взяв его в ход: исход неизвестен). Отправителю было отвечено «принято» —
+ *  отметка оставляет след в истории: что пропало и что можно отправить снова. Пишет только ядро Host — когда снимает сообщение очереди
+ *  ввода, чей исход неизвестен; причина — словами, закрытого списка нет. */
+export const DroppedMark = z.object({ ...Mark, what: z.literal("dropped"), id: z.string(), from: z.string().optional(), text: z.string(), why: z.string() });
+export const MarkRecord = z.discriminatedUnion("what", [CompactMark, OpenMark, ClearMark, AnswerMark, DroppedMark]);
 
 export const TalkRecord = z.discriminatedUnion("kind", [InRecord, OutRecord, ToolRecord, EndRecord, MarkRecord]);
 export type TalkRecord = z.infer<typeof TalkRecord>;

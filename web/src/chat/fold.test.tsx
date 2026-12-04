@@ -171,6 +171,9 @@ describe("отметки разговора", () => {
   it("очистка скрывает всё до себя; сжатие — сводка с размером контекста после; перевод на другой харнес — строкой", () => {
     const cleared = feed(say("Первый", T), reply([text("Ответ")], T), done(T, 1000), { kind: "mark", what: "clear", at: T }, say("Заново", T));
     expect(cleared.rows).toMatchObject([{ k: "sys", text: "Разговор очищен" }, { k: "me", text: "Заново" }]);
+    // чьё: тикет pmx6r0757-65 — принятое сообщение, не дошедшее до сессии, видно в ленте своими словами
+    const dropped = feed({ kind: "mark", what: "dropped", id: "m-1", from: "pult~yuri@example.com", text: "сделай срез", why: "исход неизвестен", at: T });
+    expect(dropped.rows).toMatchObject([{ k: "ban", tone: "wait", title: "Сообщение не дошло до сессии", body: "сделай срез" }]);
     const compact = feed(say("Первый", T), { t: "status", compacting: true }, { kind: "mark", what: "compact", text: "Сделано: шапка.", size: 12_000, at: T });
     expect(compact.rows.at(-1)).toMatchObject({ k: "sum", stats: "контекст сжат · → 12 тыс", text: "Сделано: шапка." });
     expect(compact.compacting).toBe(false);

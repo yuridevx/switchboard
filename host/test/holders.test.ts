@@ -76,8 +76,8 @@ const wire = async (): Promise<Wire> => {
   return w;
 };
 /** Клиент у держателя теста; что он отдал в stdout — в out. */
-const client = (file: HoldFile, o: { clock?: FakeClock; cursor?: { start: number; seen: number } } = {}) => {
-  const h = new Hold(file.id, Promise.resolve(file), o.clock ?? new FakeClock(), o.cursor);
+const client = (file: HoldFile, o: { clock?: FakeClock; cursor?: { start: number; seen: number }; reap?: boolean } = {}) => {
+  const h = new Hold(file.id, Promise.resolve(file), o.clock ?? new FakeClock(), o.cursor, o.reap);
   holds.push(h);
   const out: string[] = [];
   const units: Array<[number, string]> = [];
@@ -171,7 +171,7 @@ describe("клиент держателя: ключ, приветствие, в�
 });
 
 describe("клиент держателя: вывод, подтверждения, выход", () => {
-  it("куски идут в stdout и в отвод по порядку с номерами; подтверждение — накопительно, по мере отдачи", async () => {
+  it("куски идут в отвод и в stdout по порядку с номерами; подтверждает хозяин — накопительно, сам клиент взятое не подтверждает", async () => {
     const w = await wire();
     const { h, out, units } = client(w.file);
     await until(() => w.got.length === 1, "ключ у держателя");
@@ -179,8 +179,26 @@ describe("клиент держателя: вывод, подтверждени�
     await h.hello;
     w.unit(1, '{"n":1}\n');
     w.unit(2, '{"n":2}\n');
-    await until(() => w.got.length === 3, "подтверждения у держателя");
-    expect([out.join(""), units, w.said().slice(1)]).toEqual(['{"n":1}\n{"n":2}\n', [[1, '{"n":1}\n'], [2, '{"n":2}\n']], [`${F.ack}1`, `${F.ack}2`]]);
+    w.unit(3, '{"n":3}\n');
+    await until(() => units.length === 3, "куски у хозяина");
+    // хозяин сохранил первые два: подтверждение одно, накопительное; третий ждёт
+    h.ack(2);
+    await until(() => w.got.length === 2, "подтверждение у держателя");
+    expect([out.join(""), units, w.said().slice(1)]).toEqual(['{"n":1}\n{"n":2}\n{"n":3}\n', [[1, '{"n":1}\n'], [2, '{"n":2}\n'], [3, '{"n":3}\n']], [`${F.ack}2`]]);
+  });
+
+  it("отвод вернул false — кусок в stdout не идёт", async () => {
+    const w = await wire();
+    const { h, out, units } = client(w.file);
+    const tap = h.onUnit;
+    h.onUnit = (seq, bytes) => (tap(seq, bytes), seq === 1 ? false : undefined);
+    await until(() => w.got.length === 1, "ключ у держателя");
+    w.greet();
+    await h.hello;
+    w.unit(1, "мимо\n");
+    w.unit(2, "в stdout\n");
+    await until(() => units.length === 2, "куски у хозяина");
+    expect(out.join("")).toBe("в stdout\n");
   });
 
   it("курсор хозяина больше подтверждённого держателем: повтор не обрабатывается заново, подтверждение — как только пришёл кусок с номером курсора", async () => {
@@ -196,6 +214,8 @@ describe("клиент держателя: вывод, подтверждени�
     expect(w.said().at(-1)).toBe(F.kill);
     w.unit(3, "три\n");
     w.unit(4, "четыре\n");
+    await until(() => out.length === 1, "новый кусок у хозяина");
+    h.ack(4);
     await until(() => w.got.length === 4, "подтверждения у держателя");
     expect([out.join(""), w.said().slice(2)]).toEqual(["четыре\n", [`${F.ack}3`, `${F.ack}4`]]);
   });
@@ -219,6 +239,24 @@ describe("клиент держателя: вывод, подтверждени�
     expect([b.said().at(-1), gap.out]).toEqual([F.kill, []]);
   });
 
+  // чьё: замечание хозяйки клиента к тикету pmx6r0757-65 — снятие процесса без сессии не судит приветствие курсором
+  it("процесс взят, чтобы снять: держатель уже подтверждал вывод, курсора нет — не lost; куски не разбираются, выход приходит с номером и ждёт подтверждения", async () => {
+    const w = await wire();
+    const { h, out, units } = client(w.file, { reap: true });
+    await until(() => w.got.length === 1, "ключ у держателя");
+    w.greet({ acked: 5 });
+    await h.hello;
+    h.destroy();
+    await until(() => w.got.length === 2, "«убей» у держателя");
+    w.unit(6, "хвост\n");
+    w.exit({ seq: 7, code: null, signal: "SIGKILL", stderr: "", left: 0 });
+    expect(await h.exited).toMatchObject({ signal: "SIGKILL", seq: 7 });
+    expect([out, units, w.closed]).toEqual([[], [], false]);
+    h.ack(7);
+    await until(() => w.closed, "соединение закрыто хозяином");
+    expect(w.said().slice(1)).toEqual([F.kill, `${F.ack}7`]);
+  });
+
   it("выход — последняя нумерованная единица: соединение живёт до подтверждения его номера; слово держателя и остаток группы — в выходе", async () => {
     const w = await wire();
     const { h, out } = client(w.file);
@@ -227,9 +265,12 @@ describe("клиент держателя: вывод, подтверждени�
     await h.hello;
     w.unit(1, "строка\n");
     w.exit({ seq: 2, code: null, signal: "SIGKILL", stderr: "конец", word: "too_large", left: 3 });
-    expect(await h.exited).toEqual({ code: null, signal: "SIGKILL", stderr: "конец", word: "too_large", left: 3 });
+    expect(await h.exited).toEqual({ code: null, signal: "SIGKILL", stderr: "конец", word: "too_large", left: 3, seq: 2 });
+    expect(w.closed, "выход не подтверждён — соединение живёт").toBe(false);
+    // хозяин сохранил выход: подтверждает его номер — соединение закрыто
+    h.ack(2);
     await until(() => w.closed, "соединение закрыто хозяином");
-    expect([out.join(""), w.said().slice(1)]).toEqual(["строка\n", [`${F.ack}1`, `${F.ack}2`]]);
+    expect([out.join(""), w.said().slice(1)]).toEqual(["строка\n", [`${F.ack}2`]]);
   });
 });
 

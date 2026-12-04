@@ -558,8 +558,9 @@ describe("индекс записей разговора", () => {
     expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([7, 8, 9, 10, 11, 12].map((seq) => [id, seq]));
   });
 
-  // эталон (д): Host упал между записью входящего в файл и снятием его строки ввода — чьё: тикет
-  it("входящее, найденное в хвосте файла, снимает свою строку ввода: второй раз записью оно не станет", async () => {
+  // эталон (д): Host упал между записью входящего в файл и операцией базы — чьё: тикет pmx6r0757-65, пункт 5: достройка восстанавливает
+  // только указатели; строку ввода снимает операция с курсором, когда кусок вывода придёт снова, — запись он узнает по источнику
+  it("входящее, найденное в хвосте файла: достройка ставит указатель с источником записи, строку ввода не трогает", async () => {
     const { s, id, serial } = await turned();
     const first = talk(s)[0]!;
     s.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
@@ -567,9 +568,12 @@ describe("индекс записей разговора", () => {
     const uuid = ((await s.request("message", { to: CS, text: "ещё" })).result as { uuid: string }).uuid;
     expect(s.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
     const file = dayFile(s);
-    const next = await swap(s, () => appendFileSync(file, JSON.stringify({ ...first, seq: 7, id: uuid, text: "ещё" }) + "\n"));
-    expect(next.kernel.disk.inputs(serial)).toEqual([]);
+    const src = { start: 1_796_300_000_000, seq: 99, i: 0 };
+    const next = await swap(s, () => appendFileSync(file, JSON.stringify({ ...first, seq: 7, id: uuid, text: "ещё", src }) + "\n"));
+    expect(next.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
     expect(next.kernel.talk.find(id, uuid)).toBe(7);
+    expect(next.kernel.talk.from(id, src)).toMatchObject({ seq: 7, id: uuid });
+    expect(next.kernel.talk.from(id, { ...src, i: 1 })).toBeUndefined();
     expect(next.kernel.sessions.get(CS)!.rec.seq).toBe(7);
   });
 });

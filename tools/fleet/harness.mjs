@@ -587,11 +587,24 @@ export function kit(o) {
     return p;
   }
 
+  /* --- соединения страницы --- */
+  /** Кадр пришёл: ожидания перечитывают сразу. */
+  const wake = () => (frames++, [...waiters].forEach((w) => w.res()));
+  const feeds = [];
+  /** Своё соединение страницы рядом с соединением картины — ещё одна открытая страница того же устройства. frames — его кадры по порядку прихода;
+   *  каждый кадр будит ожидания проверки. Первый кадр — снимок картины: до него соединение флотом не принято, кадров «изменилось» оно не получит.
+   *  close() закрывает соединение; незакрытое закрывает уборка. */
+  function feed() {
+    const got = [];
+    const l = o.transport.open("page", { onFrame: (f) => (got.push(f), wake()) });
+    feeds.push(l);
+    return { frames: got, close: () => l.close() };
+  }
+
   /* --- начало и конец --- */
   /** Соединение картины: первый кадр — снимок. Человеку проверки нельзя быть на связи (away) — картины нет, строки читаются запросом. */
   async function ready() {
     if (o.away) return;
-    const wake = () => (frames++, [...waiters].forEach((w) => w.res()));
     link = o.transport.open("page", { onFrame: (f) => {
       const r = applyFrame(picture, f);
       // негодный кадр картины: картина прежняя, отказ — в журнал проверки
@@ -636,6 +649,7 @@ export function kit(o) {
   /** Уборка: сначала сессии и прочее своё, потом папки — процессы сессий к тому времени папки отпустили. */
   async function cleanup() {
     clock.clearTimeout(timer);
+    for (const l of feeds) l.close();
     // окна со своим профилем — каждое свой браузер: закрытие уносит и его временный профиль
     for (const ctx of profiles.splice(0)) await ctx.close().catch(() => {});
     await browser?.close().catch(() => {});
@@ -658,7 +672,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

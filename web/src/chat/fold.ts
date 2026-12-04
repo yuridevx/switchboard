@@ -205,6 +205,8 @@ function mark(w: Work, r: Rec<"mark">) {
     if (r.text) push(w, { k: "sum", stats, text: r.text });
     else push(w, { k: "sys", icon: "archive", text: stats });
   } else if (r.what === "clear") push(w, { k: "sys", icon: "rotate-ccw", text: "Разговор очищен" });
+  // принятое сообщение снято с очереди и до сессии не дошло: что пропало — словами отправителя, его можно отправить снова
+  else if (r.what === "dropped") ban(w, "wait", "Сообщение не дошло до сессии", r.text, "triangle-alert");
   else if (r.what === "open") {
     // копия: её разговор начинается отметкой — откуда он взят; место в исходном разговоре записей этого не скрывает
     if (r.from) push(w, { k: "sys", icon: "git-branch", text: r.text || "Копия разговора" });

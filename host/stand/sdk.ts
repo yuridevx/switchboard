@@ -100,10 +100,10 @@ export class FakeQuery {
         if (m.matcher && !new RegExp(`^(${m.matcher})$`).test(String(x.input.tool_name ?? ""))) continue;
         for (const h of m.hooks) out.push(await h(x.input, x.toolUseID, { signal: new AbortController().signal }));
       }
-      this.write({ $: "hook_result", id: x.id, result: out });
+      this.write({ type: "control_response", response: { request_id: x.id }, $: "hook_result", id: x.id, result: out });
     } else if (x.$ === "elicit") {
       const r = await o.onElicitation!(x.request, { signal: new AbortController().signal, requestId: x.id });
-      this.write({ $: "elicit_result", id: x.id, result: r });
+      this.write({ type: "control_response", response: { request_id: x.id }, $: "elicit_result", id: x.id, result: r });
     }
   }
 
@@ -112,7 +112,7 @@ export class FakeQuery {
     this.asking.set(x.toolUseID, abort);
     const r = await this.options.canUseTool!(x.tool, x.input, { ...x.opts, signal: abort.signal, toolUseID: x.toolUseID } as never);
     this.asking.delete(x.toolUseID);
-    this.write({ $: "permission", toolUseID: x.toolUseID, result: r });
+    this.write({ type: "control_response", response: { request_id: x.toolUseID }, $: "permission", toolUseID: x.toolUseID, result: r });
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<any, void> {

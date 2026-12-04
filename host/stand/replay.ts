@@ -6,16 +6,27 @@ import { PassThrough, Writable } from "node:stream";
 import type { Event } from "./recorded.ts";
 import { lineReader } from "./wire.ts";
 
-/** Процесс глазами SDK, как у держателя Host: kill SDK не слышит. */
+/** Процесс глазами SDK, как у держателя Host: kill SDK не слышит. Строки вывода и ввода — с номерами, как куски держателя: вывод идёт
+ *  через отвод onUnit, строка ввода — через шлюз gate (SDK пишет строку ввода одной записью). */
 class Tap extends EventEmitter {
   stdout = new PassThrough();
   stdin: Writable;
   killed = false;
   exitCode: number | null = null;
+  onUnit: (seq: number, bytes: Uint8Array) => void | false = () => {};
+  gate: (seq: number, line: Uint8Array) => Promise<void> = async () => {};
+  /** сколько строк вывода отдано и сколько строк ввода принято */
+  out = 0;
+  in = 0;
   constructor(onLine: (x: Record<string, any>) => void) {
     super();
     const lines = lineReader(onLine);
-    this.stdin = new Writable({ write: (chunk, _enc, done) => (lines(chunk), done()), final: (done) => done() });
+    this.stdin = new Writable({ write: (chunk: Buffer, _enc, done) => void this.gate(++this.in, chunk).then(() => (lines(chunk), done()), done), final: (done) => done() });
+  }
+  /** Строка вывода процесса — следующим куском. */
+  say(line: string): void {
+    const bytes = Buffer.from(line);
+    if (this.onUnit(++this.out, bytes) !== false) this.stdout.write(bytes);
   }
   kill(): boolean {
     return false;
@@ -80,7 +91,7 @@ export class Replay {
       } else if (e.at === "out") {
         const own = e.line.type === "control_response" ? ids.get(e.line.response.request_id) : undefined;
         const line = own ? { ...e.line, response: { ...e.line.response, request_id: own } } : e.line;
-        this.taps.at(-1)!.stdout.write(JSON.stringify(line) + "\n");
+        this.taps.at(-1)!.say(JSON.stringify(line) + "\n");
       }
     }
   }
