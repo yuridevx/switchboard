@@ -750,7 +750,7 @@ export function createMock(o: MockOptions = {}) {
       const text = f.upto && gone?.kind === "in" && human ? gone.text : undefined;
       const changed = ["src/components/Header.tsx", "src/components/MenuButton.tsx", "src/styles/header.css"];
       const files = f.files ? { files: changed, plus: 41, minus: 17 } : {};
-      const out = { cut: gone ? all.length - all.indexOf(gone) : 0, ...(text ? { text } : {}), ...files };
+      const out = { gone: gone ? all.length - all.indexOf(gone) : 0, ...(text ? { text } : {}), ...files };
       if (f.dry) return out;
       live.delete(c);
       // записи остаются на своих местах: их скрывает отметка — «открыт до записи перед сообщением» или очистка
@@ -758,7 +758,7 @@ export function createMock(o: MockOptions = {}) {
       else emit(c, [{ kind: "mark", what: "open", harness: "claude", way: "own", upto: gone!.seq - 1, by: MY_ADDR, at: now(), text: `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${f.files ? ` · файлы возвращены: ${changed.length}` : ""}` }]);
       setRow(c, { state: "idle", doing: undefined, ask: null, cache: filled(f.upto ? 0.2 : 0.02, s.cache?.until, windowOf(s.spec)), last: now() });
       // просил человек со страницы, а не родитель: родителю — весть
-      news(c, f.upto ? `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${out.cut}${f.files ? ", файлы возвращены" : ""}.` : "Разговор очищен: начат заново.");
+      news(c, f.upto ? `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${out.gone}${f.files ? ", файлы возвращены" : ""}.` : "Разговор очищен: начат заново.");
       return out;
     },
     "session.call": (f) => {

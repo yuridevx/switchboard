@@ -53,8 +53,8 @@ describe("канал Host ↔ посредник: семь сообщений", 
       expect(takes(proxyCalled.payload, bad)).toBe(false);
   });
   it("proxy.seat: аккаунт, час ожидания или обрыв — по номеру сессии", () => {
-    for (const ok of [{ serial: S, account: A, why: "давление выше" }, { serial: S, wait: 9 }, { serial: S, account: B, cut: true }]) expect(takes(proxySeat.payload, ok)).toBe(true);
-    for (const bad of [{ account: A }, { serial: S, cut: false }, { serial: S, wait: "9" }]) expect(takes(proxySeat.payload, bad)).toBe(false);
+    for (const ok of [{ serial: S, account: A, why: "давление выше" }, { serial: S, wait: 9 }, { serial: S, account: B, broken: true }]) expect(takes(proxySeat.payload, ok)).toBe(true);
+    for (const bad of [{ account: A }, { serial: S, broken: false }, { serial: S, wait: "9" }]) expect(takes(proxySeat.payload, bad)).toBe(false);
   });
   it("proxy.probe: имя запуска, секрет и аккаунт", () => {
     expect(takes(proxyProbe.payload, { run: R, secret: `${R}.c2lnbg`, account: A })).toBe(true);

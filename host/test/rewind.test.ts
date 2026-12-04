@@ -35,7 +35,7 @@ describe("откат разговора", () => {
     const { q } = await st.open("site");
     withTalk(st, SIX);
     const r = await st.request("session.rewind", { to: CS, upto: "h2", dry: true }, PULT);
-    expect(r.result).toEqual({ cut: 4, text: "Теперь подвал" });
+    expect(r.result).toEqual({ gone: 4, text: "Теперь подвал" });
     expect(st.sdk.of(CS)).toHaveLength(1);
     expect(q.calls.filter((c) => c.name === "rewindFiles" || c.name === "interrupt" || c.name === "close")).toEqual([]);
   });
@@ -47,7 +47,7 @@ describe("откат разговора", () => {
     withTalk(st, SIX);
     await st.request("session.watch", { to: CS }, PULT);
     const r = await st.request("session.rewind", { to: CS, upto: "h2" }, PULT);
-    expect(r.result).toEqual({ cut: 4, text: "Теперь подвал" });
+    expect(r.result).toEqual({ gone: 4, text: "Теперь подвал" });
     // то же окно: позывной и разговор те же, процесс — новый, запущен с обрезкой
     expect(st.kernel.sessions.get(CS)).toBe(s);
     expect(st.sdk.of(CS)).toHaveLength(2);
@@ -84,7 +84,7 @@ describe("откат разговора", () => {
     (q as any).rewindFiles = async (...args: unknown[]) => (q.calls.push({ name: "rewindFiles", args }), { canRewind: true, filesChanged: ["/w/a.ts", "/w/b.ts", "/w/c.css"], insertions: 41, deletions: 17 });
     await st.request("session.watch", { to: CS }, PULT);
     const r = await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT);
-    expect(r.result).toMatchObject({ cut: 4, files: ["/w/a.ts", "/w/b.ts", "/w/c.css"], plus: 41, minus: 17 });
+    expect(r.result).toMatchObject({ gone: 4, files: ["/w/a.ts", "/w/b.ts", "/w/c.css"], plus: 41, minus: 17 });
     const order = q.calls.map((c) => (c.name === "rewindFiles" ? `files:${(c.args[1] as any).dryRun}` : c.name)).filter((n) => n.startsWith("files") || n === "close");
     expect(order).toEqual(["files:true", "files:false", "close"]);
     expect(q.calls.find((c) => c.name === "rewindFiles")!.args[0]).toBe("h2");
@@ -98,7 +98,7 @@ describe("откат разговора", () => {
     withTalk(st, SIX);
     (q as any).rewindFiles = async () => ({ canRewind: false, error: "no checkpoint" });
     // показ называет причину и не отказывает: разговор откатить можно и без файлов
-    expect((await st.request("session.rewind", { to: CS, upto: "h2", files: true, dry: true }, PULT)).result).toEqual({ cut: 4, text: "Теперь подвал", nofiles: "no checkpoint" });
+    expect((await st.request("session.rewind", { to: CS, upto: "h2", files: true, dry: true }, PULT)).result).toEqual({ gone: 4, text: "Теперь подвал", nofiles: "no checkpoint" });
     expect(await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint" });
     expect(st.sdk.of(CS)).toHaveLength(1);
     expect(q.closed).toBe(false);
@@ -136,7 +136,7 @@ describe("откат разговора", () => {
     const { proc, s } = await st.open("site");
     withTalk(st, SIX);
     await st.request("session.watch", { to: CS }, PULT);
-    expect((await st.request("session.rewind", { to: CS }, PULT)).result).toEqual({ cut: 6 });
+    expect((await st.request("session.rewind", { to: CS }, PULT)).result).toEqual({ gone: 6 });
     await until(() => proc.inputs.some((i) => i.message.content === "/clear"), "ввод /clear");
     expect(st.sdk.of(CS)).toHaveLength(1);
     // процесс после /clear называет новый разговор в init — ядро пишет отметку; событие сброса от SDK о том же разговоре второй отметки не даёт

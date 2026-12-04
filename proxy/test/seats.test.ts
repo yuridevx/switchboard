@@ -38,7 +38,7 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }, { serial: S1, account: A, why: "контроллер: давление выше" }]);
   });
 
-  it("«все сюда»: идущий вызов оборван, место — с пометкой cut; повтор идёт на названный аккаунт, и контроллер сессию с него не уводит", async () => {
+  it("«все сюда»: идущий вызов оборван, место — с пометкой broken; повтор идёт на названный аккаунт, и контроллер сессию с него не уводит", async () => {
     const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     expect(await call(s, secret)).toBe(B);
     const cut = ask(s, secret).then((r) => r.status, () => "оборван");
@@ -50,7 +50,7 @@ describe("рассадка", () => {
     await until(() => flying.closed, "вызов у провайдера снят");
     expect(await call(s, secret)).toBe(A);
     await until(() => frames(host, "proxy.called").length === 3, "итоги трёх вызовов");
-    expect(frames(host, "proxy.seat").slice(1)).toEqual([{ serial: S1, account: A, why: "все сюда", cut: true, held: true }]);
+    expect(frames(host, "proxy.seat").slice(1)).toEqual([{ serial: S1, account: A, why: "все сюда", broken: true, held: true }]);
     expect(frames(host, "proxy.called")[1]).toMatchObject({ serial: S1, account: B, status: 499 });
   });
 

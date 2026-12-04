@@ -55,10 +55,10 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
   }
 
   /** Сессия посажена или переведена: место, кадр и строка журнала с причиной. */
-  function move(s: ProxySession, to: string, why: string, extra: { held?: true; cut?: true } = {}): void {
+  function move(s: ProxySession, to: string, why: string, extra: { held?: true; broken?: true } = {}): void {
     const from = all.get(s.serial)?.account;
     all.set(s.serial, { account: to, at: o.now(), ...(extra.held ? { held: true } : {}) });
-    say({ serial: s.serial, account: to, why, ...(extra.cut ? { cut: true } : {}), ...(extra.held ? { held: true } : {}) });
+    say({ serial: s.serial, account: to, why, ...(extra.broken ? { broken: true } : {}), ...(extra.held ? { held: true } : {}) });
     o.log.info(from && from !== to ? "account.moved" : "account.seated", { callsign: s.callsign, account: to, ...(from && from !== to ? { from } : {}), why: `${s.callsign}: ${from && from !== to ? `${from} → ` : ""}${to} · ${why}` });
   }
 
@@ -166,8 +166,8 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         const pulled = rungs.map((r) => r.account).filter((n) => pullOf(n) > seat.at && openTo(rungs, n)).sort((x, y) => pullOf(y) - pullOf(x))[0];
         // нажали на её же аккаунте: место то же, но теперь её держит человек — Host узнаёт это кадром
         if (pulled === seat.account) (Object.assign(seat, { at: t, held: true }), say({ serial: s.serial, account: pulled, held: true, why: "все сюда" }));
-        else if (pulled) move(s, pulled, "все сюда", { held: true, ...(cut(s.serial) ? { cut: true } : {}) });
-        else if (ladder.accounts.find((a) => a.name === seat.account)?.channels[channel]?.mode === "off" && cut(s.serial)) say({ serial: s.serial, cut: true, why: "канал выключен" });
+        else if (pulled) move(s, pulled, "все сюда", { held: true, ...(cut(s.serial) ? { broken: true } : {}) });
+        else if (ladder.accounts.find((a) => a.name === seat.account)?.channels[channel]?.mode === "off" && cut(s.serial)) say({ serial: s.serial, broken: true, why: "канал выключен" });
       }
     },
   };
