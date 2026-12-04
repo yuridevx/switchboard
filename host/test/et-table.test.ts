@@ -45,7 +45,8 @@ const TABLE: Record<State, Record<Event, Out | null>> = {
     restart: { state: "starting", spawns: 0 },
     rewind: { state: "starting", spawns: 0, word: "stopped" },
     remove: { state: "gone", spawns: 0 },
-    edit: { state: "starting", spawns: 0, later: false },
+    // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода (hostcore-sessions-9)
+    edit: { state: "starting", spawns: 0, later: true },
     ready: { state: "idle", spawns: 0 },
     // состояние, названное до готовности, сессия берёт при готовности
     turn: { state: "starting", spawns: 0 },
@@ -80,7 +81,8 @@ const TABLE: Record<State, Record<Event, Out | null>> = {
     os_stop: { state: "stopped", spawns: 0, stopped: false },
   },
   stopping: {
-    start: { state: "stopped", spawns: 0, stopped: true, step: "limit" },
+    // желаемое записано: процесс доснимается и поднимается снова (до перестройки запуск у снимаемой сессии молча терялся)
+    start: { state: "idle", spawns: 1, stopped: false, step: "limit" },
     stop: { state: "stopped", spawns: 0, stopped: true, step: "limit" },
     restart: { state: "stopped", spawns: 0, stopped: true, step: "limit" },
     rewind: { state: "stopped", spawns: 0, word: "stopped", step: "limit" },
@@ -185,8 +187,8 @@ describe("эталон таблицы переходов сессии (чьё: �
           proc().play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
         }
         if (out.step === "limit") {
-          // запрос, который снятия не ждёт, отвечает до предела; остановка и удаление — после него
-          if (reply && event !== "stop" && event !== "remove") await reply;
+          // запрос, который снятия не ждёт, отвечает до предела; остановка, удаление и запуск — после него
+          if (reply && event !== "stop" && event !== "remove" && event !== "start") await reply;
           await st.clock.due(30_000);
         }
         // вторая попытка после сбоя до готовности — обычный процесс: отвечает на initialize сам

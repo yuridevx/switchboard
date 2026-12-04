@@ -41,7 +41,7 @@ export class Held2 implements HeldWire {
   /** Запись о процессе по договору. */
   get file(): ProcRecord {
     const p = this.p;
-    return { id: p.serial, owner: "host", proto: HOLD.proto, holder: p.pid + 100_000, pid: p.pid, start: this.start, boot: this.boot, port: p.port, key: p.key, programs: [] };
+    return { id: p.serial, owner: "host", proto: HOLD.proto, holder: p.pid + 100_000, pid: p.pid, start: this.start, boot: this.boot, port: p.port, key: p.key, programs: (p.program ? [{ ...p.program, path: p.command }] : []) as never };
   }
 
   private refuse(sock: net.Socket, word: keyof typeof HOLD_WORDS): void {
