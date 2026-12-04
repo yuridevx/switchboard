@@ -59,7 +59,7 @@ describe("рычаг «обрыв Host» у поддельного держат�
     holders.cut();
     expect([a.key, b.key].some((k) => keys.includes(k))).toBe(false);
     expect(old.records()).toEqual([]);
-    await expect(old.spawn({ id: "c@laptop", command: "claude", args: [] })).rejects.toThrow("оборван");
+    await expect(old.spawn({ id: "c@laptop", program: { name: "claude", version: "1" }, command: "claude", args: [] })).rejects.toThrow("оборван");
     expect(holders.view().records().map((r) => r.id)).toEqual(["a@laptop", serialOf("b@laptop")]);
     expect(holders.spawns).toEqual([]);
   });
@@ -137,7 +137,7 @@ describe("рычаг «перезагрузка»", () => {
     let refused = false;
     dead.on("error", () => ((refused = true), signal()));
     await until(() => refused, "порт снятого держателя закрыт");
-    await holders.spawn({ id: B, command: "claude", args: [] });
+    await holders.spawn({ id: B, program: { name: "claude", version: "1" }, command: "claude", args: [] });
     expect(holders.files().map((f) => [f.id, f.pid])).toEqual([[B, holders.procs.get(B)!.pid], ["a@laptop", a.pid]]);
     expect(holders.procs.get(B)!.pid).not.toBe(b.pid);
   });

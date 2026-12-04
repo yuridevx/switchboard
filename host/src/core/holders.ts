@@ -15,7 +15,8 @@ export type HoldFile = ProcRecord;
 /** Запись procs/ глазами ядра. file — держатель этой загрузки и этого протокола: к нему подключаются. Иначе off: stale — запись прежней
  *  загрузки, её процесс мёртв; foreign — запись другого протокола или не по договору: процесс может быть жив, подключаться нельзя. */
 export type HoldSeen = { id: string; pid?: number; file?: HoldFile; off?: { word: "stale" | "foreign"; why: string } };
-export type HoldSpec = { id: string; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> };
+/** program — программа сессии: имя и версия; её файл — command. Держатель кладёт их в запись о процессе: по ней Keeper не удаляет папку программы. */
+export type HoldSpec = { id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> };
 export type HolderApi = { spawn(s: HoldSpec): Promise<HoldFile>; records(): HoldSeen[] };
 /** Выход процесса: кадр держателя или слова о том, что держателя нет. word — слово отказа держателя или договора; left — сколько процессов
  *  осталось в группе ОС после снятия. */
@@ -283,7 +284,7 @@ export function realHolders(home: string, bin: string | undefined, boot: string 
     spawn(s) {
       if (!bin) return Promise.reject(new Error("нет SB_HOLDER — файла держателя"));
       return new Promise((resolve, reject) => {
-        const args = ["hold", "--id", s.id, "--owner", "host", "--cwd", s.cwd ?? home, "--", s.command, ...s.args];
+        const args = ["hold", "--id", s.id, "--owner", "host", "--cwd", s.cwd ?? home, "--program", `${s.program.name},${s.program.version},${s.command}`, "--", s.command, ...s.args];
         const child = spawn(bin, args, { env: { ...s.env, SB_HOME: home }, stdio: ["ignore", "pipe", "pipe"], detached: true, windowsHide: true });
         let out = "";
         let err = "";

@@ -1,0 +1,141 @@
+// Эталоны лестницы аккаунтов: её считает служба ключей — одним ответом по всем аккаунтам, каналам и проектам.
+// Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
+import { appliedFleet } from "../../test/factory.ts";
+import { type Stand, stand } from "../../test/stand.ts";
+import { lead } from "./keys/contract.ts";
+
+afterEach(() => vi.useRealTimers());
+
+const HOUR = 3_600_000;
+const A = "owl@example.com", B = "fox@example.com";
+/** Часы теста: час, на который считается лестница. */
+const T = Math.floor(Date.now() / HOUR) * HOUR + 48 * HOUR;
+const clock = (t = T) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(t); };
+const good = (r: Reply): Ladder => { expect(r).toMatchObject({ ok: true }); return r.result as Ladder; };
+async function accounts(s: Stand, names = [A, B]) {
+  for (const n of names) expect(await s.ask("keys.set", { name: n, protocol: "claude", value: `sk-ant-oat01-${n}-aaaa` })).toMatchObject({ ok: true });
+}
+type Win = { name: string; used: number; resets?: number; at: number };
+const limits = (s: Stand, name: string, list: Win[], more: Record<string, unknown> = {}) => s.ask("keys.limits", { name, limits: list, ...more }, "klaptop");
+const ladder = async (s: Stand) => good(await s.ask("keys.ladder", {}, "klaptop"));
+const of = (l: Ladder, name: string): LadderAccount => l.accounts.find((a) => a.name === name)!;
+
+describe("лестница аккаунтов — служба ключей", () => {
+  // чьё: совет, условие Neon — seenAt, pull и led в лестнице, одним ответом по всем каналам и проектам
+  it("1 · лестница — только машине; аккаунт без окон: флот ответа не видел (seenAt 0), каналы его вида открыты, давление нетронутой недели — 1", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    await s.ask("keys.set", { name: "router", protocol: "anthropic", value: "sk-router", base: "https://api.example.com" });
+    expect(await s.ask("keys.ladder", {}, "kyura1")).toMatchObject({ ok: false });
+    expect(await ladder(s)).toEqual({ at: T, routes: [], accounts: [{ name: A, kind: "claude", tail: "aaaa", ok: true, seenAt: 0, channels: { fable: { mode: "auto", pressure: 0.5, }, other: { mode: "auto", pressure: 1, behind: true } } }] });
+  });
+
+  it("2 · канал закрыт до часа сброса — until равен этому часу; окно без часа сброса — until 0; seenAt — когда флот последний раз видел ответ аккаунта", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    await limits(s, A, [{ name: "seven_day", used: 0.4, resets: T + 90 * HOUR, at: T - 60_000 }, { name: "five_hour", used: 1, resets: T + 3 * HOUR, at: T - 30_000 }]);
+    const l = good(await limits(s, B, [{ name: "seven_day", used: 1, at: T - 10_000 }]));
+    expect(of(l, A)).toMatchObject({ seenAt: T - 30_000, channels: { fable: { until: T + 3 * HOUR }, other: { until: T + 3 * HOUR } } });
+    expect(of(l, B)).toMatchObject({ seenAt: T - 10_000, channels: { fable: { until: 0, pressure: 0 }, other: { until: 0, pressure: 0 } } });
+    // час сброса прошёл — канал снова открыт: лестница считается на час вопроса
+    vi.setSystemTime(T + 3 * HOUR + 1);
+    expect(of(await ladder(s), A).channels.other!.until).toBeUndefined();
+  });
+
+  // чьё: совет, условие Astra — лестница не называет открытым аккаунт, чей вход умер на текущей версии tail; на новой версии — снова открыт
+  it("3 · вход умер на версии A: аккаунт закрыт каналам и машинам уходит «ключи изменились»; значение сменили на B — ok снова true; отказ прежней версии новую не закрывает", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
+    const base = told();
+    const dead = of(good(await limits(s, A, [], { dead: { tail: "aaaa" } })), A);
+    expect(dead).toMatchObject({ ok: false, why: "вход не принят", tail: "aaaa", channels: { fable: { until: 0 }, other: { until: 0 } } });
+    expect(told()).toBe(base + 1);
+    expect(chooseAccount(ladderRungs(await ladder(s), "other")).account).toBe(B);
+    // второе сообщение о той же версии ничего не меняет
+    await limits(s, A, [], { dead: { tail: "aaaa" } });
+    expect(told()).toBe(base + 1);
+    await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new-bbbb" });
+    expect(of(await ladder(s), A)).toMatchObject({ ok: true, tail: "bbbb" });
+    expect(of(await ladder(s), A).channels.other!.until).toBeUndefined();
+    // опоздавший отказ прежней версии
+    expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa" } })), A).ok).toBe(true);
+  });
+
+  // чьё: совет, условие Neon — keys.limits несёт project при «вход умер»
+  it("4 · «вход умер» с проектом — событие правила account проекта: тикет с именем аккаунта; повтор о той же версии второго события не даёт", async () => {
+    const { s } = await appliedFleet({ project: "site", posts: { lead: { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" } }, on: [{ name: "account", title: "Вход аккаунта умер", to: "lead" }], kinds: [], places: [], tags: [] });
+    await accounts(s, [A]);
+    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
+    const before = (await tickets()).length;
+    good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site" } }));
+    good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site" } }));
+    const after = await tickets();
+    expect(after.length).toBe(before + 1);
+    expect(JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0])).toContain(`${A}: провайдер не принял вход аккаунта`);
+  });
+
+  // чьё: слово пользователя 3 дек. (живой случай: пробы обновляли неделю, пяти часов не называли) — правило перенесено из машины в службу
+  it("5 · успешный ответ (ok) без five_hour — выбор пяти часов снят; без ok запись «выбрано» остаётся", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    await limits(s, A, [{ name: "seven_day", used: 0.4, resets: T + 90 * HOUR, at: T - 60_000 }, { name: "five_hour", used: 1, resets: T + 3 * HOUR, at: T - 60_000 }]);
+    const kept = good(await limits(s, A, [{ name: "seven_day", used: 0.41, resets: T + 90 * HOUR, at: T - 30_000 }]));
+    expect(of(kept, A).channels.other!.until).toBe(T + 3 * HOUR);
+    const open = good(await limits(s, A, [{ name: "seven_day", used: 0.42, resets: T + 90 * HOUR, at: T - 10_000 }], { ok: true }));
+    expect(of(open, A).channels.other!.until).toBeUndefined();
+    const five = ((await s.ask("keys.list")).result as { keys: Array<{ limits?: Win[] }> }).keys[0]!.limits!.find((w) => w.name === "five_hour");
+    expect(five).toEqual({ name: "five_hour", used: 0, resets: T + 3 * HOUR, at: T - 10_000 });
+  });
+
+  it("6 · ручной порядок — rank у аккаунтов, которые ведёт человек; аккаунт под планом — led и без rank; «все сюда» и режим — в канале", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    await s.ask("keys.order", { names: [B, A] });
+    await lead(s.env, s.fleet, { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never }, A, true);
+    await s.ask("keys.set", { name: B, protocol: "claude", channels: { fable: { mode: "first", pull: true } } });
+    const l = await ladder(s);
+    expect(of(l, A).led).toBe(true);
+    expect(of(l, A).channels.other!.rank).toBeUndefined();
+    expect(of(l, B).led).toBeUndefined();
+    expect(of(l, B).channels).toMatchObject({ fable: { mode: "first", rank: 0, pull: T }, other: { mode: "auto", rank: 0 } });
+    expect(of(l, B).channels.other!.pull).toBeUndefined();
+  });
+
+  it("7 · отбор под проект: подключён к аккаунту — только он; к плану — только аккаунты под планом; без подключения и без проекта — любой", async () => {
+    clock();
+    const s = stand();
+    const C = "elk@example.com";
+    await accounts(s, [A, B, C]);
+    await lead(s.env, s.fleet, { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never }, C, true);
+    await s.ask("keys.route", { project: "site", accounts: [B] });
+    await s.ask("keys.route", { project: "plan", accounts: [], strategy: true });
+    const l = await ladder(s);
+    expect(l.routes).toEqual([{ project: "plan", accounts: [], strategy: true }, { project: "site", accounts: [B] }]);
+    const names = (project?: string) => ladderRungs(l, "other", project).map((r) => r.account);
+    expect(names("site")).toEqual([B]);
+    expect(names("plan")).toEqual([C]);
+    expect(names("other")).toEqual([C, A, B].sort());
+    expect(names()).toEqual([C, A, B].sort());
+    // канала чужого вида у аккаунтов Claude нет
+    expect(ladderRungs(l, "gemini")).toEqual([]);
+  });
+
+  it("8 · ответ keys.limits равен ответу keys.ladder на тот же час", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    await s.ask("keys.route", { project: "site", accounts: [B] });
+    const said = good(await limits(s, A, [{ name: "seven_day", used: 0.7, resets: T + 20 * HOUR, at: T - 1000 }, { name: "seven_day_overage_included", used: 1, resets: T + 20 * HOUR, at: T - 1000 }]));
+    expect(said).toEqual(await ladder(s));
+    expect(of(said, A).channels).toMatchObject({ fable: { until: T + 20 * HOUR }, other: { mode: "auto" } });
+    expect(of(said, A).channels.other!.until).toBeUndefined();
+  });
+});

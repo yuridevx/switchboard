@@ -168,7 +168,7 @@ export class FakeHolders implements HolderApi {
   /** подключения и кадры Host: attach, close_input, kill */
   ops: Array<Record<string, unknown>> = [];
   /** запуски держателей */
-  spawns: Array<{ id: string; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
+  spawns: Array<{ id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
   /** столько следующих spawn — процессы, которые не ответят на initialize */
   failInitNext = 0;
   /** метка нынешней загрузки: её несут записи новых держателей, с ней Host сверяет записи */
@@ -239,7 +239,7 @@ export class FakeHolders implements HolderApi {
   }
 
   /** Держатель сессии: запись — под её постоянным номером, тест находит процесс по позывному. */
-  async spawn(s: { id: string; cwd?: string; env?: Record<string, string | undefined>; command: string; args: string[] }): Promise<HoldFile> {
+  async spawn(s: { id: string; program: { name: string; version: string }; cwd?: string; env?: Record<string, string | undefined>; command: string; args: string[] }): Promise<HoldFile> {
     this.dead.delete(s.id);
     const id = this.who(s.id) ?? s.id;
     this.spawns.push({ ...s, id });

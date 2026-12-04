@@ -174,7 +174,7 @@ await check(async (t) => {
     let read;
     await t.wait("страница видит строку сессии", async () => (read = await rows())?.[0]?.tag === t.tag, () => `строк базы: ${JSON.stringify(read ?? null)}`);
     // чужие сессии — не автор сайта и не из его проекта: удаление и запрос к базе им отказаны, сайт цел.
-    // У каждого отказа своя чужая сессия и свой ход: после отказа настоящая модель следующий вызов не делает
+    // У каждого отказа своя чужая сессия и свой ход: отказ читается из записи результата вызова, конца хода проверка не ждёт
     for (const [name, input] of [["site_remove", { name: siteName }], ["site_db", { name: siteName, sql: "SELECT tag FROM live" }]]) {
       const stranger = await t.session({ name: "stranger-" + name.replace("_", "-") });
       const refusal = await stranger.refusal(tool("mcp__fleet__" + name, input));

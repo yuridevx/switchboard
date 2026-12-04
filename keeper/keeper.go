@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -192,6 +191,8 @@ type Keeper struct {
 	restart   bool   // запрошен перезапуск Host той же сборки
 	fell      bool   // Host вышел сам: актор поднимает его или называет сбой
 	rev       int64  // ревизия последнего плана, все части которого встали
+	selfWaits bool   // файл Keeper плана не встал не сбоем: его ждут от плана флота
+	late      int64  // ревизия плана, которому не хватает одного «готов» от запущенного Host: он скажет — она исполнена
 	selfPrint string // отпечаток своего кода: его называет часть keeper плана, чей файл — тот, которым Keeper работает
 	selfWhy   string // почему не встал файл Keeper из плана
 
@@ -316,9 +317,26 @@ func (k *Keeper) actor() {
 
 // execute — план целиком. План прежних полей: Host, затем подмена себя — последним шагом. План с частями: первым Keeper применяет себя —
 // подменил файл и вышел, остальное по тому же плану с диска доводит новый Keeper; потом остальные части. Свой файл не встал — остальные
-// части этот Keeper не трогает: их ведёт Keeper из плана. Ревизию Keeper называет исполненной, когда встали все части плана.
-// true — keeper подменил себя.
+// части этот Keeper не трогает: их ведёт Keeper из плана. Ревизию Keeper называет исполненной, когда встали все части плана: Host сказал
+// «готов» после предела ожидания — в тот же момент (said). В конце — чистка папок сборок и программ. true — keeper подменил себя.
 func (k *Keeper) execute(p plan) bool {
+	if k.run(p) {
+		return true
+	}
+	if k.ctx.Err() == nil {
+		k.prune(p)
+	}
+	return false
+}
+
+// run — исполнение плана без чистки; true — keeper подменил себя.
+func (k *Keeper) run(p plan) bool {
+	k.locked(func() {
+		k.late = 0
+		if p.parted() && p.part(wire.WireMachinePartKeeper) == nil {
+			k.selfWhy, k.selfWaits = "", false // план свой файл Keeper не называет: исход прежнего плана к нему не относится
+		}
+	})
 	saved := p
 	saved.Host.URL, saved.Keeper.URL = "", ""
 	b, _ := json.Marshal(saved)
@@ -345,32 +363,59 @@ func (k *Keeper) execute(p plan) bool {
 			}
 		})
 		if !stood || k.ctx.Err() != nil {
+			k.hostDown(p)
 			return false
 		}
 	}
-	done := true
 	for _, part := range p.Parts {
-		if part.Name != wire.WireMachinePartKeeper && part.Name != wire.WireMachinePartHost {
+		if foreign(part) {
 			k.fault("part_skipped", "part", part.Name, "why", "Keeper этой сборки такую часть не ведёт")
-			done = false
 		}
 	}
 	if hasHost {
-		done = k.applyHost(p, t) && done
+		k.applyHost(p, t)
 	}
 	if k.ctx.Err() != nil {
 		return false
 	}
-	if !p.parted() {
-		if k.selfUpdate(p.Build, p.Keeper) {
-			return true
+	if !p.parted() && k.selfUpdate(p.Build, p.Keeper) {
+		return true
+	}
+	// остальное встало; Host этой цели запущен: уже сказал «готов» — ревизия исполнена, ещё нет — её назовёт его «готов» (said).
+	// Решается под одним захватом: «готов» мог прийти после ответа applyHost
+	k.locked(func() {
+		x := &k.host
+		rest := k.selfWhy == "" && !slices.ContainsFunc(p.Parts, foreign)
+		runs := hasHost && x.h != nil && t.same(target{build: x.build, print: x.print, needs: x.needs})
+		switch {
+		case rest && (!hasHost || runs && x.state == stReady):
+			k.rev = p.Rev
+		case rest && runs && (x.state == stFailed || x.state == stStarted):
+			k.late = p.Rev
 		}
-		k.locked(func() { done = done && k.selfWhy == "" })
-	}
-	if done {
-		k.locked(func() { k.rev = p.Rev })
-	}
+	})
 	return false
+}
+
+// foreign — часть плана, которую Keeper этой сборки не ведёт.
+func foreign(part wire.WirePlanPart) bool {
+	return part.Name != wire.WireMachinePartKeeper && part.Name != wire.WireMachinePartHost
+}
+
+// hostDown — свой файл Keeper из плана не встал, и остальные части этот Keeper не трогает: Host при этом не работает — строка с причиной
+// в журналах машины и флота. Чинит агент: новое назначение или файл Keeper.
+func (k *Keeper) hostDown(p plan) {
+	var why string
+	k.locked(func() {
+		if k.host.h == nil && k.selfWhy != "" && !k.selfWaits {
+			why = "Host не поднят: файл Keeper плана не встал — " + k.selfWhy
+		}
+	})
+	if why == "" || k.ctx.Err() != nil {
+		return
+	}
+	k.fault("host_down", "build", p.Build, "why", why)
+	k.ledger("host.failed", fmt.Sprintf("Host %d — %s", p.Build, why), map[string]any{"build": p.Build})
 }
 
 func (k *Keeper) hostDir() string  { return filepath.Join(k.home, "host") }
@@ -421,7 +466,6 @@ func (k *Keeper) applyHost(p plan, t target) bool {
 		k.note("host_updated", "from", old, "to", t.build)
 		k.ledger("host.updated", fmt.Sprintf("Host %d → %d", old, t.build), map[string]any{"from": old, "to": t.build})
 	}
-	k.prune(strconv.Itoa(t.build), strconv.Itoa(old))
 	return k.stands(t)
 }
 
@@ -491,18 +535,18 @@ func (k *Keeper) chain(by string, t target) bool {
 	} else {
 		dir, err = k.installed(build)
 	}
-	if err == errNoLink && by == byPlan { // план с диска: сборки на диске нет, ссылки в нём нет — это не сбой, сборку принесёт план флота
+	var progs map[string]string
+	if err == nil {
+		progs, err = k.programs(t)
+	}
+	if err == errNoLink && by == byPlan { // сборки или программы нет на диске, ссылку взять неоткуда — это не сбой: её принесёт план флота
 		k.locked(func() {
 			if k.host.h == nil {
 				k.move(stNone)
 			}
 		})
-		k.note("plan_waits", "build", build, "why", "сборки нет на диске, ссылки в плане нет — жду план флота")
+		k.note("plan_waits", "build", build, "why", "сборки или программы нет на диске, ссылку взять неоткуда — жду план флота")
 		return false
-	}
-	var progs map[string]string
-	if err == nil {
-		progs, err = k.programs(t)
 	}
 	if err == nil {
 		if err = k.checkHost(build, dir, progs); err == nil {
@@ -670,6 +714,9 @@ func (k *Keeper) said(h *held) {
 	}
 	x.why = ""
 	k.move(stReady)
+	if k.late != 0 {
+		k.rev, k.late = k.late, 0
+	}
 	close(x.ready)
 }
 

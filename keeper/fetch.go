@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,8 +56,9 @@ func (k *Keeper) programFile(n need) string {
 	return filepath.Join(k.home, "programs", n.Name, n.Version, exe(n.Name))
 }
 
-// errNoLink — сборки нет на диске, а в плане нет ссылки: план с диска.
-var errNoLink = errors.New("сборки нет на диске и нет ссылки")
+// errNoLink — файла нет на диске и взять его неоткуда: в плане с диска нет ссылки или, у плана с частями с диска, нет связи с флотом,
+// чтобы её спросить.
+var errNoLink = errors.New("файла нет на диске, и ссылку взять неоткуда")
 
 // installHost — сборка плана готова на диске: что лежит с нужным отпечатком, не качается; иначе архив потоком на диск, сверка, распаковка,
 // npm ci. План без sha256 архива не исполняется: метка на диске сверяется только с ним. Архив на диске не остаётся.
@@ -169,9 +171,15 @@ func (k *Keeper) program(n need, from []wire.WirePlanProgram) (string, error) {
 	return path, nil
 }
 
-// askLink — ссылка на файл каталога по отпечатку: её просят в момент скачивания, в плане с частями ссылок нет.
+// askLink — ссылка на файл каталога по отпечатку: её просят в момент скачивания, в плане с частями ссылок нет. План с диска (его не
+// принёс вопрос флоту), а связи нет — errNoLink: файл принесёт план флота. План флота, а ссылка не пришла — сбой с причиной.
 func (k *Keeper) askLink(what, sha string) (string, error) {
+	var disk bool
+	k.locked(func() { disk = k.plan.trace == "" })
 	if k.c.Base == "" || k.key == "" || k.isBarred() {
+		if disk {
+			return "", errNoLink
+		}
 		return "", fmt.Errorf("download_failed: ссылка на %s: нет связи с флотом", what)
 	}
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.PlanWait)
@@ -184,6 +192,8 @@ func (k *Keeper) askLink(what, sha string) (string, error) {
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		return "", fmt.Errorf("download_failed: ссылка на %s: builds.link не ответил за %v", what, k.o.PlanWait)
+	case errors.As(err, new(*url.Error)) && disk: // связи с флотом нет: файл принесёт план флота, когда она будет
+		return "", errNoLink
 	case err != nil:
 		return "", fmt.Errorf("download_failed: ссылка на %s: builds.link не ответил: %v", what, err)
 	case !r.OK:
@@ -410,18 +420,136 @@ func (k *Keeper) npm() []string {
 	return []string{"npm"}
 }
 
-// prune — папки сборок Host, кроме keep и data; занятую ОС не даёт удалить — остаётся до следующей смены.
-func (k *Keeper) prune(keep ...string) {
-	es, _ := os.ReadDir(k.hostDir())
-	for _, d := range es {
-		name := d.Name()
-		if name == "data" || name == keep[0] || len(keep) > 1 && name == keep[1] {
+// prune — чистка в конце исполнения плана: «кто называет — тот держит». Папка сборки (host/<номер>) и папка версии программы
+// (programs/<имя>/<версия>) удаляется, только когда её не называет ни план (его части и программы), ни часть этого Keeper (что работает
+// и что будет поднято), ни запись о живом процессе: запись называет программы полным путём, и папку держит любой путь внутри неё. Жив ли
+// держатель записи, говорит её замок (уборка procs): к держателю Keeper не подключается. Не удаляется ничего, пока есть живой процесс,
+// чьих программ не узнать: запись не называет их (unnamed), запись не прочиталась, держатель стартует — замок взят, записи ещё нет, —
+// или Host жив, а его сборки этот Keeper не знает (держателя не ведёт, запись части потеряна). Пути сверяются настоящие:
+// папка флота может быть названа через ссылку. Папку, которую ОС не даёт удалить, чистка пробует в следующий раз. Итог — одна строка
+// журнала со счётом.
+func (k *Keeper) prune(p plan) {
+	k.sweep()
+	k.mu.Lock()
+	x := k.host
+	k.mu.Unlock()
+	procs := filepath.Join(k.home, "procs")
+	held := func(file, why string) {
+		k.note("cleanup_held", "file", file, "why", why+" — папки сборок и программ не удаляются")
+	}
+	es, err := os.ReadDir(procs)
+	if err != nil && !os.IsNotExist(err) {
+		held("procs", "папка записей о процессах не прочитана: "+err.Error())
+		return
+	}
+	var names []string // что держит папки: файлы из записей о живых процессах, папки плана и части Keeper
+	locks := map[string]bool{}
+	for _, e := range es {
+		if !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(k.hostDir(), name)); err != nil {
-			k.note("cleanup", "build", name, "why", "занята: "+err.Error())
+		var r wire.WireProcRecord
+		b, err := os.ReadFile(filepath.Join(procs, e.Name()))
+		if os.IsNotExist(err) {
+			continue // запись убрал её держатель
+		}
+		if err != nil {
+			held(e.Name(), "запись о процессе не прочитана: "+err.Error())
+			return
+		}
+		why := unnamed(b, &r)
+		if why == "" && r.Owner == "keeper" && r.Id == "host" && (x.h == nil || x.build == 0) {
+			why = "Host жив, а его сборки Keeper не знает: держателя он не ведёт или запись части потеряна"
+		}
+		if why != "" {
+			held(e.Name(), why)
+			return
+		}
+		locks[wire.WireProcFileLock(r)] = true
+		for _, g := range r.Programs {
+			names = append(names, g.Path)
 		}
 	}
+	for _, e := range es {
+		if strings.HasSuffix(e.Name(), ".lock") && !locks[e.Name()] && hold.Busy(filepath.Join(procs, e.Name())) {
+			held(e.Name(), "держатель стартует: замок взят, записи о процессе ещё нет")
+			return
+		}
+	}
+	named := func(build int, needs []need) {
+		names = append(names, filepath.Join(k.hostDir(), strconv.Itoa(build)))
+		for _, n := range needs {
+			names = append(names, filepath.Dir(k.programFile(n)))
+		}
+	}
+	if t, ok := p.hostTarget(); ok {
+		named(t.build, t.needs)
+	}
+	for _, g := range p.Programs {
+		names = append(names, filepath.Dir(k.programFile(need{Name: g.Name, Version: g.Version})))
+	}
+	named(x.build, x.needs) // что работает или будет поднято после падения
+	named(x.aim.build, x.aim.needs)
+	for i, n := range names {
+		names[i] = real(n)
+	}
+	var dirs []string
+	hs, _ := os.ReadDir(k.hostDir())
+	for _, d := range hs {
+		if _, err := strconv.Atoi(d.Name()); err == nil && d.IsDir() { // папка сборки — номер; данные Host и чужое чистка не трогает
+			dirs = append(dirs, filepath.Join(k.hostDir(), d.Name()))
+		}
+	}
+	builds := len(dirs)
+	versions, _ := filepath.Glob(filepath.Join(k.home, "programs", "*", "*"))
+	dirs = append(dirs, versions...)
+	removed, kept := 0, 0
+	for _, dir := range dirs {
+		at := real(dir)
+		if slices.ContainsFunc(names, func(name string) bool { return inside(at, name) }) {
+			kept++
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			k.note("cleanup", "dir", dir, "why", "занята: "+err.Error())
+			continue
+		}
+		removed++
+	}
+	k.note("cleanup", "builds", builds, "programs", len(versions), "removed", removed, "held", kept)
+}
+
+// unnamed — почему по записи о процессе не узнать его программ; пусто — запись называет их все. Запись другого протокола, запись без
+// программ и запись, где у программы нет пути, — не по договору держателя этой сборки. Процесс сессии (хозяин — Host) живёт программой
+// модели: запись, которая называет одного держателя, писана по запуску Host, который программу сессии держателю ещё не называл.
+func unnamed(b []byte, r *wire.WireProcRecord) string {
+	if json.Unmarshal(b, r) != nil || r.Proto != wire.WireHoldProto {
+		return "запись о процессе — не по договору держателя этой сборки"
+	}
+	if len(r.Programs) == 0 || slices.ContainsFunc(r.Programs, func(g wire.WireProcRecordProgramsItem) bool { return g.Path == "" }) {
+		return "запись о живом процессе не называет программ"
+	}
+	if r.Owner == "host" && !slices.ContainsFunc(r.Programs, func(g wire.WireProcRecordProgramsItem) bool { return g.Name != wire.WireProgramNameHolder }) {
+		return "запись о живом процессе сессии не называет программу сессии"
+	}
+	return ""
+}
+
+// real — настоящий путь: полный, без символьных ссылок и коротких имён. Файла уже нет — путь как записан.
+func real(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return filepath.Clean(path)
+}
+
+// inside — путь — сама папка или лежит внутри неё; сравнение — по правилам путей ОС.
+func inside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

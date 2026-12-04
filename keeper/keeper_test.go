@@ -101,11 +101,8 @@ func TestPlanChangedLeadsToPlanRequest(t *testing.T) {
 		t.Fatal("прежний Host не вышел")
 	}
 	s.until("host.updated в журнале флота", func() bool { return s.f.ledgerHas("host.updated", "1 → 2") })
-	// прежняя сборка остаётся на диске до следующей смены
-	s.f.setPlan(s.f.hostPlan(3, "ok", nil))
-	s.f.push(map[string]any{"type": "plan.changed"})
-	s.until("Host сборки 3 работает", running(k, 3))
-	s.planned() // смена на 3 доделана: папки убраны
+	// прежнюю сборку никто не называет: ни план, ни Host, ни запись о живом процессе — её папка убрана в конце исполнения плана
+	s.planned() // смена на 2 доделана: папки убраны
 	if fileExists(filepath.Join(s.home, "host", "1")) || !fileExists(filepath.Join(s.home, "host", "2")) {
 		t.Fatal("папка сборки 1 не убрана или убрана папка сборки 2")
 	}
