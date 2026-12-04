@@ -381,10 +381,7 @@ export function createMock(o: MockOptions = {}) {
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
   moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
-  const prefs: Record<"me" | "fleet", Record<string, unknown>> = {
-    me: { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] },
-    fleet: {},
-  };
+  const prefs: Record<string, unknown> = { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
     ["machine.left", "@base2", "base2", "Машина ушла со связи", 3 * HOUR], ["session.failed", "@laptop", "laptop", "hotfix@laptop: процесс claude дважды вышел до готовности", 50 * MIN],
@@ -945,17 +942,10 @@ export function createMock(o: MockOptions = {}) {
     "reach.devices": () => ({ devices }),
     "reach.remove": (f) => (devices.splice(devices.findIndex((d) => d.id === f.device), 1), {}),
     "reach.send": () => ({ online: true, devices: [] }),
-    "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs[f.scope as "me" | "fleet"]).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
+    "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
     "prefs.set": (f) => {
-      // как службы: общая область закрыта на запись, запись в ней только снимается
-      if (f.scope === "fleet" && f.value !== null) throw new Refusal("forbidden", "общие записи флота переехали к своим службам: обновите страницу");
-      const store = prefs[f.scope as "me" | "fleet"];
-      if (f.patch) {
-        const next = { ...((store[f.name] as object) ?? {}), ...f.patch } as Record<string, unknown>;
-        for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
-        store[f.name] = next;
-      } else if (f.value === null) delete store[f.name];
-      else store[f.name] = f.value;
+      if (f.value === null) delete prefs[f.name];
+      else prefs[f.name] = f.value;
       return {};
     },
     "github.app": () => ({ installed: true, name: "switchboard-fleet", url: "https://github.com/apps/switchboard-fleet", repos: ["example/sb-base", "example/sb-web", "example/sb-ops"], events: false }),

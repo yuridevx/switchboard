@@ -93,10 +93,10 @@ export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду знач
 /** Свои настройки человека: закреплённые сессии, порядок, вид. Запись видна сразу. */
 export function useMyPrefs() {
   const qc = useQueryClient();
-  const q = useCall(prefsGet, { scope: "me" });
+  const q = useCall(prefsGet, {});
   const save = async (name: string, value: unknown) => {
-    qc.setQueryData(["prefs.get", { scope: "me" }], (old: any) => ({ values: { ...(old?.values ?? {}), [name]: value } }));
-    await act(prefsSet, { scope: "me", name, value });
+    qc.setQueryData(["prefs.get", {}], (old: any) => ({ values: { ...(old?.values ?? {}), [name]: value } }));
+    await act(prefsSet, { name, value });
   };
   return { values: (q.data?.values ?? {}) as Record<string, unknown>, save };
 }

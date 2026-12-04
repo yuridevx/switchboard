@@ -101,7 +101,7 @@ const ARCHITECTURE = `# Части флота
 - **Машина** — компьютер флота, адрес @laptop. На ней работает Host: он один держит все сессии машины и единственный говорит с их процессами.
 - **Сессия** — процесс Claude Code, адрес site@laptop. У неё документ (name, cwd, key — провайдер, model — точная модель, effort, mode, project, pieces — кусочки профиля, parent — родитель) и состояние: starting, idle, busy, waiting (ждёт ответа на вопрос), stopped, failed.
 - **Keeper** — служба ОС, адрес .keeper@laptop: держит Host и обновляет его; сессии при этом не останавливаются.
-- **Службы флота** — без состояния: вход запросов и этот сервер инструментов, ключи и модели провайдеров (keys_list, keys_models), история разговоров (talk_find, session_history) и реестр точек сессий (points_list), сообщения людям (reach_send), настройки (prefs_get, prefs_set), журнал и наблюдение (ledger_read, log_query, obs_health).
+- **Службы флота** — без состояния: вход запросов и этот сервер инструментов, ключи и модели провайдеров (keys_list, keys_models), история разговоров (talk_find, session_history) и реестр точек сессий (points_list), сообщения людям (reach_send), журнал и наблюдение (ledger_read, log_query, obs_health).
 - **Люди** — адрес ~a@b.c; пишут сессиям со страницы и из Telegram. Проекты и участники — people_list.
 
 ## Родитель и дочь
