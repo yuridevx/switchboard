@@ -134,6 +134,53 @@ describe("память ушедшей сессии", () => {
     expect(files.filter(existsSync)).toEqual(files);
   });
 
+  // Сессия осталась, а разговор харнеса у неё другой — тикет pmx6r0757-379, остаток изменения 5: правило то же, что у ушедшей сессии.
+  it("эталон «очистка» · харнес начал разговор заново — памяти прежнего разговора нет, память соседа цела; три очистки — на диске один разговор", async () => {
+    const st = keep(await stand({ modules: [chat()] }));
+    const { s, proc } = await st.open("site");
+    const { s: near } = await st.open("near");
+    const theirs = memory(st, near.rec.sessionId);
+    let was = memory(st, s.rec.sessionId);
+    for (const n of [1, 2, 3]) {
+      const fresh = `1111111${n}-2222-4333-8444-555555555555`;
+      proc.send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
+      await until(() => s.rec.sessionId === fresh, "новый разговор харнеса в записи");
+      expect(was.filter(existsSync)).toEqual([]);
+      was = memory(st, fresh);
+    }
+    expect(readdirSync(memoryDir(st.dir)).filter((name) => name.endsWith(".jsonl")).sort()).toEqual([`${near.rec.sessionId}.jsonl`, `${s.rec.sessionId}.jsonl`].sort());
+    expect(theirs.filter(existsSync)).toEqual(theirs);
+    expect(s.state).not.toBe("failed");
+  });
+
+  it("очистка у исходной, пока её разговор называет копия: память остаётся; ушла копия — памяти нет", async () => {
+    const st = keep(await stand({ modules: [chat()] }));
+    const { s, proc } = await st.open("site");
+    const files = memory(st, s.rec.sessionId);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    const fresh = "11111111-2222-4333-8444-555555555555";
+    proc.send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
+    await until(() => s.rec.sessionId === fresh, "новый разговор харнеса в записи");
+    expect(files.filter(existsSync)).toEqual(files);
+    expect(await st.request("session.remove", { to: "copy@laptop" }, PULT)).toMatchObject({ ok: true });
+    expect(files.filter(existsSync)).toEqual([]);
+  });
+
+  it("очистка, память прежнего разговора не убралась — строка журнала с причиной, сессия работает на новом разговоре", async () => {
+    const st = keep(await stand({ modules: [chat()] }));
+    const { s, proc } = await st.open("site");
+    const drop = st.kernel.engine(s.rec.spec).memory.drop;
+    (st.kernel.engine(s.rec.spec).memory as { drop: unknown }).drop = () => {
+      throw new Error("файл держит чужой процесс");
+    };
+    const fresh = "11111111-2222-4333-8444-555555555555";
+    proc.send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
+    await until(() => s.rec.sessionId === fresh, "новый разговор харнеса в записи");
+    (st.kernel.engine(s.rec.spec).memory as { drop: unknown }).drop = drop;
+    expect(logged(st, "memory_drop")).toMatchObject([{ word: "memory_kept", callsign: CS }]);
+    expect(s.state).not.toBe("failed");
+  });
+
   it("место под память разговора: прежние копии разговора в памяти других папок удаляются, а не остаются в стороне", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     const old = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-old-")));

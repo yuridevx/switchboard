@@ -1,7 +1,7 @@
 // Перевод разговора между харнесами: провайдер другого харнеса в документе сессии или открытие разговора другим харнесом. Новый харнес начинает
 // свой разговор, история прежнего идёт вложением в его первый ход; разговор флота тот же, в нём отметка «открыт историей».
 // На стенде — настоящее ядро, модуль «модель сессии» и чат, посредник стенда, аккаунты Claude и Antigravity, поддельные SDK и agy. Источник свойства — над каждым эталоном.
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { HISTORY_HEAD, HISTORY_TAIL, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import type { Module } from "../src/core/contract.ts";
-import { crashed, stand, until, type Stand } from "../stand/index.ts";
+import { crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -197,6 +197,21 @@ describe("перевод разговора между харнесами", () =
   });
 
   // чьё: устав — «система ловит и отказывает словом»; дизайн «Gemini во флоте», эталон 11
+  // тикет pmx6r0757-379: сессия осталась, разговор харнеса другой — память прежнего харнеса никто не называет
+  it("эталон «перевод» · Claude Code → agy: памяти прежнего разговора у Claude Code нет", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");
+    const sid = s.rec.sessionId;
+    const file = join(memoryDir(s.rec.cwd), `${sid}.jsonl`);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, "{}\n");
+    expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
+    await until(() => s.rec.sessionId === st!.agy(CS).sid, "номер разговора agy у сессии");
+    expect(existsSync(file)).toBe(false);
+    expect(s.state).not.toBe("failed");
+  });
+
   it("эталон 11 «История не влезает»: контекст последнего ответа больше окна модели нового харнеса — отказ too_long; прежний процесс не тронут, документ прежний, новый ход идёт прежним харнесом, отметки нет", async () => {
     await fleet({ window: 1000 });
     const { s } = await st!.open("site", CLAUDE);
