@@ -105,7 +105,7 @@ await check(async (t) => {
     const id = mine((await t.must("ticket.new", { project: PROJECT, to: STRICT, title: `Проверка поста ${tag}`, text })).id);
     const held = await reach(id, "первый «сдал» вернула проверка поста: тикет в работе у той же сессии", (y) => y.state === "work" && !!y.session && y.returns === 1);
     const post = owned.get(held.session!);
-    const first = answerOf((await post.after(id)).records, "ticket_set");
+    const first = answerOf((await post.given(id)).records, "ticket_set");
     if (!first.text.includes(STRICT_OUT)) throw new Failed(`сессия не получила причину возврата: ${first.text.slice(0, 300)}`);
     const second = answerOf((await post.turn(turn(tool(SET, { ticket: id, verdict: "done", note: "второй" }), say("сдано")))).records, "ticket_set");
     if (second.refused) throw new Failed(`«сдал» после прошедшей проверки не принят: ${second.text.slice(0, 300)}`);

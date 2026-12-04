@@ -137,7 +137,7 @@ await check(async (t) => {
     // первый «сдал» отклонён: отказ unread с текстом заметки входа — в записи результата вызова; тикет остался в работе у той же сессии
     await busy(e);
     const post = owned.get(desk);
-    const first = answerOf((await post.after(e)).records, "ticket_set");
+    const first = answerOf((await post.given(e)).records, "ticket_set");
     if (!first.refused || !first.text.includes("unread") || !first.text.includes("second")) throw new Failed(`первый «сдал» не отказан заметкой входа: ${first.text.slice(0, 300)}`);
     const kept = await one(e);
     if (kept.state !== "work" || kept.session !== desk || (kept.notes ?? []).some((n) => n.verdict)) throw new Failed(`после отказа тикет — ${kept.state}${kept.session ? ` у ${kept.session}` : ""}, вердиктов ${(kept.notes ?? []).filter((n) => n.verdict).length}`);
@@ -156,7 +156,7 @@ await check(async (t) => {
     const e = await make(DESK, "Работа с PR", { text: turn(tool("Bash", { command: "sleep 600", run_in_background: true }), tool(SET, { ticket: "{id}", verdict: "done", note: `PR #${PR_OPEN} открыт` }), say("отказано")) });
     await busy(e);
     const post = owned.get(desk);
-    const first = answerOf((await post.after(e)).records, "ticket_set");
+    const first = answerOf((await post.given(e)).records, "ticket_set");
     if (!first.refused || !first.text.includes("not_merged") || !first.text.includes(`PR #${PR_OPEN} не слит`)) throw new Failed(`«сдал» с открытым PR не отказан: ${first.text.slice(0, 300)}`);
     const kept = await one(e);
     if (kept.state !== "work" || kept.session !== desk || (kept.notes ?? []).some((n) => n.verdict)) throw new Failed(`после отказа тикет — ${kept.state}${kept.session ? ` у ${kept.session}` : ""}`);
