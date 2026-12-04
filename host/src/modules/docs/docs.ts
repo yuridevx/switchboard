@@ -11,7 +11,8 @@
 //    у сессии сменили теги — процесс при этом тот же. На ход модуль подписан точками ядра: индекс — точкой «контекст начат
 //    заново» (её же движок называет на первом ходе процесса), сверка — перед ходом и на границе пачки вызовов инструментов.
 // Служба не ответила в предел — сессия работает с тем, что ей дано, в журнале машины строка с причиной; следующий повод
-// сверит заново: данное не менялось, значит, разница придёт вся.
+// сверит заново: данное не менялось, значит, разница придёт вся. Не ответила на старте — папка скилов проекта остаётся как
+// есть (она — плагин работающих сессий проекта), а сама сессия в долгу: сверится на первой же границе хода без повода.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -120,6 +121,7 @@ export function make(): Module {
   let host: HostApi;
   /** сколько сигналов «изменилось» пришло по проекту: сессия сверяется, когда её счёт отстал */
   const signals = new Map<string, number>();
+  const signal = (project: string) => void signals.set(project, (signals.get(project) ?? 0) + 1);
   /** Положить и взять документ можно только от себя: файл лежит в папке своей сессии. */
   function own(to: string, ctx: Ctx): SessionApi {
     if (ctx.from !== to) throw new Refusal("not_self", `${to}: документ кладёт и берёт сама сессия — to должен быть твоим позывным (${ctx.from})`);
@@ -154,9 +156,13 @@ export function make(): Module {
     fill: { tags: (_doc, parent) => parent?.tags },
     on: {
       changed(c) {
-        if (c.kind !== "docs") return;
+        if (c.kind !== "docs" || !c.name) return;
         // сигнал о документах проекта: сессии этого проекта сверятся на своей ближайшей границе хода
-        for (const s of host.sessions()) if (s.spec.project && s.spec.project === c.name) signals.set(s.spec.project, (signals.get(s.spec.project) ?? 0) + 1);
+        signal(c.name);
+      },
+      // связь принята заново: сигналы за время обрыва не догоняются — сверяются сессии всех проектов
+      linked() {
+        for (const project of new Set(host.sessions().map((s) => s.spec.project))) if (project) signal(project);
       },
     },
     requests: {
@@ -220,10 +226,12 @@ export function make(): Module {
         for (const t of first.unknown) host.log.warn("docs", { callsign: s.callsign, project, word: "no_tag", why: `тега ${t} в словаре устава проекта нет` });
         told("start", t0, { fixed: first.prompt.length, skills: first.skills.length, index: first.index.filter((l) => l.doc).length });
       } catch (e) {
-        warn(e, "сверка на старте не прошла: сессия стартует без скилов и закреплённого документов");
-        // плагин называется в опциях всегда: папка должна быть, скилы в неё придут следующей сверкой
-        try { putSkills(project, []); } catch (x) { warn(x, "папка скилов не записана"); }
+        warn(e, "сверка на старте не прошла: сессия стартует без закреплённого документов, скилы — какие есть в папке проекта");
+        // плагин называется в опциях всегда: папка должна быть. Есть — не трогается: она плагин работающих сессий проекта
+        if (!existsSync(skillsDir(project))) try { putSkills(project, []); } catch (x) { warn(x, "папка скилов не записана"); }
       }
+      // старт не сверился: сессия в долгу — сверится на первой же границе хода, без сигнала
+      let owed = !first;
       s.store<Has>().set(has);
 
       // есть ли индекс в разговоре этого процесса: запуск процесса начинает с «нет»
@@ -244,15 +252,17 @@ export function make(): Module {
           return [];
         }
       };
-      /** Сверка на ходу: был сигнал о документах проекта или у сессии сменили теги — ей уходит разница. */
+      /** Сверка на ходу: был сигнал о документах проекта, у сессии сменили теги или старт не сверился — ей уходит разница. */
       const news = async (): Promise<string[]> => {
         const now = signals.get(project) ?? 0, given = s.store<Has>().get() ?? NOTHING([]), tags = tagsOf(), retag = !same(given.tags, tags);
         // индекса в разговоре ещё нет — сверять не с чем: он придёт целиком
-        if (!indexed || (now === heard && !retag)) return [];
+        if (!indexed || (now === heard && !retag && !owed)) return [];
         const at = host.clock.now();
         try {
           const want = await ask();
           heard = now;
+          const late = owed;
+          owed = false;
           const d = diffOf(given, want, tags, s.callsign, indexed);
           if (d.skills) {
             putSkills(project, want.skills);
@@ -260,7 +270,7 @@ export function make(): Module {
             void s.sdk("reloadPlugins").catch((e: unknown) => warn(e, "плагины не перечитаны"));
           }
           s.store<Has>().set(d.next);
-          if (d.note || d.skills) told(retag ? "tags" : "changed", at, { fixed: d.fixed, gone: d.gone, skills: d.skills ? want.skills.length : 0, index: d.index });
+          if (d.note || d.skills) told(retag ? "tags" : late ? "start" : "changed", at, { fixed: d.fixed, gone: d.gone, skills: d.skills ? want.skills.length : 0, index: d.index });
           return d.note ? [d.note] : [];
         } catch (e) {
           warn(e, "сверка не прошла: сессия работает с тем, что ей дано");
