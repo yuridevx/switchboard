@@ -1,6 +1,6 @@
 // «Флот → Выпуски»: два вида — «По машинам» (что где стоит, выбор галочками и закрепление пачкой, перезапуск Host) и «Сборки»
 // (назначить или откатить флот, закрепить машину); ход раскатки по машинам.
-import { buildsDeploy, buildsList, hostRestart, keeperState, type MachineRow, type OutputOf } from "@sb/protocol";
+import { buildsDeploy, buildsList, keeperState, partRestart, type MachineRow, type OutputOf } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
@@ -121,7 +121,7 @@ export function Releases() {
   const restart = (m: MachineRow) => confirmDanger({
     title: `Перезапустить Host на ${m.name}?`, confirm: "Перезапустить",
     body: "Keeper остановит Host и запустит его снова на той же сборке. Сессии не останавливаются: их процессы ждут в держателях.",
-    onConfirm: async () => { if (await act(hostRestart, { to: ".keeper@" + m.name }, `Host на ${m.name} перезапускается`)) await qc.invalidateQueries({ queryKey: ["keeper.state"] }); },
+    onConfirm: async () => { if (await act(partRestart, { to: ".keeper@" + m.name, part: "host" }, `Host на ${m.name} перезапускается`)) await qc.invalidateQueries({ queryKey: ["keeper.state"] }); },
   });
   const rolling = roll ? all.filter((m) => (roll.machines ? roll.machines.includes(m.name) : !(m.name in pins))) : [];
   const shown = all.filter((m) => !q || m.name.includes(q.toLowerCase()));

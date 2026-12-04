@@ -383,8 +383,8 @@ describe("доставка", () => {
     await keeper("anya-pc", t.apc);
     // Аня достаёт до laptop Юры через проект site, но не владелец и не админ
     const ha = await host(t.fleet, "anya-pc", t.apc);
-    ha.send({ type: "host.restart", id: "r-1", to: ".keeper@laptop" });
-    expect(await ha.next((f) => f.type === "reply" && f.id === "r-1")).toMatchObject({ ok: false, error: "forbidden", why: "host.restart — только владельцу машины laptop или админу флота" });
+    ha.send({ type: "part.restart", part: "host", id: "r-1", to: ".keeper@laptop" });
+    expect(await ha.next((f) => f.type === "reply" && f.id === "r-1")).toMatchObject({ ok: false, error: "forbidden", why: "part.restart — только владельцу машины laptop или админу флота" });
     expect(await kl.sync()).toBe("pong");
     expect(got).toEqual([]);
     // запрос без этой пометки тем же путём проходит: «достаёт» хватает
@@ -392,13 +392,13 @@ describe("доставка", () => {
     ha.send({ type: "message", id: "r-2", to: "site@laptop", text: "z" });
     expect(await ha.next((f) => f.type === "reply" && f.id === "r-2")).toMatchObject({ ok: true });
     // владелец обеих машин
-    ha.send({ type: "host.restart", id: "r-3", to: ".keeper@anya-2" });
+    ha.send({ type: "part.restart", part: "host", id: "r-3", to: ".keeper@anya-2" });
     expect(await ha.next((f) => f.type === "reply" && f.id === "r-3")).toMatchObject({ ok: true, result: { restarted: true } });
     // админ флота — чужой машине
     const hl = await host(t.fleet, "laptop2", await pass(t.fleet, t.yuri, "@laptop2"));
-    hl.send({ type: "host.restart", id: "r-4", to: ".keeper@anya-pc" });
+    hl.send({ type: "part.restart", part: "host", id: "r-4", to: ".keeper@anya-pc" });
     expect(await hl.next((f) => f.type === "reply" && f.id === "r-4")).toMatchObject({ ok: true, result: { restarted: true } });
-    expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["host.restart", ".keeper@anya-2", "@anya-pc"], ["host.restart", ".keeper@anya-pc", "@laptop2"]]);
+    expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["part.restart", ".keeper@anya-2", "@anya-pc"], ["part.restart", ".keeper@anya-pc", "@laptop2"]]);
   });
 
   it("лента идёт зрителям по адресам; зритель ушёл — Host узнаёт", async () => {

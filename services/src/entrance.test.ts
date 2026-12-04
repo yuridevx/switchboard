@@ -136,12 +136,12 @@ describe("вход: только владелец машины", () => {
   it("перезапуск Host: владелец и админ — доставлено Keeper; достающий до машины, но не владелец — forbidden", async () => {
     const s = stand();
     // Аня достаёт до laptop (общий проект с Юрой), но владелец — Юра
-    expect(await s.ask("host.restart", { to: ".keeper@laptop" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("part.restart", { to: ".keeper@laptop", part: "host" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(s.seen.delivered).toHaveLength(0);
-    expect((await s.ask("host.restart", { to: ".keeper@laptop" }, "kyura1")).ok).toBe(true);
-    expect(s.seen.delivered.at(-1)).toMatchObject({ type: "host.restart", to: ".keeper@laptop" });
+    expect((await s.ask("part.restart", { to: ".keeper@laptop", part: "host" }, "kyura1")).ok).toBe(true);
+    expect(s.seen.delivered.at(-1)).toMatchObject({ type: "part.restart", part: "host", to: ".keeper@laptop" });
     // своя машина — можно и не админу
-    expect((await s.ask("host.restart", { to: ".keeper@oleg-mac" }, "koleg1")).ok).toBe(true);
+    expect((await s.ask("part.restart", { to: ".keeper@oleg-mac", part: "host" }, "koleg1")).ok).toBe(true);
   });
 });
 

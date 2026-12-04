@@ -902,14 +902,21 @@ func (k *Keeper) exited(name string, h *held) {
 	k.poke()
 }
 
-// askRestart — запрос перезапуска части: исполняет актор, чтобы не пересечься с планом. Части, которую Keeper не ведёт, запрос не заводит.
-func (k *Keeper) askRestart(name string) {
+// askRestart — запрос перезапуска части: исполняет актор, чтобы не пересечься с планом. Отказ — слово и причина: себя Keeper не
+// перезапускает (его ведёт служба ОС), части, которую он не ведёт, запрос не заводит.
+func (k *Keeper) askRestart(name string) (word, why string) {
+	if name == "" || name == wire.WireMachinePartKeeper {
+		return wire.WireWordBadInput, "part — часть, которую ведёт Keeper; назвали «" + name + "»"
+	}
 	k.locked(func() {
 		if x := k.parts[name]; x != nil {
 			x.restart = true
+		} else {
+			word, why = wire.WireWordNotFound, "части "+name+" нет в плане машины"
 		}
 	})
 	k.poke()
+	return
 }
 
 // readyLine — кусок вывода части — её строка «готов» договора.

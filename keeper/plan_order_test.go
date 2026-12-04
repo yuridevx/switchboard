@@ -35,7 +35,7 @@ func TestLatePlanReplyDoesNotRollBack(t *testing.T) {
 		}
 		return false
 	})
-	s.f.push(map[string]any{"type": "host.restart"})
+	s.f.push(map[string]any{"type": "part.restart", "part": "host"})
 	s.until("перезапуск по запросу исполнен", func() bool { return s.f.ledgerHas("host.restarted", "") })
 	s.until("Host работает", func() bool { return stateOf(k).Host.State == "running" })
 	// сборка работающего держателя — в parts.json, при старте его записи о процессе

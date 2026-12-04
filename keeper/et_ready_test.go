@@ -59,7 +59,7 @@ func TestReadyDoesNotResetFallCount(t *testing.T) {
 		t.Fatalf("третий запуск после второго падения: запусков %d, состояние %+v", s.n("host_start"), stateOf(k))
 	}
 	// запуск по запросу — счёт заново: падение даёт один перезапуск, следующее — failed
-	s.f.ask(map[string]any{"type": "host.restart", "id": "q1"})
+	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"})
 	up("3")
 	fall[2]()
 	up("4")
