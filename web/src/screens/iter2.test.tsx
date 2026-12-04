@@ -138,8 +138,8 @@ describe("аккаунты", () => {
     // чьё: код — строки экрана собирает columns из ключей и ответа машины
     // срок и темп машина называет у окна недели аккаунта
     const limits = [{ name: "five_hour", used: 0.1 }, { name: "seven_day", used: 0.3, due: T + 5000, pace: 0.4 }];
-    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { full: true, limits }), acc("gone@b.c")]);
-    expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, full: true, limits }]);
+    const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { limits }), acc("gone@b.c")]);
+    expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, limits }]);
     // срок от стратегии в записи ключа — аккаунт ведёт план подписок
     expect(columns([key("p@b.c", { strategy: true })], [acc("p@b.c")])[0]!.led).toBe(true);
   });
@@ -150,7 +150,7 @@ describe("аккаунты", () => {
     // в моке «первым» нет ни у кого: последний в очереди получает его — и встаёт сверху
     expect(keys.every((k) => (k.channels?.other?.mode ?? "auto") === "auto")).toBe(true);
     // машина отвечает аккаунтами обоих видов: здесь — аккаунты Claude
-    const claude = async () => ({ accounts: (await api.call(accountList, { to: "@laptop" })).accounts.filter((a) => a.kind === CLAUDE) });
+    const claude = async () => ({ accounts: (await api.call(accountList, {})).accounts.filter((a) => a.kind === CLAUDE) });
     const last = (await claude()).accounts.at(-1)!.name;
     await api.call(keysSet, { name: last, protocol: CLAUDE, channels: { other: { mode: "first" } } });
     const r = await claude();

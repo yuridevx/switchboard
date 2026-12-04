@@ -2,19 +2,16 @@
 // Источник свойств — устав («система ловит», graceful shutdown) и код (помечено «чьё: код»).
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { createServer, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
-import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
-import { memoryDir, secretOf, stand, until, type Stand } from "../stand/index.ts";
+import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -403,11 +400,9 @@ describe("план v2: сведение кусочков", () => {
 
 describe("план v2: ключи провайдеров", () => {
   const keyStand = async (out: string, code = 0) => {
-    st = await stand({ modules: [accounts(), proxy()] });
-    st.services.handlers["keys.value"] = (f: any) => {
-      if (f.name !== "team-key") throw { word: "not_found", message: "ключа нет" };
-      return { value: "sk-тайна", protocol: "anthropic", base: "https://api.example.com" };
-    };
+    st = await stand({ modules: [model()] });
+    // список ключей флота значения ключа не несёт: значение держит посредник машины
+    st.services.handlers["keys.list"] = () => ({ keys: [{ name: "team-key", protocol: "anthropic", at: 1, tail: "айна" }] });
     st.services.handlers["keys.models"] = () => ({ models: [{ id: "big-1" }] });
     st.sdk.cli = async (args, env, input) => {
       st!.sdk.cliCalls.push({ args, env, ...(input !== undefined ? { input } : {}) });
@@ -415,13 +410,18 @@ describe("план v2: ключи провайдеров", () => {
     };
   };
 
-  // чьё: код — значение ключа не попадает ни в аргументы, ни в окружение разового запуска
-  it("key.check: ключ принят — слова с моделью и временем; значения ключа нет в аргументах и окружении запуска", async () => {
+  // чьё: дизайн «посредник — часть машины», блок «секрет»: разовый запуск идёт через дверь посредника с секретом запуска (proxy.run), значения ключа у Host нет
+  it("key.check: ключ принят — слова с моделью и временем; запуск идёт в дверь посредника с секретом запуска, пара запуска — ключ и первая модель его каталога", async () => {
     await keyStand(JSON.stringify({ is_error: false, result: "ok", duration_ms: 420, modelUsage: { "big-1": {} } }));
     expect((await st!.request("key.check", { to: "@laptop", name: "team-key" })).result).toEqual({ ok: true, word: "ключ принят, отвечает big-1, 420 мс" });
+    const asked = st!.proxy.of("proxy.run");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ pair: { key: "team-key", model: "big-1", protocol: "anthropic" } });
     const run = st!.sdk.cliCalls.at(-1)!;
-    expect(JSON.stringify([run.args, run.env])).not.toContain("sk-тайна");
-    expect(run.env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(run.env.ANTHROPIC_BASE_URL).toBe(st!.proxy.door);
+    expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toMatch(/^r-[0-9a-f-]{36}\.stand-signature$/);
+    // пропуска машины нет ни в аргументах, ни в окружении разового запуска
+    expect(JSON.stringify([run.args, run.env])).not.toContain("home:k00001");
   });
 
   // чьё: код — отказ провайдера — исход проверки, а не отказ запроса
@@ -430,71 +430,21 @@ describe("план v2: ключи провайдеров", () => {
     expect(await st!.request("key.check", { to: "@laptop", name: "team-key" })).toMatchObject({ ok: true, result: { ok: false, word: "401 invalid x-api-key" } });
   });
 
-  it("key.check: ключа с таким именем нет — отказ no_key, разовый claude не запускался", async () => {
+  it("key.check: ключа с таким именем нет — отказ no_key, разовый claude не запускался, секрет запуска у посредника не спрошен", async () => {
     await keyStand("{}");
     expect(await st!.request("key.check", { to: "@laptop", name: "ghost" })).toMatchObject({ ok: false, error: "no_key" });
     expect(st!.sdk.cliCalls.filter((c) => c.args.includes("-p"))).toHaveLength(0);
-  });
-});
-
-describe("план v2: прокси модели", () => {
-  const servers: Server[] = [];
-  afterEach(async () => {
-    for (const s of servers.splice(0)) {
-      s.closeAllConnections();
-      await new Promise((r) => s.close(r));
-    }
-  });
-  const provider = async (answer: (res: ServerResponse) => void) => {
-    const s = createServer((req, res) => {
-      req.on("data", () => {});
-      req.on("end", () => answer(res));
-    });
-    servers.push(s);
-    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
-    return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
-  };
-  const session = async (base: string, home?: string) => {
-    st = await stand({ ...(home ? { home } : {}), modules: [accounts(), proxy()] });
-    st.services.handlers["keys.value"] = () => ({ value: "sk-real", protocol: "anthropic", base });
-    st.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
-    // тот же home — сессия уже есть: новый Host поднял её сам
-    const s = st.kernel.sessions.get(CS) ?? (await st.open("site", { key: "team-key", model: "m" })).s;
-    await until(() => s.state === "idle", "site idle");
-    const url = (st.sdk.last(CS)!.options as any).env.ANTHROPIC_BASE_URL as string;
-    const call = () => fetch(`${url}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": secretOf(st!, s.rec.sessionId), "x-claude-code-session-id": s.rec.sessionId }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "привет" }] }) });
-    return { url, call };
-  };
-
-  // устав: «система ловит» — отказать и записать причину; чьё: код — отказ провайдера видит сама сессия
-  it("провайдер ответил 429 — статус и тело приходят сессии как есть; обрыв сети — 502 upstream и строка журнала", async () => {
-    const limited = await provider((res) => res.writeHead(429, { "content-type": "application/json" }).end('{"error":"rate"}'));
-    const a = await session(limited);
-    const r = await a.call();
-    expect([r.status, await r.text()]).toEqual([429, '{"error":"rate"}']);
-    await st!.stop();
-    const dead = await session("http://127.0.0.1:9");
-    const cut = await dead.call();
-    expect(cut.status).toBe(502);
-    expect(await cut.text()).toContain("upstream");
-    expect(st!.journal().some((l) => l.msg === "proxy" && l.word === "upstream")).toBe(true);
+    expect(st!.proxy.of("proxy.run")).toHaveLength(0);
   });
 
-  // устав: graceful shutdown; чьё: код — оборванный вызов claude повторит на новом Host; порт тот же после перезапуска
-  it("остановка Host: идущий вызов оборван после предела, в журнале proxy_stop; новый Host слушает на том же порту", async () => {
-    const hanging = await provider((res) => void res.writeHead(200, { "content-type": "text/event-stream" }).write("event: ping\n\n"));
-    const a = await session(hanging);
-    const res = await a.call();
-    expect(res.status).toBe(200);
-    const home = st!.home;
-    // предел остановки прокси — по часам машины: пять секунд проходят, когда их двигает тест
-    const down = st!.kernel.shutdown("SIGTERM");
-    await st!.clock.due(5_000);
-    await down;
-    expect(st!.journal().some((l) => l.msg === "proxy_stop")).toBe(true);
-    await st!.stop();
-    const again = await session(hanging, home);
-    expect(again.url).toBe(a.url);
+  // чьё: тикет «Host без ключей», п. 1 — нет канала с посредником: отказ словом
+  it("key.check: посредник не на связи — отказ словом, разовый claude не запускался", async () => {
+    await keyStand("{}");
+    st!.proxy.up = false;
+    st!.proxy.drop();
+    const r = await st!.request("key.check", { to: "@laptop", name: "team-key" });
+    expect(r).toMatchObject({ ok: false, error: "no_proxy" });
+    expect(st!.sdk.cliCalls.filter((c) => c.args.includes("-p"))).toHaveLength(0);
   });
 });
 

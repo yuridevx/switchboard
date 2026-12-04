@@ -4,34 +4,8 @@ import { KeeperState } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
-/* ===== Аккаунты (host-accounts) ===== */
+/* ===== Модель сессии (host-model) ===== */
 
-/** Окно лимита аккаунта Claude, как его назвал последний ответ Claude этой машине. Доли 0..1; resets и at — мс.
- *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD).
- *  У недели: fable — сколько из неё потратил Fable. */
-export const Limit = z.object({
-  name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
-  /** У недели канала — итог правила машины, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
-   *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает. */
-  due: z.number().optional(), pace: z.number().optional(),
-});
-/** Аккаунт глазами машины: имя — его почта, она же имя ключа флота; kind — вид: claude или gemini. Числа — только из ответов провайдера машинам флота.
- *  Настройки аккаунта — режимы каналов, план, окно — называет только список ключей (keys.list). */
-export const Account = z.object({
-  name: z.string(), kind: z.string().optional(),
-  /** токен принят; нет — why называет причину */
-  ok: z.boolean(),
-  why: z.string().optional(),
-  limits: z.array(Limit),
-  /** Claude ответил «аккаунт полон»: новые и остывшие сессии его пропускают, пока вызовов на нём не станет меньше */
-  full: z.boolean().optional(),
-});
-export type Account = z.infer<typeof Account>;
-
-export const accountList = request("account.list", {
-  owner: "host-accounts", target: "machine", tool: "Аккаунты Claude флота через эту машину, в порядке траты — сверху тот, кого возьмёт новая сессия; у аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает). Окна лимитов — общие для флота (последние ответы Claude любой машине; аккаунт без свежих чисел машина пробует сама), принят ли токен этой машиной, полон ли аккаунт. Аккаунт с двумя выключенными каналами машина не спрашивает: его числа — последние известные. fresh: true — спросить окна у Claude заново у каждого включённого аккаунта, и у закрытого: после ручного сброса лимитов. Какая сессия на каком аккаунте — поле account её строки; режимы каналов аккаунта, план и порядок — в keys_list.", example: { to: "@laptop" }, reads: true,
-  input: toMachine.extend({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
-});
 export const keyCheck = request("key.check", {
   owner: "host-model", target: "machine",
   input: z.object({ to: MachineAddr, name: z.string() }), output: z.object({ ok: z.boolean(), word: z.string() }),

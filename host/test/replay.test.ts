@@ -54,7 +54,7 @@ async function replay(name: Scenario): Promise<void> {
       functions: {},
     }, "0.0.0");
     const wire = engine.start({
-      callsign: "site@laptop", id: "00000000-0000-4000-8000-000000000002", cwd: process.cwd(), start: q === 1 ? "spawn" : "attach",
+      callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000001", proxy: "http://127.0.0.1:9", secrets: { "s-00000000-0000-4000-8000-000000000001": "секрет" }, id: "00000000-0000-4000-8000-000000000002", cwd: process.cwd(), start: q === 1 ? "spawn" : "attach",
       env: {}, servers: {}, free: false, options: { permissionMode: "default" }, points: {}, input: input.stream(), hold: player.hold as never, sent: () => false, now: () => 0,
       decide: (tool, given, opts) => new Promise((answer) => asks.push({ ask: { at: "ask", q, tool, input: given, toolUseID: opts.toolUseID }, answer })),
       elicit: async () => ({}),

@@ -1,7 +1,7 @@
 // Службы: выпуски, журнал флота, архив сессий, связь с людьми, настройки, ключи флота, GitHub, аналитика, наблюдение.
 import { Callsign, Done, Empty, Name, Person, request, SiteName, z } from "../define.ts";
 import { Hash, Spec } from "./session.ts";
-import { HostMetrics, Limit } from "./machine.ts";
+import { HostMetrics } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule, RuleScope } from "./rewrite.ts";
 import { Plan, ProgramName, Serial } from "../wire.ts";
@@ -276,6 +276,14 @@ export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Версия значения ключа — его хвост: так её называют список ключей и лестница (tail), и так же её считает машина по значению, которым ушёл вызов. */
 export const keyTail = (value: string): string => value.slice(-4);
+/** Окно лимита аккаунта, как его назвал последний ответ провайдера любой машине флота. Доли 0..1; resets и at — мс.
+ *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD). У недели: fable — сколько из неё потратил Fable;
+ *  у недели канала — итог правила службы, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
+ *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает. */
+export const Limit = z.object({
+  name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
+  due: z.number().optional(), pace: z.number().optional(),
+});
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
   name: z.string(), protocol: Protocol, base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
@@ -565,6 +573,40 @@ export function ladderRungs(ladder: Ladder, channel: Channel, project?: string):
     }];
   });
 }
+/* ===== Аккаунты флота для страницы и сессий: окна, срок и темп — итог правила службы ===== */
+
+/** Аккаунт флота: имя — его почта, она же имя ключа флота; kind — вид: claude или gemini. Числа — только из ответов провайдера машинам флота.
+ *  Настройки аккаунта — режимы каналов, план, окно — называет только список ключей (keys.list). */
+export const Account = z.object({
+  name: z.string(), kind: z.string().optional(),
+  /** вход принят; нет — why называет причину */
+  ok: z.boolean(),
+  why: z.string().optional(),
+  limits: z.array(Limit),
+});
+export type Account = z.infer<typeof Account>;
+
+/** Окна аккаунта наружу: живые и недели каналов — у недели срок и темп; у недели, в которой у канала свой потолок, — сколько из неё этот канал потратил (fable). */
+export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
+  const weeks = new Map(kindChannels(a).map((ch) => [WINDOWS[ch].week, ch]));
+  const capped = kindChannels(a).map((ch) => WINDOWS[ch]).find((w) => w.cap);
+  return [...new Set([...weeks.keys(), ...Object.keys(a.limits).filter((n) => liveWindow(a, n, now))])].map((n) => {
+    const w = liveWindow(a, n, now), ch = weeks.get(n);
+    return {
+      name: n, used: w?.used ?? 0, ...(w?.resets ? { resets: w.resets } : {}), ...(w ? { at: w.at } : {}),
+      ...(capped?.cap && n === capped.week ? { fable: capped.cap.share * (liveWindow(a, capped.cap.name, now)?.used ?? 0) } : {}),
+      ...(ch ? { due: channelDue(a, ch, now), pace: channelPace(a, ch, now) } : {}),
+    };
+  });
+}
+
+/** Аккаунты флота в порядке траты — так их возьмёт новая сессия обычной модели без проекта. fresh — человек сбросил лимиты у провайдера:
+ *  служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново; новые числа — к следующему вопросу. */
+export const accountList = request("account.list", {
+  owner: "keys", target: "service", tool: "Аккаунты флота в порядке траты — сверху тот, кого возьмёт новая сессия; у недели аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает). Окна лимитов — общие для флота: последние ответы провайдера любой машине. ok: false — вход не принят, why — причина. fresh: true — лимиты сброшены у провайдера: машины пробуют аккаунты заново, новые числа — к следующему вопросу.", example: {}, reads: true,
+  input: z.object({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
+});
+
 /** probe — проба: ничего не удаляет, отвечает, какие сессии сейчас идут на ключе. */
 export const keysRemove = request("keys.remove", {
   owner: "keys", target: "service", admin: true,

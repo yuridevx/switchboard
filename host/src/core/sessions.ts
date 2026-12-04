@@ -243,6 +243,8 @@ export function coreModule(k: Kernel): Module {
         s.rec.cwd = before.cwd;
         s.save();
         s.sync();
+        // посредник мог принять снимок с отказанной правкой: за откатом уходит снимок с прежним документом
+        if (!s.rec.stopped && s.state !== "failed") quiet(k.snapshot());
         // перевод не состоялся: прежний харнес уже снят — он поднимается снова на своём разговоре
         if (moved) quiet(s.launch("resume"));
         throw e;

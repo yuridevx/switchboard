@@ -158,3 +158,51 @@ describe("окна аккаунта и кадр страницам", () => {
     expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
   });
 });
+
+// чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: account.list и «обновить лимиты» — запросы службы ключей
+describe("аккаунты флота для страницы — служба ключей", () => {
+  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; fable?: number; due?: number; pace?: number }> };
+  const list = async (s: Stand, fields: Record<string, unknown> = {}) => {
+    const r = await s.ask("account.list", fields);
+    expect(r).toMatchObject({ ok: true });
+    return (r.result as { accounts: Row[] }).accounts;
+  };
+
+  it("порядок — порядок траты новой сессии: тот же, что chooseAccount берёт первым над лестницей; у недели срок и темп; машинного поля full нет", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    // B недобирает сильнее: потрачено меньше при том же сроке — его возьмут первым
+    await limits(s, A, [{ name: "seven_day", used: 0.7, resets: T + 84 * HOUR, at: T - 1000 }]);
+    await limits(s, B, [{ name: "seven_day", used: 0.2, resets: T + 84 * HOUR, at: T - 1000 }]);
+    const got = await list(s);
+    expect(got.map((a) => a.name)).toEqual([B, A]);
+    expect(got[0]!.name).toBe(chooseAccount(ladderRungs(await ladder(s), "other"), {}).account);
+    const week = got[0]!.limits.find((l) => l.name === "seven_day")!;
+    expect(week).toMatchObject({ used: 0.2, resets: T + 84 * HOUR, due: T + 84 * HOUR });
+    expect(week.pace).toBeCloseTo(0.615, 2);
+    expect(got.every((a) => !("full" in a))).toBe(true);
+  });
+
+  it("вход аккаунта умер — ok: false с причиной, строка в конце; аккаунт без окон отдаёт неделю нетронутой со сроком в 168 часов", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    await limits(s, A, [], { dead: { tail: "aaaa" } });
+    const got = await list(s);
+    expect(got.map((a) => [a.name, a.ok])).toEqual([[B, true], [A, false]]);
+    expect(got[1]!.why).toBeTruthy();
+    expect(got[0]!.limits.find((l) => l.name === "seven_day")).toMatchObject({ used: 0, due: T + 168 * HOUR });
+  });
+
+  it("fresh: true — машинам уходит «изменилось: limits» с часом; без fresh — кадров нет", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    s.seen.broadcasts.length = 0;
+    await list(s);
+    expect(s.seen.broadcasts).toEqual([]);
+    await list(s, { fresh: true });
+    expect(s.sent("host").map((b) => b.frame)).toMatchObject([{ type: "changed", from: ".keys", what: "limits", at: T }]);
+  });
+});

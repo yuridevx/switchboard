@@ -67,6 +67,21 @@ describe("вызов модели", () => {
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 200 }]);
   });
 
+  // чьё: факт — случай 16 нояб.: 14 отказов провайдера в журнале машины без причины, человек видел только «Stop hook error»
+  it("отказ провайдера несёт его текст: сессия получает тот же статус и то же тело, итог вызова — статус и слова провайдера; на другой аккаунт вызов не уходит", async () => {
+    const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+    const said = "Meta rejected the request: 'required' is required to be supplied and to be an array including every key in properties.";
+    const body = JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: said } });
+    const res = ask(s, secret);
+    await reply(s, 0, 400, {}, body);
+    const r = await res;
+    expect([r.status, await r.text()]).toEqual([400, body]);
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: B, status: 400, why: said }]);
+    expect(s.journal.filter((l) => l.msg === "call" && l.status === 400)).toMatchObject([{ level: "warn", why: `вызов модели отклонён (400): ${said}` }]);
+    expect(s.provider.seen).toHaveLength(1);
+  });
+
   it("успешный ответ: окна уходят службе с ok, когда числа изменились, и не реже порога свежести", async () => {
     const { s, secret } = await model([rung(A)]);
     const call = async () => {

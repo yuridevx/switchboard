@@ -367,7 +367,6 @@ export function make(): Module {
           await swap(s, procModel(pair));
         } catch (e) {
           back();
-          void host.proxied().catch(() => {});
           // процесс молчит: что он сделал с командой, неизвестно — после хода чистый перезапуск на паре документа
           if ((e as { late?: boolean }).late) void s.restart();
           throw new Refusal("model_refused", `${id}: ${say(e).replace(/^.*setModel — /, "")}`);

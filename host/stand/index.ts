@@ -160,7 +160,7 @@ export class FakeProxy {
   dials = 0;
   private on: { frame(f: Frame): void; closed(why: string): void } | undefined;
 
-  static secretOf = (who: string): string => `${who}.подпись-стенда`;
+  static secretOf = (who: string): string => `${who}.stand-signature`;
 
   dial: Dial = async (on) => {
     if (!this.up) throw new Error("посредник стенда лежит");
@@ -385,6 +385,8 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const st: Stand = {
     kernel, sdk, holders, link, services, proxy, clock, home, dir, exits, said,
     cut() {
+      // Host исчез — исчезли и его слушатели: дверь событий движка закрыта, порт свободен новому Host
+      for (const e of Object.values((kernel as unknown as { engines: Record<string, { close?(): void }> }).engines)) e.close?.();
       api.cut();
       holders.cut();
     },

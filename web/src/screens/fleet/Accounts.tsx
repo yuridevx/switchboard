@@ -172,14 +172,14 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   const machines = useFleet((f) => f.machines);
   const online = Object.values(machines).filter((m) => m.online).map((m) => m.name).sort();
   const keys = useCall(keysList, {});
-  // числа аккаунта — общие для флота: их отдаёт одна машина, она же пробует аккаунт, о котором флот не знает свежего
-  const list = useCall(accountList, online[0] ? { to: "@" + online[0] } : null);
+  // числа аккаунта — общие для флота: их отдаёт служба ключей
+  const list = useCall(accountList, {});
   const people = useCall(peopleList, {});
   const strategy = useCall(strategyGet, part === "plan" ? {} : null);
   const failed = keys.error ?? list.error ?? strategy.error;
-  // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от машины: ручной либо по лестнице выбора
+  // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от службы: ручной либо по лестнице выбора
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
-  // записи служб перечитываются по кадру «изменилось»; ответ машины и лента журнала события не несут — их экран перечитывает сам
+  // записи служб перечитываются по кадру «изменилось»; числа окон и лента журнала события не несут — их экран перечитывает сам
   const refresh = () => qc.invalidateQueries({ queryKey: ["account.list"] });
   /** Счёт: из PDF в браузере вынимается текст, служба плана распознаёт поля и называет срок оплаты; сам файл никуда не уходит. */
   const bill = async (file: File) => {
@@ -195,12 +195,11 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   // порядок траты: ручной — у каждого аккаунта своё место; по стратегии — мест нет, порядок считает выбор
   const manual = !!keys.data?.order;
   const order = async (names: string[] | null) => (await act(keysOrder, { names })) && refresh();
-  // лимиты сбросили у Claude руками: машина сама закрытый аккаунт до его часа не спросит — спрашиваем все заново
+  // лимиты сбросили у Claude руками: машины сами закрытый аккаунт до его часа не спросят — служба велит им спросить все заново
   const ask = async () => {
-    if (!online[0]) return;
     setAsking(true);
     try {
-      if (await act(accountList, { to: "@" + online[0], fresh: true })) await refresh();
+      if (await act(accountList, { fresh: true })) await refresh();
     } finally {
       setAsking(false);
     }
@@ -223,7 +222,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       {part === "accounts" && <>
         <ClaudePools cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} manual={manual} onSave={(c, patch) => void save(c, patch)}
           actions={<>
-            <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} disabled={!online[0]} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
+            <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
             {admin && <Tooltip label="Добавить аккаунт Claude"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
           </>}
           onUp={(c, above) => { const names = cols.map((x) => x.name).filter((n) => n !== c.name); names.splice(names.indexOf(above.name), 0, c.name); void order(names); }}

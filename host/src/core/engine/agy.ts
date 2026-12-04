@@ -72,6 +72,7 @@ function put(file: string, text: string, mode?: number): void {
 /** Файл хуков и скрипт хука в папке данных agy: door — адрес двери событий Host. Команда называет Node нынешнего Host: его держит сам Host. */
 function writeHooks(dir: string, door: string): void {
   const script = join(dir, "fleet-hook.mjs");
+  mkdirSync(join(dir, "config"), { recursive: true });
   put(script, HOOK_SCRIPT);
   const one = { type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S };
   mkdirSync(join(dir, "config"), { recursive: true });

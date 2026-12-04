@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { make as work } from "../src/modules/work/work.ts";
@@ -50,9 +50,9 @@ const answer = (size: number) => ({
   type: "assistant", uuid: `a-${size}-${Math.random()}`, parent_tool_use_id: null,
   message: { model: FABLE, content: [{ type: "text", text: "готово" }], usage: { input_tokens: 2, cache_read_input_tokens: size - 6402, cache_creation_input_tokens: 6400, cache_creation: { ephemeral_1h_input_tokens: 6400, ephemeral_5m_input_tokens: 0 } } },
 });
-/** Стенд с хозяином пары: размер разговора сессии знает модуль аккаунтов. */
+/** Стенд с хозяином пары: размер разговора сессии знает модуль «модель сессии». */
 async function paired(): Promise<Stand> {
-  const s = await stand({ modules: [chat(), accounts(), work()], start: false });
+  const s = await stand({ modules: [chat(), model(), work()], start: false });
   s.services.handlers["keys.list"] = () => ({ keys: [] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000, protocol: "claude" }] });
   await s.kernel.start();

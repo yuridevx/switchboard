@@ -899,16 +899,15 @@ export function createMock(o: MockOptions = {}) {
       return {};
     },
 
-    // числа аккаунта — общие для флота: по окну самое свежее из того, что видели машины; годность входа и «полон» — у спрошенной машины
-    "account.list": (f) => {
-      const here = accounts[mach(f)] ?? [];
+    // числа аккаунта — общие для флота: по окну самое свежее из того, что видели машины; годность входа — по первой записи аккаунта; отвечает служба ключей
+    "account.list": () => {
       const all = Object.values(accounts).flat();
       /** канал, по которому мок ставит строки вида в порядок траты */
       const LEAD: Record<AccountKind, Channel> = { claude: "other", gemini: "gemini" };
       return {
         accounts: keys.filter((k) => isAccount(k.protocol) && all.some((a) => a.name === k.name)).map((k) => {
           const kind = k.protocol as AccountKind;
-          const mine = here.find((a) => a.name === k.name) ?? all.find((a) => a.name === k.name)!;
+          const mine = all.find((a) => a.name === k.name)!;
           const limits: typeof mine.limits = [];
           for (const l of all.filter((a) => a.name === k.name).flatMap((a) => a.limits)) {
             const was = limits.find((x) => x.name === l.name);
@@ -918,10 +917,10 @@ export function createMock(o: MockOptions = {}) {
           // пятичасовое окно: в тесном окне упирается первым — night на 62%, у yuri выбрано до сброса
           const five = ({ "night@example.com": [0.62, 130], "yuri@example.com": [1, 100], "ops@example.com": [0.18, 240], "anya@example.com": [0.4, 45] } as Record<string, [number, number]>)[k.name];
           if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
-          // темп — итог правила машины: срок — сброс недели; черта темпа — сколько должно быть потрачено к этому часу,
+          // темп — итог правила службы: срок — сброс недели; черта темпа — сколько должно быть потрачено к этому часу,
           // чтобы остаток шёл не быстрее обычной недели с запасом в треть
-          // срок и темп машина называет у недели каждого канала (у Claude неделя одна на оба канала); у годного аккаунта неделя есть в ответе всегда —
-          // ещё не начатая идёт с нулём; вход не принят и окон машина не видела — недели нет
+          // срок и темп служба называет у недели каждого канала (у Claude неделя одна на оба канала); у годного аккаунта неделя есть в ответе всегда —
+          // ещё не начатая идёт с нулём; вход не принят и окон флот не видел — недели нет
           for (const name of new Set(KIND_CHANNELS[kind].map((ch) => WINDOWS[ch].week))) {
             const week = limits.find((l) => l.name === name) ?? (mine.ok ? (limits.push({ name, used: 0 }), limits.at(-1)!) : undefined);
             if (!week) continue;
