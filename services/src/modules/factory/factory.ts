@@ -30,7 +30,7 @@ import { drop, list as timers, next, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { fleetPref } from "../prefs/contract.ts";
 import { sendTo } from "../reach/contract.ts";
-import { lineKey, lineOf } from "./lines.ts";
+import { lineKey, lineOf, linesOf } from "./lines.ts";
 
 const NAME = "factory";
 /** Вид правила часов: срок тикета в работе. */
@@ -50,9 +50,9 @@ const QUEUE = 500;
 /** Настройка флота со списком репозиториев ролей: определение проекта читается только из них. */
 const REPOS = "profiles.repos";
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, dest TEXT, step INTEGER NOT NULL DEFAULT 0,
-    state TEXT NOT NULL, session TEXT, target TEXT, runs TEXT NOT NULL DEFAULT '{}', by TEXT NOT NULL, why TEXT, key TEXT, rule TEXT, tag TEXT, pr TEXT,
-    returns INTEGER NOT NULL DEFAULT 0, backstep INTEGER, since INTEGER NOT NULL, moved INTEGER NOT NULL, term INTEGER, until INTEGER, start INTEGER,
+  `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, text TEXT NOT NULL, dest TEXT,
+    state TEXT NOT NULL, session TEXT, target TEXT, runs TEXT NOT NULL DEFAULT '{}', by TEXT NOT NULL, why TEXT, key TEXT, rule TEXT,
+    returns INTEGER NOT NULL DEFAULT 0, since INTEGER NOT NULL, moved INTEGER NOT NULL, term INTEGER, until INTEGER, start INTEGER,
     rank INTEGER NOT NULL DEFAULT 0, dropped INTEGER NOT NULL DEFAULT 0, files TEXT)`,
   "CREATE INDEX IF NOT EXISTS tickets_state ON tickets (state, dest)",
   "CREATE TABLE IF NOT EXISTS notes (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, verdict TEXT, text TEXT NOT NULL)",
@@ -72,7 +72,7 @@ const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAM
 /** Сессия, которая вела тикет: seen — номер последней заметки, которую она получила. */
 type Run = { s: string; seen?: number };
 type Stored = {
-  n: number; title: string; text: string; dest: string | null; step: number; state: TicketState; session: string | null; target: string | null; runs: string;
+  n: number; title: string; text: string; dest: string | null; state: TicketState; session: string | null; target: string | null; runs: string;
   by: string; why: string | null; key: string | null; rule: string | null; returns: number;
   since: number; moved: number; term: number | null; until: number | null; start: number | null; rank: number; dropped: number; files: string | null;
   /** тикет, с которого этот заведён, и тикеты, которых он ждёт (номера через запятую), — у строки, прочитанной вместе с ними */
@@ -975,7 +975,8 @@ export const factory: Module = {
       if (i.state) (where.push("t.state = ?"), params.push(i.state));
       if (i.to) (where.push("t.dest = ?"), params.push(i.to));
       if (i.session) (where.push("t.session = ?"), params.push(i.session));
-      if (i.key) (where.push("t.key = ?"), params.push(i.key));
+      // предмет и всё, что ниже по пути: звено пути сравнивается целиком — сосед с общим началом имени не попадает
+      if (i.key) (where.push("(t.key = ? OR substr(t.key, 1, ?) = ?)"), params.push(i.key, i.key.length + 1, `${i.key}/`));
       // строка списка — без текста: текст тикета читают по его номеру
       const rows = await d(project).all<Stored>(`SELECT ${ROW} WHERE ${where.join(" AND ")} ORDER BY t.n DESC LIMIT 500`, ...params);
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
@@ -1201,13 +1202,39 @@ export const factory: Module = {
          FROM tickets WHERE state IN ('work', 'ready') AND dest IS NOT NULL GROUP BY dest`,
       );
       const by = new Map(rows.map((r) => [r.dest, r]));
-      const load = Object.fromEntries(Object.keys(a.def.posts ?? {}).map((name) => {
+      // счёт по линиям — из живых тикетов поста: линию называет разбор ключа по применённому определению, хранимого счёта нет
+      const lined = Object.entries(a.def.posts ?? {}).filter(([, p]) => p.lineRoot);
+      const d = db(ctx.env, ctx.fleet, project);
+      const [live, found] = lined.length
+        ? await Promise.all([
+            d.all<{ dest: string; key: string | null; state: TicketState; session: string | null }>(
+              `SELECT dest, key, state, session FROM tickets WHERE state IN ('work', 'ready', 'wait') AND dest IN (${lined.map(() => "?").join(", ")}) LIMIT ${QUEUE * 4}`, ...lined.map(([name]) => name),
+            ),
+            d.all<{ key: string }>("SELECT DISTINCT key FROM tickets WHERE rule IS NOT NULL AND key IS NOT NULL AND state <> 'done' LIMIT 500"),
+          ])
+        : [[], []];
+      const triage = new Set(found.map((x) => x.key));
+      const linesFor = (name: string, root: string) => {
+        const lines = Object.fromEntries(linesOf(root, a.def.places).map((line) => [line, { work: [] as string[], ready: 0, wait: 0, triage: triage.has(line) }]));
+        for (const t of live) {
+          const at = t.dest === name ? lines[lineKey(root, a.def.places, t.key) ?? ""] : undefined;
+          if (!at) continue;
+          if (t.state === "work") t.session && !at.work.includes(t.session) && at.work.push(t.session);
+          else at[t.state as "ready" | "wait"]++;
+        }
+        return lines;
+      };
+      const load = Object.fromEntries(Object.entries(a.def.posts ?? {}).map(([name, post]) => {
         const r = by.get(name);
-        return [name, { work: r?.work ?? 0, ready: r?.ready ?? 0, first: r?.first ?? 0, ...(r?.oldest ? { oldest: now - r.oldest } : {}) }];
+        return [name, { work: r?.work ?? 0, ready: r?.ready ?? 0, first: r?.first ?? 0, ...(r?.oldest ? { oldest: now - r.oldest } : {}), ...(post.lineRoot ? { lines: linesFor(name, post.lineRoot) } : {}) }];
       }));
+      // главный блокер: тикет, итога которого ждёт больше всего спящих
+      const top = await d.first<{ n: number; title: string; waiting: number }>(
+        "SELECT w.blocker AS n, b.title, count(*) AS waiting FROM waits w JOIN tickets s ON s.n = w.n AND s.state = 'wait' JOIN tickets b ON b.n = w.blocker GROUP BY w.blocker ORDER BY waiting DESC, w.blocker LIMIT 1",
+      );
       const base = ruleTimers(project);
       const due = Object.fromEntries((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t.at]));
-      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, next: due };
+      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
       return { factory: state };
     },
 

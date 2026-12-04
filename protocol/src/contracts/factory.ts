@@ -204,7 +204,7 @@ export const ticketNew = request("ticket.new", {
 
 export const ticketList = request("ticket.list", {
   owner: "factory", target: "service",
-  tool: "Тикеты проекта. Бери, чтобы увидеть бэклог, работу в ходу и вставшее. Список — короткие строки: номер, название, состояние, исполнитель, кто ведёт, кого ждёт; текст, заметки, вердикты и то, что с тикетом можешь сделать ты (acts), — у одного тикета по номеру: ticket. state — ready (очередь и бэклог), work, wait (спит), stop, done; to — исполнитель; session — кто ведёт; key — все тикеты одного предмета; project — номер проекта (сессии не нужен). Ответ: tickets, новые первыми; у stop — why и human: true, если тикет ждёт человека (надзиратель им не занят).",
+  tool: "Тикеты проекта. Бери, чтобы увидеть бэклог, работу в ходу и вставшее. Список — короткие строки: номер, название, состояние, исполнитель, кто ведёт, кого ждёт; текст, заметки, вердикты и то, что с тикетом можешь сделать ты (acts), — у одного тикета по номеру: ticket. state — ready (очередь и бэклог), work, wait (спит), stop, done; to — исполнитель; session — кто ведёт; key — тикеты этого предмета и всего, что ниже по пути: key линии отдаёт тикеты всех её дорожек — так при входе в линию читают итоги сданного в ней (state: done); project — номер проекта (сессии не нужен). Ответ: tickets, новые первыми; у stop — why и human: true, если тикет ждёт человека (надзиратель им не занят).",
   example: { state: "stop" }, reads: true,
   input: z.object({ project: z.string().optional(), ticket: z.string().optional(), to: z.string().optional(), state: TicketState.optional(), session: Callsign.optional(), key: z.string().optional() }),
   output: z.object({ tickets: z.array(Ticket) }),
@@ -223,8 +223,15 @@ export const ticketSet = request("ticket.set", {
 /** Применённое определение проекта: откуда взято и что сейчас идёт. */
 export const FactoryState = z.object({
   project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: z.boolean(), def: FactoryDef,
-  /** очередь поста: work — тикетов в работе, ready — в очереди (спящие не в счёт), first — срочных среди них, oldest — сколько ждёт старший в очереди, мс */
-  load: z.record(z.string(), z.object({ work: z.number(), ready: z.number(), first: z.number(), oldest: z.number().optional() })),
+  /** очередь поста: work — тикетов в работе, ready — в очереди (спящие не в счёт), first — срочных среди них, oldest — сколько ждёт старший в очереди, мс.
+   *  lines — у поста с корнем линий, счёт из живых тикетов по каждой линии: work — сессии, которые её ведут, ready — в очереди, wait — спит,
+   *  triage — открыт ли тикет правила входа с ключом ровно этой линии (её находки ждут разбора) */
+  load: z.record(z.string(), z.object({
+    work: z.number(), ready: z.number(), first: z.number(), oldest: z.number().optional(),
+    lines: z.record(z.string(), z.object({ work: z.array(Callsign), ready: z.number(), wait: z.number(), triage: z.boolean() })).optional(),
+  })),
+  /** главный блокер проекта: тикет, итога которого ждёт больше всего спящих; никто никого не ждёт — поля нет */
+  blocker: z.object({ id: z.string(), title: z.string(), waiting: z.number() }).optional(),
   /** ближайший срок правил входа по времени: имя правила → мс */
   next: z.record(z.string(), z.number()),
 });
@@ -240,7 +247,7 @@ export const factoryApply = request("factory.apply", {
 
 export const factoryGet = request("factory.get", {
   owner: "factory", target: "service",
-  tool: "Фабрика проекта: применённое определение (посты, сроки, правила входа), коммит, пауза, очереди постов (load: в работе, в очереди, срочных, сколько ждёт старший) и ближайшие сроки правил (next). Бери, чтобы узнать имена постов для ticket_new и что сейчас идёт. project — номер проекта (сессии не нужен); без проекта у человека — список проектов, у которых определение применено. Отказ: no_factory — у проекта определения нет.",
+  tool: "Фабрика проекта: применённое определение (посты, сроки, правила входа), коммит, пауза, очереди постов (load: в работе, в очереди, срочных, сколько ждёт старший; у поста с корнем линий ещё lines — по каждой линии: кто ведёт, сколько в очереди и спит, открыт ли тикет разбора её находок), главный блокер (blocker: тикет, которого ждёт больше всего спящих, — id, title, waiting) и ближайшие сроки правил (next). Бери, чтобы узнать имена постов для ticket_new и что сейчас идёт. project — номер проекта (сессии не нужен); без проекта у человека — список проектов, у которых определение применено. Отказ: no_factory — у проекта определения нет.",
   example: {}, reads: true,
   input: z.object({ project: z.string().optional() }),
   output: z.object({ factory: FactoryState.optional(), projects: z.array(z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: z.boolean() })).optional() }),

@@ -7,7 +7,7 @@ import { type PlaceDef, Refusal } from "@sb/protocol";
 export type Line = { line: string; lane: string };
 
 /** Линии поста: места определения прямо под корнем. */
-const linesOf = (root: string, places: PlaceDef[]): string[] =>
+export const linesOf = (root: string, places: PlaceDef[]): string[] =>
   places.map((p) => p.path).filter((path) => path.startsWith(`${root}/`) && !path.slice(root.length + 1).includes("/"));
 
 /** Разбор ключа тикета у поста с корнем линий: ключ — корень/линия или корень/линия/дорожка, линия — место из places. Ключа нет, он вне
