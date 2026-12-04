@@ -75,7 +75,13 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("KEEPER_TEST_CHILD", "1")
 	os.Unsetenv("SB_HOME")
-	os.Exit(m.Run())
+	// группа ОС стенда: под ней держатели тестов ведут свои группы — и те, что запускает тест, и те, что запускает Keeper стенда
+	group, drop := standGroup()
+	os.Setenv("SB_CGROUP", group)
+	fast.group = group
+	code := m.Run()
+	drop()
+	os.Exit(code)
 }
 
 // fakeApp — процесс под держателем: строка о старте, эхо каждой строки ввода, ввод закрыт — «bye» и выход 0. Что он сделал, говорит стенду по
@@ -83,6 +89,7 @@ func TestMain(m *testing.M) {
 //
 //	kin   — запускает потомка, тот — внука; оба в его группе ОС и живут, пока их не снимут; каждый говорит стенду «child <pid>»;
 //	child — то же, но потомок и внук уходят каждый в свою сессию ОС (ownSession);
+//	pipe  — запускает потомка вне своей группы ОС, который держит его вывод и говорит стенду «child <pid>»;
 //	flood — после строки о старте пишет KEEPER_TEST_FLOOD байт вывода (по умолчанию 8 МиБ) строками с номерами подряд и говорит «flooded»:
 //	        запись вернулась, значит, вывод принят трубой и держателем;
 //	deaf  — после закрытия ввода не выходит: снимает его только «убей»;
@@ -106,6 +113,16 @@ func fakeApp() {
 	}
 	if mode["kin"] || mode["child"] {
 		spawnKid(2, mode["child"])
+	}
+	if mode["pipe"] {
+		kid := exec.Command(self(), "kid", "1", "true")
+		kid.Stdout = os.Stdout
+		kid.Env = append(os.Environ(), "KEEPER_TEST_LEAVE=1")
+		ownSession(kid)
+		if err := kid.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "потомок: "+err.Error())
+			os.Exit(1)
+		}
 	}
 	if mode["flood"] {
 		n, err := strconv.Atoi(os.Getenv("KEEPER_TEST_FLOOD"))
@@ -171,6 +188,9 @@ func spawnKid(depth int, own bool) {
 
 // fakeKid — потомок fakeApp: говорит стенду «child <pid>», запускает следующего и живёт, пока его не снимут.
 func fakeKid(depth int, own bool) {
+	if os.Getenv("KEEPER_TEST_LEAVE") != "" {
+		hold.Settle(os.Getenv("SB_CGROUP")) // уходит из группы ОС родителя, как держатель сессии: снятие группы его не берёт
+	}
 	say(os.Getenv("KEEPER_TEST_SAID"), fmt.Sprintf("child %d", os.Getpid()))
 	if depth > 1 {
 		spawnKid(depth-1, own)
@@ -184,7 +204,7 @@ func fakeKid(depth int, own bool) {
 // fakeHost — Host сборки: поведение — в тексте его main.ts. ok — говорит «готов» строкой договора и живёт до закрытия ввода; crash —
 // падает сразу, «готов» не сказав; crashonce — так падает один раз; fall — говорит «готов», говорит стенду «fall <номер запуска>» и, получив
 // ответ, падает (рычаг fleet.gate держит ответ); mute — жив, «готов» не говорит; late — говорит стенду «late» и «готов» — только получив
-// ответ; session — как ok, запускает держателя сессии; deaf — конец ввода не слушает; heir — как deaf, и его потомок в своей сессии ОС
+// ответ; session — как ok, запускает держателя сессии; deaf — конец ввода не слушает; heir — как deaf, и его потомок вне его группы ОС
 // держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает; more — как ok, но говорит стенду
 // «more» и, получив ответ, пишет вторую строку вывода. Что сделал, говорит стенду по адресу флота: env — окружение записано, session —
 // держатель сессии запущен, child <pid> — потомок роли heir.
@@ -266,7 +286,7 @@ func fakeHost(mainTs string) {
 	case "heir":
 		kid := exec.Command(self(), "kid", "1", "true")
 		kid.Stdout = os.Stdout
-		kid.Env = append(os.Environ(), "KEEPER_TEST_SAID="+said)
+		kid.Env = append(os.Environ(), "KEEPER_TEST_SAID="+said, "KEEPER_TEST_LEAVE=1")
 		ownSession(kid)
 		if err := kid.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, "потомок: "+err.Error())
