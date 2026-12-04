@@ -58,7 +58,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   let to: string | undefined;
   try {
     const def = contract.request(f.type);
-    if (!def) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
+    // запрос посреднику идёт местным каналом машины: входом служб его на машину не доставить
+    if (!def || def.target === "proxy") throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
     if (def.open) {
       fleet = parsePass(f.invite)?.fleet ?? "";
       if (!fleet) throw new Refusal("bad_input", "приглашение не того вида");

@@ -5,9 +5,10 @@
 // у каждого своя неделя и свои пять часов. У канала режим — ступень аккаунта в выборе.
 // Лестница выбора: режим канала → ручной порядок → счёт. Счёт стоит на одной величине — давлении: остаток канала на оставшиеся часы окна, в неделях;
 // 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7. Длина окна в давление не входит: срочность — это сколько осталось и на сколько часов.
-// Контроллер (steer) — то же правило для тёплой сессии: она уходит на аккаунт выше по лестнице. Своего учёта расхода у него нет:
+// Здесь из окон считаются факты лестницы: открыт ли аккаунт, давление, отставание от темпа. Сравнение аккаунтов, выбор и перенос тёплой сессии —
+// общее правило договора над этими фактами (chooseAccount, steerAccount, orderAccounts). Своего учёта расхода у переноса нет:
 // потратили — счётчик Claude вырос — давление упало. Так он сам подстраивается и под расход вне флота.
-import { channelOf, CLAUDE, KIND_CHANNELS, WINDOWS, type AccountKind, type Channel, type ChannelMode, type ChannelUse } from "@sb/protocol";
+import { channelOf, chooseAccount, CLAUDE, KIND_CHANNELS, orderAccounts, steerAccount, WINDOWS, type AccountKind, type Candidate as Seated, type Channel, type ChannelUse, type Choice as Picked, type Rung } from "@sb/protocol";
 
 export { channelOf };
 
@@ -31,9 +32,6 @@ const EPS = 1e-9;
  *  быстрее ровной траты: работа приходит неровно, а несгоревший остаток дороже ранней траты. Решение агента 1 дек. (слово пользователя — «агрессивно»,
  *  без числа); проверено моделью host/test/controller.test.ts. */
 export const LATE = 1 / 1.3;
-/** Порог переноса тёплой сессии: давление того аккаунта выше в полтора раза (счёт — в GAP² раз). Без порога сессии качались бы между аккаунтами,
- *  идущими вровень, и каждый перенос стоил бы перезаписи кэша разговора. Решение агента 1 дек., проверено той же моделью. */
-export const GAP = 1.5;
 
 type Headers = Record<string, string | string[] | undefined>;
 const one = (h: Headers, name: string): string | undefined => { const v = h[name]; return Array.isArray(v) ? v[0] : v; };
@@ -121,77 +119,38 @@ export const routed = (a: Account, name: string, route?: Route): boolean => !rou
 
 /** Чья сессия спрашивает: её канал, подключение её проекта и ручной порядок аккаунтов вне плана. */
 export type Ask = { channel: Channel; route?: Route; order?: string[] };
-/** Кандидат — строка решения: остаток, часы до срока, тёплые сессии аккаунта на машине; pressure — давление канала; score — его квадрат,
- *  делённый на (1 + тёплые): вдвое теснее — вчетверо важнее, занятый уступает свободному. mode — режим канала; behind — давление выше черты темпа;
- *  led — аккаунт под стратегией; rank — место в ручном порядке. */
-export type Candidate = { account: string; rem: number; hours: number; warm: number; pressure: number; score: number; mode: ChannelMode; behind?: true; led?: true; rank?: number };
+/** Факт лестницы для сессии с тем, что пишется в строку решения: rem — остаток канала, hours — часы до срока. */
+export type Fact = Rung & { rem: number; hours: number };
+/** Кандидат — строка решения: открытый факт, тёплые сессии аккаунта на машине и счёт. */
+export type Candidate = Seated<Fact>;
 /** Решение: лучший аккаунт; wait — открытых нет: когда ближайший откроется, мс. */
-export type Choice = { account?: string; candidates: Candidate[]; wait?: number };
+export type Choice = Picked<Fact>;
 
-const TIER: Record<ChannelMode, number> = { off: -1, auto: 0, first: 1 };
-/** Ступень режима. */
-const tier = (c: Candidate) => TIER[c.mode];
-
-/** Кандидаты сессии: открытые её каналу и проекту, не пропущенные вызовом. */
-function candidates(all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number, skip: (name: string) => boolean): Candidate[] {
-  return Object.keys(all).sort().filter((n) => !skip(n) && routed(all[n]!, n, ask.route) && open(all[n], ask.channel, now)).map((n) => {
-    const a = all[n]!, mode = useOf(a, ask.channel).mode, w = warm[n] ?? 0, p = pressure(a, ask.channel, now);
+/** Факты лестницы для сессии — аккаунты, открытые её проекту, по имени: режим её канала, место в ручном порядке, давление, «недобирает»;
+ *  аккаунт, закрытый каналу, несёт until — час, когда откроется (0 — неизвестен). */
+function facts(all: Record<string, Account>, ask: Ask, now: number): Fact[] {
+  return Object.keys(all).sort().filter((n) => routed(all[n]!, n, ask.route)).map((n) => {
+    const a = all[n]!, p = pressure(a, ask.channel, now);
     // ручной порядок — только у аккаунтов, которые ведёт человек
     const rank = a.strategy || !ask.order ? -1 : ask.order.indexOf(n);
     return {
-      account: n, rem: remainder(a, ask.channel, now), hours: Math.max(1, (due(a, ask.channel, now) - now) / HOUR_MS), warm: w, pressure: p, score: (p * p) / (1 + w), mode,
+      account: n, rem: remainder(a, ask.channel, now), hours: Math.max(1, (due(a, ask.channel, now) - now) / HOUR_MS), pressure: p, mode: useOf(a, ask.channel).mode,
       ...(p > LATE + EPS ? { behind: true as const } : {}), ...(a.strategy ? { led: true as const } : {}), ...(rank >= 0 ? { rank } : {}),
+      ...(open(a, ask.channel, now) ? {} : { until: usableAt(a, ask.channel, now) }),
     };
   });
 }
 
-/** Стоит ли x выше y на лестнице: режим; при равном — аккаунт из ручного порядка раньше остальных, двое из него — по месту; затем счёт;
- *  при равном счёте — аккаунт под стратегией, затем у кого меньше тёплых. */
-function above(x: Candidate, y: Candidate): boolean {
-  if (tier(x) !== tier(y)) return tier(x) > tier(y);
-  if (x.rank !== undefined || y.rank !== undefined) return (x.rank ?? Infinity) < (y.rank ?? Infinity);
-  if (Math.abs(x.score - y.score) > EPS) return x.score > y.score;
-  if (!x.led !== !y.led) return !!x.led;
-  return x.warm < y.warm;
-}
-
-/** Выбор аккаунта новой или остывшей сессии: верхний на лестнице. В счёте давление делится на (1 + тёплые сессии): занятый аккаунт уступает свободному,
- *  и сессии, открытые разом, расходятся по аккаунтам сами. */
-export function choose(all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number, skip: (name: string) => boolean = () => false): Choice {
-  const list = candidates(all, ask, warm, now, skip);
-  const best = list.reduce<Candidate | undefined>((b, c) => (!b || above(c, b) ? c : b), undefined);
-  if (best) return { account: best.account, candidates: list };
-  // час сброса — по всем аккаунтам, открытым проекту: пропущенный в этом вызове откроется тем же сбросом
-  const times = Object.keys(all).filter((n) => routed(all[n]!, n, ask.route)).map((n) => usableAt(all[n]!, ask.channel, now)).filter((t) => t > now);
-  return { candidates: list, ...(times.length ? { wait: Math.min(...times) } : {}) };
-}
+/** Выбор аккаунта новой или остывшей сессии: верхний на лестнице её канала и проекта. */
+export const choose = (all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number, skip?: (name: string) => boolean): Choice =>
+  chooseAccount(facts(all, ask, now), warm, skip);
 
 /** Аккаунты в порядке лестницы — как их возьмёт новая сессия: сначала открытые, сверху вниз; за ними закрытые. Для страницы: она ставит строки в этом порядке. */
-export function ladder(all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number): string[] {
-  const top = candidates(all, ask, warm, now, () => false).sort((x, y) => (above(x, y) ? -1 : above(y, x) ? 1 : 0)).map((c) => c.account);
-  return [...top, ...Object.keys(all).sort().filter((n) => !top.includes(n))];
-}
+export const ladder = (all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number): string[] => orderAccounts(facts(all, ask, now), warm);
 
-/** Контроллер: куда перевести тёплую сессию с аккаунта bound — или никуда. Сессия уходит вверх по лестнице и никогда вниз:
- *  на аккаунт с режимом выше; при том же режиме — на стоящий выше в ручном порядке либо на недобирающий, чей счёт больше в GAP² раз.
- *  Счёт тот же, что у выбора новой сессии: иначе выбор расселял бы сессии, а перенос сгонял обратно.
- *  На аккаунт, который идёт по темпу, сессию не переводят: его лимит не сгорит и так, а перенос стоит перезаписи кэша.
- *  Толпой на один аккаунт сессии не уйдут: каждая перенесённая занимает его в счёте, и следующей он уже не так выгоден.
- *  Ответ — аккаунт и причина словами для строки истории. */
-export function steer(all: Record<string, Account>, ask: Ask, bound: string, warm: Record<string, number>, now: number, skip: (name: string) => boolean = () => false): { account: string; why: string } | undefined {
-  const list = candidates(all, ask, warm, now, skip);
-  const me = list.find((c) => c.account === bound);
-  if (!me) return undefined;
-  const better = (x: Candidate): string | undefined => {
-    if (tier(x) !== tier(me)) return tier(x) > tier(me) ? "режим «первым»" : undefined;
-    if (x.rank !== undefined && me.rank !== undefined) return x.rank < me.rank ? "выше в порядке траты" : undefined;
-    // сессия стоит в ручном порядке, тот аккаунт — нет: он ниже
-    if (me.rank !== undefined) return undefined;
-    return x.behind && x.score > GAP * GAP * me.score + EPS ? "давление выше" : undefined;
-  };
-  const to = list.filter((c) => c.account !== bound && better(c)).reduce<Candidate | undefined>((b, c) => (!b || above(c, b) ? c : b), undefined);
-  return to ? { account: to.account, why: better(to)! } : undefined;
-}
+/** Контроллер: куда перевести тёплую сессию с аккаунта bound — или никуда; ответ — аккаунт и причина словами для строки истории. */
+export const steer = (all: Record<string, Account>, ask: Ask, bound: string, warm: Record<string, number>, now: number, skip?: (name: string) => boolean): { account: string; why: string } | undefined =>
+  steerAccount(facts(all, ask, now), bound, warm, skip);
 
 /** Ближайший будущий сброс закрытого окна; Infinity — закрытых нет или аккаунт выключен: его сброса никто не ждёт. */
 export const nextReset = (a: Account, now: number): number => (isOff(a) ? Infinity : Math.min(...Object.values(a.limits).filter((w) => w.used >= 1 && w.resets > now).map((w) => w.resets), Infinity));
