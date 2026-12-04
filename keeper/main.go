@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 	"switchboard/keeper/hold"
 )
 
-const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | hold … | version; у run, check и uninstall — --name <флот>"
+const usage = "keeper: run | install --base <https://адрес флота> | uninstall | check | hold … | version; у run, check и uninstall — --name <флот>; uninstall снимает машину целиком: служба, процессы флота и папка флота с данными Host"
 
 // build — номер сборки: его ставит сборка (-ldflags "-X main.build=412"); у файла, собранного руками, — 0.
 var build = "0"
@@ -26,44 +27,40 @@ func buildNumber() int { n, _ := strconv.Atoi(build); return n }
 
 func osName() string { return runtime.GOOS + " " + runtime.GOARCH }
 
-// fleetName — флот этой службы: из --name, при установке — из приглашения.
-var fleetName string
-
-// useName — снять --name <флот> с аргументов.
-func useName(args []string) ([]string, error) {
-	var rest []string
+// takeName — снять --name <флот> с аргументов: флот этой команды и остальные аргументы; без --name флот пуст.
+func takeName(args []string) (fleet string, rest []string, err error) {
 	for i := 0; i < len(args); i++ {
 		if args[i] != "--name" {
 			rest = append(rest, args[i])
 			continue
 		}
 		if i+1 >= len(args) || !files.Name(args[i+1]) {
-			return nil, errors.New("--name <флот> — без путей")
+			return "", nil, errors.New("--name <флот> — без путей")
 		}
-		fleetName = args[i+1]
+		fleet = args[i+1]
 		i++
 	}
-	return rest, nil
+	return fleet, rest, nil
 }
 
-func serviceName() string { return "switchboard2-keeper-" + fleetName }
+func serviceName(fleet string) string { return "switchboard2-keeper-" + fleet }
 
 // runArgs — команда, которой ОС поднимает keeper этого флота.
-func runArgs() []string { return []string{"run", "--name", fleetName} }
+func runArgs(fleet string) []string { return []string{"run", "--name", fleet} }
 
 // homeDir — папка флота на машине: SB_HOME или ~/.switchboard2/<флот>.
-func homeDir() (string, error) {
+func homeDir(fleet string) (string, error) {
 	if h := os.Getenv("SB_HOME"); h != "" {
 		return h, nil
 	}
-	if fleetName == "" {
+	if fleet == "" {
 		return "", errors.New("какой флот: --name <флот>")
 	}
 	u, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(u, ".switchboard2", fleetName), nil
+	return filepath.Join(u, ".switchboard2", fleet), nil
 }
 
 func main() {
@@ -72,8 +69,9 @@ func main() {
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	var err error
+	var fleet string
 	if cmd != "hold" && cmd != "version" {
-		if args, err = useName(args); err != nil {
+		if fleet, args, err = takeName(args); err != nil {
 			fail(1, cmd+": "+err.Error())
 		}
 	}
@@ -84,11 +82,11 @@ func main() {
 		hold.Version = build
 		os.Exit(hold.Run(args))
 	case "run":
-		os.Exit(runFleet(args))
+		os.Exit(runFleet(fleet, args))
 	case "check":
 		// проверка файла перед подменой: папка флота читается этой сборкой; одна строка JSON, код 0 или 1
 		var home string
-		if home, err = homeDir(); err == nil {
+		if home, err = homeDir(fleet); err == nil {
 			r := checkHome(home)
 			b, _ := json.Marshal(r)
 			fmt.Println(string(b))
@@ -97,12 +95,14 @@ func main() {
 			}
 		}
 	case "install":
-		err = install(args)
+		err = install(args, fleet, bufio.NewReader(os.Stdin), osService)
 	case "uninstall":
-		if fleetName == "" {
+		if len(args) > 0 {
+			err = fmt.Errorf("незнакомый аргумент %q", args[0])
+		} else if fleet == "" {
 			err = errors.New("какой флот: --name <флот>")
 		} else {
-			err = unregister()
+			err = uninstall(fleet, osService(fleet), os.Stdout)
 		}
 	default:
 		fail(2, usage)
@@ -118,15 +118,15 @@ func fail(code int, text string) {
 }
 
 // runFleet — keeper этого флота до сигнала ОС или до подмены себя; служба Windows идёт через свой обработчик.
-func runFleet(args []string) int {
+func runFleet(fleet string, args []string) int {
 	if len(args) > 0 {
 		fmt.Fprintln(os.Stderr, "keeper: run: незнакомый аргумент "+strconv.Quote(args[0]))
 		return 2
 	}
 	if asService() {
-		return runService()
+		return runService(fleet)
 	}
-	k, err := startKeeper(Options{})
+	k, err := startKeeper(fleet, Options{})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "keeper: "+err.Error())
 		return 1
@@ -146,8 +146,8 @@ func runFleet(args []string) int {
 const exitUpdated = 3
 
 // startKeeper — keeper на папке этого флота.
-func startKeeper(o Options) (*Keeper, error) {
-	home, err := homeDir()
+func startKeeper(fleet string, o Options) (*Keeper, error) {
+	home, err := homeDir(fleet)
 	if err != nil {
 		return nil, err
 	}

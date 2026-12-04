@@ -4,7 +4,6 @@ package main
 // тест его задаёт и ждёт факт. Остальное тест ждёт событием стенда — строкой журнала Keeper, запросом или соединением флоту, словом процесса,
 // выходом процесса; «ничего не случилось» — после барьера, а не после паузы.
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -454,85 +453,6 @@ func TestJournalLineForm(t *testing.T) {
 	}
 	if !mods["keeper"] || !mods["holder"] || !out {
 		t.Fatalf("модули журнала: %v, вывод Host: %v", mods, out)
-	}
-}
-
-/* ===== Установка ===== */
-
-func installStand(t *testing.T) (*fleet, string) {
-	f := newFleet(t)
-	root := t.TempDir()
-	t.Setenv("USERPROFILE", root)
-	t.Setenv("HOME", root)
-	setFleet("")
-	t.Cleanup(func() { setFleet("") })
-	return f, filepath.Join(root, ".switchboard2", "home")
-}
-
-// Установка: флот — из приглашения, redeem — без пропуска; на диске пропуск, адрес флота, имя машины из ответа и файл keeper.
-func TestInstallPreparesMachine(t *testing.T) {
-	f, home := installStand(t)
-	f.redeem = func(in map[string]any) map[string]any {
-		if in["invite"] != "home:i7x2q9:abcdefabcdefabcdefab" {
-			return map[string]any{"ok": false, "error": "bad_key"}
-		}
-		return map[string]any{"result": map[string]any{"key": testKey, "addr": "@laptop"}}
-	}
-	dst, err := prepareMachine([]string{"--base", f.srv.URL + "/"}, bufio.NewReader(strings.NewReader("home:i7x2q9:abcdefabcdefabcdefab\n")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if f.auth[0] != "" {
-		t.Fatalf("redeem ушёл с пропуском: %q", f.auth[0])
-	}
-	if key, fleet := machineKey(home); key != testKey || fleet != "home" {
-		t.Fatalf("machine.key: %q %q", key, fleet)
-	}
-	c, _ := readConf(home)
-	if c.Base != f.srv.URL || c.Machine != "laptop" {
-		t.Fatalf("keeper.json: %+v", c)
-	}
-	if dst != filepath.Join(home, exe("keeper")) || !fileExists(dst) {
-		t.Fatalf("файл keeper: %s", dst)
-	}
-	if serviceName() != "switchboard2-keeper-home" || strings.Join(runArgs(), " ") != "run --name home" {
-		t.Fatalf("служба: %s %v", serviceName(), runArgs())
-	}
-}
-
-// Отказ приглашению, приглашение не машины, приглашение чужого флота — словом; на диске ничего.
-func TestInstallRefusals(t *testing.T) {
-	f, home := installStand(t)
-	run := func(args []string, in string) error {
-		setFleet("")
-		_, err := prepareMachine(args, bufio.NewReader(strings.NewReader(in)))
-		return err
-	}
-	base := []string{"--base", f.srv.URL}
-	f.redeem = func(map[string]any) map[string]any {
-		return map[string]any{"ok": false, "error": "bad_key", "why": "приглашение истекло"}
-	}
-	if err := run(base, "home:i7x2q9:abcdefabcdefabcdefab\n"); err == nil || !strings.Contains(err.Error(), "bad_key") {
-		t.Fatalf("отказ флота: %v", err)
-	}
-	f.redeem = func(map[string]any) map[string]any {
-		return map[string]any{"result": map[string]any{"key": testKey, "addr": "pult~a@b.c"}}
-	}
-	if err := run(base, "home:i7x2q9:abcdefabcdefabcdefab\n"); err == nil || !strings.Contains(err.Error(), "не машины") {
-		t.Fatalf("приглашение устройства: %v", err)
-	}
-	if err := run(base, "просто строка\n"); err == nil || !strings.Contains(err.Error(), "флот:номер:секрет") {
-		t.Fatalf("не приглашение: %v", err)
-	}
-	if err := run([]string{"--base", "ftp://x"}, "home:i7x2q9:abcdefabcdefabcdefab\n"); err == nil {
-		t.Fatal("адрес флота не https")
-	}
-	setFleet("work")
-	if _, err := prepareMachine(base, bufio.NewReader(strings.NewReader("home:i7x2q9:abcdefabcdefabcdefab\n"))); err == nil || !strings.Contains(err.Error(), "--name work") {
-		t.Fatalf("чужой флот: %v", err)
-	}
-	if fileExists(filepath.Join(home, "machine.key")) || fileExists(filepath.Join(home, "keeper.json")) {
-		t.Fatal("отказ оставил файлы на диске")
 	}
 }
 
