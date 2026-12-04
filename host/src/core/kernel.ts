@@ -526,12 +526,18 @@ export class Kernel {
     }
     // канал с посредником: без него сессии не поднять — ни секрета, ни двери для вызовов
     let up = () => {};
-    const opened = new Promise<void>((r) => (up = r));
+    let opened = new Promise<void>((r) => (up = r));
+    /** сколько раз канал рвался: подъём сессии, под которым он оборвался, повторяется на новом канале */
+    let drops = 0;
     this.via = proxyLink({
       dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
       // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
       opened: () => void (up(), this.snapshot()).catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
-      closed: () => { for (const s of this.sessions.values()) s.torn(); },
+      closed: () => {
+        drops++;
+        opened = new Promise<void>((r) => (up = r));
+        for (const s of this.sessions.values()) s.torn();
+      },
       frame: (f) => this.proxyFrame(f),
     });
     await Promise.race([this.via.tried, stopped]);
@@ -560,7 +566,16 @@ export class Kernel {
         const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
         if (alien) await this.killOrphan(held, "процесс прежнего харнеса: разговор переведён на другой");
         const live = held && !alien;
-        quiet(s.begin(live ? "attach" : "resume"));
+        // сборка подменяет Host и посредника друг за другом: канал, открытый к уходящему посреднику, рвётся под сбором частей запуска —
+        // секрета сессии не взять. Это не сбой сессии: части собираются заново на канале к новому посреднику, процесс под ней не тронут
+        let parts: Parts, was: number;
+        do {
+          await Promise.race([opened, stopped]);
+          if (this.shutting) return;
+          was = drops;
+          parts = await this.parts(s);
+        } while (was !== drops);
+        quiet(s.begin(live ? "attach" : "resume", parts));
         await s.settled();
         // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора
         if (live && s.state === "failed") await this.killOrphan(held, "сессия не поднялась");
