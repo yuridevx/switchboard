@@ -195,6 +195,7 @@ export class Session {
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
+        act: async (method, when) => void (await self.act(method, [when])),
         restart: () => quiet(self.restart()),
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start()),

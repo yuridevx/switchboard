@@ -26,7 +26,7 @@ export type ModelApi = {
   offers(): Promise<Offer[]>;
   /** Граница работ сессии: большой разговор сжимается — «/compact» встаёт во ввод за идущим ходом, следующий ввод придёт после него.
    *  Порог тот же, что у сжатия при простое. Ответ — ушла ли команда. */
-  squeeze(s: SessionApi): boolean;
+  squeeze(s: SessionApi): Promise<boolean>;
 };
 
 const CONTINUE = "Продолжай";
@@ -152,9 +152,7 @@ export function make(): Module {
     const timer = host.clock.setTimeout(() => {
       compacts.delete(s.callsign);
       if (s.state !== "idle" || stopping) return;
-      host.log.info("idle_compact", { callsign: s.callsign, size: c.size, why: `сжатие при простое: разговор ${Math.round(c.size / 1000)} К, кэш тёплый` });
-      s.input("/compact", { priority: "next" });
-      s.sync();
+      void compact(s, "next", "idle_compact", `сжатие при простое: разговор ${Math.round(c.size / 1000)} К, кэш тёплый`, c.size).then(() => s.sync());
     }, at - t);
     (timer as { unref?: () => void }).unref?.();
     compacts.set(s.callsign, { timer, at });
@@ -210,6 +208,14 @@ export function make(): Module {
     if (!usage) return;
     const c = cacheOf(usage, model, pair, cacheOfSession(s), now());
     if (c.size > 0) caches.set(s.callsign, c);
+  }
+
+  /** Сжатие — действием сессии: как дать его харнесу, знает движок. Харнес сжатия не умеет или процесса нет — причина в журнал, во ввод ничего не идёт. */
+  function compact(s: SessionApi, when: "next" | "later", msg: string, why: string, size: number): Promise<boolean> {
+    return s.act("compact", when).then(
+      () => (host.log.info(msg, { callsign: s.callsign, size, why }), true),
+      (e: unknown) => (host.log.info(msg, { callsign: s.callsign, size, word: (e as Refusal).word ?? "no_process", why: `${why} — не сжат: ${(e as Error).message}` }), false),
+    );
   }
 
   /** Команда живому процессу с пределом шага по часам машины. */
@@ -289,12 +295,10 @@ export function make(): Module {
   }
 
   const api: ModelApi = {
-    squeeze(s) {
+    async squeeze(s) {
       const c = cacheOfSession(s);
       if (!c || !big(c) || stopping) return false;
-      host.log.info("edge_compact", { callsign: s.callsign, size: c.size, why: `сжатие на границе работ: разговор ${Math.round(c.size / 1000)} К` });
-      s.input("/compact", { priority: "later" });
-      return true;
+      return compact(s, "later", "edge_compact", `сжатие на границе работ: разговор ${Math.round(c.size / 1000)} К`, c.size);
     },
     async offers() {
       const { keys } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);

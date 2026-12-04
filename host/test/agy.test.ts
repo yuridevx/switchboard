@@ -11,6 +11,7 @@ import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as work } from "../src/modules/work/work.ts";
 import { AGY_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -365,6 +366,34 @@ describe("движок agy", () => {
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
     expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
+  });
+
+  // чьё: тикет «сжатие и очистка из модулей — действием движка»: команды Claude знает только его движок
+  it("граница тикетов у сессии agy: очистка «заново» и сжатие большого разговора во ввод ничего не кладут — agy получает только тикеты, причина в журнале", async () => {
+    await fleet(work());
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("работай", 1);
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 212_000, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    const give = (ticket: string, extra: Record<string, unknown> = {}) => st!.request("work.give", { to: "@laptop", name: "site", ticket, text: `Тикет ${ticket}`, ...extra }, ".factory");
+    /** тикет дан, agy взял его n-м ходом и кончил ход большим разговором */
+    const worked = async (ticket: string, n: number, extra: Record<string, unknown> = {}) => {
+      expect((await give(ticket, extra)).ok).toBe(true);
+      await until(() => agy.prompts.length === n, `${ticket} у agy`);
+      agy.end("end_turn", { inputTokens: 212_000, outputTokens: 2 });
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n && row().state === "idle", `ход ${ticket} кончился`);
+    };
+    // первый тикет — после хода человека: границу не трогают; дальше ходы ведут тикеты
+    await worked("site-0", 2);
+    await worked("site-1", 3, { clear: true });
+    await worked("site-2", 4);
+    const texts = agy.prompts.map((p) => JSON.stringify(p.prompt));
+    expect(texts.filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
+    expect([2, 3, 4].map((n) => texts[n - 1]!.includes(`site-${n - 2}`))).toEqual([true, true, true]);
+    expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toMatchObject([{ callsign: CS, word: "not_supported" }]);
+    expect(st!.journal().filter((l) => l.msg === "edge_compact")).toMatchObject([{ callsign: CS, word: "not_supported" }]);
   });
 
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу
