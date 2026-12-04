@@ -387,7 +387,7 @@ export function sbRows(T: number): Entity[] {
   out.push(
     { id: "charter", place: "", kind: "charter", title: "Устав репозитория", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "charter", flow: "sbcharter" }), made: { from: "CLAUDE.md", by: "arch@laptop", commit: "32a02bc" } },
     ...[["host", "Host"], ["platform", "Платформа"], ["platform/machine", "объект машины"], ["keeper", "Keeper"], ["services", "Службы"], ["tools", "Инструменты"], ["protocol", "Договор"]].map(([place, title]) => rulesRow("sb", place!, title!, T - 12 * DAY)),
-    { id: "api", place: "protocol", kind: VIEW, title: "API", state: "ok", at: T - 6 * 3_600_000, page: page("api.html", { site: "sb", page: "api" }), made: { from: "protocol/src/contracts", by: "docs/designs/docs/contract.mjs", commit: "32a02bc" } },
+    { id: "api", place: "protocol", kind: VIEW, title: "API", state: "ok", at: T - 6 * 3_600_000, page: page("api.html", { site: "sb", page: "api" }), made: { from: "protocol/src/contracts", by: "tools/build/docs-contract.mjs", commit: "32a02bc" } },
   );
   out.push({ id: "deliver", place: "", kind: SKILL, title: "Довести до прода", about: "Доводит принятое до конца: код с проверкой, слияние, выкладка CI, второй проход. Бери на «делай» после принятого дизайна.", state: "ok", rev: 3, at: T - 3 * DAY, page: page("skill.html", { site: "sb", page: "deliver" }), made: { from: "устав репозитория", by: "arch@laptop" } });
   out.push({ id: "flow-request", place: "", kind: VIEW, title: "Как запрос идёт от страницы до сессии", state: "ok", at: T - 2 * DAY, page: page("flow.html", { site: "sb", page: "flow-request", flow: "request" }), made: { from: "код", by: "show@laptop", commit: "32a02bc" } });
