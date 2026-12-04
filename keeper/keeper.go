@@ -38,7 +38,7 @@ func (o *Options) defaults() {
 	for _, d := range []struct {
 		v   *time.Duration
 		def time.Duration
-	}{{&o.Stop, time.Minute}, {&o.PlanWait, 30 * time.Second}, {&o.Ping, 10 * time.Second},
+	}{{&o.Stop, time.Minute}, {&o.PlanWait, 30 * time.Second}, {&o.Ping, wire.WirePingMs * time.Millisecond},
 		{&o.PauseFirst, time.Second}, {&o.PauseMax, time.Minute}, {&o.Download, time.Minute}, {&o.HolderWait, 30 * time.Second},
 		{&o.Ready, 2 * time.Minute}, {&o.Check, time.Minute}} {
 		if *d.v == 0 {

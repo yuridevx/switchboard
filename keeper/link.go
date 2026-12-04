@@ -1,10 +1,13 @@
 package main
 
-// Связь Keeper с флотом — один адрес. Соединение: wss <адрес>/m/<флот>/<машина>, первым — hello { proto, key, role: "keeper" }; ping —
-// текстом "ping" раз в 10 с, relay отвечает "pong"; pong не пришёл до следующего ping — соединение мёртвое; обрыв — новое подключение с паузой от первой вдвое до предела,
-// после живого соединения — снова с первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием. Запросы: POST <адрес>/call
-// с пропуском машины — builds.plan при каждом подключении и по plan.changed, один вопрос за раз; ledger.add — записи журнала флота.
-// Пропуск не принят (bad_key, revoked, forbidden, proto) — связь останавливается: Keeper исполняет сохранённый план и не стучится.
+// Связь Keeper с флотом — один адрес, по общему договору (пакет wire: номер протокола, такт, формы hello и hello.ok, слова остановки).
+// Соединение: wss <адрес>/m/<флот>/<машина>, первым — hello с ролью keeper; флот отвечает hello.ok — только после него соединение принято
+// и Keeper спрашивает план. ping — текстом "ping" раз в такт, relay отвечает "pong"; pong не пришёл до следующего ping — соединение
+// мёртвое; обрыв или отказ при подключении — новое подключение с паузой от первой вдвое до предела, после принятого соединения — снова с
+// первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием. Запросы: POST <адрес>/call с пропуском машины —
+// builds.plan при каждом принятом соединении и по plan.changed, один вопрос за раз; ledger.add — записи журнала флота.
+// Связь останавливается только словом остановки договора — пропуск не принят или пришёл второй Keeper этой машины: Keeper исполняет
+// сохранённый план и не стучится.
 import (
 	"bytes"
 	"context"
@@ -15,25 +18,27 @@ import (
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"switchboard/keeper/wire"
 )
 
 const (
-	dialWait  = 20 * time.Second // подключение к флоту
-	callWait  = 10 * time.Second // запись журнала флота
-	writeWait = 10 * time.Second // запись в соединение: не вышло — соединение закрыто, keeper подключается снова
-	frameMax  = 32 << 20         // предел кадра
-	proto     = 2
+	dialWait  = 20 * time.Second                   // подключение к флоту
+	callWait  = 10 * time.Second                   // запись журнала флота
+	writeWait = 10 * time.Second                   // запись в соединение: не вышло — соединение закрыто, keeper подключается снова
+	helloWait = wire.WireReadMs * time.Millisecond // ответ hello.ok на приветствие
 )
 
-// barWords — слова, после которых соединяться бессмысленно.
-var barWords = map[string]bool{"bad_key": true, "revoked": true, "forbidden": true, "proto": true}
+// stops — слово остановки договора: после него не переподключаются.
+func stops(word string) bool { return slices.Contains(wire.WireStopWords, word) }
 
-// bar — пропуск не принят: связь останавливается; строку link_stopped пишет link, когда встала.
+// bar — флот назвал слово остановки: связь останавливается; строку link_stopped пишет link, когда встала.
 func (k *Keeper) bar(word, why string) {
 	k.barOnce.Do(func() {
 		k.barWord, k.barWhy = word, why
@@ -74,30 +79,43 @@ func (k *Keeper) link() {
 	}
 	// строка — когда связь встала: после неё Keeper не стучится
 	if k.isBarred() {
-		k.fault("link_stopped", "word", k.barWord, "why", "пропуск не принят — исполняю сохранённый план без связи: "+k.barWhy)
+		k.fault("link_stopped", "word", k.barWord, "why", "слово остановки — исполняю сохранённый план без связи: "+k.barWhy)
 	}
 }
 
-// session — одно соединение с флотом; alive — соединение жило: дошёл кадр или ответ на ping.
+// session — одно соединение с флотом; alive — флот его принял: пришёл hello.ok.
 func (k *Keeper) session(url string) (alive bool, why string) {
 	ctx, cancel := context.WithCancel(k.ctx)
 	defer cancel()
 	dctx, dcancel := context.WithTimeout(ctx, dialWait)
 	defer dcancel()
-	c, resp, err := websocket.Dial(dctx, url, nil)
+	// отказ при подключении без слова (код 401, 403, 5xx) — обычный обрыв: пауза и новая попытка; связь останавливает только слово договора
+	c, _, err := websocket.Dial(dctx, url, nil)
 	if err != nil {
-		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			k.bar("bad_key", fmt.Sprintf("флот ответил %d на подключение", resp.StatusCode))
-		}
 		return false, "dial: " + err.Error()
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(frameMax)
-	hello, _ := json.Marshal(map[string]any{"type": "hello", "proto": proto, "key": k.key, "role": "keeper"})
+	c.SetReadLimit(wire.WireFrameMax)
+	hello, _ := json.Marshal(wire.WireHello{Type: wire.WireHelloType, Proto: wire.WireProto, Key: k.key, Role: "keeper"})
 	if err := c.Write(dctx, websocket.MessageText, hello); err != nil {
 		return false, "hello: " + err.Error()
 	}
-	k.note("link_open", "url", url)
+	// соединение принято только ответом hello.ok: до него плана не спрашиваем
+	hctx, hcancel := context.WithTimeout(ctx, helloWait)
+	_, first, err := c.Read(hctx)
+	hcancel()
+	var ok wire.WireHelloOk
+	switch {
+	case k.ctx.Err() != nil:
+		return false, "keeper остановлен"
+	case errors.Is(err, context.DeadlineExceeded):
+		return false, fmt.Sprintf("hello.ok не пришёл за %v", helloWait)
+	case err != nil: // и закрытие словом: срок тут ни при чём
+		return false, k.closed(err)
+	case json.Unmarshal(first, &ok) != nil || ok.Type != wire.WireHelloOkType:
+		return false, "первым кадром флота пришёл не hello.ok"
+	}
+	k.note("link_open", "url", url, "addr", ok.Addr)
 	k.wantPlan()
 	// чтение — не на контексте остановки: отмена рвёт соединение, а штатная остановка закрывает его кадром с причиной
 	rctx, rcancel := context.WithCancel(context.Background())
@@ -141,23 +159,27 @@ func (k *Keeper) session(url string) (alive bool, why string) {
 		if err != nil {
 			select {
 			case <-dead:
-				return alive, fmt.Sprintf("нет ответа на ping за %v — соединение мёртвое", k.o.Ping)
+				return true, fmt.Sprintf("нет ответа на ping за %v — соединение мёртвое", k.o.Ping)
 			default:
 			}
 			if k.ctx.Err() != nil {
 				return true, "keeper остановлен"
 			}
-			var ce websocket.CloseError
-			if errors.As(err, &ce) && barWords[ce.Reason] {
-				k.bar(ce.Reason, "флот закрыл соединение словом "+ce.Reason)
-			}
-			return alive, err.Error()
+			return true, k.closed(err)
 		}
-		alive = true
 		if string(b) != "pong" {
 			k.frame(ctx, c, b)
 		}
 	}
+}
+
+// closed — чем кончилось чтение соединения; флот закрыл его словом остановки — связь встаёт.
+func (k *Keeper) closed(err error) string {
+	var ce websocket.CloseError
+	if errors.As(err, &ce) && stops(ce.Reason) {
+		k.bar(ce.Reason, "флот закрыл соединение словом "+ce.Reason)
+	}
+	return err.Error()
 }
 
 // send — кадр во флот за предел записи.
@@ -202,7 +224,7 @@ func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 	case "reply", "":
 	default:
 		if f.ID != "" {
-			reply(map[string]any{"ok": false, "error": "unknown_request", "why": "Keeper не знает запроса " + f.Type})
+			reply(map[string]any{"ok": false, "error": wire.WireWordUnknownRequest, "why": "Keeper не знает запроса " + f.Type})
 		}
 	}
 }
@@ -259,20 +281,20 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	switch {
 	case ctx.Err() != nil:
 	case pctx.Err() == context.DeadlineExceeded:
-		k.warn("plan_refused", "word", "timeout", "why", fmt.Sprintf("builds.plan не ответил за %v", k.o.PlanWait), "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordTimeout, "why", fmt.Sprintf("builds.plan не ответил за %v", k.o.PlanWait), "trace", trace)
 	case err != nil:
-		k.warn("plan_refused", "word", "offline", "why", "builds.plan не ответил: "+err.Error(), "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordOffline, "why", "builds.plan не ответил: "+err.Error(), "trace", trace)
 	case !r.OK:
 		k.warn("plan_refused", "word", r.Error, "why", "builds.plan: "+r.Error+" "+r.Why, "trace", trace)
-		if barWords[r.Error] {
+		if stops(r.Error) {
 			k.bar(r.Error, "builds.plan: "+r.Error)
 		}
 	case json.Unmarshal(r.Result, &p) != nil:
-		k.warn("plan_refused", "word", "bad_frame", "why", "ответ builds.plan — не план: "+string(r.Result), "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordBadFrame, "why", "ответ builds.plan — не план: "+string(r.Result), "trace", trace)
 	case p == nil:
 		k.note("plan_none", "why", "сборка флоту не назначена", "trace", trace)
 	case p.Build <= 0:
-		k.warn("plan_refused", "word", "bad_frame", "why", "план без номера сборки", "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordBadFrame, "why", "план без номера сборки", "trace", trace)
 	default:
 		p.trace = trace
 		return p, trace
