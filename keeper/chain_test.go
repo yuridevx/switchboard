@@ -168,9 +168,7 @@ func TestLiveHostWithoutHolderIsNotReplaced(t *testing.T) {
 	t.Cleanup(func() { live.Process.Kill(); live.Wait() })
 	rec := wire.WireProcRecord{Id: "host", Owner: "keeper", Proto: wire.WireHoldProto, Holder: int64(dead.Process.Pid), Pid: int64(live.Process.Pid),
 		Start: 1796300000000, Boot: hold.Boot(), Port: 1, Key: "00", Programs: []wire.WireProcRecordProgramsItem{}}
-	b, _ := json.Marshal(rec)
-	os.MkdirAll(filepath.Join(s.home, "procs"), 0o700)
-	os.WriteFile(filepath.Join(s.home, "procs", "host.json"), b, 0o600)
+	fakeRecord(t, s.home, "host.json", rec)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("failed: выход не подтверждён", partIs(k, "failed"))
@@ -221,7 +219,7 @@ func TestPartStateWordTable(t *testing.T) {
 				t.Fatalf("переход %s → %s: не слово договора", state, to)
 			}
 		}
-		k := &Keeper{host: host{state: state}}
+		k := &Keeper{parts: map[string]*part{"host": {name: "host", state: state}}}
 		if s := k.State(); s.Host.State != word || len(s.Parts) != 2 || s.Parts[1].State != state || s.Parts[1].Name != "host" || s.Parts[0].Name != "keeper" {
 			t.Fatalf("ответ о состоянии %s: %+v", state, s)
 		}

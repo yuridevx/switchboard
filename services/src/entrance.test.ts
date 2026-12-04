@@ -150,7 +150,7 @@ describe("вход: сообщение человеку", () => {
     const s = stand();
     const r = await s.ask("message", { to: "~anya@example.com", text: "привет" });
     expect(r).toMatchObject({ ok: false, error: "not_session" });
-    expect(r.why).toContain("reach.send");
+    expect(r.why).toBe("~anya@example.com — человек, а не сессия: человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта");
     expect(await s.ask("message", { to: "phone~anya@example.com", text: "привет" })).toMatchObject({ ok: false, error: "not_session" });
   });
 });

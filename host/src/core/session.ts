@@ -64,6 +64,9 @@ export class Session {
     this.said = new Set(this.waiting.keys());
   }
 
+  /** Модули, выключенные ядром в этой сессии после своей ошибки: имя → причина первой ошибки. Только в памяти — живёт, пока жив Host. */
+  readonly off = new Map<string, string>();
+
   get callsign(): string {
     return this.rec.callsign;
   }
@@ -119,7 +122,7 @@ export class Session {
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
         queue: () => [...self.waiting].map(([id, w]) => self.queued(id, w)),
         forget: (id) => self.drop([id]),
-        mark: (m) => self.record({ kind: "mark", ...(m.what === "open" ? { harness: self.harness } : {}), ...m }),
+        mark: (m) => self.record(m.what === "open" ? { kind: "mark", harness: self.harness, ...m } : { kind: "mark", ...m }),
         called: (c) => void self.calls.push(c.account ?? null),
       };
       this.views.set(m, view);

@@ -1,7 +1,7 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { type AlertPrefs, alertsGet, alertsSet, errFields, type HostMetrics, type LedgerEvent, machineOf, newId, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type Who } from "@sb/protocol";
-import { type Env, type Module, type Outside, handle } from "../../env.ts";
+import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, type LedgerEvent, MachinePart, machineOf, newId, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type Who } from "@sb/protocol";
+import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
 import { sendTo } from "../reach/contract.ts";
@@ -34,8 +34,11 @@ type Stored = { trace: string; at: number; type: string; src: string; dst: strin
 
 /** Имя строки, которой среди отказов видна ошибка, пойманная на месте. */
 const REPORT = "report";
-/** События журнала флота, которые считаются сбоем части. */
-export const PART_FAILS = ["host.failed", "keeper.failed"];
+/** Часть машины, о чьём сбое это слово журнала флота: «<имя части>.failed» — части называет договор машины; иное слово — не сбой части. */
+type MachinePart = (typeof MachinePart.options)[number];
+export const failedPart = (what: string): MachinePart | undefined => MachinePart.options.find((part) => failWord(part) === what);
+/** Часть словами оповещения. */
+const PART_TITLE: Record<MachinePart, string> = { host: "Host", keeper: "Keeper", proxy: "Посредник" };
 
 /* ===== Оповещения =====
    Настройка оповещений флота: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
@@ -93,11 +96,10 @@ export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<n
   return told;
 }
 
-/** Сбой части (Host, Keeper, аналитика): запомнить для сводки здоровья и позвать админов. */
-export async function partFailed(env: Env, fleet: string, w: Outside, e: { what: string; who: string; machine?: string; text?: string }): Promise<void> {
+/** Сбой части машины: запомнить для сводки здоровья и позвать админов. */
+export async function partFailed(env: Env, fleet: string, w: Outside, e: { part: MachinePart; what: string; who: string; machine?: string; text?: string }): Promise<void> {
   await db(env, fleet).run("INSERT INTO fails (id, at, what, who, machine, text) VALUES (?, ?, ?, ?, ?, ?)", newId("f"), Date.now(), e.what, e.who, e.machine ?? null, e.text ?? null);
-  const part = e.what === "host.failed" ? "Host" : e.what === "keeper.failed" ? "Keeper" : "Аналитика";
-  await alert(env, fleet, w, `${e.what}/${e.machine ?? ""}`, `${part}${e.machine ? ` машины ${e.machine}` : ""}: сбой`, e.text ?? e.what);
+  await alert(env, fleet, w, `${e.what}/${e.machine ?? ""}`, `${PART_TITLE[e.part]}${e.machine ? ` машины ${e.machine}` : ""}: сбой`, e.text ?? e.what);
 }
 
 // сверка картины и чистка старого идут по сроку часов: ни запросов людей, ни чисел машин им не нужно
@@ -148,9 +150,10 @@ export const obs: Module = {
       return { set: await alertPrefs(ctx.env, ctx.fleet), defaults: { min: MIN, offline: OFFLINE_MIN } };
     }),
 
-    /** Запись заменяет настройку целиком. */
+    /** Запись заменяет настройку целиком; страницы узнают кадром «изменилось». Числа наблюдения — измерения: кадра не дают. */
     handle(alertsSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO notify (one, value) VALUES (1, ?)", JSON.stringify(i));
+      await changed(ctx, NAME);
       return {};
     }),
 

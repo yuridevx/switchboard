@@ -15,11 +15,11 @@ func TestHolderOSStopClosesInputAndMarksExit(t *testing.T) {
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
 	o.read("app start")
-	if err := syscall.Kill(h.Holder, syscall.SIGTERM); err != nil {
+	if err := syscall.Kill(int(h.Holder), syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
 	out, exit := o.read("")
-	if exit == nil || !exit.OSStop || exit.Code == nil || *exit.Code != 0 || !strings.Contains(out, "bye") {
+	if exit == nil || !exit.OsStop || exit.Code == nil || *exit.Code != 0 || !strings.Contains(out, "bye") {
 		t.Fatalf("выход после сигнала остановки ОС: %+v, вывод %q", exit, out)
 	}
 }

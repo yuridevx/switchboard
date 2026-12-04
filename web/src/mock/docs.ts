@@ -64,13 +64,14 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   // секцию, что ждёт слова, человек читает с одного взгляда: длинной — замечание «длинно», сессия видит его при записи
   const shown = (s: Site, r: Entity): Entity => {
     const asks = s.parts.filter((x) => x.doc === r.id && x.state === "ask");
-    const long = asks.filter((x) => x.text.length > LINE_MAX).map((x) => ({ sign: "длинно", text: `секция ждёт слова текстом в ${x.text.length} знаков — человек такое не читает: рисунок и короткие подписи`, part: x.id }));
+    const long = asks.filter((x) => x.text.length > LINE_MAX).map((x) => ({ sign: "длинно" as const, text: `секция ждёт слова текстом в ${x.text.length} знаков — человек такое не читает: рисунок и короткие подписи`, part: x.id }));
     return asks.length ? { ...r, state: "ask", ...(long.length ? { notes: [...(r.notes ?? []), ...long] } : {}) } : r;
   };
 
   /* ===== Журнал: пишется сам — каждая версия, предложение, слово человека и исход проверки, с тем, откуда это взялось ===== */
   let logSeq = 0;
-  const logged = (s: Site, e: Omit<LogEntry, "id">) => void s.log.push({ id: `log-${++logSeq}`, ...e });
+  // каждая запись документов встаёт строкой журнала: здесь служба и говорит страницам «изменилось»
+  const logged = (s: Site, e: Omit<LogEntry, "id">) => (c.changed("docs"), void s.log.push({ id: `log-${++logSeq}`, ...e }));
   for (const s of Object.values(sites)) {
     for (const r of s.rows) if (r.made && !many(s, r.kind)) logged(s, { at: r.at ?? c.T, doc: r.id, who: r.made.by, what: "drew", text: "документ", rev: 1 });
     for (const p of s.parts) logged(s, { at: p.src?.at ?? c.T, doc: p.doc, part: p.id, who: p.src?.who ?? YOU, what: p.state === "ask" ? "offer" : "yes", text: p.text, ...(p.src?.words ? { words: p.src.words } : {}), ...(p.src?.session ? { session: p.src.session } : {}) });
@@ -367,8 +368,8 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   /** База сайта: комментарии страницы — те запросы, что шлёт панель сайта. */
   let noteSeq = 0;
   const siteDb = (s: Site, page: string, sql: string, a: unknown[]): unknown[] => {
-    if (/^INSERT INTO sb_comments/.test(sql)) return s.notes.push({ id: ++noteSeq, page, block: String(a[0]), el: String(a[1]), label: String(a[2]), quote: (a[3] as string | null) ?? null, text: String(a[4]), at: Number(a[5]), ticket: null, reply: null }), [];
-    if (/^DELETE FROM sb_comments/.test(sql)) return (s.notes = s.notes.filter((n) => !(n.id === a[0] && !n.ticket))), [];
+    if (/^INSERT INTO sb_comments/.test(sql)) return c.changed("sites"), s.notes.push({ id: ++noteSeq, page, block: String(a[0]), el: String(a[1]), label: String(a[2]), quote: (a[3] as string | null) ?? null, text: String(a[4]), at: Number(a[5]), ticket: null, reply: null }), [];
+    if (/^DELETE FROM sb_comments/.test(sql)) return c.changed("sites"), (s.notes = s.notes.filter((n) => !(n.id === a[0] && !n.ticket))), [];
     return s.notes.filter((n) => n.page === page).map(({ page: _page, ...n }) => n);
   };
   /** Ответ странице на /_sb/parts — всё, что нужно пузырю части: слова состояния, имя документа, где ещё показана. */
@@ -396,8 +397,8 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       // комментарии — таблица в базе сайта фабрики: пульт читает черновики, убирает лишний и помечает отправленные
       "site.db": (f) => {
         const s = site(f.name);
-        if (/^DELETE FROM sb_comments/i.test(f.sql)) return (s.notes = s.notes.filter((n) => !(n.id === f.params?.[0] && !n.ticket))), { rows: [] };
-        if (/^UPDATE sb_comments SET ticket/i.test(f.sql)) { for (const n of s.notes) if (!n.ticket) n.ticket = String(f.params?.[0]); return { rows: [] }; }
+        if (/^DELETE FROM sb_comments/i.test(f.sql)) return c.changed("sites"), (s.notes = s.notes.filter((n) => !(n.id === f.params?.[0] && !n.ticket))), { rows: [] };
+        if (/^UPDATE sb_comments SET ticket/i.test(f.sql)) { c.changed("sites"); for (const n of s.notes) if (!n.ticket) n.ticket = String(f.params?.[0]); return { rows: [] }; }
         if (/sb_comments/.test(f.sql)) return { rows: s.notes.filter((n) => !n.ticket) };
         return { rows: [] };
       },

@@ -607,7 +607,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .jbody { min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: baseline; overflow-wrap: anywhere; line-height: 1.35; }
 .jwhat { color: var(--muted); }
 .jrow[data-what="yes"] .jwhat { color: var(--st-idle); font-weight: 600; }
-.jrow[data-what="no"] .jwhat, .jrow[data-what="drop"] .jwhat { color: var(--st-failed); font-weight: 600; }
+.jrow[data-what="drop"] .jwhat { color: var(--st-failed); font-weight: 600; }
 .jrow[data-what="offer"] .jwhat { color: var(--st-waiting); font-weight: 600; }
 .jbody b { font-weight: 600; }
 .jbody q { flex-basis: 100%; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }

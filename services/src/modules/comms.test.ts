@@ -1,5 +1,5 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { contract, z } from "@sb/protocol";
+import { contract, RECORD_SERVICE, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
@@ -176,6 +176,13 @@ describe("ответ инструмента — только нужное мод
         { at: 1, seq: 4, kind: "end", stop: "done", text: "готово", ms: 4200 },
       ],
     });
+  });
+
+  // чьё: код — какие поля записи служебные, знает договор разговора; сервер инструментов своего списка не держит
+  it("история записями: любое служебное поле из списка договора пропадает из ответа, источник записи (src) — в их числе", () => {
+    expect(RECORD_SERVICE).toContain("src");
+    const record = { ...Object.fromEntries(RECORD_SERVICE.map((k) => [k, { v: 1 }])), talk: "t-1", seq: 1, at: 1, kind: "in", id: "m1", text: "привет" };
+    expect(lean({ records: [record] })).toEqual({ records: [{ seq: 1, at: 1, kind: "in", id: "m1", text: "привет" }] });
   });
 
   // чьё: код — пустое вне событий разговора несёт смысл: «сессий нет», «сборка не назначена»

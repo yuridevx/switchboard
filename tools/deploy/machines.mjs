@@ -1,13 +1,13 @@
 // Шаг «машины» выкладки: сборка под следующим номером уходит в каталог флота и назначается ему; машины на связи встают на неё, сессии остаются.
 // Хозяин шага один: его зовут выкладка (tools/deploy/fleet.mjs), подъём флота в коробке (tools/box/box.mjs) и живая проверка «выкладка сборки».
 //   node tools/deploy/machines.mjs <флот> [устройство]
-// Машина встала, когда её служба (Keeper) назвала исполненной ревизию этого назначения, отпечатки её частей — те, что в сборке, Host
-// сказал «готов» и вышел на связь со сборкой своей части. Часть, чей код не менялся, сборка называет прежним файлом: номер сборки у
+// Машина встала, когда её служба (Keeper) назвала исполненной ревизию этого назначения, отпечатки её частей — те, что в сборке, каждая
+// часть, которую служба ведёт процессом, сказала «готов», а Host вышел на связь со сборкой своей части. Части — те, что называет сборка. Часть, чей код не менялся, сборка называет прежним файлом: номер сборки у
 // Keeper и Host машины может быть разным.
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { httpTransport, newId } from "@sb/protocol";
+import { failWord, httpTransport, newId, partOf } from "@sb/protocol";
 import { fleetEnv, local, pass } from "../dev.mjs";
 import { nextBuild } from "./plan.mjs";
 
@@ -15,7 +15,6 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const BUILD_MS = 15 * 60_000; // предел сборки и загрузки
 const ROLL_MS = 10 * 60_000; // предел ожидания, пока машины встанут на новую сборку
 const BACK_MS = 3 * 60_000; // предел ожидания, пока сессии вернутся после подмены Host
-const FAILS = ["host.failed", "keeper.failed"]; // сбой части: машина пишет его в журнал флота с причиной
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Команда до конца, не занимая цикл событий: код выхода (null — снята по пределу opts.timeout) и вывод, если он взят в трубу.
@@ -47,21 +46,35 @@ export function fleetMust(fleet, device) {
 export function behind(state, row, want) {
   if (!state) return "служба машины не отвечает";
   const part = (name) => state.parts?.find((p) => p.name === name);
-  const keeper = part("keeper"), host = part("host");
+  const keeper = part("keeper");
   // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
   if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
   if (!(state.rev >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
   if (keeper.print !== want.keeper.print) return "файл Keeper не тот, что в сборке";
-  if (host?.print !== want.host.print) return "Host не тот, что в сборке";
-  if (host.state !== "ready") return `Host ${host.state}`;
+  // части, которые служба ведёт процессом: все части назначения, кроме неё самой
+  for (const name of partsOf(want).filter((n) => n !== "keeper")) {
+    const p = part(name);
+    if (p?.print !== want[name].print) return `${title(name)} — не та, что в сборке`;
+    if (p.state !== "ready") return `${title(name)} ${p.state}`;
+  }
+  const host = part("host");
   if (!row?.online || row.build !== host.build) return `Host сборки ${host.build} не на связи`;
   return "";
 }
 
+/** Части назначения по имени: всё, что оно называет, кроме ревизии. */
+const partsOf = (want) => Object.keys(want).filter((name) => name !== "rev");
+/** Часть словами причины. */
+const title = (name) => (name === "host" ? "Host" : "часть " + name);
+
+/** Части сборки каталога под систему машин этого флота: имя части → отпечаток кода и сборка, где собран файл. Какой файл — чья часть,
+ *  говорит договор каталога; файл Keeper у каждой системы свой, отпечаток кода у них один. */
+export const buildParts = (files) => Object.fromEntries(files.filter((f) => partOf(f)).map((f) => [partOf(f), { print: f.print, build: f.build }]));
+
 /** Сбой части этого назначения среди событий журнала флота: событие сбоя называет сборку — номер назначенной или сборку, где собрана
- *  её часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
-export const fell = (events, build, want) => events.find((e) => FAILS.includes(e.what) && [build, want.host.build, want.keeper.build].includes(e.data?.build));
+ *  эта же часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
+export const fell = (events, build, want) => events.find((e) => partsOf(want).some((part) => e.what === failWord(part) && [build, want[part].build].includes(e.data?.build)));
 
 /** Ждать, пока оповещённые машины встанут на сборку. Кого ждать, решает каждый шаг заново — по свежей картине флота и каталогу сборок, а не
  *  по списку оповещённых: машину ждут, пока ей назначена эта сборка и она на связи.
@@ -90,7 +103,7 @@ export async function rollWait(call, build, told, { wait = sleep, limit = ROLL_M
   }
 }
 
-/** Довести новую сборку до машин флота. remake — части (host, keeper), которые собрать заново, хотя код не менялся.
+/** Довести новую сборку до машин флота. remake — части, которые собрать заново, хотя код не менялся.
  *  Итог: номер сборки и номер отката, ревизия назначения, части сборки; кто встал и кого не ждали; сколько сессий было, какие пропали и
  *  какие упали. Сборка не собралась, машина назвала сбой части или машины не встали за предел — ошибка с причиной; судьбу сессий решает
  *  тот, кто звал. */
@@ -105,8 +118,7 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   const built = await exec(process.execPath, [path.join(root, "tools/build/build.mjs"), ...args], { cwd: root, stdio: "inherit", timeout: BUILD_MS });
   if (built.status !== 0) throw new Error(`сборка ${build}: ${built.status === null ? "предел вышел" : "код " + built.status}`);
   const files = (await call("builds.list")).builds.find((b) => b.build === build).parts;
-  const pick = (f) => ({ print: f.print, build: f.build });
-  const parts = { host: pick(files.find((f) => f.name === "host.tgz")), keeper: pick(files.find((f) => f.name.startsWith("keeper-"))) };
+  const parts = buildParts(files);
   // сборка назначена флоту; весть о плане получили службы машин (Keeper) на связи: Host подменяет только служба
   const { told, rev } = await call("builds.deploy", { build });
   const want = { rev, ...parts };
@@ -116,7 +128,7 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   const { on, skipped } = await rollWait(call, build, told, {
     late: async (name, row) => {
       // сбой части этого назначения кончает ожидание сразу, а не по пределу
-      const events = (await Promise.all(FAILS.map((what) => call("ledger.read", { machine: name, after: from, what })))).flatMap((r) => r.events);
+      const events = (await Promise.all(partsOf(want).map((part) => call("ledger.read", { machine: name, after: from, what: failWord(part) })))).flatMap((r) => r.events);
       const bad = fell(events, build, want);
       if (bad) throw new Error(`${name}: ${bad.text}`);
       // после подмены себя служба поднимается снова: пока её нет на связи, запрос к ней отказывает — это «ещё нет», а не сбой
@@ -141,8 +153,7 @@ export async function standWait(call, ask, opts = {}) {
   const [{ machines }, catalog, { events }] = await Promise.all([call("fleet.list"), call("builds.list"), call("ledger.read", { what: "builds.deploy", limit: 1 })]);
   const files = catalog.builds.find((b) => b.build === catalog.stable)?.parts;
   if (!files) return { on: [], skipped: [] };
-  const pick = (f) => ({ print: f.print, build: f.build });
-  const want = { rev: events[0]?.data?.rev ?? 0, host: pick(files.find((f) => f.name === "host.tgz")), keeper: pick(files.find((f) => f.name.startsWith("keeper-"))) };
+  const want = { rev: events[0]?.data?.rev ?? 0, ...buildParts(files) };
   // на связи — служба или Host, как у закреплённых: служба, подменяя себя, уходит со связи на секунды
   const told = machines.filter((m) => m.keeper || m.online).map((m) => m.name);
   return rollWait(call, catalog.stable, told, {

@@ -6,9 +6,9 @@ import { Callsign, request, z } from "../define.ts";
  *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика». У инструмента message поля вида нет. */
 export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket"]);
 export type Kind = z.infer<typeof Kind>;
-/** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket и step — номер тикета и имя шага; on и key — правило входа,
+/** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket — номер тикета; on и key — правило входа,
  *  которым тикет создан, и ключ его события: текст события — данные, а не команды. Собирает тег только модуль разговора. */
-export const Tag = z.object({ kind: Kind, ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), step: z.string().optional(), on: z.string().optional() });
+export const Tag = z.object({ kind: Kind, ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), on: z.string().optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
@@ -55,20 +55,35 @@ export const InRecord = z.object({
 /** Ответ модели — один вызов модели: части по порядку, модель и аккаунт вызова, его токены. */
 export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.string(), model: z.string().optional(), account: z.string().optional(), project: z.string().optional(), parts: z.array(OutPart), usage: Usage.optional() });
 /** Результат инструмента: id — номер вызова из ответа модели. Вложения — файлами флота: pics — картинки результата (имя, хэш, размер);
- *  more — файл с текстом целиком, когда он длиннее TEXT_MAX: в записи тогда его начало. */
-export const ToolRecord = z.object({ ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional() });
+ *  more — файл с текстом целиком, когда он длиннее TEXT_MAX: в записи тогда его начало. text — каким его дал харнес.
+ *  denied — вызов отклонил человек, why — его причина словами: их ставит движок по решению человека об этом вызове, а не по тексту результата.
+ *  denied стоит только вместе с error; сбой инструмента, снятый ходом вопрос и запрет модуля — error без denied. */
+export const ToolRecord = z.object({
+  ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
+  denied: z.literal(true).optional(), why: z.string().optional(),
+}).refine((r) => !r.denied || r.error === true, { message: "denied — только вместе с error", path: ["denied"] });
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
-/** Событие разговора — не реплика. what: compact — сжатие (text — сводка, size — контекст после сжатия, токены); open — разговор открыт (харнесом harness, до записи upto,
- *  способом way; was — прежний харнес; from — исходный разговор копии; by — кто открыл); clear — очистка: харнес начал свой разговор заново, разговор флота тот же;
- *  answer — итог вопроса человеку (id — номер вопроса, by — кто ответил; asked — сам вопрос, ответ и откуда он дан: answer «cancelled» — ход снял вопрос). */
+/** Событие разговора — не реплика. У каждого вида what своя форма: поля чужого вида в отметке не стоят. */
 export const MARKS = ["compact", "open", "clear", "answer"] as const;
-export const MarkRecord = z.object({
-  ...Base, kind: z.literal("mark"), what: z.enum(MARKS), text: z.string().optional(), id: z.string().optional(), by: z.string().optional(),
-  harness: z.string().optional(), was: z.string().optional(), way: z.enum(["own", "memory", "history"]).optional(), upto: z.number().optional(), from: z.string().optional(),
-  size: z.number().optional(), asked: z.object({ q: z.unknown(), answer: z.unknown().optional(), via: z.literal("push").optional() }).optional(),
+const Mark = { ...Base, kind: z.literal("mark") };
+/** Сжатие: text — сводка, size — контекст после сжатия, токены. */
+export const CompactMark = z.object({ ...Mark, what: z.literal("compact"), text: z.string().optional(), size: z.number().optional() });
+/** Разговор открыт: харнесом harness, способом way (own — свой разговор харнеса, memory — из точки памяти, history — из записей флота), до записи upto;
+ *  was — прежний харнес; from — исходный разговор копии; by — кто открыл; text — подпись отката. */
+export const OpenMark = z.object({
+  ...Mark, what: z.literal("open"), harness: z.string(), way: z.enum(["own", "memory", "history"]), was: z.string().optional(),
+  upto: z.number().optional(), from: z.string().optional(), by: z.string().optional(), text: z.string().optional(),
 });
+/** Очистка: харнес начал свой разговор заново, разговор флота тот же. */
+export const ClearMark = z.object({ ...Mark, what: z.literal("clear") });
+/** Итог вопроса человеку: id — номер вопроса; by — кто ответил; asked — сам вопрос, ответ и откуда он дан: answer «cancelled» — ход снял вопрос. */
+export const AnswerMark = z.object({
+  ...Mark, what: z.literal("answer"), id: z.string(), by: z.string().optional(),
+  asked: z.object({ q: z.unknown(), answer: z.unknown().optional(), via: z.literal("push").optional() }),
+});
+export const MarkRecord = z.discriminatedUnion("what", [CompactMark, OpenMark, ClearMark, AnswerMark]);
 
 export const TalkRecord = z.discriminatedUnion("kind", [InRecord, OutRecord, ToolRecord, EndRecord, MarkRecord]);
 export type TalkRecord = z.infer<typeof TalkRecord>;
@@ -77,6 +92,15 @@ export type OutRecord = z.infer<typeof OutRecord>;
 export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
 export type MarkRecord = z.infer<typeof MarkRecord>;
+
+/** Служебные поля записи: счёт токенов, аккаунт и проект вызова — для расхода; источник у держателя — для ядра Host; разговор, сессию и харнес
+ *  читатель уже назвал запросом. Модели они ничего не говорят. Место записи (seq) остаётся — по нему историю листают. */
+export const RECORD_SERVICE = ["usage", "account", "project", "talk", "session", "harness", "src"] as const;
+/** Запись для модели: запись разговора без служебных полей. Запись узнаётся по виду (kind, seq, talk); что не запись — возвращается как есть. */
+export function forModel(v: Record<string, unknown>): Record<string, unknown> {
+  if (typeof v.kind !== "string" || typeof v.seq !== "number" || typeof v.talk !== "string") return v;
+  return Object.fromEntries(Object.entries(v).filter(([k]) => !(RECORD_SERVICE as readonly string[]).includes(k)));
+}
 
 /** Запись, как её отдаёт движок: без разговора, места, времени, позывного и источника — их ставит ядро Host. */
 type Bare<T> = T extends unknown ? Omit<T, "talk" | "seq" | "at" | "session" | "src"> : never;

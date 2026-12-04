@@ -56,8 +56,8 @@ export type InputOpts = {
   /** в запись разговора, процессу не идут: кто сказал и его слова без служебной обёртки; тег входящего от флота, файлы сообщения, сказано голосом */
   from?: string; words?: string; tag?: Tag; files?: FileNote[]; voice?: Voice;
 };
-/** Отметка в разговоре, которую ведёт модуль: место, время и разговор ставит ядро. */
-export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked" | "upto" | "way" | "from">;
+/** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
+export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "src" | "under" | "harness"> : never) : never;
 
 /** Сессия глазами модуля. */
 export interface SessionApi {
@@ -103,7 +103,13 @@ export type Ctx = {
   signal: AbortSignal;
 };
 
-export type PermissionResult = { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
+/** Решение о вызове инструмента. Отказ: why — причина словами человека, который отклонил вызов; cancelled — вопрос снят остановкой хода,
+ *  человек не отвечал; ни того ни другого — отказал не человек (модуля вопросов нет или он упал), message — причина. Что сказать харнесу, знает его движок. */
+export type PermissionResult =
+  | { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] }
+  | { behavior: "deny"; cancelled: true }
+  | { behavior: "deny"; by: "human"; why?: string }
+  | { behavior: "deny"; message: string };
 export type DecideOpts = { tool: string; toolUseID: string; signal: AbortSignal; title?: string; description?: string; suggestions?: unknown[]; blockedPath?: string; decisionReason?: unknown };
 
 /** Модуль Host. У имени запроса, кадра и ключа документа один хозяин: два — Host не стартует. */

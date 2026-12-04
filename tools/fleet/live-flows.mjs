@@ -2,7 +2,7 @@
 // В браузере на 1440 и 390: шаги открываются страницами с адресом, «Назад» браузера возвращает на экран, окон поверх экрана нет.
 // Части (SB2_PART): rest — флоу; people — галочка проекта в «Людях»: смена состава проекта рвёт соединения всех страниц человека, поэтому идёт одна.
 import path from "node:path";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 
 // окно — видимое; скрытый список выпадающего поля окном не считается
 const overlays = '[role="dialog"]:visible, .mantine-Modal-root:visible, .mantine-Drawer-root:visible, .mantine-Popover-dropdown:not(.mantine-Select-dropdown):visible';
@@ -41,10 +41,10 @@ await check(async (t) => {
       } catch (e) {
         // ожидание обвязки называет себя само; у ожидания страницы причина — в журнале действия браузера
         if (!String(e?.message ?? "").includes("\n")) throw e;
-        throw new Error(await why(e));
+        throw new Failed(await why(e));
       }
       const over = await page.locator(overlays).count();
-      if (over) throw new Error(`окон поверх экрана: ${over} · ${await page.locator(overlays).first().evaluate((e) => e.outerHTML.slice(0, 240))}`);
+      if (over) throw new Failed(`окон поверх экрана: ${over} · ${await page.locator(overlays).first().evaluate((e) => e.outerHTML.slice(0, 240))}`);
     });
     const rest = on(stepRest), people = on(stepPeople);
     const shot = (name) => page.screenshot({ path: path.join(t.shots(), `${w}-${name}.png`) });
@@ -89,8 +89,8 @@ await check(async (t) => {
       await page.getByRole("button", { name: "Добавить провайдера" }).first().click();
       await at(/do=key/); await t.wait("поле «Протокол»", () => page.getByLabel("Протокол").first().isVisible()); await shot("provider-new");
       await page.goBack(); await closed();
-      if (await page.getByRole("button", { name: "+ очередь" }).count()) throw new Error("на экране осталась кнопка очереди");
-      if (!page.url().endsWith("#/fleet/providers")) throw new Error("адрес экрана: " + page.url());
+      if (await page.getByRole("button", { name: "+ очередь" }).count()) throw new Failed("на экране осталась кнопка очереди");
+      if (!page.url().endsWith("#/fleet/providers")) throw new Failed("адрес экрана: " + page.url());
     });
     await rest("пригласить устройство — форма, затем ссылка", async () => {
       const name = `flowtest${w}${t.tag}`;
@@ -135,10 +135,10 @@ await check(async (t) => {
       // человека или последнюю папку машины — папку соседней проверки, — и выбор кусочков идёт за её сессией, пока та живёт
       const cwd = `${await t.tmp()}/new-${t.tag}`;
       await open(`/new?machine=${t.machine}&cwd=${encodeURIComponent(cwd)}`, page.getByLabel("Размышлять перед ответом"));
-      if (await page.getByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ }).count()) throw new Error("настройки спрятаны");
+      if (await page.getByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ }).count()) throw new Failed("настройки спрятаны");
       // кусочки машины берут из репозитория на GitHub
       if (!t.lacks("github")) {
-        if (await page.getByLabel("reviewer", { exact: true }).isChecked()) throw new Error("в своей папке без соседей кусочек reviewer отмечен до нажатия");
+        if (await page.getByLabel("reviewer", { exact: true }).isChecked()) throw new Failed("в своей папке без соседей кусочек reviewer отмечен до нажатия");
         await page.getByText("reviewer", { exact: true }).click();
         await t.wait("модель кусочка reviewer в «Что ставят кусочки»", () => page.locator('[aria-label="Что ставят кусочки"]').getByText("claude-opus-5-5").isVisible());
       }
@@ -168,7 +168,7 @@ await check(async (t) => {
         await t.wait("страница снова на связи с новой картиной", () => fresh.done);
         await t.wait(`галочка ${want ? "стоит" : "снята"}`, async () => (await box.isChecked()) === want);
       }
-      if (await page.evaluate(() => window.__offline)) throw new Error("полоса «нет связи» показалась");
+      if (await page.evaluate(() => window.__offline)) throw new Failed("полоса «нет связи» показалась");
     });
     if (!t.lacks("clickhouse")) await rest("ClickHouse — состояние в «Наблюдении»", async () => {
       await open("/observe/analytics", page.getByText(/^отвечает · /));
@@ -176,7 +176,7 @@ await check(async (t) => {
     });
     await rest("чипы документа — под полем ввода", async () => {
       await open("/work/" + (await own()), page.locator(".composer-opts").getByRole("button", { name: "Режим" }));
-      if (await page.locator(".conv-head").getByRole("button", { name: "Модель" }).count()) throw new Error("чипы остались в шапке");
+      if (await page.locator(".conv-head").getByRole("button", { name: "Модель" }).count()) throw new Failed("чипы остались в шапке");
       await shot("chips");
     });
     if (w > 860) await rest("вид списка — окошко, список меняется сразу", async () => {
@@ -184,7 +184,7 @@ await check(async (t) => {
       await open("/work", look);
       await look.click();
       await t.wait("окошко вида списка открыто", () => page.getByLabel("Время").isVisible());
-      if (/do=look/.test(page.url())) throw new Error("вид списка открылся страницей");
+      if (/do=look/.test(page.url())) throw new Failed("вид списка открылся страницей");
       await shot("look"); await look.click(); await t.wait("окошко вида списка закрыто", () => page.getByLabel("Время").isHidden());
     });
     await rest("клавиши — страница", async () => open("/keys", heading("Клавиши")));

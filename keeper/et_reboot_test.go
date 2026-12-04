@@ -28,7 +28,7 @@ func TestRebootSkipsRecordOfPreviousBoot(t *testing.T) {
 	var rec map[string]any
 	b, _ := os.ReadFile(file)
 	json.Unmarshal(b, &rec)
-	rec["boot"], rec["pid"], rec["holder"] = "prev-boot", other.Process.Pid, other.Process.Pid
+	rec["boot"], rec["pid"], rec["holder"] = prevBoot, other.Process.Pid, other.Process.Pid
 	b, _ = json.Marshal(rec)
 	os.WriteFile(file, b, 0o600)
 	asks := s.f.asksN()
@@ -40,7 +40,7 @@ func TestRebootSkipsRecordOfPreviousBoot(t *testing.T) {
 	s.until("план спрошен", func() bool { return s.f.asksN() > asks })
 	s.planned() // барьер: сохранённый план и план флота исполнены
 	now, _ := heldOf(s.home, "host")
-	if now.Boot != hold.Boot() || now.Pid == other.Process.Pid || !alive(now.Pid) || !alive(now.Holder) || hostPart(k).Pid != now.Pid || s.n("host_start") != 1 {
+	if now.Boot != hold.Boot() || now.Pid == int64(other.Process.Pid) || !alive(now.Pid) || !alive(now.Holder) || hostPart(k).Pid != now.Pid || s.n("host_start") != 1 {
 		t.Fatalf("Host после перезагрузки: запись %+v, состояние %+v", now, stateOf(k))
 	}
 	if !alive(other.Process.Pid) {

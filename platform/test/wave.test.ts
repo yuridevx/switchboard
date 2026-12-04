@@ -33,6 +33,21 @@ describe("предел входа", () => {
     expect((await m.closed).reason).toBe("hello_timeout");
   });
 
+  it("hello сверяется схемой договора: без версии конверта — bad_frame у объекта флота и у объекта машины; с чужой версией — proto", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet);
+    const laptop = await pass(fleet, yuri, "@laptop");
+    const said = async (path: string, f: object) => {
+      const ws = await socket(path);
+      const closed = new Promise<string>((resolve) => ws.addEventListener("close", (e) => resolve(e.reason)));
+      ws.send(JSON.stringify(f));
+      return closed;
+    };
+    expect(await said("/f/" + fleet, { type: "hello", key: yuri, role: "page" })).toBe("bad_frame");
+    expect(await said("/m/" + fleet + "/laptop", { type: "hello", key: laptop, role: "host" })).toBe("bad_frame");
+    expect(await said("/f/" + fleet, { type: "hello", proto: -1, key: yuri, role: "page" })).toBe("proto");
+    expect(await said("/m/" + fleet + "/laptop", { type: "hello", proto: -1, key: laptop, role: "host" })).toBe("proto");
+  });
+
   it("платформа закрывает соединение только словом таблицы договора", () => {
     const ws = { close: vi.fn() } as unknown as WebSocket;
     shut(ws, "hello_timeout");
@@ -229,6 +244,8 @@ describe("картина для модели: фильтры", () => {
     expect(await list({ state: "busy" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site", state: "idle" })).toEqual([]);
+    // состояние — перечень: опечатка — отказ словом, а не пустой список
+    expect(await ask(t.fleet, t.yuri, { type: "fleet.list", state: "bussy" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 });
 

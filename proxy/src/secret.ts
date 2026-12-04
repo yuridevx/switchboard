@@ -13,10 +13,24 @@ export class StartError extends Error {}
 /** Корень из файла: нет файла — создаётся. Короткий корень — пустой или битый файл — дал бы вычислимые секреты сессий: посредник
  *  не стартует, файл не трогает, чинит агент. */
 export function readRoot(file: string): Buffer {
-  let root: Buffer;
   try {
     if (!existsSync(file)) writeOwned(file, randomBytes(ROOT_BYTES).toString("hex"));
     ownerOnly(file);
+  } catch (e) {
+    throw new StartError(`корень секретов ${file} не читается: ${(e as Error).message}`);
+  }
+  return rootOf(file);
+}
+
+/** Проверка корня без записи: файла нет — годно, первый старт его создаст; есть — он должен читаться и быть не короче положенного. */
+export function checkRoot(file: string): void {
+  if (existsSync(file)) rootOf(file);
+}
+
+/** Корень из существующего файла: не читается или короткий — отказ старта с причиной. */
+function rootOf(file: string): Buffer {
+  let root: Buffer;
+  try {
     root = Buffer.from(readFileSync(file, "utf8").trim(), "hex");
   } catch (e) {
     throw new StartError(`корень секретов ${file} не читается: ${(e as Error).message}`);

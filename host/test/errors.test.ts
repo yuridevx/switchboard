@@ -1,6 +1,6 @@
 // Эталоны машины дизайна «Ошибки на виду»: беда сессии — строка журнала машины с причиной, и она уходит в ленту сессии.
 // Источник свойства — над каждым эталоном.
-import { TROUBLE_SAMPLES } from "@sb/protocol";
+import { TROUBLE_SAMPLES } from "@sb/protocol/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
@@ -131,6 +131,34 @@ describe("беды Claude — одна таблица на машине", () => 
     const steps = [];
     for await (const step of wire.steps) steps.push(step);
     expect(steps.map((x) => x.lines)).toEqual([[{ level: "warn", msg: "sdk.unknown", word: "hologram", why: "сообщение Claude незнакомого вида не переведено: hologram" }]]);
+  });
+
+  // чьё: слово пользователя 5 дек. — «много новых сообщений Claude незнакомого вида не переведено… затриажить»; факт — журнал прода: 248 строк sdk.unknown за 20 минут на трёх видах
+  it("незнакомый вид — одна строка журнала на вид и процесс: 3 сообщения одного вида и 2 другого дают 2 строки", async () => {
+    const said = [{ type: "hologram" }, { type: "system", subtype: "hologram" }, { type: "hologram" }, { type: "hologram" }, { type: "system", subtype: "hologram" }];
+    const engine = claudeEngine({ query: () => (async function* () { yield* said; })(), functions: {} }, "0.0.0");
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {} } as never);
+    const lines = [];
+    for await (const step of wire.steps) lines.push(...step.lines);
+    expect(lines.map((l) => l.word)).toEqual(["hologram", "system:hologram"]);
+  });
+
+  // чьё: факт — схемы claude закреплённой версии SDK 0.3.332 (в объявлениях типов этих видов нет, процесс их шлёт): три служебных вида,
+  // которые на проде шли строкой «незнакомого вида». Смысла для ленты у них нет: путь сообщения по очереди ввода; имя разговора, которое
+  // дал сам Host (заголовком владеет ядро); знак «репозиторий изменился»
+  it.each([
+    ["command_lifecycle", { type: "command_lifecycle", command_uuid: "u1", state: "queued", uuid: "m1", session_id: "c1" }],
+    ["command_lifecycle с будильником", { type: "command_lifecycle", command_uuid: "u1", state: "started", wakeup_source: "loop_wakeup", scheduled_for: 1_800_000_000_000, uuid: "m2", session_id: "c1" }],
+    ["session_title_changed", { type: "system", subtype: "session_title_changed", title: "Чинит шапку сайта", uuid: "m3", session_id: "c1" }],
+    ["vcs_state_changed", { type: "system", subtype: "vcs_state_changed", kind: "push", cwd: "/repo", branch: "main", uuid: "m4", session_id: "c1" }],
+  ])("служебное сообщение Claude %s: знакомо, в ленту и в журнал ничего не даёт", async (_name, event) => {
+    expect(claudeTranslator().step(event)).toEqual({ records: [], live: [] });
+    expect(troubles(event)).toEqual([]);
+    const engine = claudeEngine({ query: () => (async function* () { yield event; })(), functions: {} }, "0.0.0");
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {} } as never);
+    const steps = [];
+    for await (const step of wire.steps) steps.push(step);
+    expect(steps.map((x) => [x.records, x.live, x.lines])).toEqual([[[], [], []]]);
   });
 
   // чьё: код — так страница делала до дизайна (прерванный ход строки ошибки не давал); признак — факт: опыт 16 нояб., итог несёт terminal_reason aborted_streaming

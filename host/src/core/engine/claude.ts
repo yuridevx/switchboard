@@ -4,7 +4,7 @@
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
 import { attached, Refusal, type EngineRecord, type Live, type SessionState } from "@sb/protocol";
-import type { ModulePoints, PointName, ToolCall } from "../contract.ts";
+import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryPlace } from "./memory.ts";
@@ -84,14 +84,21 @@ const STATUS_LABELS: Record<string, string> = {
 };
 const HIDDEN_STATUS = new Set(["Peer address"]);
 
-/** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины. */
-function translator(sent: (id: string) => boolean, now: () => number) {
-  const t = translate(sent, now);
+/** Слова, которыми Claude Code сам называет модели отказ человека: ими движок отвечает SDK на отклонённый вызов — они встают в текст результата. */
+const REFUSAL = "The user doesn't want to proceed with this tool use.";
+/** Решение о вызове в форме SDK: отказу нужен текст для модели. */
+const sdkAnswer = (r: PermissionResult): unknown =>
+  r.behavior === "allow" ? r : { behavior: "deny", message: "cancelled" in r ? "cancelled" : "by" in r ? (r.why ? `${REFUSAL} Reason: ${r.why}` : REFUSAL) : r.message };
+
+/** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины.
+ *  denied — отказ человека по номеру вызова. */
+function translator(sent: (id: string) => boolean, now: () => number, denied: (id: string) => { why?: string } | undefined) {
+  const t = translate(sent, now, denied);
   /** init приходит на каждый ход: строка о процессе — один раз на процесс */
   let inited = false;
+  /** незнакомые виды, о которых строка журнала уже есть: вид приходит сотнями сообщений, строка — одна на вид и процесс */
+  const strange = new Set<string>();
   return {
-    /** Ядро прервало ход: его конец — «прерван», а не ошибка. */
-    interrupt: (): void => t.interrupt(),
     step(m: any): { records: EngineRecord[]; live: Live[]; lines: Line[] } {
       const init = m?.type === "system" && m.subtype === "init";
       // init приходит на каждый ход: строка о процессе и беды его запуска — один раз на процесс
@@ -101,8 +108,8 @@ function translator(sent: (id: string) => boolean, now: () => number) {
         lines.unshift({ level: "info", msg: "sdk.init", why: `claude ${m.claude_code_version} · ${m.model} · ${m.cwd} · ${m.permissionMode}` });
       }
       const { records, live, unknown } = t.step(m);
-      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала
-      if (unknown) lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
+      // вид сообщения, которого переводчик не знает: в ленту оно не попало — об этом строка журнала, одна на вид
+      if (unknown && !strange.has(unknown)) strange.add(unknown), lines.push({ level: "warn", msg: "sdk.unknown", word: unknown, why: `сообщение Claude незнакомого вида не переведено: ${unknown}` });
       // режим сменили в самой сессии: имя режима — как в документе сессии
       const mode = typeof m?.permissionMode === "string" && !m.isReplay ? Object.keys(MODES).find((name) => MODES[name] === m.permissionMode) : undefined;
       return { records, live: mode ? [{ t: "mode", mode }, ...live] : live, lines };
@@ -180,8 +187,9 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
   return { resume: o.id, ...(o.start !== "attach" && o.upto ? { resumeSessionAt: o.upto } : {}) };
 }
 
-/** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой. */
-function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unknown> {
+/** Опции query(): общий запуск — именами SDK, вклады модулей — как есть, точки хода — хуками. Режим «разрешено всё» — пока модуль не назвал другой.
+ *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
+function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>): Record<string, unknown> {
   return {
     permissionMode: "bypassPermissions",
     ...o.options,
@@ -195,7 +203,7 @@ function queryOptions(o: StartOpts, bin: string | undefined): Record<string, unk
     ...(o.model ? { model: o.model } : {}),
     systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },
     pathToClaudeCodeExecutable: bin,
-    canUseTool: o.decide,
+    canUseTool: decide,
     onElicitation: o.elicit,
     hooks: hooksOf(o.points),
   };
@@ -208,7 +216,18 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     copies: true,
 
     start(o: StartOpts): Wire {
-      const t = translator(o.sent, o.now);
+      /** вызовы, которые отклонил человек, и его причина — до записи результата вызова: по ним запись результата несёт denied и why */
+      const denied = new Map<string, { why?: string }>();
+      const decide = async (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => {
+        const r = await o.decide(tool, input, opts);
+        if (r.behavior === "deny" && "by" in r && typeof opts.toolUseID === "string") denied.set(opts.toolUseID, r.why ? { why: r.why } : {});
+        return sdkAnswer(r);
+      };
+      const t = translator(o.sent, o.now, (id) => {
+        const no = denied.get(id);
+        denied.delete(id);
+        return no;
+      });
       /** свой разговор процесса: харнес может начать его заново */
       let current = o.id;
       /** сообщение ввода в форме SDK: номер сообщения — uuid */
@@ -221,7 +240,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
           yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
         }
       };
-      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin), ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
+      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin, decide), ...launchOptions(o), spawnClaudeCodeProcess: o.hold } });
 
       /** Одно сообщение SDK — шаг для ядра; null — сообщение ничего не значит. */
       function step(m: any): Step | null {
@@ -258,14 +277,10 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
           }
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),
-        interrupt: async () => {
-          t.interrupt();
-          await q.interrupt();
-        },
+        interrupt: () => q.interrupt(),
         close: () => q.close(),
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
-          if (name === "interrupt") t.interrupt();
           return q[name](...args);
         },
         async act(method, args) {
@@ -280,7 +295,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             return formed(method, {});
           }
           const [name, reply] = ACTIONS[method];
-          if (method === "interrupt") t.interrupt();
           return formed(method, reply(await run(name, ...args)));
         },
         async tune({ mode, ...flags }) {

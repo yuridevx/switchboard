@@ -204,6 +204,42 @@ describe("фабрика: заметки и итог доходят до сес�
     expect(ticketLines(s).filter((l) => l.kind === "unread")).toMatchObject([{ ticket: t, notes: 1 }]);
   });
 
+  // эталон 76 — чьё: слово пользователя 5 дек. («да в фабрику разрешаю»): 9 тикетов кода сданы при открытом PR, PR висели 11–15 ч
+  it("76 · «сдал» ждёт слияния PR: пост сдаёт работу PR — открытый PR в заметке сдачи даёт отказ not_merged, слитый — done; человек и пост без PR сдают как прежде", async () => {
+    const { s } = await applied({ ...DEF, posts: { ...DEF.posts, coders: POST({ size: 2, pr: "team/code" }) } });
+    const base = s.state.net!;
+    const asked: string[] = [];
+    s.state.net = (url, init) => {
+      const path = new URL(url).pathname;
+      if (path === "/repos/team/code/installation") return Response.json({ id: 5 });
+      const pr = /^\/repos\/team\/code\/pulls\/(\d+)$/.exec(path)?.[1];
+      if (!pr) return base(url, init);
+      asked.push(pr);
+      return pr === "404" ? new Response("{}", { status: 404 }) : Response.json({ merged: pr === "340" });
+    };
+    const t = await make(s, "coders", "Правка держателя");
+    const open = await as(s, "coders@laptop", "ticket.set", { ticket: t, verdict: "done", note: "PR #341 открыт, ждёт приёмки" });
+    expect(open).toMatchObject({ ok: false, error: "not_merged", why: "PR #341 не слит — усыпи тикет до слияния" });
+    expect(await one(s, t)).toMatchObject({ state: "work", session: "coders@laptop" });
+    expect((await one(s, t)).notes).toEqual([]);
+    // адрес PR — то же, что номер; PR, которого нет, — отказ словом GitHub-модуля
+    expect(await as(s, "coders@laptop", "ticket.set", { ticket: t, verdict: "done", note: "https://github.com/team/code/pull/341" })).toMatchObject({ ok: false, error: "not_merged" });
+    expect(await as(s, "coders@laptop", "ticket.set", { ticket: t, verdict: "done", note: "PR #404" })).toMatchObject({ ok: false, error: "no_pr" });
+    // слитый PR — сдан; токен просили только на чтение PR этого репозитория
+    expect(await as(s, "coders@laptop", "ticket.set", { ticket: t, verdict: "done", note: "PR #340 слит, коммит 48936755" })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(asked).toEqual(["341", "341", "404", "340"]);
+    expect(JSON.parse(String(s.seen.net.filter((n) => n.url.endsWith("/access_tokens")).at(-1)!.init!.body))).toEqual({ repositories: ["code"], permissions: { pull_requests: "read" } });
+    // заметка без PR, «сдал» человека и пост, который PR не сдаёт, GitHub не спрашивают
+    asked.length = 0;
+    const u = await make(s, "coders", "Без PR");
+    expect(await as(s, "coders@laptop", "ticket.set", { ticket: u, verdict: "done", note: "разобрано, кода нет" })).toMatchObject({ ok: true, result: { state: "done" } });
+    const v = await make(s, "coders", "Человек сдаёт");
+    expect(await s.ask("ticket.set", { ticket: v, verdict: "done", note: "PR #341 закрыт, работа снята" })).toMatchObject({ ok: true, result: { state: "done" } });
+    const w = await make(s, "cto", "Пост без PR");
+    expect(await as(s, "cto@laptop", "ticket.set", { ticket: w, verdict: "done", note: "PR #341 посмотрел" })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(asked).toEqual([]);
+  });
+
   // эталон 27 — чьё: запрос PoE2 — «пачка отдаётся одной сводкой, когда сессия свободна»
   it("27 · заметки приходят разом: три заметки к тикету в очереди — одной сводкой при выдаче; при следующей выдаче шага — только пришедшие после", async () => {
     const { s } = await applied();

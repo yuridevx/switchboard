@@ -13,7 +13,7 @@ import {
   type PlaceDef, type Ref, Refusal, under, within,
   docList, docBook, docGrep, docGet, docLog, docStore, docSession, docRemove, docCheck, docSay,
 } from "@sb/protocol";
-import { log, type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
+import { log, type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as history, spoken } from "../analytics/contract.ts";
 import { definition, event, projectFor, worked } from "../factory/contract.ts";
@@ -157,8 +157,9 @@ async function open(ctx: Ctx, named?: string) {
 }
 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
-/** Сигнал компьютерам сессий: в документах проекта есть новое. Данных не несёт — что именно, они узнают сверкой (doc.session). */
-const told = (ctx: Ctx, project: string) => ctx.platform.broadcast(ctx.fleet, { type: "changed", what: changedWhat("docs", project), trace: ctx.trace }, "host");
+/** Сигнал компьютерам сессий и страницам: в документах проекта есть новое. Данных не несёт — что именно, компьютеры узнают сверкой (doc.session);
+ *  страницам имя проекта не идёт. */
+const told = (ctx: Ctx, project: string) => changed(ctx, NAME, changedWhat("docs", project));
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
@@ -291,13 +292,14 @@ export const docs: Module = {
         [`SELECT l.*, d.place FROM log l LEFT JOIN doc d ON d.id = l.doc WHERE l.n > ?${i.doc ? " AND l.doc = ?" : ""} ORDER BY l.at DESC, l.n DESC`, i.after ?? 0, ...(i.doc ? [i.doc] : [])],
         ["SELECT coalesce(max(n), 0) AS n FROM log"],
       ]);
-      return {
-        log: (rows as unknown as Row[]).filter((e) => i.doc || i.place === undefined || under(i.place, e.place ?? "")).map((e): LogEntry => ({
-          id: `log-${e.n}`, at: e.at, doc: e.doc, who: e.who, what: e.what, text: e.text,
-          ...(e.part ? { part: e.part } : {}), ...(e.words ? { words: e.words } : {}), ...(e.session ? { session: e.session } : {}), ...(e.rev !== null ? { rev: e.rev } : {}),
-        })),
-        line: (last![0] as { n: number }).n,
-      };
+      const all = (rows as unknown as Row[]).filter((e) => i.doc || i.place === undefined || under(i.place, e.place ?? "")).map((e): LogEntry => ({
+        id: `log-${e.n}`, at: e.at, doc: e.doc, who: e.who, what: e.what, text: e.text,
+        ...(e.part ? { part: e.part } : {}), ...(e.words ? { words: e.words } : {}), ...(e.session ? { session: e.session } : {}), ...(e.rev !== null ? { rev: e.rev } : {}),
+      }));
+      // новые строки — пока ответ в пределе ответа инструмента; первая входит всегда, остаток называется числом
+      let to = 0, size = 0;
+      while (to < all.length && (to === 0 || size + JSON.stringify(all[to]).length <= ANSWER_MAX)) size += JSON.stringify(all[to++]).length;
+      return { log: all.slice(0, to), line: (last![0] as { n: number }).n, ...(to < all.length ? { more: all.length - to } : {}) };
     }),
 
     handle(docStore, async (i, ctx) => {

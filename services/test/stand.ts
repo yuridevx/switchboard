@@ -36,7 +36,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
   ]);
   const seen = {
     delivered: [] as Frame[],
-    broadcasts: [] as { frame: Frame; role: string }[],
+    broadcasts: [] as { frame: Frame; to: string[] }[],
     fleetCalls: [] as { who: Who | null; frame: Frame; fleet: string }[],
     fetched: [] as Request[],
     net: [] as { url: string; init?: RequestInit }[],
@@ -80,9 +80,9 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       seen.delivered.push(frame);
       return state.answer(frame);
     },
-    async broadcast(_f, frame, role) {
+    async broadcast(_f, frame, to) {
       if (state.broadcastFails) throw new Error("платформа упала");
-      seen.broadcasts.push({ frame, role });
+      seen.broadcasts.push({ frame, to });
       return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),
@@ -125,5 +125,15 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     return (await res.json()) as Reply;
   }
 
-  return { fleet, key, whos, seen, state, machines, platform, deps, env: e, http, ask };
+  /** Рассылки названному слушателю: host, keeper или page. */
+  const sent = (to: string) => seen.broadcasts.filter((b) => b.to.includes(to));
+
+  /** Кадры, ушедшие страницам, без следа запроса — и сброс счёта: что ушло с прошлого вызова. */
+  const pages = () => {
+    const got = sent("page").map(({ frame: { trace: _t, ...rest } }) => rest);
+    seen.broadcasts.length = 0;
+    return got;
+  };
+
+  return { fleet, key, whos, seen, sent, pages, state, machines, platform, deps, env: e, http, ask };
 }

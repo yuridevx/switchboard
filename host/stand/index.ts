@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
-import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type FrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
+import { contract, Done, Empty, fail, isReply, newId, ok, TALK_FILE, TalkRecord, type Frame, type CheckedFrameDef, type Link, type LinkState, type LogLine, type ProxySeat, type ProxySession, type Ready, type Reply, type Transport } from "@sb/protocol";
 import type { Dial } from "../src/core/proxy.ts";
 import type { Module } from "../src/core/contract.ts";
 import { Kernel, StartError } from "../src/core/kernel.ts";
@@ -213,7 +213,7 @@ export class FakeProxy {
   }
 
   /** Кадр посредника в Host — по схеме договора. */
-  send<P>(def: FrameDef<P>, payload: P): void {
+  send<P>(def: CheckedFrameDef<P>, payload: P): void {
     this.on?.frame({ type: def.name, ...(def.payload.parse(payload) as object) });
   }
   /** Посредник посадил сессию (или назвал ей ожидание) и сказал об этом Host кадром. */

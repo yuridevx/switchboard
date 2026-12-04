@@ -19,7 +19,7 @@ describe("настройки — только свои", () => {
     expect(await values(s, "koleg1")).toEqual({});
     await s.ask("prefs.set", { name: "pins", value: null });
     expect(await values(s)).toEqual({ view: { work: "list" } });
-    expect(s.seen.broadcasts).toHaveLength(0);
+    expect(s.sent("host")).toHaveLength(0);
   });
 
   it("запрос со scope или patch — отказ формы, а не запись в личное; без value — тоже отказ", async () => {
@@ -80,7 +80,7 @@ describe("ключи флота", () => {
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: true });
     await s.ask("keys.remove", { name: "orca" });
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
-    expect(s.seen.broadcasts.map((b) => [b.role, b.frame.type, b.frame.what])).toEqual([["host", "changed", "keys"], ["host", "changed", "keys"]]);
+    expect(s.sent("host").map((b) => [b.to, b.frame.type, b.frame.what])).toEqual([[["host"], "changed", "keys"], [["host"], "changed", "keys"]]);
     expect(await s.ask("keys.set", { name: "x", protocol: "anthropic", value: "v" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 });
