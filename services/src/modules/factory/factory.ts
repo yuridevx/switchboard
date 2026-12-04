@@ -575,12 +575,14 @@ function barred(id: string, was: Pick<Stored, "state" | "session">, by: string, 
 const ACTS: TicketAct[] = ["verdict", "resume", "drop", "assign"];
 
 /** Правки одного тикета от одного автора. Каждая проходит, только если тикет всё ещё в том же состоянии; заметка — той же пачкой.
- *  Тикет уже ушёл — отказ bad_state. planned — правка по плану. */
+ *  Тикет уже ушёл — отказ bad_state. planned — правка по плану. more — записи той же пачки: проходят только вместе с правкой. */
 function mover(env: Env, fleet: string, project: string, def: FactoryDef | null, was: Stored, by: string, now: number) {
   const d = db(env, fleet, project);
-  const move = async (sets: string, params: (string | number | null)[], verdict: Verdict | null, text: string): Promise<Stored> => {
+  const move = async (sets: string, params: (string | number | null)[], verdict: Verdict | null, text: string, more: (moved: string) => Op[] = () => []): Promise<Stored> => {
     const ops: Op[] = [[`UPDATE tickets SET ${sets}, moved = ? WHERE n = ? AND state = ? RETURNING *`, ...params, now, was.n, was.state]];
     if (verdict || text) ops.push(["INSERT INTO notes (n, at, by, verdict, text) SELECT ?, ?, ?, ?, ? WHERE changes() > 0", was.n, now, by, verdict, text]);
+    // правка прошла — у тикета её момент: по нему записи той же пачки узнают, что идут с ней, а не после чужой
+    ops.push(...more(`EXISTS (SELECT 1 FROM tickets WHERE n = ${was.n} AND moved = ${now})`));
     const s = (await d.batch(ops))[0]![0] as unknown as Stored | undefined;
     if (!s) throw new Refusal("bad_state", `тикет ${idOf(project, was.n)} уже изменён: прочитайте его заново`);
     return s;
@@ -981,15 +983,18 @@ export const factory: Module = {
       return { tickets: rows.map((s) => ticket(project, s, def, busy)) };
     },
 
-    async "ticket.set"(i: { ticket: string; verdict?: Verdict; note?: string; problems?: Problem[]; to?: string; for?: string; resume?: boolean; drop?: boolean; in?: string; after?: string[]; first?: boolean }, ctx) {
+    async "ticket.set"(i: { ticket: string; verdict?: Verdict; note?: string; problems?: Problem[]; to?: string; key?: string; for?: string; resume?: boolean; drop?: boolean; in?: string; after?: string[]; first?: boolean }, ctx) {
       const { project, n } = parse(i.ticket);
       await member(ctx, project);
       const d = db(ctx.env, ctx.fleet, project);
       const was = await d.first<Stored>("SELECT * FROM tickets WHERE n = ?", n);
       if (!was) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
-      if ([i.verdict, i.resume, i.drop, i.in || i.after, i.to].filter(Boolean).length > 1) throw new Refusal("bad_input", "одно из пяти: verdict, resume, drop, сон (in, after) или to");
-      // срочность меняют отдельной правкой или вместе с исполнителем: рядом с вердиктом, сном, resume и drop она бы молча потерялась
-      if (i.first !== undefined && (i.verdict || i.resume || i.drop || i.in || i.after)) throw new Refusal("bad_input", "first — отдельной правкой или вместе с to");
+      // исполнитель, предмет, ожидания и срочность задаются одним вызовом: между двумя выдача забрала бы тикет без его зависимости.
+      // Рядом с вердиктом, resume и drop они бы молча потерялись
+      const sleep = i.after !== undefined || !!i.in;
+      const placed = i.to !== undefined || i.key !== undefined || sleep;
+      const ends = [i.verdict, i.resume, i.drop].filter(Boolean).length;
+      if (ends > 1 || (ends && (placed || i.first !== undefined))) throw new Refusal("bad_input", "verdict, resume и drop — каждый отдельной правкой: с to, key, in, after и first они не сочетаются");
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
       const by = ctx.who.addr;
       const now = Date.now();
@@ -1031,11 +1036,11 @@ export const factory: Module = {
         }
         // возврат от машины сессии — проверка поста не прошла: тикет остаётся у той же сессии
         else ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: i.verdict, note, by, same: kindOf(by) === "machine" }, now));
-      } else if (i.in || i.after) {
+      } else if (sleep && was.state === "work") {
         // сессия усыпляет тикет, который ведёт: место свободно, тикет вернётся ей — с итогом названных тикетов или по сроку, что раньше
-        if (was.state !== "work") throw new Refusal("bad_state", `тикет ${i.ticket} — ${was.state}: усыпляют тикет в работе`);
+        if (i.to !== undefined || i.key !== undefined || i.first !== undefined) throw new Refusal("bad_input", `тикет ${i.ticket} — work: тикет в работе усыпляют отдельной правкой, без to, key и first`);
         if (was.session !== by) throw new Refusal("not_yours", `тикет ${i.ticket} ведёт ${was.session ?? "не сессия"}: усыпить его может только она`);
-        const after = i.after ? await blockers(ctx.env, ctx.fleet, project, n, i.after) : [];
+        const after = i.after?.length ? await blockers(ctx.env, ctx.fleet, project, n, i.after) : [];
         s = await move("state = 'wait', target = ?, session = NULL, until = NULL, start = ?", [by, i.in ? now + termMs(i.in) : null], null, note);
         if (await slept(ctx.env, w, ctx.fleet, project, s, after, now)) s = { ...s, state: "ready", start: null };
         word = "defer";
@@ -1049,31 +1054,59 @@ export const factory: Module = {
         s = await move("state = 'done', until = NULL, target = NULL, dropped = 1", [], null, note || "снят");
         word = "drop";
       } else {
-        // правка без вердикта: исполнитель, срок, срочность, заметка
-        const term = i.for ? termMs(i.for) : was.term;
-        if (i.to !== undefined) {
+        // правка без вердикта: исполнитель, предмет, ожидания, срок, срочность, заметка — одной записью
+        const sets: string[] = [];
+        const params: (string | number | null)[] = [];
+        let more: (moved: string) => Op[] = () => [];
+        if (placed) {
+          // место тикета меняет тот, кто вправе назначить ему исполнителя; посту с раздающими — их сессии и человек
           no("assign");
-          const refusal = ungiven(def, by, i.to);
+          const refusal = ungiven(def, by, i.to ?? was.dest);
           if (refusal) throw refusal;
-          lined(def, i.to, was.key);
+        }
+        if (i.key !== undefined) {
+          if (was.state === "work") throw new Refusal("bad_state", `тикет ${i.ticket} — work: предмет меняют тикету не в работе`);
+          (sets.push("key = ?"), params.push(i.key));
+        }
+        if (i.to !== undefined || i.key !== undefined) lined(def, i.to ?? was.dest, i.key ?? was.key);
+        // спящий тикет остаётся спящим со своими ожиданиями, пока их не сменили этой же правкой
+        let sleeps = was.state === "wait";
+        if (sleep) {
+          if (was.state !== "ready" && was.state !== "wait") throw new Refusal("bad_state", `тикет ${i.ticket} — ${was.state}: ожидания ставят тикету в очереди или спящему`);
+          // отложенный «сдал» закрывает тикет словом его сессии, когда ответят проверяющие: итог постороннего тикета закрыл бы его без их ответа
+          if (was.state === "wait" && (await pending(d, n))) throw new Refusal("bad_state", `тикет ${i.ticket} сдан и ждёт проверяющих: его ожидания не меняют`);
+          const start = i.in ? now + termMs(i.in) : was.start;
+          const ids = i.after?.length ? await blockers(ctx.env, ctx.fleet, project, n, i.after) : [];
+          const open = `SELECT n FROM tickets WHERE n IN (${ids.join(", ") || "NULL"}) AND state IN ('ready', 'work', 'wait')`;
+          // названный список заменяет прежний целиком; не назван — ожидания прежние
+          const left = (await d.first<{ c: number }>(i.after ? `SELECT count(*) AS c FROM (${open})` : "SELECT count(*) AS c FROM waits WHERE n = ?", ...(i.after ? [] : [n])))?.c ?? 0;
+          if (i.after) more = (moved) => [[`DELETE FROM waits WHERE n = ? AND ${moved}`, n], [`INSERT OR IGNORE INTO waits (n, blocker) SELECT ?, n FROM (${open}) WHERE ${moved}`, n]];
+          sleeps = !!(start || left);
+          (sets.push("start = ?"), params.push(sleeps ? start : null));
+        }
+        if (i.to !== undefined) {
+          const term = i.for ? termMs(i.for) : was.term;
           const p = plan(def, { ...was, dest: i.to, term, runs: "{}" });
           if (p.state === "stop") throw new Refusal(kindOf(i.to) === "session" && !term ? "no_term" : "no_dest", p.why);
           // вставший тикет исполнителя меняет, но в очередь не идёт: его возвращает resume
-          const { sets, params } = was.state === "stop" ? { sets: "term = ?", params: [p.term] } : planSets(p);
-          s = await move(`${sets}, dest = ?, runs = '{}', start = NULL` + (i.first !== undefined ? ", rank = ?" : ""), [...params, i.to, ...(i.first !== undefined ? [i.first ? FIRST : 0] : [])], null, note);
-          word = "assign";
-        } else {
-          const sets: string[] = [];
-          const params: (string | number | null)[] = [];
-          if (i.for) (sets.push("term = ?"), params.push(term));
-          if (i.first !== undefined) {
-            if (was.state === "done") throw new Refusal("bad_state", `тикет ${i.ticket} уже закрыт`);
-            (sets.push("rank = ?"), params.push(i.first ? FIRST : 0));
-          }
-          if (!sets.length && !note) throw new Refusal("bad_input", "нечего менять: назовите verdict, resume, drop, in, after, to, for, first или note");
-          s = await move(sets.length ? sets.join(", ") : "n = n", params, null, note);
-          word = "note";
+          const to = was.state === "stop" ? { sets: "term = ?", params: [p.term] } : planSets(p);
+          (sets.push(to.sets, "dest = ?", "runs = '{}'"), params.push(...to.params, i.to));
+        } else if (i.for) (sets.push("term = ?"), params.push(termMs(i.for)));
+        if (i.first !== undefined) {
+          if (was.state === "done") throw new Refusal("bad_state", `тикет ${i.ticket} уже закрыт`);
+          (sets.push("rank = ?"), params.push(i.first ? FIRST : 0));
         }
+        // состояние — последним: оно перекрывает «в очередь» из плана исполнителя
+        if (was.state === "wait" || was.state === "ready") (sets.push("state = ?"), params.push(sleeps ? "wait" : "ready"));
+        else if (was.state === "work" && i.to !== undefined) sets.push("start = NULL");
+        if (!sets.some((x) => x !== "state = ?") && !note) throw new Refusal("bad_input", "нечего менять: назовите verdict, resume, drop, in, after, to, key, for, first или note");
+        s = await move(sets.join(", ") || "n = n", params, null, note, more);
+        if (s.state === "wait" && sleep) {
+          if (i.in) await set(ctx.env, ctx.fleet, { id: startTimer(project, n), kind: START, at: s.start!, input: { project } });
+          // названные успели получить итог, пока правка записывалась: ждать некого
+          if (!s.start && !(await d.first("SELECT 1 FROM waits WHERE n = ?", n)) && (await wake(ctx.env, w, ctx.fleet, project, n, FACTORY, now))) s = { ...s, state: "ready" };
+        }
+        word = i.to !== undefined ? "assign" : !sleep ? "note" : s.state === "wait" ? "defer" : was.state === "wait" ? "wake" : "note";
       }
       ctx.after(settle(ctx.env, w, ctx.fleet, project, def, was, s, word, by, note, ctx.trace, !!i.problems).then(() => (i.problems && holds(rule) ? told(ctx.env, w, ctx.fleet, project, def!, was, note, ctx.trace) : undefined)));
       return { id: i.ticket, state: s.state };
