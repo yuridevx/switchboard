@@ -7,6 +7,7 @@
 //     });
 //   });
 // У проверки три входа: код, её собственный зафиксированный вход и сигналы системы. Времени, соседей и внешнего мира среди них нет:
+//   — состояние страницы ждёт то же t.wait с именем: красный называет, чего страница не показала, и кладёт её снимок fail-N.png;
 //   — ожидание кончается по сигналу: кадр картины флота (соединение page общего клиента) или перечитанный факт; пауз и своих пределов у шага нет;
 //   — предел один — бюджет проверки: вышел — обвязка сама печатает красный шаг («ждал», «видел»), убирает своё и выходит;
 //   — сессии, папки и устройства выдаёт обвязка и убирает их при любом исходе; запрос, задевающий общее, проходит только по объявленной дорожке;
@@ -259,7 +260,9 @@ export function kit(o) {
 
   /* --- ожидание --- */
   /** Ждать, пока read вернёт значение. Перечитывается на каждом кадре картины и по сроку перечитывания; предел — бюджет проверки.
-   *  read бросил — это отказ, а не «ещё нет»: шаг красный сразу. seen — что сказать в «видел». */
+   *  read бросил — это отказ, а не «ещё нет»: шаг красный сразу. seen — что сказать в «видел».
+   *  Состояние страницы ждут так же — чтением без своего ожидания: () => card.isVisible(), () => rows.count(), () => page.evaluate(…).
+   *  Ожидания Playwright (waitFor…, expect) в проверке нет: у него нет имени, и красный не называет, чего страница не показала (гейт, правило 10). */
   async function wait(what, read, seen) {
     const me = { what, last: undefined };
     asked.push(me);
@@ -319,8 +322,6 @@ export function kit(o) {
       journal({ t: clock.now(), level: "info", part: "check", module: o.title, msg: label, ok: true, ms });
     } catch (e) {
       if (e === STOP) throw e;
-      // красный шаг со страницей — снимок каждой страницы рядом со снимками проверки
-      if (!stopped) for (const [i, p] of pages.entries()) await p.screenshot({ path: path.join(shots(), `fail-${i + 1}.png`) }).catch(() => {});
       red(label, e);
       throw STOP;
     } finally {
@@ -567,8 +568,8 @@ export function kit(o) {
     await p.goto(`${o.base}/#invite=${encodeURIComponent(inv.invite)}`);
     // вход принят: навигация приложения на месте и адрес от приглашения очищен — переход, начатый раньше, страница перебила бы своим;
     // навигация — видимая: на телефоне панель разделов слева скрыта, видна нижняя
-    await p.locator("nav a:visible").first().waitFor();
-    await p.waitForFunction(() => !location.hash.includes("invite="));
+    await wait("вход страницы принят: навигация на месте", () => p.locator("nav a:visible").first().isVisible());
+    await wait("адрес страницы очищен от приглашения", () => !new URL(p.url()).hash.includes("invite="));
     return p;
   }
 
@@ -659,6 +660,9 @@ export function kit(o) {
     if (pageErrors.length) red("страница без ошибок", new Error([...new Set(pageErrors)].slice(0, 2).join(" | ").slice(0, 1200)));
     stopped = true;
     if (fallen) {
+      // красный со страницей — снимок каждой страницы рядом со снимками проверки: и когда шаг упал сам, и когда бюджет вышел посреди
+      // действия страницы. Страница, которая не отвечает, снимка не даёт — предел тот же, что у чтений дела
+      for (const [i, p] of pages.entries()) await p.screenshot({ path: path.join(shots(), `fail-${i + 1}.png`), timeout: CASE_MS }).catch(() => {});
       await leaveCase().catch((e) => out(`  дело не записано: ${String(e?.message ?? e).split("\n")[0]}`));
       fallen.cause ??= UNKNOWN;
       tell();

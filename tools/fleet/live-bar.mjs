@@ -15,7 +15,7 @@ await check(async (t) => {
     // каждый раздел — с загрузки страницы по его адресу: область экрана новая, её знак не остался от прежнего раздела
     await page.goto(`${t.base}/#${r}`);
     await page.reload();
-    await page.locator('.screen[aria-busy="false"]').waitFor({ state: "attached" });
+    await t.wait(`экран ${r} прочитан`, () => page.locator('.screen[aria-busy="false"]').count());
     const bar = await page.locator(".banner.bad").allInnerTexts();
     if (bar.length) throw new Error(`строк полосы ${bar.length} · ${bar.join(" | ").slice(0, 400)}`);
     return "строк полосы 0";

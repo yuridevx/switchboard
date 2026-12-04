@@ -13,6 +13,8 @@
 // 9. Живая проверка не читает сырой текст ответа модели: у итога хода (ответ turn, ended, after, release и первый итог first) нет пути
 //    к тексту мимо обвязки — метку ищет has(), итог инструмента читается из записи результата, дословный текст — scripted, только за
 //    двойником модели. Правило видит устройство вызова: поле text у итога хода и сборщик текста textOf в файле проверки.
+// 10. Живая проверка не ждёт страницу ожиданием Playwright (waitFor, waitForFunction, waitForEvent, waitForURL…, expect): у такого
+//    ожидания нет имени, и красный шаг не называет, чего страница не показала. Состояние страницы ждёт t.wait обвязки — с именем.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -99,6 +101,9 @@ function timers(base) {
         const owner = ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) ? c.expression.text : "";
         const timer = (ts.isIdentifier(c) && (name === "setTimeout" || name === "setInterval")) || name === "waitForTimeout" || (owner === "Atomics" && name === "wait") || (owner === "AbortSignal" && name === "timeout");
         if (timer) bad.push(`${at(n)}: таймер ${what} (${owner ? owner + "." : ""}${name}) — ${instead}`);
+        // ожидание Playwright в живой проверке: метод waitFor… у страницы или локатора и утверждение expect, которое ждёт само
+        const bare = (ts.isPropertyAccessExpression(c) && /^waitFor/.test(name)) || (ts.isIdentifier(c) && name === "expect");
+        if (live && bare && !timer) bad.push(`${at(n)}: ожидание страницы без имени (${name}) — ждите t.wait обвязки: имя ожидания и чтение состояния страницы`);
       }
       if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "timeout" && ts.isNumericLiteral(n.initializer)) {
         const obj = n.parent, call = obj.parent;

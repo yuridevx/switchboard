@@ -46,13 +46,13 @@ await check(async (t) => {
     const ask = new URL(ends.authorization_endpoint);
     for (const [k, v] of Object.entries({ response_type: "code", client_id: CLIENT, redirect_uri: redirect, code_challenge: b64(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state })) ask.searchParams.set(k, v);
     await page.goto(ask.toString());
-    await page.getByText("Разрешить клиенту вход во флот?").waitFor();
+    await t.wait("экран согласия", () => page.getByText("Разрешить клиенту вход во флот?").isVisible());
     const shown = await page.locator("dl.kv").innerText();
     if (!shown.includes("claude.ai") || !shown.includes(new URL(redirect).host)) throw new Error("экран согласия не назвал клиента и адрес возврата: " + shown.replace(/\s+/g, " "));
     await page.getByLabel("Имя устройства клиента").fill(LABEL);
     await page.getByRole("button", { name: "Разрешить" }).click();
     // страница вернула человека на адрес возврата клиента: код и state — в адресе
-    await page.waitForURL((u) => u.origin + u.pathname === redirect);
+    await t.wait("страница ушла на адрес возврата клиента", () => ((u) => u.origin + u.pathname === redirect)(new URL(page.url())));
     const q = new URL(page.url()).searchParams;
     if (q.get("error")) throw new Error("клиенту вернулся отказ: " + q.get("error"));
     if (q.get("state") !== state) throw new Error("state вернулся другим");
