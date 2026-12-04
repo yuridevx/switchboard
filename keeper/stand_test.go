@@ -191,11 +191,16 @@ func fakeKid(depth int, own bool) {
 // «more» и, получив ответ, пишет вторую строку вывода. Что сделал, говорит стенду по адресу флота: env — окружение записано, session —
 // держатель сессии запущен, child <pid> — потомок роли heir.
 // С аргументом --check — проверка сборки до запуска: строка JSON и код; badcheck — не годна, mutecheck — не отвечает; на диск не пишет.
+// Запущенный программой node плана с частями говорит стенду «checked <свой файл>».
 func fakeHost(mainTs string) {
 	b, _ := os.ReadFile(mainTs)
 	mode := strings.TrimSpace(string(b))
 	said := os.Getenv("SB_BASE") + "/said"
 	if len(os.Args) > 2 && os.Args[2] == "--check" {
+		// проверка программой плана: каким файлом она идёт, говорит стенду
+		if me, _ := os.Executable(); filepath.Base(me) == exe("node") {
+			say(said, "checked "+me)
+		}
 		switch mode {
 		case "badcheck":
 			fmt.Println(`{"ok":false,"why":"набор модулей не годен"}`)
@@ -209,11 +214,12 @@ func fakeHost(mainTs string) {
 	}
 	data := os.Getenv("SB_DATA")
 	env := map[string]string{}
-	for _, n := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_BASE", "SB_BUILD", "SB_DATA", "SB_HOLDER", "SB_BOOT"} {
+	for _, n := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_BASE", "SB_BUILD", "SB_DATA", "SB_HOLDER", "SB_BOOT", "SB_CLAUDE", "SB_AGY"} {
 		env[n] = os.Getenv(n)
 	}
 	wd, _ := os.Getwd()
 	env["cwd"], env["main"] = wd, mainTs
+	env["node"], _ = os.Executable()
 	eb, _ := json.Marshal(env)
 	os.WriteFile(filepath.Join(data, "env.json"), eb, 0o644)
 	say(said, "env")
@@ -370,6 +376,7 @@ type fleet struct {
 	conns   []*linkView // соединения по порядку hello
 	said    []string    // слова процессов стенда
 	gets    []string    // имена файлов сборки, за которыми приходили, по порядку
+	links   []string    // отпечатки, по которым просили ссылку, по порядку
 	conn    *websocket.Conn
 	replies chan map[string]any
 	// как отвечает
@@ -480,6 +487,15 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 			out["ok"], out["error"] = false, f.planRefuse
 		} else {
 			out["result"] = f.plan
+		}
+	case "builds.link":
+		// файл плана с частями лежит у флота под именем своего отпечатка
+		name, _ := in["sha256"].(string)
+		f.links = append(f.links, name)
+		if _, ok := f.files[name]; ok {
+			out["result"] = map[string]any{"url": f.srv.URL + "/files/" + name}
+		} else {
+			out["ok"], out["error"] = false, "not_found"
 		}
 	case "ledger.add":
 		f.ledger = append(f.ledger, in)
@@ -685,7 +701,7 @@ func tgz(files map[string]string) []byte {
 	zw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(zw)
 	for name, text := range files {
-		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text)), Typeflag: tar.TypeReg})
+		tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(text)), Typeflag: tar.TypeReg})
 		tw.Write([]byte(text))
 	}
 	tw.Close()
@@ -708,6 +724,63 @@ func (f *fleet) hostPlan(build int, mode string, extra map[string]string) map[st
 }
 
 func (f *fleet) setPlan(p any) { f.locked(func() { f.plan = p }) }
+
+// put — файл плана с частями у флота: лежит под именем своего отпечатка, ссылку на него даёт builds.link. Возврат — поля файла в плане.
+func (f *fleet) put(b []byte) map[string]any {
+	f.locked(func() { f.files[sha(b)] = b })
+	return map[string]any{"file": sha(b), "sha256": sha(b), "size": len(b)}
+}
+
+// keeperPart — часть keeper плана: файл Keeper как есть.
+func (f *fleet) keeperPart(print string, build int, file []byte) map[string]any {
+	p := f.put(file)
+	p["name"], p["print"], p["build"], p["needs"] = "keeper", print, build, []any{}
+	return p
+}
+
+// hostPart — часть host плана: архив сборки с поведением mode и программы, которые ей нужны.
+func (f *fleet) hostPart(print string, build int, mode string, programs ...map[string]any) map[string]any {
+	p := f.put(tgz(map[string]string{"src/main.ts": mode + "\n", "print": print}))
+	needs := []any{}
+	for _, g := range programs {
+		needs = append(needs, map[string]any{"name": g["name"], "version": g["version"]})
+	}
+	p["name"], p["print"], p["build"], p["needs"] = "host", print, build, needs
+	return p
+}
+
+// program — программа плана: архив с файлом <имя>[.exe]; у node файл — этот тестовый файл: им идут проверка и запуск Host.
+func (f *fleet) program(name, version string) map[string]any {
+	body := name + " " + version
+	if name == "node" {
+		b, _ := os.ReadFile(self())
+		body = string(b)
+	}
+	p := f.put(tgz(map[string]string{exe(name): body, "version": version}))
+	p["name"], p["version"] = name, version
+	return p
+}
+
+// partsPlan — план с частями: ревизия, части keeper и host, программы; прежние поля — сборка части host и те же файлы.
+func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[string]any) map[string]any {
+	old := func(p map[string]any) map[string]any {
+		return map[string]any{"url": f.srv.URL + "/files/" + p["sha256"].(string), "sha256": p["sha256"]}
+	}
+	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": programs}
+}
+
+// linked — сколько раз просили ссылку по этому отпечатку.
+func (f *fleet) linked(sha any) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, l := range f.links {
+		if l == sha {
+			n++
+		}
+	}
+	return n
+}
 
 /* ===== Машина ===== */
 
@@ -955,20 +1028,24 @@ type stateView struct {
 		Pid   int
 	}
 	Plan  int
+	Rev   int
 	Parts []partView
 }
 
 // partView — состояние части словами договора.
 type partView struct {
-	Name, State, Why string
-	Build, Pid       int
-	Since            int64
+	Name, State, Why, Print string
+	Build, Pid              int
+	Since                   int64
 }
 
 // hostPart — часть host ответа о состоянии.
-func hostPart(k keeperHandle) partView {
+func hostPart(k keeperHandle) partView { return partOf(k, "host") }
+
+// partOf — часть ответа о состоянии по имени.
+func partOf(k keeperHandle, name string) partView {
 	for _, p := range stateOf(k).Parts {
-		if p.Name == "host" {
+		if p.Name == name {
 			return p
 		}
 	}

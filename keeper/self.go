@@ -1,6 +1,7 @@
 package main
 
-// Подмена себя — последним шагом плана: sha256 своего файла не тот, что у файла Keeper в плане → новый файл скачан потоком и сверен, своей
+// Подмена себя — последним шагом плана прежних полей и первым — плана с частями: sha256 своего файла не тот, что у файла Keeper в плане →
+// новый файл скачан потоком и сверен, своей
 // командой check прочёл папку флота (настройки, план, записи о частях) и назвал номер сборки плана → свой файл подменён, keeper выходит,
 // ОС поднимает новый; Host и сессии живут у держателей.
 // Сбой — строка в журнале машины и в журнале флота; тот же план в следующий раз пробует снова.
@@ -18,17 +19,19 @@ import (
 	"switchboard/keeper/hold"
 )
 
-// selfUpdate — файл Keeper из плана; true — файл подменён, keeper выходит.
-func (k *Keeper) selfUpdate(p plan) bool {
-	if p.Keeper.Sha256 == k.selfSha || p.Keeper.Sha256 != "" && p.Keeper.URL == "" { // свой файл тот же; план с диска — без ссылки: подмену принесёт план флота
+// selfUpdate — файл Keeper сборки build из плана; true — файл подменён, keeper выходит. Почему файл не встал, называет и ответ о состоянии.
+func (k *Keeper) selfUpdate(build int, f planFile) bool {
+	k.locked(func() { k.selfWhy = "" })
+	if f.Sha256 == k.selfSha || f.Sha256 != "" && !f.linked() { // свой файл тот же; план с диска — без ссылки: подмену принесёт план флота
 		return false
 	}
 	failed := func(why string) bool {
-		k.fault("keeper_failed", "build", p.Build, "why", why)
-		k.ledger("keeper.failed", fmt.Sprintf("Keeper %d — %s", p.Build, why), map[string]any{"build": p.Build})
+		k.locked(func() { k.selfWhy = why })
+		k.fault("keeper_failed", "build", build, "why", why)
+		k.ledger("keeper.failed", fmt.Sprintf("Keeper %d — %s", build, why), map[string]any{"build": build})
 		return false
 	}
-	if p.Keeper.Sha256 == "" {
+	if f.Sha256 == "" {
 		return failed("download_failed: в плане нет sha256 файла Keeper")
 	}
 	dir := filepath.Join(k.home, "keeper-next")
@@ -36,7 +39,7 @@ func (k *Keeper) selfUpdate(p plan) bool {
 	defer os.RemoveAll(dir)
 	bin := filepath.Join(dir, exe("keeper"))
 	os.MkdirAll(dir, 0o700)
-	err := k.fetch(fmt.Sprintf("Keeper %d", p.Build), p.Keeper, bin)
+	err := k.fetch(fmt.Sprintf("Keeper %d", build), f, bin)
 	if k.ctx.Err() != nil {
 		return false
 	}
@@ -58,8 +61,8 @@ func (k *Keeper) selfUpdate(p plan) bool {
 		return failed(fmt.Sprintf("check_failed: новый файл не ответил за %v", k.o.Stop))
 	}
 	var r checked
-	if got := strings.TrimSpace(string(out)); json.Unmarshal([]byte(got), &r) != nil || err != nil || !r.Ok || r.Build != p.Build {
-		return failed(fmt.Sprintf("check_failed: новый файл ответил «%s» (%v), а в плане сборка %d", got, err, p.Build))
+	if got := strings.TrimSpace(string(out)); json.Unmarshal([]byte(got), &r) != nil || err != nil || !r.Ok || r.Build != build {
+		return failed(fmt.Sprintf("check_failed: новый файл ответил «%s» (%v), а в плане сборка %d", got, err, build))
 	}
 	target, err := k.o.Self()
 	if err == nil {
@@ -68,8 +71,8 @@ func (k *Keeper) selfUpdate(p plan) bool {
 	if err != nil {
 		return failed("подмена: " + err.Error())
 	}
-	k.note("self_update", "from", buildNumber(), "to", p.Build, "why", "файл подменён — выход, ОС поднимет новый")
-	k.ledger("keeper.updated", fmt.Sprintf("Keeper %d → %d", buildNumber(), p.Build), map[string]any{"from": buildNumber(), "to": p.Build})
+	k.note("self_update", "from", buildNumber(), "to", build, "why", "файл подменён — выход, ОС поднимет новый")
+	k.ledger("keeper.updated", fmt.Sprintf("Keeper %d → %d", buildNumber(), build), map[string]any{"from": buildNumber(), "to": build})
 	return true
 }
 
