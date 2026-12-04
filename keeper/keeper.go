@@ -191,6 +191,7 @@ type Keeper struct {
 	restart   bool   // запрошен перезапуск Host той же сборки
 	fell      bool   // Host вышел сам: актор поднимает его или называет сбой
 	rev       int64  // ревизия последнего плана, все части которого встали
+	selfWaits bool   // файл Keeper плана не встал не сбоем: его ждут от плана флота
 	late      int64  // ревизия плана, которому не хватает одного «готов» от запущенного Host: он скажет — она исполнена
 	selfPrint string // отпечаток своего кода: его называет часть keeper плана, чей файл — тот, которым Keeper работает
 	selfWhy   string // почему не встал файл Keeper из плана
@@ -380,13 +381,17 @@ func (k *Keeper) run(p plan) bool {
 		}
 		k.locked(func() { done = done && k.selfWhy == "" })
 	}
+	// остальное встало; Host этой цели запущен: уже сказал «готов» — ревизия исполнена, ещё нет — её назовёт его «готов» (said).
+	// Решается под одним захватом: «готов» мог прийти после ответа applyHost
 	k.locked(func() {
 		x := &k.host
+		rest := k.selfWhy == "" && !slices.ContainsFunc(p.Parts, foreign)
+		runs := hasHost && x.h != nil && t.same(target{build: x.build, print: x.print, needs: x.needs})
 		switch {
-		case done:
+		case rest && (!hasHost || runs && x.state == stReady):
 			k.rev = p.Rev
-		case hasHost && k.selfWhy == "" && x.h != nil && x.state == stFailed && t.same(target{build: x.build, print: x.print, needs: x.needs}) && !slices.ContainsFunc(p.Parts, foreign):
-			k.late = p.Rev // не хватает одного: «готов» от запущенного Host этой цели
+		case rest && runs && (x.state == stFailed || x.state == stStarted):
+			k.late = p.Rev
 		}
 	})
 	return false
@@ -402,7 +407,7 @@ func foreign(part wire.WirePlanPart) bool {
 func (k *Keeper) hostDown(p plan) {
 	var why string
 	k.locked(func() {
-		if k.host.h == nil && k.selfWhy != "" {
+		if k.host.h == nil && k.selfWhy != "" && !k.selfWaits {
 			why = "Host не поднят: файл Keeper плана не встал — " + k.selfWhy
 		}
 	})
