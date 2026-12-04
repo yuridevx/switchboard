@@ -277,7 +277,7 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	defer cancel()
 	var r reply
 	trace := "t" + newID()
-	err := k.post(pctx, map[string]any{"type": "builds.plan", "id": "r" + newID(), "trace": trace, "os": planOS(), "arch": runtime.GOARCH}, &r)
+	err := k.post(pctx, map[string]any{"type": "builds.plan", "id": "r" + newID(), "trace": trace, "os": planOS(), "arch": runtime.GOARCH, "parts": true}, &r)
 	var p *plan
 	switch {
 	case ctx.Err() != nil:

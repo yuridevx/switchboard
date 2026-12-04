@@ -146,6 +146,11 @@ func TestEvictedDuringSwapDoesNotStartSecondHost(t *testing.T) {
 	if p := hostPart(k); !strings.Contains(p.Why, "выход Host не подтверждён") || p.Build != 1 || !alive(h.Pid) || s.n("host_start") != 1 || s.n("stop_late") != 0 {
 		t.Fatalf("после вытеснения при смене: %+v, запусков %d", stateOf(k), s.n("host_start"))
 	}
+	// Host жив, а Keeper его держателя не ведёт: чистка в конце плана не удаляет ничего
+	s.until("чистка названа", func() bool { return s.line("cleanup_held", "сборки Keeper не знает") })
+	if !fileExists(filepath.Join(s.home, "host", "1")) || s.n("cleanup") != 1 { // одна чистка — первого плана
+		t.Fatal("чистка прошла при живом Host, которого Keeper не ведёт: " + journalText(s.home))
+	}
 }
 
 // Держателя нет, а процесс под номером Host из его записи жив: выход не подтверждён — failed, второго Host нет, процесс не тронут.
