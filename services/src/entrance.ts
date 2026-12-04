@@ -13,7 +13,7 @@ import { note } from "./modules/obs/contract.ts";
 export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> {
   const all = new Map<string, { module: string; run: Bound["run"] }>();
   for (const m of modules)
-    for (const { name, run } of Array.isArray(m.handlers) ? m.handlers : Object.entries(m.handlers).map(([name, run]) => ({ name, run }))) {
+    for (const { name, run } of m.handlers) {
       const def = contract.request(name);
       if (!def || def.target !== "service") throw new Error(`${m.name}: ${name} — не запрос службы в договоре`);
       if (all.has(name)) throw new Error(`${name}: два обработчика — ${all.get(name)!.module} и ${m.name}`);

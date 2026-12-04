@@ -81,13 +81,10 @@ export function handle<I, O>(def: RequestDef<I, O>, fn: (input: I, ctx: Ctx) => 
   return { name: def.name, run: fn as Bound["run"] };
 }
 
-// обработчик под строкой имени — у модулей, ещё не переведённых на handle(): уходит вместе с последним из них
-export type Handler = (input: any, ctx: Ctx) => Promise<unknown>;
-
 /** Модуль служб: имя, схема своих записей и обработчики своих имён договора. */
 export interface Module {
   name: string;
-  handlers: Bound[] | Record<string, Handler>;
+  handlers: Bound[];
 }
 
 /** Что можно подменить на входе: платформа и сеть. */

@@ -1,7 +1,7 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { type AlertPrefs, errFields, type HostMetrics, type LedgerEvent, machineOf, newId, type ObsRow, personOf, Refusal, type Who } from "@sb/protocol";
-import type { Env, Module, Outside } from "../../env.ts";
+import { type AlertPrefs, alertsGet, alertsSet, errFields, type HostMetrics, type LedgerEvent, machineOf, newId, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type Who } from "@sb/protocol";
+import { type Env, type Module, type Outside, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
 import { sendTo } from "../reach/contract.ts";
@@ -138,19 +138,19 @@ const visible = (who: Who) => (s: Pick<Stored, "dst">) => {
 
 export const obs: Module = {
   name: NAME,
-  handlers: {
+  handlers: [
     /** set — что задано во флоте; defaults — значения службы для незаданного. */
-    async "alerts.get"(_i, ctx) {
+    handle(alertsGet, async (_i, ctx) => {
       return { set: await alertPrefs(ctx.env, ctx.fleet), defaults: { min: MIN, offline: OFFLINE_MIN } };
-    },
+    }),
 
     /** Запись заменяет настройку целиком. */
-    async "alerts.set"(i: AlertPrefs, ctx) {
+    handle(alertsSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO notify (one, value) VALUES (1, ?)", JSON.stringify(i));
       return {};
-    },
+    }),
 
-    async "obs.recent"(i: { name?: string; of?: string; before?: number; limit?: number }, ctx) {
+    handle(obsRecent, async (i, ctx) => {
       const limit = Math.min(i.limit ?? 100, 500);
       const where = ["at < ?"];
       const params: (string | number)[] = [i.before ?? Number.MAX_SAFE_INTEGER];
@@ -159,10 +159,10 @@ export const obs: Module = {
       if (i.of) (where.push("trace = ?"), params.push(i.of));
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM refused WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT ?`, ...params, limit + 1);
       return { rows: got.slice(0, limit).filter(visible(ctx.who)).map(row), more: got.length > limit };
-    },
+    }),
 
 /** Отказы за период: по именам запросов и по времени; ошибок с места здесь нет — это не запросы. */
-    async "obs.stats"(i: { since: number; until: number }, ctx) {
+    handle(obsStats, async (i, ctx) => {
       const all = await db(ctx.env, ctx.fleet).all<Pick<Stored, "type" | "dst" | "at">>("SELECT type, dst, at FROM refused WHERE at >= ? AND at < ? AND type != ? ORDER BY at LIMIT 50000", i.since, i.until, REPORT);
       const step = Math.max(1, Math.ceil((i.until - i.since) / 60));
       const types = new Map<string, number>(), buckets = new Map<number, number>();
@@ -176,10 +176,10 @@ export const obs: Module = {
         // ряд без пропусков: отрезок без отказов — ноль, а не дыра во времени
         buckets: Array.from({ length: Math.ceil((i.until - i.since) / step) }, (_, k) => i.since + k * step).map((at) => ({ at, failed: buckets.get(at) ?? 0 })),
       };
-    },
+    }),
 
     /** Здоровье флота одним ответом: то, с чего начинают разбор, — без пяти отдельных запросов. */
-    async "obs.health"(_i, ctx) {
+    handle(obsHealth, async (_i, ctx) => {
       const now = Date.now();
       const sees = (m: string) => ctx.who.admin || ctx.who.machines.includes(m);
       const [machines, sessions, got] = await Promise.all([
@@ -208,26 +208,26 @@ export const obs: Module = {
         hosts: (got[3] as unknown as { machine: string; data: string }[]).filter((h) => sees(h.machine)).map((h) => ({ ...(JSON.parse(h.data) as HostMetrics), machine: h.machine })),
         ...(watched ? { watched } : {}),
       };
-    },
+    }),
 
     /** Числа Host за минуту от машины: строка ряда. Первое число машины заводит сверку картины на часах флота: дальше она идёт сама. */
-    async "obs.metrics"(i: HostMetrics, ctx) {
+    handle(obsMetrics, async (i, ctx) => {
       const machine = machineOf(ctx.who.addr)!;
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO hosts (machine, at, data) VALUES (?, ?, ?)", machine, i.at, JSON.stringify(i));
       await ensure(ctx.env, ctx.fleet, { id: WATCH, kind: WATCH, every: WATCH_MS });
       return {};
-    },
+    }),
 
-    async "obs.series"(i: { machine: string; since?: number; until?: number; limit?: number }, ctx) {
+    handle(obsSeries, async (i, ctx) => {
       if (!ctx.who.admin && !ctx.who.machines.includes(i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const rows = await db(ctx.env, ctx.fleet).all<{ data: string }>(
         "SELECT data FROM (SELECT at, data FROM hosts WHERE machine = ? AND at >= ? AND at < ? ORDER BY at DESC LIMIT ?) ORDER BY at",
         i.machine, i.since ?? 0, i.until ?? Number.MAX_SAFE_INTEGER, Math.min(i.limit ?? 1440, 10_080),
       );
       return { rows: rows.map((r) => JSON.parse(r.data) as HostMetrics) };
-    },
+    }),
 
-    async "obs.report"(i: { part: string; level: "warn" | "error"; msg: string; stack?: string; data?: unknown }, ctx) {
+    handle(obsReport, async (i, ctx) => {
       const now = Date.now();
       await db(ctx.env, ctx.fleet).batch([
         ["INSERT INTO reports (at, part, level, msg, stack, data, who) VALUES (?, ?, ?, ?, ?, ?, ?)", now, i.part, i.level, i.msg, i.stack ?? null, i.data === undefined ? null : JSON.stringify(i.data), ctx.who.addr],
@@ -238,6 +238,6 @@ export const obs: Module = {
       if (i.level === "error") ctx.log.error(i.msg, fields);
       else ctx.log.warn(i.msg, fields);
       return {};
-    },
-  },
+    }),
+  ],
 };
