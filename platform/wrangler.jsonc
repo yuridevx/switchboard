@@ -11,6 +11,8 @@
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FleetObject", "MachineObject"] }],
+  // Список заведённых флотов: ключ — имя флота. Пишет только заведение флота (POST /boot), читает только вход платформы.
+  "kv_namespaces": [{ "binding": "FLEETS", "id": "9dce5d80a79b4121aecf7f52be511599" }],
   // Прод — отдельный Worker sb2-platform-prod со своими объектами: wrangler --env prod.
   "env": {
     "prod": {
@@ -20,7 +22,8 @@
           { "name": "MACHINE", "class_name": "MachineObject" }
         ]
       },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FleetObject", "MachineObject"] }]
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FleetObject", "MachineObject"] }],
+      "kv_namespaces": [{ "binding": "FLEETS", "id": "69ffca74306e4c93946ef593f4de3789" }]
     }
   }
 }

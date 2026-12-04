@@ -4,6 +4,8 @@ import type { Frame, MachineRow, Reply, SessionRow, Who } from "@sb/protocol";
 export const ENTRYPOINT = "Platform";
 
 export interface PlatformApi {
+  /** Флот заведён? Ответ — по списку флотов платформы; объект флота не трогается. Список не ответил — исключение, а не «нет». */
+  exists(fleet: string): Promise<boolean>;
   /** Кто пришёл. as — позывной сессии при пропуске машины: машина говорит за свои сессии. Отказ — словом. */
   who(key: string, as?: string): Promise<Who | { error: "bad_key" | "forbidden"; why?: string }>;
   /** Запрос объекту флота (invite, passes, revoke, whoami, people.*, project.*, fleet.list, consent; redeem — who null, флот берётся из приглашения).

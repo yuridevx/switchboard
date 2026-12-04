@@ -6,6 +6,8 @@ import type { MachineObject } from "./machine.ts";
 export interface Env {
   FLEET: DurableObjectNamespace<FleetObject>;
   MACHINE: DurableObjectNamespace<MachineObject>;
+  /** список заведённых флотов: ключ — имя флота. Пишет заведение флота, читает вход платформы (listed) */
+  FLEETS: KVNamespace;
   /** секрет заведения флота (`POST /boot`) */
   BOOT?: string;
   /** отпечаток кода, из которого выложен Worker: ставит выкладка, по нему она решает, тронута ли часть */

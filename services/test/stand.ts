@@ -63,6 +63,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     { name: "oleg-mac", owner: "~oleg@example.com", online: false, since: Date.now() },
   ];
   const platform: Platform = {
+    exists: async (f) => f === fleet,
     async who(k, as) {
       const w = whos.get(k);
       if (!w) return { error: "bad_key", why: "пропуска нет" };

@@ -1,6 +1,6 @@
 // Вход платформы: адреса соединений, заведение флота и вход привязки для служб.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, parsePass, READ_MS, type Reply, type SessionRow, type Who } from "@sb/protocol";
+import { fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
 import { type PlatformApi, ROUTES } from "./contract.ts";
 import { type Drop, type Env, fleetStub, log, machineStub } from "./env.ts";
 
@@ -9,6 +9,13 @@ export { MachineObject } from "./machine.ts";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** Имя в списке заведённых флотов? Одно чтение ключа с пределом; негодное имя — нет без чтения.
+ *  Сбой или молчание списка — исключение, а не «нет»: по «нет» вход отказывает насовсем. Копий списка код не держит. */
+export async function listed(env: Env, fleet: string): Promise<boolean> {
+  if (!NAME.test(fleet)) return false;
+  return (await within(env.FLEETS.get(fleet), READ_MS, "список флотов молчит")) !== null;
+}
 
 /** Отключить у объектов машин тех, кого отозвали или у кого сменился доступ. */
 async function dropAll(env: Env, fleet: string, d: Drop, extra: string[] = []): Promise<void> {
@@ -51,6 +58,7 @@ export async function clientDoc(f: typeof fetch, client: string, back: string): 
 /** Методы платформы для служб. Отдельной функцией — чтобы вызывать и из тестов; net — сеть (в тестах подменяется). */
 export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
   return {
+    exists: (fleet) => listed(env, fleet),
     async who(key, as) {
       const p = parsePass(key);
       if (!p) return { error: "bad_key", why: "пропуск не того вида" };
@@ -110,6 +118,9 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   override fetch(request: Request) {
     return route(request, this.env);
   }
+  exists(fleet: string) {
+    return platformApi(this.env).exists(fleet);
+  }
   alive(fleet: string, kids: string[]) {
     return platformApi(this.env).alive(fleet, kids);
   }
@@ -152,6 +163,9 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!env.BOOT || request.headers.get("authorization") !== "Bearer " + env.BOOT) return json({ ok: false, error: "forbidden" }, 403);
       const body = (await request.json().catch(() => null)) as { fleet?: unknown; person?: unknown } | null;
       if (!body || typeof body.fleet !== "string" || !NAME.test(body.fleet) || kindOf(body.person) !== "person") return json({ ok: false, error: "bad_input", why: "тело { fleet, person: ~a@b.c }" }, 400);
+      // имя встаёт в список до объекта флота; запись повторяема — флот, заведённый раньше списка, вписывается повтором заведения
+      await within(env.FLEETS.put(body.fleet, "1"), READ_MS, "список флотов молчит");
+      log.info("имя в списке", { fleet: body.fleet });
       const r = await fleetStub(env, body.fleet).boot(body.fleet, body.person as string);
       if ("error" in r) return json({ ok: false, ...r }, 409);
       log.info("флот заведён", { fleet: body.fleet, from: body.person as string });
