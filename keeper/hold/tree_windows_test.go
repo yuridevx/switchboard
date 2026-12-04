@@ -83,8 +83,17 @@ func children(t *testing.T) map[uint32]bool {
 }
 
 // Программа в задании до своего первого шага: она и её первый потомок числятся в задании; «убей» снимает обоих, задание пусто — left 0.
-func TestProgramBornInJob(t *testing.T) {
-	tree, err := NewTree("", "", false)
+func TestProgramBornInJob(t *testing.T) { bornInJob(t, false) }
+
+// То же у программы с отпущенными держателями (--detach-children, так запущен Host): её обычный потомок из задания не выходит — «убей»
+// снимает и его. Источник: красный «keeper uninstall снял машину» — git модуля профилей пережил «убей» Host и держал папку флота.
+func TestDetachedProgramKidsStayInJob(t *testing.T) {
+	t.Setenv(groupEnv, "") // запуск такой программы называет ей группу в окружении держателя — после теста его вернуть
+	bornInJob(t, true)
+}
+
+func bornInJob(t *testing.T, detach bool) {
+	tree, err := NewTree("", "", detach)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -305,6 +305,8 @@ export function realHolders(home: string, bin: string | undefined, boot: string 
           reject(e);
         });
         child.on("exit", (code) => {
+          // код 0 до строки — держатель на Windows перезапустил себя вне задания Host и передал строку: она уже в трубе
+          if (code === 0) return;
           clock.clearTimeout(timer);
           reject(new Error(`держатель вышел с кодом ${code}: ${err.trim()}`));
         });

@@ -94,7 +94,7 @@ func TestExitNotHungByPipeHeldOutside(t *testing.T) {
 			}
 		}
 	})
-	// --detach-children: на Windows потомок выходит из задания и переживает программу
+	// --detach-children: на Windows потомок выходит из задания, как держатель сессии (Settle), и переживает программу
 	h, _, errText := holdWith(t, home, []string{"--id", sessID, "--owner", "host", "--detach-children"}, "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=pipe")
 	if h.Port == 0 {
 		t.Fatalf("держатель не написал о себе: %s", errText())
