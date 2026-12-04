@@ -31,6 +31,25 @@ const started = (id: string, title: string, at: number, o: { call?: string; agen
 
 export type MockOptions = { now?: () => number; live?: boolean; latency?: number };
 
+/** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
+ *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
+const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
+  fleet: ["invite", "redeem", "consent", "revoke", "people.set", "people.remove", "project.set", "project.remove"],
+  prefs: ["prefs.set"],
+  // место аккаунта в плане подписок — запись ключей: о нём говорят они
+  keys: ["keys.set", "keys.remove", "keys.route", "keys.order", "strategy.set"],
+  strategy: ["strategy.bill"],
+  github: ["github.setup", "repos.set"],
+  rewrite: ["rewrite.set"],
+  obs: ["alerts.set"],
+  analytics: ["prices.set"],
+  builds: ["builds.upload", "builds.deploy", "builds.link"],
+  archive: ["points.put", "points.delete", "points.save"],
+  reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
+  sites: ["sites.put", "site.remove", "site.publish"],
+  factory: ["ticket.new", "ticket.set", "factory.apply", "factory.pause"],
+}).flatMap(([module, names]) => names.map((n) => [n, module])));
+
 export function createMock(o: MockOptions = {}) {
   const now = o.now ?? (() => Date.now());
   const T = now();
@@ -422,6 +441,12 @@ export function createMock(o: MockOptions = {}) {
   const delta = (d: object) => {
     rev++;
     for (const p of pages) p({ type: "roster.delta", rev, ...d });
+  };
+  /** Хозяин записей говорит страницам «изменилось» — раз на запись: несколько правок одного шага мока уходят одним кадром. */
+  const told = new Set<string>();
+  const changed = (module: string) => {
+    if (!told.size) void Promise.resolve().then(() => { for (const m of told) for (const p of pages) p({ type: "changed", from: "." + m }); told.clear(); });
+    told.add(module);
   };
   const setRow = (c: string, patch: Partial<SessionRow> | null) => {
     if (patch === null) delete sessions[c];
@@ -995,7 +1020,7 @@ export function createMock(o: MockOptions = {}) {
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
   /** ручной порядок траты аккаунтов: одна запись у службы ключей; машина по ней ставит строки ответа */
   const spend: { order: string[] | null } = { order: null };
-  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, setRow, row };
+  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));
@@ -1025,6 +1050,7 @@ export function createMock(o: MockOptions = {}) {
     }
     r.trace = f.trace;
     r.spans = spans;
+    if (r.ok && SAYS[f.type]) changed(SAYS[f.type]!);
     if (!r.ok && !f.type.startsWith("obs.")) obs.unshift({ trace: f.trace ?? newId("t"), at: t0, type: f.type, from: MY_ADDR, ...(typeof f.to === "string" ? { to: f.to } : {}), word: r.error, why: r.why, ms: spans.reduce((a, s) => a + s.ms, 0), spans });
     return r;
   };

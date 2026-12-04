@@ -8,7 +8,7 @@
 // Время здесь — вход проверки: срок правил задан определением, проверка ждёт факт срабатывания, а не спит срок с запасом.
 import { DOOR, DOOR_NOTE, FOUND, FOUND_OUT, MODEL, POST, PROJECT, QUIET, STRICT, STRICT_OUT } from "../box/factory.mjs";
 import { REPO } from "../box/github.mjs";
-import { answerOf, check, dropTicket } from "./harness.mjs";
+import { answerOf, check, dropTicket, Failed } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
 const QUIET_RUNS = 6, NOTES = 3, POSTS = 2, RULES = 4;
@@ -55,7 +55,7 @@ await check(async (t) => {
     return t.wait(what, async () => {
       adopt();
       const x = (last = await one(id));
-      if (x.state === "stop") throw new Error(`${what}: тикет ${id} встал${x.why ? `: ${x.why}` : ""}`);
+      if (x.state === "stop") throw new Failed(`${what}: тикет ${id} встал${x.why ? `: ${x.why}` : ""}`);
       return ok(x) && x;
     }, () => (last ? `тикет ${last.state}, возвратов ${last.returns}` : "тикета нет"));
   };
@@ -66,8 +66,8 @@ await check(async (t) => {
     t.defer("фабрика проекта — на паузу", (go: Go) => go("factory.pause", { project: PROJECT, on: true }));
     const f = await factory();
     started = f.at;
-    if (f.commit !== r.commit || r.posts !== POSTS || !f.def.posts[STRICT]?.check || r.failed.length) throw new Error(`применено не то: ${JSON.stringify({ commit: f.commit, posts: r.posts, failed: r.failed })}`);
-    if (r.rules !== RULES || !f.next[QUIET] || !f.next[FOUND] || f.next[DOOR] || f.next[MODEL]) throw new Error(`правила входа не встали на часы: ${JSON.stringify({ rules: r.rules, next: f.next })}`);
+    if (f.commit !== r.commit || r.posts !== POSTS || !f.def.posts[STRICT]?.check || r.failed.length) throw new Failed(`применено не то: ${JSON.stringify({ commit: f.commit, posts: r.posts, failed: r.failed })}`);
+    if (r.rules !== RULES || !f.next[QUIET] || !f.next[FOUND] || f.next[DOOR] || f.next[MODEL]) throw new Failed(`правила входа не встали на часы: ${JSON.stringify({ rules: r.rules, next: f.next })}`);
     // прошлый прогон оставил фабрику на паузе
     await t.must("factory.pause", { project: PROJECT, on: false });
     return `коммит ${r.commit.slice(0, 7)}: постов ${r.posts}, правил входа ${r.rules}; открыто сессий ${r.opened.length}`;
@@ -82,7 +82,7 @@ await check(async (t) => {
     const x: Ticket = await t.wait("тикет правила с находкой: сторож позвал человека, заметки идут в него", async () => {
       adopt();
       const made = await byRule(FOUND);
-      if (made.length > 1) throw new Error(`правило завело ${made.length} тикета: ${made.map((m) => m.id).join(", ")}`);
+      if (made.length > 1) throw new Failed(`правило завело ${made.length} тикета: ${made.map((m) => m.id).join(", ")}`);
       if (!made[0]) return false;
       found = mine(made[0].id);
       const tk = await one(found);
@@ -91,7 +91,7 @@ await check(async (t) => {
       // сторож позвал человека: тикет встал и открыт — находки идут в него
       return tk.state === "stop" && tk.why === "нужен человек" && notes.length >= NOTES && tk;
     }, () => seen);
-    if (x.to !== POST || !x.text?.includes(FOUND_OUT)) throw new Error(`тикет не тот: ${JSON.stringify({ to: x.to, text: x.text?.slice(-80) })}`);
+    if (x.to !== POST || !x.text?.includes(FOUND_OUT)) throw new Failed(`тикет не тот: ${JSON.stringify({ to: x.to, text: x.text?.slice(-80) })}`);
     return `тикет ${x.id} посту «${POST}»: сторож поднят и позвал человека; заметок с находкой ${(x.notes ?? []).filter((n) => !n.verdict && n.text.includes(FOUND_OUT)).length}, тикетов правила 1`;
   });
 
@@ -106,16 +106,16 @@ await check(async (t) => {
     const held = await reach(id, "первый «сдал» вернула проверка поста: тикет в работе у той же сессии", (y) => y.state === "work" && !!y.session && y.returns === 1);
     const post = owned.get(held.session!);
     const first = answerOf((await post.after(id)).records, "ticket_set");
-    if (!first.text.includes(STRICT_OUT)) throw new Error(`сессия не получила причину возврата: ${first.text.slice(0, 300)}`);
+    if (!first.text.includes(STRICT_OUT)) throw new Failed(`сессия не получила причину возврата: ${first.text.slice(0, 300)}`);
     const second = answerOf((await post.turn(turn(tool(SET, { ticket: id, verdict: "done", note: "второй" }), say("сдано")))).records, "ticket_set");
-    if (second.refused) throw new Error(`«сдал» после прошедшей проверки не принят: ${second.text.slice(0, 300)}`);
+    if (second.refused) throw new Failed(`«сдал» после прошедшей проверки не принят: ${second.text.slice(0, 300)}`);
     const x = await reach(id, "тикет поста с проверкой сдан", (y) => y.state === "done");
     await hold.open();
     const back = x.notes!.filter((n) => n.verdict === "back");
     const done = x.notes!.filter((n) => n.verdict === "done");
     // возврат записала машина сессии, вердикта он не оставил; сдала та же сессия, вторым «сдал»
-    if (back.length !== 1 || !back[0]!.by.startsWith("@") || !back[0]!.text.includes(STRICT_OUT) || x.returns !== 1) throw new Error(`возврат не тот: ${JSON.stringify({ returns: x.returns, back })}`);
-    if (done.length !== 1 || done[0]!.text !== "второй" || done[0]!.by !== held.session) throw new Error(`«сдал» не тот: ${JSON.stringify(done)}`);
+    if (back.length !== 1 || !back[0]!.by.startsWith("@") || !back[0]!.text.includes(STRICT_OUT) || x.returns !== 1) throw new Failed(`возврат не тот: ${JSON.stringify({ returns: x.returns, back })}`);
+    if (done.length !== 1 || done[0]!.text !== "второй" || done[0]!.by !== held.session) throw new Failed(`«сдал» не тот: ${JSON.stringify(done)}`);
     return `${id}: «первый» — возврат от ${back[0]!.by} («${STRICT_OUT}»), «второй» принят от ${done[0]!.by}; возвратов ${x.returns}`;
   });
 
@@ -124,13 +124,13 @@ await check(async (t) => {
     const { url } = await t.must("hook.url", { project: PROJECT, name: DOOR });
     secret = url.split("/").pop()!;
     const wrong = await t.fetch(url.slice(0, -secret.length) + "A".repeat(secret.length), { method: "POST", body: "чужой" });
-    if (wrong.status !== 404) throw new Error(`чужой секрет: ответ ${wrong.status}, ждали 404`);
+    if (wrong.status !== 404) throw new Failed(`чужой секрет: ответ ${wrong.status}, ждали 404`);
     const res = await t.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "live-" + tag, text: `Событие живой проверки ${tag}` }) });
     const got = (await res.json()) as { id?: string; error?: string; why?: string };
-    if (res.status !== 202 || !got.id) throw new Error(`событие не принято: ${res.status} ${got.error ?? ""} ${got.why ?? ""}`);
+    if (res.status !== 202 || !got.id) throw new Failed(`событие не принято: ${res.status} ${got.error ?? ""} ${got.why ?? ""}`);
     const x = await reach(mine(got.id), `тикет ${got.id} сдан постом`, (y) => y.state === "done");
     const verdict = x.notes!.find((n) => n.verdict === "done");
-    if (x.on !== DOOR || x.key !== "live-" + tag || x.to !== POST || verdict?.text !== DOOR_NOTE || !verdict.by.startsWith(POST + "@")) throw new Error(`тикет не тот: ${JSON.stringify({ on: x.on, key: x.key, to: x.to, verdict })}`);
+    if (x.on !== DOOR || x.key !== "live-" + tag || x.to !== POST || verdict?.text !== DOOR_NOTE || !verdict.by.startsWith(POST + "@")) throw new Failed(`тикет не тот: ${JSON.stringify({ on: x.on, key: x.key, to: x.to, verdict })}`);
     return `тикет ${x.id} по правилу «${DOOR}», сдал ${verdict.by}; чужой секрет — 404`;
   });
 
@@ -144,16 +144,16 @@ await check(async (t) => {
     const made = await byRule(MODEL);
     const x = await one(drift);
     const notes = x.notes!.filter((n) => !n.verdict && n.text === text).length;
-    if (new Set(got).size !== 1 || made.length !== 1 || notes !== 2 || x.key !== key || x.to !== POST || !x.text?.includes(text)) throw new Error(`события ушли не туда: ${got.join(", ")}; тикетов правила ${made.length}, заметок ${notes}`);
+    if (new Set(got).size !== 1 || made.length !== 1 || notes !== 2 || x.key !== key || x.to !== POST || !x.text?.includes(text)) throw new Failed(`события ушли не туда: ${got.join(", ")}; тикетов правила ${made.length}, заметок ${notes}`);
     // строка списка — без текста и заметок: их несёт тикет, названный по номеру
-    if (made[0]!.text !== undefined || made[0]!.notes !== undefined) throw new Error(`строка списка несёт текст или заметки: ${JSON.stringify(made[0])}`);
+    if (made[0]!.text !== undefined || made[0]!.notes !== undefined) throw new Failed(`строка списка несёт текст или заметки: ${JSON.stringify(made[0])}`);
     return `три события — тикет ${drift} посту «${POST}», заметок 2, тикетов правила 1; строка списка без текста`;
   });
 
   await t.step(`тихая проверка не будит: правило сработало ${QUIET_RUNS} раз — тикетов 0`, async () => {
     const runs = await quiet;
     const made = await byRule(QUIET);
-    if (made.length) throw new Error(`тихое правило завело тикеты: ${made.map((x) => x.id).join(", ")}`);
+    if (made.length) throw new Failed(`тихое правило завело тикеты: ${made.map((x) => x.id).join(", ")}`);
     return `срабатываний ${runs}, тикетов 0`;
   });
 
@@ -169,7 +169,7 @@ await check(async (t) => {
     const now = await notes();
     await t.wait("срок тихого правила ушёл вперёд", async () => (await factory()).next[QUIET] > due, () => "срок тихого правила прежний");
     const made = (await byRule(FOUND)).length + (await byRule(QUIET)).length;
-    if (now !== was || made !== (found ? 1 : 0)) throw new Error(`на паузе: заметок ${was} → ${now}, тикетов правил ${made}`);
+    if (now !== was || made !== (found ? 1 : 0)) throw new Failed(`на паузе: заметок ${was} → ${now}, тикетов правил ${made}`);
     return `заметок ${was} → ${now}, тикетов правил ${made}`;
   });
 
@@ -188,13 +188,13 @@ await check(async (t) => {
       }, () => said);
       const q = of(lines, QUIET), f = of(lines, FOUND);
       const odd = q.filter((l) => l.kind !== "quiet" && l.kind !== "paused");
-      if (odd.length) throw new Error(`тихое правило: «тихо» ${count(q, "quiet")}, «пауза» ${count(q, "paused")}, прочих ${odd.length} (${odd.map((l) => l.kind).join(", ")})`);
-      if (q.some((l) => l.kind === "quiet" && l.data?.code !== 0)) throw new Error("у строки «тихо» код проверки не 0");
-      if (count(f, "ticket") !== 1 || count(f, "note") < NOTES) throw new Error(`правило с находкой: «тикет» ${count(f, "ticket")}, «заметка» ${count(f, "note")}`);
+      if (odd.length) throw new Failed(`тихое правило: «тихо» ${count(q, "quiet")}, «пауза» ${count(q, "paused")}, прочих ${odd.length} (${odd.map((l) => l.kind).join(", ")})`);
+      if (q.some((l) => l.kind === "quiet" && l.data?.code !== 0)) throw new Failed("у строки «тихо» код проверки не 0");
+      if (count(f, "ticket") !== 1 || count(f, "note") < NOTES) throw new Failed(`правило с находкой: «тикет» ${count(f, "ticket")}, «заметка» ${count(f, "note")}`);
       // вход по адресу: строка «hook» с ответом 202 и путём без секрета
       const hooks: Line[] = (await t.must("log.query", { msg: "hook", limit: 200 })).lines.filter((l: Line) => l.at >= started && l.data?.rule === DOOR);
       const paths = hooks.map((l) => String(l.data?.path));
-      if (!hooks.some((l) => l.data?.status === 202) || (secret && paths.some((p) => p.includes(secret)))) throw new Error(`строки входа: ${JSON.stringify(hooks.map((l) => l.data))}`);
+      if (!hooks.some((l) => l.data?.status === 202) || (secret && paths.some((p) => p.includes(secret)))) throw new Failed(`строки входа: ${JSON.stringify(hooks.map((l) => l.data))}`);
       return `тихое правило: «тихо» ${count(q, "quiet")}, «пауза» ${count(q, "paused")}; находка: «тикет» 1, «заметка» ${count(f, "note")}; вход по адресу: строк ${hooks.length}, путь без секрета`;
     });
 
