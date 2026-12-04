@@ -183,6 +183,46 @@ test("бюджет вышел: одна красная строка с «жда�
   assert.equal(Object.keys(s.sessions).length, 0);
 });
 
+// чьё: факт 5 дек. 2026 — прогоны 47398854795 и 47427558669: шаг «пара: ведущая сжимает и откатывает ведомого» ждал очистки ведомого до конца
+// бюджета, опрос отвечал ok за 10–30 мс, а красный сказал «ждал: ответ на session.watch · видел: ответа нет» — и причиной сочли запрос без ответа
+test("бюджет вышел посреди опроса ожидания: красная строка называет условие ожидания и последнее наблюдение, запрос опроса — следом", async () => {
+  const s = stand();
+  // опрос отвечает, пока часы стоят; запрос, который в полёте на конец бюджета, ответа не даёт
+  const call = s.transport.call;
+  let polls = 0;
+  s.transport.call = (f) => (f.type === "whoami" && ++polls > 2 ? new Promise(() => {}) : call(f));
+  const code = await s.finish(s.t.run(async (t) => {
+    await t.step("ведомый очищен", () => t.wait("очистка ведомого", async () => void (await t.must("whoami")), () => `отметки очистки нет, опросов ${polls}`));
+  }), 5000);
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ ведомый очищен · причина не установлена · ждал: очистка ведомого · видел: отметки очистки нет, опросов 2; шёл опрос — ответ на whoami · бюджет 5 с вышел"]);
+});
+
+// чьё: тот же факт — настоящей причиной был отказ busy инструменту session_rewind ведущей: он стоял в её разговоре, а в красной строке его не было
+test("шаг не дождался своего, а в разговоре его сессии за время шага — отказ инструмента: отказ стоит в причине и в деле; отказ до шага — нет", async () => {
+  const run = async (at) => {
+    const s = stand({ mode: "never" });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "lead" });
+      await t.step("ведущая откатывает ведомого", async () => {
+        const waiting = x.turn("откати");
+        for (let i = 0; i < 5; i++) await turnOf();
+        const base = { talk: "t", seq: 9, session: x.callsign, at: at(s.clock.now()) };
+        s.history[x.callsign].push({ ...base, kind: "out", harness: "claude", parts: [{ t: "call", id: "c1", tool: "mcp__fleet__session_rewind", kind: "tool", input: {} }] },
+          { ...base, kind: "tool", id: "c1", text: "busy: сессия занята\nподробности", error: true });
+        await waiting;
+      });
+    }), 5000);
+    return s;
+  };
+  const inside = await run((now) => now);
+  const told = " · отказ инструмента у lead-abc123@m1: mcp__fleet__session_rewind — busy: сессия занята";
+  assert.deepEqual(inside.out, ["✗ ведущая откатывает ведомого · причина не установлена · ждал: итог хода lead-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел" + told]);
+  assert.equal(inside.cases[0].sessions[0].refusal, told.slice(3));
+  const before = await run((now) => now - 1);
+  assert.deepEqual(before.out, ["✗ ведущая откатывает ведомого · причина не установлена · ждал: итог хода lead-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел"]);
+});
+
 /** Поддельная страница: вход принят сразу; её элемент не виден и нажатие на него не кончается; на вопрос «где стоишь» отвечает where;
  *  shots — куда клали снимки. */
 function fakePage({ where }) {

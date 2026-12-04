@@ -227,10 +227,15 @@ export function kit(o) {
     const tick = clock.setTimeout(w.res, REREAD_MS);
     waiters.add(w);
   });
-  /** Чужое ожидание (запрос флоту) — не дольше остатка бюджета. */
+  /** Чужое ожидание (запрос флоту) — не дольше остатка бюджета. Запрос — опрос идущего ожидания (t.wait): красный называет условие ожидания
+   *  и его последнее наблюдение, а запрос — следом: опрос отвечал весь шаг, и его имя одно выдавало бы себя за причину. */
   const within = (promise, what) => new Promise((res, rej) => {
-    if (over) return rej(new Waited(what, "ответа нет"));
-    const w = { res() {}, rej: () => (waiters.delete(w), rej(new Waited(what, "ответа нет"))) };
+    const late = () => {
+      const a = asked.at(-1);
+      return a ? new Waited(a.what, `${a.last ?? "ничего"}; шёл опрос — ${what}`) : new Waited(what, "ответа нет");
+    };
+    if (over) return rej(late());
+    const w = { res() {}, rej: () => (waiters.delete(w), rej(late())) };
     waiters.add(w);
     promise.then((v) => (waiters.delete(w), res(v)), (e) => (waiters.delete(w), rej(e)));
   });
@@ -623,6 +628,11 @@ export function kit(o) {
   /** Дело красного шага — файл case-<метка>.json рядом со снимками: шаг и причина, окно времени, запросы шага с trace и исходом, свои сессии
    *  (строка и хвост разговора), где стояли страницы. Собирается до уборки: сессии ещё есть. Чтения флота — за один предел. */
   async function leaveCase() {
+    /** Последний отказ инструмента в разговоре своей сессии за время шага: имя инструмента и первая строка отказа. */
+    const refusal = (cs, all) => {
+      const no = all.findLast((r) => r.kind === "tool" && r.error && !r.under && r.at >= fallen.from);
+      return no && `отказ инструмента у ${cs}: ${callsOf(all).find((c) => c.id === no.id)?.tool ?? "инструмент"} — ${String(no.text ?? "").split("\n")[0].slice(0, 160)}`;
+    };
     const tail = (all) => all.filter(isRecord).slice(-8).map((r) => ({ seq: r.seq, kind: r.kind, ...(r.id ? { id: r.id } : {}), text: String(r.text ?? r.why ?? textOf([r])).slice(0, 160) }));
     // слово причины ещё не названо (ожидание вышло за бюджет, ход оборвала ошибка): одно чтение журнала машины на свою сессию —
     // строки вызовов модели с ответом 5xx за время шага. Текст ответа ради причины не разбирается
@@ -634,7 +644,8 @@ export function kit(o) {
       Promise.all(mine.map(async (cs) => {
         const h = await raw("session.watch", { to: cs, after: 0 });
         if (h.ok) await raw("session.unwatch", { to: cs });
-        return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events ?? []) } : { records: `${h.error} ${h.why ?? ""}`.trim() }) };
+        const no = h.ok && refusal(cs, (h.result.events ?? []).filter(isRecord));
+        return { callsign: cs, row: (await rowOf(cs).catch(() => undefined)) ?? null, ...(h.ok ? { tail: tail(h.result.events ?? []), ...(no ? { refusal: no } : {}) } : { records: `${h.error} ${h.why ?? ""}`.trim() }) };
       })),
       whereOnPages(),
       codes,
@@ -645,6 +656,8 @@ export function kit(o) {
     clock.clearTimeout(limit);
     const [sessions, pagesAt, failed = []] = got ?? [[{ error: `чтения дела не ответили за ${CASE_MS / 1000} с` }], ""];
     const status = [...new Set(failed.flat())].sort();
+    // шаг не дождался своего (не утверждение): отказ инструмента в разговоре его сессии — в причину; утверждение свой отказ называет само
+    if (!fallen.cause) for (const x of sessions) if (x.refusal) fallen.why += ` · ${x.refusal}`;
     fallen.cause ??= status.length ? `${PROVIDER} (${status.join(", ")})` : UNKNOWN;
     leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });
   }
