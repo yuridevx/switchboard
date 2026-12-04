@@ -3,6 +3,7 @@
 // StreamTranslator и MessageReducer проверяются напрямую; mapUpstreamError и quotaHeaders из модуля не выходят — их вход здесь
 // вызов модели messages() с провайдером — локальным сервером. Стенда Host нет. Источник каждого свойства — нынешнее поведение кода, «чьё: код».
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
+import { createGzip } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Clock } from "../src/core/clock.ts";
 import { messages } from "../src/modules/proxy/muse/handle.ts";
@@ -349,6 +350,30 @@ describe("вызов модели: ответ без потока и поток"
     expect(last.error.message).toMatch(/^upstream stream broke: /);
     expect(w.said[0]).toBe(last.error.message);
   });
+
+  it("провайдер оборвал соединение посреди сжатого потока: обрыв доходит до читателя — тот же error «upstream stream broke»", async () => {
+    let cut = () => {};
+    const w = await wire((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip" });
+      const gz = createGzip();
+      gz.pipe(res);
+      gz.write([created, msgAdded(), textDelta("нача")].map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
+      gz.flush();
+      cut = () => res.destroy();
+    });
+    const r = await w.call({ stream: true });
+    const reader = r.body!.getReader();
+    const dec = new TextDecoder();
+    let text = "";
+    // сигнал: кусок текста распакован и дошёл до клиента — провайдер рвёт соединение
+    while (!text.includes("text_delta")) text += dec.decode((await reader.read()).value, { stream: true });
+    cut();
+    for (let c = await reader.read(); !c.done; c = await reader.read()) text += dec.decode(c.value, { stream: true });
+    const last = parse(text).at(-1)!;
+    expect(last.type).toBe("error");
+    expect(last.error.message).toMatch(/^upstream stream broke: /);
+    expect(w.said[0]).toBe(last.error.message);
+  });
 });
 
 describe("mapUpstreamError: таблица отказов провайдера", () => {
@@ -455,15 +480,29 @@ describe("поиск через прокси: раунды", () => {
     expect(rounds[0]!.headers["user-agent"]).toMatch(/^muse-build\/1\.4\.14 /);
   });
 
-  it("предел 8 раундов поиска: девятый вызов модели не уходит, сообщение кончается на восьмом поиске", async () => {
+  it("предел 8 раундов поиска: модель просит поиск и на восьмом — отказ словом 400 invalid_request_error, восьмой поиск не исполнен, девятого вызова модели нет", async () => {
     const w = await wire(meta(11), { dialect: "meta" });
     const r = await w.call(SEARCH);
-    expect(r.status).toBe(200);
-    const m = (await r.json()) as Json;
+    expect(r.status).toBe(400);
+    expect(await r.json()).toEqual({ type: "error", error: { type: "invalid_request_error", message: "предел 8 раундов поиска" } });
+    expect(w.said[0]).toBe("предел 8 раундов поиска");
     expect(paths(w.hits, "/v1/responses")).toHaveLength(8);
-    expect(paths(w.hits, "/muse-code/search")).toHaveLength(8);
-    expect(m.content.map((b: Json) => b.type)).toEqual(Array.from({ length: 8 }, () => ["server_tool_use", "web_search_tool_result"]).flat());
+    expect(paths(w.hits, "/muse-code/search")).toHaveLength(7);
+  });
+
+  it("предел раундов поиска, ответ потоком: семь поисков дошли до клиента, затем событие error с причиной, message_stop нет", async () => {
+    const w = await wire(meta(11), { dialect: "meta" });
+    const events = parse(await (await w.call({ ...SEARCH, stream: true })).text());
+    expect(events.filter((e) => e.content_block?.type === "web_search_tool_result")).toHaveLength(7);
+    expect(events.at(-1)).toEqual({ type: "error", error: { type: "invalid_request_error", message: "предел 8 раундов поиска" } });
+    expect(types(events)).not.toContain("message_stop");
+  });
+
+  it("модель уложилась в предел: семь раундов поиска и текст на восьмом — обычное сообщение", async () => {
+    const w = await wire(meta(7), { dialect: "meta" });
+    const m = (await (await w.call(SEARCH)).json()) as Json;
     expect(m.stop_reason).toBe("end_turn");
-    expect(m.usage.server_tool_use).toEqual({ web_search_requests: 8 });
+    expect(m.content.at(-1)).toMatchObject({ type: "text", text: "готово" });
+    expect(paths(w.hits, "/muse-code/search")).toHaveLength(7);
   });
 });

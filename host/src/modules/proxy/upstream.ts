@@ -3,7 +3,7 @@
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
 import zlib from "node:zlib";
-import type { Readable } from "node:stream";
+import { pipeline, type Readable, type Transform } from "node:stream";
 
 /** Тишина провайдера дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
 export const IDLE_MS = 600_000;
@@ -12,12 +12,12 @@ const agents = { "http:": new http.Agent({ keepAlive: true }), "https:": new htt
 
 export type Upstream = { status: number; headers: IncomingMessage["headers"]; body: Readable };
 
+const unpack: Record<string, () => Transform> = { br: zlib.createBrotliDecompress, gzip: zlib.createGunzip, deflate: zlib.createInflate };
+
+/** Распакованное тело. pipeline, а не pipe: обрыв или тишина источника закрывает распаковку той же ошибкой — её получает читатель тела. */
 function decoded(res: IncomingMessage): Readable {
-  const enc = String(res.headers["content-encoding"] ?? "").toLowerCase();
-  if (enc === "br") return res.pipe(zlib.createBrotliDecompress());
-  if (enc === "gzip") return res.pipe(zlib.createGunzip());
-  if (enc === "deflate") return res.pipe(zlib.createInflate());
-  return res;
+  const make = unpack[String(res.headers["content-encoding"] ?? "").toLowerCase()];
+  return make ? pipeline(res, make(), () => {}) : res;
 }
 
 /** Ответ — когда пришли заголовки. Сеть или тишина дольше IDLE_MS — отказ словами. */
