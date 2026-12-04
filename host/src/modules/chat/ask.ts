@@ -2,7 +2,6 @@
 import { fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
-const REFUSAL = "The user doesn't want to proceed with this tool use.";
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
 
 /** Подписи кнопок разрешения там, где человек отвечает не со страницы: уведомление, чат. */
@@ -128,7 +127,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       const text = Array.isArray(given) ? given.join(", ") : typeof given === "string" ? given : "";
       const answers = typeof given === "object" && !Array.isArray(given) && given?.answers ? given.answers : Object.fromEntries(qs.map((q) => [q.question, text]));
       return { behavior: "allow", updatedInput: { ...input, answers } };
-    }, { behavior: "deny", message: "cancelled" }, qs);
+    }, { behavior: "deny", cancelled: true }, qs);
   }
 
   function permission(s: SessionApi, input: Record<string, unknown>, opts: DecideOpts): Promise<PermissionResult> {
@@ -145,10 +144,11 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     return put<PermissionResult>(s, ask, opts.signal, (answer) => {
       // кнопка в уведомлении или в чате отвечает подписью — она значит то же действие
       const a = actionOf<{ message?: string }>(ask.id, answer, ACTIONS, ACTION_WORDS);
-      if (a.action === "deny") return { behavior: "deny", message: a.message ? `${REFUSAL} Reason: ${a.message}` : REFUSAL };
+      // отказ человека: причина — его словами; что сказать харнесу, знает движок
+      if (a.action === "deny") return { behavior: "deny", by: "human", ...(a.message ? { why: a.message } : {}) };
       const always = a.action === "allow_always" ? (plan ? PLAN_ALWAYS : opts.suggestions) : undefined;
       return { behavior: "allow", updatedInput: input, ...(always?.length ? { updatedPermissions: always } : {}) };
-    }, { behavior: "deny", message: "cancelled" });
+    }, { behavior: "deny", cancelled: true });
   }
 
   return {
