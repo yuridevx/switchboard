@@ -155,7 +155,7 @@ describe("место сессии от посредника", () => {
     await st!.turn(CS);
     const talk = src.rec.talk!;
     const asked: any[] = [];
-    st!.services.handlers["session.history"] = (f: any) => (asked.push({ talk: f.talk, limit: f.limit, before: f.before }), { talk: f.talk, records: [answered(talk, 2, T0 - 20 * 60_000, A), answered(talk, 4, T0 - 10 * 60_000, B)], more: false });
+    st!.services.handlers["session.history"] = (f: any) => (asked.push({ talk: f.talk, limit: f.limit, before: f.before }), { talk: f.talk, records: [answered(talk, 2, T0 - 20 * 60_000, A), answered(talk, 4, T0 - 10 * 60_000, B)], cut: false });
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } })).toMatchObject({ ok: true });
     expect(asked).toEqual([{ talk, limit: 20, before: undefined }]);
     expect(shot("copy@laptop")!.seat).toEqual({ account: B, at: T0 - 10 * 60_000 });

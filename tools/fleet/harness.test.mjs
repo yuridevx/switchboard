@@ -18,7 +18,10 @@ const turnOf = () => new Promise((r) => setImmediate(r));
  *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. */
 function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {}) {
   const calls = [], sessions = {}, history = {}, files = new Set(), held = [];
-  let onFrame = () => {}, rev = 0, n = 0, closed = false;
+  const links = new Set();
+  /** Кадр всем открытым соединениям страницы. */
+  const onFrame = (f) => { for (const l of links) l(f); };
+  let rev = 0, n = 0, closed = false;
   const push = (cs, row) => {
     if (row === null) delete sessions[cs];
     else sessions[cs] = { ...sessions[cs], ...row };
@@ -85,7 +88,7 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {
     },
     "session.start": (f) => (push(f.to, { state: "idle" }), {}),
     "project.set": () => ({}),
-    "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), more: false }),
+    "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), cut: false }),
     whoami: () => ({ person: "~t@box.test" }),
     invite: () => ({ kid: "k1", invite: "box:k1:secret" }),
     revoke: () => ({}),
@@ -96,12 +99,12 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {
       return on[f.type] ? { type: "reply", id: f.id, ok: true, result: on[f.type](f) } : { type: "reply", id: f.id, ok: false, error: "unknown_type", why: f.type };
     },
     open(_role, opts) {
-      onFrame = opts.onFrame;
-      queueMicrotask(() => onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "~t@box.test", admin: true }, machines: [{ name: "m1", owner: "~t@box.test", online: true, since: 0 }], sessions: Object.values(sessions) }));
-      return { send() {}, close: () => (closed = true) };
+      links.add(opts.onFrame);
+      queueMicrotask(() => opts.onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "~t@box.test", admin: true }, machines: [{ name: "m1", owner: "~t@box.test", online: true, since: 0 }], sessions: Object.values(sessions) }));
+      return { send() {}, close: () => (links.delete(opts.onFrame), (closed = true)) };
     },
   };
-  return { transport, calls, sessions, history, push, sent: (type) => calls.filter((c) => c.type === type), closed: () => closed };
+  return { transport, calls, sessions, history, push, tell: onFrame, links, sent: (type) => calls.filter((c) => c.type === type), closed: () => closed };
 }
 
 /** Обвязка на поддельном флоте: строки вывода и строки журнала — в массивы. */
@@ -336,7 +339,9 @@ test("метка в ответе: находится без учёта реги�
   assert.equal(code, 0);
   assert.equal(textOf(reply.records), "СерверE1B268."); // модель начала с заглавной и поставила точку; метка — внутри слова, другим регистром
   assert.equal(reply.has(), true); // метка проверки
-  assert.equal(reply.has("ВЕРe1"), true); // переданная метка
+  assert.equal(reply.has("E1b2"), true); // переданная метка
+  // факт — полный живой список 47177375523 (3 дек.): на просьбу «слово-afe555» модель ответила «slovo-afe555»; кириллическую метку сверка не берёт
+  assert.throws(() => reply.has("серверe1b268"), /только латиница, цифры и дефис/);
   assert.equal(reply.has("abc123"), false);
   assert.throws(() => reply.scripted, /текст ответа настоящей модели проверка не читает/);
   const box = stand({ kit: { lacks: (what) => what === "mind" } });
@@ -502,4 +507,29 @@ test("уборка тикета терпит «уже закрыт»: в убо�
     await t.step("тикет снят в шаге", () => t.must("ticket.set", { ticket: "tk-1", drop: true }));
   })), 1);
   assert.deepEqual(body.out, ["✗ тикет снят в шаге · причина не установлена · ticket.set: bad_state тикет"]);
+});
+
+// чьё: дизайн «Страница узнаёт об изменении», шаг 6 — проверка ждёт кадр «изменилось» на своём втором соединении страницы, а не время
+test("своё соединение страницы: кадр будит ожидание без хода часов; закрытое кадров не получает; незакрытое закрывает уборка", async () => {
+  const s = stand();
+  let first, second;
+  const code = await s.finish(s.t.run(async (t) => {
+    first = t.feed();
+    await t.step("снимок и кадр", async () => {
+      await t.wait("снимок картины", () => first.frames[0]?.type === "roster");
+      queueMicrotask(() => s.tell({ type: "changed", from: ".prefs" }));
+      await t.wait("кадр «изменилось»", () => first.frames.some((f) => f.type === "changed" && f.from === ".prefs"));
+    });
+    await t.step("закрыто и открыто заново", async () => {
+      first.close();
+      second = t.feed();
+      await t.wait("снимок на новом соединении", () => second.frames[0]?.type === "roster");
+      s.tell({ type: "changed", from: ".sites" });
+    });
+  }));
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(s.clock.now(), new FakeClock().now());
+  assert.deepEqual(first.frames.map((f) => f.type), ["roster", "changed"]);
+  assert.deepEqual(second.frames.map((f) => f.type), ["roster", "changed"]);
+  assert.equal(s.links.size, 0);
 });

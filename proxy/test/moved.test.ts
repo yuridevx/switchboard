@@ -284,6 +284,7 @@ describe("квота Antigravity", () => {
     expect([q.req.url, by(q)]).toEqual([QUOTA, G]);
     expect(by(await reply(s, 2))).toBe(G2);
     expect((await res).status).toBe(200);
+    await until(() => frames(host, "proxy.seat").length === 2, "оба места дошли до Host");
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }, { serial: S1, account: G2, why: "лимит" }]);
   });
 

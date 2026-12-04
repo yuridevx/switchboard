@@ -83,6 +83,19 @@ export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D
   return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false });
 }
 
+/** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.
+ *  Ответ несёт окно, по которому он взят: экран раскладывает точки по нему же. */
+export function useSpanCall<D extends RequestDef<any, any>>(def: D, span: number, rest: Omit<InputOf<D>, "since" | "until">, opts: { refetch: number }): UseQueryResult<OutputOf<D> & { since: number; until: number }> {
+  return useQuery({
+    queryKey: [def.name, { span, ...rest }],
+    queryFn: async () => {
+      const until = Math.ceil(Date.now() / 60_000) * 60_000, since = until - span;
+      return { ...(await api.call(def, { ...rest, since, until } as InputOf<D>)), since, until };
+    },
+    refetchInterval: opts.refetch, retry: false,
+  });
+}
+
 /** Чтение действия над живой сессией с кэшем: тип ответа — по методу; to: null — не спрашивать. */
 export function useSessionCall<M extends SdkMethod>(to: string | null, method: M): UseQueryResult<CallReply<M>> {
   return useQuery({ queryKey: [sessionCall.name, { to, method }], queryFn: () => callSession(api, to!, method), enabled: to !== null, retry: false });

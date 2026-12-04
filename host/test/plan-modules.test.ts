@@ -30,15 +30,15 @@ describe("план v2: машина", () => {
   });
 
   // чьё: код — договор: «before — время, до которого читать»
-  it("журнал машины страницами: limit строк и more; следующая страница по before — без повтора", async () => {
+  it("журнал машины страницами: limit строк и cut; следующая страница по before — без повтора", async () => {
     st = await stand({ modules: [machine()] });
     for (let i = 0; i < 5; i++) {
       await st.request("session.stop", { to: `ghost${i}@laptop` });
       st.clock.advance(10);
     }
-    const one = (await st.request("machine.journal", { to: "@laptop", limit: 2 })).result as { lines: Array<{ t: number; trace?: string; msg: string }>; more: boolean };
+    const one = (await st.request("machine.journal", { to: "@laptop", limit: 2 })).result as { lines: Array<{ t: number; trace?: string; msg: string }>; cut: boolean };
     expect(one.lines).toHaveLength(2);
-    expect(one.more).toBe(true);
+    expect(one.cut).toBe(true);
     const two = (await st.request("machine.journal", { to: "@laptop", limit: 2, before: one.lines.at(-1)!.t })).result as typeof one;
     expect(two.lines).toHaveLength(2);
     expect(two.lines.every((l) => l.t < one.lines.at(-1)!.t)).toBe(true);

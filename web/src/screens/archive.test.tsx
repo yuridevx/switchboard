@@ -1,7 +1,7 @@
 // Экран «Архив» и проверка правил прокси на вызове из разговора — в отрисовке, на моке флота.
 // Договор: точка архива разговор не хранит. Каталог — разговоры истории флота (talk.find), разговор — записи истории (session.history),
 // точки — по разговору (points.list {talk}). Источник свойства — над каждым тестом.
-import { pointsDelete, pointsList, sessionHistory, sessionStop, type TalkRecord } from "@sb/protocol";
+import { pointsDelete, pointsList, sessionHistory, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -19,6 +19,7 @@ import "../session/Markdown.tsx";
 import "../session/Mermaid.tsx";
 import { failedReads } from "../shell/FailedBar.tsx";
 import { Steps } from "../shell/Page.tsx";
+import { useFleet } from "../store/fleet.ts";
 import { Archive } from "./Archive.tsx";
 import { callOf, callParts, ProxyRules } from "./settings/Proxy.tsx";
 
@@ -211,6 +212,44 @@ describe("архив: разговор и точки", () => {
   });
 });
 
+describe("архив: сессия идёт", () => {
+  /** Что показано у разговора: пометка, кнопки шапки, действия точки и меню. */
+  const shown = async () => {
+    await waitFor(() => expect(reads.getQueryState(["points.list", { talk: "talk-site@laptop" }])?.status).toBe("success"));
+    await waitFor(() => expect(document.querySelector('aside[aria-label="Точки"] .pt')).toBeTruthy());
+    fireEvent.click(document.querySelector('aside[aria-label="Точки"] .pt')!);
+    fireEvent.click(screen.getByLabelText("Действия с разговором"));
+    const menu = (await screen.findAllByRole("menuitem", { hidden: true })).map((x) => x.textContent);
+    const has = (name: string) => !!screen.queryByRole("button", { name });
+    return { goes: !!screen.queryByText("идёт"), open: has("Открыть разговор"), raise: has("Поднять…"), back: has("Откатить сюда…"), from: has("Поднять отсюда…"), menu };
+  };
+
+  // чьё: тикет pmx6r0757-217 — «идёт» страница берёт из поля live строки архива; строку сессии в картине находит по постоянному номеру, не по позывному
+  it("«идёт» — поле live архива; действия с сессией — по её постоянному номеру: у позывного, занятого другой сессией, действий живой нет", async () => {
+    // картина страницы следует за моком по соединению страницы теста: остановка и новая сессия приходят в неё кадром
+    const serial = useFleet.getState().sessions["site@laptop"]!.serial;
+    page("/archive/talk-site@laptop");
+    // сессия идёт: пометка, путь в разговор, откат и перенос; поднять и удалить нельзя
+    expect(await shown()).toEqual({ goes: true, open: true, raise: false, back: true, from: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
+    expect((await answer(apiModule.api.call(pointsList, { talk: "talk-site@laptop" }))).sessions[0]).toMatchObject({ live: true, serial });
+    // остановлена, но стоит на машине: «идёт» нет, действия с ней остались
+    await answer(apiModule.api.call(sessionStop, { to: "site@laptop" }));
+    cleanup();
+    page("/archive/talk-site@laptop");
+    expect(await shown()).toEqual({ goes: false, open: true, raise: false, back: true, from: false, menu: ["Перенести на машину…", "Копия…", "Вызовы модели"] });
+    // сессия убрана, позывной заняла другая — с другим номером: запись архива не её
+    await answer(apiModule.api.call(sessionRemove, { to: "site@laptop" }));
+    await answer(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-fable-5-2" } }));
+    // новая сессия идёт под тем же позывным, номер у неё свой
+    await waitFor(() => expect(useFleet.getState().sessions["site@laptop"]?.serial).toMatch(/^s-/));
+    expect(useFleet.getState().sessions["site@laptop"]!.serial).not.toBe(serial);
+    expect(useFleet.getState().sessions["site@laptop"]!.state).not.toBe("stopped");
+    cleanup();
+    page("/archive/talk-site@laptop");
+    expect(await shown()).toEqual({ goes: false, open: false, raise: true, back: false, from: true, menu: ["Копия…", "Вызовы модели", "Удалить из архива…"] });
+  });
+});
+
 describe("вызовы модели и правила прокси", () => {
   const TOOL = "Счёт 412 от 4 ноября, сумма 18 400 ₽, плательщик ООО «Ромашка»", ASKED = "Проверь счёт для ООО «Ромашка»: он лежит на internal.example.com/billing";
 
@@ -287,6 +326,6 @@ describe("мок: разговоры сессий архива", () => {
       const r = await answer(apiModule.api.call(sessionHistory, { talk: s.talk!, limit: 200 }));
       expect([s.callsign, r.records.length > 0, r.records.every((x) => x.talk === s.talk)]).toEqual([s.callsign, true, true]);
     }
-    expect(await answer(apiModule.api.call(sessionHistory, { talk: "talk-нет" }))).toEqual({ talk: "talk-нет", records: [], more: false });
+    expect(await answer(apiModule.api.call(sessionHistory, { talk: "talk-нет" }))).toEqual({ talk: "talk-нет", records: [], cut: false });
   });
 });

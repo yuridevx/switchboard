@@ -165,7 +165,7 @@ export const obs: Module = {
       if (i.name) (where.push("substr(type, 1, length(?)) = ?"), params.push(i.name, i.name));
       if (i.of) (where.push("trace = ?"), params.push(i.of));
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM refused WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT ?`, ...params, limit + 1);
-      return { rows: got.slice(0, limit).filter(visible(ctx.who)).map(row), more: got.length > limit };
+      return { rows: got.slice(0, limit).filter(visible(ctx.who)).map(row), cut: got.length > limit };
     }),
 
 /** Отказы за период: по именам запросов и по времени; ошибок с места здесь нет — это не запросы. */

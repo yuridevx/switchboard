@@ -324,12 +324,10 @@ export function make(): Module {
         const author = mine.from ?? "";
         // отменяет автор: тот же человек с любого своего устройства или та же сессия
         if ((personOf(author) ?? author) !== (personOf(ctx.from) ?? ctx.from)) throw new Refusal("not_owner", `${to}: сообщение ${uuid} отправил ${author} — отменяет он`);
-        const r = await s.sdk("cancelAsyncMessage", uuid).catch((e: unknown) => {
+        const cancelled = await s.cancel(uuid).catch((e: unknown) => {
           throw new Refusal("sdk_error", `${to}: отмена сообщения — ${(e as Error).message}`);
         });
-        if (r === false) return { cancelled: false };
-        s.forget(uuid);
-        return { cancelled: true };
+        return { cancelled };
       },
 
       async "session.files"({ to, q }: { to: string; q: string }, ctx: Ctx) {

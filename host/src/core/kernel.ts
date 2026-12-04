@@ -23,7 +23,7 @@ import { fleetPrompt } from "./prompt.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
 import { MODES } from "./flags.ts";
 import { coreModule, type CoreModule } from "./sessions.ts";
-import { Disk, StoreError, type After } from "./store.ts";
+import { Disk, StoreError, type After, type CoreRecord } from "./store.ts";
 import { TalkLog } from "./talk.ts";
 
 /** Предел вызова модуля на старте и при сборке опций. */
@@ -497,13 +497,10 @@ export class Kernel {
     // индекс записей разговора достраивается по файлам дня: прежний Host мог упасть между файлом и базой. Место последней записи —
     // большее из записи сессии и индекса: файл дня мог уйти в историю, а запись в файл — не дойти до базы
     this.talk.sync();
+    // сессию убирали, когда прежний Host ушёл: удаление доводится после снятия её процесса — он снимается как процесс без хозяина
+    const leaving = recs.filter((rec) => rec.remove !== undefined);
     for (const rec of recs) {
-      // сессию убирали, когда прежний Host ушёл: удаление доводится — запись уходит, её процесс снимется как процесс без хозяина
-      if (rec.remove !== undefined) {
-        this.disk.dropSession(rec.serial);
-        this.log.info("remove", { callsign: rec.callsign, why: "удаление, начатое прежним Host, доведено" });
-        continue;
-      }
+      if (rec.remove !== undefined) continue;
       // позывной сессии — имя@машина этого Host. Запись с чужой машиной (машину переименовали, базу перенесли) флот не увидит и не
       // достанет: она не поднимается, записи код не правит — чинит агент
       if (machineOf(rec.callsign) !== this.machine) {
@@ -549,7 +546,10 @@ export class Kernel {
       return;
     }
     const work = [
-      ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map((f) => this.killOrphan(f)),
+      ...files.filter((f) => !live.some((s) => s.rec.serial === f.id)).map(async (f) => {
+        // процесс убираемой сессии не вышел: удаление стоит — память под живым процессом не убирается, следующий старт доведёт
+        if (!(await this.killOrphan(f))) for (const rec of leaving.filter((r) => r.serial === f.id)) leaving.splice(leaving.indexOf(rec), 1);
+      }),
       ...live.map(async (s) => {
         // запись по договору главнее чужой: от прежнего держателя мог остаться неубранный файл. Запись прежней сборки лежит под
         // позывным, нынешней — под постоянным номером сессии
@@ -569,17 +569,26 @@ export class Kernel {
     ];
     await Promise.race([Promise.all(work), stopped]);
     if (this.shutting) return;
+    // память не убралась (файл держит чужой процесс) — Host стартует: запись с желаемым «убрать» остаётся, доведёт следующий старт
+    for (const rec of leaving) {
+      try {
+        this.erase(rec, "удаление, начатое прежним Host, доведено");
+      } catch (e) {
+        this.log.error("remove", { callsign: rec.callsign, word: "memory_kept", why: `память разговора не убрана: ${errFields(e).why} — запись сессии остаётся, удаление доведёт следующий старт` });
+      }
+    }
     this.log.info("ready", { build: this.o.build });
   }
 
   /** Процесс без хозяина — его нет в списке сессий или сессия на нём не поднялась: kill, старт ждёт его выхода с пределом. */
-  private async killOrphan(f: HoldFile, why = "не в списке сессий"): Promise<void> {
+  private async killOrphan(f: HoldFile, why = "не в списке сессий"): Promise<boolean> {
     const callsign = [...this.sessions.values()].find((s) => s.rec.serial === f.id)?.callsign;
     this.log.warn("orphan_kill", { stop: true, serial: f.id, ...(callsign ? { callsign } : {}), why: `процесс ${callsign ?? f.id} (pid ${f.pid}): ${why} — kill` });
     const h = this.holders.connect(f);
     h.destroy();
-    await waitOr<unknown>(this.clock, h.exited, KILL_MS, () => this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }));
+    const out = await waitOr<boolean>(this.clock, h.exited.then(() => true), KILL_MS, () => (this.log.warn("orphan_late", { serial: f.id, why: `держатель ${f.id} не вышел за ${KILL_MS / 1000} с после kill` }), false));
     h.detach();
+    return out;
   }
 
   // ───────────────────────── связь ─────────────────────────
@@ -798,7 +807,7 @@ export class Kernel {
         if (left <= 0) throw new Refusal("timeout", `история разговора ${talk}: не прочитана за ${CALL_MS / 1000} с — страницам нет конца`);
         const page = await within(this.call(sessionHistory, { talk, limit: 200, ...(before ? { before } : {}) }), Math.min(READ_MS, left), `история разговора ${talk}: службы не ответили за ${READ_MS / 1000} с`, this.clock);
         head.unshift(...page.records);
-        if (!page.more || !page.records.length) break;
+        if (!page.cut || !page.records.length) break;
         before = page.records[0]!.seq;
       }
       const tail = this.talk.tail(talk, head.at(-1)?.seq ?? 0);
@@ -896,11 +905,30 @@ export class Kernel {
     this.core.after(s, op);
   }
 
-  /** Сессия убрана: записи и разделов нет, из картины снята. */
+  /** Процесса у сессии нет — уходит её память у харнеса, строки базы последними: упавший посередине Host оставит желаемое «убрать», и старт
+   *  доведёт. Память остаётся, пока её называет другая сессия: ведёт тот же разговор или она его копия — копия до первого
+   *  хода запускается из памяти исходной. С сессией уходит и память её источника, если исходной уже нет и больше его никто не называет.
+   *  Кто кого называет, читается из базы: там и сессии, которые этот Host не поднял; раскладку памяти на диске ядро не читает. */
+  private erase(rec: CoreRecord, why?: string): void {
+    const others = this.disk.records().filter((x) => x.serial !== rec.serial);
+    const kept: string[] = [];
+    for (const id of new Set([rec.sessionId, ...(rec.fork ? [rec.fork] : [])])) {
+      const named = others.find((x) => x.sessionId === id || x.fork === id);
+      if (named) kept.push(`память разговора ${id} оставлена: её называет ${named.callsign}`);
+      else this.engine(rec.spec).memory.drop(id);
+    }
+    this.disk.dropSession(rec.serial);
+    this.log.info("remove", { callsign: rec.callsign, ...(kept.length || why ? { why: [why, ...kept].filter(Boolean).join("; ") } : {}) });
+  }
+
+  /** Сессия убрана: памяти харнеса, записи и разделов нет, из картины снята. Память не убралась — сбой, удаление стоит: строки на месте. */
   forget(s: Session): void {
+    try {
+      this.erase(s.rec);
+    } catch (e) {
+      return s.fail(`память разговора не убрана: ${errFields(e).why} — сессия не убрана`);
+    }
     this.sessions.delete(s.callsign);
-    this.disk.dropSession(s.rec.serial);
-    this.log.info("remove", { callsign: s.callsign });
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     for (const m of this.mods) this.guard(m, "on.removed", s, () => m.on?.removed?.(s.callsign));
   }

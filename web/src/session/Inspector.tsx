@@ -228,7 +228,7 @@ function JournalLines({ s, level, kind }: { s: SessionRow; level: string; kind: 
   const [loading, setLoading] = useState(true);
   const load = (before?: number) =>
     api.call(machineJournal, { to: "@" + machineOfCall(s.callsign), session: s.callsign, limit: PAGE, ...(level !== "all" ? { level: level as "warn" | "error" } : {}), ...(kind !== "all" ? { kind: kind as "stop" | "refuse" } : {}), ...(before ? { before } : {}) }).then(
-      (r) => (setLines((l) => (before ? [...l, ...r.lines] : r.lines)), setMore(r.more), setError(null), setLoading(false)),
+      (r) => (setLines((l) => (before ? [...l, ...r.lines] : r.lines)), setMore(r.cut), setError(null), setLoading(false)),
       (e) => (setError(e), setLoading(false)),
     );
   useEffect(() => {

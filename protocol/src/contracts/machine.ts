@@ -123,7 +123,7 @@ export const machineDirs = request("machine.dirs", {
 });
 export const JournalLine = z.object({ t: z.number(), part: z.string(), level: z.enum(["info", "warn", "error"]), msg: z.string() }).loose();
 export const machineJournal = request("machine.journal", {
-  owner: "host-machine", target: "machine", tool: "Журнал машины: строки Host, Keeper и держателей, новые первыми. part — чей (host, keeper), level — info, warn или error, session — только об этой сессии, before и since — время в мс, limit — сколько строк. Ответ: lines и more.", example: {"to":"@laptop","level":"warn","limit":50}, reads: true,
+  owner: "host-machine", target: "machine", tool: "Журнал машины: строки Host, Keeper и держателей, новые первыми. part — чей (host, keeper), level — info, warn или error, session — только об этой сессии, before и since — время в мс, limit — сколько строк. Ответ: lines и cut — true, когда ответ упёрся в limit: дальше читай с before — временем последней строки.", example: {"to":"@laptop","level":"warn","limit":50}, reads: true,
   input: z.object({
     to: MachineAddr, part: z.string().optional(), level: z.enum(["info", "warn", "error"]).optional(), before: z.number().optional(), limit: z.number().optional(),
     /** только строки этого сквозного номера запроса; имя trace занято конвертом */ of: z.string().optional(),
@@ -131,7 +131,7 @@ export const machineJournal = request("machine.journal", {
     /** не раньше этого времени, мс */ since: z.number().optional(),
     /** вид строки: stop — остановки и сбои, refuse — отказы запросам, note — остальное */ kind: z.enum(["stop", "refuse", "note"]).optional(),
   }),
-  output: z.object({ lines: z.array(JournalLine), more: z.boolean() }),
+  output: z.object({ lines: z.array(JournalLine), cut: z.boolean() }),
 });
 
 /** Числа Host за минуту: сессии по состояниям, очередь ввода, время ответа провайдера (до первых заголовков), сбои и возобновления процессов. */

@@ -11,7 +11,7 @@
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, attached, MAX_FRAME, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -238,7 +238,7 @@ export function agyEngine(a: AgyOpts): Engine {
       let wake = () => {};
       let over = false;
       const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...s }); wake(); };
-      void hold.exited.then(() => { dropAsks(); over = true; wake(); });
+      void hold.exited.then(() => { dropAsks(); over = true; wake(); free(); });
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -247,7 +247,8 @@ export function agyEngine(a: AgyOpts): Engine {
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
-      const waiting: Input[] = [];
+      /** ход кончился или процесс вышел: будит взятие следующего сообщения */
+      let free = () => {};
       let closing = false;
       /** точка fresh в этом процессе уже названа */
       let begun = false;
@@ -307,7 +308,7 @@ export function agyEngine(a: AgyOpts): Engine {
         joined = false;
         called.clear();
         denied.clear();
-        pump();
+        free();
       }
 
       const conn = connect(hold, {
@@ -346,13 +347,11 @@ export function agyEngine(a: AgyOpts): Engine {
         },
       });
 
-      /** Следующее сообщение — в ход: agy ведёт один ход разом, остальные ждут его конца. */
-      function pump(): void {
-        if (busy || closing || !waiting.length) return;
-        const m = waiting.shift()!;
+      /** Сообщение — в ход. */
+      function turn(m: Input): void {
         const said = promptOf(m.content);
         // пустой ввод — не ход
-        if (!said.length) return void (emit({ taken: [m.id] }), pump());
+        if (!said.length) return emit({ taken: [m.id] });
         const prompt = history ? [{ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain", text: attached(history) } }, ...said] : said;
         history = undefined;
         busy = true;
@@ -372,11 +371,16 @@ export function agyEngine(a: AgyOpts): Engine {
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
       })();
+      // agy ведёт один ход разом: следующее сообщение берётся у ядра, только когда ход кончился, — до того оно ждёт в его очереди ввода
       void (async () => {
         if (!(await opened.catch(() => false))) return;
-        for await (const m of o.input) {
-          waiting.push(m);
-          pump();
+        const input = o.input[Symbol.asyncIterator]();
+        for (;;) {
+          while (busy && !over) await new Promise<void>((r) => (free = r));
+          if (over || closing) return;
+          const m = await input.next();
+          if (m.done) return;
+          turn(m.value);
         }
       })();
 
@@ -469,6 +473,14 @@ export function agyEngine(a: AgyOpts): Engine {
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
       },
       place: () => join(a.dir, "antigravity-cli"),
+      drop(id) {
+        if (!id) throw new Error("память разговора без номера не убирается");
+        const root = join(a.dir, "antigravity-cli");
+        for (const dir of ["conversations", "annotations"]) {
+          for (const name of existsSync(join(root, dir)) ? readdirSync(join(root, dir)) : []) if (name.startsWith(`${id}.`)) rmSync(join(root, dir, name), { recursive: true, force: true });
+        }
+        rmSync(join(root, "brain", id), { recursive: true, force: true });
+      },
     },
     ask: () => undefined,
   };

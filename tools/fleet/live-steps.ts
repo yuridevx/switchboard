@@ -95,7 +95,7 @@ await check(async (t: any) => {
      часть rule — он один, без остальных сценариев (они пишут инструментами Claude Code) */
   await stepRule("правило прокси: слово в запросе к модели заменено по правилу флота; срабатывание — в строке вызова журнала машины", async () => {
     const rules = (await t.must("rewrite.get", {})).rules as unknown[];
-    const mark = "SB2MARK" + tag.toUpperCase(), word = "заменено-" + tag;
+    const mark = "SB2MARK" + tag.toUpperCase(), word = "swapped-" + tag;
     // правила флота — общее: прежний список возвращает уборка, чем бы шаг ни кончился
     t.defer(`правило прокси live-${tag}`, (go: any) => go("rewrite.set", { rules }));
     await t.must("rewrite.set", { rules: [...rules, { name: "live-" + tag, scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: mark, replacement: word }] });
@@ -117,7 +117,7 @@ await check(async (t: any) => {
   let archived: { sid: string; word: string } | undefined;
   // точка и поиск: блоки разговора идут в хранилище по подписанным ссылкам
   if (!lacks("r2")) await stepOne("точка после остановки: остановленная сессия сохранена в архив, сбоя точки в строке нет", async () => {
-    const word = "маяк" + tag;
+    const word = "beacon" + tag;
     const s = await t.session({ name: "point", backup: true, prompt: script(say(word)) });
     await t.must("session.stop", { to: s.callsign });
     await t.wait("сессия остановлена", async () => (await s.row())?.state === "stopped");

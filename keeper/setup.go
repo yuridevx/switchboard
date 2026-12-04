@@ -349,8 +349,17 @@ func heldRecords(dir string) ([]wire.WireProcRecord, error) {
 		if !now {
 			why = fmt.Sprintf("запись прежнего протокола держателя (%d), её процесс или держатель жив", r.Proto)
 		}
-		if hold.Alive(int(r.Pid)) || (!now && hold.Alive(int(r.Holder))) {
-			return nil, fmt.Errorf("запись %s: %s — id %s, pid %d, держатель %d: останови их руками и повтори", e.Name(), why, r.Id, r.Pid, r.Holder)
+		for _, pid := range []int64{r.Pid, r.Holder} {
+			if pid == r.Holder && now {
+				continue // держатель нынешнего протокола мёртв: это сказал замок записи
+			}
+			alive, err := hold.Alive(int(pid))
+			if err != nil {
+				return nil, fmt.Errorf("запись %s: ОС не ответила, жив ли процесс записи — id %s, pid %d, держатель %d: %w", e.Name(), r.Id, r.Pid, r.Holder, err)
+			}
+			if alive {
+				return nil, fmt.Errorf("запись %s: %s — id %s, pid %d, держатель %d: останови их руками и повтори", e.Name(), why, r.Id, r.Pid, r.Holder)
+			}
 		}
 	}
 	return rs, nil
@@ -376,7 +385,9 @@ func killHeld(r wire.WireProcRecord) error {
 	if h.exit.Left > 0 {
 		return fmt.Errorf("после «убей» в его группе ОС осталось процессов: %d", h.exit.Left)
 	}
-	if !hold.WaitGone(int(r.Holder), heldWait) {
+	if gone, err := hold.WaitGone(int(r.Holder), heldWait); err != nil {
+		return fmt.Errorf("ОС не ответила, вышел ли держатель: %w", err)
+	} else if !gone {
 		return fmt.Errorf("держатель не вышел за %v", heldWait)
 	}
 	return nil

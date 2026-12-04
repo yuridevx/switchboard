@@ -172,6 +172,7 @@ type part struct {
 	why     string        // причина сбоя или последнего выхода
 	since   time.Time     // с какого времени в этом состоянии
 	h       *held         // держатель процесса; nil — процесса у Keeper нет
+	left    *held         // держатель, от которого получен кадр выхода: выход его процесса подтверждён им, а не ОС
 	raised  bool          // процесс поднят после падения: следующее падение — failed
 	ready   chan struct{} // закрыт: процесс h сказал «готов»
 	restart bool          // запрошен перезапуск той же сборки
@@ -884,6 +885,9 @@ func (k *Keeper) exited(name string, h *held) {
 		return
 	}
 	x.h = nil
+	if h.exit != nil {
+		x.left = h
+	}
 	why := h.why()
 	switch {
 	case x.state == stStopping:

@@ -455,7 +455,7 @@ describe("архив", () => {
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0]!;
     const last = await api.call(sessionHistory, { talk, limit: 3 });
     expect(last.records.length).toBe(3);
-    expect(last.more).toBe(true);
+    expect(last.cut).toBe(true);
     const first = last.records[0]!.seq;
     const prev = await api.call(sessionHistory, { talk, limit: 3, before: first });
     expect(prev.records.map((r) => r.seq)).toEqual([first - 3, first - 2, first - 1]);

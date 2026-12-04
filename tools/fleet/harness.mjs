@@ -27,7 +27,7 @@ import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } fro
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
-import { said, say, tool, turn as script } from "./turn.mjs";
+import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
 export const MACHINES = ["dev-win", "dev-lin"];
@@ -52,6 +52,9 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
 
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
+ *  late — ответ харнеса на вызов инструмента сервера, чьи инструменты до него ещё не дошли. agy ждёт серверы при открытии разговора не дольше 5 с
+ *  и открывает его без них; инструменты доходят после, сам он об этом не сообщает (опыт 4 дек. 2026, agy 1.5.23: ответ сервера на tools/list
+ *  позже 5 с — «unknown tool» на первом ходе, тот же вызов после ответа сервера исполнен). Claude Code ждёт серверы до первого хода сам.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
   claude: {
@@ -61,6 +64,7 @@ export const HARNESS = {
     search: (query, path) => tool("Grep", { pattern: query, path }),
     fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
     asks: (path, content) => tool("Write", { file_path: path, content }),
+    late: () => false,
   },
   agy: {
     command: (command) => tool("run_command", { toolSummary: "Команда проверки", CommandLine: command, WaitMsBeforeAsync: 3_600_000 }),
@@ -70,6 +74,7 @@ export const HARNESS = {
     fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
     // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
     asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+    late: (text) => text.startsWith("unknown tool:"),
   },
 };
 export const TOOLS = HARNESS[process.env.SB2_HARNESS ?? "claude"];
@@ -186,7 +191,7 @@ export function kit(o) {
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
   const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
-  const tag = o.tag ?? newTag();
+  const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;
   const deadline = clock.now() + budgetMs;
@@ -582,11 +587,24 @@ export function kit(o) {
     return p;
   }
 
+  /* --- соединения страницы --- */
+  /** Кадр пришёл: ожидания перечитывают сразу. */
+  const wake = () => (frames++, [...waiters].forEach((w) => w.res()));
+  const feeds = [];
+  /** Своё соединение страницы рядом с соединением картины — ещё одна открытая страница того же устройства. frames — его кадры по порядку прихода;
+   *  каждый кадр будит ожидания проверки. Первый кадр — снимок картины: до него соединение флотом не принято, кадров «изменилось» оно не получит.
+   *  close() закрывает соединение; незакрытое закрывает уборка. */
+  function feed() {
+    const got = [];
+    const l = o.transport.open("page", { onFrame: (f) => (got.push(f), wake()) });
+    feeds.push(l);
+    return { frames: got, close: () => l.close() };
+  }
+
   /* --- начало и конец --- */
   /** Соединение картины: первый кадр — снимок. Человеку проверки нельзя быть на связи (away) — картины нет, строки читаются запросом. */
   async function ready() {
     if (o.away) return;
-    const wake = () => (frames++, [...waiters].forEach((w) => w.res()));
     link = o.transport.open("page", { onFrame: (f) => {
       const r = applyFrame(picture, f);
       // негодный кадр картины: картина прежняя, отказ — в журнал проверки
@@ -631,6 +649,7 @@ export function kit(o) {
   /** Уборка: сначала сессии и прочее своё, потом папки — процессы сессий к тому времени папки отпустили. */
   async function cleanup() {
     clock.clearTimeout(timer);
+    for (const l of feeds) l.close();
     // окна со своим профилем — каждое свой браузер: закрытие уносит и его временный профиль
     for (const ctx of profiles.splice(0)) await ctx.close().catch(() => {});
     await browser?.close().catch(() => {});
@@ -653,7 +672,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

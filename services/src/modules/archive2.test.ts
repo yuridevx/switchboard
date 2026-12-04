@@ -132,7 +132,7 @@ describe("архив: место точки в разговоре флота", (
     expect(one.sessions).toMatchObject([{ sid: "s1", talk: "t-a" }]);
     expect(one.points.map((p) => [p.point, p.talk, p.seq])).toEqual([["p2", "t-a", 9], ["p1", "t-a", 4]]);
     // у разговора сессии без архива точек нет: это ответ, а не отказ
-    const none = { ok: true, result: { sessions: [], points: [], more: false } };
+    const none = { ok: true, result: { sessions: [], points: [], cut: false } };
     expect(await s.ask("points.list", { talk: "t-нет" })).toMatchObject(none);
     expect(await s.ask("points.list", { talk: "t-a", machine: "server" })).toMatchObject(none);
     // Олег достаёт только до своей oleg-mac

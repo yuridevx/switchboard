@@ -1,8 +1,8 @@
 // Файлы посредника с доступом только владельцу: корень секретов и файл двери. На Linux — права 600; на Windows права файла ничего не закрывают,
 // там — список доступа из одной записи: пользователь, под которым работает посредник.
 import { execFileSync } from "node:child_process";
-import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { chmodSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { READ_MS } from "@sb/protocol";
 
 const system = (...path: string[]) => join(process.env.SystemRoot ?? "C:\\Windows", "System32", ...path);
@@ -10,16 +10,13 @@ const system = (...path: string[]) => join(process.env.SystemRoot ?? "C:\\Window
 let sid: string | undefined;
 const user = () => (sid ??= /S-1-[\d-]+/.exec(execFileSync(system("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8", timeout: READ_MS }))![0]);
 
-/** Закрыть файл всем, кроме владельца. На Windows список доступа ставится целиком (icacls /restore): наследование снято, одна запись —
- *  пользователь процесса. Правка записей по одной (icacls /grant) оставила бы чужие явные записи: у файла в папке без наследуемых прав они есть
- *  с рождения — SYSTEM и администраторы. Список идёт файлом рядом: так его принимает icacls. PowerShell тут не годится: его холодный старт
- *  на занятом компьютере дольше предела чтения. */
+/** Закрыть файл всем, кроме владельца. На Windows — два шага icacls: /reset снимает явные записи, /inheritance:r с /grant:r снимает
+ *  наследуемые и ставит одну — пользователя процесса. Одного второго шага мало: у файла в папке без наследуемых прав чужие явные записи
+ *  есть с рождения — SYSTEM и сеанс входа. Список целиком (icacls /restore) не годится: он просит привилегии восстановления, которых
+ *  у обычного пользователя нет. PowerShell тоже: его холодный старт на занятом компьютере дольше предела чтения. */
 export function ownerOnly(file: string): void {
   if (process.platform !== "win32") return void chmodSync(file, 0o600);
-  const acl = `${file}.acl`;
-  writeFileSync(acl, `${basename(file)}\r\nD:P(A;;FA;;;${user()})\r\n`, "utf16le");
-  execFileSync(system("icacls.exe"), [dirname(file), "/restore", acl], { stdio: "pipe", timeout: READ_MS });
-  rmSync(acl);
+  for (const args of [["/reset"], ["/inheritance:r", "/grant:r", `*${user()}:F`]]) execFileSync(system("icacls.exe"), [file, ...args], { stdio: "pipe", timeout: READ_MS });
 }
 
 /** Кому открыт файл на Windows: строки списка доступа. */

@@ -519,7 +519,7 @@ function DocView({ row, bind, back }: { row: Entity; bind: (tell: ((m: object) =
       </PageHead>
       {old && <div className="tver" data-rev={old}><span>Версия {old} из {row.rev ?? 1}</span><button type="button" className="gwhere" onClick={() => t.toPage(row.id)}>К текущей</button></div>}
       {!url ? <div className="hole" hidden={shown !== "page"} />
-        : <iframe ref={frame} key={url} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={shown !== "page"} />}
+        : <iframe ref={frame} key={`${url} ${row.rev ?? 1}`} name="sb-doc" className="siteframe" title={row.title} src={url} hidden={shown !== "page"} />}
       {shown === "agent" && ((old ? past : agentDoc).error ? <Failed error={(old ? past : agentDoc).error} retry={() => void (old ? past : agentDoc).refetch()} /> : <AgentText id={row.id} md={(old ? past : agentDoc).data} />)}
       {shown === "info" && <InfoView row={row} />}
     </>

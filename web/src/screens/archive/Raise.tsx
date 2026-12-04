@@ -53,9 +53,12 @@ export function stepsOf(kind: RaiseKind, s: ArchSession, machine: string, liveRu
   return [`${machine}: забрать блоки, подготовить папку`, kind === "copy" ? "Открыть новую сессию от точки" : "Продолжить разговор на этой машине"];
 }
 
+/** Строка сессии архива в картине флота — по её постоянному номеру: позывной записи архива может занять другая сессия. Нет номера или строки — действий с самой сессией нет. */
+export const useRow = (s?: ArchSession) => useFleet((f) => (s?.serial ? Object.values(f.sessions).find((x) => x.serial === s.serial) : undefined));
+
 export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s: ArchSession; point?: string; onDone: (callsign: string) => void; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
-  const live = useFleet((f) => f.sessions[s.callsign]);
+  const row = useRow(s);
   const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
   // перенос — на другую машину; откат — на своей
   const all = useFleet((f) => f.sessions);
@@ -72,7 +75,8 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [why, setWhy] = useState("");
   const form = { machine: machine ?? "", name, cwd, files, point, ...doc };
-  const running = !!live && live.state !== "stopped" && live.state !== "failed";
+  // «идёт» решает архив: поле live его строки
+  const running = !!s.live;
   const probe = async () => {
     setWhy("");
     try {
@@ -90,8 +94,8 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
     let i = 0;
     setSteps(at(0));
     try {
-      if (kind === "rollback" && running) {
-        await api.call(sessionStop, { to: s.callsign });
+      if (kind === "rollback" && running && row) {
+        await api.call(sessionStop, { to: row.callsign });
         setSteps(at(++i));
       }
       const r = await api.call(sessionOpen, raiseInput(kind, s, form));
