@@ -77,12 +77,15 @@ export function createMock(o: MockOptions = {}) {
   /** окно модели сессии по каталогу её провайдера: встаёт, когда каталоги мока собраны */
   let windowOf: (spec: { key?: string; model?: string }) => number = () => WINDOW;
   const shares = new Map<string, number>();
+  /** Постоянный номер новой сессии: позывной может смениться или достаться другой сессии, номер — нет. */
+  let serials = 0;
+  const nextSerial = (): string => `s-00000000-0000-4000-8000-${(++serials).toString(16).padStart(12, "0")}`;
   const row = (callsign: string, state: SessionRow["state"], project: string | undefined, r: Partial<SessionRow> & { cwd?: string; model?: string; pieces?: string[]; mode?: SessionRow["spec"]["mode"]; context?: number } = {}): SessionRow => {
     const { cwd, model, pieces, mode, context = 0.31, ...rest } = r;
     shares.set(callsign, context);
     const name = callsign.slice(0, callsign.indexOf("@"));
     return {
-      callsign, state, by: ME, since: T - 8 * HOUR, last: T - 30 * MIN,
+      callsign, serial: nextSerial(), state, by: ME, since: T - 8 * HOUR, last: T - 30 * MIN,
       spec: { name, cwd: cwd ?? `~/projects/${name}`, model: model ?? M, key: CLAUDE, effort: "high", mode: mode ?? "all", pieces: pieces ?? ["base"], backup: true, ...(project ? { project } : {}), ...(/^[a-z0-9-]+@/.test(rest.by ?? "") ? { parent: rest.by } : {}) },
       account: "yuri@example.com", cache: filled(context, 0, windowOf({ key: CLAUDE, model: model ?? M })), ...rest,
     };
@@ -336,7 +339,12 @@ export function createMock(o: MockOptions = {}) {
     last: T - (minAgo as number) * MIN, bytes: 400_000 + i * 173_000,
     // провайдер из документа точки: у трёх старых сессий — точки прежней системы, провайдера и точной модели в них нет
     ...(i < 9 ? { key: CLAUDE } : {}),
+    // номер сессии, клавшей последнюю точку: у сессии на машине — её номер, у ушедшей — свой
+    serial: sessions[`${name}@${machine}`]?.serial ?? nextSerial(),
   }));
+  /** Строка сессии архива в картине — по постоянному номеру, как у архива; «идёт» — она есть и не остановлена. */
+  const rowOf = (a: ArchSession): SessionRow | undefined => Object.values(sessions).find((s) => s.serial === a.serial);
+  const liveOf = (a: ArchSession): boolean => { const s = rowOf(a); return !!s && s.state !== "stopped" && s.state !== "failed"; };
   /** Место точек сессии архива в разговоре флота, по точке: разговор и место его записи. У точек прежней системы места нет. */
   const places = new Map<string, Array<{ talk: string; seq: number }>>();
   for (const a of archive) if (a.key) places.set(a.sid, Array.from({ length: a.points }, (_, i) => ({ talk: talkOf(a.callsign), seq: Math.round(((talks.get(a.callsign)?.length ?? 0) * (i + 1)) / a.points) })));
@@ -525,7 +533,7 @@ export function createMock(o: MockOptions = {}) {
     // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
     if (!spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
     if (!spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-    sessions[c] = { callsign: c, state: "idle", spec: { ...spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(spec.key) ? { account: pickAccount(m, spec) } : {}), cache: filled(0.2, 0, windowOf(spec)), ...(o.title ? { title: o.title } : {}) };
+    sessions[c] = { callsign: c, serial: nextSerial(), state: "idle", spec: { ...spec, name }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(spec.key) ? { account: pickAccount(m, spec) } : {}), cache: filled(0.2, 0, windowOf(spec)), ...(o.title ? { title: o.title } : {}) };
     delta({ sessions: [{ callsign: c, row: sessions[c] }] });
     return c;
   };
@@ -554,7 +562,7 @@ export function createMock(o: MockOptions = {}) {
     const pts = src ? archPoints(src) : [], pt = source.point ? pts.find((p) => p.point === source.point) : pts.at(-1);
     if (!src || !pt) throw new Refusal("no_memory", `памяти разговора нет: ${!src ? (source.talk ? `точек разговора ${source.talk}` : `сессии ${source.session}`) : `точки ${source.point}`} в архиве нет`);
     // откат на месте: сессия этого разговора стоит на этой машине, новой не называют
-    const back = !source.move && !given.name && machineOf(src.callsign) === m ? sessions[src.callsign] : undefined;
+    const back = !source.move && !given.name && machineOf(src.callsign) === m ? rowOf(src) : undefined;
     if (back && back.state !== "stopped" && back.state !== "failed") throw new Refusal("running", `${back.callsign} ещё идёт: остановите её перед откатом`);
     const check = folderCheck(given.cwd ?? src.cwd ?? "", m);
     if (f.dry) return { check };
@@ -566,7 +574,7 @@ export function createMock(o: MockOptions = {}) {
       return { callsign: back.callsign };
     }
     // документ — тот, с каким сессия сохранялась, с названными отличиями: провайдер и модель точки, если их не назвали
-    const was = sessions[src.callsign];
+    const was = rowOf(src);
     const name = given.name ?? src.callsign.split("@")[0]!;
     const doc: SessionRow["spec"] = { cwd: src.cwd ?? `~/projects/${name}`, mode: "all", pieces: ["base"], backup: true, ...(src.project ? { project: src.project } : {}), ...(src.key ? { key: src.key, model: src.model } : {}), ...given, name };
     const c = seat(m, doc, { number: f.number, title: title ?? was?.title });
@@ -579,9 +587,9 @@ export function createMock(o: MockOptions = {}) {
       talks.delete(was.callsign);
       emit(c, [open("memory", {})]);
     } else emit(c, [open("memory", { from: pt.talk, upto: pt.seq })]);
-    // прежняя машина убирает сессию у себя; не на связи — сессия остаётся на ней, её уберёт человек
-    if (gone) setRow(was.callsign, null);
-    if (source.move) Object.assign(src, { machine: m, callsign: c, live: true });
+    // прежняя машина убирает сессию у себя, и та продолжается здесь со своим номером; не на связи — сессия остаётся на ней, её уберёт человек
+    if (gone) (setRow(was.callsign, null), setRow(c, { serial: was.serial }));
+    if (source.move) Object.assign(src, { machine: m, callsign: c, serial: sessions[c]!.serial });
     return { callsign: c };
   };
 
@@ -638,10 +646,10 @@ export function createMock(o: MockOptions = {}) {
       // как Host: провайдер и точная модель обязательны; аккаунт вида провайдера выбирает машина
       if (!f.spec.key) throw new Refusal("key_required", "назовите провайдера: claude или имя ключа флота");
       if (!f.spec.model) throw new Refusal("model_required", "назовите модель: точное имя из каталога провайдера");
-      sessions[c] = { callsign: c, state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name, ...(wing ? { wing } : {}) }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
+      sessions[c] = { callsign: c, serial: nextSerial(), state: "starting", spec: { mode: "all", pieces: ["base"], backup: true, ...f.spec, name, ...(wing ? { wing } : {}) }, by: MY_ADDR, since: now(), last: now(), ...(isAccount(f.spec.key) ? { account: pickAccount(m, f.spec) } : {}), cache: filled(0.02, 0, windowOf(f.spec)), ...(f.prompt ? { title: String(f.prompt).slice(0, 60) } : {}) };
       delta({ sessions: [{ callsign: c, row: sessions[c] }] });
       if (wing) {
-        sessions[wing] = { callsign: wing, state: "idle", spec: { ...sessions[c].spec, name: `${name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), ...(sessions[c].account ? { account: sessions[c].account } : {}), cache: filled(0.02, 0, windowOf(f.spec)) };
+        sessions[wing] = { callsign: wing, serial: nextSerial(), state: "idle", spec: { ...sessions[c].spec, name: `${name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), ...(sessions[c].account ? { account: sessions[c].account } : {}), cache: filled(0.02, 0, windowOf(f.spec)) };
         delta({ sessions: [{ callsign: wing, row: sessions[wing] }] });
       }
       setTimeout(() => {
@@ -680,7 +688,7 @@ export function createMock(o: MockOptions = {}) {
       } else {
         if (f.pair && !s.spec.wing) {
           wing = `${s.spec.name}-wing@${machineOf(c)}`;
-          sessions[wing] = { callsign: wing, state: "idle", spec: { ...s.spec, name: `${s.spec.name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), account: s.account, cache: filled(0.02, 0, windowOf(s.spec)) };
+          sessions[wing] = { callsign: wing, serial: nextSerial(), state: "idle", spec: { ...s.spec, name: `${s.spec.name}-wing`, wing: undefined, parent: c }, by: c, lead: c, since: now(), last: now(), account: s.account, cache: filled(0.02, 0, windowOf(s.spec)) };
           delta({ sessions: [{ callsign: wing, row: sessions[wing] }] });
           patch.wing = wing;
         }
@@ -995,7 +1003,7 @@ export function createMock(o: MockOptions = {}) {
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
   /** ручной порядок траты аккаунтов: одна запись у службы ключей; машина по ней ставит строки ответа */
   const spend: { order: string[] | null } = { order: null };
-  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, setRow, row };
+  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));
