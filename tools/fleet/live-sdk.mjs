@@ -5,7 +5,7 @@
 // Метод дошёл до claude — шаг зелёный, даже если claude отказал по сути (нет такой задачи, нет такого сервера):
 // красный — отказ «метода нет» у SDK, «запрос не знаю» у claude и ответ мимо формы договора (его не пускает движок: отказ sdk_error «мимо формы»).
 import { CALL_REPLY } from "@sb/protocol";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
 const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
@@ -35,11 +35,11 @@ await check(async (t) => {
 
   for (const [method, sdkName, args] of CALLS) await t.step(`${sdkName} у claude`, async () => {
     const r = await t.call("session.call", { to: s.callsign, method, ...(args ? { args } : {}) });
-    if (!r.ok && MISSING.test(String(r.why ?? r.error))) throw new Error(`метода нет: ${short(r.why ?? r.error, 200)}`);
+    if (!r.ok && MISSING.test(String(r.why ?? r.error))) throw new Failed(`метода нет: ${short(r.why ?? r.error, 200)}`);
     if (!r.ok) return `отказ по сути: ${short(r.why ?? r.error)}`;
     // то, что дошло до клиента, — в форме договора
     const formed = CALL_REPLY[method].safeParse(r.result);
-    if (!formed.success) throw new Error(`ответ мимо формы договора: ${short(formed.error.issues[0], 200)}`);
+    if (!formed.success) throw new Failed(`ответ мимо формы договора: ${short(formed.error.issues[0], 200)}`);
     return `ответ ${short(r.result)}`;
   });
 
@@ -49,8 +49,8 @@ await check(async (t) => {
     const uuid = await s.send(script(say("не должно прийти")));
     const r = await t.call("message.cancel", { to: s.callsign, uuid });
     await hold.release();
-    if (!r.ok) throw new Error(`отмена не прошла: ${short(r.why ?? r.error, 200)}`);
-    if (!r.result?.cancelled) throw new Error("сообщение из очереди не снято");
+    if (!r.ok) throw new Failed(`отмена не прошла: ${short(r.why ?? r.error, 200)}`);
+    if (!r.result?.cancelled) throw new Failed("сообщение из очереди не снято");
     return "сообщение снято из очереди";
   });
 });
