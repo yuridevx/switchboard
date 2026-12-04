@@ -330,6 +330,17 @@ describe("сайты: база и панель", () => {
     expect(last.to).toBe(CODER);
   });
 
+  // чьё: факт — CI 4 дек., коробка: два doc.put одного проекта разом, второй падал на «UNIQUE constraint failed: sites.name»
+  it("страницы одного адреса, положенные разом, встают все: адрес у проекта один, ни одна страница не потеряна — и на новом адресе, и на заведённом", async () => {
+    const s = await fleet();
+    const place = (paths: string[]) => Promise.all(paths.map((path) => placePage(s.env, s.fleet, { name: "docs-site", project: "site", path, hash: A, size: 14, by: CS })));
+    const listed = async () => Object.keys((await (await s.env.FILES.get(`sites/${new URL(((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url).hostname.slice(0, -TAIL.length)}.json`))!.json<{ files: object }>()).files).sort();
+    await place(["a.html", "b.html", "c.html", "d.html"]);
+    expect(await listed()).toEqual(["a.html", "b.html", "c.html", "d.html"]);
+    await place(["e.html", "f.html", "g.html", "h.html"]);
+    expect(await listed()).toEqual(["a.html", "b.html", "c.html", "d.html", "e.html", "f.html", "g.html", "h.html"]);
+  });
+
   // чьё: слово пользователя 2 дек. — жёлтая метка «прочитал» и клавиша A в документах сняты; 3 дек. — «Да» секции «Жёлтого на
   // страницах нет»: у сайта метки выключены, пока автор не включил их по просьбе человека
   it("метки «просмотрено» выключены, пока их не попросили: сайт, выложенный без слова о метках, — marks: false; с marks: true — включены; страница документа их не несёт, и адрес, заведённый с метками, теряет их со следующей версией страницы", async () => {
