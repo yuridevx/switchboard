@@ -1,7 +1,7 @@
 // История разговора текстом — вложение в первый ход харнеса, которому разговор переведён с другого харнеса.
 // чьё: дизайн «Gemini во флоте» — «история вложением: работает у любого харнеса»
 import { describe, expect, it } from "vitest";
-import { transcript, type TalkRecord } from "./index.ts";
+import { TalkRecord, transcript } from "./index.ts";
 
 /** Запись разговора T: место, время и позывной — как их ставит ядро Host. */
 const rec = (seq: number, r: Record<string, unknown>): TalkRecord => ({ talk: "t-1", seq, at: seq, session: "site@laptop", ...r }) as TalkRecord;
@@ -45,5 +45,25 @@ describe("история текстом", () => {
     expect(text).toContain("[pult~yuri@example.com] новое поручение");
     expect(text).toContain("[модель] новый ответ");
     for (const gone of ["СТАРОЕ", "СТАРЫЙ", "ПЕРВАЯ", "СРЕДНЕЕ"]) expect(text).not.toContain(gone);
+  });
+
+  // чьё: дизайн «Договор: три формы», блок 3 — пересказ называет отказ человека; сбой инструмента остаётся «ошибкой»
+  it("отказ человека — «отклонено человеком» с его причиной; сбой инструмента — «ошибка»", () => {
+    const lines = transcript([
+      rec(1, { kind: "tool", id: "t1", text: "The user doesn't want to proceed with this tool use. Reason: не надо", error: true, denied: true, why: "не надо" }),
+      rec(2, { kind: "tool", id: "t2", text: "User rejected", error: true, denied: true }),
+      rec(3, { kind: "tool", id: "t3", text: "exit 1", error: true }),
+    ]).split("\n");
+    expect(lines).toEqual([
+      "[итог t1 · отклонено человеком: не надо] The user doesn't want to proceed with this tool use. Reason: не надо",
+      "[итог t2 · отклонено человеком] User rejected",
+      "[итог t3 · ошибка] exit 1",
+    ]);
+  });
+
+  // чьё: дизайн «Договор: три формы», блок 3 — инвариант записи: denied только вместе с error
+  it("запись результата с denied без error схему договора не проходит; с error — проходит и несёт причину", () => {
+    expect(TalkRecord.safeParse(rec(1, { kind: "tool", id: "t1", text: "ok", denied: true })).success).toBe(false);
+    expect(TalkRecord.parse(rec(1, { kind: "tool", id: "t1", text: "нет", error: true, denied: true, why: "не надо" }))).toMatchObject({ denied: true, why: "не надо" });
   });
 });
