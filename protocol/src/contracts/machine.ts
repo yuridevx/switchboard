@@ -224,10 +224,12 @@ export const CHANGED = {
   repos: { owner: "github", named: false },
   /** правила переписывания запросов к моделям */
   rewrite: { owner: "rewrite", named: false },
+  /** человек нажал «обновить лимиты»: кадр несёт час нажатия at — посредник машины пробует аккаунты, чьи окна старше него */
+  limits: { owner: "keys", named: false },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];
-export type Changed = { kind: ChangedKind; name?: string };
+export type Changed = { kind: ChangedKind; name?: string; /** час события, мс: у вида limits */ at?: number };
 /** Поле what кадра changed: вид или «вид/имя». Службы строят его этой функцией, Host разбирает парной changedKind. */
 export function changedWhat(kind: NamedKind, name: string): string;
 export function changedWhat(kind: Exclude<ChangedKind, NamedKind>): string;
@@ -245,5 +247,5 @@ export function changedKind(what: unknown): Changed | null {
   return name === undefined ? { kind: kind as ChangedKind } : { kind: kind as ChangedKind, name };
 }
 /** «Изменилось»: служба сменила свои записи. Машинам кадр идёт с what — Host перечитывает названное;
- *  страницам — без what: чьи записи, говорит адрес from (serviceOf). */
-export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional() }) });
+ *  страницам — без what: чьи записи, говорит адрес from (serviceOf). at — час события, мс: его несёт вид limits. */
+export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional(), at: z.number().optional() }) });
