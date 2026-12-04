@@ -212,11 +212,12 @@ export function make(): Module {
     if (c.size > 0) caches.set(s.callsign, c);
   }
 
-  /** Команда живому процессу с пределом шага по часам машины. */
+  /** Команда живому процессу с пределом шага по часам машины. Предел — здесь и только здесь: движку идёт сигнал отказа, по нему поздний ответ процесса сменой не считается. */
   function swap(s: SessionApi, name: string): Promise<void> {
     return new Promise((done, fail) => {
-      const timer = host.clock.setTimeout(() => fail(Object.assign(new Error(`провайдер не ответил за ${SWAP_MS / 1000} с`), { late: true })), SWAP_MS);
-      s.sdk("setModel", name).then(() => done(), fail).finally(() => host.clock.clearTimeout(timer));
+      const gone = new AbortController();
+      const timer = host.clock.setTimeout(() => (gone.abort(), fail(Object.assign(new Error(`провайдер не ответил за ${SWAP_MS / 1000} с`), { late: true }))), SWAP_MS);
+      s.sdk("setModel", name, gone.signal).then(() => done(), fail).finally(() => host.clock.clearTimeout(timer));
     });
   }
 
