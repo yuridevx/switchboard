@@ -138,8 +138,12 @@ func (k *Keeper) fetch(what string, f planFile, dst string) error {
 // своих сессий.
 func (k *Keeper) hostEnv(build int) []string {
 	me, _ := os.Executable()
-	return append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
+	env := append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
 		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.hostData(), "SB_HOLDER="+me, "SB_BOOT="+hold.Boot())
+	if k.o.Group != "" { // группа ОС Keeper: в ней держатель ведёт группы удерживаемых программ
+		env = append(env, "SB_CGROUP="+k.o.Group)
+	}
+	return env
 }
 
 // checkHost — проверка сборки до остановки прежней: node <сборка>/src/main.ts --check с окружением запуска. Годна — код 0 и строка JSON
