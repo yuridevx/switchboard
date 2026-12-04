@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Frame, PassRow } from "@sb/protocol";
 import { ANYA, api, ask, boot, type Conn, E, hangUp, host, newFleet, page, pass, redeem, trio } from "./kit.ts";
 
-afterEach(() => {
-  hangUp();
+afterEach(async () => {
+  await hangUp();
   vi.restoreAllMocks();
 });
 

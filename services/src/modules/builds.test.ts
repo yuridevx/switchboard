@@ -160,6 +160,23 @@ describe("выпуски: части и программы", () => {
     expect(await s.ask("builds.upload", { build: 502, files: [FILES[0]!, ...next.files.slice(1)] })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
+  it("частями плана называется всё, что собрал сборщик: архив посредника со своими программами — третья часть; архив без программ — не часть", async () => {
+    const s = stand();
+    const proxy = { name: "proxy.tgz", sha256: sha("b"), size: 15, print: "p1", build: 500 };
+    const base = parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" });
+    // сборка до того, как каталог стал класть посредника в план: его архив программ не называет — запустить не на чем
+    await put(s, { build: 500, files: [...base, proxy], programs: PROGRAMS });
+    await s.ask("builds.deploy", { build: 500 });
+    const before = (await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result as PlanView;
+    expect(before.parts!.map((p) => p.name)).toEqual(["keeper", "host"]);
+    // посредник называет программы — часть плана: в порядке сборщика, со своими программами; программы плана — всех частей, без повторов
+    await put(s, { build: 501, files: [...base, { ...proxy, needs: [NEEDS[0]] }] });
+    await s.ask("builds.deploy", { build: 501 });
+    const plan = (await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result as PlanView;
+    expect(plan.parts!.map((p) => [p.name, p.print, p.build, p.sha256, p.needs])).toEqual([["keeper", "k1", 500, sha("2"), []], ["host", "h1", 500, sha("1"), NEEDS], ["proxy", "p1", 500, sha("b"), [NEEDS[0]]]]);
+    expect(plan.programs!.map((p) => p.name)).toEqual(["node", "claude"]);
+  });
+
   it("план Keeper, который читает части: части по отпечатку, программы под его ОС, ревизия растёт с каждым назначением", async () => {
     const s = stand();
     await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });

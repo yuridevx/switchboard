@@ -911,9 +911,14 @@ describe("наблюдение: оповещение о сбоях", () => {
     expect(pushes(s)).toHaveLength(1);
     await s.ask("ledger.add", { what: "keeper.failed", machine: "laptop", text: "самоподмена не удалась" }, "klaptop");
     expect(pushes(s)).toHaveLength(2);
-    // обычное событие журнала никого не зовёт
+    // сбой любой части машины по договору — не список двух имён: посредник зовёт так же
+    await s.ask("ledger.add", { what: "proxy.failed", machine: "laptop", text: "Посредник 12 — порт занят" }, "klaptop");
+    expect(pushes(s)).toHaveLength(3);
+    expect((await s.ask("ledger.add", { what: "proxy.failed", machine: "laptop" }, "kanya1")).error).toBe("forbidden");
+    // обычное событие журнала никого не зовёт: слово с «.failed» не части — тоже
     await s.ask("ledger.add", { what: "host.updated", machine: "laptop" }, "klaptop");
-    expect(pushes(s)).toHaveLength(2);
+    await s.ask("ledger.add", { what: "session.failed", machine: "laptop" }, "klaptop");
+    expect(pushes(s)).toHaveLength(3);
   });
 
   it("сбой части объявляет только машина и только о себе: человеку — отказ без оповещения, названная соседка не читается", async () => {
