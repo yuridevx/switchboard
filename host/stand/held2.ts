@@ -129,8 +129,11 @@ export class Held2 implements HeldWire {
     this.send();
   }
 
+  /** рычаг теста: столько процессов держатель назовёт оставшимися в группе ОС после снятия */
+  left = 0;
+
   exit(x: ExitInfo): void {
-    this.exitInfo = { seq: this.last + 1, code: x.code, signal: x.signal, stderr: x.stderr, ...(x.os_stop ? { os_stop: true } : {}), left: 0 };
+    this.exitInfo = { seq: this.last + 1, code: x.code, signal: x.signal, stderr: x.stderr, ...(x.os_stop ? { os_stop: true } : {}), left: this.left };
     this.send();
   }
 }

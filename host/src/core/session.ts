@@ -491,6 +491,8 @@ export class Session {
       if (this.k.shutting) return;
       if (!run.closing) return this.crashed(ev.x, run.ready);
       if (this.want === "run") return this.raise("resume");
+      // держатель назвал процессы, оставшиеся в группе ОС: сессия не «остановлена» и не убрана — её память и строки на месте, чинит агент
+      if (ev.x.left) return this.fail(`процесс снят, а в его группе ОС осталось процессов: ${ev.x.left}${this.want === "remove" ? " — сессия не убрана" : ""}`);
       this.rest();
     },
 
@@ -894,7 +896,7 @@ export class Session {
     if (!(await this.when(() => !this.rec.stopped || (!this.run && !this.building), MOVE_MS))) throw new Error(`${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
   }
 
-  /** Удаление: желаемое — «убрать»; процесс снимается, запись, ввод и разделы уходят. */
+  /** Удаление: желаемое — «убрать»; процесс снимается, память харнеса, запись, ввод и разделы уходят. */
   async remove(by = ""): Promise<void> {
     this.post({ t: "remove", by });
     await this.when(() => !this.run && !this.building, MOVE_MS);

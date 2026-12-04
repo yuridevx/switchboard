@@ -7,7 +7,7 @@ import { attached, Refusal, type EngineRecord, type Live, type SessionState } fr
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
-import { memoryFiles, memoryPlace } from "./memory.ts";
+import { memoryDrop, memoryFiles, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, type CallMethod, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
@@ -320,7 +320,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    memory: { files: memoryFiles, place: memoryPlace },
+    memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
 
     ask(name, id, cwd, args, upto) {
       if (!SESSION_FNS.has(name)) return undefined;

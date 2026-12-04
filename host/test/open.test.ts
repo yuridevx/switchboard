@@ -291,11 +291,9 @@ describe("открытие из точки архива", () => {
     expect(readFileSync(join(back, "a.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("v2 — правка до точки\n");
     // память точки — в месте, которое назвал движок для новой папки
     expect(readFileSync(join(memoryDir(back), `${sid}.jsonl`), "utf8")).toBe(text);
-    // чьё: код — «прежние копии того же разговора в памяти других папок уходят в сторону: харнес находит разговор по номеру во всех папках и взял бы старую» (engine/memory.ts, memoryPlace)
-    expect(existsSync(memory)).toBe(false);
-    const aside = readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(`${sid}.jsonl.aside-`));
-    expect(aside).toHaveLength(1);
-    expect(readFileSync(join(memoryDir(s.rec.cwd), aside[0]!), "utf8")).toBe(later);
+    // чьё: тикет pmx6r0757-63, изменение 5 — прежние копии того же разговора в памяти других папок удаляются: харнес находит разговор
+    // по номеру во всех папках и взял бы старую (engine/memory.ts, memoryPlace)
+    expect(readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(sid))).toEqual([]);
     const raised = st.kernel.sessions.get(CS)!;
     await until(() => raised.state === "idle", "поднятая сессия готова");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
