@@ -29,17 +29,36 @@ export function parseLine(text) {
   }
 }
 
+/** Ошибка сервера разработки wrangler в журнале части коробки: строка «[ERROR] …» — её пишет сам стенд, а не наш код. Не она — null. */
+export function standError(text) {
+  const m = /\[ERROR\]\s*(.+)/.exec(text.replace(/\x1b\[[0-9;]*m/g, ""));
+  return m ? m[1].trim() : null;
+}
+
+/** Строки журнала одного файла части. Ошибка стенда времени не несёт — берёт время строки журнала перед ней: файл пишется по порядку. */
+export function fileLines(text, part) {
+  const out = [];
+  let last = 0;
+  for (const row of text.split("\n")) {
+    const l = parseLine(row);
+    if (l) out.push(l), (last = l.t);
+    else if (last && standError(row)) out.push({ t: last, level: "error", part, msg: "стенд: wrangler dev", stand: true, why: standError(row) });
+  }
+  return out;
+}
+
 /** trace, по которым спрашивают источник с запросом на ключ: сначала запросы с отказом и без ответа, потом последние. */
 export const tracesOf = (c, n = TRACES) => [...new Set([...c.calls.filter((q) => q.ok !== true), ...c.calls.toReversed()].map((q) => q.trace))].slice(0, n);
 
 /** Строки следа дела из строк журналов: строка запроса шага (по trace) — в любое время; строка с меткой проверки (её сессии, папки,
- *  устройства) — в окне шага. Чужие предупреждения в след не идут: соседние проверки шумят своими. По времени, без повторов. */
+ *  устройства) и ошибка стенда — в окне шага: сервер разработки перед Worker'ом коробки отвечает HTTP 500 сам, до нашего входа, и строки
+ *  запроса тогда нет. Чужие предупреждения в след не идут: соседние проверки шумят своими. По времени, без повторов. */
 export function trail(c, lines) {
   const traces = new Set(c.calls.map((q) => q.trace));
   const inside = (l) => l.t >= c.from - EDGE_MS && l.t <= c.to + EDGE_MS;
   const seen = new Set();
   return lines
-    .filter((l) => traces.has(l.trace) || (inside(l) && JSON.stringify(l).includes(c.tag)))
+    .filter((l) => traces.has(l.trace) || (inside(l) && (l.stand || JSON.stringify(l).includes(c.tag))))
     .sort((a, b) => a.t - b.t)
     .filter((l) => { const k = JSON.stringify(l); return seen.has(k) ? false : (seen.add(k), true); });
 }
@@ -70,10 +89,7 @@ function boxLines() {
   for (const f of fs.existsSync(base) ? fs.readdirSync(base, { recursive: true }) : []) {
     const name = String(f).replaceAll("\\", "/");
     if (!/^\d+\/[^/]+\.log$|^\d+\/m[^/]*\/journal\/[^/]+\.jsonl$/.test(name)) continue;
-    for (const text of fs.readFileSync(path.join(base, name), "utf8").split("\n")) {
-      const l = parseLine(text);
-      if (l) out.push(l);
-    }
+    out.push(...fileLines(fs.readFileSync(path.join(base, name), "utf8"), path.basename(name).replace(/\.[^.]+$/, "")));
   }
   return out;
 }
