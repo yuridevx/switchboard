@@ -4,7 +4,6 @@ import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedC
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconTrash } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
@@ -86,7 +85,6 @@ export function Work() {
   const { pathname } = useLocation();
   const go = useNavigate();
   const wide = useWide();
-  const qc = useQueryClient();
   const picture = useFleet();
   const people = useCall(peopleList, {});
   const prefs = useMyPrefs();
@@ -241,7 +239,7 @@ export function Work() {
                             {admin && <Menu.Item color="red" onClick={() => confirmDanger({
                               title: `Удалить проект «${g.name}»?`, confirm: "Удалить",
                               body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся и встанут в «Без проекта».",
-                              onConfirm: async () => (await act(projectRemove, { project: g.project }, "Проект удалён")) && qc.invalidateQueries({ queryKey: ["people.list"] }),
+                              onConfirm: async () => (await act(projectRemove, { project: g.project }, "Проект удалён")),
                             })}>Удалить</Menu.Item>}
                           </Menu.Dropdown>
                         </Menu>
@@ -295,8 +293,8 @@ export function Work() {
         {rename && (
           <Stack gap="sm">
             <TextInput aria-label="Название проекта" value={rename.name} onChange={(e) => setRename({ ...rename, name: e.currentTarget.value })} autoFocus
-              onKeyDown={(e) => e.key === "Enter" && rename.name.trim() && void act(projectSet, { project: rename.id, name: rename.name.trim() }, "Проект переименован").then((r) => r && (qc.invalidateQueries({ queryKey: ["people.list"] }), setRename(null)))} />
-            <Button disabled={!rename.name.trim()} onClick={async () => { if (await act(projectSet, { project: rename.id, name: rename.name.trim() }, "Проект переименован")) { await qc.invalidateQueries({ queryKey: ["people.list"] }); setRename(null); } }}>Сохранить</Button>
+              onKeyDown={(e) => e.key === "Enter" && rename.name.trim() && void act(projectSet, { project: rename.id, name: rename.name.trim() }, "Проект переименован").then((r) => r && setRename(null))} />
+            <Button disabled={!rename.name.trim()} onClick={async () => { if (await act(projectSet, { project: rename.id, name: rename.name.trim() }, "Проект переименован")) setRename(null); }}>Сохранить</Button>
           </Stack>
         )}
       </Page>

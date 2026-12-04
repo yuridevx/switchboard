@@ -2,12 +2,14 @@
 // Сценарии плана тестов страницы — экраны: аккаунты Claude и провайдеры, «Новая сессия», ClickHouse, нажатие на уведомление.
 import { accountList, channelOf, CLAUDE, GEMINI, GEMINI_CHANNELS, keysList, keysModels, keysOrder, keysRoute, keysSet, ledgerRead, logQuery, profileList, sessionOpen, strategyGet, strategySet, WINDOWS, type Account, type Channel, type ChannelMode, type KeyRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { columns, metersOf } from "../lib/accounts.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { NewForm } from "../shell/NewSession.tsx";
@@ -27,8 +29,8 @@ let mock: Mock;
 const At = () => { const l = useLocation(); return <output data-testid="at">{l.pathname}</output>; };
 // Mantine в режиме тестов (его штатный способ): без переходов; выпадающий список не прячется оттого, что в DOM без раскладки опорная кнопка «не видна»
 function page(ui: ReactNode, at = "/", path = "*") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><At /><Steps /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+  reads.clear(); // каждая отрисовка страницы теста читает заново
+  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><At /><Steps /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 /** Подменить ответ одного запроса; остальное идёт в мок. */
@@ -46,13 +48,10 @@ const opened = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(
 beforeEach(async () => {
   apiModule.connect();
   mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
+  await pageUp();
   localStorage.clear();
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
 describe("аккаунты Claude", () => {
   /** Строки аккаунтов Claude сверху вниз; строка по почте; рычаг канала по короткому имени. */

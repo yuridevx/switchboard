@@ -2,7 +2,6 @@
 import { alertsGet, alertsSet, peopleList, pricesGet, pricesSet, type AlertPrefs, type Prices } from "@sb/protocol";
 import { ActionIcon, Button, Group, MultiSelect, NumberInput, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { IconTrash } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { act } from "../../api.ts";
 import { Failed, personWord, useCall } from "../../common.tsx";
@@ -28,7 +27,6 @@ export function pricesOfRows(rows: PriceRow[]): Prices {
 }
 
 export function Fleetwide() {
-  const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
   const got = useCall(alertsGet, {});
   const priced = useCall(pricesGet, {});
@@ -62,7 +60,7 @@ export function Fleetwide() {
           <Switch label="Сессия со сбоем" checked={a.failed !== false} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, failed: e.currentTarget.checked ? undefined : false })} />
         </Group>
         <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : `админов: ${admins.join(", ")}`} disabled={!admin || a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
-        {admin && <Button w="fit-content" size="xs" onClick={async () => (await act(alertsSet, alertsToSave(a, defaults), "Оповещения сохранены")) && qc.invalidateQueries({ queryKey: [alertsGet.name] })}>Сохранить</Button>}
+        {admin && <Button w="fit-content" size="xs" onClick={async () => (await act(alertsSet, alertsToSave(a, defaults), "Оповещения сохранены"))}>Сохранить</Button>}
       </div>
       <div className="card">
         <Text fw={600}>Цены моделей, $ за миллион токенов</Text>
@@ -84,7 +82,7 @@ export function Fleetwide() {
         {admin && (
           <Group>
             <Button size="xs" variant="default" onClick={() => setPrices([...rows, { model: "", input: "", output: "", cacheRead: "", cacheWrite: "" }])}>Добавить модель</Button>
-            <Button size="xs" onClick={async () => (await act(pricesSet, { prices: pricesOfRows(rows) }, "Цены сохранены")) && qc.invalidateQueries({ queryKey: [pricesGet.name] })}>Сохранить</Button>
+            <Button size="xs" onClick={async () => (await act(pricesSet, { prices: pricesOfRows(rows) }, "Цены сохранены"))}>Сохранить</Button>
           </Group>
         )}
       </div>

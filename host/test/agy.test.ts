@@ -367,6 +367,51 @@ describe("движок agy", () => {
   });
 });
 
+describe("запись результата инструмента: движок agy", () => {
+  const tools = () => st!.talk().flatMap((r) => (r.kind === "tool" ? [{ id: r.id, text: r.text, ...(r.error ? { error: true } : {}), ...(r.denied ? { denied: true } : {}), ...(r.why !== undefined ? { why: r.why } : {}) }] : []));
+  /** Вопрос agy о разрешении вызова id и ответ человека на него. */
+  const asked = async (agy: ReturnType<Stand["agy"]>, id: string) => {
+    const reply = agy.ask({ toolCallId: id, name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
+    await until(() => row()?.ask?.id === id, `вопрос ${id} в строке`);
+    return { reply };
+  };
+
+  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека у agy: его ответ на session/request_permission, поля — при статусе failed этого вызова
+  it("человек отклонил вызов — запись результата несёт denied и причину; сбой инструмента, снятый ходом вопрос и запрет модуля — error без denied", async () => {
+    const guard = probe("guard", { before: () => "тикет не взят" });
+    await fleet(guard.module);
+    const { s } = await st!.open("site", { ...GEMINI, mode: "ask" });
+    const agy = st!.agy(CS);
+    await say("удали x", 1);
+    // отказ человека с причиной
+    const no = await asked(agy, "p-1");
+    expect((await st!.request("answer", { to: CS, ask: "p-1", answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
+    expect(await no.reply).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
+    agy.result("p-1", "User rejected the tool call", true);
+    // сбой инструмента: человека не спрашивали
+    agy.call("t-1", "run_command", "execute", { CommandLine: "false" });
+    agy.result("t-1", "exit status 1", true);
+    // запрет модуля точкой хода: хук отвечает отказом, agy называет вызов сбоем
+    const door = `${(await st!.kernel.parts(s)).launch.proxy}/agy/hook`;
+    const hooked = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${st!.kernel.secret("agy")}` }, body: JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "ls" } } }) });
+    expect(await hooked.json()).toEqual({ decision: "deny", reason: "тикет не взят" });
+    agy.call("t-2", "run_command", "execute", { CommandLine: "ls" });
+    agy.result("t-2", "тикет не взят", true);
+    // вопрос снят остановкой хода: человек не отвечал
+    const dropped = await asked(agy, "p-2");
+    agy.result("p-2", "cancelled", true);
+    agy.end("cancelled");
+    await dropped.reply;
+    await until(() => s.state === "idle", "ход кончился");
+    expect(tools()).toEqual([
+      { id: "p-1", text: "User rejected the tool call", error: true, denied: true, why: "не надо" },
+      { id: "t-1", text: "exit status 1", error: true },
+      { id: "t-2", text: "тикет не взят", error: true },
+      { id: "p-2", text: "cancelled", error: true },
+    ]);
+  });
+});
+
 /** Флот с модулем-пробой точек и открытая сессия на ключе gemini; hook — событие agy тем путём, каким его шлёт настоящая хук-команда:
  *  POST в дверь прокси машины, разговор — номер, который выдал agy. */
 async function pointed(says: Says) {

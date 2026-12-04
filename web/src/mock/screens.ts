@@ -16,7 +16,7 @@ export type MockCtx = {
   /** разговор сессии записями и запись в него: место записи ставит мок флота */
   talk: (c: string) => TalkRecord[]; /** разговор флота, который ведёт сессия */ talkOf: (c: string) => string; emit: (c: string, items: readonly Ev[]) => unknown;
   need: <T>(v: T | undefined, why: string) => T; mach: (f: Frame) => string; sess: (f: Frame) => { c: string; s: SessionRow };
-  delta: (d: object) => void; setRow: (c: string, patch: Partial<SessionRow> | null) => void;
+  delta: (d: object) => void; /** хозяин записей говорит страницам «изменилось» */ changed: (module: string) => void; setRow: (c: string, patch: Partial<SessionRow> | null) => void;
   row: (callsign: string, state: SessionRow["state"], project: string | undefined, r?: Record<string, unknown>) => SessionRow;
 };
 
