@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { ANTIGRAVITY, changedWhat, keyTail, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
-import { type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { event } from "../factory/contract.ts";
@@ -245,7 +245,8 @@ async function ladder(d: Db): Promise<Ladder> {
   }
   return ladderOf(accounts, spend ? (JSON.parse(spend.names) as string[]) : undefined, routes.map(routeOf), Date.now());
 }
-const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: changedWhat("keys"), ...(c.trace ? { trace: c.trace } : {}) }, ["host"]);
+/** Записи ключей сменились: машины перечитывают ключи, страницы — свои чтения. */
+const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => changed(c, NAME, changedWhat("keys"));
 
 /* ===== Вход для соседа: план подписок ===== */
 
@@ -448,7 +449,7 @@ export const keys: Module = {
     /** Лестница аккаунтов флота — машине: одним ответом по всем аккаунтам, каналам и проектам. */
     handle(keysLadder, async (_i, ctx) => ladder(db(ctx.env, ctx.fleet))),
 
-    /** Окна аккаунта от машины: по окну остаётся последнее по времени. Ответ — свежая лестница. Обычные числа машинам не рассылаются.
+    /** Окна аккаунта от машины: по окну остаётся последнее по времени. Ответ — свежая лестница. Обычные числа не рассылаются никому; сменился срок сброса окна — «изменилось» страницам.
      *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят.
      *  ok — окна из успешного ответа аккаунта Claude: пять часов, записанные выбранными, но в нём не названные, уже не выбраны — Claude называет это окно
      *  не в каждом ответе (живой случай 3 дек.), и запись «выбрано» держала бы отвечающий аккаунт закрытым до срока сброса.
@@ -468,7 +469,10 @@ export const keys: Module = {
       ]));
       const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO dead (name, tail, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, at = excluded.at WHERE dead.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, Date.now())).length > 0;
       const reopened = limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
+      // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт
+      const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && (w?.resets ?? 0) !== (l.resets ?? 0); });
       if (reopened || died) await told(ctx);
+      else if (shifted) await changed(ctx, NAME);
       // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
       const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0))); });
       if (news.length) {

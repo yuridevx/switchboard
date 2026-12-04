@@ -4,7 +4,7 @@
 // У сайта бывает много страниц: комментарий и метка «просмотрено» помнят свою страницу — путь файла на сайте.
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
 import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, type Note, Refusal, within, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
-import { log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
+import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
 import { raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
@@ -80,13 +80,17 @@ async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
   throw new Refusal("not_owner", `хозяин сайта ${name} — ${owner}`);
 }
 
-/** Запрос SQL к базе сайта: ошибка запроса — отказ словом с текстом SQLite. */
-async function query(db: Db, sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> {
+/** Запрос SQL к базе сайта: ошибка запроса — отказ словом с текстом SQLite. Запрос записал строки — страницам «изменилось»; чтение кадра
+ *  не даёт: страница, которая читает базу по кадру, не вызовет его сама. */
+async function query(c: { platform: Outside["platform"]; fleet: string; trace?: string }, db: Db, sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> {
+  let rows: Record<string, unknown>[];
   try {
-    return await db.all(sql, ...params);
+    rows = await db.all(sql, ...params);
   } catch (e) {
     throw new Refusal("bad_sql", e instanceof Refusal ? e.why : String(e));
   }
+  if (db.spent.written) await changed(c, NAME);
+  return rows;
 }
 
 const TYPES: Record<string, string> = {
@@ -134,6 +138,8 @@ async function submit(env: Env, w: Outside, label: string, s: Site, url: string)
     w.log.info("комментарии сайта ушли тикетом", { site: s.name, label, ticket: id, comments: mine.length, to });
     first ??= id;
   }
+  // строки комментариев получили номер тикета
+  await changed({ platform: w.platform, fleet: s.fleet }, NAME);
   return { ticket: first, comments: rows.length };
 }
 
@@ -213,7 +219,7 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
       if (url.pathname === "/_sb/db" && req.method === "POST") {
         const q = await body<{ sql?: unknown; params?: unknown }>(req);
         if (typeof q.sql !== "string" || !q.sql || (q.params !== undefined && !Array.isArray(q.params))) throw new Refusal("bad_input", "нужен sql строкой и params списком");
-        return json({ rows: await within(query(base(env, s, label), q.sql, (q.params ?? []) as (string | number | null)[]), CALL_MS, "база сайта не ответила") });
+        return json({ rows: await within(query({ platform: w.platform, fleet: s.fleet }, base(env, s, label), q.sql, (q.params ?? []) as (string | number | null)[]), CALL_MS, "база сайта не ответила") });
       }
       if (url.pathname === "/_sb/submit" && req.method === "POST" && s.comments) return json(await within(submit(env, w, label, s, `${url.origin}/`), CALL_MS, "тикет не завёлся в предел"));
       return text("такого адреса нет", 404);
@@ -273,6 +279,7 @@ export const sites: Module = {
       };
       await ctx.env.FILES.put(siteKey(label), JSON.stringify(rec), { httpMetadata: { contentType: "application/json" } });
       if (!was) await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
+      await changed(ctx, NAME);
       // «сайт выложен» — событие работы автора: правила-проверки проекта дают сайт своим проверяющим
       const url = `https://${label}${host}/`;
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
@@ -292,6 +299,7 @@ export const sites: Module = {
       await ctx.env.FILES.delete(siteKey(label));
       await base(ctx.env, ctx, label).wipe();
       await names(ctx.env, ctx.fleet).run("DELETE FROM sites WHERE name = ?", i.name);
+      await changed(ctx, NAME);
       ctx.log.info("сайт удалён", { site: i.name, label, from: ctx.who.addr });
       return { removed: true };
     }),
@@ -304,7 +312,7 @@ export const sites: Module = {
     }),
 
     handle(siteDb, async (i, ctx) => {
-      return { rows: await query(base(ctx.env, ctx, await owned(ctx, i.name)), i.sql, i.params ?? []) };
+      return { rows: await query(ctx, base(ctx.env, ctx, await owned(ctx, i.name)), i.sql, i.params ?? []) };
     }),
   ],
 };

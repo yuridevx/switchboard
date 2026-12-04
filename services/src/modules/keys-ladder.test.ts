@@ -139,3 +139,22 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(of(said, A).channels.other!.until).toBeUndefined();
   });
 });
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — процент окна меняется почти с каждым вызовом модели: это измерение
+describe("окна аккаунта и кадр страницам", () => {
+  it("сменился только процент окна — кадра нет; сменился срок сброса — кадр страницам, машинам нет; закрытое окно открылось раньше срока — кадр и машинам", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    await limits(s, A, [{ name: "five_hour", used: 0.2, resets: T + HOUR, at: T }]);
+    s.pages();
+    await limits(s, A, [{ name: "five_hour", used: 0.6, resets: T + HOUR, at: T + 1 }]);
+    expect(s.pages()).toEqual([]);
+    await limits(s, A, [{ name: "five_hour", used: 1, resets: T + 2 * HOUR, at: T + 2 }]);
+    expect(s.sent("host")).toHaveLength(0);
+    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
+    await limits(s, A, [{ name: "five_hour", used: 0, resets: T + 2 * HOUR, at: T + 3 }]);
+    expect(s.sent("host")).toHaveLength(1);
+    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
+  });
+});
