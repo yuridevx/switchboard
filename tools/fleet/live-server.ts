@@ -2,7 +2,7 @@
 // Архив проверяется на своей сессии: проверка открывает её, даёт ей один ход со своим словом и убирает за собой.
 // Сервер MCP (список инструментов, вызов; путь входа клиента — в live-oauth.mjs), здоровье, точка → архив → поиск → разговор → перенос на другую машину.
 // Части (SB2_PART): near — всё на первой машине; far — копия поднята на второй машине (точка и архив — общие шаги обеих частей).
-import { check, Ended } from "./harness.mjs";
+import { check, Ended, Failed } from "./harness.mjs";
 import { said, say, tool, turn } from "./turn.mjs";
 
 await check(async (t) => {
@@ -10,12 +10,12 @@ await check(async (t) => {
 
   await near("MCP: список инструментов", async () => {
     const names = ((await t.mcp("tools/list")) as { tools: { name: string }[] }).tools.map((x) => x.name);
-    for (const need of ["session_open", "message", "fleet_list", "points_list", "obs_health", "reach_send"]) if (!names.includes(need)) throw new Error("нет инструмента " + need);
+    for (const need of ["session_open", "message", "fleet_list", "points_list", "obs_health", "reach_send"]) if (!names.includes(need)) throw new Failed("нет инструмента " + need);
     return `инструментов ${names.length}`;
   });
   await near("MCP: вызов инструмента fleet_list", async () => {
     const r = (await t.mcp("tools/call", { name: "fleet_list", arguments: {} })) as { content: { text: string }[]; isError?: boolean };
-    if (r.isError) throw new Error(JSON.stringify(r).slice(0, 200));
+    if (r.isError) throw new Failed(JSON.stringify(r).slice(0, 200));
     return `ответ ${r.content[0]!.text.length} знаков`;
   });
   await near("адрес установки с приглашением: страница зовёт манифест с ним, манифест запускает приложение с ним", async () => {
@@ -23,10 +23,10 @@ await check(async (t) => {
     const asked = encodeURIComponent(`${t.fleet}:kshow${t.tag}:${"s".repeat(20)}`);
     const page = await (await t.fetch(`${t.base}/i?invite=${asked}`)).text();
     const link = /<link[^>]*manifest[^>]*>/.exec(page)?.[0] ?? "";
-    if (!link.includes("/manifest.webmanifest?invite=" + asked)) throw new Error("ссылка на манифест в разметке: " + (link || "нет"));
+    if (!link.includes("/manifest.webmanifest?invite=" + asked)) throw new Failed("ссылка на манифест в разметке: " + (link || "нет"));
     const plain = (await (await t.fetch(t.base + "/manifest.webmanifest")).json()) as { start_url?: string };
     const m = (await (await t.fetch(t.base + "/manifest.webmanifest?invite=" + asked)).json()) as { start_url?: string; name?: string };
-    if (m.start_url !== "/i?invite=" + asked || plain.start_url === m.start_url) throw new Error(`start_url: ${m.start_url}, без приглашения: ${plain.start_url}`);
+    if (m.start_url !== "/i?invite=" + asked || plain.start_url === m.start_url) throw new Failed(`start_url: ${m.start_url}, без приглашения: ${plain.start_url}`);
     return `${m.name}: запуск с приглашением, без него — ${plain.start_url}`;
   });
   await near("картина флота для модели", async () => {
@@ -42,7 +42,7 @@ await check(async (t) => {
   await t.step("своя сессия ответила своим словом", async () => {
     // первая задача сессии — ответить словом проверки: обвязка ждёт итог этого хода
     source = await t.session({ name: "srv", prompt: turn(say(word)) });
-    if (!source.first.has()) throw new Error(`в ответе нет метки проверки ${t.tag}`);
+    if (!source.first.has()) throw new Failed(`в ответе нет метки проверки ${t.tag}`);
     return source.callsign;
   });
   await t.step("архив включён у сессии", async () => (await t.must("session.update", { to: source.callsign, patch: { backup: true } }), "backup: true"));
@@ -53,7 +53,7 @@ await check(async (t) => {
   await t.step("сессия видна в архиве", async () => {
     const r = await t.must("points.list", { machine: source.machine });
     const s = r.sessions.find((x: { callsign: string }) => x.callsign === source.callsign);
-    if (!s) throw new Error("сессии нет в каталоге: " + r.sessions.map((x: { callsign: string }) => x.callsign).join(", "));
+    if (!s) throw new Failed("сессии нет в каталоге: " + r.sessions.map((x: { callsign: string }) => x.callsign).join(", "));
     sid = s.sid;
     return `sid ${sid.slice(0, 8)}, точек ${s.points}`;
   });
@@ -61,8 +61,8 @@ await check(async (t) => {
     const last = (await source.records()).at(-1)!;
     const r = await t.must("points.list", { talk: last.talk });
     const p = r.points?.[0];
-    if (r.sessions[0]?.sid !== sid || r.sessions[0]?.talk !== last.talk) throw new Error(`по разговору ${last.talk} архив назвал ${JSON.stringify(r.sessions[0]).slice(0, 160)}`);
-    if (!p || p.talk !== last.talk || p.seq !== last.seq) throw new Error(`место точки: ${p?.talk} · ${p?.seq}; разговор сессии ${last.talk} · ${last.seq}`);
+    if (r.sessions[0]?.sid !== sid || r.sessions[0]?.talk !== last.talk) throw new Failed(`по разговору ${last.talk} архив назвал ${JSON.stringify(r.sessions[0]).slice(0, 160)}`);
+    if (!p || p.talk !== last.talk || p.seq !== last.seq) throw new Failed(`место точки: ${p?.talk} · ${p?.seq}; разговор сессии ${last.talk} · ${last.seq}`);
     return `точка ${p.point} — запись ${p.seq} разговора ${p.talk}`;
   });
   // разговор сессии архива читается из истории флота: без ClickHouse читать нечего
@@ -71,19 +71,19 @@ await check(async (t) => {
     const h = await source.history(last.seq);
     const found = await t.wait("разговор найден по слову", async () => (await t.must("talk.find", { q: word })).talks.find((x: { talk: string }) => x.talk === last.talk));
     const r = await t.must("session.history", { talk: last.talk, limit: 20 });
-    if (r.records.length !== h.records.length) throw new Error(`по разговору записей ${r.records.length}, по сессии — ${h.records.length}`);
+    if (r.records.length !== h.records.length) throw new Failed(`по разговору записей ${r.records.length}, по сессии — ${h.records.length}`);
     return `записей ${r.records.length}; найдено в записи ${found.hit?.seq}: ${String(found.hit?.text).slice(0, 60)}`;
   });
   if (t.second) await far("копия открыта на другой машине из точки архива: у неё свой разговор, первой записью — отметка «из разговора»", async () => {
     const cwd = `${await t.tmp(t.second)}/raised-${t.tag}`;
     const r = await t.must("session.open", { to: "@" + t.second, spec: { name: "raised" + t.tag, cwd }, source: { session: source.callsign } });
-    if (!r.callsign) throw new Error("копия не открыта: " + JSON.stringify(r));
+    if (!r.callsign) throw new Failed("копия не открыта: " + JSON.stringify(r));
     // копия своя, проверочная: уборка — обвязки
     const copy = t.own(r.callsign, cwd);
     const first = await t.wait("отметка открытия в разговоре копии", async () => (await copy.records())[0]);
     const mine = (await source.records())[0]?.talk;
-    if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory" || first.from !== mine) throw new Error(`первая запись копии: ${JSON.stringify(first).slice(0, 200)}; разговор источника ${mine}`);
-    if (first.talk === mine) throw new Error("копия пишет в разговор источника");
+    if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory" || first.from !== mine) throw new Failed(`первая запись копии: ${JSON.stringify(first).slice(0, 200)}; разговор источника ${mine}`);
+    if (first.talk === mine) throw new Failed("копия пишет в разговор источника");
     return `${r.callsign} · из разговора ${first.from} до записи ${first.upto}`;
   });
   // дизайн «Gemini во флоте», эталон 8: тот же харнес на другой машине — родной памятью из точки; разговор флота тот же, пишет в него одна машина
@@ -96,7 +96,7 @@ await check(async (t) => {
     await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { talk: last.talk })).points.length > 0);
     const cwd = `${await t.tmp(t.second)}/moved-${t.tag}`;
     const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
-    if (!r.callsign) throw new Error("сессия не перенесена: " + JSON.stringify(r));
+    if (!r.callsign) throw new Failed("сессия не перенесена: " + JSON.stringify(r));
     const moved = t.own(r.callsign, cwd);
     await moved.idle();
     const asked = await moved.send(turn(say("слово: {прошлый итог}")));
@@ -109,13 +109,13 @@ await check(async (t) => {
       return at >= 0 && got.slice(at).some((x) => x.kind === "end") && got;
     });
     const first = tail[0];
-    if (first.talk !== last.talk || first.seq !== last.seq + 1) throw new Error(`разговор и место: было ${last.talk} · ${last.seq}, первая запись новой машины — ${first.talk} · ${first.seq}`);
-    if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory") throw new Error(`первая запись новой машины: ${JSON.stringify(first).slice(0, 160)}`);
+    if (first.talk !== last.talk || first.seq !== last.seq + 1) throw new Failed(`разговор и место: было ${last.talk} · ${last.seq}, первая запись новой машины — ${first.talk} · ${first.seq}`);
+    if (first.kind !== "mark" || first.what !== "open" || first.way !== "memory") throw new Failed(`первая запись новой машины: ${JSON.stringify(first).slice(0, 160)}`);
     const end = tail.findLast((x) => x.kind === "end");
     if (end.stop === "refused" || end.stop === "error") throw new Ended(moved.callsign, end);
     if (t.lacks("mind")) {
       const answer = tail.filter((x) => x.kind === "out").flatMap((x) => x.parts).filter((p: any) => p.t === "text").map((p: any) => p.text).join(" ");
-      if (!said(answer, word)) throw new Error(`после переноса слово не названо: ${answer.slice(0, 120)}`);
+      if (!said(answer, word)) throw new Failed(`после переноса слово не названо: ${answer.slice(0, 120)}`);
     }
     await t.wait("прежняя машина убрала сессию", async () => !(await mover.row()));
     return `${mover.callsign} → ${moved.callsign} · разговор ${first.talk}, места ${last.seq} → ${tail.at(-1).seq}`;

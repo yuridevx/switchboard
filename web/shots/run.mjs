@@ -55,6 +55,7 @@ const SHOTS = [
   ["session-inspector-files", "/work/site@laptop", tab("Файлы"), "wide"],
   ["session-inspector-log", "/work/hotfix@laptop", click("Почему"), "wide"],
   ["session-deny", "/work/deploy@server", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("Отклонить", { exact: true }).click())],
+  ["session-denied", "/work/deploy@server", async (p) => { const card = p.locator(".askcard:not(.inline)"); await card.getByText("Отклонить", { exact: true }).click(); await card.getByPlaceholder("Почему нельзя").fill("не трогай dist"); await card.getByText("Отклонить", { exact: true }).click(); await p.locator("button.tool").last().click(); await p.getByText("Отклонено: не трогай dist").first().waitFor({ timeout: 20_000 }); }],
   ["session-commands", "/work/docs@laptop", async (p) => void (await p.getByLabel("Сообщение сессии").fill("/"))],
   ["inbox-answered", "/inbox/site-tests@laptop", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("release/2.4", { exact: true }).click())],
   ["machine-offline", "/machine/base2"],

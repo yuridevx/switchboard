@@ -5,7 +5,7 @@ import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Selec
 import { Page } from "../shell/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { create } from "zustand";
@@ -185,7 +185,6 @@ function useHistory(talk: string, reach?: number) {
 
 function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: string; onBack: () => void }) {
   const go = useNavigate();
-  const qc = useQueryClient();
   const wide = useWide();
   const you = useFleet((f) => f.you);
   // точки разговора — у архива; у разговора сессии без архива ответ пуст
@@ -297,11 +296,11 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         {dialog?.kind === "calls" && <Calls records={records} upto={pointOf(dialog.point)?.talk === talk ? pointOf(dialog.point)?.seq : undefined} />}
         {s && dialog?.kind === "delete" && (
           <DeleteTyped name={s.callsign.split("@")[0]!} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
-            onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { await qc.invalidateQueries({ queryKey: ["points.list"] }); setDialog(null); onBack(); } }} />
+            onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { setDialog(null); onBack(); } }} />
         )}
         {s && dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (
           // источник открытия — этот разговор флота
-          <Raise kind={dialog.kind} s={{ ...s, talk }} point={dialog.point} onClose={() => setDialog(null)} onDone={(c) => { void qc.invalidateQueries({ queryKey: ["points.list"] }); setDialog(null); go(`/work/${c}`); }} />
+          <Raise kind={dialog.kind} s={{ ...s, talk }} point={dialog.point} onClose={() => setDialog(null)} onDone={(c) => { setDialog(null); go(`/work/${c}`); }} />
         )}
       </Page>
     </>

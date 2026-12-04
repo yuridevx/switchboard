@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, dropTicket, kit, textOf } from "./harness.mjs";
+import { ALONE, answerOf, dropTicket, Failed, kit, textOf } from "./harness.mjs";
+import { causes } from "./steps.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
 const turnOf = () => new Promise((r) => setImmediate(r));
@@ -206,7 +207,7 @@ test("первый красный останавливает: из пяти ша
     await t.session({ name: "rw" });
     for (const n of [1, 2, 3, 4, 5]) await t.step("шаг " + n, async () => {
       ran.push(n);
-      if (n === 2) throw new Error("файл пуст\n    at стек не печатается");
+      if (n === 2) throw new Failed("файл пуст\n    at стек не печатается");
     });
   }));
   assert.equal(code, 1);
@@ -220,7 +221,7 @@ test("общее — только по объявлению: тихая пров
   const quiet = stand();
   assert.equal(await quiet.finish(quiet.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 1);
   assert.equal(quiet.sent("project.set").length, 0);
-  assert.match(quiet.out[0], /^✗ завести проект · утверждение · запрос project\.set трясёт флот: объявите проверке дорожку «одна»/);
+  assert.match(quiet.out[0], /^✗ завести проект · причина не установлена · запрос project\.set трясёт флот: объявите проверке дорожку «одна»/);
   const alone = stand({ kit: { lane: ALONE } });
   assert.equal(await alone.finish(alone.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 0);
   assert.equal(alone.sent("project.set").length, 1);
@@ -230,13 +231,13 @@ test("общее — только по объявлению: тихая пров
 test("проверка не запустилась: до первого шага нет нужного — красный с названием недостающего, код 1; отказ флота — словом", async () => {
   const s = stand();
   const code = await s.finish(s.t.run(async () => {
-    throw new Error("на машине m1 нет сведённого кусочка с памятью");
+    throw new Failed("на машине m1 нет сведённого кусочка с памятью");
   }));
   assert.equal(code, 1);
   assert.deepEqual(s.out, ["✗ проверка не запустилась · утверждение · на машине m1 нет сведённого кусочка с памятью"]);
   const refused = stand();
   await refused.finish(refused.t.run((t) => t.must("keys.models", { name: "нет" })));
-  assert.deepEqual(refused.out, ["✗ проверка не запустилась · утверждение · keys.models: unknown_type keys.models"]);
+  assert.deepEqual(refused.out, ["✗ проверка не запустилась · причина не установлена · keys.models: unknown_type keys.models"]);
 });
 
 // чьё: слово пользователя 15 нояб. — наблюдаемость первой (эталон «Строка шага»)
@@ -246,7 +247,7 @@ test("строка шага: три шага, последний красный 
     await t.step("первый", async () => "заметка");
     await t.step("второй", async () => {});
     await t.step("третий", async () => {
-      throw new Error("не сошлось");
+      throw new Failed("не сошлось");
     });
   }));
   assert.deepEqual(s.lines.map(({ t, ...l }) => l), [
@@ -370,6 +371,38 @@ test("конец хода — отказ модели или ошибка: ша�
   assert.equal(err.cases[0].cause, "провайдер (503)");
 });
 
+// чьё: факт 3 дек. 2026 — за день 4 красных, все «утверждение», а родов три: ответ модели не тот, пустая страница на смене версии служб,
+// сетевой отказ запроса самой проверки («база сайта одна · fetch failed»); слово тикета — «утверждение» только у упавшего утверждения
+test("слово «утверждение» — только у упавшего утверждения: брошенный fetch и отказ флота — «причина не установлена», отказ модели — своё слово; итог считает их раздельно", async () => {
+  const red = async (label, fn) => {
+    const s = stand();
+    assert.equal(await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "rw" });
+      await t.step(label, () => fn(t, x));
+    })), 1);
+    return s;
+  };
+  // запрос самой проверки не дошёл: fetch бросил TypeError — проверка ничего не утверждала; слова ошибки остаются в строке шага
+  const net = await red("база сайта одна", () => { throw new TypeError("fetch failed"); });
+  assert.deepEqual(net.out, ["✗ база сайта одна · причина не установлена · fetch failed"]);
+  assert.equal(net.cases[0].cause, "причина не установлена");
+  // по ней, как по вышедшему ожиданию, читается журнал машины: 5xx за время шага назвал бы «провайдер»
+  assert.equal(net.sent("machine.journal").length, 1);
+  // утверждение проверки и assert из node:assert — один признак
+  const own = await red("ответ тот", () => { throw new Failed("в ответе нет метки"); });
+  assert.deepEqual(own.out, ["✗ ответ тот · утверждение · в ответе нет метки"]);
+  assert.equal(own.sent("machine.journal").length, 0);
+  const node = await red("строк две", () => assert.equal(1, 2, "строк: 1"));
+  assert.deepEqual(node.out, ["✗ строк две · утверждение · строк: 1"]);
+  // флот отказал запросу проверки — не утверждение
+  const no = await red("запрос принят", (t) => t.must("нет.такого", {}));
+  assert.deepEqual(no.out, ["✗ запрос принят · причина не установлена · нет.такого: unknown_type нет.такого"]);
+  const model = await red("сказанное голосом", (_t, x) => x.turn("конец refused: не могу помочь с этим"));
+  assert.equal(model.lines[0].cause, "модель отказала");
+  // итог прогона («красных шагов 5: …») — счёт по словам строк шагов
+  assert.equal(causes([net, own, node, no, model].flatMap((s) => s.lines)), "причина не установлена 2 · утверждение 2 · модель отказала 1");
+});
+
 // чьё: дизайн «Правило живых проверок», правило 6 — проверки, которые сами ждут отказ или ошибку («ошибки на виду», «годных аккаунтов нет»)
 test("проверка ждёт отказ сама: с fails: true конец хода «ошибка» шаг не красит — итог хода с записью конца у проверки", async () => {
   const s = stand();
@@ -470,5 +503,5 @@ test("уборка тикета терпит «уже закрыт»: в убо�
   assert.equal(await body.finish(body.t.run(async (t) => {
     await t.step("тикет снят в шаге", () => t.must("ticket.set", { ticket: "tk-1", drop: true }));
   })), 1);
-  assert.deepEqual(body.out, ["✗ тикет снят в шаге · утверждение · ticket.set: bad_state тикет"]);
+  assert.deepEqual(body.out, ["✗ тикет снят в шаге · причина не установлена · ticket.set: bad_state тикет"]);
 });
