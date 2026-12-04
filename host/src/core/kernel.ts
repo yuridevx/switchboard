@@ -59,8 +59,6 @@ export type KernelOptions = {
   sdk: Sdk;
   /** файл agy закреплённой версии на машине; нет — сессии на аккаунтах Antigravity не запускаются */
   agy?: () => string | undefined;
-  /** исход скачивания файла agy: его ждёт запуск сессии agy, которому нужен файл. Предел и остановка — у самого скачивания */
-  agyFetched?: () => Promise<void>;
   holders: HolderApi;
   /** настройки модулей из host.json */
   config?: Record<string, unknown>;
@@ -171,7 +169,7 @@ export class Kernel {
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
-    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), fetched: o.agyFetched ?? (async () => {}), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), secret: () => this.secret(AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
     this.engines = { claude: claudeEngine(o.sdk), agy: agyEngine(agy) };
     try {
       this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));

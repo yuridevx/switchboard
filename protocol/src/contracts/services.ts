@@ -4,21 +4,32 @@ import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule } from "./rewrite.ts";
-import { Plan, Serial } from "../wire.ts";
+import { Plan, ProgramName, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
 
-/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено». */
-export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()) });
+const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+/** Файл сборки. Файл части машины (сборка с частями) называет ещё отпечаток кода части (print) и сборку, в которой он собран (build):
+ *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, которые нужны части host.
+ *  Имя говорит, чей файл: host.tgz — часть host, keeper-<ос>-<процессор>[.exe] — часть keeper под свою систему. */
+export const BuildFile = z.object({ name: z.string(), sha256: z.string(), size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
+export type BuildFile = z.infer<typeof BuildFile>;
+/** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
+export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Sha256, size: z.number() });
+export type BuildProgram = z.infer<typeof BuildProgram>;
+/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки с частями. */
+export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()), parts: z.array(BuildFile).optional() });
 export const buildsList = request("builds.list", {
   owner: "builds", target: "service", tool: "Сборки флота: какая стоит (stable) и какие машины закреплены на другой.", example: {}, reads: true,
   input: Empty,
-  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build) }),
+  // programs — версии программ, которые каталог уже знает: сборщик грузит только остальные
+  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build), programs: z.array(BuildProgram) }),
 });
-/** Ссылки для загрузки файлов сборки (CI). */
+/** Запись сборки и ссылки для загрузки её файлов (CI). Файл части и программа лежат по отпечатку содержимого: ссылка — под ключом sha256
+ *  и только на то, чего в хранилище флота ещё нет. Файл без print — сборка прежнего вида: ссылка под именем файла. */
 export const buildsUpload = request("builds.upload", {
   owner: "builds", target: "service", admin: true,
-  input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.object({ name: z.string(), sha256: z.string(), size: z.number() })) }),
+  input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(BuildFile), programs: z.array(BuildProgram).optional() }),
   output: z.object({ links: z.record(z.string(), z.string()) }),
 });
 export const buildsDeploy = request("builds.deploy", {
@@ -28,11 +39,19 @@ export const buildsDeploy = request("builds.deploy", {
   // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами
   output: z.object({ told: z.array(Name) }),
 });
-/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма — в договоре машины (wire.ts). */
+/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма и правило перехода — в договоре машины (wire.ts).
+ *  parts — Keeper читает план с частями: признак живой, в самом вопросе. С ним — план назначенной сборки с частями; без него — план
+ *  новейшей сборки без частей, как она записана: её Keeper поле уже шлёт. Поле и ветка «без него» уходят вместе с прежними полями плана. */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional() }),
+  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional(), parts: z.boolean().optional() }),
   output: Plan.nullable(),
+});
+/** Ссылка на файл плана с частями — файл части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
+export const buildsLink = request("builds.link", {
+  owner: "builds", target: "service", machineOnly: true,
+  input: z.object({ sha256: Sha256 }),
+  output: z.object({ url: z.string() }),
 });
 
 /** Файл Keeper стоящей сборки для человека, который ставит машину: ссылка на час. Команду установки собирает страница. */

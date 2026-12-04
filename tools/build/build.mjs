@@ -1,67 +1,98 @@
-// Сборка v2 под одним номером: архив Host и файлы Keeper. node tools/build/build.mjs <номер> [--upload <флот> [устройство]]
-// Архив Host: src/main.ts (весь код Host одним файлом, кроме SDK), package.json и package-lock.json — Keeper на машине делает npm ci.
-// --upload: загрузить в каталог флота запросом builds.upload пропуском ~/.switchboard-dev/v2-<флот>-<устройство>.pass.
+// Сборка v2: части машины — архив Host и файлы Keeper — и программы поставки. node tools/build/build.mjs <номер> [--upload <флот> [устройство]] [--own]
+// Архив Host готовый: src/main.ts — весь код Host одним файлом вместе с JS-частью SDK; на машине он только распаковывается.
+// Часть, чей отпечаток кода уже есть в каталоге флота, не собирается и не грузится: сборка называет прежний файл и номер сборки, где он
+// собран, — этот номер вшит в файл Keeper. Программы (tools/build/programs.mjs) берутся из кэша сборщика; каталогу уходят только те версии,
+// которых он ещё не знает. --own — Keeper и программы только под систему этого компьютера: так собирает флот в коробке.
+// --upload: загрузить в каталог флота запросом builds.upload пропуском ~/.switchboard-dev/v2-<флот>-<устройство>.pass; файлы идут потоком.
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { digest, hostBundle } from "./digest.mjs";
-import { dev, fleetEnv, pass } from "../dev.mjs";
+import { digest, hostBundle, prints } from "./digest.mjs";
+import { OWN, packed, pins, PLATFORMS } from "./programs.mjs";
+import { fleetEnv, pass } from "../dev.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(path.join(root, "package.json"));
 const build = Number(process.argv[2]);
 if (!Number.isInteger(build) || build < 1) throw new Error("нужен номер сборки: целое от 1");
+const up = process.argv.indexOf("--upload");
+const fleet = up > 0 ? process.argv[up + 1] : null, device = (up > 0 && process.argv[up + 2]?.startsWith("--") === false && process.argv[up + 2]) || "cli";
+const platforms = Object.keys(PLATFORMS).filter((p) => !process.argv.includes("--own") || p === OWN);
 const out = path.join(root, "dist", "builds", String(build));
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
-/* Host */
-const esbuild = require("esbuild");
-const stage = path.join(out, "host");
-fs.mkdirSync(path.join(stage, "src"), { recursive: true });
-await esbuild.build({
-  ...hostBundle(root),
-  outfile: path.join(stage, "src/main.ts"),
-  banner: { js: "// Host Switchboard v2, сборка " + build + ". Собранный файл: правки — в исходниках host." },
-});
-const hostPkg = JSON.parse(fs.readFileSync(path.join(root, "host/package.json"), "utf8"));
-fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify({ name: "sb-host", version: "0.0." + build, private: true, type: "module", dependencies: { "@anthropic-ai/claude-agent-sdk": hostPkg.dependencies["@anthropic-ai/claude-agent-sdk"] } }, null, 2) + "\n");
-const lock = spawnSync("npm", ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: stage, shell: true, stdio: "pipe" });
-if (lock.status !== 0) throw new Error("package-lock не собран: " + lock.stderr);
-execFileSync(process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar", ["-czf", path.join(out, "host.tgz"), "-C", stage, "src", "package.json", "package-lock.json"]);
-fs.rmSync(stage, { recursive: true, force: true });
+const call = async (type, fields = {}) => {
+  const res = await fetch(fleetEnv.SB2_BASE + "/call", { method: "POST", headers: { authorization: "Bearer " + pass(fleet, device), "content-type": "application/json" }, body: JSON.stringify({ type, id: "b" + build, ...fields }) });
+  const reply = await res.json();
+  if (!reply.ok) throw new Error(`${type}: ${reply.error} ${reply.why ?? ""}`);
+  return reply.result;
+};
+const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const keeperName = (platform) => `keeper-${PLATFORMS[platform].os}-${PLATFORMS[platform].arch}${platform.startsWith("win32") ? ".exe" : ""}`;
 
-/* Keeper */
-for (const [goos, goarch, name] of [["windows", "amd64", "keeper-windows-amd64.exe"], ["linux", "amd64", "keeper-linux-amd64"]]) {
-  const r = spawnSync("go", ["build", "-trimpath", "-ldflags", `-s -w -X main.build=${build}`, "-o", path.join(out, name), "."], { cwd: path.join(root, "keeper"), env: { ...process.env, GOOS: goos, GOARCH: goarch, CGO_ENABLED: "0" }, stdio: "pipe" });
-  if (r.status !== 0) throw new Error(`keeper ${goos} не собран: ${r.stderr}`);
+// что каталог уже знает: части по отпечатку кода и программы по версии
+const catalog = fleet ? await call("builds.list") : { builds: [], programs: [] };
+const known = (name, print) => catalog.builds.flatMap((b) => b.parts ?? []).find((f) => f.name === name && f.print === print);
+const print = await prints(root);
+const all = pins(root).filter((p) => platforms.includes(p.platform));
+const needs = [...new Map(all.map((p) => [p.name, { name: p.name, version: p.version }])).values()];
+const made = []; // собранное сейчас: файл на диске
+const files = [];
+const part = (name, print, extra, make) => {
+  const old = known(name, print);
+  if (old) return void files.push({ ...extra, name, print, build: old.build, sha256: old.sha256, size: old.size });
+  const file = make();
+  const f = { ...extra, name, print, build, sha256: sha256(file), size: fs.statSync(file).size };
+  files.push(f);
+  made.push({ sha256: f.sha256, file });
+};
+
+part("host.tgz", print.host, { needs }, () => {
+  const stage = path.join(out, "host");
+  fs.mkdirSync(path.join(stage, "src"), { recursive: true });
+  require("esbuild").buildSync({ ...hostBundle(root), outfile: path.join(stage, "src/main.ts"), banner: { js: "// Host Switchboard v2, сборка " + build + ". Собранный файл: правки — в исходниках host." } });
+  fs.writeFileSync(path.join(stage, "package.json"), JSON.stringify({ name: "sb-host", version: "0.0." + build, private: true, type: "module" }, null, 2) + "\n");
+  execFileSync(process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar", ["-czf", path.join(out, "host.tgz"), "-C", stage, "src", "package.json"]);
+  fs.rmSync(stage, { recursive: true, force: true });
+  return path.join(out, "host.tgz");
+});
+for (const platform of platforms) {
+  part(keeperName(platform), print.keeper, {}, () => {
+    const file = path.join(out, keeperName(platform));
+    const r = spawnSync("go", ["build", "-trimpath", "-ldflags", `-s -w -X main.build=${build}`, "-o", file, "."], { cwd: path.join(root, "keeper"), env: { ...process.env, GOOS: PLATFORMS[platform].os, GOARCH: PLATFORMS[platform].arch, CGO_ENABLED: "0" }, stdio: "pipe" });
+    if (r.status !== 0) throw new Error(`keeper ${platform} не собран: ${r.stderr}`);
+    return file;
+  });
+}
+for (const f of files) console.log(`${f.name} · сборка ${f.build} · ${(f.size / 1024).toFixed(0)} КБ · ${f.sha256.slice(0, 12)}${f.build === build ? "" : " · прежний файл"}`);
+
+// программы: каталог знает версию — её не трогают; нет — архив из кэша сборщика (нет и там — у издателя)
+const programs = [];
+for (const p of all) {
+  const { os, arch } = PLATFORMS[p.platform];
+  if (catalog.programs?.some((x) => x.name === p.name && x.version === p.version && x.os === os && x.arch === arch)) continue;
+  const a = fleet ? await packed(p) : null;
+  if (!a) continue;
+  programs.push({ name: p.name, version: p.version, os, arch, sha256: a.sha256, size: a.size });
+  made.push({ sha256: a.sha256, file: a.file });
+  console.log(`${p.name} ${p.version} ${p.platform} · ${(a.size / 1024 / 1024).toFixed(0)} МБ · ${a.sha256.slice(0, 12)}`);
 }
 
-const files = fs.readdirSync(out).map((name) => {
-  const body = fs.readFileSync(path.join(out, name));
-  return { name, sha256: crypto.createHash("sha256").update(body).digest("hex"), size: body.length };
-});
-for (const f of files) console.log(`${f.name} · ${(f.size / 1024).toFixed(0)} КБ · ${f.sha256.slice(0, 12)}`);
-
-const up = process.argv.indexOf("--upload");
-if (up > 0) {
-  const fleet = process.argv[up + 1], device = process.argv[up + 2] ?? "cli";
-  const dir = dev;
-  const env = fleetEnv;
-  const key = pass(fleet, device);
+if (fleet) {
   let commit;
   try {
     commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root }).toString().trim();
   } catch {}
-  const res = await fetch(env.SB2_BASE + "/call", { method: "POST", headers: { authorization: "Bearer " + key, "content-type": "application/json" }, body: JSON.stringify({ type: "builds.upload", id: "b" + build, build, commit, digest: await digest(root), files }) });
-  const reply = await res.json();
-  if (!reply.ok) throw new Error("builds.upload: " + reply.error + " " + (reply.why ?? ""));
-  for (const f of files) {
-    const put = await fetch(reply.result.links[f.name], { method: "PUT", body: fs.readFileSync(path.join(out, f.name)) });
-    if (!put.ok) throw new Error(`загрузка ${f.name}: HTTP ${put.status}`);
+  // ссылки приходят только на то, чего в хранилище флота ещё нет: файл лежит по отпечатку своего содержимого
+  const { links } = await call("builds.upload", { build, commit, digest: await digest(root), files, programs });
+  for (const m of made) {
+    if (!links[m.sha256]) continue;
+    const put = await fetch(links[m.sha256], { method: "PUT", body: await fs.openAsBlob(m.file) });
+    if (!put.ok) throw new Error(`загрузка ${path.basename(m.file)}: HTTP ${put.status}`);
   }
   console.log(`сборка ${build} загружена во флот ${fleet}`);
 }

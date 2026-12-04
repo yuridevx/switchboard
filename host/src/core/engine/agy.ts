@@ -21,7 +21,7 @@ export const AGY = "agy";
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; /** исход идущего скачивания файла agy */ fetched: () => Promise<void>; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string; /** строка журнала Host с причиной */ warn: (why: string) => void };
+export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string; /** строка журнала Host с причиной */ warn: (why: string) => void };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -160,8 +160,6 @@ export function agyEngine(a: AgyOpts): Engine {
     harness: AGY,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
     copies: false,
-    // запуск, которому нужен файл программы, ждёт исхода его скачивания; живому процессу файл не нужен
-    before: async (start) => { if (start !== "attach" && a.bin() === undefined) await a.fetched(); },
 
     start(o: StartOpts): Wire {
       // живому процессу файл программы не нужен: закреплённая версия сменилась — он работает на прежней до своего перезапуска
