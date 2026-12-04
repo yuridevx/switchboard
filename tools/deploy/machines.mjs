@@ -135,6 +135,12 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
 }
 
 /** Итог шага одной строкой. */
+/** Машины на связи, закреплённые на другой сборке, чем назначена флоту: на выложенный коммит они не встали — метку флота такой прогон
+ *  не двигает. Закреплённая без связи (службы на ней нет) не мешает: её сборку меняет тот, кто снимет закрепление. Чистая функция от
+ *  свежей картины флота и каталога сборок. */
+export const pinnedAway = (machines, { stable, pins }) =>
+  machines.filter((m) => (m.keeper || m.online) && pins[m.name] != null && pins[m.name] !== stable).map((m) => ({ name: m.name, build: pins[m.name] }));
+
 export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}) на ${r.on.join(", ") || "ни одной"}${r.skipped.length ? "; не ждали: " + r.skipped.map((m) => `${m.name} — ${m.why}`).join(", ") : ""}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

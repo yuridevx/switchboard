@@ -1,7 +1,7 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { behind, fell, rollLine, rollWait } from "./machines.mjs";
+import { behind, fell, pinnedAway, rollLine, rollWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
@@ -90,4 +90,13 @@ test("сбой части относится к назначению по сбо
   assert.equal(fell([e("host.failed", 39), e("keeper.failed", 40)], 42, want).text, "keeper.failed 40");
   assert.equal(fell([e("host.failed", 41)], 42, want).text, "host.failed 41");
   assert.equal(fell([e("host.failed", 42)], 42, want).text, "host.failed 42");
+});
+
+test("метку флота держит только машина на связи, закреплённая на другой сборке; без связи и на той же сборке — нет", () => {
+  const machines = [{ name: "a", keeper: true, online: true }, { name: "b", keeper: true, online: false }, { name: "c", keeper: false, online: true }, { name: "d", keeper: false, online: false }, { name: "e", keeper: true, online: true }];
+  // b — служба на связи, Host нет; c — Host на связи без службы; d — без связи совсем; e — закреплена на назначенной сборке
+  assert.deepEqual(pinnedAway(machines, { stable: 8, pins: { b: 6, c: 6, d: 6, e: 8 } }), [{ name: "b", build: 6 }, { name: "c", build: 6 }]);
+  // повтор после снятия закреплений — никого; закрепление осталось — снова названа
+  assert.deepEqual(pinnedAway(machines, { stable: 8, pins: { d: 6 } }), []);
+  assert.deepEqual(pinnedAway(machines, { stable: 8, pins: { b: 6, d: 6 } }), [{ name: "b", build: 6 }]);
 });
