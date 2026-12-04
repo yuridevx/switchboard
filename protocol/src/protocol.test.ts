@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, memberPref, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -29,15 +29,15 @@ describe("protocol", () => {
   it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
     expect(changed.owner).toBe("platform");
     expect(changed.payload.safeParse({}).success).toBe(true);
-    // всё, что шлют службы: настройка по ключу, документы проекта, ключи, репозитории профилей, правила переписывания
-    const sent = { "pref/proxy.rules": { kind: "pref", name: "proxy.rules" }, "pref/labels": { kind: "pref", name: "labels" }, "docs/site": { kind: "docs", name: "site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
-    expect([changedWhat("pref", "proxy.rules"), changedWhat("pref", "labels"), changedWhat("docs", "site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    // всё, что шлют службы: документы проекта, ключи, репозитории профилей, правила переписывания
+    const sent = { "docs/site": { kind: "docs", name: "site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
+    expect([changedWhat("docs", "site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
     for (const [what, kind] of Object.entries(sent)) {
       expect(changedKind(what)).toEqual(kind);
       expect(changed.payload.safeParse({ what }).success).toBe(true);
     }
     // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
-    for (const bad of ["names", "proxy.rules", "plan", "pref", "pref/", "docs", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
+    for (const bad of ["names", "proxy.rules", "plan", "pref/labels", "docs/", "docs", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
     for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
     // хозяин каждого вида — хозяин запросов договора
     const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
@@ -47,7 +47,7 @@ describe("protocol", () => {
     const requests = contract.all().filter((d) => d.kind === "request");
     const owners = new Set(requests.map((d) => d.owner));
     const using = requests.filter((d) => d.uses);
-    expect(using.map((d) => d.name).sort()).toEqual(["analytics.query", "doc.book", "doc.get", "doc.list", "doc.session", "strategy.get"]);
+    expect(using.map((d) => d.name).sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session", "strategy.get"]);
     for (const d of using) for (const u of d.uses!) {
       expect(owners, `${d.name}: uses ${u}`).toContain(u);
       expect(u).not.toBe(d.owner);
@@ -300,12 +300,6 @@ describe("инструменты: одна таблица для страниц�
     }
     expect(docTake.output.parse({ path: "docs/d.html", rev: 7 })).toEqual({ path: "docs/d.html", rev: 7 });
     expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
-  });
-  // чьё: слово ведущего программы «качество по модулям» (задача svcb-prefs-1): кто пишет общую запись флота, говорит договор —
-  // участнику один список имён, всё остальное, включая незнакомое имя, — админу
-  it("общие настройки: участник пишет только имена сессий; репозитории профилей, правила прокси, цены, оповещения и незнакомое имя — админу", () => {
-    expect(memberPref("labels")).toBe(true);
-    for (const name of ["profiles.repos", "obs.alerts", "prices", "proxy.rules", "proxy.что-то", "labels.x", "новое"]) expect(memberPref(name), name).toBe(false);
   });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера

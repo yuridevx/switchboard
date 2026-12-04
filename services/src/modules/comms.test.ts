@@ -202,12 +202,14 @@ describe("ответ инструмента — только нужное мод
       if (q.startsWith("INSERT INTO sb2_log")) rows.push(JSON.parse(String(init?.body)));
       return new Response("");
     };
-    await rpc(s, "tools/call", { name: "prefs_set", arguments: { scope: "me", name: "view", value: "плотный" } }, "klaptop", SESSION);
-    const got = await rpc(s, "tools/call", { name: "prefs_get", arguments: { scope: "me" } }, "klaptop", SESSION);
+    // инструмента настроек у сессии нет: отказ, строки журнала тоже нет
+    expect((await rpc(s, "tools/call", { name: "prefs_get", arguments: {} }, "klaptop", SESSION)).error?.code).toBe(-32602);
+    await rpc(s, "tools/call", { name: "fleet_list", arguments: {} }, "klaptop", SESSION);
+    const got = await rpc(s, "tools/call", { name: "ledger_read", arguments: {} }, "klaptop", SESSION);
     const sent = (got.result.content[0].text as string).length;
-    const line = rows.find((r) => JSON.parse(r.data).tool === "prefs_get");
+    const line = rows.find((r) => JSON.parse(r.data).tool === "ledger_read");
     expect(line).toMatchObject({ fleet: s.fleet, machine: "laptop", part: "services", msg: "tool", session: "site@laptop", level: "info" });
-    expect(JSON.parse(line!.data)).toMatchObject({ tool: "prefs_get", ok: true, chars: sent });
+    expect(JSON.parse(line!.data)).toMatchObject({ tool: "ledger_read", ok: true, chars: sent });
     expect(rows).toHaveLength(2);
   });
 });

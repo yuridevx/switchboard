@@ -43,7 +43,7 @@ await check(async (t) => {
   async function uploadFromPage(file, text) {
     const name = path.basename(file);
     await page.locator('input[type="file"]').first().setInputFiles(file);
-    await page.getByRole("button", { name: `Убрать ${name}` }).waitFor();
+    await t.wait(`файл ${name} приложен к сообщению`, () => page.getByRole("button", { name: `Убрать ${name}` }).isVisible());
     await box().fill(text);
     const t0 = Date.now();
     await box().press("Enter");
@@ -55,21 +55,37 @@ await check(async (t) => {
     }, () => "входящего с файлом среди записей разговора ещё нет");
     return { uuid: said.id, file: said.files.find((f) => f.name === name), text: said.text, ms: Date.now() - t0 };
   }
-  /** «Скачать» в карточке или строке файла: содержимое на диск, его хэш. */
-  async function downloadFromPage(scope, fileName) {
-    const got = page.waitForEvent("download");
-    await scope.getByRole("button", { name: `Скачать ${fileName}` }).first().click();
-    const d = await got;
-    const to = path.join(tmp, "back-" + d.suggestedFilename());
-    await d.saveAs(to);
-    return { name: d.suggestedFilename(), hash: await sha(to), size: fs.statSync(to).size };
+  /** Что страница показывает о файле: сколько его карточек в ленте, есть ли в последней кнопка «Скачать» и последние записи ленты —
+   *  в «видел» красного шага: по этому видно, не дошла запись до страницы или кнопку не нажать. */
+  const shown = (fileName) => page.evaluate((name) => {
+    const cards = [...document.querySelectorAll(".fileshow")].filter((c) => c.dataset.file?.endsWith(name));
+    const save = !!cards.at(-1) && [...cards.at(-1).querySelectorAll("button")].some((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").includes("Скачать"));
+    const feed = [...document.querySelectorAll(".feed-in > *")].slice(-3).map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 50));
+    return `карточек ${name}: ${cards.length}, кнопка «Скачать» в последней: ${save ? "есть" : "нет"}; конец ленты: ${feed.join(" | ") || "пусто"}`;
+  }, fileName);
+  /** «Скачать» в карточке или строке файла: содержимое на диск, его хэш. what — имя ожидания: скачивание кончено, когда файл лёг на диск. */
+  async function downloadFromPage(scope, fileName, what = `скачивание ${fileName} со страницы`) {
+    let saved, failed, seen = "";
+    const save = (d) => {
+      const to = path.join(tmp, "back-" + d.suggestedFilename());
+      d.saveAs(to).then(() => (saved = { name: d.suggestedFilename(), to }), (e) => (failed = e));
+    };
+    page.once("download", save);
+    const button = scope.getByRole("button", { name: `Скачать ${fileName}` }).first();
+    await t.wait(`кнопка «Скачать ${fileName}» на странице`, async () => (await button.isVisible()) || void (seen = await shown(fileName)), () => seen);
+    await button.click();
+    const got = await t.wait(what, async () => {
+      if (failed) throw failed;
+      return saved ?? void (seen = await shown(fileName));
+    }, () => seen);
+    return { name: got.name, hash: await sha(got.to), size: fs.statSync(got.to).size };
   }
 
   await t.step("приглашение принято, разговор сессии открыт", async () => {
     s = await t.session({ name: "files" });
     page = await t.page({ width: 1280, height: 900, acceptDownloads: true, console: true });
     await page.goto(t.base + "/#/work/" + s.callsign);
-    await box().waitFor();
+    await t.wait("поле сообщения сессии", () => box().isVisible());
     return s.callsign;
   });
 
@@ -112,8 +128,8 @@ await check(async (t) => {
     const piece = body.subarray(150_000, 150_064).toString();
     if (JSON.stringify(records).includes(piece)) throw new Error("содержимое файла попало в разговор");
     const card = page.locator('.fileshow[data-file$="data.txt"]').last();
-    await card.waitFor();
-    await card.locator("pre.filetext").waitFor();
+    await t.wait("карточка data.txt в ленте", () => card.isVisible());
+    await t.wait("текст файла в карточке data.txt", () => card.locator("pre.filetext").isVisible());
     return `файл 300 000 знаков (~75 000 токенов), в контексте сессии ${(await s.row())?.cache?.size ?? "?"} токенов, содержимого в разговоре 0; вызовов file_send: ${calls}`;
   });
 
@@ -144,8 +160,8 @@ await check(async (t) => {
     const tab = await page.context().newPage();
     try {
       await tab.goto(site.url);
-      await tab.waitForFunction((tag) => document.title === "loaded-" + tag, t.tag);
-      await tab.locator("#sb-kit .sb-bar").waitFor();
+      await t.wait("скрипт сайта исполнен: заголовок вкладки сменён", () => tab.evaluate((tag) => document.title === "loaded-" + tag, t.tag));
+      await t.wait("панель сайта на его странице", () => tab.locator("#sb-kit .sb-bar").isVisible());
       const seen = await tab.evaluate(async () => ({
         h1: document.querySelector("h1")?.textContent, color: getComputedStyle(document.querySelector("h1")).color,
         keys: Object.keys(localStorage).length, one: await window.sb.db("SELECT 1 AS n"), site: window.sb.site.name,
@@ -155,8 +171,8 @@ await check(async (t) => {
     } finally {
       await tab.close();
     }
-    await page.locator('.fileshow[data-site] iframe.htmlframe').last().waitFor();
-    await page.frameLocator('.fileshow[data-site] iframe.htmlframe').last().locator("h1").waitFor();
+    await t.wait("карточка сайта в ленте", () => page.locator('.fileshow[data-site] iframe.htmlframe').last().isVisible());
+    await t.wait("заголовок сайта в карточке", () => page.frameLocator('.fileshow[data-site] iframe.htmlframe').last().locator("h1").isVisible());
     await page.screenshot({ path: path.join(t.shots(), `files-${t.machine}-1280.png`) });
     return site.url;
   });
@@ -200,9 +216,10 @@ await check(async (t) => {
     const back = jsonOf(await s.records(), "file_send", (i) => String(i.path).replace(/\\/g, "/").endsWith("uploads/big.bin"));
     if (back.hash !== hash || back.size !== BIG_MB * 1024 * 1024) throw new Error(`сессия отправила не то: ${JSON.stringify(back)}`);
     const card = page.locator('.fileshow[data-file$="big.bin"]').last();
-    await card.waitFor();
+    let seen = "";
+    await t.wait("карточка файла на странице", async () => (await card.isVisible()) || void (seen = await shown("big.bin")), () => seen);
     const t0 = Date.now();
-    const got = await downloadFromPage(card, "big.bin");
+    const got = await downloadFromPage(card, "big.bin", "скачивание с телефона");
     if (got.hash !== hash) throw new Error("скачанное с телефона не сходится с хэшем");
     await page.screenshot({ path: path.join(t.shots(), `files-${t.machine}-390.png`) });
     // сколько заняла сама машина — в её журнале: приём файла в папку и отправка обратно

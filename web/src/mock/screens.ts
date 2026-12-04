@@ -11,7 +11,7 @@ export type MockCtx = {
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
   keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
-  prefs: Record<"me" | "fleet", Record<string, unknown>>; ledger: LedgerEvent[]; obs: ObsRow[];
+  prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
   /** разговор сессии записями и запись в него: место записи ставит мок флота */
   talk: (c: string) => TalkRecord[]; /** разговор флота, который ведёт сессия */ talkOf: (c: string) => string; emit: (c: string, items: readonly Ev[]) => unknown;

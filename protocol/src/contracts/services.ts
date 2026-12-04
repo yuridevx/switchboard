@@ -4,36 +4,56 @@ import { Hash, Spec } from "./session.ts";
 import { HostMetrics, Limit } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule } from "./rewrite.ts";
-import { Plan, Serial } from "../wire.ts";
+import { Plan, ProgramName, Serial } from "../wire.ts";
 
 /* ===== Выпуски (builds) ===== */
 
-/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено». */
-export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()) });
+/** Файл сборки. Файл части машины (сборка с частями) называет ещё отпечаток кода части (print) и сборку, в которой он собран (build):
+ *  отпечаток не изменился — новая сборка называет прежний файл и прежний номер; needs — программы, которые нужны части host.
+ *  Имя говорит, чей файл: host.tgz — часть host, keeper-<ос>-<процессор>[.exe] — часть keeper под свою систему. */
+export const BuildFile = z.object({ name: z.string(), sha256: Hash, size: z.number(), print: z.string().optional(), build: z.number().optional(), needs: z.array(z.object({ name: ProgramName, version: z.string() })).optional() });
+export type BuildFile = z.infer<typeof BuildFile>;
+/** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
+export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Hash, size: z.number() });
+export type BuildProgram = z.infer<typeof BuildProgram>;
+/** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки с частями. */
+export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.string()), parts: z.array(BuildFile).optional() });
 export const buildsList = request("builds.list", {
   owner: "builds", target: "service", tool: "Сборки флота: какая стоит (stable) и какие машины закреплены на другой.", example: {}, reads: true,
   input: Empty,
-  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build) }),
+  // programs — версии программ, которые каталог уже знает: сборщик грузит только остальные
+  output: z.object({ stable: z.number().nullable(), pins: z.record(z.string(), z.number()), builds: z.array(Build), programs: z.array(BuildProgram) }),
 });
-/** Ссылки для загрузки файлов сборки (CI). */
+/** Запись сборки и ссылки для загрузки её файлов (CI). Файл части и программа лежат по отпечатку содержимого: ссылка — под ключом sha256
+ *  и только на то, чего в хранилище флота ещё нет — из файлов сборки, её программ и программ каталога, которые нужны её частям.
+ *  Сборка с частями записана, когда ссылок в ответе нет: чего-то не хватает — каталог её не знает; сборщик грузит недостающее и
+ *  повторяет запрос. Файлы без print — сборка прежнего вида: запись сразу, ссылки под именами файлов. */
 export const buildsUpload = request("builds.upload", {
   owner: "builds", target: "service", admin: true,
-  input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(z.object({ name: z.string(), sha256: z.string(), size: z.number() })) }),
+  input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(BuildFile), programs: z.array(BuildProgram).optional() }),
   output: z.object({ links: z.record(z.string(), z.string()) }),
 });
 export const buildsDeploy = request("builds.deploy", {
   owner: "builds", target: "service", admin: true,
-  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером. Ответ: told — машины, чья служба получила новый план.", example: {"build":27},
+  tool: "Назначить сборку флоту (build) или закрепить машину на сборке (machine и build; build null — снять закрепление). Откат — та же команда с прежним номером. Ответ: told — машины, чья служба получила новый план, rev — ревизия назначения.", example: {"build":27},
   input: z.object({ build: z.number().nullable(), machine: Name.optional() }),
-  // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами
-  output: z.object({ told: z.array(Name) }),
+  // told — машины, чья служба (Keeper) на связи и получила весть о плане: только они встанут на сборку сами;
+  // rev — ревизия этого назначения: Keeper называет её исполненной, когда встали все части плана
+  output: z.object({ told: z.array(Name), rev: z.number() }),
 });
-/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма — в договоре машины (wire.ts). */
+/** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма и правило перехода — в договоре машины (wire.ts).
+ *  parts — Keeper читает план с частями: признак живой, в самом вопросе. С ним — план назначенной сборки с частями; без него — мост:
+ *  та же сборка только прежними полями, build — номер сборки, где собран её файл Keeper. Поле и мост уходят вместе с прежними полями плана. */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  // parts — Keeper читает план с частями: признак живой, в самом вопросе. Читает его каталог шага 4 потока 2 (тикет pmx6r0757-53)
   input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional(), parts: z.boolean().optional() }),
   output: Plan.nullable(),
+});
+/** Ссылка на файл плана с частями — файл части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
+export const buildsLink = request("builds.link", {
+  owner: "builds", target: "service", machineOnly: true,
+  input: z.object({ sha256: Hash }),
+  output: z.object({ url: z.string() }),
 });
 
 /** Файл Keeper стоящей сборки для человека, который ставит машину: ссылка на час. Команду установки собирает страница. */
@@ -158,22 +178,16 @@ export const reachBot = request("reach.bot", {
 
 /* ===== Настройки (prefs) ===== */
 
-/** Области: me — свои; fleet — общие записи флота (проекты доски, имена, правила прокси). Запись в fleet — машины получают кадр changed. */
-export const Scope = z.enum(["me", "fleet"]);
+/** Свои настройки человека: закреплённые сессии, порядок, вид. Только с его устройства: сессия идёт с пропуском машины и личного не читает и не пишет.
+ *  Ввод строгий: лишнее поле — отказ формы, а не молчаливая запись. prefix — только ключи с этим началом. */
 export const prefsGet = request("prefs.get", {
-  owner: "prefs", target: "service", tool: "Настройки: scope fleet — общие записи флота, me — свои; prefix — только ключи с этим началом.", example: {"scope":"fleet","prefix":"labels"}, reads: true,
-  input: z.object({ scope: Scope, prefix: z.string().optional() }), output: z.object({ values: z.record(z.string(), z.unknown()) }),
+  owner: "prefs", target: "service", deviceOnly: true, reads: true,
+  input: z.strictObject({ prefix: z.string().optional() }), output: z.object({ values: z.record(z.string(), z.unknown()) }),
 });
-/** Общие записи, которые пишет любой участник флота и его сессии: имена сессий и машин. Остальное в области fleet читают и исполняют машины и службы
- *  (репозитории профилей встают плагинами в сессии, правила прокси меняют запросы к моделям, цены, оповещения) — их пишет только админ со своего устройства.
- *  Список один: по нему служба настроек даёт право записи, по нему же клиент знает, что запись откажут. Новое имя вне списка — админское само. */
-export const MEMBER_PREFS: readonly string[] = ["labels"];
-/** Общую запись с этим именем пишет участник; нет — только админ со своего устройства. */
-export const memberPref = (name: string): boolean => MEMBER_PREFS.includes(name);
-/** Запись одной настройки; patch — заплатка поверх прежнего значения-объекта (ключ со значением null убирается). */
+/** Запись одной своей настройки: value — значение целиком, null — снять. */
 export const prefsSet = request("prefs.set", {
-  owner: "prefs", target: "service", tool: "Записать настройку: name — ключ, value — значение целиком или patch — заплатка объекта. Имена сессий и машин для людей — scope fleet, name labels, patch { \"site@laptop\": \"Сайт\", \"@laptop\": \"Ноутбук\" } (null убирает имя). Остальные записи scope fleet пишет только админ со своего устройства.", example: {"scope":"fleet","name":"labels","patch":{"site@laptop":"Сайт"}},
-  input: z.object({ scope: Scope, name: z.string(), value: z.unknown().optional(), patch: z.record(z.string(), z.unknown()).optional() }), output: Done,
+  owner: "prefs", target: "service", deviceOnly: true,
+  input: z.strictObject({ name: z.string(), value: z.unknown() }).refine((i) => i.value !== undefined, "нужно value: значение или null"), output: Done,
 });
 
 /* ===== Ключи флота (keys) ===== */
@@ -613,7 +627,7 @@ export const pricesSet = request("prices.set", { owner: "analytics", target: "se
 /* ===== Аналитика (analytics) — ClickHouse в стороне ===== */
 
 export const analyticsQuery = request("analytics.query", {
-  owner: "analytics", target: "service", uses: ["prefs"],
+  owner: "analytics", target: "service",
   tool: "Расход флота: вызовы модели и токены — из записей ответа модели в истории разговоров. by — разрез (day, model, machine, session, person, project, account — аккаунт, на котором прошёл вызов), since и until — даты.", example: {"by":"day","since":"2026-11-01","until":"2026-11-15"}, reads: true,
   input: z.object({ by: z.enum(["day", "model", "machine", "session", "person", "project", "account"]), since: z.string(), until: z.string(), machine: z.string().optional() }),
   output: z.object({ rows: z.array(z.object({ key: z.string(), calls: z.number(), input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), cost: z.number().optional() })) }),

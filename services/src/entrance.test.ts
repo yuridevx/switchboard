@@ -23,8 +23,8 @@ describe("вход служб", () => {
 
   it("без пропуска и с чужим пропуском — bad_key", async () => {
     const s = stand();
-    expect(await s.ask("prefs.get", { scope: "me" }, null)).toMatchObject({ ok: false, error: "bad_key" });
-    expect(await s.ask("prefs.get", { scope: "me" }, "knobody")).toMatchObject({ ok: false, error: "bad_key" });
+    expect(await s.ask("prefs.get", {}, null)).toMatchObject({ ok: false, error: "bad_key" });
+    expect(await s.ask("prefs.get", {}, "knobody")).toMatchObject({ ok: false, error: "bad_key" });
   });
 
   it("не админ зовёт выкладку сборки — forbidden, обработчик не вызван", async () => {
@@ -216,7 +216,7 @@ describe("расход базы в строке запроса", () => {
       },
     } as unknown as Env["RECORDS"];
     const s = stand(undefined, { env: { RECORDS } });
-    for (let i = 0; i < 40; i++) await s.ask("prefs.set", { scope: "me", name: "k" + i, value: i });
+    for (let i = 0; i < 40; i++) await s.ask("prefs.set", { name: "k" + i, value: i });
     const lineOf = async (level: "log" | "warn", type: string, ask: () => Promise<unknown>) => {
       told.read = told.written = 0;
       const said = vi.spyOn(console, level).mockImplementation(() => {});
@@ -227,10 +227,10 @@ describe("расход базы в строке запроса", () => {
         said.mockRestore();
       }
     };
-    const read = await lineOf("log", "prefs.get", () => s.ask("prefs.get", { scope: "me" }));
+    const read = await lineOf("log", "prefs.get", () => s.ask("prefs.get", {}));
     expect(read).toMatchObject({ msg: "запрос", ok: true, read: told.read, written: 0 });
     expect(read.read).toBeGreaterThanOrEqual(40);
-    const wrote = await lineOf("log", "prefs.set", () => s.ask("prefs.set", { scope: "me", name: "k0", value: "новое" }));
+    const wrote = await lineOf("log", "prefs.set", () => s.ask("prefs.set", { name: "k0", value: "новое" }));
     expect(wrote).toMatchObject({ msg: "запрос", written: told.written });
     expect(wrote.written).toBeGreaterThanOrEqual(1);
     // отказ: его строка наблюдения пишется после ответа и входит в счёт
@@ -288,9 +288,9 @@ describe("вход: предел кадра", () => {
   // устав: «система ловит» — отказ словом; чьё: код
   it("кадр больше предела — 413 too_large, обработчик не вызван", async () => {
     const s = stand();
-    const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kyura1") }, body: JSON.stringify({ type: "prefs.set", id: "r1", scope: "me", name: "big", value: "x".repeat(MAX_FRAME) }) });
+    const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kyura1") }, body: JSON.stringify({ type: "prefs.set", id: "r1", name: "big", value: "x".repeat(MAX_FRAME) }) });
     expect(res.status).toBe(413);
     expect(await res.json()).toMatchObject({ ok: false, error: "too_large" });
-    expect((await s.ask("prefs.get", { scope: "me" })).result).toEqual({ values: {} });
+    expect((await s.ask("prefs.get", {})).result).toEqual({ values: {} });
   });
 });
