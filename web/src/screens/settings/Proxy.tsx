@@ -1,6 +1,6 @@
 // «Настройки → Правила прокси»: правила замены текста запросов к модели. Форма правила — та, что читает прокси Host (ProxyRule);
 // проверка на тексте идёт запросом rules.test — движок на странице не повторяется.
-import { prefsGet, prefsSet, PROXY_RULES, ProxyRule, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
+import { ProxyRule, rewriteGet, rewriteSet, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Chip, Group, SegmentedControl, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput } from "@mantine/core";
 import { IconGripVertical, IconTrash } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -100,7 +100,7 @@ export function ProxyRules() {
   const admin = useFleet((f) => !!f.you?.admin);
   const machines = useFleet((f) => f.machines);
   const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
-  const prefs = useCall(prefsGet, { scope: "fleet", prefix: "proxy." });
+  const stored = useCall(rewriteGet, {});
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [probe, setProbe] = useState("Счёт для ООО «Ромашка» лежит на internal.example.com");
@@ -108,7 +108,7 @@ export function ProxyRules() {
   const [machine, setMachine] = useState<string | null>(online[0] ?? null);
   const [tested, setTested] = useState<Tested | null>(null);
   const [model, setModel] = useState("");
-  useEffect(() => { if (prefs.data && !rules) setRules((prefs.data.values[PROXY_RULES] as Rule[] | undefined) ?? []); }, [prefs.data, rules]);
+  useEffect(() => { if (stored.data && !rules) setRules(stored.data.rules); }, [stored.data, rules]);
   // вызов модели из архива: записи разговора до его ответа — из истории флота; часть для проверки выбирается чипом
   const [sp] = useSearchParams();
   const ref = callRef(sp.get("talk"), sp.get("seq"));
@@ -134,9 +134,9 @@ export function ProxyRules() {
     setOpen(null);
     setTested(null);
   } });
-  if (prefs.error) return <Failed error={prefs.error} retry={prefs.refetch} />;
+  if (stored.error) return <Failed error={stored.error} retry={stored.refetch} />;
   const list = rules ?? [];
-  const saved = JSON.stringify(prefs.data?.values[PROXY_RULES] ?? []) === JSON.stringify(list);
+  const saved = JSON.stringify(stored.data?.rules ?? []) === JSON.stringify(list);
   const set = (i: number, p: Partial<Rule>) => (setRules(list.map((r, j) => (j === i ? { ...r, ...p } : r))), setTested(null));
   const flaws = list.map(ruleFlaw);
   const test = async () => {
@@ -175,7 +175,7 @@ export function ProxyRules() {
       {admin && (
         <Group>
           <Button variant="default" size="xs" onClick={() => (setRules([...list, newRule()]), setOpen(list.length))}>Добавить правило</Button>
-          <Button size="xs" disabled={saved || flaws.some(Boolean)} onClick={async () => (await act(prefsSet, { scope: "fleet", name: PROXY_RULES, value: list }, "Правила сохранены, машины их перечитают")) && qc.invalidateQueries({ queryKey: ["prefs.get"] })}>Сохранить</Button>
+          <Button size="xs" disabled={saved || flaws.some(Boolean)} onClick={async () => (await act(rewriteSet, { rules: list }, "Правила сохранены, машины их перечитают")) && qc.invalidateQueries({ queryKey: ["rewrite.get"] })}>Сохранить</Button>
           {!saved && <Text size="sm" c="orange">Есть несохранённые правки</Text>}
         </Group>
       )}

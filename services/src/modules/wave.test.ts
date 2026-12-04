@@ -11,6 +11,7 @@ import { blockKey, expiries } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
+import { MIN } from "./obs/obs.ts";
 
 const DAY = 86_400_000;
 afterEach(() => vi.useRealTimers());
@@ -876,7 +877,7 @@ describe("расход: стоимость", () => {
         { k: "2026-11-09", m: "orca/flash", calls: 1, input: 500_000, output: 0, cacheRead: 0, cacheWrite: 0 },
         { k: "2026-11-10", m: "orca/flash", calls: 3, input: 100, output: 0, cacheRead: 0, cacheWrite: 0 },
       ] });
-    await s.ask("prefs.set", { scope: "fleet", name: "prices", value: { "claude-fable": { input: 5, output: 25 } } });
+    await s.ask("prices.set", { prices: { "claude-fable": { input: 5, output: 25 } } });
     const r = (await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-11" })).result as { rows: { key: string; calls: number; input: number; cost?: number }[] };
     expect(r.rows).toEqual([
       { key: "2026-11-09", calls: 3, input: 1_500_000, output: 100_000, cacheRead: 0, cacheWrite: 0, cost: 7.5 },
@@ -919,13 +920,13 @@ describe("наблюдение: оповещение о сбоях", () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid(), CH_URL: "https://ch.example" } });
     await subscribe(s, "kyura1");
     await subscribe(s, "kanya1");
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { to: ["~anya@example.com"] } });
+    await s.ask("alerts.set", { to: ["~anya@example.com"] });
     await s.ask("ledger.add", { what: "host.failed", machine: "server", text: "x" }, "klaptop");
     expect(pushes(s)).toEqual(["kanya11"]);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { off: true } });
+    await s.ask("alerts.set", { off: true });
     await s.ask("ledger.add", { what: "keeper.failed", machine: "server", text: "x" }, "klaptop");
     expect(pushes(s)).toHaveLength(1);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: null });
+    await s.ask("alerts.set", {});
   });
 
 });
@@ -971,7 +972,7 @@ describe("наблюдение: строка только об отказе", ()
   it("12 · отказ — строка: что, кто, слово, причина, путь; отказов набралось — одно оповещение, до порога тихо", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
     await subscribe(s, "kyura1");
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { min: 5 } });
+    await s.ask("alerts.set", { min: 5 });
     const refused = () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1");
     const first = await refused();
     const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
@@ -983,6 +984,20 @@ describe("наблюдение: строка только об отказе", ()
     // та же причина в пределах получаса — молчит
     await refused();
     expect(pushes(s)).toHaveLength(1);
+  });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), эталон «оповещения: умолчание сменили — действует новое»:
+  // запись с одним адресатом порога не замораживает — его каждый раз берёт служба из своего числа MIN
+  it("оповещения: записан только адресат — порог отказов берётся у службы: до MIN отказов тихо, на MIN-м — оповещение адресату", async () => {
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
+    await subscribe(s, "kyura1");
+    await subscribe(s, "kanya1");
+    await s.ask("alerts.set", { to: ["~anya@example.com"] });
+    const refused = () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1");
+    for (let i = 0; i < MIN - 1; i++) await refused();
+    expect(pushes(s)).toHaveLength(0);
+    await refused();
+    expect(pushes(s)).toEqual(["kanya11"]);
   });
 
   // эталон 13 — чьё: код (срок хранения — неделя)

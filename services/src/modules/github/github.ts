@@ -182,11 +182,13 @@ export const github: Module = {
       return { installed: true, url: installUrl(slug) };
     }),
 
-    /** Токен только к этому репозиторию и только на содержимое. */
+    /** Токен только к этому репозиторию из списка флота и только на содержимое. */
     handle(githubToken, async (i, ctx) => {
       if (!REPO.test(i.repo)) throw new Refusal("bad_input", "repo — не вида владелец/имя");
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
+      // токен — только репозиторию из списка флота: допуск приложения GitHub к репозиторию сам его флоту не открывает
+      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Флот → Профили)`);
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
       if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${i.repo}: ${installUrl(app.slug)}`);

@@ -1,6 +1,7 @@
 // План тестов v2, модули машины: отказы словом и ожидаемые ветки, которых не держал ни один тест.
 // Источник свойств — устав («система ловит», graceful shutdown) и код (помечено «чьё: код»).
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -92,7 +93,7 @@ describe("план v2: кусочки", () => {
     extra(kit(home));
     const git: string[] = [];
     st = await stand({ home, modules: [profiles({ git: async (args: string[], o: { cwd: string }) => (git.push(`${o.cwd.split(/[\\/]/).pop()}: ${args.filter((a) => !a.startsWith("-c") && !a.includes("=")).join(" ")}`), { code: 0, out: "" }) })] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": repos } });
+    st.services.handlers["repos.get"] = () => ({ repos: repos });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     return { home, git };
   }
@@ -234,10 +235,11 @@ describe("план v2: правила", () => {
 
   // устав: «прямой запрос к Worker'у не прошёл — отказ словом»
   it("rules.test без rules: правила флота не прочитаны — отказ rules_unavailable", async () => {
-    st = await stand({ modules: [accounts(), proxy()] });
-    st.services.handlers["prefs.get"] = () => {
+    st = await stand({ modules: [accounts(), proxy()], start: false });
+    st.services.handlers["rewrite.get"] = () => {
       throw { word: "offline", message: "службы молчат" };
     };
+    await st.kernel.start();
     expect(await st.request("rules.test", { to: "@laptop", text: "internal.example", scope: "user" })).toMatchObject({ ok: false, error: "rules_unavailable" });
   });
 });
@@ -302,34 +304,95 @@ describe("план v2: сведение кусочков", () => {
     return { home, git };
   };
 
-  // чьё: код — «ключа нет или служба молчит — не значит „репозиториев нет“: клоны не трогаем»; журнал называет причину один раз
+  // чьё: код — «служба отказала или молчит — не значит „репозиториев нет“: клоны не трогаем»; журнал называет причину один раз
   it("список флота не прочитан — сведение пропущено, клон на месте, строка журнала одна на два такта", async () => {
     const { home } = await withRepos(["team/kit"]);
-    st!.services.handlers["prefs.get"] = () => {
+    st!.services.handlers["repos.get"] = () => {
       throw { word: "offline", message: "службы молчат" };
     };
     expect(await st!.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "offline" });
     expect(await st!.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "offline" });
-    const { existsSync } = await import("node:fs");
     expect(existsSync(join(home, "profiles", "team__kit"))).toBe(true);
     expect(st!.journal().filter((l) => l.msg === "sync" && l.word === "offline")).toHaveLength(1);
   });
 
-  // чьё: код
-  it("репозиторий убран из списка флота — последнее отправлено, клон удалён, в списке кусочков его нет", async () => {
-    const { home, git } = await withRepos(["team/old"]);
-    st!.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": [] } });
-    await st!.request("profile.sync", { to: "@laptop" });
-    const { existsSync } = await import("node:fs");
-    expect(git.calls.some((c) => c.args[0] === "push")).toBe(true);
-    expect(existsSync(join(home, "profiles", "team__old"))).toBe(false);
+  /** Настоящий git: клон team/old с отправленным первым коммитом; work — что в клоне осталось неотправленным. Репозитория в списке флота нет. */
+  const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  async function removed(work: (clone: string) => void = () => {}, list: string[] = []) {
+    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
+    const origin = join(mkdtempSync(join(tmpdir(), "sb2-origin-")), "old.git");
+    const clone = join(home, "profiles", "team__old");
+    mkdirSync(join(home, "profiles"), { recursive: true });
+    sh(home, "init", "--bare", origin);
+    sh(home, "clone", origin, clone);
+    mkdirSync(join(clone, "base"));
+    writeFileSync(join(clone, "base", "CLAUDE.md"), "основа");
+    sh(clone, "add", "-A");
+    sh(clone, "commit", "-m", "первый");
+    sh(clone, "push", "-u", "origin", "HEAD");
+    work(clone);
+    st = await stand({ home, modules: [profiles()] });
+    st.services.handlers["repos.get"] = () => ({ repos: list });
+    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
+    const synced = await st.request("profile.sync", { to: "@laptop" });
+    return { clone, repos: (synced.result as { repos: Array<Record<string, unknown>> }).repos, left: () => st!.journal().filter((l) => l.msg === "sync" && l.word === "left") };
+  }
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), эталон «репозиторий убран: клон чистый — снят без токена»
+  it("репозиторий убран из списка флота, в клоне всё отправлено — клон удалён, токен не запрошен, в списке кусочков его нет", async () => {
+    const { clone, repos } = await removed();
+    expect(existsSync(clone)).toBe(false);
+    expect(st!.services.of("github.token")).toHaveLength(0);
+    expect(repos).toEqual([]);
     expect(((await st!.request("profile.list", { to: "@laptop" })).result as { pieces: unknown[] }).pieces).toHaveLength(0);
     expect(st!.journal().some((l) => l.msg === "sync" && String(l.why).includes("клон удалён"))).toBe(true);
   });
 
+  // чьё: дизайн «Служебные записи флота — у своих хозяев», эталон «репозиторий убран: есть работа — клон остался и назван»
+  it("репозиторий убран, в клоне неотправленная правка — клон на диске, токен не запрошен, кусочки сессиям не подключаются, причина и файл — в состоянии клона и в журнале один раз", async () => {
+    const { clone, repos, left } = await removed((c) => writeFileSync(join(c, "base", "note.md"), "не отправлено"));
+    expect(existsSync(join(clone, "base", "note.md"))).toBe(true);
+    expect(st!.services.of("github.token")).toHaveLength(0);
+    expect(repos).toMatchObject([{ repo: "team/old", state: "error", op: "убран из списка", files: ["base/note.md"], error: expect.stringContaining("неотправленных правок 1, локальных коммитов 0") }]);
+    expect(left()).toHaveLength(1);
+    expect(String(left()[0]!.why)).toContain("base/note.md");
+    // второе сведение застаёт то же: клон на месте, второй строки журнала нет
+    await st!.request("profile.sync", { to: "@laptop" });
+    expect(existsSync(clone)).toBe(true);
+    expect(left()).toHaveLength(1);
+    const list = (await st!.request("profile.list", { to: "@laptop" })).result as { pieces: unknown[]; repos: Array<{ repo: string }> };
+    expect(list.pieces).toHaveLength(0);
+    expect(list.repos.map((r) => r.repo)).toEqual(["team/old"]);
+    expect((await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, pieces: ["team/old/base"] } })).ok).toBe(false);
+  });
+
+  it("репозиторий убран, в клоне локальный коммит — клон на диске, коммит читается git log, токен не запрошен, коммит назван в журнале", async () => {
+    const { clone, repos, left } = await removed((c) => {
+      writeFileSync(join(c, "base", "CLAUDE.md"), "основа с правкой");
+      sh(c, "commit", "-am", "локальная правка основы");
+    });
+    expect(sh(clone, "log", "--oneline", "-1")).toContain("локальная правка основы");
+    expect(st!.services.of("github.token")).toHaveLength(0);
+    expect(repos).toMatchObject([{ repo: "team/old", state: "error", op: "убран из списка", error: expect.stringContaining("неотправленных правок 0, локальных коммитов 1") }]);
+    expect(String(left()[0]!.why)).toContain("локальная правка основы");
+  });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» — «отказ или молчание чтения — не пустой список»
+  it("чтение списка флота отказало — клон убранного ранее не тронут: ни удаления, ни токена", async () => {
+    const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
+    mkdirSync(join(home, "profiles", "team__old", ".git"), { recursive: true });
+    st = await stand({ home, modules: [profiles({ git: fakeGit().git as never })] });
+    st.services.handlers["repos.get"] = () => {
+      throw { word: "forbidden", message: "нет" };
+    };
+    expect(await st.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "forbidden" });
+    expect(existsSync(join(home, "profiles", "team__old"))).toBe(true);
+    expect(st.services.of("github.token")).toHaveLength(0);
+  });
+
   it("шаг сведения не прошёл: в profile.list клон в состоянии error с шагом, кусочки клона — ok: false с причиной", async () => {
     await withRepos(["team/kit"], fakeGit({ push: { code: 1, out: "rejected" } }));
-    st!.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    st!.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     await st!.request("profile.sync", { to: "@laptop" });
     const r = (await st!.request("profile.list", { to: "@laptop" })).result as { pieces: Array<{ ok: boolean; why?: string }>; repos: Array<Record<string, unknown>> };
     expect(r.repos).toMatchObject([{ repo: "team/kit", state: "error", op: "git push" }]);
@@ -340,7 +403,7 @@ describe("план v2: сведение кусочков", () => {
   // чьё: код — «сессия записала файл в клон кусочка — сведение сразу»
   it("сессия записала файл в клон своего кусочка — сведение этого клона начато сразу, без такта", async () => {
     const { home, git } = await withRepos(["team/kit"]);
-    st!.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    st!.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     await st!.request("profile.sync", { to: "@laptop" });
     writeFileSync(join(home, "profiles", "team__kit", "base", "CLAUDE.md"), "основа");
     const { proc } = await st!.open("site", { pieces: ["team/kit/base"] });
@@ -408,7 +471,6 @@ describe("план v2: прокси модели", () => {
     st = await stand({ ...(home ? { home } : {}), modules: [accounts(), proxy()] });
     st.services.handlers["keys.value"] = () => ({ value: "sk-real", protocol: "anthropic", base });
     st.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
     // тот же home — сессия уже есть: новый Host поднял её сам
     const s = st.kernel.sessions.get(CS) ?? (await st.open("site", { key: "team-key", model: "m" })).s;
     await until(() => s.state === "idle", "site idle");

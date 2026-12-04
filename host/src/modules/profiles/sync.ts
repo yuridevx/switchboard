@@ -42,6 +42,19 @@ const auth = (token: string) => ({
   GIT_CONFIG_VALUE_0: `Authorization: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
 });
 
+/** Неотправленная работа клона, без сети: files — файлы с незакоммиченной правкой, commits — локальные коммиты, которых нет в ветке сервера,
+ *  какой её помнит клон. Обе пусты — клон можно убрать без потери. */
+export async function unsent(git: Git, clone: string): Promise<{ files: string[]; commits: string[] }> {
+  const lines = async (op: string, args: string[]) => {
+    const r = await git([...NEVER_ASK, ...args], { cwd: clone, env: { GIT_TERMINAL_PROMPT: "0" } });
+    if (r.code !== 0) throw new Stuck(op, r.out.trim());
+    return r.out.split("\n").filter((l) => l.trim());
+  };
+  // строка состояния: две буквы, пробел, путь
+  const files = (await lines("git status", ["status", "--porcelain"])).map((l) => l.slice(3));
+  return { files, commits: await lines("git log", ["log", "--oneline", "@{u}..HEAD"]) };
+}
+
 /** Одно сведение: коммит всего клона, затем общая сеть; нет клона — клон. Идёт слияние — его сводит сессия, клон не трогаем: git add завершил бы слияние с метками. token — запрос к github. */
 export async function syncRepo(git: Git, repo: string, clone: string, machine: string, token: () => Promise<string>, note: (why: string) => void): Promise<RepoState> {
   const run = async (op: string, cwd: string, args: string[], env: Record<string, string> = {}) => {

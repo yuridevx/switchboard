@@ -1,17 +1,12 @@
-// Настройки: свои (область me) и общие записи флота (область fleet). Запись в общие — машины получают кадр «изменилось».
-import { changedWhat, kindOf, memberPref, Refusal } from "@sb/protocol";
+// Настройки: свои (область me). Общие записи флота (область fleet) переехали к хозяевам: область только читается и снимается,
+// пока отставшие машины и шаг агента её дочитывают.
+import { changedWhat, kindOf, Refusal } from "@sb/protocol";
 import type { Ctx, Env, Module } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "prefs";
 const SCHEMA = ["CREATE TABLE IF NOT EXISTS prefs (scope TEXT, name TEXT, value TEXT, PRIMARY KEY (scope, name))"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
-
-/** Общая запись флота глазами соседнего модуля служб: таблица цен, настройка оповещений. Нет — null. */
-export async function fleetPref<T>(env: Env, fleet: string, name: string): Promise<T | null> {
-  const r = await db(env, fleet).first<{ value: string }>("SELECT value FROM prefs WHERE scope = 'fleet' AND name = ?", name);
-  return r ? (JSON.parse(r.value) as T) : null;
-}
 
 /** Область записи: общая или человека. */
 const scopeOf = (scope: "me" | "fleet", ctx: Ctx) => (scope === "fleet" ? "fleet" : ctx.who.person);
@@ -30,10 +25,11 @@ export const prefs: Module = {
 
     async "prefs.set"(i: { scope: "me" | "fleet"; name: string; value?: unknown; patch?: Record<string, unknown> }, ctx) {
       if ((i.value === undefined) === (i.patch === undefined)) throw new Refusal("bad_input", "нужно одно из двух: value или patch");
-      // кто пишет общую запись, говорит договор (memberPref): участнику — имена из его списка, остальное — админу;
-      // админ — человек со своего устройства: сессия идёт с пропуском машины и несёт признак админа её владельца, права записи он ей не даёт
-      if (i.scope === "fleet" && !memberPref(i.name) && !(ctx.who.admin && kindOf(ctx.who.addr) === "device")) {
-        throw new Refusal("forbidden", `общую настройку ${i.name} меняет админ флота со своего устройства`);
+      // общая область закрыта на запись: давно открытая вкладка старой страницы не пишет в старое место молча. Снять запись может админ
+      // со своего устройства: сессия идёт с пропуском машины и несёт признак админа её владельца, права он ей не даёт
+      if (i.scope === "fleet") {
+        if (i.value !== null) throw new Refusal("forbidden", "общие записи флота переехали к своим службам: обновите страницу");
+        if (!(ctx.who.admin && kindOf(ctx.who.addr) === "device")) throw new Refusal("forbidden", `общую запись ${i.name} снимает админ флота со своего устройства`);
       }
       const scope = scopeOf(i.scope, ctx);
       const d = db(ctx.env, ctx.fleet);

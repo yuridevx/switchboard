@@ -8,7 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
-import { confirmDanger, Lamp, personWord, ROW_PARTS, SessionLine, useCall, useMachineName, useMyPrefs, useWide, type RowParts } from "../common.tsx";
+import { confirmDanger, Lamp, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, useWide, type RowParts } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
@@ -102,7 +102,6 @@ export function Work() {
   // последняя сессия, с которой человек работал, и ширина списка — помнит устройство
   const [last, setLast] = useLocal<string>("work.last", "");
   const split = useSplit({ key: "work.listw", initial: LIST_W, min: LIST_MIN, rest: TALK_MIN, cssVar: "--list", label: "Ширина списка" }, !!callsign && wide);
-  const machineName = useMachineName();
   const [editFilters, setEditFilters] = useState(false);
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -116,7 +115,7 @@ export function Work() {
   const board = wide && !callsign && view === "board";
   const rows = useMemo(() => rowsOf(picture, filter, pins, order), [picture.sessions, picture.you, filter, pins.join(), order.join()]);
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
-  const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows, machineName) : groupsOf(picture, rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(picture, rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
   // строки группы деревом: пара — одной строкой, дочерние — под родителем; свёрнутый родитель держит своих потомков в своей строке
   const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested, closed)])), [groups, nested, closed.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = groups.flatMap((g) => (closed.includes(g.project) ? [] : trees.get(g.project)!));
@@ -158,7 +157,7 @@ export function Work() {
       if (!s) return;
       void prefs.save("order", reorder(rows.map((r) => r.callsign), id, before));
       // строка упала в другой проект — меняется документ сессии
-      if (projectOf(picture, s) !== group) void act(sessionUpdate, { to: id, patch: { project: group } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
+      if (projectOf(picture, s) !== group) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
     },
   });
   const pin = (c: string) => prefs.save("pins", pins.includes(c) ? pins.filter((p) => p !== c) : [...pins, c]);

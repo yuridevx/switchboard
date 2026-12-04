@@ -79,7 +79,7 @@ func TestSilentCheckKeepsOldHost(t *testing.T) {
 func TestHashMismatchLeavesNothingOnDisk(t *testing.T) {
 	s := newStand(t)
 	p := s.f.hostPlan(2, "ok", nil)
-	p["host"].(map[string]any)["sha256"] = strings.Repeat("0", 64)
+	s.f.spoil(planPart(p, "host"))
 	s.f.setPlan(p)
 	k := s.start()
 	s.until("сбой в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "sha256") })

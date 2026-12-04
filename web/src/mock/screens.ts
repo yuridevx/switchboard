@@ -2,7 +2,7 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, type AccountKind, type Channel } from "@sb/protocol";
+  type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, type AccountKind, type Channel } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
@@ -55,7 +55,7 @@ export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { nam
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
   /** к каким аккаунтам подключены проекты: «Исследования» — к аккаунту work, остальные берут любой */
   const routes: Array<{ project: string; accounts: string[]; strategy?: boolean }> = [{ project: "research", accounts: ["work@example.com"] }];
-  const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs } = c;
+  const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
   /* ===== Данные в формах договора ===== */
@@ -74,16 +74,16 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       { repo: "example/sb-research", state: "error", op: "clone", error: "нет доступа у приложения GitHub", at: T - 3 * HOUR },
     ],
   };
-  Object.assign(prefs.fleet, {
-    "proxy.rules": [
+  /** правила замены — запись службы rewrite, список целиком */
+  let rules: ProxyRule[] = [
       { name: "Внутренние адреса", on: true, scopes: ["user", "tool_result"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example.com", replacement: "example.com" },
       { name: "Имена клиентов", on: true, scopes: ["user", "assistant", "tool_result"], kind: "regex", unit: "match", action: "replace", pattern: "ООО «[^»]+»", replacement: "ООО «Клиент»" },
       { name: "Номера карт", on: false, scopes: ["user", "tool_result"], kind: "regex", unit: "line", action: "delete", pattern: "\\b\\d{4} \\d{4} \\d{4} \\d{4}\\b", models: ["glm-*"] },
-    ] satisfies ProxyRule[],
-    "profiles.repos": ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research"],
-    prices: { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } },
-    "obs.alerts": { min: 50 },
-  });
+  ];
+  /** записи служб-хозяев: репозитории кусочков — у GitHub, цены — у расхода, оповещения — у наблюдения */
+  let fleetRepos = ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research"];
+  let prices: Prices = { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } };
+  let alerts: AlertPrefs = { min: 50 };
   let bot: { bot: string; on: boolean } = { bot: "switchboard_fleet_bot", on: true };
   const reports: Array<{ at: number; part: string; level: string; msg: string; who: string }> = [{ at: T - 26 * MIN, part: "host", level: "error", msg: "host-profiles: сведение example/sb-research не прошло: нет доступа", who: "@laptop" }];
 
@@ -297,9 +297,17 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     },
 
     /* правила прокси */
+    "repos.get": () => ({ repos: fleetRepos }),
+    "repos.set": (f) => ((fleetRepos = f.repos as string[]), {}),
+    "prices.get": () => ({ prices }),
+    "prices.set": (f) => ((prices = f.prices as Prices), {}),
+    "alerts.get": () => ({ set: alerts, defaults: { min: 50, offline: 10 } }),
+    "alerts.set": ({ type: _t, id: _i, ...set }) => ((alerts = set as AlertPrefs), {}),
+    "rewrite.get": () => ({ rules }),
+    "rewrite.set": (f) => ((rules = f.rules as ProxyRule[]), {}),
     "rules.test": (f) => {
       c.mach(f);
-      return applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? (prefs.fleet["proxy.rules"] as ProxyRule[]), f.scope ?? "user", f.model ?? "");
+      return applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? rules, f.scope ?? "user", f.model ?? "");
     },
 
     /* связь с людьми */

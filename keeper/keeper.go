@@ -23,7 +23,7 @@ import (
 
 // Options — пределы; ноль — как в работе.
 type Options struct {
-	Stop       time.Duration // выход Host после «закрой ввод» и после «убей», npm ci сборки, проверка нового файла keeper
+	Stop       time.Duration // выход Host после «закрой ввод» и после «убей», проверка нового файла keeper
 	Check      time.Duration // ответ проверки новой сборки Host (--check) до остановки прежней
 	PlanWait   time.Duration // ответ флота на вопрос о плане
 	Ping       time.Duration // ping соединения; нет ответа к следующему — соединение мёртвое
@@ -117,9 +117,6 @@ func (t target) same(o target) bool {
 // hostTarget — часть host плана: у плана с частями — его часть host (false — план её не называет), иначе — сборка плана. Программы — по
 // имени: порядок в плане смены части не значит.
 func (p plan) hostTarget() (target, bool) {
-	if !p.parted() {
-		return target{build: p.Build, file: &p.Host}, true
-	}
 	part := p.part(wire.WireMachinePartHost)
 	if part == nil {
 		return target{}, false
@@ -323,10 +320,18 @@ func (k *Keeper) execute(p plan) bool {
 	if k.run(p) {
 		return true
 	}
-	if k.ctx.Err() == nil {
+	// план без частей не исполнялся: что держит папки, он не называет — чистки по нему нет
+	if k.ctx.Err() == nil && p.parted() {
 		k.prune(p)
 	}
 	return false
+}
+
+// savePlan — план на диск без ссылок: они живут час.
+func (k *Keeper) savePlan(p plan) error {
+	p.Host.URL, p.Keeper.URL = "", ""
+	b, _ := json.Marshal(p)
+	return files.Write(filepath.Join(k.home, "plan.json"), b)
 }
 
 // run — исполнение плана без чистки; true — keeper подменил себя.
@@ -337,11 +342,12 @@ func (k *Keeper) run(p plan) bool {
 			k.selfWhy, k.selfWaits = "", false // план свой файл Keeper не называет: исход прежнего плана к нему не относится
 		}
 	})
-	saved := p
-	saved.Host.URL, saved.Keeper.URL = "", ""
-	b, _ := json.Marshal(saved)
-	if err := files.Write(filepath.Join(k.home, "plan.json"), b); err != nil {
-		k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
+	// план без частей этот Keeper не исполняет: на диске остаётся прежний, рабочий — его и поднимет перезапуск. Такой план уходит
+	// на диск только вместе с подменой на Keeper его сборки (ниже)
+	if p.parted() {
+		if err := k.savePlan(p); err != nil {
+			k.fault("plan", "why", "plan.json не записан — после перезапуска keeper исполнит прежний: "+err.Error())
+		}
 	}
 	kv := []any{"build", p.Build}
 	if p.Rev != 0 {
@@ -353,7 +359,7 @@ func (k *Keeper) run(p plan) bool {
 	k.note("plan", kv...)
 	t, hasHost := p.hostTarget()
 	if kp := p.part(wire.WireMachinePartKeeper); kp != nil {
-		if k.selfUpdate(int(kp.Build), planFile{Sha256: kp.Sha256, ask: true}) {
+		if k.selfUpdate(int(kp.Build), planFile{Sha256: kp.Sha256, ask: true}, nil) {
 			return true
 		}
 		stood := false
@@ -378,8 +384,28 @@ func (k *Keeper) run(p plan) bool {
 	if k.ctx.Err() != nil {
 		return false
 	}
-	if !p.parted() && k.selfUpdate(p.Build, p.Keeper) {
-		return true
+	if !p.parted() {
+		// план без частей — сборка прежнего вида: её исполняет её же Keeper. Этот подменяет себя им; остальное не трогает.
+		// План встаёт на диск, когда файл того Keeper проверен: он стартует с ним; подмена не вышла — на диске прежний план
+		if k.selfUpdate(p.Build, p.Keeper, func() error { return k.savePlan(p) }) {
+			return true
+		}
+		if p.Keeper.Sha256 != "" && p.Keeper.Sha256 == k.selfSha {
+			// переход: прежний Keeper исполнил этот план и подменил себя этим файлом — план исполнен, отказа нет.
+			// Части поставит план с частями: его этот Keeper спрашивает у флота сам
+			k.note("plan_bridge", "build", p.Build, "why", "план без частей принёс этот файл Keeper — жду план с частями")
+			return false
+		}
+		why := "план без частей: Keeper этой сборки исполняет только планы с частями — части машины не тронуты"
+		k.locked(func() {
+			if k.selfWhy != "" && !k.selfWaits {
+				// Keeper сборок до команды check новым файлом не встаёт: возврат на такую сборку этим путём невозможен
+				why += "; свой файл на Keeper этой сборки не подменён (" + k.selfWhy + ") — Keeper без команды check так не ставится, возврат на такую сборку невозможен"
+			}
+		})
+		k.fault("plan_old", "build", p.Build, "why", why)
+		k.ledger("host.failed", fmt.Sprintf("сборка %d — %s", p.Build, why), map[string]any{"build": p.Build})
+		return false
 	}
 	// остальное встало; Host этой цели запущен: уже сказал «готов» — ревизия исполнена, ещё нет — её назовёт его «готов» (said).
 	// Решается под одним захватом: «готов» мог прийти после ответа applyHost
@@ -646,7 +672,7 @@ func (k *Keeper) startHost(t target, dir string, progs map[string]string, raised
 	for _, n := range t.needs {
 		args = append(args, "--program", n.Name+","+n.Version+","+progs[n.Name])
 	}
-	args = append(args, "--", k.node(progs), filepath.Join(dir, "src", "main.ts"))
+	args = append(args, "--", progs[wire.WireProgramNameNode], filepath.Join(dir, "src", "main.ts"))
 	rec, err := spawnHolder(args, k.hostEnv(build, progs), k.o.HolderWait)
 	if err != nil {
 		return nil, fmt.Errorf("запуск: %w", err)

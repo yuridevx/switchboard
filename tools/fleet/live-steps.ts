@@ -3,7 +3,7 @@
 // числа Host в наблюдении, кусочки с другой машины. Сессии открываются на ключе флота (SB2_KEY) и убираются обвязкой.
 // Части (SB2_PART): one — шаги на своей машине; far — шаги, которым нужна вторая машина (идут в одной очереди с перезапуском её Host);
 // rule — только правило прокси: так оно идёт на любом харнесе.
-import { PROXY_RULES, type InRecord, type TalkRecord } from "@sb/protocol";
+import { type InRecord, type TalkRecord } from "@sb/protocol";
 import { check, lacks } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
@@ -94,11 +94,11 @@ await check(async (t: any) => {
   /* Правило прокси: текст запроса к модели правится по правилу флота. Шаг — фича сьюта движка (Ф15): харнес — ключ пробной сессии (SB2_KEY);
      часть rule — он один, без остальных сценариев (они пишут инструментами Claude Code) */
   await stepRule("правило прокси: слово в запросе к модели заменено по правилу флота; срабатывание — в строке вызова журнала машины", async () => {
-    const rules = ((await t.must("prefs.get", { scope: "fleet", prefix: PROXY_RULES })).values[PROXY_RULES] ?? []) as unknown[];
+    const rules = (await t.must("rewrite.get", {})).rules as unknown[];
     const mark = "SB2MARK" + tag.toUpperCase(), word = "заменено-" + tag;
     // правила флота — общее: прежний список возвращает уборка, чем бы шаг ни кончился
-    t.defer(`правило прокси live-${tag}`, (go: any) => go("prefs.set", { scope: "fleet", name: PROXY_RULES, value: rules }));
-    await t.must("prefs.set", { scope: "fleet", name: PROXY_RULES, value: [...rules, { name: "live-" + tag, scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: mark, replacement: word }] });
+    t.defer(`правило прокси live-${tag}`, (go: any) => go("rewrite.set", { rules }));
+    await t.must("rewrite.set", { rules: [...rules, { name: "live-" + tag, scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: mark, replacement: word }] });
     await t.wait("машина прочла правило", async () => (await t.must("rules.test", { to: "@" + machine, text: mark })).after === word);
     // сессии сказано повторить метку; модель видит запрос после правила — и повторяет уже замену
     const s = await t.session({ name: "rule", prompt: script(say("слово: " + mark)) });

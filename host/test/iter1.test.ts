@@ -86,7 +86,8 @@ describe("ядро: открытие и документ", () => {
     expect(r.result).toMatchObject({ later: ["cwd"] });
     expect((r.result as any).now.sort()).toEqual(["fast", "model", "style", "thinking", "title"]);
     expect(first.calls.find((c) => c.name === "applyFlagSettings")!.args[0]).toEqual({ fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false });
-    expect(first.calls.find((c) => c.name === "renameSession")!.args[0]).toBe("Новый заголовок");
+    // имя живёт в документе и записи сессии: в разговор харнеса оно не пишется
+    expect(first.calls.some((c) => c.name === "renameSession")).toBe(false);
     expect(s.row().title).toBe("Новый заголовок");
     await until(() => st!.sdk.of(CS).length === 2 && s.state === "idle", "перезапуск с новой папкой");
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
@@ -435,14 +436,15 @@ describe("machine, proxy, profiles", () => {
   });
 
   it("правила прокси проверяются на тексте движком Host: текст после правил, срабатывания, ошибки правил; без rules — правила флота", async () => {
-    st = await stand({ modules: [proxy()] });
+    st = await stand({ modules: [proxy()], start: false });
     const domain = { name: "домен", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example", replacement: "example" };
     const broken = { name: "плохое", scopes: ["user"], kind: "regex", unit: "match", action: "delete", pattern: "(" };
+    st.services.handlers["rewrite.get"] = () => ({ rules: [{ ...domain, replacement: "fleet" }] });
+    await st.kernel.start();
     const r = (await st.request("rules.test", { to: "@laptop", text: "пиши на internal.example и foo", rules: [domain, broken] })).result as any;
     expect(r.after).toBe("пиши на example и foo");
     expect(r.hits).toEqual({ домен: 1 });
     expect(Object.keys(r.flaws)).toEqual(["плохое"]);
-    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [{ ...domain, replacement: "fleet" }] } });
     const fleet = (await st.request("rules.test", { to: "@laptop", text: "internal.example", scope: "user" })).result as any;
     expect(fleet.after).toBe("fleet");
     // правило прежней формы страницы — без scopes и kind — движок называет негодным: форма одна
@@ -459,9 +461,7 @@ describe("machine, proxy, profiles", () => {
       writeFileSync(join(piece, "notes.txt"), "файл, который Claude не подключит");
     }
     st = await stand({ home, modules: [profiles({ git: async () => ({ code: 0, out: "" }) })] });
-    st.services.handlers["prefs.get"] = () => ({ values: {} });
-    expect(await st.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "no_repos" });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     const synced = (await st.request("profile.sync", { to: "@laptop" })).result as any;
     expect(synced.repos).toMatchObject([{ repo: "team/kit", state: "ok" }]);
@@ -487,7 +487,7 @@ describe("machine, proxy, profiles", () => {
       return { code: 0, out: args.includes("rev-parse") ? (o.cwd.endsWith("team__kit") ? head : "x") : "" };
     };
     st = await stand({ home, modules: [profiles({ git })] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit", "team/other"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit", "team/other"] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, pieces: ["team/kit/base"] } });
     await st.request("session.open", { to: "@laptop", spec: { name: "far", cwd: st.dir, pieces: ["team/other/base"] } });

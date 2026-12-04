@@ -96,9 +96,9 @@ describe("вход служб", () => {
   it("обработчик бросил ошибку — module_failed; следующий запрос модуля обслужен", async () => {
     const s = stand();
     s.state.broadcastFails = true;
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "names", value: { a: 1 } })).toMatchObject({ ok: false, error: "module_failed" });
+    expect(await s.ask("repos.set", { repos: ["team/roles"] })).toMatchObject({ ok: false, error: "module_failed" });
     s.state.broadcastFails = false;
-    expect(await s.ask("prefs.get", { scope: "fleet" })).toMatchObject({ ok: true });
+    expect(await s.ask("repos.get")).toMatchObject({ ok: true });
   });
 
   it("строка наблюдения — только об отказе, со словом и отрезками; удачный запрос и сами запросы наблюдения не пишутся", async () => {
@@ -115,9 +115,9 @@ describe("вход служб", () => {
 
   it("два флота в одной выкладке не видят записей друг друга", async () => {
     const a = stand(newFleet()), b = stand(newFleet());
-    await a.ask("prefs.set", { scope: "fleet", name: "projects", value: { site: 1 } });
-    expect(((await a.ask("prefs.get", { scope: "fleet" })).result as { values: object }).values).toEqual({ projects: { site: 1 } });
-    expect(((await b.ask("prefs.get", { scope: "fleet" })).result as { values: object }).values).toEqual({});
+    await a.ask("repos.set", { repos: ["team/site"] });
+    expect((await a.ask("repos.get")).result).toEqual({ repos: ["team/site"] });
+    expect((await b.ask("repos.get")).result).toEqual({ repos: [] });
   });
 
   it("соединения /f и /m уходят в платформу как есть; /health отвечает", async () => {

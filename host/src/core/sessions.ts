@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель и пара — здесь.
-import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
+import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, sessionName, sessionRemove, sessionStart, sessionStop, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import { FLAGS } from "./flags.ts";
@@ -179,16 +179,17 @@ export function coreModule(k: Kernel): Module {
       return { callsign: s.callsign, ...(wing ? { wing } : {}) };
     },
 
-    async "session.update"({ to, patch: given, pair }: { to: string; patch: SpecPatch & { wing?: string | null; parent?: string | null }; pair?: boolean }, ctx) {
+    async "session.update"({ to, patch: given, pair }: { to: string; patch: SpecEdit; pair?: boolean }, ctx) {
       const s = session(to);
       const view = s.facade(self);
-      // wing: null — снять ведомого, parent: null — снять родителя; в документ null не идёт
-      const dropWing = given.wing === null;
-      const dropParent = given.parent === null;
+      // null — снять поле: в документ null не идёт, ключ из него уходит
+      const dropped = Object.keys(given).filter((key) => (given as Record<string, unknown>)[key] === null);
+      const dropWing = dropped.includes("wing");
+      const dropParent = dropped.includes("parent");
       // ведомый без ведущего — не пара: её снимает ведущий, вместе с сессией ведомого
       if (dropParent && [...k.sessions.values()].some((x) => x.rec.spec.wing === to)) throw new Refusal("pair_inside", `${to} — ведомый: пару снимает ведущий, patch { wing: null }`);
       const patch = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null)) as SpecPatch;
-      const keys = Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined);
+      const keys = [...Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined), ...dropped];
       await k.checkSpec(patch as Record<string, unknown>, s);
       const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
       // провайдер другого харнеса — перевод разговора: прежний харнес снимается, новый начинает свой разговор с историей вложением.
@@ -211,18 +212,14 @@ export function coreModule(k: Kernel): Module {
         if (e instanceof Refusal) throw e;
         throw new Refusal("sdk_error", `${to}: ${tuned.join(", ")} — ${(e as Error).message}`);
       }));
-      if (patch.title !== undefined) {
-        // заголовок живёт в файле разговора: файла ещё нет — он встанет с первым процессом
-        await sdk(view, "renameSession", patch.title).catch((e: unknown) => ctx.log.warn("title", { callsign: to, why: (e as Error).message }));
-      }
+      // имя, данное человеком, живёт только в документе сессии (spec.title) и в разговор харнеса не пишется: снятое имя (title: null)
+      // уходит из документа, и заголовок снова даёт харнес — прежнему имени вернуться неоткуда
       const before = { spec: s.rec.spec, cwd: s.rec.cwd };
       s.rec.spec = { ...s.rec.spec, ...patch };
       s.rec.cwd = cwd;
-      if (dropParent) {
-        // итоги ходов и вести прежнему родителю больше не идут: их шлют по этому ключу
-        const { parent: _was, ...left } = s.rec.spec;
-        s.rec.spec = left;
-      }
+      // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу.
+      // Ведомый уходит ниже, вместе со своей сессией
+      s.rec.spec = Object.fromEntries(Object.entries(s.rec.spec).filter(([key]) => key === "wing" || !dropped.includes(key))) as Spec;
       if (dropWing && s.rec.spec.wing) {
         await toWing(sessionRemove, s.rec.spec.wing, ctx);
         const { wing: _gone, ...left } = s.rec.spec;
@@ -254,6 +251,11 @@ export function coreModule(k: Kernel): Module {
       }
       if (!applied) {
         for (const key of tuned) later.add(key);
+        quiet(s.restart());
+      }
+      // снятый стиль живой процесс держит до конца: стиль по умолчанию встанет с новым процессом
+      if (dropped.includes("style") && before.spec.style && alive) {
+        later.add("style");
         quiet(s.restart());
       }
       if (moved) await s.adopt(moved.text, moved.was, ctx.from);

@@ -4,7 +4,7 @@ import { Table, Text, TextInput, useMantineColorScheme } from "@mantine/core";
 import { IconMoon, IconSearch, IconSun } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
-import { personWord, STATE_WORD, useCall, useLabels } from "../common.tsx";
+import { personWord, STATE_WORD, useCall } from "../common.tsx";
 import { projectOf } from "../lib/work.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { linkWord } from "./link.ts";
@@ -26,7 +26,6 @@ export function findIn<T extends { label: string; about?: string; words: string[
 export function Find() {
   const go = useNavigate();
   const picture = useFleet();
-  const labels = useLabels();
   const projects = useCall(peopleList, {});
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const [q, setQ] = useState("");
@@ -39,14 +38,14 @@ export function Find() {
       ...Object.values(picture.sessions).map((s) => {
         const project = names[projectOf(picture, s)];
         return {
-          id: "s:" + s.callsign, label: labels.of(s.callsign) ?? s.title ?? s.spec.name,
+          id: "s:" + s.callsign, label: s.title ?? s.spec.name,
           about: `${s.callsign} · ${picture.machines[machineOfCall(s.callsign)]?.online === false ? "нет связи, последнее известное" : STATE_WORD[s.state]} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
           // находится по папке, проекту и по обращению, которое сессия разбирает (вид и ключ инцидента)
           words: [s.spec.cwd, project ?? "", s.spec.name],
           run: to(`/work/${s.callsign}`),
         };
       }),
-      ...Object.values(picture.machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${labels.of("@" + m.name) ?? m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
+      ...Object.values(picture.machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
       ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: [], run: to(path) })),
       { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
       { id: "a:accounts", label: "Аккаунты: режимы каналов и порядок траты", words: [], run: to("/fleet/accounts") },
@@ -58,7 +57,7 @@ export function Find() {
       { id: "a:keys", label: "Клавиши", about: "?", words: ["горячие"], run: to("/keys") },
       { id: "a:theme", label: colorScheme === "dark" ? "Светлая тема" : "Тёмная тема", words: ["тема"], run: () => setColorScheme(colorScheme === "dark" ? "light" : "dark") },
     ];
-  }, [picture.sessions, picture.machines, colorScheme, labels, projects.data]);
+  }, [picture.sessions, picture.machines, colorScheme, projects.data]);
   const found = findIn(items, q).slice(0, 30);
   const pick = Math.min(at, Math.max(found.length - 1, 0));
   return (

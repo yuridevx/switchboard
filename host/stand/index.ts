@@ -101,7 +101,7 @@ const offSchema: string[] = [];
 /** Обычный ответ служб пустого флота на запросы, которые модули шлют сами по себе, — в одном месте; тест переопределяет своё в handlers. */
 const EMPTY_FLEET: Record<string, (f: Frame) => unknown> = {
   "reach.send": () => ({ online: false, devices: [] }),
-  "prefs.get": () => ({ values: {} }),
+  "rewrite.get": () => ({ rules: [] }),
 };
 
 /** Поддельные службы: POST /call. Отвечают, как настоящие: имя не из договора — отказ unknown_request, ввод не по схеме — bad_input,
@@ -162,8 +162,6 @@ export type StandOptions = {
   sdkVersion?: string;
   /** файл agy на машине; по умолчанию — файл стенда */
   agy?: () => string | undefined;
-  /** исход скачивания файла agy; по умолчанию ждать нечего */
-  agyFetched?: () => Promise<void>;
   config?: Record<string, unknown>;
   /** стартовать сразу; по умолчанию да */
   start?: boolean;
@@ -274,7 +272,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), agyFetched: o.agyFetched, holders: api, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), holders: api, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;

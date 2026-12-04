@@ -23,7 +23,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } from "@sb/protocol";
-import { dev, fleetEnv, pass } from "../dev.mjs";
+import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
 import { said, say, tool, turn as script } from "./turn.mjs";
@@ -43,8 +43,8 @@ export function pageError(e, url) {
 }
 export const launchBrowser =() => chromium.launch({ channel: process.platform === "win32" ? undefined : "chrome" });
 
-/** Флот в коробке: его адрес — этот компьютер. Проверка, которая меняет сам флот (несёт на него сборку), идёт только на таком. */
-export const local = () => /^http:\/\/127\.0\.0\.1[:/]/.test(fleetEnv.SB2_BASE ?? "");
+/** Флот в коробке: проверка, которая меняет сам флот (несёт на него сборку), идёт только на таком. */
+export { local };
 
 /** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. */
 export const newTag = () => crypto.randomBytes(3).toString("hex");

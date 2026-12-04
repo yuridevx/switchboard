@@ -178,15 +178,17 @@ describe("мок флота", () => {
     expect(was.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site"]);
     expect(now.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site", "infra"]);
   });
-  it("записи видны сразу: документ сессии, проект человека, настройка заплаткой, приглашение и отзыв, сборка", async () => {
+  it("записи видны сразу: документ сессии, проект человека, общая область настроек закрыта, приглашение и отзыв, сборка", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     await api.call(sessionUpdate, { to: "site@laptop", patch: { effort: "low" } });
     expect(m.state.sessions["site@laptop"].spec.effort).toBe("low");
     await api.call(peopleSet, { person: "~oleg@example.com", projects: ["infra", "site"] });
     expect((await api.call(peopleList, {})).projects.find((p) => p.id === "site")!.members).toContain("~oleg@example.com");
-    await api.call(prefsSet, { scope: "fleet", name: "labels", patch: { "docs@laptop": "Документация", "site@laptop": null } });
-    expect((await api.call(prefsGet, { scope: "fleet", prefix: "labels" })).values.labels).toEqual({ "docs@laptop": "Документация" });
+    // общая область настроек закрыта на запись, как у служб: запись в ней только снимается
+    await expect(api.call(prefsSet, { scope: "fleet", name: "labels", patch: { "docs@laptop": "Документация" } })).rejects.toThrow(/forbidden/);
+    await api.call(prefsSet, { scope: "fleet", name: "labels", value: null });
+    expect((await api.call(prefsGet, { scope: "fleet" })).values).toEqual({});
     const inv = await api.call(invite, { addr: "tablet~yuri@example.com" });
     expect((await api.call(passes, {})).passes[0]).toMatchObject({ kid: inv.kid, wait: true });
     await api.call(revoke, { kid: inv.kid });

@@ -98,14 +98,15 @@ describe("shell", () => {
 describe("proxy", () => {
   it("правила не прочитаны — запрос к провайдеру не уходит; прочитаны — тело после правил, ключ флота вместо слова fleet", async () => {
     const provider = await server(() => ({ body: JSON.stringify({ id: "msg_1", type: "message" }) }));
-    st = await stand({ modules: [accounts(), proxy()] });
+    st = await stand({ modules: [accounts(), proxy()], start: false });
     st.services.handlers["keys.value"] = () => ({ value: "sk-real", protocol: "anthropic", base: provider.url });
     st.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
     let rulesOk = false;
-    st.services.handlers["prefs.get"] = () => {
+    st.services.handlers["rewrite.get"] = () => {
       if (!rulesOk) throw { word: "offline", message: "службы молчат" };
-      return { values: { "proxy.rules": [{ name: "тайна", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example", replacement: "example" }] } };
+      return { rules: [{ name: "тайна", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example", replacement: "example" }] };
     };
+    await st.kernel.start();
     const { s, q } = await st.open("site", { key: "team-key", model: "m" });
     const base = (q.options as any).env.ANTHROPIC_BASE_URL as string;
     expect(base).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -126,6 +127,62 @@ describe("proxy", () => {
     expect(JSON.parse(provider.seen[0]!.body.toString("utf8")).messages[0].content).toBe("зайди на example");
   });
 
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила читаются у службы rewrite;
+  // факт: кадры «изменилось» за время обрыва не догоняются — правила перечитываются с каждой принятой связью (устав: без слепков)
+  it("правила — у службы rewrite: кадр «изменилось» вида rewrite и заново принятая связь перечитывают их, чужой вид — нет; чтение не ответило — правила прежние, причина в журнале", async () => {
+    const provider = await server(() => ({ body: JSON.stringify({ id: "msg_1", type: "message" }) }));
+    st = await stand({ modules: [accounts(), proxy()], start: false });
+    const s0 = st;
+    s0.services.handlers["keys.value"] = () => ({ value: "sk-real", protocol: "anthropic", base: provider.url });
+    s0.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
+    const rule = (replacement: string) => ({ name: "тайна", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example", replacement });
+    let now: (() => unknown) = () => ({ rules: [rule("первое")] });
+    s0.services.handlers["rewrite.get"] = () => now();
+    await s0.kernel.start();
+    const { s, q } = await s0.open("site", { key: "team-key", model: "m" });
+    const base = (q.options as any).env.ANTHROPIC_BASE_URL as string;
+    const asked = () => s0.services.of("rewrite.get").length;
+    /** Что дошло до провайдера после правил. */
+    const sent = async () => {
+      const r = await fetch(`${base}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": secretOf(s0, s.rec.sessionId), "x-claude-code-session-id": s.rec.sessionId }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "internal.example" }] }) });
+      expect(r.status).toBe(200);
+      return JSON.parse(provider.seen.at(-1)!.body.toString("utf8")).messages[0].content as string;
+    };
+    /** Событие и чтение правил, которое оно вызвало. */
+    const reread = async (kick: () => void) => {
+      const was = asked();
+      kick();
+      await until(() => asked() > was, "правила перечитаны");
+    };
+    // связь принята на старте — правила прочитаны до первого вызова модели
+    await until(() => asked() === 1, "правила прочитаны на старте");
+    expect(await sent()).toBe("первое");
+    expect(asked()).toBe(1);
+    now = () => ({ rules: [rule("второе")] });
+    // чужой вид правила не перечитывает
+    s0.link.deliver({ type: "changed", what: "keys" });
+    expect(await sent()).toBe("первое");
+    await reread(() => s0.link.deliver({ type: "changed", what: "rewrite" }));
+    expect(await sent()).toBe("второе");
+    // правило сменили при оборванной связи: кадра не было, связь принята — правила новые
+    s0.link.drop();
+    now = () => ({ rules: [rule("третье")] });
+    await reread(() => s0.link.open());
+    expect(await sent()).toBe("третье");
+    // служба не ответила: правила прежние, в журнале причина
+    now = () => {
+      throw { word: "offline", message: "службы молчат" };
+    };
+    await reread(() => s0.link.deliver({ type: "changed", what: "rewrite" }));
+    expect(await sent()).toBe("третье");
+    expect(s0.journal().filter((l) => l.msg === "rule")).toMatchObject([{ word: "rules_unavailable", why: expect.stringContaining("rewrite.get: offline") }]);
+    // негодная регулярка при верной форме: правило названо в журнале и не применяется, соседнее работает
+    now = () => ({ rules: [{ ...rule("x"), name: "плохое", kind: "regex", pattern: "(" }, rule("четвёртое")] });
+    await reread(() => s0.link.deliver({ type: "changed", what: "rewrite" }));
+    expect(await sent()).toBe("четвёртое");
+    expect(s0.journal().filter((l) => l.msg === "rule").at(-1)).toMatchObject({ word: "bad_rule", why: expect.stringContaining("плохое") });
+  });
+
   const DOMAIN = { name: "домен", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "example.com", replacement: "***" };
   const post = (url: string, body: string, headers: Record<string, string> = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer stub", ...headers }, body });
   const calls = () => st!.journal().filter((l) => l.msg === "call") as any[];
@@ -136,11 +193,12 @@ describe("proxy", () => {
     const provider = await server(() => ({ body: JSON.stringify({ ok: true }) }));
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     seed(home, "host-accounts", { machine: { accounts: { "g1@example.com": { ok: true, kind: "gemini", limits: {} } } } });
-    st = await stand({ home, modules: [accounts(), proxy()] });
+    st = await stand({ home, modules: [accounts(), proxy()], start: false });
     st.services.handlers["keys.list"] = () => ({ keys: [{ name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
     st.services.handlers["keys.value"] = (f: any) => ({ value: "sk-real", protocol: f.name === "team-key" ? "anthropic" : "gemini", base: provider.url });
     st.services.handlers["keys.models"] = () => ({ models: [{ id: "m" }] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": rules } });
+    st.services.handlers["rewrite.get"] = () => ({ rules });
+    await st.kernel.start();
     const { s, q } = await st.open("site", { key: "team-key", model: "m" });
     await st.open("agent", { key: "gemini", model: "m" });
     const args = st.agy("agent@laptop").args;
@@ -278,7 +336,7 @@ describe("profiles", () => {
     writeFileSync(join(piece, "skills", "deploy", "SKILL.md"), "---\nname: deploy\ndescription: выкладка\n---\nтекст");
     writeFileSync(join(piece, "settings.json"), JSON.stringify({ env: { TEAM: "kit" }, outputStyle: "kit:short" }));
     st = await stand({ home, modules: [profiles({ git: async () => ({ code: 0, out: "" }) })] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     const { q } = await st.open("site", { pieces: ["team/kit/base"] });
     const opts = q.options as any;
     expect(opts.plugins).toEqual([{ type: "local", path: piece }]);
@@ -306,7 +364,7 @@ describe("profiles", () => {
     };
     st = await stand({ home, modules: [profiles({ git })], start: false });
     const s = st;
-    s.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    s.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     s.services.handlers["github.token"] = () => ({ token: "t", expires: s.clock.now() + 3600_000 });
     await s.kernel.start();
     const next = async (kick: () => void) => {
@@ -329,17 +387,17 @@ describe("profiles", () => {
   });
 
   // эталон 17 — чьё: код; обрыв связи — факт: кадры «изменилось» за время обрыва не догоняются
-  it("17 · список репозиториев читается, когда связь с флотом принята, и по кадру «изменилось»: сведения подряд — запрос настроек один; кадр — второй; связь оборвалась и вернулась — третий", async () => {
+  it("17 · список репозиториев читается, когда связь с флотом принята, и по кадру «изменилось»: сведения подряд — запрос списка один; кадр — второй; связь оборвалась и вернулась — третий", async () => {
     const k = await kit();
     for (let i = 0; i < 60; i++) await k.minute();
-    expect(k.asked("prefs.get")).toBe(1);
-    await k.next(() => k.s.link.deliver({ type: "changed", what: "pref/profiles.repos" }));
-    expect(k.asked("prefs.get")).toBe(2);
-    // чужая настройка список не перечитывает
+    expect(k.asked("repos.get")).toBe(1);
+    await k.next(() => k.s.link.deliver({ type: "changed", what: "repos" }));
+    expect(k.asked("repos.get")).toBe(2);
+    // кадр о чужой записи список не перечитывает
     k.s.link.deliver({ type: "changed", what: "pref/names" });
     await k.minute();
-    expect(k.asked("prefs.get")).toBe(2);
+    expect(k.asked("repos.get")).toBe(2);
     await k.next(() => (k.s.link.drop(), k.s.link.open()));
-    expect(k.asked("prefs.get")).toBe(3);
+    expect(k.asked("repos.get")).toBe(3);
   });
 });

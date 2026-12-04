@@ -11,7 +11,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import { create } from "zustand";
 import { act, api } from "../api.ts";
 import { fold } from "../chat/fold.ts";
-import { Failed, modelWord, useCall, useLabels, useMachineName, useWide } from "../common.tsx";
+import { Failed, modelWord, useCall, useWide } from "../common.tsx";
 import { ago, byDay, bytesWord, day, hhmm, kilo, nPoints, nSessions } from "../lib/time.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { type FeedEnv, FeedEnvProvider, Rows } from "../session/Feed.tsx";
@@ -59,9 +59,9 @@ export function runsOfRecord<R extends { key: string }>(rows: R[], places: reado
 }
 
 /** Сводка архива от службы: всего и по машинам; машины с пустым архивом не показываются. */
-export function statsLines(st: OutputOf<typeof pointsStats>, nameOf: (m: string) => string = (m) => m): { total: string; machines: Array<{ machine: string; line: string }> } {
+export function statsLines(st: OutputOf<typeof pointsStats>): { total: string; machines: Array<{ machine: string; line: string }> } {
   const line = (x: { sessions: number; points: number; bytes: number }) => `${nSessions(x.sessions)} · ${nPoints(x.points)}${x.bytes ? ` · ${bytesWord(x.bytes)}` : ""}`;
-  return { total: line(st), machines: st.machines.filter((m) => m.sessions > 0).sort((a, b) => b.bytes - a.bytes).map((m) => ({ machine: m.machine, line: `${nameOf(m.machine)}: ${line(m)}` })) };
+  return { total: line(st), machines: st.machines.filter((m) => m.sessions > 0).sort((a, b) => b.bytes - a.bytes).map((m) => ({ machine: m.machine, line: `${m.machine}: ${line(m)}` })) };
 }
 
 /** Найденное в открытом разговоре: слово подсвечено; лента прокручена к найденной записи, а если её нет в ленте — к первому попаданию слова. */
@@ -188,7 +188,6 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const qc = useQueryClient();
   const wide = useWide();
   const you = useFleet((f) => f.you);
-  const nameOf = useMachineName();
   // точки разговора — у архива; у разговора сессии без архива ответ пуст
   const points = useQuery({ queryKey: [pointsList.name, { talk }], queryFn: () => api.call(pointsList, { talk }) });
   const s = points.data?.sessions[0];
@@ -206,8 +205,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   // записи разговора → строки: свёртка у страницы одна, та же, что у живой сессии
   const view = useMemo(() => fold(events), [events]);
   // лента только читается: кто смотрит и имена людям — как у живой сессии, действий с сессией нет
-  const labels = useLabels();
-  const env = useMemo<FeedEnv>(() => ({ canAct: false, me: you?.person, name: labels.name }), [you?.person, labels.name]);
+  const env = useMemo<FeedEnv>(() => ({ canAct: false, me: you?.person }), [you?.person]);
   const feed = useRef<HTMLDivElement>(null);
   useHits(feed, q, history.reached ? events.length : 0);
   const list = points.data?.points ?? [];
@@ -298,7 +296,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         title={!dialog ? "" : dialog.kind === "calls" ? "Вызовы модели" : dialog.kind === "delete" ? "Удалить сессию из архива" : RAISE_TITLE[dialog.kind]}>
         {dialog?.kind === "calls" && <Calls records={records} upto={pointOf(dialog.point)?.talk === talk ? pointOf(dialog.point)?.seq : undefined} />}
         {s && dialog?.kind === "delete" && (
-          <DeleteTyped name={s.callsign.split("@")[0]!} body={`«${found?.title ?? s.callsign}» на ${nameOf(s.machine)}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
+          <DeleteTyped name={s.callsign.split("@")[0]!} body={`«${found?.title ?? s.callsign}» на ${s.machine}: ${nPoints(s.points)} будут удалены. Вернуть нельзя.`}
             onDelete={async () => { if (await act(pointsDelete, { sid: s.sid, ...(last ? { expect: last } : {}) }, "Удалено из архива")) { await qc.invalidateQueries({ queryKey: ["points.list"] }); setDialog(null); onBack(); } }} />
         )}
         {s && dialog && (dialog.kind === "raise" || dialog.kind === "copy" || dialog.kind === "move" || dialog.kind === "rollback") && (
@@ -323,10 +321,9 @@ export function Archive() {
   const rows = list.data?.talks ?? [];
   const [bare, setBare] = useState(false);
   const [byMachine, setByMachine] = useState(false);
-  const nameOf = useMachineName();
   // сводка — от службы: всё, что лежит в архиве точек
   const stats = useCall(pointsStats, {});
-  const st = stats.data ? statsLines(stats.data, nameOf) : null;
+  const st = stats.data ? statsLines(stats.data) : null;
   const noBackup = bareOf(Object.values(sessions));
   // «пожар»: машины без связи, чьи сессии ждут на точках архива
   const burning = Object.values(machines).map((m) => ({ m, n: fireCount(m, Object.values(sessions)) })).filter((x) => x.n > 0);

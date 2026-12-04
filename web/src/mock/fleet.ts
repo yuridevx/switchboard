@@ -383,9 +383,7 @@ export function createMock(o: MockOptions = {}) {
   moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
   const prefs: Record<"me" | "fleet", Record<string, unknown>> = {
     me: { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] },
-    fleet: {
-      "labels": { "site@laptop": "Сайт: шапка и подвал" },
-    },
+    fleet: {},
   };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
@@ -668,9 +666,11 @@ export function createMock(o: MockOptions = {}) {
         if (!catalogs[key]?.models.some((x) => x.id === model)) throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}`);
         setRow(c, { account: (key === (s.spec.key ?? CLAUDE) ? s.account : undefined) ?? pickAccount(machineOf(c) ?? "", { key, model }), answers: undefined });
       }
-      // как Host: parent: null снимает родителя, в документ null не идёт
-      const free = patch.parent === null;
-      if (free) delete patch.parent;
+      // как Host: null снимает поле — в документ null не идёт, ключ из него уходит; ведомый уходит ниже, вместе со своей сессией
+      const gone = (["parent", "project", "style", "title"] as const).filter((key) => patch[key] === null);
+      for (const key of gone) delete patch[key];
+      // как Host: проект — номер из списка проектов флота
+      if (patch.project !== undefined && !projects.some((p) => p.id === patch.project)) throw new Refusal("no_project", `проекта ${String(patch.project)} нет`);
       let wing: string | undefined;
       if (patch.wing === null) {
         const was = s.spec.wing;
@@ -689,11 +689,13 @@ export function createMock(o: MockOptions = {}) {
         }
         setRow(c, { spec: { ...s.spec, ...patch } });
       }
-      if (free) {
+      if (gone.length) {
         const spec = { ...sessions[c]!.spec };
-        delete spec.parent;
+        for (const key of gone) delete spec[key];
         setRow(c, { spec });
       }
+      // как Host: имя, данное человеком, — заголовок строки; снятое уходит, следующий заголовок даст разговор
+      if (patch.title !== undefined || gone.includes("title")) setRow(c, { title: patch.title as string | undefined });
       // посреди хода модель, усилие, аккаунт, кусочки и папка вступают в силу с новым процессом — после хода
       const keys = Object.keys(f.patch ?? {});
       const slow = s.state === "busy" ? keys.filter((k) => ["model", "key", "effort", "pieces", "cwd", "fast", "thinking", "style"].includes(k)) : [];
@@ -945,12 +947,15 @@ export function createMock(o: MockOptions = {}) {
     "reach.send": () => ({ online: true, devices: [] }),
     "prefs.get": (f) => ({ values: Object.fromEntries(Object.entries(prefs[f.scope as "me" | "fleet"]).filter(([k]) => !f.prefix || k.startsWith(f.prefix))) }),
     "prefs.set": (f) => {
+      // как службы: общая область закрыта на запись, запись в ней только снимается
+      if (f.scope === "fleet" && f.value !== null) throw new Refusal("forbidden", "общие записи флота переехали к своим службам: обновите страницу");
       const store = prefs[f.scope as "me" | "fleet"];
       if (f.patch) {
         const next = { ...((store[f.name] as object) ?? {}), ...f.patch } as Record<string, unknown>;
         for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
         store[f.name] = next;
-      } else store[f.name] = f.value;
+      } else if (f.value === null) delete store[f.name];
+      else store[f.name] = f.value;
       return {};
     },
     "github.app": () => ({ installed: true, name: "switchboard-fleet", url: "https://github.com/apps/switchboard-fleet", repos: ["example/sb-base", "example/sb-web", "example/sb-ops"], events: false }),

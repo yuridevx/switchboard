@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, api, sayError } from "../api.ts";
 import type { View } from "../chat/fold.ts";
-import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall, useLabels, useSessionCall } from "../common.tsx";
+import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall, useSessionCall } from "../common.tsx";
 import { journalWord } from "../lib/journal.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
@@ -37,9 +37,8 @@ export function pairRows(lead: SessionRow, wing: SessionRow): Array<[string, str
 }
 
 function PairInfo({ s, other }: { s: SessionRow; other: SessionRow }) {
-  const labels = useLabels();
   const lead = s.spec.wing ? s : other, wing = lead === s ? other : s;
-  const head = (x: SessionRow) => (x === s ? <span className="mono">{labels.name(x.callsign)}</span> : <Link className="mono" to={`/work/${x.callsign}`}>{labels.name(x.callsign)}</Link>);
+  const head = (x: SessionRow) => (x === s ? <span className="mono">{x.callsign}</span> : <Link className="mono" to={`/work/${x.callsign}`}>{x.callsign}</Link>);
   return (
     <dl className="pairkv" aria-label="Пара">
       <dt /><dd className="head">ведущий</dd><dd className="head">▸ ведомый</dd>
@@ -54,16 +53,15 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
   const later = useLater(s);
-  const labels = useLabels();
   const qc = useQueryClient();
   return (
     <Stack gap="sm" p="md">
-      <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title })} />
+      <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
       <Field label="Папка" mono disabled={off} value={s.spec.cwd} note={<AfterTurn on={later.includes("cwd")} />} onSave={(cwd) => patchDoc(s, { cwd })} />
-      <Select label="Проект" clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v ?? undefined })} />
+      <Select label="Проект" clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v })} />
       <Switch label={<>Быстрый режим <AfterTurn on={later.includes("fast")} /></>} disabled={off} checked={!!s.spec.fast} onChange={(e) => patchDoc(s, { fast: e.currentTarget.checked })} />
       <Switch label={<>Размышлять перед ответом <AfterTurn on={later.includes("thinking")} /></>} disabled={off} checked={!!s.spec.thinking} onChange={(e) => patchDoc(s, { thinking: e.currentTarget.checked })} />
-      <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || undefined })} />
+      <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
       <Switch label="Сохранять точки в архив" disabled={off} checked={!!s.spec.backup} onChange={(e) => (e.currentTarget.checked ? void patchDoc(s, { backup: true }) : stopBackup(s, () => qc.invalidateQueries({ queryKey: ["points.list"] })))} />
       {(s.spec.pieces?.length ?? 0) > 1 && !off && (
         <div>
@@ -76,8 +74,8 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
         {/* ведомого открыла ведущая: она названа один раз — в колонке пары выше */}
         {!s.lead && <><dt>Открыл</dt><dd className="mono">{personWord(s.by)}</dd></>}
         {!other && <><dt>Открыта</dt><dd>{ago(s.since)}</dd></>}
-        {s.spec.parent && !s.lead && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{labels.name(s.spec.parent)}</Link></dd></>}
-        {s.lead && !other && <><dt>Ведущий</dt><dd><Link className="mono" to={`/work/${s.lead}`}>{labels.name(s.lead)}</Link></dd></>}
+        {s.spec.parent && !s.lead && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{s.spec.parent}</Link></dd></>}
+        {s.lead && !other && <><dt>Ведущий</dt><dd><Link className="mono" to={`/work/${s.lead}`}>{s.lead}</Link></dd></>}
         {/* у пары кусочки стоят в её двух колонках выше */}
         {!other && <><dt>Кусочки</dt><dd>{(s.spec.pieces ?? []).join(", ") || "нет"}</dd></>}
         {!other && (s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
@@ -211,7 +209,6 @@ type Line = { t: number; part: string; level: string; msg: string };
 function Journal({ s, other }: { s: SessionRow; other?: SessionRow }) {
   const [level, setLevel] = useState("all");
   const [kind, setKind] = useState("all");
-  const labels = useLabels();
   const lead = other && !s.spec.wing ? other : s, wing = other ? (lead === s ? other : s) : undefined;
   return (
     <Stack gap={6} p="md">
@@ -219,8 +216,8 @@ function Journal({ s, other }: { s: SessionRow; other?: SessionRow }) {
       <SegmentedControl size="xs" value={kind} onChange={setKind} data={[{ value: "all", label: "Любые" }, { value: "stop", label: "Остановки" }, { value: "refuse", label: "Отказы" }]} />
       {wing ? (
         <div className="pairlog">
-          <div><Text size="xs" fw={600} className="mono trunc">{labels.name(lead.callsign)}</Text><JournalLines key={lead.callsign} s={lead} level={level} kind={kind} /></div>
-          <div><Text size="xs" fw={600} className="mono trunc">▸ {labels.name(wing.callsign)}</Text><JournalLines key={wing.callsign} s={wing} level={level} kind={kind} /></div>
+          <div><Text size="xs" fw={600} className="mono trunc">{lead.callsign}</Text><JournalLines key={lead.callsign} s={lead} level={level} kind={kind} /></div>
+          <div><Text size="xs" fw={600} className="mono trunc">▸ {wing.callsign}</Text><JournalLines key={wing.callsign} s={wing} level={level} kind={kind} /></div>
         </div>
       ) : <JournalLines key={s.callsign} s={s} level={level} kind={kind} />}
     </Stack>

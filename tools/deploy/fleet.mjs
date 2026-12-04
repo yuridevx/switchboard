@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { digests } from "../build/digest.mjs";
 import { buildPage } from "../build/page.mjs";
 import { fleetEnv } from "../dev.mjs";
-import { exec, fleetMust, rollLine, rollMachines } from "./machines.mjs";
+import { exec, fleetCall, fleetMust, pinnedAway, rollLine, rollMachines, standWait } from "./machines.mjs";
 import { plan } from "./plan.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,8 +46,21 @@ const stands = { platform: await health("/health/platform"), services: await hea
 const todo = plan(tree, stands);
 const short = (d) => (d ?? "нет").slice(0, 12);
 for (const part of Object.keys(tree)) console.log(`${todo.includes(part) ? "→" : "="} ${part}: в дереве ${short(tree[part])}, на флоте ${short(stands[part])}`);
+// метка флота значит «на флоте стоит этот коммит»: пока машина на связи закреплена на другой сборке, прогон красный и метку не двигает.
+// Сверяется по свежей картине в конце каждого прогона — и когда выкладывать нечего: повтор после снятия закреплений двигает метку
+const pinned = async () => {
+  const [{ machines }, builds] = await Promise.all([call("fleet.list"), call("builds.list")]);
+  const away = pinnedAway(machines, builds);
+  if (away.length) throw new Error(`закреплены на другой сборке: ${away.map((m) => `${m.name} — ${m.build}`).join(", ")}; метка не двинута`);
+};
 if (only || !todo.length) {
   console.log(todo.length ? `было бы выложено: ${todo.join(", ")}` : "выкладывать нечего: на флоте то же, что в дереве");
+  if (!only) {
+    await pinned();
+    // сборку этот прогон не несёт, но машина могла её ещё не исполнить: закрепление сняли — метку двигает только вставшая машина
+    const r = await standWait(call, fleetCall(fleet, device));
+    console.log(`машины на сборке флота: ${r.on.join(", ") || "ни одной"}`);
+  }
   process.exit(0);
 }
 
@@ -68,3 +81,4 @@ const total = `флот ${fleet}: выложено ${done.length} из 3 час�
 console.log(total);
 // итог прогона CI: что выложено и номера для отката
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Выкладка · флот ${fleet}\n\n${done.map((d) => "- " + d).join("\n")}\n\n`);
+await pinned();

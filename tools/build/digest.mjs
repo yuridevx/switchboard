@@ -1,19 +1,21 @@
 // Отпечаток кода части: хэш от того, из чего она собрана. По нему выкладка решает, тронута ли часть: совпал с тем, что стоит, — не трогает.
-// Правило одно для всех трёх частей: машины (собранный Host и исходники Keeper), платформа и службы (собранный Worker; у служб — ещё страница).
+// Правило одно для всех трёх частей: машины (собранный Host, исходники Keeper и закрепление программ), платформа и службы (собранный
+// Worker; у служб — ещё страница). У машин отпечатки ещё и по частям — Host и Keeper: часть с прежним отпечатком не пересобирается.
 // Архивы и бинарники от запуска к запуску разные (время в tar, метки сборки), поэтому сверяется не файл, а то, из чего он собран.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { pins, sdkVersion } from "./programs.mjs";
 
-/** Опции сборки Host — одни для сборки и для отпечатка. */
+/** Опции сборки Host — одни для сборки и для отпечатка. Сборка готовая: JS-часть SDK — внутри файла, версию SDK Host знает из сборки. */
 export const hostBundle = (root) => ({
   entryPoints: [path.join(root, "host/src/main.ts")],
   bundle: true,
   platform: "node",
   format: "esm",
   target: "node24",
-  external: ["@anthropic-ai/claude-agent-sdk"],
+  define: { SB_SDK_VERSION: JSON.stringify(sdkVersion(root)) },
   logLevel: "warning",
 });
 
@@ -42,12 +44,20 @@ async function bundle(root, part) {
 /** Исходные файлы, из которых собрана часть: так видно, что общий договор входит в каждую. */
 export const inputs = async (root, part) => (await bundle(root, part)).inputs;
 
-/** Отпечаток машин: собранный Host (без номера сборки), версия SDK и исходники Keeper. */
+/** Отпечатки частей машины: host — собранный Host (без номера сборки, с JS-частью SDK), keeper — исходники Keeper. */
+export async function prints(root) {
+  const sha = (text) => crypto.createHash("sha256").update(text).digest("hex");
+  return { host: sha((await bundle(root, "machines")).text), keeper: keeperPrint(root) };
+}
+
+/** Отпечаток машин: отпечатки частей и закрепление программ — смена версии программы тоже повод для выкладки. */
 export async function digest(root) {
+  const p = await prints(root);
+  return crypto.createHash("sha256").update(JSON.stringify([p.host, p.keeper, pins(root).map((x) => [x.name, x.version, x.platform, x.hash])])).digest("hex");
+}
+
+function keeperPrint(root) {
   const h = crypto.createHash("sha256");
-  h.update((await bundle(root, "machines")).text);
-  const sdk = JSON.parse(fs.readFileSync(path.join(root, "host/package.json"), "utf8")).dependencies["@anthropic-ai/claude-agent-sdk"];
-  h.update("sdk " + sdk);
   const keeper = path.join(root, "keeper");
   // исходники Keeper со всеми его пакетами: имя — путь от папки keeper с прямой чертой, одно на обеих системах
   const names = fs.readdirSync(keeper, { recursive: true }).map((n) => String(n).replaceAll("\\", "/"));

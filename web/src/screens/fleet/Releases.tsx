@@ -7,7 +7,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { act, api } from "../../api.ts";
-import { confirmDanger, Failed, useCall, useMachineName } from "../../common.tsx";
+import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { day, hhmm, nMachines } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -61,7 +61,6 @@ function Rollout({ build, machines, onHide }: { build: number; machines: Machine
 export function Releases() {
   const qc = useQueryClient();
   const go = useNavigate();
-  const nameOf = useMachineName();
   const machines = useFleet((f) => f.machines);
   const admin = useFleet((f) => !!f.you?.admin);
   const me = useFleet((f) => f.you?.person);
@@ -126,7 +125,7 @@ export function Releases() {
     onConfirm: async () => { if (await act(hostRestart, { to: ".keeper@" + m.name }, `Host на ${m.name} перезапускается`)) await qc.invalidateQueries({ queryKey: ["keeper.state"] }); },
   });
   const rolling = roll ? all.filter((m) => (roll.machines ? roll.machines.includes(m.name) : !(m.name in pins))) : [];
-  const shown = all.filter((m) => !q || m.name.includes(q.toLowerCase()) || nameOf(m.name).toLowerCase().includes(q.toLowerCase()));
+  const shown = all.filter((m) => !q || m.name.includes(q.toLowerCase()));
   const recent = builds.slice(0, 3);
   const mine = (m: MachineRow) => admin || m.owner === me;
   return (
@@ -165,7 +164,7 @@ export function Releases() {
                   return (
                     <Table.Tr key={m.name}>
                       <Table.Td>{admin && <Checkbox aria-label={`Выбрать ${m.name}`} checked={picked.includes(m.name)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.name] : picked.filter((x) => x !== m.name))} />}</Table.Td>
-                      <Table.Td data-l="Машина"><Text span fw={600} component="button" type="button" className="linklike" onClick={() => go(`/machine/${m.name}`)}>{nameOf(m.name)}</Text></Table.Td>
+                      <Table.Td data-l="Машина"><Text span fw={600} component="button" type="button" className="linklike" onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text></Table.Td>
                       <Table.Td data-l="Host">{k?.host.build ?? m.build ?? "—"}{pins[m.name] !== undefined && <Badge ml={6} size="xs" variant="light" color="orange">закреплена на {pins[m.name]}</Badge>}</Table.Td>
                       <Table.Td data-l="Keeper">{k?.build ?? "—"}</Table.Td>
                       <Table.Td data-l="Состояние"><Group gap={6} wrap="nowrap" align="start" justify="flex-end" style={{ justifyContent: "inherit" }}><span className={`lamp ${s.lamp}`} /><Text size="sm" c={s.lamp === "failed" ? "red" : undefined} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{s.word}</Text></Group></Table.Td>

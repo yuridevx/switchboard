@@ -1,5 +1,5 @@
 // «Флот → Профили»: кусочки на машине, репозитории и их клоны, сведение, просмотр набора по вкладкам.
-import { prefsGet, prefsSet, profileFile, profileList, profileSync, profileView, sessionCall, sessionOpen, type OutputOf, type Piece, type RepoClone, type SessionRow } from "@sb/protocol";
+import { profileFile, profileList, profileSync, profileView, reposGet, reposSet, sessionCall, sessionOpen, type OutputOf, type Piece, type RepoClone, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Checkbox, Chip, Group, Loader, Select, Stack, Text, TextInput } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -88,15 +88,15 @@ function Tree({ nodes }: { nodes: TreeNode[] }) {
   return <ul className="tree">{nodes.map((n) => <li key={n.id}><span className="mono">{n.id}</span>{n.set && <Text span size="xs" className="muted"> · набор</Text>}{n.children?.length ? <Tree nodes={n.children} /> : null}</li>)}</ul>;
 }
 
-/** Репозитории кусочков флота (настройка profiles.repos) и состояние их клонов на машине. */
+/** Репозитории кусочков флота и состояние их клонов на машине. */
 function Repos({ machine, clones, pieces, onClose }: { machine: string | null; clones: RepoClone[]; pieces: Piece[]; onClose: () => void }) {
   const qc = useQueryClient();
   const sessions = useFleet((f) => f.sessions);
   const admin = useFleet((f) => !!f.you?.admin);
-  const prefs = useCall(prefsGet, { scope: "fleet", prefix: "profiles.repos" });
+  const repos = useCall(reposGet, {});
   const [add, setAdd] = useState("");
-  const list = (prefs.data?.values["profiles.repos"] as string[] | undefined) ?? [];
-  const save = async (next: string[]) => (await act(prefsSet, { scope: "fleet", name: "profiles.repos", value: next }, "Список сохранён, машины сведут клоны")) && qc.invalidateQueries({ queryKey: ["prefs.get"] });
+  const list = repos.data?.repos ?? [];
+  const save = async (next: string[]) => (await act(reposSet, { repos: next }, "Список сохранён, машины сведут клоны")) && qc.invalidateQueries({ queryKey: [reposGet.name] });
   const valid = /^[\w.-]+\/[\w.-]+$/.test(add.trim()) && !list.includes(add.trim());
   return (
     <Stack gap="xs">
