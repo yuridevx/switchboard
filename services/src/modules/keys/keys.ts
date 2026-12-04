@@ -2,10 +2,12 @@
 // Значение получает только машина. Настройки аккаунта — режимы каналов его вида — называет только список ключей; там же ручной порядок траты аккаунтов
 // и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
-import { ANTIGRAVITY, changedWhat, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, MODE_WORD, Refusal, type AccountKind, type Channel, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLimits, keysValue, keysModels } from "@sb/protocol";
+// Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
+import { ANTIGRAVITY, changedWhat, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
+import { event } from "../factory/contract.ts";
 
 const NAME = "keys";
 const SCHEMA = [
@@ -19,6 +21,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // ручной порядок траты аккаунтов Claude: одна запись, имена — JSON; записи нет — порядок считает машина
   "CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY CHECK (id = 1), names TEXT NOT NULL)",
+  // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает
+  "CREATE TABLE IF NOT EXISTS dead (name TEXT PRIMARY KEY, tail TEXT NOT NULL, at INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
@@ -215,8 +219,32 @@ const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.f
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
 /** Настройки аккаунта — только в список ключей. */
 const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true, ...(optsOf(s).paid ? { paid: optsOf(s).paid } : {}) } : {}) } : {});
-/** Ответ на окна по форме договора, пока служба лестницу не считает: аккаунтов в нём нет, машины его не читают. */
-const noLadder = (): Ladder => ({ at: Date.now(), accounts: [], routes: [] });
+/** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
+const tailOf = (s: Stored) => (hasLogin(s.provider) ? loginOf(s).access : s.value).slice(-4);
+const routeOf = (r: { project: string; route: string }): ProjectRoute => ({ project: r.project, ...(JSON.parse(r.route) as Route) });
+/** Пять часов аккаунта Claude. */
+const FIVE = WINDOWS.other.five;
+
+/** Лестница флота на этот час: аккаунты всех видов из окон лимитов, режимов каналов, ручного порядка, плана подписок и подключений проектов.
+ *  Само правило — в договоре (ladderOf): его же зовёт машина. Аккаунт, чей вход умер на нынешней версии значения, каналам закрыт. */
+async function ladder(d: Db): Promise<Ladder> {
+  const [rows, seen, routes, spend, dead] = await Promise.all([
+    d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits"),
+    d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"),
+    d.all<{ name: string; tail: string }>("SELECT name, tail FROM dead"),
+  ]);
+  const accounts: Record<string, AccountSeen> = {};
+  for (const s of rows) {
+    const kind = kindOf(s.provider);
+    if (!kind) continue;
+    const o = optsOf(s), tail = tailOf(s), ok = !dead.some((x) => x.name === s.name && x.tail === tail);
+    accounts[s.name] = {
+      ok, ...(ok ? {} : { why: "вход не принят" }), kind, tail, channels: channelsOf(s), ...(o.strategy ? { strategy: true, ...(o.paid ? { paid: o.paid } : {}) } : {}),
+      limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at }])),
+    };
+  }
+  return ladderOf(accounts, spend ? (JSON.parse(spend.names) as string[]) : undefined, routes.map(routeOf), Date.now());
+}
 const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => c.platform.broadcast(c.fleet, { type: "changed", what: changedWhat("keys"), ...(c.trace ? { trace: c.trace } : {}) }, "host");
 
 /* ===== Вход для соседа: план подписок ===== */
@@ -312,13 +340,13 @@ export const keys: Module = {
         keys: rows.map((s) => {
           const since = optsOf(s).since;
           return {
-            name: s.name, protocol: s.provider, at: s.at, tail: (hasLogin(s.provider) ? loginOf(s).access : s.value).slice(-4), ...extras(s), ...accountOf(s),
+            name: s.name, protocol: s.provider, at: s.at, tail: tailOf(s), ...extras(s), ...accountOf(s),
             ...(s.provider === CLAUDE && since ? { expires: since + TOKEN_MS } : {}), sessions: on.get(s.name)?.length ?? 0,
             ...(kindOf(s.provider) && limitsOf(s.name).length ? { limits: limitsOf(s.name) } : {}),
           };
         }),
         ...(spend ? { order: JSON.parse(spend.names) as string[] } : {}),
-        ...(routes.length ? { routes: routes.map((r): ProjectRoute => ({ project: r.project, ...(JSON.parse(r.route) as Route) })) } : {}),
+        ...(routes.length ? { routes: routes.map(routeOf) } : {}),
       };
     }),
 
@@ -409,6 +437,7 @@ export const keys: Module = {
         ["DELETE FROM keys WHERE name = ?", i.name],
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM limits WHERE name = ?", i.name],
+        ["DELETE FROM dead WHERE name = ?", i.name],
         ...routes.filter((r) => r.route.includes(JSON.stringify(i.name))).map((r): Op => (left(r.route).accounts.length ? ["UPDATE projects SET route = ? WHERE project = ?", JSON.stringify(left(r.route)), r.project] : ["DELETE FROM projects WHERE project = ?", r.project])),
         ...(spend && spend.names.includes(JSON.stringify(i.name)) ? [["UPDATE spend SET names = ? WHERE id = 1", JSON.stringify(without(spend.names))] as Op] : []),
       ]);
@@ -416,27 +445,44 @@ export const keys: Module = {
       return {};
     }),
 
-    /** Окна аккаунта от машины: по окну остаётся последнее по времени. Лестницы в ответе пока нет — пустая форма договора (noLadder). Обычные числа машинам не рассылаются — они берут их со списком ключей.
-     *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят. */
+    /** Лестница аккаунтов флота — машине: одним ответом по всем аккаунтам, каналам и проектам. */
+    handle(keysLadder, async (_i, ctx) => ladder(db(ctx.env, ctx.fleet))),
+
+    /** Окна аккаунта от машины: по окну остаётся последнее по времени. Ответ — свежая лестница. Обычные числа машинам не рассылаются.
+     *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят.
+     *  ok — окна из успешного ответа аккаунта Claude: пять часов, записанные выбранными, но в нём не названные, уже не выбраны — Claude называет это окно
+     *  не в каждом ответе (живой случай 3 дек.), и запись «выбрано» держала бы отвечающий аккаунт закрытым до срока сброса.
+     *  dead — «вход умер» на версии tail: о прежней версии значения — не записывается; о нынешней — аккаунт закрыт каналам, машинам «изменилось»,
+     *  проекту сессии — событие правила account. */
     handle(keysLimits, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
-      if (!i.limits.length) return noLadder();
       const was = await d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE name = ?", i.name);
-      await d.batch(i.limits.map((l) => [
+      const five = was.find((w) => w.win === FIVE), at = Math.max(0, ...i.limits.map((l) => l.at));
+      const limits = i.ok && s.provider === CLAUDE && i.limits.length && !i.limits.some((l) => l.name === FIVE) && five && five.used >= 1 && at >= five.at
+        ? [...i.limits, { name: FIVE, used: 0, ...(five.resets ? { resets: five.resets } : {}), at }] : i.limits;
+      if (limits.length) await d.batch(limits.map((l) => [
         "INSERT INTO limits (name, win, used, resets, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at WHERE excluded.at >= limits.at",
         i.name, l.name, l.used, l.resets ?? null, l.at,
       ]));
-      const reopened = i.limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
-      if (reopened) await told(ctx);
+      const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO dead (name, tail, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, at = excluded.at WHERE dead.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, Date.now())).length > 0;
+      const reopened = limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
+      if (reopened || died) await told(ctx);
       // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
-      const news = i.limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0))); });
+      const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0))); });
       if (news.length) {
         await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${i.name.split("@")[0]}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at } })))
           .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));
       }
-      return noLadder();
+      if (died) {
+        const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените ${s.provider === CLAUDE ? "токен" : "вход"} во «Флоте»`;
+        ctx.log.error("account.token", { module: NAME, account: i.name, word: "bad_token", why });
+        // проекта у сессии нет или правила у проекта нет — событие уже в журнале словом
+        if (i.dead!.project) await event(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project: i.dead!.project, rule: MACHINE_RULES.account, source: "name", key: i.name, text: why, by: ctx.who.addr, trace: ctx.trace })
+          .catch((e: unknown) => ctx.log.warn("событие «вход умер» проект не принял", { module: NAME, account: i.name, project: i.dead!.project, ...errFields(e) }));
+      }
+      return ladder(d);
     }),
 
     handle(keysValue, async (i, ctx) => {

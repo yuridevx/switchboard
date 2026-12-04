@@ -438,6 +438,119 @@ export function steerAccount(rungs: Rung[], bound: string, warm: Record<string, 
   const to = top(list.filter((c) => c.account !== bound && better(c)));
   return to ? { account: to.account, why: better(to)! } : undefined;
 }
+/* ===== Факты лестницы из окон: одно правило на флот — его зовут служба ключей и машина ===== */
+
+/** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. */
+export type LimitWindow = { used: number; resets: number; at: number };
+/** Аккаунт глазами хозяина окон; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — версия значения ключа: сменилась — вход новый.
+ *  channels — режимы каналов. strategy — аккаунт стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут
+ *  раньше аккаунта вне плана. paid — до какого часа оплачена подписка аккаунта в плане: к нему тратится лимит последней недели, после него аккаунт
+ *  закрыт, пока план не назовёт новый. */
+export type AccountSeen = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; limits: Record<string, LimitWindow> };
+const HOUR_MS = 3_600_000;
+const WEEK_MS = 168 * HOUR_MS;
+const EPS = 1e-9;
+/** Черта темпа: аккаунт недобирает, пока его давление выше трёх четвертей давления нетронутой обычной недели, — то есть он должен идти на треть
+ *  быстрее ровной траты: работа приходит неровно, а несгоревший остаток дороже ранней траты. Решение агента 1 дек. (слово пользователя — «агрессивно»,
+ *  без числа); проверено моделью host/test/controller.test.ts. */
+export const LATE = 1 / 1.3;
+
+/** Окно, чей сброс ещё не прошёл. */
+export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: number): LimitWindow | undefined => {
+  const w = a.limits[name];
+  return w && (w.resets === 0 || w.resets > now) ? w : undefined;
+};
+const usedOf = (a: AccountSeen, name: string, now: number) => liveWindow(a, name, now)?.used ?? 0;
+
+/** Каналы аккаунта — по его виду. */
+export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
+/** Режим канала аккаунта. Записи нет — «по счёту»: правило одно для списка ключей, лестницы и записи машины. */
+export const channelUse = (a: Pick<AccountSeen, "channels">, channel: Channel): ChannelUse => a.channels?.[channel] ?? { mode: "auto" };
+
+/** Остаток аккаунта для канала: доля недели канала, которую сессия может потратить. Канал со своим потолком ограничен ещё и его окном. */
+export function channelRemainder(a: AccountSeen, channel: Channel, now: number): number {
+  const w = WINDOWS[channel];
+  const week = 1 - usedOf(a, w.week, now);
+  return w.cap ? Math.min(week, w.cap.share * (1 - usedOf(a, w.cap.name, now))) : week;
+}
+
+/** Открыт каналу: канал есть у аккаунта этого вида, вход принят, канал не выключен, подписка оплачена, его пять часов и неделя не выбраны, остаток есть.
+ *  Каналу со своим потолком нужно ещё и открытое окно потолка. */
+export function channelOpen(a: AccountSeen | undefined, channel: Channel, now: number): boolean {
+  const w = WINDOWS[channel];
+  if (!a?.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || (a.paid !== undefined && a.paid <= now) || usedOf(a, w.five, now) >= 1 || usedOf(a, w.week, now) >= 1) return false;
+  return channelRemainder(a, channel, now) > EPS;
+}
+
+/** Когда аккаунт снова открыт каналу: самый поздний сброс окон, которые его держат; 0 — открыт, канал выключен, вход не принят или сброс неизвестен. */
+export function channelUsableAt(a: AccountSeen, channel: Channel, now: number): number {
+  if (!a.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || channelOpen(a, channel, now)) return 0;
+  const w = WINDOWS[channel];
+  const at = (name: string) => (usedOf(a, name, now) >= 1 ? (liveWindow(a, name, now)?.resets ?? 0) : 0);
+  return Math.max(at(w.five), at(w.week), w.cap ? at(w.cap.name) : 0);
+}
+
+/** Срок канала аккаунта — час, к которому надо потратить его лимит: час сброса недели канала;
+ *  неделя не начата или флот ещё не видел ответа аккаунта — 168 часов от сейчас. Подписка кончается раньше — срок её конец: за ним лимит не потратить. */
+export function channelDue(a: AccountSeen, channel: Channel, now: number): number {
+  const w = liveWindow(a, WINDOWS[channel].week, now), reset = w && w.resets ? w.resets : now + WEEK_MS;
+  return a.paid !== undefined && a.paid > now ? Math.min(reset, a.paid) : reset;
+}
+
+/** Давление канала: остаток на оставшиеся до срока часы, в неделях: 1 — нетронутая обычная неделя, та же корзина на 36 часов — 4,7.
+ *  Счётчик — из ответа провайдера, поэтому расход вне флота уже в нём. */
+export const channelPressure = (a: AccountSeen, channel: Channel, now: number): number => (channelRemainder(a, channel, now) * WEEK_MS) / Math.max(HOUR_MS, channelDue(a, channel, now) - now);
+
+/** Темп — черта долей недели: сколько должно быть потрачено к этому часу, чтобы давление недели не было выше LATE. Для страницы: она рисует черту
+ *  и недобор до неё. */
+export const channelPace = (a: AccountSeen, channel: Channel, now: number): number => Math.max(0, 1 - (LATE * Math.max(HOUR_MS, channelDue(a, channel, now) - now)) / WEEK_MS);
+
+/** Факты канала аккаунта на час now: режим, давление, «недобирает», «закрыт до» (0 — час неизвестен; поля нет — открыт) и час «все сюда». */
+export function channelFact(a: AccountSeen, channel: Channel, now: number): Omit<LadderChannel, "rank"> {
+  const use = channelUse(a, channel), p = channelPressure(a, channel, now);
+  return {
+    mode: use.mode, pressure: p, ...(p > LATE + EPS ? { behind: true as const } : {}),
+    ...(channelOpen(a, channel, now) ? {} : { until: channelUsableAt(a, channel, now) }), ...(use.pull ? { pull: use.pull } : {}),
+  };
+}
+
+/** Место аккаунта в ручном порядке траты: только у аккаунтов, которые ведёт человек; порядка нет или аккаунта в нём нет — места нет. */
+export function manualRank(a: Pick<AccountSeen, "strategy">, name: string, order?: string[]): number | undefined {
+  const rank = a.strategy || !order ? -1 : order.indexOf(name);
+  return rank >= 0 ? rank : undefined;
+}
+
+/** Лестница флота на час now — из записей хозяина окон: аккаунты по имени, каналы каждого — по его виду. */
+export function ladderOf(accounts: Record<string, AccountSeen>, order: string[] | undefined, routes: ProjectRoute[], now: number): Ladder {
+  return {
+    at: now, routes,
+    accounts: Object.keys(accounts).sort().map((name) => {
+      const a = accounts[name]!, rank = manualRank(a, name, order);
+      return {
+        name, kind: a.kind ?? CLAUDE, tail: a.tail ?? "", ok: a.ok, ...(a.why ? { why: a.why } : {}), seenAt: Math.max(0, ...Object.values(a.limits).map((w) => w.at)), ...(a.strategy ? { led: true as const } : {}),
+        channels: Object.fromEntries(kindChannels(a).map((ch) => [ch, { ...channelFact(a, ch, now), ...(rank !== undefined ? { rank } : {}) }])),
+      };
+    }),
+  };
+}
+
+/** Открыт ли аккаунт проекту сессии: подключения нет — любой; к плану — только аккаунты под планом; список — только названные аккаунты вне плана. */
+export const routeAllows = (route: Pick<ProjectRoute, "accounts" | "strategy"> | undefined, name: string, led: boolean): boolean =>
+  !route || (route.strategy ? led : !led && route.accounts.includes(name));
+
+/** Строки лестницы под канал и проект одной сессии — вход общего сравнения (chooseAccount, steerAccount, orderAccounts): аккаунты с этим каналом,
+ *  открытые её проекту; у сессии без проекта и у проекта без подключения — любой. */
+export function ladderRungs(ladder: Ladder, channel: Channel, project?: string): Rung[] {
+  const route = project === undefined ? undefined : ladder.routes.find((r) => r.project === project);
+  return ladder.accounts.flatMap((a) => {
+    const c = a.channels[channel];
+    if (!c || !routeAllows(route, a.name, !!a.led)) return [];
+    return [{
+      account: a.name, mode: c.mode, pressure: c.pressure, ...(c.rank !== undefined ? { rank: c.rank } : {}), ...(c.behind ? { behind: true as const } : {}),
+      ...(a.led ? { led: true as const } : {}), ...(c.until !== undefined ? { until: c.until } : {}),
+    }];
+  });
+}
 /** probe — проба: ничего не удаляет, отвечает, какие сессии сейчас идут на ключе. */
 export const keysRemove = request("keys.remove", {
   owner: "keys", target: "service", admin: true,

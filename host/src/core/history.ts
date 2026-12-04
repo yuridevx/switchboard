@@ -7,13 +7,14 @@ type Entry = SessionStoreEntry & { parentUuid?: string | null; logicalParentUuid
 
 /** Границе — родитель: сообщение, которое она называет, иначе предыдущее в главной цепочке. Сведения о сохранённых зацикливают цепочку — их нет. */
 function relink(entries: Entry[]): Entry[] {
-  const known = new Set(entries.map((e) => e.uuid));
+  // у служебных записей номера нет: в известные идут только записи с номером, иначе граница без названного родителя «нашла» бы его
+  const known = new Set(entries.flatMap((e) => (e.uuid ? [e.uuid] : [])));
   let last: string | undefined;
   return entries.map((e) => {
     if ((e.type === "user" || e.type === "assistant") && !e.isSidechain) last = e.uuid;
     if (e.subtype !== "compact_boundary") return e;
     const { preservedSegment: _s, preservedMessages: _m, ...compactMetadata } = e.compactMetadata ?? {};
-    return { ...e, compactMetadata, parentUuid: known.has(e.logicalParentUuid) ? e.logicalParentUuid : last };
+    return { ...e, compactMetadata, parentUuid: e.logicalParentUuid && known.has(e.logicalParentUuid) ? e.logicalParentUuid : last };
   });
 }
 
