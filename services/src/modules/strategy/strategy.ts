@@ -9,7 +9,7 @@
 // Окна и час платежа для страницы считаются на каждый запрос из часа сброса, который называет Claude, и нигде не хранятся: после платежа Claude
 // назовёт час сброса заново — и план уже стоит по нему.
 import { errFields, Refusal, type Bill, type PlanAccount, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
-import { type Env, type Module, handle } from "../../env.ts";
+import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { on } from "../clock/contract.ts";
@@ -112,7 +112,7 @@ export const strategy: Module = {
       return {};
     }),
 
-    /** Счёт: поля — в записи службы; у аккаунта в плане последний счёт называет «оплачено до». Счёт старее уже загруженного срок не меняет. */
+    /** Счёт: поля — в записи службы, страницам — кадр «изменилось» (план собран из записей ключей: о нём говорят они); у аккаунта в плане последний счёт называет «оплачено до». Счёт старее уже загруженного срок не меняет. */
     handle(strategyBill, async (i, ctx) => {
       const parsed = parse(i.text);
       const a = (await claudeAccounts(ctx.env, ctx.fleet)).find((x) => x.name.toLowerCase() === parsed.account);
@@ -122,6 +122,7 @@ export const strategy: Module = {
         "INSERT OR REPLACE INTO bills (invoice, account, tier, since, until, amount, currency, issued, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         bill.invoice, bill.account, bill.tier, bill.start, bill.end, bill.amount, bill.currency, bill.issued, Date.now(),
       );
+      await changed(ctx, NAME);
       // срок называет последний счёт аккаунта: загруженный старый счёт его не двигает
       const last = (await lastBills(ctx.env, ctx.fleet)).get(a.name)!;
       const paid = a.strategy && last.invoice === bill.invoice ? billPaid(bill, a.paid) : undefined;

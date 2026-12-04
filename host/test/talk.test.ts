@@ -228,6 +228,39 @@ describe("запись разговора", () => {
     expect(got[1]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
   });
 
+  // один счёт на ответ модели — чьё: факт живой проверки 4 дек. (dev-win: 13 вызовов через прокси, 14 записей со счётом): процесс исполняет
+  // инструмент, не дожидаясь конца ответа, и результат первого вызова приходит между блоками того же ответа
+  it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый, у последней записи ответа; результат стоит после своего вызова", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
+    const call = (n: number) => ({ type: "assistant", uuid: `a${n}`, message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "tool_use", id: `toolu_${n}`, name: "Bash", input: { command: `echo ${n}` } }] } });
+    const result = (n: number) => ({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: String(n) }] } });
+    proc.send(call(1));
+    proc.send(result(1));
+    proc.send(call(2));
+    proc.send(callEnd({ output_tokens: 57 }));
+    proc.send(result(2));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => (r.kind === "out" ? `call ${(r.parts[0] as { id: string }).id}` : r.kind === "tool" ? `tool ${r.id}` : r.kind))).toEqual(["call toolu_1", "tool toolu_1", "call toolu_2", "tool toolu_2"]);
+    expect(got.filter((r) => r.kind === "out" && r.usage).length).toBe(1);
+    expect(got[2]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+  });
+
+  // то же у одиночного вызова — чьё: факт записи настоящего движка 0.3.332 (сценарий interrupt: результат раньше конца вызова)
+  it("результат инструмента пришёл раньше конца вызова модели: счёт записи ответа — итоговый, а не из начала ответа", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: { input_tokens: 100, output_tokens: 1 }, content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "echo 1" } }] } });
+    proc.send({ type: "user", uuid: "u1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "1" }] } });
+    proc.send(callEnd({ output_tokens: 57 }));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => r.kind)).toEqual(["out", "tool"]);
+    expect(got[0]).toMatchObject({ usage: { in: 100, out: 57 } });
+  });
+
   // дизайн, «Входящее»: служебные вставки харнеса — не реплики — чьё: код
   it("служебные вставки харнеса во вводе записями не становятся; вывод локальной команды — запись ответа без модели", async () => {
     st = await stand({ modules: [chat()] });

@@ -194,3 +194,22 @@ describe("архив: отказы словом", () => {
     expect(String(r.why)).toContain("laptop");
   });
 });
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140)
+describe("архив: кадр страницам", () => {
+  it("шаг «каких блоков не хватает» кадра не даёт; записанная точка и удаление — по одному кадру от .archive; чтение и отказ — ни одного", async () => {
+    const s = stand();
+    const p = await pointOf("sid1");
+    const first = (await s.ask("points.put", p.put, "klaptop")).result as { upload: Record<string, string>; done: boolean };
+    expect(first.done).toBe(false);
+    expect(s.pages()).toEqual([]);
+    for (const [i, h] of p.hashes.entries()) await s.env.FILES.put(blockKey(s.fleet, "laptop", h), await gzip(p.parts[i]!));
+    expect(await s.ask("points.put", { ...p.put, commit: true }, "klaptop")).toMatchObject({ result: { done: true } });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".archive" }]);
+    await list(s, { sid: "sid1" });
+    expect(await s.ask("points.delete", { sid: "нет" })).toMatchObject({ ok: false });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("points.delete", { sid: "sid1" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".archive" }]);
+  });
+});
