@@ -296,6 +296,54 @@ describe("сверка на ходу", () => {
     expect((await proc.point("PostToolBatch", {})).texts).toEqual(["Документы проекта изменились:\n- Закреплённое изменено (документ charter): Не автор\n  Срез проверяет другая сессия, не автор"]);
     expect(seen).toHaveLength(0);
   });
+
+  // чьё: правило владельца «без слепков» — папка скилов — плагин работающих сессий проекта, сбой у одной её не стирает
+  it("служба молчит на старте второй сессии проекта: файл скила, данный первой, на месте", async () => {
+    let silent = false;
+    const s = await fleet((f) => (silent ? new Promise(() => {}) : byTags(f)));
+    await s.open("a", { project: "site" });
+    expect(readFileSync(skillMd("deploy"), "utf8")).toContain(SKILL.text);
+    silent = true;
+    const opening = s.open("b", { project: "site" });
+    await until(() => s.services.of("doc.session").length === 2, "вопрос второй сессии службе документов");
+    await s.clock.due(READ_MS);
+    await opening;
+    expect(lines().filter((l) => l.level === "warn")).toMatchObject([{ callsign: "b@laptop", word: "timeout" }]);
+    expect(readFileSync(skillMd("deploy"), "utf8")).toContain(SKILL.text);
+  });
+
+  // чьё: шапка модуля — «следующий повод сверит заново»; поводом неудачного старта служит первая же граница хода
+  it("служба молчит на старте, затем отвечает: первый ход несёт индекс и «Теперь действует», скилы в папке и перечитаны; дальше без повода тихо", async () => {
+    let silent = true;
+    const s = await fleet((f) => (silent ? new Promise(() => {}) : byTags(f)));
+    const opening = s.open("coder", { project: "site" });
+    await until(() => s.services.of("doc.session").length === 1, "вопрос службе документов");
+    await s.clock.due(READ_MS);
+    const { q, proc } = await opening;
+    const seen = reloads(q);
+    silent = false;
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики", "Документы проекта изменились:\n- Теперь действует (документ charter): Не автор\n  Срез проверяет не та сессия, что его писала"]);
+    expect(readFileSync(skillMd("deploy"), "utf8")).toContain(SKILL.text);
+    await until(() => seen.length === 1, "плагины перечитаны");
+    expect(lines().filter((l) => l.why === "start")).toMatchObject([{ level: "info", callsign: ME, fixed: 1, skills: 1 }]);
+    const asked = s.services.of("doc.session").length;
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
+    expect(s.services.of("doc.session")).toHaveLength(asked);
+  });
+
+  // чьё: правило владельца «без слепков» — кадр «документы изменились» мог пройти, пока связи не было
+  it("связь с флотом принята заново: документ изменён без кадра — следующий ход спрашивает службу и несёт разницу", async () => {
+    let line = CHARTER;
+    const s = await fleet(() => ({ ...EMPTY, index: [HEAD, line] }));
+    const { proc } = await s.open("coder", { project: "site" });
+    await proc.point("UserPromptSubmit", prompt);
+    line = { ...CHARTER, rev: 2 };
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
+    expect(s.services.of("doc.session")).toHaveLength(1);
+    s.link.deliver({ type: "hello.ok" });
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["Документы проекта изменились:\n- Изменён: charter — Устав фабрики"]);
+    expect(s.services.of("doc.session")).toHaveLength(2);
+  });
 });
 
 const CS = "design@laptop";
