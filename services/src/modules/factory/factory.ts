@@ -29,6 +29,7 @@ import { drop, list as timers, next, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { fleetPref } from "../prefs/contract.ts";
 import { sendTo } from "../reach/contract.ts";
+import { lineOf } from "./lines.ts";
 
 const NAME = "factory";
 /** Вид правила часов: срок тикета в работе. */
@@ -193,6 +194,13 @@ function ungiven(def: FactoryDef | null, by: string, to: string | null | undefin
   if (!dest?.post.givers) return null;
   const from = postOf(def!.posts, by)?.name;
   return from && dest.post.givers.includes(from) ? null : new Refusal("not_giver", `посту ${dest.name} работу раздают ${dest.post.givers.join(", ")}: отдай находку им`);
+}
+
+/** Тикет посту с корнем линий: его ключ называет линию — иначе отказ. Пост без корня и исполнитель-сессия — ключ свободный.
+ *  exact — ключ ровно линия: событие правила входа. */
+function lined(def: FactoryDef | null, to: string | null | undefined, key: string | null | undefined, exact = false): void {
+  const post = to ? def?.posts?.[to] : undefined;
+  if (post?.lineRoot) lineOf(to!, post.lineRoot, def!.places, key, exact);
 }
 
 /** Куда встаёт тикет: в очередь к цели (посту или сессии) либо в «стоп». Цели нет — бэклог. */
@@ -696,6 +704,7 @@ async function make(env: Env, w: Outside, fleet: string, i: Asked): Promise<{ de
   // рядом с соседом в то же место
   const refusal = ungiven(def, i.by, i.to);
   if (refusal) throw refusal;
+  lined(def, i.to, i.key);
   const dest = doer(def, i.to);
   if (kindOf(i.by) === "session" && !i.key && dest?.post.context === "thread") throw new Refusal("bad_input", `посту ${dest.name} нужен key — предмет тикета: место кода или тема; тикеты одного предмета идут одной сессии по очереди`);
   const after = i.after ? await blockers(env, fleet, i.project, null, i.after) : undefined;
@@ -720,7 +729,10 @@ export async function event(env: Env, w: Outside, fleet: string, e: Found & { pr
   const a = await applied(env, fleet, e.project);
   const rule = a?.def.on.find((r) => r.name === e.rule);
   if (!a || !rule) throw new Refusal("no_rule", `правила входа ${e.rule} у проекта ${e.project} нет${a ? `: есть ${a.def.on.map((r) => r.name).join(", ") || "ни одного"}` : ": определение не применено"}`);
-  const f = await found(env, w, fleet, e.project, a.def, rule, e, e.trace, Date.now());
+  // пост правила с корнем линий: событие называет ровно линию — дорожку называет тот, кто заводит кусок работы
+  const key = e.key ?? rule.key ?? rule.name;
+  lined(a.def, rule.to, key, true);
+  const f = await found(env, w, fleet, e.project, a.def, rule, { ...e, key }, e.trace, Date.now());
   await ruleLine(env, w, fleet, e.project, rule.name, e.source, f.note ? "note" : "ticket", { text: e.text, data: { ticket: f.id, by: e.by } });
   return f;
 }
@@ -836,6 +848,7 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
     for (const t of post.tags ?? []) if (!def.tags.some((x) => x.name === t)) errors.push(`posts.${name}.tags: тега ${t} нет в словаре tags`);
     // вторая и следующие сессии поста зовутся имя-2, имя-3: такое имя не должно быть занято
     for (const session of postSessions(name, post).slice(1).map(sessionName)) if (def.posts[session]) errors.push(`posts.${name}.size: имя сессии ${session} занято постом`);
+    if (post.lineRoot && !def.places.some((x) => x.path === post.lineRoot)) errors.push(`posts.${name}.lineRoot: места ${post.lineRoot} нет в places`);
     for (const g of post.givers ?? []) if (!def.posts[g]) errors.push(`posts.${name}.givers: поста ${g} нет в posts`);
   }
   const names = new Set<string>();
@@ -993,6 +1006,7 @@ export const factory: Module = {
           no("assign");
           const refusal = ungiven(def, by, i.to);
           if (refusal) throw refusal;
+          lined(def, i.to, was.key);
           const p = plan(def, { ...was, dest: i.to, term, runs: "{}" });
           if (p.state === "stop") throw new Refusal(kindOf(i.to) === "session" && !term ? "no_term" : "no_dest", p.why);
           // вставший тикет исполнителя меняет, но в очередь не идёт: его возвращает resume
