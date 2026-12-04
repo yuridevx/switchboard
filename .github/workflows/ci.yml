@@ -21,7 +21,9 @@ jobs:
           - { os: windows-latest, part: proxy }
           - { os: windows-latest, part: keeper }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    # предел работы больше подготовки и предела команды вместе: подготовка на Windows — до 2 минут, предел команды — 4 (tools/test/run.mjs).
+    # Иначе зависшую команду снимает работа, а не её предел, и срок тестов Go не успевает напечатать стеки
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
