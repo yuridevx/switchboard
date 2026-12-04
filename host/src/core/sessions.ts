@@ -6,9 +6,6 @@ import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
 import { quiet, type Session } from "./session.ts";
 
-/** Ключи документа, которыми владеет ядро. */
-export const CORE_KEYS = ["name", "cwd", "effort", "mode", "fast", "style", "thinking", "title", "parent", "wing", "project"] as const;
-
 /** Предел шага перечитывания: как ступень остановки сессии. */
 const RELOAD_MS = 30_000;
 /** Предел шага отката: как ступень остановки сессии. */
