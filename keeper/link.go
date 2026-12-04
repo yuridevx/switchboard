@@ -109,10 +109,10 @@ func (k *Keeper) session(url string) (alive bool, why string) {
 	switch {
 	case k.ctx.Err() != nil:
 		return false, "keeper остановлен"
-	case late:
-		return false, fmt.Sprintf("hello.ok не пришёл за %v", helloWait)
-	case err != nil:
+	case err != nil && !late:
 		return false, k.closed(err)
+	case err != nil:
+		return false, fmt.Sprintf("hello.ok не пришёл за %v", helloWait)
 	case json.Unmarshal(first, &ok) != nil || ok.Type != wire.WireHelloOkType:
 		return false, "первым кадром флота пришёл не hello.ok"
 	}
@@ -225,7 +225,7 @@ func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 	case "reply", "":
 	default:
 		if f.ID != "" {
-			reply(map[string]any{"ok": false, "error": "unknown_request", "why": "Keeper не знает запроса " + f.Type})
+			reply(map[string]any{"ok": false, "error": wire.WireWordUnknownRequest, "why": "Keeper не знает запроса " + f.Type})
 		}
 	}
 }
@@ -282,20 +282,20 @@ func (k *Keeper) askPlan(ctx context.Context) (*plan, string) {
 	switch {
 	case ctx.Err() != nil:
 	case pctx.Err() == context.DeadlineExceeded:
-		k.warn("plan_refused", "word", "timeout", "why", fmt.Sprintf("builds.plan не ответил за %v", k.o.PlanWait), "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordTimeout, "why", fmt.Sprintf("builds.plan не ответил за %v", k.o.PlanWait), "trace", trace)
 	case err != nil:
-		k.warn("plan_refused", "word", "offline", "why", "builds.plan не ответил: "+err.Error(), "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordOffline, "why", "builds.plan не ответил: "+err.Error(), "trace", trace)
 	case !r.OK:
 		k.warn("plan_refused", "word", r.Error, "why", "builds.plan: "+r.Error+" "+r.Why, "trace", trace)
 		if stops(r.Error) {
 			k.bar(r.Error, "builds.plan: "+r.Error)
 		}
 	case json.Unmarshal(r.Result, &p) != nil:
-		k.warn("plan_refused", "word", "bad_frame", "why", "ответ builds.plan — не план: "+string(r.Result), "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordBadFrame, "why", "ответ builds.plan — не план: "+string(r.Result), "trace", trace)
 	case p == nil:
 		k.note("plan_none", "why", "сборка флоту не назначена", "trace", trace)
 	case p.Build <= 0:
-		k.warn("plan_refused", "word", "bad_frame", "why", "план без номера сборки", "trace", trace)
+		k.warn("plan_refused", "word", wire.WireWordBadFrame, "why", "план без номера сборки", "trace", trace)
 	default:
 		p.trace = trace
 		return p, trace

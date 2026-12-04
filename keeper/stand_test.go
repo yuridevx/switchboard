@@ -510,8 +510,6 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(out)
 }
 
-// holdPlan — рычаг «два плана наоборот»: ответ на следующий вопрос о плане придержан, в нём — план флота на момент вопроса. Возврат
-// отпускает ответ: тест зовёт его после ответа на более поздний вопрос — старый план приходит Keeper позже нового.
 // holdHello — придержать hello.ok следующего соединения: Keeper представился, а флот его ещё не принял.
 func (f *fleet) holdHello() (release func()) {
 	ch := make(chan struct{})
@@ -522,6 +520,8 @@ func (f *fleet) holdHello() (release func()) {
 	return release
 }
 
+// holdPlan — рычаг «два плана наоборот»: ответ на следующий вопрос о плане придержан, в нём — план флота на момент вопроса. Возврат
+// отпускает ответ: тест зовёт его после ответа на более поздний вопрос — старый план приходит Keeper позже нового.
 func (f *fleet) holdPlan() (release func()) {
 	ch := make(chan struct{})
 	f.locked(func() { f.planHold = ch })
@@ -610,7 +610,7 @@ func (f *fleet) socket(w http.ResponseWriter, r *http.Request) {
 	}
 	// соединение принято: hello.ok — и только теперь оно у флота есть
 	f.locked(func() { f.welcomed++ }) // счёт — до кадра: вопрос о плане приходит уже после него
-	c.Write(context.Background(), websocket.MessageText, []byte(`{"type":"hello.ok","addr":".keeper@laptop"}`))
+	c.Write(context.Background(), websocket.MessageText, []byte(`{"type":"hello.ok","addr":"@laptop"}`))
 	f.locked(func() { f.conn = c })
 	f.b.ring()
 	for {
