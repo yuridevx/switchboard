@@ -113,6 +113,14 @@ export const stagePosts = (s: StageDef): string[] => (s.post !== undefined ? [s.
 /** Цикл работы: этапы по порядку и предел кругов (rounds) — работа, вернувшаяся больше этого числа раз, встаёт. Последний этап — мера темы. */
 export const CycleDef = z.strictObject({ title: z.string().optional(), rounds: z.number().int().min(1), stages: z.array(StageDef).min(1) });
 export type CycleDef = z.infer<typeof CycleDef>;
+/** Этап возврата на слово «назад»: названный в определении, не назван — первый этап цикла. */
+export const stageBack = (cycle: CycleDef, s: StageDef): StageDef => cycle.stages.find((x) => x.name === s.back) ?? cycle.stages[0]!;
+/** Куда входит работа темы: срок (schedule) всегда запускает последний этап — меру; событие по имени (name) у темы с мерой-командой
+ *  ведёт к первому этапу, у темы с оценкой (последний этап — пост или совет: judged) — к суду, на последний: первый суд и есть «до». */
+export const cycleEntry = (cycle: CycleDef): { name: StageDef; schedule: StageDef; judged: boolean } => {
+  const last = cycle.stages.at(-1)!, judged = last.check === undefined;
+  return { name: judged ? last : cycle.stages[0]!, schedule: last, judged };
+};
 /** Состояние документа фабрики: слова состояний у каждого вида свои. */
 export const EntityState = z.enum(["ok", "bad", "ask", "work", "none"]);
 export type EntityState = z.infer<typeof EntityState>;
@@ -268,6 +276,9 @@ export const FactoryState = z.object({
   })),
   /** главный блокер проекта: тикет, итога которого ждёт больше всего спящих; никто никого не ждёт — поля нет */
   blocker: z.object({ id: z.string(), title: z.string(), waiting: z.number() }).optional(),
+  /** счёт работ тем по этапам: цикл → этап → сколько открытых работ стоит на нём; считает служба по всем тикетам — список тикетов обрезается.
+   *  Этапов без работ в счёте нет */
+  stages: z.record(z.string(), z.record(z.string(), z.number())),
   /** ближайший срок правил входа по времени: имя правила → мс */
   next: z.record(z.string(), z.number()),
 });
@@ -283,7 +294,7 @@ export const factoryApply = request("factory.apply", {
 
 export const factoryGet = request("factory.get", {
   owner: "factory", target: "service",
-  tool: "Фабрика проекта: применённое определение (посты, сроки, правила входа), коммит, пауза, очереди постов (load: в работе, в очереди, срочных, сколько ждёт старший; у поста с корнем линий ещё lines — по каждой линии: кто ведёт, сколько в очереди и спит, открыт ли тикет разбора её находок), главный блокер (blocker: тикет, которого ждёт больше всего спящих, — id, title, waiting) и ближайшие сроки правил (next). Бери, чтобы узнать имена постов для ticket_new и что сейчас идёт. project — номер проекта (сессии не нужен); без проекта у человека — список проектов, у которых определение применено. Отказ: no_factory — у проекта определения нет.",
+  tool: "Фабрика проекта: применённое определение (посты, сроки, правила входа), коммит, пауза, очереди постов (load: в работе, в очереди, срочных, сколько ждёт старший; у поста с корнем линий ещё lines — по каждой линии: кто ведёт, сколько в очереди и спит, открыт ли тикет разбора её находок), главный блокер (blocker: тикет, которого ждёт больше всего спящих, — id, title, waiting), счёт работ тем по этапам циклов (stages: цикл → этап → число открытых работ) и ближайшие сроки правил (next). Бери, чтобы узнать имена постов для ticket_new и что сейчас идёт. project — номер проекта (сессии не нужен); без проекта у человека — список проектов, у которых определение применено. Отказ: no_factory — у проекта определения нет.",
   example: {}, reads: true,
   input: z.object({ project: z.string().optional() }),
   output: z.object({ factory: FactoryState.optional(), projects: z.array(z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: z.boolean() })).optional() }),

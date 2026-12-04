@@ -1,6 +1,6 @@
-// «Фабрика»: три вкладки. «Цех» — работа в ходу: сверху тикеты, которые ждут человека; ниже дорожки исполнителей — пост или сессия
+// «Фабрика»: четыре вкладки. «Цех» — работа в ходу: сверху тикеты, которые ждут человека; ниже дорожки исполнителей — пост или сессия
 // с работой: тикеты в работе, очередь и спящие. «Бэклог» — тикеты до и после работы: без исполнителя и закрытые по дням.
-// «Входы» — что заводит тикеты само, со всеми подробностями определения.
+// «Входы» — что заводит тикеты само, со всеми подробностями определения. «Схема» — определение одним рисунком: входы, роли и циклы.
 // У поста с линиями над дорожками стоит карточка «Линии»: строка на линию с работой, сколько линий ждут разбора и главный блокер —
 // всё из ответа фабрики. Линия — страница со своим адресом: её тикеты по порядку выдачи.
 // В цехе место отдано тикетам: то, что не меняется изо дня в день (названия дорожек, свободные посты), стоит мелко и тихо,
@@ -19,12 +19,13 @@ import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, hhmm, leftWord } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { FactoryMap } from "./factory/Map.tsx";
 
 /** Подсказка с подробностями определения — тем, что не нужно видеть каждый день: по наведению, фокусу и касанию. */
 const TIP = { hover: true, focus: true, touch: true } as const;
 /** Вкладки: цех — без имени в адресе. */
-type Tab = "" | "backlog" | "inputs";
-const TABS: Array<[Tab, string]> = [["", "Цех"], ["backlog", "Бэклог"], ["inputs", "Входы"]];
+type Tab = "" | "backlog" | "inputs" | "map";
+const TABS: Array<[Tab, string]> = [["", "Цех"], ["backlog", "Бэклог"], ["inputs", "Входы"], ["map", "Схема"]];
 const factoryPath = (project: string, tab: Tab = "") => `/factory/${project}${tab ? `/${tab}` : ""}`;
 const byWord = (by: string) => (by.startsWith("~") ? personWord(by) : by);
 const ticketPath = (project: string, id: string) => `/factory/${project}/t/${id}`;
@@ -93,7 +94,7 @@ type View = { f: FactoryState; tickets: Ticket[]; more: Tickets["more"]; open: (
 
 export function Factory() {
   const { project, tab: named } = useParams();
-  const tab: Tab = named === "backlog" || named === "inputs" ? named : "";
+  const tab: Tab = named === "backlog" || named === "inputs" || named === "map" ? named : "";
   const go = useNavigate();
   const [last, setLast] = useLocal("factory.project", "");
   const people = useCall(peopleList, {});
@@ -131,7 +132,7 @@ export function Factory() {
           <Switch label="Пауза" checked={f.paused} onChange={async (e) => { const on = e.currentTarget.checked; await act(factoryPause, { project, on }); }} />
           <Button size="compact-sm" leftSection={<IconPlus size={14} />} onClick={() => go(`/factory/${project}/new`)}>Тикет</Button>
         </header>
-        {tab === "" ? <Floor {...view} /> : tab === "backlog" ? <Backlog {...view} /> : <Inputs {...view} />}
+        {tab === "" ? <Floor {...view} /> : tab === "backlog" ? <Backlog {...view} /> : tab === "map" ? <FactoryMap f={f} tickets={tickets} open={view.open} /> : <Inputs {...view} />}
       </div>
     </div>
   );
@@ -234,10 +235,11 @@ function Floor({ f, tickets, open }: View) {
   );
 }
 
-/** «Бэклог» — тикеты до и после работы: слева без исполнителя, старые первыми; справа закрытые по дням, свежие выше. */
+/** «Бэклог» — тикеты до и после работы: слева без исполнителя, старые первыми; справа закрытые по дням, свежие выше.
+ *  Работа темы на этапе без исполнителя (проверка числом, совет) идёт, а не ждёт разбора: её показывает «Схема». */
 function Backlog({ f, tickets, more, open }: View) {
   const def = f.def;
-  const backlog = tickets.filter((t) => t.state !== "done" && !t.to).sort(old);
+  const backlog = tickets.filter((t) => t.state !== "done" && !t.to && !t.stage).sort(old);
   const closed = tickets.filter((t) => t.state === "done").sort((a, b) => b.moved - a.moved);
   return (
     <div className="fstore">

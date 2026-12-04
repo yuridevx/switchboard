@@ -875,3 +875,48 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .cal-info .mantine-TextInput-root { width: 190px; }
 .cal-day { overflow: hidden; }
 @media (max-width: 860px) { .cal-day b { font-size: 0; } .cal-day.wk b, .cal-day.today b { font-size: 11px; } .cal-day { overflow: visible; } }
+
+/* «Схема» фабрики: входы → роли ← этапы циклов; только отрисовка */
+.fmap { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.fm-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.fm-canvas { position: relative; }
+.fm-canvas > svg { position: absolute; inset: 0; pointer-events: none; }
+.fm-col { position: absolute; font-size: 12px; font-weight: 600; color: var(--muted); }
+.fm-cycle { position: absolute; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.fm-node { position: absolute; display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; align-items: center; column-gap: 7px; padding: 7px 10px; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; cursor: pointer; transition: opacity .12s; }
+.fm-node > .fm-ico, .fm-node .fm-step { grid-row: 1 / 3; color: var(--muted); }
+.fm-ico { display: inline-flex; align-items: center; flex: none; }
+.fm-rule .fm-title { grid-column: 2; grid-row: 1; }
+.fm-rule .fm-sub { grid-row: 2; }
+.fm-rule .fm-sub, .fm-stage .fm-sub { display: block; }
+.fm-sub .fm-ico { vertical-align: -2px; margin: 0 3px 0 0; }
+.fm-sub[data-ways] .fm-ico { margin-left: 8px; }
+.fm-step { width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2); font-size: 11.5px; display: inline-flex; align-items: center; justify-content: center; }
+.fm-post { grid-template-columns: 1fr auto; background: var(--surface-2); }
+.fm-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fm-sub { grid-column: 2; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fm-post .fm-sub { grid-column: 1; }
+.fm-count { grid-row: 1 / 3; grid-column: 3; font-size: 12px; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); }
+.fm-post .fm-count { grid-column: 2; background: var(--surface); }
+.fm-count i { font-style: normal; color: var(--muted); margin: 0 1px; }
+.fm-count.hot { background: var(--st-busy-weak, var(--surface-2)); font-weight: 600; }
+.fm-node.sel { border-color: var(--mantine-color-text); }
+.fm-node.dim { opacity: .32; }
+.fm-edge { fill: none; stroke: var(--muted); stroke-width: 1.4; opacity: .55; }
+.fm-edge.fm-schedule { stroke-dasharray: 7 3; }
+.fm-edge.fm-lead { stroke-dasharray: 2 4; }
+.fm-edge.fm-back { stroke: var(--st-failed, #cf3a34); stroke-dasharray: 5 4; }
+.fm-edge.near { opacity: 1; stroke-width: 2; }
+.fm-edge.dim { opacity: .12; }
+.fm-way { font-size: 10px; fill: var(--muted); }
+.fm-way.dim { opacity: .25; }
+.fm-way.near { fill: var(--mantine-color-text); }
+/* подробности узла стоят у нижнего края окна: схема выше экрана, а нажатый узел может быть наверху */
+.fm-detail { position: sticky; bottom: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; box-shadow: 0 2px 14px rgb(0 0 0 / .14); }
+.fm-detail h3 { margin: 0 0 4px; font-size: 14.5px; }
+.fm-detail h3 .mono { font-weight: 400; font-size: 12px; margin-left: 6px; }
+.fm-fact { display: grid; grid-template-columns: 150px 1fr; gap: 10px; font-size: 13px; }
+.fm-fact span { color: var(--muted); }
+.fm-fact b { font-weight: 500; overflow-wrap: anywhere; }
+.fm-made { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+@media (max-width: 860px) { .fm-fact { grid-template-columns: 1fr; gap: 0; } }
