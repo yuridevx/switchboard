@@ -6,10 +6,7 @@ import { createServer, type IncomingHttpHeaders, type Server, type ServerRespons
 import { createGzip } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Clock } from "../src/core/clock.ts";
-import { messages } from "../src/modules/proxy/muse/handle.ts";
-import { toMetaRequest } from "../src/modules/proxy/muse/request.ts";
-import type { Creds } from "../src/modules/proxy/muse/search.ts";
-import { MessageReducer, messageStart, StreamTranslator } from "../src/modules/proxy/muse/stream.ts";
+import { MessageReducer, messages, messageStart, StreamTranslator, toMetaRequest, type Creds } from "@sb/proxy";
 
 type Json = Record<string, any>;
 const MODEL = "muse-spark-1.3";
