@@ -80,6 +80,19 @@ describe("связь с людьми: веб-пуш", () => {
     expect(await devices(s)).toHaveLength(0);
   });
 
+  // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140)
+  it("кадр страницам: подписка устройства — один кадр от .reach; мёртвую подписку убрала сама служба — ещё один; негодная подписка — ни одного", async () => {
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
+    expect(await s.ask("reach.subscribe", { ...(await subscription()), endpoint: "http://push.example/x" }, "kanya1")).toMatchObject({ ok: false, error: "bad_input" });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("reach.subscribe", await subscription(), "kanya1")).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".reach" }]);
+    // пропуск отозван: уведомление не ушло, устройство убрано службой — вне слова человека
+    s.state.dead.add("kanya1");
+    expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [] });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".reach" }]);
+  });
+
   it("ключ веб-пуша отдаётся странице; не задан — отказ словом; своё устройство убирается, чужое — нет", async () => {
     const off = stand();
     expect(await off.ask("reach.key")).toMatchObject({ ok: false, error: "no_vapid" });
@@ -192,6 +205,23 @@ describe("связь с людьми: Telegram", () => {
     // сообщение вне темы сессии никуда не уходит
     await hook(s, { message: { message_id: 4, chat: { id: 500 }, from: { id: 9 }, text: "просто так" } });
     expect(s.seen.delivered).toHaveLength(1);
+  });
+
+  // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — запись вне запроса: привязку делает вебхук Telegram
+  it("кадр страницам: бот подключён, чат привязан кодом из вебхука, устройство убрано — по одному кадру от .reach; выдача кода, чтение и непринятый код — ни одного", async () => {
+    const s = await withBot();
+    expect(s.pages()).toEqual([{ type: "changed", from: ".reach" }]);
+    const { code } = (await s.ask("reach.telegram", {}, "kanya1")).result as { code: string };
+    await devices(s);
+    await hook(s, { message: { message_id: 1, chat: { id: 600 }, from: { id: 10 }, text: `${s.fleet}-нет` } });
+    expect(s.pages()).toEqual([]);
+    await hook(s, { message: { message_id: 2, chat: { id: 500 }, from: { id: 9 }, text: `/start ${code}` } });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".reach" }]);
+    const [d] = await devices(s);
+    expect(await s.ask("reach.remove", { device: d!.id }, "koleg1")).toMatchObject({ ok: false, error: "not_found" });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("reach.remove", { device: d!.id }, "kanya1")).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".reach" }]);
   });
 
   it("чат одного флота другому флоту не известен: общей записи нет", async () => {

@@ -2,7 +2,7 @@
 // Сборка с частями называет файл каждой части машины по отпечатку кода и программы, которые нужны части host; файлы частей и программ
 // лежат в R2 по отпечатку содержимого — что уже лежит, второй раз не грузится. Сборка прежнего вида (без частей) лежит по номеру и имени.
 import { Refusal, buildsLink, buildsList, buildsUpload, buildsDeploy, buildsKeeper, buildsPlan, type BuildFile, type BuildProgram, type Plan } from "@sb/protocol";
-import { type Ctx, type Env, type Module, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
 import { record } from "../ledger/contract.ts";
@@ -71,6 +71,7 @@ export const builds: Module = {
       if (!parted(i.files)) {
         // сборка прежнего вида: файлы — по номеру и имени, запись сразу
         await d.batch(write());
+        await changed(ctx, NAME);
         const links: Record<string, string> = {};
         for (const f of i.files) links[f.name] = await link(ctx.env, "PUT", fileKey(ctx.fleet, i.build, f.name));
         return { links };
@@ -83,7 +84,10 @@ export const builds: Module = {
       const known = (await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs")).filter((k) => needs.some((n) => n.name === k.name && n.version === k.version) && !given.some((g) => g.name === k.name && g.version === k.version && g.os === k.os && g.arch === k.arch));
       const content = [...new Set([...i.files, ...given, ...known].map((f) => f.sha256))];
       const links = await uploadLinks(ctx.env, content, (sha) => contentKey(ctx.fleet, sha));
-      if (!Object.keys(links).length) await d.batch(write());
+      if (!Object.keys(links).length) {
+        await d.batch(write());
+        await changed(ctx, NAME);
+      }
       return { links };
     }),
 
@@ -102,6 +106,7 @@ export const builds: Module = {
       }
       const rev = (rows[1]![0] as unknown as { rev: number }).rev;
       const told = await ctx.platform.broadcast(ctx.fleet, { type: "plan.changed", trace: ctx.trace }, ["keeper"]);
+      await changed(ctx, NAME);
       await record(ctx.env, ctx.fleet, { what: "builds.deploy", who: ctx.who.addr, machine: i.machine, text: i.build === null ? "закрепление снято" : `сборка ${i.build}`, data: { build: i.build, told, rev }, trace: ctx.trace });
       return { told, rev };
     }),

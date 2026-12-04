@@ -1,7 +1,7 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
 import { type AlertPrefs, alertsGet, alertsSet, errFields, type HostMetrics, type LedgerEvent, machineOf, newId, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type Who } from "@sb/protocol";
-import { type Env, type Module, type Outside, handle } from "../../env.ts";
+import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
 import { sendTo } from "../reach/contract.ts";
@@ -148,9 +148,10 @@ export const obs: Module = {
       return { set: await alertPrefs(ctx.env, ctx.fleet), defaults: { min: MIN, offline: OFFLINE_MIN } };
     }),
 
-    /** Запись заменяет настройку целиком. */
+    /** Запись заменяет настройку целиком; страницы узнают кадром «изменилось». Числа наблюдения — измерения: кадра не дают. */
     handle(alertsSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO notify (one, value) VALUES (1, ?)", JSON.stringify(i));
+      await changed(ctx, NAME);
       return {};
     }),
 
