@@ -1,6 +1,7 @@
 // Живая проверка «установка службы машины»: node tools/fleet/live-install.mjs [флот] [устройство]
 // Машина ставится так, как её ставит человек: keeper install с приглашением — служба ОС этого флота; сборку Host служба берёт из каталога сама.
-// Снимается так же: keeper uninstall файлом из папки флота — служба, процессы флота и папка; после снятия машина ставится снова.
+// Снимается так же: keeper uninstall файлом из папки флота — служба, процессы флота и папка; снятая машина сама уходит из списка флота —
+// её пропуск отзывает себя, имя свободно; после снятия машина ставится снова.
 // Ставит службу в ОС этого компьютера, поэтому идёт только по SB2_INSTALL=1 (раннер CI) и только на флоте в коробке.
 // На Windows служба работает под текущим пользователем: его пароль — SB2_INSTALL_PASSWORD, службе он уходит строкой stdin.
 import { spawn } from "node:child_process";
@@ -86,8 +87,12 @@ await check(async (t) => {
     return r.out.split("\n").at(-1);
   });
 
-  await t.step("keeper uninstall снял машину: процессов флота 0, папки флота нет", async () => {
+  await t.step("keeper uninstall снял машину: процессов флота 0, папки флота нет, в списке флота её нет, имя свободно", async () => {
     const pids = held();
+    const rows = async () => (await t.must("fleet.list", {})).machines.map((m) => m.name);
+    const before = await rows();
+    const secret = fs.readFileSync(path.join(home, "machine.key"), "utf8").trim().split(":")[2];
+    if (!before.includes(machine)) throw new Error(`до снятия машины ${machine} нет в списке флота`);
     if (pids.length < 2) throw new Error(`до снятия записей о процессах: ${pids.length / 2}`);
     const r = await run(["uninstall", "--name", t.fleet], [], placed);
     if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
@@ -96,7 +101,15 @@ await check(async (t) => {
     if (!r.out.includes("данными Host")) throw new Error(`вывод не называет цену снятия: ${r.out}`);
     if (win && !r.out.includes("ОС удалит его при перезагрузке")) throw new Error(`работающий файл не отдан ОС на удаление: ${r.out}`);
     installed = false;
-    return `остановлено процессов ${pids.length}, папки нет`;
+    // уход из списка — делом снятия, без отзыва руками: запись машины ушла, её пропуска нет, имя принимает новое приглашение
+    const after = await rows();
+    if (!r.out.includes(`машина ${machine} ушла из списка флота`) || after.includes(machine) || after.length !== before.length - 1) throw new Error(`записей машин ${before.length} → ${after.length}, ${machine} в списке: ${after.includes(machine)}; вывод: ${r.out}`);
+    if (!secret || r.out.includes(secret)) throw new Error("вывод снятия несёт секрет");
+    const gone = await t.call("passes", { kids: [invite.kid] });
+    if (!gone.ok || gone.result.passes.length) throw new Error(`пропуск снятой машины жив: ${JSON.stringify(gone).slice(0, 200)}`);
+    const free = await t.must("invite", { addr: "@" + machine });
+    t.defer(`приглашение ${free.kid}`, (go) => go("revoke", { kid: free.kid }));
+    return `остановлено процессов ${pids.length}, папки нет, записей машин ${before.length} → ${after.length}, имя ${machine} свободно`;
   });
 
   await t.step("после снятия машина ставится снова — тем приглашением, которому отказал повтор", async () => {

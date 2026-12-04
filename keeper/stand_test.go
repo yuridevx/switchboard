@@ -418,6 +418,8 @@ type fleet struct {
 	fileCode   map[string]int           // на путь этого файла сборки — код ответа вместо файла
 	fileHold   map[string]chan struct{} // придержать файл сборки, пока канал не закрыт
 	redeem     func(f map[string]any) map[string]any
+	revokes    []map[string]any         // отзывы пропусков, как пришли: тело запроса и его заголовок пропуска в auth
+	revoke     map[string]any           // чем флот отвечает на отзыв; нет — принимает
 	gates      map[string]chan struct{} // слово процесса с этим началом придержано: процесс стоит, пока канал не закрыт
 }
 
@@ -540,6 +542,11 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 			for k, v := range f.redeem(in) {
 				out[k] = v
 			}
+		}
+	case "revoke":
+		f.revokes = append(f.revokes, map[string]any{"body": in, "auth": r.Header.Get("authorization")})
+		for k, v := range f.revoke {
+			out[k] = v
 		}
 	default:
 		out["ok"], out["error"] = false, "unknown_request"

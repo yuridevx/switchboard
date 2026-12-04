@@ -61,6 +61,18 @@ describe("приглашения и пропуска", () => {
     expect(await api.fleetCall("", null, { type: "redeem", id: "r", invite: made.invite })).toMatchObject({ ok: false, error: "bad_invite" });
   });
 
+  // чьё: код — fleet.ts revoke: свой пропуск отзывает любой; этим снятая машина (keeper uninstall) сама уходит из списка флота
+  it("пропуск машины отзывает сам себя: машины нет в списке, пропуск не годен, имя свободно для нового приглашения", async () => {
+    const t = await trio();
+    const machines = async () => ((await ask(t.fleet, t.yuri, { type: "fleet.list" })).result as { machines: { name: string }[] }).machines.map((m) => m.name);
+    expect(await machines()).toContain("anya-pc");
+    expect(await ask(t.fleet, t.anya, { type: "invite", addr: "@anya-pc" })).toMatchObject({ ok: false, error: "name_taken" });
+    expect(await ask(t.fleet, t.apc, { type: "revoke", kid: t.apc.split(":")[1]! })).toMatchObject({ ok: true });
+    expect(await machines()).not.toContain("anya-pc");
+    expect(await api.who(t.apc)).toMatchObject({ error: "bad_key" });
+    expect(await ask(t.fleet, t.anya, { type: "invite", addr: "@anya-pc" })).toMatchObject({ ok: true });
+  });
+
   // устав: «система ловит» — отказ словом
   it("отзыв пропуска, которого нет, — not_found", async () => {
     const fleet = newFleet(), yuri = await boot(fleet);
