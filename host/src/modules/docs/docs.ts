@@ -195,8 +195,8 @@ export function make(): Module {
         // прежняя версия нужна только её файлом: текст для агента не читаем дальше первой строки
         const got = await host.call(docGet, { project, doc, ...(rev !== undefined ? { rev, lines: 1 } : {}) });
         if (!got.doc.hash) throw new Refusal("no_doc", `у документа ${doc} нет файла`);
+        // папку заводит модуль файлов вместе с файлом: нет прав на неё — его отказ словом
         const root = pathOf(s, dir);
-        mkdirSync(root, { recursive: true });
         // прежняя версия встаёт рядом под своим номером: файл <doc>.html — тот, что кладут обратно
         const file = join(root, rev !== undefined ? `${doc}.${rev}.html` : `${doc}.html`);
         await files().take(got.doc.hash, file, ctx.signal);

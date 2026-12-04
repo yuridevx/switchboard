@@ -78,6 +78,12 @@ export function make(o: { limitMs?: number } = {}): Module {
     renameSync(part, file);
   }
 
+  /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
+  const onDisk = (e: unknown): never => {
+    if (e instanceof Refusal || typeof (e as NodeJS.ErrnoException)?.syscall !== "string") throw e;
+    throw new Refusal("disk_failed", `папка сессии: ${(e as Error).message}`);
+  };
+
   /** Место файла в uploads/: своё имя; занято другим содержимым — рядом, с номером; то же содержимое уже лежит — оно и есть. */
   function slot(dir: string, f: FileIn): { file: string; have: boolean } {
     const name = diskName(f.name);
@@ -141,7 +147,7 @@ export function make(o: { limitMs?: number } = {}): Module {
     start(h) {
       host = h;
     },
-    api: { put, attach, take } satisfies FilesApi,
+    api: { put, attach: (...a) => attach(...a).catch(onDisk), take: (...a) => take(...a).catch(onDisk) } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
         const s = own(to, ctx);

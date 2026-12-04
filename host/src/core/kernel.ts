@@ -337,7 +337,8 @@ export class Kernel {
     };
     const lower: Array<NonNullable<QueryPart["defaults"]>> = [];
     const subs: Array<{ m: Module; p: ModulePoints }> = [];
-    const live = this.mods.filter((m) => m.compose);
+    // выключенный в сессии модуль в запуск не идёт: ни настроек, ни серверов MCP, ни точек
+    const live = this.mods.filter((m) => m.compose && !s.off.has(m.name));
     /** вклады модулей, которые идут в отпечаток запуска */
     const printed: Record<string, unknown> = {};
     const got = await Promise.all(
@@ -728,7 +729,7 @@ export class Kernel {
     } catch (e) {
       if (e instanceof Refusal) return done(fail(id, e.word, e.why), m.name);
       const { why, stack } = errFields(e);
-      this.log.error("module_failed", { module: m.name, type: f.type, trace: f.trace, why, stack });
+      this.log.error("module_failed", { module: m.name, callsign: s?.callsign, type: f.type, trace: f.trace, why, stack });
       if (s) {
         this.off(m, s, why);
         s.sync();
@@ -930,7 +931,8 @@ export class Kernel {
     }
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
-    for (const m of this.mods) this.guard(m, "on.removed", s, () => m.on?.removed?.(s.callsign));
+    // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
+    for (const m of this.mods) this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign));
   }
 
   // ───────────────────────── Host глазами модуля ─────────────────────────
