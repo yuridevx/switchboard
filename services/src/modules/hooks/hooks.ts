@@ -15,8 +15,8 @@ const NAME = "hooks";
 const FROM = ".hooks";
 const SCHEMA = ["CREATE TABLE IF NOT EXISTS urls (hash TEXT PRIMARY KEY, project TEXT NOT NULL, rule TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, revoked INTEGER)"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
-/** Адрес: флот и секрет — 32 байта в base64url, 43 знака. */
-const PATH = /^\/h\/([a-z0-9][a-z0-9_-]{0,62})\/([A-Za-z0-9_-]{43})$/i;
+/** Адрес /h/<флот>/<секрет>: секрет — 32 байта в base64url, 43 знака. Флот называет разводка входа — уже сверенный со списком. */
+const PATH = /^\/h\/[^/]+\/([A-Za-z0-9_-]{43})$/;
 const b64u = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 type Url = { project: string; rule: string; revoked: number | null };
@@ -42,16 +42,15 @@ function parse(type: string, raw: string): Body {
 
 /** Запрос на адрес с секретом: POST /h/<флот>/<секрет>. Чужой адрес — 404, отозванный — 410, правила больше нет — 404; принято — 202 с номером тикета.
  *  В журнал и в историю идёт путь без секрета. */
-export async function hook(req: Request, env: Env, deps: Deps): Promise<Response> {
-  const m = PATH.exec(new URL(req.url).pathname);
+export async function hook(req: Request, env: Env, deps: Deps, fleet: string): Promise<Response> {
+  const secret = PATH.exec(new URL(req.url).pathname)?.[1];
   const answer = (status: number, body: object = {}) => Response.json(body, { status });
-  if (!m || req.method !== "POST") return answer(404, { error: "not_found" });
-  const [, fleet, secret] = m as unknown as [string, string, string];
+  if (!secret) return answer(404, { error: "not_found" });
   const path = `/h/${fleet}/…`;
   const w: Outside = { platform: deps.platform ?? env.PLATFORM, fetch: deps.fetch ?? outbound, log: log.with({ module: NAME, fleet }) };
   const url = await db(env, fleet).first<Url>("SELECT project, rule, revoked FROM urls WHERE hash = ?", await sha256hex(secret));
   if (!url) {
-    // флота с таким адресом может и не быть: строка — в журнал служб, а не в историю флота
+    // адрес не удостоверен: строка — в журнал служб, а не в историю флота
     w.log.warn("вход: адреса нет", { path });
     return answer(404, { error: "not_found" });
   }
@@ -86,10 +85,9 @@ export async function hook(req: Request, env: Env, deps: Deps): Promise<Response
 
 /** Событие приложения GitHub флота: POST /github/<флот>. Подпись не сошлась — 401. Событие с верной подписью — строка истории «hook»: что пришло;
  *  тикетов оно не двигает. */
-export async function githubHook(req: Request, env: Env, deps: Deps): Promise<Response> {
-  const fleet = /^\/github\/([a-z0-9][a-z0-9_-]{0,62})$/i.exec(new URL(req.url).pathname)?.[1];
-  if (!fleet || req.method !== "POST") return Response.json({ error: "not_found" }, { status: 404 });
+export async function githubHook(req: Request, env: Env, deps: Deps, fleet: string): Promise<Response> {
   const path = eventsPath(fleet);
+  if (new URL(req.url).pathname !== path) return Response.json({ error: "not_found" }, { status: 404 });
   const w: Outside = { platform: deps.platform ?? env.PLATFORM, fetch: deps.fetch ?? outbound, log: log.with({ module: NAME, fleet }) };
   const kind = req.headers.get("x-github-event") ?? "";
   try {
@@ -100,7 +98,7 @@ export async function githubHook(req: Request, env: Env, deps: Deps): Promise<Re
     return Response.json({});
   } catch (e) {
     if (e instanceof Refusal) {
-      // флота с таким адресом может и не быть: строка — в журнал служб, а не в историю флота
+      // отправитель не удостоверен: строка — в журнал служб, а не в историю флота
       w.log.warn("вход: событие GitHub не принято", { path, event: kind, word: e.word, why: e.why });
       return Response.json({ error: e.word }, { status: e.word === "bad_signature" ? 401 : 400 });
     }

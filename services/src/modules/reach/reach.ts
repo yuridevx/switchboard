@@ -166,7 +166,6 @@ type TgButton = { id: string; from: TgUser; message?: TgMessage; data?: string }
 type TgUpdate = { message?: TgMessage; callback_query?: TgButton };
 
 const CODE = /^([a-z0-9][a-z0-9_-]{0,62})-([a-z0-9]{12,})$/i;
-const FLEET = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 /** Личный чат: его номер положителен, у групп — отрицателен. */
 const isPrivate = (chat: number) => chat > 0;
 
@@ -200,11 +199,9 @@ async function senderOf(d: Db, platform: Platform, fleet: string, chat: number, 
 }
 
 /** Вебхук Telegram флота: код привязки делает чат устройством человека; сообщение в теме сессии уходит сессии кадром message; кнопка вопроса — кадром answer. */
-export async function telegram(req: Request, env: Env, exec: ExecutionContext, deps: Deps): Promise<Response> {
+export async function telegram(req: Request, env: Env, exec: ExecutionContext, deps: Deps, fleet: string): Promise<Response> {
   const wire: Wire = { fetch: deps.fetch ?? outbound, env };
   const platform: Platform = deps.platform ?? env.PLATFORM;
-  const fleet = new URL(req.url).pathname.split("/")[2] ?? "";
-  if (req.method !== "POST" || !FLEET.test(fleet)) return new Response(null, { status: 404 });
   const b = await botOf(env, fleet);
   if (!b) return new Response(null, { status: 404 });
   const token = b.token;
