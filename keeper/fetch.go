@@ -1,7 +1,7 @@
 package main
 
-// Сборка Host на диске: host/<сборка>/ — готовый архив плана, скачанный потоком, сверенный sha256 и распакованный: доустановки на машине
-// нет; build.sha256 — метка готовой сборки. Готовая сборка ставится с диска, без ссылки. host/data — данные Host.
+// Сборка части на диске: <имя части>/<сборка>/ (host/<сборка>/, proxy/<сборка>/) — готовый архив плана, скачанный потоком, сверенный sha256 и распакованный: доустановки на машине
+// нет; build.sha256 — метка готовой сборки. Готовая сборка ставится с диска, без ссылки. <имя части>/data — данные части: смену сборки они переживают.
 // Программа на диске: programs/<имя>/<версия>/<имя>[.exe] — той же цепочкой; файл пишется один раз и не переписывается.
 import (
 	"archive/tar"
@@ -28,18 +28,18 @@ import (
 	"switchboard/keeper/wire"
 )
 
-// installed — папка готовой сборки на диске.
-func (k *Keeper) installed(build int) (string, error) {
-	dir := filepath.Join(k.hostDir(), strconv.Itoa(build))
+// installed — папка готовой сборки части на диске.
+func (k *Keeper) installed(name string, build int) (string, error) {
+	dir := filepath.Join(k.partDir(name), strconv.Itoa(build))
 	if !fileExists(filepath.Join(dir, "build.sha256")) {
-		return "", fmt.Errorf("download_failed: сборки %d нет на диске", build)
+		return "", fmt.Errorf("download_failed: сборки %d части %s нет на диске", build, name)
 	}
 	return dir, nil
 }
 
 // onDisk — всё, что цепочке нужно для запуска части, уже на диске: сборка и файл каждой её программы.
-func (k *Keeper) onDisk(t target) bool {
-	if _, err := k.installed(t.build); err != nil {
+func (k *Keeper) onDisk(name string, t target) bool {
+	if _, err := k.installed(name, t.build); err != nil {
 		return false
 	}
 	for _, n := range t.needs {
@@ -59,13 +59,13 @@ func (k *Keeper) programFile(n need) string {
 // чтобы её спросить.
 var errNoLink = errors.New("файла нет на диске, и ссылку взять неоткуда")
 
-// installHost — сборка плана готова на диске: что лежит с нужным отпечатком, не качается; иначе архив потоком на диск, сверка, распаковка.
+// install — сборка части из плана готова на диске: что лежит с нужным отпечатком, не качается; иначе архив потоком на диск, сверка, распаковка.
 // План без sha256 архива не исполняется: метка на диске сверяется только с ним. Архив на диске не остаётся.
-func (k *Keeper) installHost(build int, f planFile) (string, error) {
+func (k *Keeper) install(name string, build int, f planFile) (string, error) {
 	if f.Sha256 == "" {
-		return "", fmt.Errorf("download_failed: в плане нет sha256 архива Host %d", build)
+		return "", fmt.Errorf("download_failed: в плане нет sha256 архива %s %d", title(name), build)
 	}
-	dir := filepath.Join(k.hostDir(), strconv.Itoa(build))
+	dir := filepath.Join(k.partDir(name), strconv.Itoa(build))
 	stamp := filepath.Join(dir, "build.sha256")
 	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == f.Sha256 {
 		return dir, nil
@@ -74,10 +74,10 @@ func (k *Keeper) installHost(build int, f planFile) (string, error) {
 		return "", errNoLink
 	}
 	os.RemoveAll(dir)
-	os.MkdirAll(k.hostDir(), 0o700)
+	os.MkdirAll(k.partDir(name), 0o700)
 	archive := dir + ".tgz"
 	defer os.Remove(archive)
-	err := k.fetch(fmt.Sprintf("Host %d", build), f, archive)
+	err := k.fetch(fmt.Sprintf("%s %d", title(name), build), f, archive)
 	if err == nil {
 		if err = unpack(archive, dir); err != nil {
 			err = fmt.Errorf("download_failed: распаковка: %v", err)
@@ -90,7 +90,7 @@ func (k *Keeper) installHost(build int, f planFile) (string, error) {
 		os.RemoveAll(dir)
 		return "", err
 	}
-	k.note("installed", "build", build)
+	k.note("installed", "name", name, "build", build)
 	return dir, nil
 }
 
@@ -110,7 +110,7 @@ func (b beat) Read(p []byte) (int, error) {
 }
 
 // programs — программы части на диске: путь файла каждой по имени. Какой нет — доставляется.
-func (k *Keeper) programs(t target) (map[string]string, error) {
+func (k *Keeper) programs(part string, t target) (map[string]string, error) {
 	paths := map[string]string{}
 	for _, n := range t.needs {
 		path, err := k.program(n, t.programs)
@@ -121,7 +121,7 @@ func (k *Keeper) programs(t target) (map[string]string, error) {
 	}
 	for _, name := range []string{wire.WireProgramNameNode, wire.WireProgramNameHolder} {
 		if paths[name] == "" {
-			return nil, fmt.Errorf("download_failed: часть host не называет программу %s: запускать её нечем", name)
+			return nil, fmt.Errorf("download_failed: часть %s не называет программу %s: запускать её нечем", part, name)
 		}
 	}
 	return paths, nil
@@ -255,11 +255,12 @@ func (k *Keeper) fetch(what string, f planFile, dst string) error {
 	return nil
 }
 
-// hostEnv — окружение Host сборки: с ним идут и запуск, и проверка. SB_BOOT — метка загрузки ОС: по ней Host сверяет записи о процессах
-// своих сессий. SB_HOLDER, SB_CLAUDE и SB_AGY — готовые пути программ части: Host путей не выводит.
-func (k *Keeper) hostEnv(build int, progs map[string]string) []string {
+// env — окружение части сборки: с ним идут и запуск, и проверка; у всех частей оно одной формы. SB_DATA — папка данных части. SB_BOOT —
+// метка загрузки ОС: по ней Host сверяет записи о процессах своих сессий. SB_HOLDER, SB_CLAUDE и SB_AGY — готовые пути программ, которые
+// часть называет: путей она не выводит.
+func (k *Keeper) env(name string, build int, progs map[string]string) []string {
 	env := append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
-		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.hostData(), "SB_HOLDER="+progs[wire.WireProgramNameHolder], "SB_BOOT="+hold.Boot())
+		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.partData(name), "SB_HOLDER="+progs[wire.WireProgramNameHolder], "SB_BOOT="+hold.Boot())
 	for _, p := range [][2]string{{wire.WireProgramNameClaude, "SB_CLAUDE"}, {wire.WireProgramNameAgy, "SB_AGY"}} {
 		if path := progs[p[0]]; path != "" {
 			env = append(env, p[1]+"="+path)
@@ -271,21 +272,21 @@ func (k *Keeper) hostEnv(build int, progs map[string]string) []string {
 	return env
 }
 
-// checkHost — проверка сборки до остановки прежней: node <сборка>/src/main.ts --check с окружением запуска. Годна — код 0 и строка JSON
+// check — проверка сборки части до остановки прежней: node <сборка>/src/main.ts --check с окружением запуска. Годна — код 0 и строка JSON
 // {"ok":true}; не годна — {"ok":false,"why"}; не ответила за предел — отказ.
-func (k *Keeper) checkHost(build int, dir string, progs map[string]string) error {
-	os.MkdirAll(k.hostData(), 0o700)
+func (k *Keeper) check(name string, build int, dir string, progs map[string]string) error {
+	os.MkdirAll(k.partData(name), 0o700)
 	ctx, cancel := context.WithTimeout(k.ctx, k.o.Check)
 	defer cancel()
 	c := exec.CommandContext(ctx, progs[wire.WireProgramNameNode], filepath.Join(dir, "src", "main.ts"), "--check")
-	c.Env, c.Dir, c.WaitDelay = k.hostEnv(build, progs), k.hostData(), waitDelay
+	c.Env, c.Dir, c.WaitDelay = k.env(name, build, progs), k.partData(name), waitDelay
 	hold.Detached(c) // своя группа, без окна: у службы консоли нет
 	out, err := c.Output()
 	if k.ctx.Err() != nil {
 		return k.ctx.Err()
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("check_failed: проверка Host %d не ответила за %v", build, k.o.Check)
+		return fmt.Errorf("check_failed: проверка %s %d не ответила за %v", title(name), build, k.o.Check)
 	}
 	var r struct {
 		Ok  bool   `json:"ok"`
@@ -296,7 +297,7 @@ func (k *Keeper) checkHost(build int, dir string, progs map[string]string) error
 		if r.Why == "" {
 			r.Why = fmt.Sprintf("ответ «%s» (%v)", lastBytes(text, 2000), err)
 		}
-		return fmt.Errorf("check_failed: Host %d не прошёл проверку: %s", build, r.Why)
+		return fmt.Errorf("check_failed: %s %d не прошёл проверку: %s", title(name), build, r.Why)
 	}
 	return nil
 }
@@ -369,19 +370,22 @@ func unpack(archive, dir string) error {
 // waitDelay — команда вышла или убита, а потомок держит её вывод.
 const waitDelay = 5 * time.Second
 
-// prune — чистка в конце исполнения плана: «кто называет — тот держит». Папка сборки (host/<номер>) и папка версии программы
+// prune — чистка в конце исполнения плана: «кто называет — тот держит». Папка сборки части (<имя части>/<номер>) и папка версии программы
 // (programs/<имя>/<версия>) удаляется, только когда её не называет ни план (его части и программы), ни часть этого Keeper (что работает
 // и что будет поднято), ни запись о живом процессе: запись называет программы полным путём, и папку держит любой путь внутри неё. Жив ли
 // держатель записи, говорит её замок (уборка procs): к держателю Keeper не подключается. Не удаляется ничего, пока есть живой процесс,
 // чьих программ не узнать: запись не называет их (unnamed), запись не прочиталась, держатель стартует — замок взят, записи ещё нет, —
-// или Host жив, а его сборки этот Keeper не знает (держателя не ведёт, запись части потеряна). Пути сверяются настоящие:
+// или часть жива, а её сборки этот Keeper не знает (держателя не ведёт, запись части потеряна). Пути сверяются настоящие:
 // папка флота может быть названа через ссылку. Папку, которую ОС не даёт удалить, чистка пробует в следующий раз. Итог — одна строка
 // журнала со счётом.
 func (k *Keeper) prune(p plan) {
 	k.sweep()
-	k.mu.Lock()
-	x := k.host
-	k.mu.Unlock()
+	led := map[string]part{} // части, которые Keeper ведёт: что работает и что будет поднято
+	k.locked(func() {
+		for name, x := range k.parts {
+			led[name] = *x
+		}
+	})
 	procs := filepath.Join(k.home, "procs")
 	held := func(file, why string) {
 		k.note("cleanup_held", "file", file, "why", why+" — папки сборок и программ не удаляются")
@@ -407,8 +411,8 @@ func (k *Keeper) prune(p plan) {
 			return
 		}
 		why := unnamed(b, &r)
-		if why == "" && r.Owner == "keeper" && r.Id == "host" && (x.h == nil || x.build == 0) {
-			why = "Host жив, а его сборки Keeper не знает: держателя он не ведёт или запись части потеряна"
+		if x := led[r.Id]; why == "" && r.Owner == "keeper" && (x.h == nil || x.build == 0) {
+			why = title(r.Id) + " жив, а его сборки Keeper не знает: держателя он не ведёт или запись части потеряна"
 		}
 		if why != "" {
 			held(e.Name(), why)
@@ -425,28 +429,32 @@ func (k *Keeper) prune(p plan) {
 			return
 		}
 	}
-	named := func(build int, needs []need) {
-		names = append(names, filepath.Join(k.hostDir(), strconv.Itoa(build)))
+	named := func(part string, build int, needs []need) {
+		names = append(names, filepath.Join(k.partDir(part), strconv.Itoa(build)))
 		for _, n := range needs {
 			names = append(names, filepath.Dir(k.programFile(n)))
 		}
 	}
-	if t, ok := p.hostTarget(); ok {
-		named(t.build, t.needs)
+	for _, name := range p.led() {
+		t, _ := p.target(name)
+		named(name, t.build, t.needs)
 	}
 	for _, g := range p.Programs {
 		names = append(names, filepath.Dir(k.programFile(need{Name: g.Name, Version: g.Version})))
 	}
-	named(x.build, x.needs) // что работает или будет поднято после падения
-	named(x.aim.build, x.aim.needs)
+	for name, x := range led {
+		named(name, x.build, x.needs)
+		named(name, x.aim.build, x.aim.needs)
+	}
 	for i, n := range names {
 		names[i] = real(n)
 	}
 	var dirs []string
-	hs, _ := os.ReadDir(k.hostDir())
-	for _, d := range hs {
-		if _, err := strconv.Atoi(d.Name()); err == nil && d.IsDir() { // папка сборки — номер; данные Host и чужое чистка не трогает
-			dirs = append(dirs, filepath.Join(k.hostDir(), d.Name()))
+	// папка сборки — номер в папке части: <папка флота>/<имя части>/<номер>; данные части и чужое чистка не трогает
+	numbered, _ := filepath.Glob(filepath.Join(k.home, "*", "*"))
+	for _, dir := range numbered {
+		if _, err := strconv.Atoi(filepath.Base(dir)); err == nil && dirExists(dir) {
+			dirs = append(dirs, dir)
 		}
 	}
 	builds := len(dirs)
@@ -502,3 +510,4 @@ func inside(dir, path string) bool {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+func dirExists(p string) bool  { st, err := os.Stat(p); return err == nil && st.IsDir() }

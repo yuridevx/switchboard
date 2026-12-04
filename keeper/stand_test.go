@@ -33,6 +33,7 @@ import (
 	"github.com/coder/websocket"
 
 	"switchboard/keeper/hold"
+	"switchboard/keeper/wire"
 )
 
 const testKey = "home:k8f3a2:0123456789abcdef0123"
@@ -215,6 +216,7 @@ func fakeKid(depth int, own bool) {
 // держит его вывод: Host убит, а труба вывода открыта — держатель не отдаёт выход, пока её дочитывает; more — как ok, но говорит стенду
 // «more» и, получив ответ, пишет вторую строку вывода. Что сделал, говорит стенду по адресу флота: env — окружение записано, session —
 // держатель сессии запущен, child <pid> — потомок роли heir.
+// «proxy <порт> [адрес стенда]» — поддельный посредник (fakeProxy): порт и адрес для своих слов ему даёт стенд текстом роли, мимо Keeper.
 // С аргументом --check — проверка сборки до запуска: строка JSON и код; badcheck — не годна, mutecheck — не отвечает; на диск не пишет.
 // Запущенный программой node плана с частями говорит стенду «checked <свой файл>».
 func fakeHost(mainTs string) {
@@ -235,6 +237,13 @@ func fakeHost(mainTs string) {
 			select {}
 		}
 		fmt.Println(`{"ok":true}`)
+		return
+	}
+	if f := strings.Fields(mode); len(f) >= 2 && f[0] == "proxy" {
+		if len(f) > 2 {
+			said = f[2]
+		}
+		fakeProxy(f[1], said)
 		return
 	}
 	data := os.Getenv("SB_DATA")
@@ -309,6 +318,42 @@ func fakeHost(mainTs string) {
 	}
 	io.Copy(io.Discard, os.Stdin)
 }
+
+// fakeProxy — поддельный посредник, вторая часть машины: держит названный порт, говорит стенду «proxy <pid>» и, получив ответ (рычаг
+// fleet.gate держит его: порт уже взят, «готов» ещё не сказан), — «готов» строкой договора с частью proxy; соединению отвечает строкой
+// «proxy <pid>» и дальше — эхом каждой его строки: открытый вызов жив, пока жив посредник. Ввод закрыт — выход 0. Порт занят — «готов» не
+// сказан, причина — последней строкой stderr, выход 1. В папку данных не пишет.
+func fakeProxy(port, said string) {
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "посредник: порт %s занят: %v\n", port, err)
+		os.Exit(1)
+	}
+	build, _ := strconv.ParseInt(os.Getenv("SB_BUILD"), 10, 64)
+	ready, _ := json.Marshal(wire.WireReady{Type: wire.WireReadyType, Part: wire.WireMachinePartProxy, Build: build, Pid: int64(os.Getpid())})
+	say(said, fmt.Sprintf("proxy %d", os.Getpid()))
+	fmt.Println(string(ready))
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				fmt.Fprintf(c, "proxy %d\n", os.Getpid())
+				in := bufio.NewScanner(c)
+				for in.Scan() {
+					fmt.Fprintln(c, "echo "+in.Text())
+				}
+			}()
+		}
+	}()
+	io.Copy(io.Discard, os.Stdin)
+}
+
+// proxyRole — текст роли поддельного посредника на этом порту: свои слова он говорит этому стенду.
+func (f *fleet) proxyRole(port int) string { return fmt.Sprintf("proxy %d %s/said", port, f.srv.URL) }
 
 // say — слово процесса стенду: что сделано; стенда нет — молча.
 func say(url, what string) {
@@ -885,6 +930,17 @@ func (f *fleet) partsPlan(rev int, keeper, host map[string]any, programs ...map[
 		}
 	}
 	return map[string]any{"build": host["build"], "host": old(host), "keeper": old(keeper), "rev": rev, "parts": []any{keeper, host}, "programs": programs}
+}
+
+// withPart — тот же план с ещё одной частью: архив её сборки с src/main.ts роли mode лежит у флота; отпечаток кода — от сборки и роли,
+// программы — те же программы стенда, что у Host. Часть с этим именем в плане уже есть — заменяется.
+func (f *fleet) withPart(p map[string]any, name string, build int, mode string) map[string]any {
+	part := f.put(tgz(map[string]string{"src/main.ts": mode + "\n", "build": strconv.Itoa(build)}))
+	part["name"], part["print"], part["build"] = name, fmt.Sprintf("%s%d-%s", name, build, sha([]byte(mode))[:8]), build
+	part["needs"] = []any{map[string]any{"name": "holder", "version": "1"}, map[string]any{"name": "node", "version": "1"}}
+	parts := slices.DeleteFunc(p["parts"].([]any), func(x any) bool { return x.(map[string]any)["name"] == name })
+	p["parts"] = append(parts, part)
+	return p
 }
 
 // linked — сколько раз просили ссылку по этому отпечатку.

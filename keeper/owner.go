@@ -41,7 +41,7 @@ type partState struct {
 	Raised bool `json:"raised,omitempty"`
 }
 
-func (k *Keeper) parts() map[string]partState {
+func (k *Keeper) savedParts() map[string]partState {
 	m := map[string]partState{}
 	if b, err := os.ReadFile(filepath.Join(k.home, "parts.json")); err == nil {
 		json.Unmarshal(b, &m)
@@ -53,8 +53,21 @@ func (k *Keeper) parts() map[string]partState {
 func (k *Keeper) savePart(name string, p partState) error {
 	k.partsMu.Lock()
 	defer k.partsMu.Unlock()
-	m := k.parts()
+	m := k.savedParts()
 	m[name] = p
+	b, _ := json.Marshal(m)
+	return files.Write(filepath.Join(k.home, "parts.json"), b)
+}
+
+// forgetPart — записи части в parts.json больше нет.
+func (k *Keeper) forgetPart(name string) error {
+	k.partsMu.Lock()
+	defer k.partsMu.Unlock()
+	m := k.savedParts()
+	if _, ok := m[name]; !ok {
+		return nil
+	}
+	delete(m, name)
 	b, _ := json.Marshal(m)
 	return files.Write(filepath.Join(k.home, "parts.json"), b)
 }
@@ -217,16 +230,29 @@ func (h *held) why() string {
 	return s
 }
 
-// hostFile — файл записи о держателе Host; имя — из договора.
-func (k *Keeper) hostFile() string {
-	return filepath.Join(k.home, "procs", wire.WireProcFileRecord(wire.WireProcRecord{Id: "host"}))
+// recordFile — файл записи о держателе части; имя — из договора.
+func (k *Keeper) recordFile(name string) string {
+	return filepath.Join(k.home, "procs", wire.WireProcFileRecord(wire.WireProcRecord{Id: name}))
 }
 
-// hostRecord — запись о держателе Host; false — её нет или она не о держателе Keeper.
-func (k *Keeper) hostRecord() (wire.WireProcRecord, bool) {
+// record — запись о держателе части; false — её нет или она не о держателе Keeper.
+func (k *Keeper) record(name string) (wire.WireProcRecord, bool) {
 	var r wire.WireProcRecord
-	b, err := os.ReadFile(k.hostFile())
-	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper"
+	b, err := os.ReadFile(k.recordFile(name))
+	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper" && r.Id == name
+}
+
+// records — записи о держателях частей Keeper в procs, по имени части.
+func (k *Keeper) records() []wire.WireProcRecord {
+	var rs []wire.WireProcRecord
+	fs, _ := filepath.Glob(filepath.Join(k.home, "procs", "*.json"))
+	for _, f := range fs {
+		var r wire.WireProcRecord
+		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper" && f == k.recordFile(r.Id) {
+			rs = append(rs, r)
+		}
+	}
+	return rs
 }
 
 // sweep — уборка procs перед тем, как записи читают: записи по договору, чьи держатели мертвы (убиты без уборки, прежняя загрузка).
@@ -249,37 +275,37 @@ func (k *Keeper) gone(pid int) bool {
 	}
 }
 
-// errUnconfirmed — новый Host запускается только после подтверждённого выхода прежнего.
-func errUnconfirmed(why string) error {
-	return fmt.Errorf("выход Host не подтверждён: %s", why)
+// errUnconfirmed — новый процесс части запускается только после подтверждённого выхода прежнего.
+func errUnconfirmed(name, why string) error {
+	return fmt.Errorf("выход %s не подтверждён: %s", title(name), why)
 }
 
-// clearHost — подтверждённый выход прежнего Host перед запуском нового: кадр выхода уже получен либо нет ни держателя, ни процесса Host.
+// clear — подтверждённый выход прежнего процесса части перед запуском нового: кадр выхода уже получен либо нет ни держателя, ни процесса.
 // Запись о держателе по договору, которого этот Keeper не ведёт (связь оборвалась без кадра выхода, приветствие не сошлось, курсор
-// потерян), не снимается: процесс Host жив за предел остановки — отказ словом, второго Host рядом нет. Процесса Host нет, а держатель жив —
+// потерян), не снимается: процесс жив за предел остановки — отказ словом, второго процесса части рядом нет. Процесса нет, а держатель жив —
 // он выходит после подтверждения выхода: Keeper ждёт его до предела остановки. Запись мёртвого держателя и запись прежней загрузки
 // убирает уборка. Запись прежнего протокола — разовый переход (takeOld).
-func (k *Keeper) clearHost() error {
-	r, ok := k.hostRecord()
+func (k *Keeper) clear(name string) error {
+	r, ok := k.record(name)
 	if !ok {
 		return nil
 	}
 	if r.Proto != wire.WireHoldProto {
-		return k.takeOld(r)
+		return k.takeOld(name, r)
 	}
 	if r.Boot == hold.Boot() { // у записи прежней загрузки номера процессов — чужие
 		if !k.gone(int(r.Pid)) {
 			if k.ctx.Err() != nil {
 				return k.ctx.Err()
 			}
-			return errUnconfirmed(fmt.Sprintf("процесс Host (pid %d) жив под держателем (pid %d), которого Keeper не ведёт", r.Pid, r.Holder))
+			return errUnconfirmed(name, fmt.Sprintf("процесс (pid %d) жив под держателем (pid %d), которого Keeper не ведёт", r.Pid, r.Holder))
 		}
 		k.sweep()
-		if now, ok := k.hostRecord(); ok && now.Start == r.Start && !k.gone(int(r.Holder)) {
+		if now, ok := k.record(name); ok && now.Start == r.Start && !k.gone(int(r.Holder)) {
 			if k.ctx.Err() != nil {
 				return k.ctx.Err()
 			}
-			return errUnconfirmed(fmt.Sprintf("держатель Host (pid %d) не вышел за %v", r.Holder, k.o.Stop))
+			return errUnconfirmed(name, fmt.Sprintf("держатель (pid %d) не вышел за %v", r.Holder, k.o.Stop))
 		}
 	}
 	k.sweep()
@@ -290,7 +316,7 @@ func (k *Keeper) clearHost() error {
 // говорит сам процесс с номером из записи — номер мог занять чужой. Живой держатель снимается средствами ОС: по сигналу остановки он
 // закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host не вышел за предел остановки — держатель снимается
 // жёстко, Host не вышел и тогда — отказ словом; Host вышел — держатель снят, запись убрана.
-func (k *Keeper) takeOld(r wire.WireProcRecord) error {
+func (k *Keeper) takeOld(name string, r wire.WireProcRecord) error {
 	if hostHolder(int(r.Holder)) {
 		if hold.Alive(int(r.Pid)) {
 			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем прежнего протокола — держатель снимается средствами ОС")
@@ -312,6 +338,6 @@ func (k *Keeper) takeOld(r wire.WireProcRecord) error {
 			return fmt.Errorf("прежний держатель Host (pid %d) не вышел за %v", r.Holder, k.o.Stop)
 		}
 	}
-	os.Remove(k.hostFile())
+	os.Remove(k.recordFile(name))
 	return nil
 }

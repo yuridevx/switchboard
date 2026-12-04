@@ -90,6 +90,9 @@ test("сбой части относится к назначению по сбо
   assert.equal(fell([e("host.failed", 39), e("keeper.failed", 40)], 42, want).text, "keeper.failed 40");
   assert.equal(fell([e("host.failed", 41)], 42, want).text, "host.failed 41");
   assert.equal(fell([e("host.failed", 42)], 42, want).text, "host.failed 42");
+  // частей — сколько в назначении: сбой посредника виден, когда назначение его называет, списка имён в коде нет
+  assert.equal(fell([e("proxy.failed", 42)], 42, want), undefined);
+  assert.equal(fell([e("proxy.failed", 37)], 42, { ...want, proxy: { print: "p", build: 37 } }).text, "proxy.failed 37");
 });
 
 test("метку флота держит только машина на связи, закреплённая на другой сборке; без связи и на той же сборке — нет", () => {

@@ -15,7 +15,6 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const BUILD_MS = 15 * 60_000; // предел сборки и загрузки
 const ROLL_MS = 10 * 60_000; // предел ожидания, пока машины встанут на новую сборку
 const BACK_MS = 3 * 60_000; // предел ожидания, пока сессии вернутся после подмены Host
-const FAILS = ["host.failed", "keeper.failed"]; // сбой части: машина пишет его в журнал флота с причиной
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Команда до конца, не занимая цикл событий: код выхода (null — снята по пределу opts.timeout) и вывод, если он взят в трубу.
@@ -59,9 +58,15 @@ export function behind(state, row, want) {
   return "";
 }
 
+/** Части назначения по имени: всё, что оно называет, кроме ревизии. */
+const partsOf = (want) => Object.keys(want).filter((name) => name !== "rev");
+
+/** Слово сбоя части в журнале флота: «<имя части>.failed» — машина пишет его с причиной. Списка имён нет: части — те, что в назначении. */
+const failWord = (part) => part + ".failed";
+
 /** Сбой части этого назначения среди событий журнала флота: событие сбоя называет сборку — номер назначенной или сборку, где собрана
  *  её часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
-export const fell = (events, build, want) => events.find((e) => FAILS.includes(e.what) && [build, want.host.build, want.keeper.build].includes(e.data?.build));
+export const fell = (events, build, want) => events.find((e) => partsOf(want).some((part) => e.what === failWord(part)) && [build, ...partsOf(want).map((part) => want[part].build)].includes(e.data?.build));
 
 /** Ждать, пока оповещённые машины встанут на сборку. Кого ждать, решает каждый шаг заново — по свежей картине флота и каталогу сборок, а не
  *  по списку оповещённых: машину ждут, пока ей назначена эта сборка и она на связи.
@@ -116,7 +121,7 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   const { on, skipped } = await rollWait(call, build, told, {
     late: async (name, row) => {
       // сбой части этого назначения кончает ожидание сразу, а не по пределу
-      const events = (await Promise.all(FAILS.map((what) => call("ledger.read", { machine: name, after: from, what })))).flatMap((r) => r.events);
+      const events = (await Promise.all(partsOf(want).map((part) => call("ledger.read", { machine: name, after: from, what: failWord(part) })))).flatMap((r) => r.events);
       const bad = fell(events, build, want);
       if (bad) throw new Error(`${name}: ${bad.text}`);
       // после подмены себя служба поднимается снова: пока её нет на связи, запрос к ней отказывает — это «ещё нет», а не сбой
