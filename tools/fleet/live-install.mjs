@@ -1,5 +1,6 @@
 // Живая проверка «установка службы машины»: node tools/fleet/live-install.mjs [флот] [устройство]
 // Машина ставится так, как её ставит человек: keeper install с приглашением — служба ОС этого флота; сборку Host служба берёт из каталога сама.
+// Снимается так же: keeper uninstall файлом из папки флота — служба, процессы флота и папка; после снятия машина ставится снова.
 // Ставит службу в ОС этого компьютера, поэтому идёт только по SB2_INSTALL=1 (раннер CI) и только на флоте в коробке.
 // На Windows служба работает под текущим пользователем: его пароль — SB2_INSTALL_PASSWORD, службе он уходит строкой stdin.
 import { spawn } from "node:child_process";
@@ -7,7 +8,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fleetEnv } from "../dev.mjs";
-import { killHolders } from "../box/holders.mjs";
 import { check, local, root } from "./harness.mjs";
 
 await check(async (t) => {
@@ -18,8 +18,8 @@ await check(async (t) => {
   const keeper = path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64");
   const home = path.join(os.homedir(), ".switchboard2", t.fleet);
   /** keeper с аргументами и строками stdin; ответ — код выхода и вывод. Ждём выхода самого процесса. */
-  const run = (args, lines = []) => new Promise((done, fail) => {
-    const child = spawn(keeper, args, { stdio: ["pipe", "pipe", "pipe"] });
+  const run = (args, lines = [], file = keeper) => new Promise((done, fail) => {
+    const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
     child.stderr.on("data", (d) => (out += d));
@@ -28,14 +28,21 @@ await check(async (t) => {
     child.stdin.end(lines.map((l) => l + "\n").join(""));
   });
 
+  const placed = path.join(home, win ? "keeper.exe" : "keeper");
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+  /** Процессы флота по записям папки флота: процесс и его держатель. */
+  const held = () => {
+    const procs = path.join(home, "procs");
+    return (fs.existsSync(procs) ? fs.readdirSync(procs) : []).filter((n) => n.endsWith(".json"))
+      .flatMap((n) => { const r = JSON.parse(fs.readFileSync(path.join(procs, n), "utf8")); return [r.pid, r.holder]; });
+  };
   const invite = await t.must("invite", { addr: "@" + machine });
-  // убрать за собой при любом исходе, по порядку: служба ОС и её процессы, затем пропуск машины — с ним флот убирает и строку машины
+  const again = await t.must("invite", { addr: "@" + machine + "b" });
+  // убрать за собой при любом исходе, по порядку: машина с компьютера — служба ОС, процессы, папка, — затем пропуска: с ними флот убирает и строки машин
   t.defer(`служба и машина ${machine}`, async (go) => {
-    if (fs.existsSync(path.join(home, "machine.key"))) {
-      const r = await run(["uninstall", "--name", t.fleet]);
-      killHolders(home);
-      if (r.code !== 0) throw new Error(`служба не снята: ${r.out.split("\n").at(-1)}`);
-    }
+    const r = await run(["uninstall", "--name", t.fleet], [], fs.existsSync(placed) ? placed : keeper);
+    if (r.code !== 0) throw new Error(`машина не снята: ${r.out.split("\n").at(-1)}`);
+    await go("revoke", { kid: again.kid });
     return go("revoke", { kid: invite.kid });
   });
 
@@ -63,5 +70,29 @@ await check(async (t) => {
     const out = await t.node(machine, `console.log("sb2-" + ${JSON.stringify(t.tag)}, process.env.SB_MACHINE)`);
     if (!out.includes("sb2-" + t.tag)) throw new Error(`вывод: ${out.slice(0, 80)}`);
     return out.trim();
+  });
+
+  await t.step("повтор установки поверх стоящей службы отказан, приглашение цело", async () => {
+    const r = await run(["install", "--base", fleetEnv.SB2_BASE], [again.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
+    if (r.code === 0 || !r.out.includes("уже стоит")) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    return r.out.split("\n").at(-1);
+  });
+
+  await t.step("keeper uninstall снял машину: процессов флота 0, папки флота нет", async () => {
+    const pids = held();
+    if (pids.length < 2) throw new Error(`до снятия записей о процессах: ${pids.length / 2}`);
+    const r = await run(["uninstall", "--name", t.fleet], [], placed);
+    if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    const left = pids.filter(alive);
+    if (left.length || fs.existsSync(home)) throw new Error(`живых процессов ${left.length} (${left.join(", ")}), папка флота ${fs.existsSync(home) ? "осталась" : "удалена"}`);
+    if (!r.out.includes("данными Host")) throw new Error(`вывод не называет цену снятия: ${r.out}`);
+    return `остановлено процессов ${pids.length}, папки нет`;
+  });
+
+  await t.step("после снятия машина ставится снова — тем приглашением, которому отказал повтор", async () => {
+    const r = await run(["install", "--base", fleetEnv.SB2_BASE], [again.invite, ...(win ? [process.env.SB2_INSTALL_PASSWORD] : [])]);
+    if (r.code !== 0) throw new Error(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
+    await t.wait(`${machine}b на связи`, async () => (await t.must("fleet.list", {})).machines.find((m) => m.name === machine + "b")?.online);
+    return `${machine}b на связи`;
   });
 });

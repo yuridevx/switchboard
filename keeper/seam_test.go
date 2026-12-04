@@ -1,9 +1,8 @@
 package main
 
-// Что стенд берёт из кода мимо процесса: keeper в процессе теста с короткими пределами и подготовка машины без регистрации в ОС.
+// Что стенд берёт из кода мимо процесса: keeper в процессе теста с короткими пределами. Файл тестов: в рабочую программу шов не собирается.
 // Всё остальное стенд видит снаружи: кадры, POST, файлы, протокол держателя, команды файла.
 import (
-	"bufio"
 	"encoding/json"
 	"time"
 
@@ -41,22 +40,3 @@ func bootKeeper(home string, t tuning) (keeperHandle, error) {
 
 // setOwnerWait — предел ожидания хозяина в процессе держателя.
 func setOwnerWait(d time.Duration) { hold.ExitWait = d }
-
-// setFleet — флот без аргументов командной строки.
-func setFleet(name string) { fleetName = name }
-
-// prepareMachine — всё, что установка делает до регистрации в ОС: приглашение, keeper.json, machine.key, файл keeper на месте.
-func prepareMachine(args []string, in *bufio.Reader) (string, error) {
-	f, err := parseInstall(args)
-	if err != nil {
-		return "", err
-	}
-	invite, err := readInvite(in)
-	if err != nil {
-		return "", err
-	}
-	if err := prepareConf(f, invite); err != nil {
-		return "", err
-	}
-	return placeSelf()
-}

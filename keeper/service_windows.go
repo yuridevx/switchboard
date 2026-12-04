@@ -1,14 +1,15 @@
 package main
 
 // Служба Windows этого флота — единственная установка на Windows: под текущим пользователем (пароль — второй строкой stdin), автостарт
-// без входа, восстановление службы поднимает keeper после любого выхода, и после подмены себя. Ставит администратор. Своё имя уже стоит —
-// install отказывает.
+// без входа, восстановление службы поднимает keeper после любого выхода, и после подмены себя. Ставит администратор. До приёма приглашения
+// проверяется всё, что проверяется без изменений: пароль (входом ОС), доступ к менеджеру служб, свободное имя.
 import (
 	"bufio"
 	"errors"
 	"fmt"
-	"os/exec"
+	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"time"
 	"unsafe"
@@ -22,11 +23,11 @@ import (
 const uninstallWait = 3 * time.Minute
 
 // handler — keeper как служба Windows: Stop и Shutdown — штатная остановка; подмена себя — выход с кодом, восстановление службы поднимает новый файл.
-type handler struct{}
+type handler struct{ fleet string }
 
-func (handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.Status) (bool, uint32) {
+func (h handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.Status) (bool, uint32) {
 	s <- svc.Status{State: svc.StartPending}
-	k, err := startKeeper(Options{})
+	k, err := startKeeper(h.fleet, Options{})
 	if err != nil {
 		return true, 1
 	}
@@ -50,15 +51,12 @@ func (handler) Execute(_ []string, r <-chan svc.ChangeRequest, s chan<- svc.Stat
 
 func asService() bool { ok, _ := svc.IsWindowsService(); return ok }
 
-func runService() int {
-	if err := svc.Run(serviceName(), handler{}); err != nil {
+func runService(fleet string) int {
+	if err := svc.Run(serviceName(fleet), handler{fleet}); err != nil {
 		return 1
 	}
 	return 0
 }
-
-// serviceExists — служба этого имени есть; sc query спрашивает и без прав администратора.
-func serviceExists() bool { return exec.Command("sc", "query", serviceName()).Run() == nil }
 
 // grantServiceLogon — право «вход в качестве службы» пользователю: без него служба под пользователем не стартует (1069).
 func grantServiceLogon(sid *windows.SID) error {
@@ -82,23 +80,73 @@ func grantServiceLogon(sid *windows.SID) error {
 	return nil
 }
 
-func registered() error {
-	if serviceExists() {
-		return fmt.Errorf("%s уже стоит: сначала keeper uninstall", serviceName())
+type winService struct {
+	fleet    string
+	user     *user.User
+	password string
+}
+
+func osService(fleet string) service { return &winService{fleet: fleet} }
+
+// exists — служба этого имени есть: спрашивает подключённый менеджер служб.
+func exists(m *mgr.Mgr, name string) bool {
+	s, err := m.OpenService(name)
+	if err != nil {
+		return false
+	}
+	s.Close()
+	return true
+}
+
+// checkPassword — пароль пользователя верен: вход ОС (LogonUser, сетевой вход — особых прав пользователю не нужно). Неверный пароль
+// иначе всплыл бы отказом старта службы — уже после приёма приглашения.
+func checkPassword(username, password string) error {
+	domain, name := ".", username
+	if d, n, ok := strings.Cut(username, `\`); ok {
+		domain, name = d, n
+	}
+	n16, _ := windows.UTF16PtrFromString(name)
+	d16, _ := windows.UTF16PtrFromString(domain)
+	p16, err := windows.UTF16PtrFromString(password)
+	if err != nil {
+		return err
+	}
+	const logonNetwork, providerDefault = 3, 0
+	var token windows.Token
+	ok, _, e := windows.NewLazySystemDLL("advapi32.dll").NewProc("LogonUserW").Call(uintptr(unsafe.Pointer(n16)), uintptr(unsafe.Pointer(d16)),
+		uintptr(unsafe.Pointer(p16)), logonNetwork, providerDefault, uintptr(unsafe.Pointer(&token)))
+	if ok == 0 {
+		return fmt.Errorf("пароль пользователя %s не принят ОС: %v", username, e)
+	}
+	token.Close()
+	return nil
+}
+
+func (w *winService) Check(in *bufio.Reader) error {
+	w.password, _ = readLine(in)
+	if w.password == "" {
+		return errors.New("пароль пользователя для службы — второй строкой stdin")
+	}
+	var err error
+	if w.user, err = user.Current(); err != nil {
+		return err
+	}
+	if err := checkPassword(w.user.Username, w.password); err != nil {
+		return err
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("менеджер служб недоступен — службу ставит администратор: %w", err)
+	}
+	defer m.Disconnect()
+	if exists(m, serviceName(w.fleet)) {
+		return fmt.Errorf("%s уже стоит: сначала keeper uninstall", serviceName(w.fleet))
 	}
 	return nil
 }
 
-func register(dst string, in *bufio.Reader) error {
-	password, _ := readLine(in)
-	if password == "" {
-		return errors.New("пароль пользователя для службы — второй строкой stdin")
-	}
-	u, err := user.Current()
-	if err != nil {
-		return err
-	}
-	sid, err := windows.StringToSid(u.Uid)
+func (w *winService) Register(bin string) error {
+	sid, err := windows.StringToSid(w.user.Uid)
 	if err == nil {
 		err = grantServiceLogon(sid)
 	}
@@ -110,41 +158,50 @@ func register(dst string, in *bufio.Reader) error {
 		return err
 	}
 	defer m.Disconnect()
-	s, err := m.CreateService(serviceName(), dst, mgr.Config{DisplayName: strings.TrimSpace("Switchboard keeper " + fleetName), StartType: mgr.StartAutomatic,
-		ServiceStartName: u.Username, Password: password, Description: "Switchboard keeper: исполняет план машины"}, runArgs()...)
+	s, err := m.CreateService(serviceName(w.fleet), bin, mgr.Config{DisplayName: "Switchboard keeper " + w.fleet, StartType: mgr.StartAutomatic,
+		ServiceStartName: w.user.Username, Password: w.password, Description: "Switchboard keeper: исполняет план машины"}, runArgs(w.fleet)...)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
 	// одно действие — оно же для каждого следующего сбоя; вышла с кодом — подмена себя или сбой: запустить снова
-	if err := s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: time.Second}}, 0); err != nil {
-		return err
+	if err = s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: time.Second}}, 0); err == nil {
+		if err = s.SetRecoveryActionsOnNonCrashFailures(true); err == nil {
+			err = s.Start()
+		}
 	}
-	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
-		return err
+	if err != nil {
+		s.Delete() // от несостоявшейся службы в ОС ничего не остаётся; причина отказа — первая
 	}
-	return s.Start()
+	return err
 }
 
-func unregister() error {
-	if !serviceExists() {
-		return fmt.Errorf("нет службы %s", serviceName())
-	}
+func (w *winService) Remove() error {
+	name := serviceName(w.fleet)
 	m, err := mgr.Connect()
 	if err != nil {
-		return err
+		return fmt.Errorf("менеджер служб недоступен — службу снимает администратор: %w", err)
 	}
 	defer m.Disconnect()
-	s, err := m.OpenService(serviceName())
+	if !exists(m, name) {
+		return nil
+	}
+	s, err := m.OpenService(name)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if st, err := s.Query(); err == nil && st.State != svc.Stopped {
-		s.Control(svc.Stop)
+	st, err := s.Query()
+	if err != nil {
+		return err
+	}
+	if st.State != svc.Stopped {
+		if st, err = s.Control(svc.Stop); err != nil {
+			return fmt.Errorf("служба %s не приняла остановку: %w", name, err)
+		}
 		for end := time.Now().Add(uninstallWait); st.State != svc.Stopped; time.Sleep(time.Second) {
 			if time.Now().After(end) {
-				return fmt.Errorf("служба %s не остановилась за %v", serviceName(), uninstallWait)
+				return fmt.Errorf("служба %s не остановилась за %v", name, uninstallWait)
 			}
 			if st, err = s.Query(); err != nil {
 				return err
@@ -152,4 +209,38 @@ func unregister() error {
 		}
 	}
 	return s.Delete()
+}
+
+// removeHome — папка флота удалена целиком. Работающий файл Windows удалить не даёт, а переименовать даёт: свой файл из папки флота
+// переносится рядом с ней (тот же том), папка удаляется, и последним шагом ОС получает файл на удаление при перезагрузке. left — где он лежит.
+func removeHome(home, fleet string) (left string, err error) {
+	me, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if left, err = moveOut(me, home, fleet); err != nil {
+		return "", err
+	}
+	if err := os.RemoveAll(home); err != nil {
+		return left, err
+	}
+	if left != "" {
+		p, _ := windows.UTF16PtrFromString(left)
+		if err := windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT); err != nil {
+			return left, fmt.Errorf("папка удалена, а файл %s ОС на удаление не приняла (%v) — удали его руками", left, err)
+		}
+	}
+	return left, nil
+}
+
+// moveOut — работающий файл me, если он лежит в папке флота, перенесён рядом с ней; прежний такой файл заменяется.
+func moveOut(me, home, fleet string) (string, error) {
+	if rel, err := filepath.Rel(home, me); err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		return "", nil
+	}
+	left := filepath.Join(filepath.Dir(home), serviceName(fleet)+".removed.exe")
+	if err := os.Rename(me, left); err != nil {
+		return "", fmt.Errorf("работающий файл keeper не вынесен из папки флота: %w", err)
+	}
+	return left, nil
 }
