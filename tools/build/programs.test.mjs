@@ -6,13 +6,13 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { packed, pins, PLATFORMS, sdkVersion } from "./programs.mjs";
+import { holderSources, packed, pins, PLATFORMS, sdkVersion, sourcePrint } from "./programs.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("закрепление: три программы под каждую систему; claude — версии SDK, с отпечатком пакета из package-lock.json", () => {
+test("закрепление: четыре программы под каждую систему; claude — версии SDK, с отпечатком пакета из package-lock.json", () => {
   const all = pins(root);
-  assert.deepEqual(all.map((p) => `${p.name} ${p.platform}`).sort(), Object.keys(PLATFORMS).flatMap((p) => ["agy", "claude", "node"].map((n) => `${n} ${p}`)).sort());
+  assert.deepEqual(all.map((p) => `${p.name} ${p.platform}`).sort(), Object.keys(PLATFORMS).flatMap((p) => ["agy", "claude", "holder", "node"].map((n) => `${n} ${p}`)).sort());
   for (const p of all.filter((x) => x.name === "claude")) {
     assert.equal(p.version, sdkVersion(root));
     assert.match(p.url, new RegExp(`claude-agent-sdk-${p.platform}-${p.version.replaceAll(".", "\\.")}\\.tgz$`));
@@ -29,6 +29,30 @@ test("agy: версия и выпуск — одна запись, адреса 
     ["9.8.7", "https://storage.googleapis.com/antigravity-public/antigravity-cli/9.8.7-123/linux-x64/cli_linux_x64.tar.gz"],
     ["9.8.7", "https://storage.googleapis.com/antigravity-public/antigravity-cli/9.8.7-123/windows-x64/cli_windows_x64.exe"],
   ]);
+});
+
+// чьё: тикет «переход Keeper на держатель-программу» — версия holder — отпечаток кода держателя: правка Keeper её не меняет
+test("holder: версия — отпечаток кода держателя, одна на обе системы; в код входят его пакеты, а пакет Keeper — нет", () => {
+  const versions = pins(root).filter((p) => p.name === "holder").map((p) => p.version);
+  assert.equal(versions.length, 2);
+  assert.equal(versions[0], versions[1]);
+  assert.match(versions[0], /^[0-9a-f]{16}$/);
+  const names = holderSources(root);
+  for (const n of ["go.mod", "go.sum", "holder/main.go", "hold/hold.go", "hold/tree_linux.go", "hold/tree_windows.go", "hold/proc_linux.go", "hold/proc_windows.go", "wire/wire_gen.go"]) assert.ok(names.includes(n), n);
+  assert.deepEqual(names.filter((n) => !n.includes("/") && n.endsWith(".go")), []);
+  assert.deepEqual(names.filter((n) => n.endsWith("_test.go")), []);
+  // отпечаток — от строк: перевод строк Windows его не меняет, правка строки — меняет
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sb-print-"));
+  try {
+    fs.writeFileSync(path.join(dir, "a.go"), "package a\nvar x = 1\n");
+    const one = sourcePrint(dir, ["a.go"]);
+    fs.writeFileSync(path.join(dir, "a.go"), "package a\r\nvar x = 1\r\n");
+    assert.equal(sourcePrint(dir, ["a.go"]), one);
+    fs.writeFileSync(path.join(dir, "a.go"), "package a\nvar x = 2\n");
+    assert.notEqual(sourcePrint(dir, ["a.go"]), one);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("поставка: готовый архив в кэше издателя не спрашивает; в архиве один файл программы с правом запуска", async () => {

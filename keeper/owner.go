@@ -1,6 +1,6 @@
 package main
 
-// Держатель глазами Keeper: запустить командой hold, подключиться хозяином по договору, вести курсор вывода и подтверждать его, закрыть ввод,
+// Держатель глазами Keeper: запустить программу держателя, подключиться хозяином по договору, вести курсор вывода и подтверждать его, закрыть ввод,
 // убить дерево, получить выход. В выводе части Keeper читает одно — строку «готов» договора; в журнал вывод пишет держатель.
 import (
 	"bufio"
@@ -59,14 +59,10 @@ func (k *Keeper) savePart(name string, p partState) error {
 	return files.Write(filepath.Join(k.home, "parts.json"), b)
 }
 
-// spawnHolder — keeper hold args с окружением env; строка о себе — за предел wait, иначе держатель убит.
-func spawnHolder(args, env []string, wait time.Duration) (wire.WireProcRecord, error) {
+// spawnHolder — программа держателя bin с аргументами args и окружением env; строка о себе — за предел wait, иначе держатель убит.
+func spawnHolder(bin string, args, env []string, wait time.Duration) (wire.WireProcRecord, error) {
 	var a wire.WireProcRecord
-	me, err := os.Executable()
-	if err != nil {
-		return a, err
-	}
-	cmd := exec.Command(me, append([]string{"hold"}, args...)...)
+	cmd := exec.Command(bin, args...)
 	cmd.Env = env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

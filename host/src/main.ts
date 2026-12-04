@@ -1,10 +1,10 @@
 // Процесс Host. Всё о машине — из окружения, его ставит Keeper (для запуска руками — те же переменные):
 //   SB_HOME — папка флота (~/.switchboard2/<флот>): в ней machine.key и procs/ держателей; SB_DATA — папка данных Host (по умолчанию <SB_HOME>/host/data);
-//   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл keeper для `keeper hold`;
+//   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл программы держателя;
 //   SB_BOOT — метка загрузки ОС от Keeper: по ней сверяются записи о процессах сессий;
 //   SB_CLAUDE и SB_AGY — файлы программ claude и agy: их ставит Keeper по плану машины, сам Host программ не ищет и не качает.
 // Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора и программ поставки: одна строка JSON,
-// код 0 или 1; на диск не пишет. Путь claude обязателен; у каждого названного пути файл должен быть на месте.
+// код 0 или 1; на диск не пишет. Пути держателя и claude обязательны; у каждого названного пути файл должен быть на месте.
 // stdout Host читает Keeper: в него идёт одна строка «готов». Остальное Host пишет в журнал машины сам; причина отказа старта — ещё и в stderr.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -76,7 +76,8 @@ if (process.argv.includes("--check")) {
     const why = checkModules(modules());
     // claude нужен всегда; agy — программа сессий на аккаунтах Antigravity: путь не назван — такие сессии не запускаются, Host работает
     if (!process.env.SB_CLAUDE) why.push("нет SB_CLAUDE — пути программы claude от Keeper");
-    for (const name of ["SB_CLAUDE", "SB_AGY"]) {
+    if (!process.env.SB_HOLDER) why.push("нет SB_HOLDER — пути программы держателя от Keeper");
+    for (const name of ["SB_HOLDER", "SB_CLAUDE", "SB_AGY"]) {
       const file = process.env[name];
       if (file && !existsSync(file)) why.push(`${name}: файла программы нет — ${file}`);
     }

@@ -22,7 +22,7 @@ func TestBuildFolderStaysWhenFleetFolderIsALink(t *testing.T) {
 	h, _ := sessionNaming(t, s.home, filepath.Join(actual, "host", "1", "node_modules", "claude"))
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
-	if !running(k, 2)() || !fileExists(filepath.Join(actual, "host", "1", "node_modules", "claude")) || !alive(h.Pid) || s.n("cleanup", "builds", 2, "programs", 1, "removed", 0, "held", 3) == 0 {
+	if !running(k, 2)() || !fileExists(filepath.Join(actual, "host", "1", "node_modules", "claude")) || !alive(h.Pid) || s.n("cleanup", "builds", 2, "programs", 2, "removed", 0, "held", 4) == 0 {
 		t.Fatal("папка сборки под живым процессом удалена: папка флота — ссылка, запись называет настоящий путь: " + journalText(s.home))
 	}
 }

@@ -662,18 +662,21 @@ func (k *Keeper) stopHost() error {
 	return errStuck
 }
 
-// startHost — процесс Host под новым держателем: node src/main.ts сборки, рабочая папка — данные Host. Потомки отпущены: держатели сессий
-// переживают и Host, и его держателя. Программы части держатель кладёт в запись о процессе: кто их называет, тот их держит.
+// startHost — процесс Host под новым держателем — программой holder части: node src/main.ts сборки, рабочая папка — данные Host. Потомки
+// отпущены: держатели сессий переживают и Host, и его держателя. Программы части держатель кладёт в запись о процессе: кто их называет,
+// тот их держит. Замок «один Host на папку данных» берёт держатель: занят — он отказывает словом locked, Host не запущен.
 // Единственное место запуска Host; raised — он поднят после падения.
 func (k *Keeper) startHost(t target, dir string, progs map[string]string, raised bool) (*held, error) {
 	build := t.build
 	os.MkdirAll(k.hostData(), 0o700)
-	args := []string{"--id", "host", "--owner", "keeper", "--cwd", k.hostData(), "--detach-children"}
+	args := []string{"--id", "host", "--owner", "keeper", "--cwd", k.hostData(), "--detach-children", "--lock", filepath.Join(k.hostData(), "host.lock")}
 	for _, n := range t.needs {
-		args = append(args, "--program", n.Name+","+n.Version+","+progs[n.Name])
+		if n.Name != wire.WireProgramNameHolder { // себя держатель называет сам
+			args = append(args, "--program", n.Name+","+n.Version+","+progs[n.Name])
+		}
 	}
 	args = append(args, "--", progs[wire.WireProgramNameNode], filepath.Join(dir, "src", "main.ts"))
-	rec, err := spawnHolder(args, k.hostEnv(build, progs), k.o.HolderWait)
+	rec, err := spawnHolder(progs[wire.WireProgramNameHolder], args, k.hostEnv(build, progs), k.o.HolderWait)
 	if err != nil {
 		return nil, fmt.Errorf("запуск: %w", err)
 	}
