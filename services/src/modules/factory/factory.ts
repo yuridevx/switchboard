@@ -74,6 +74,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS works (n INTEGER PRIMARY KEY, stage TEXT NOT NULL, round INTEGER NOT NULL, entered INTEGER NOT NULL)",
   // отложенный «сдал»: тикет спит, пока его работу читают проверяющие, — чьё слово и с какой заметкой закроет его без нового хода
   "CREATE TABLE IF NOT EXISTS held (n INTEGER PRIMARY KEY, by TEXT NOT NULL, text TEXT NOT NULL)",
+  // тикет-голос совета → работа темы и вход на этап-совет, к которому он относится; say — «за» (yes) или «против» (no), снятый голос слова не несёт
+  "CREATE TABLE IF NOT EXISTS votes (n INTEGER PRIMARY KEY, work INTEGER NOT NULL, entered INTEGER NOT NULL, say TEXT)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
@@ -338,6 +340,12 @@ async function report(env: Env, w: Outside, fleet: string, project: string, def:
   await d.batch(to.map((n): Op => ["INSERT INTO notes (n, at, by, verdict, text) VALUES (?, ?, ?, NULL, ?)", n, now, FACTORY, text]));
   let woke = false;
   for (const n of waiting) {
+    // работа на этапе-совете ждёт голоса: их итог считает совет, а не будит её
+    const counted = await tally(env, w, fleet, project, def, n, idOf(project, s.n), outcome, now);
+    if (counted !== null) {
+      if (counted) woke = true;
+      continue;
+    }
     const held = await pending(d, n);
     if (held && outcome !== "clean") {
       if (await bounce(env, w, fleet, project, def, n, outcome, idOf(project, s.n), now)) woke = true;
@@ -359,7 +367,7 @@ async function close(env: Env, w: Outside, fleet: string, project: string, def: 
   if (was.stage) {
     // слово «сдал» уже записано заметкой, когда его отложили: переход второй заметки не пишет
     const at = stageOf(def, was);
-    const { s, word } = await go(env, fleet, project, def, was, "why" in at ? { stop: at.why } : ahead(at, was.round!), { by: held.by, verdict: null, note: "" }, now);
+    const { s, word } = await go(env, w, fleet, project, def, was, "why" in at ? { stop: at.why } : ahead(at, was.round!), { by: held.by, verdict: null, note: "" }, now);
     await settle(env, w, fleet, project, def, was, s, word, FACTORY, held.text, newId("t"));
     return true;
   }
@@ -691,24 +699,25 @@ function stageOf(def: FactoryDef | null, s: Pick<Stored, "rule" | "stage">): At 
 type Step = { stage: StageDef; round: number } | { done: true } | { stop: string };
 /** «Вперёд»: следующий этап цикла, круг тот же; за последним этапом работа закрыта. */
 const ahead = (at: At, round: number): Step => (at.i + 1 < at.cycle.stages.length ? { stage: at.cycle.stages[at.i + 1]!, round } : { done: true });
+/** Этап возврата из определения; не назван — первый этап цикла. */
+const backOf = (at: At): StageDef => at.cycle.stages.find((x) => x.name === at.stage.back) ?? at.cycle.stages[0]!;
 /** «Назад»: этап возврата из определения (нет — первый) либо названный — только строго более ранний; круг + 1, круг сверх предела — «стоп». */
 function behind(at: At, round: number, named?: string): Step {
   const earlier = at.cycle.stages.slice(0, at.i);
-  const to = named === undefined ? (at.cycle.stages.find((x) => x.name === at.stage.back) ?? at.cycle.stages[0]!) : earlier.find((x) => x.name === named);
+  const to = named === undefined ? backOf(at) : earlier.find((x) => x.name === named);
   if (!to) throw new Refusal("bad_input", `этап возврата ${named} — не более ранний этап цикла: раньше этапа ${at.stage.name} — ${earlier.map((x) => x.name).join(", ") || "этапов нет"}`);
   return round + 1 > at.cycle.rounds ? { stop: `круг ${round + 1} сверх предела цикла — ${at.cycle.rounds}` } : { stage: to, round: round + 1 };
 }
 
 /** Переход работы — одна запись: работа входит на этап и получает его исполнителя, закрывается или встаёт. Этап-роль — очередь его
  *  поста: тот же пост сохраняет сессию, которая вела работу, другой берёт свой срок, привязка сброшена. Этап-проверка — работа спит без
- *  исполнителя, меру запускают часы через выдержку этапа. Вход на этап обнуляет счётчик возвратов внутри этапа и ставит новое время
+ *  исполнителя, меру запускают часы через выдержку этапа. Этап-совет — работа спит без исполнителя и ждёт голоса: каждому посту совета
+ *  служба заводит тикет-голос. Вход на этап обнуляет счётчик возвратов внутри этапа и ставит новое время
  *  входа. v — чьё слово двигает работу и заметка с ним. Ответ — работа после записи и слово движения для истории. */
-async function go(env: Env, fleet: string, project: string, def: FactoryDef | null, was: Stored, step: Step, v: { by: string; verdict: Verdict | null; note: string }, now: number): Promise<{ s: Stored; word: string }> {
+async function go(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, was: Stored, step: Step, v: { by: string; verdict: Verdict | null; note: string }, now: number): Promise<{ s: Stored; word: string }> {
   const { move } = mover(env, fleet, project, def, was, v.by, now);
   const clean = (moved: string): Op[] => [[`DELETE FROM held WHERE n = ? AND ${moved}`, was.n], [`DELETE FROM waits WHERE n = ? AND ${moved}`, was.n]];
   const kept = { stage: was.stage, round: was.round, entered: was.entered };
-  // голоса совета служба ещё не считает: работа, дошедшая до этапа-совета, встаёт со словом
-  if ("stage" in step && step.stage.council) step = { stop: `этап-совет ${step.stage.name} служба ещё не ведёт` };
   if ("done" in step) return { s: { ...(await move("state = 'done', until = NULL, start = NULL, why = NULL, target = NULL", [], v.verdict, v.note, clean)), ...kept }, word: "done" };
   if ("stop" in step) return { s: { ...(await move("state = 'stop', until = NULL, start = NULL, why = ?", [step.stop], v.verdict, v.note, clean)), ...kept }, word: "stop" };
   const { stage, round } = step;
@@ -720,8 +729,59 @@ async function go(env: Env, fleet: string, project: string, def: FactoryDef | nu
     v.verdict, v.note,
     (moved) => [[`UPDATE works SET stage = ?, round = ?, entered = ? WHERE n = ? AND ${moved}`, stage.name, round, now, was.n], ...clean(moved)],
   );
-  if (!post) await set(env, fleet, { id: stageTimer(project, was.n), kind: STAGE, at: now + (stage.in ? termMs(stage.in) : 0), input: { project, n: was.n } });
-  return { s: { ...s, stage: stage.name, round, entered: now }, word: v.verdict === "back" ? "back" : "next" };
+  const on = { ...s, stage: stage.name, round, entered: now };
+  if (stage.check !== undefined) await set(env, fleet, { id: stageTimer(project, was.n), kind: STAGE, at: now + (stage.in ? termMs(stage.in) : 0), input: { project, n: was.n } });
+  if (stage.council) await ballots(env, w, fleet, project, def, on, stage, now);
+  return { s: on, word: v.verdict === "back" ? "back" : "next" };
+}
+
+/* ===== Этап-совет ===== */
+
+/** Вход работы на этап-совет: каждому посту совета — тикет-голос по договору проверяющих: текст работы, итог прошлого этапа и вопрос
+ *  этапа. Работа ждёт все голоса. Раздаёт голоса тот, кто двигал работу, — вместе с её переходом. */
+async function ballots(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, work: Stored, stage: StageDef, now: number): Promise<void> {
+  const d = db(env, fleet, project);
+  const id = idOf(project, work.n);
+  const prev = await d.first<{ verdict: Verdict; text: string }>("SELECT verdict, text FROM notes WHERE n = ? AND verdict IS NOT NULL ORDER BY rowid DESC LIMIT 1", work.n);
+  const text = [
+    `Голос совета по работе ${id}: ${work.title}`,
+    ...(work.text ? ["", work.text] : []),
+    ...(prev ? ["", `Итог прошлого этапа — ${prev.verdict === "back" ? "вернули" : "сдан"}${prev.text ? `: ${prev.text}` : ""}`] : []),
+    "", `Вопрос этапа ${stage.title ?? stage.name}${stage.text ? `: ${stage.text}` : ""}`,
+    "", `Заметки работы — ticket_list {"ticket":"${id}"}. Прочитай названное сама и отдай голос вердиктом: «за» — ticket_set {ticket, verdict: "done"} без problems; «против» — verdict "done" с problems: [{at — где, text — что не так, что сделать и зачем}]. Сама ничего не правь.`,
+  ].join("\n");
+  for (const post of stage.council!.posts) {
+    const vote = await create(env, w, fleet, project, def, { title: `Голос: ${work.title}`, text, to: post, by: FACTORY, key: id, term: null }, now);
+    await d.batch([
+      ["INSERT INTO votes (n, work, entered) VALUES (?, ?, ?)", vote.n, work.n, work.entered!],
+      ["INSERT INTO parents (n, parent) VALUES (?, ?)", vote.n, work.n],
+      ["INSERT INTO waits (n, blocker) VALUES (?, ?)", work.n, vote.n],
+    ]);
+    await trail(env, w, fleet, project, vote, "new", FACTORY, vote.title, { vote: id, stage: stage.name });
+  }
+}
+
+/** Итог голоса для работы на этапе-совете. Голос встал — работа встаёт с причиной; остались голоса без итога — ждёт; собраны все —
+ *  «за» не меньше порога — вперёд, иначе назад на этап возврата следующим кругом: замечания голосов уже лежат в работе заметками.
+ *  Снятый голос слова не несёт — он не «за». Ответ: null — тикет не работа на этапе-совете; иначе — сменилась ли работа. */
+async function tally(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef | null, n: number, from: string, outcome: Outcome, now: number): Promise<boolean | null> {
+  const d = db(env, fleet, project);
+  const was = await d.first<Stored>(`SELECT ${WITH} WHERE t.n = ? AND t.state = 'wait' AND k.n IS NOT NULL`, n);
+  const at = was ? stageOf(def, was) : null;
+  if (!was || !at || "why" in at || !at.stage.council) return null;
+  let step: Step, verdict: Verdict, note: string;
+  if (outcome === "fell") [step, verdict, note] = [{ stop: `голос ${from} встал` }, "stop", ""];
+  else {
+    if ((await d.first<{ c: number }>("SELECT count(*) AS c FROM waits WHERE n = ?", n))?.c) return false;
+    const got = await d.first<{ yes: number; all_: number }>("SELECT coalesce(sum(say = 'yes'), 0) AS yes, count(*) AS all_ FROM votes WHERE work = ? AND entered = ?", n, was.entered!);
+    const { pass } = at.stage.council;
+    const yes = got?.yes ?? 0;
+    note = `совет: «за» ${yes} из ${got?.all_ ?? 0}, порог ${pass}`;
+    [step, verdict] = yes >= pass ? [ahead(at, was.round!), "done"] : [behind(at, was.round!), "back"];
+  }
+  const { s, word } = await go(env, w, fleet, project, def, was, step, { by: FACTORY, verdict, note }, now);
+  await settle(env, w, fleet, project, def, was, s, word, FACTORY, note, newId("t"));
+  return true;
 }
 
 /** Мера работы на этапе-проверке: команда этапа — мера темы или своя — на её машине, {since} — время входа на этап. Код 0 — вперёд, вывод
@@ -752,7 +812,7 @@ async function measure(env: Env, w: Outside, fleet: string, project: string, def
     }
     [step, verdict, note] = o.word === "pass" ? [ahead(at, was.round!), "done", o.text] : o.word === "early" ? [{ stop: `мера не набрала данных: этап ${stage.name}${stage.wait ? `, предел ожидания ${stage.wait}` : ""}` }, "stop", o.text] : [behind(at, was.round!), "back", o.text];
   }
-  const { s, word } = await go(env, fleet, project, def, was, step, { by: FACTORY, verdict, note }, now);
+  const { s, word } = await go(env, w, fleet, project, def, was, step, { by: FACTORY, verdict, note }, now);
   await settle(env, w, fleet, project, def, was, s, word, FACTORY, note, trace);
   return true;
 }
@@ -846,7 +906,7 @@ on(START, async (env, fleet, input, w) => {
 
 /* ===== Новый тикет и правила входа ===== */
 
-type Draft = { title: string; text: string; to: string | null; by: string; key?: string; rule?: string; term: number | null; start?: number; after?: number[]; first?: boolean; files?: FileIn[]; /** этап, с которого начинается работа темы */ stage?: string };
+type Draft = { title: string; text: string; to: string | null; by: string; key?: string; rule?: string; term: number | null; start?: number; after?: number[]; first?: boolean; files?: FileIn[]; /** этап, с которого начинается работа темы, и её круг */ stage?: string; round?: number };
 
 /** Завести тикет: запись и её место — одной пачкой, тикет не виден «в очереди» раньше, чем узнал свою цель. Тикет со сроком или ожиданиями
  *  заводится спящим. Исполнителю негде встать — отказ. */
@@ -861,9 +921,9 @@ async function create(env: Env, w: Outside, fleet: string, project: string, def:
       t.title, t.text, t.to, t.by, t.key ?? null, t.rule ?? null, now, now, t.term, t.start ?? null, t.first ? FIRST : 0, t.files?.length ? JSON.stringify(t.files) : null,
     ],
     [`UPDATE tickets SET ${sets}${sleeps ? ", state = 'wait'" : ""} WHERE n = last_insert_rowid() RETURNING *`, ...params],
-    ...(t.stage ? [["INSERT INTO works (n, stage, round, entered) VALUES (last_insert_rowid(), ?, 1, ?)", t.stage, now] as [string, ...(string | number)[]]] : []),
+    ...(t.stage ? [["INSERT INTO works (n, stage, round, entered) VALUES (last_insert_rowid(), ?, ?, ?)", t.stage, t.round ?? 1, now] as [string, ...(string | number)[]]] : []),
   ]);
-  const made = { ...(got[1]![0] as unknown as Stored), ...(t.stage ? { stage: t.stage, round: 1, entered: now } : {}) };
+  const made = { ...(got[1]![0] as unknown as Stored), ...(t.stage ? { stage: t.stage, round: t.round ?? 1, entered: now } : {}) };
   if (sleeps && (await slept(env, w, fleet, project, made, t.after ?? [], now))) return { ...made, state: "ready", start: null };
   return made;
 }
@@ -871,7 +931,7 @@ async function create(env: Env, w: Outside, fleet: string, project: string, def:
 /** Откуда событие правила входа: срок часов, зов по имени, запрос на адрес с секретом или работа автора. */
 type Source = "time" | "name" | "hook" | "work";
 /** Что принесло событие: ключ (нет — ключ правила или его имя), текст, файлы и кто его прислал. */
-type Found = { key?: string; text: string; files?: FileIn[]; by: string };
+type Found = { key?: string; text: string; files?: FileIn[]; by: string; /** чьё действие вызвало событие службы: по нему видно, внешний ли это симптом */ cause?: string };
 
 /** Строка истории «rule»: исход одного срабатывания правила входа. */
 const ruleLine = (env: Env, w: Outside, fleet: string, project: string, rule: string, source: Source, outcome: string, o: { machine?: string; text?: string; data?: Record<string, unknown> } = {}) =>
@@ -892,14 +952,35 @@ async function found(env: Env, w: Outside, fleet: string, project: string, def: 
       const had = await d.first<{ files: string | null }>("SELECT files FROM tickets WHERE n = ?", open[0].n);
       await d.run("UPDATE tickets SET files = ? WHERE n = ?", JSON.stringify([...(had?.files ? (JSON.parse(had.files) as FileIn[]) : []), ...f.files]), open[0].n);
     }
+    if (rule.cycle !== undefined) await symptom(env, w, fleet, project, def, open[0].n, f, trace, now);
     return { id: idOf(project, open[0].n), note: true };
   }
-  const first = rule.cycle !== undefined ? def.cycles?.[rule.cycle]?.stages[0] : undefined;
-  let made = await create(env, w, fleet, project, def, { title: rule.title ?? rule.name, text: [rule.text, f.text].filter(Boolean).join("\n\n"), to: rule.to ?? null, by: f.by, key, rule: rule.name, term: null, files: f.files, stage: first?.name }, now);
-  // работа темы входит на первый этап тем же переходом, что ведёт её дальше: исполнителя ставит он
-  if (first) made = (await go(env, fleet, project, def, made, { stage: first, round: 1 }, { by: f.by, verdict: null, note: "" }, now)).s;
+  // тема с мерой-командой начинает с первого этапа, круг 1; тема с оценкой (последний этап — пост или совет) — с суда, круг 0:
+  // первый суд и есть «до», первая находка круга не тратит
+  const stages = rule.cycle !== undefined ? def.cycles?.[rule.cycle]?.stages : undefined;
+  const judged = stages?.at(-1)?.check === undefined;
+  const first = judged ? stages?.at(-1) : stages?.[0];
+  const round = judged ? 0 : 1;
+  let made = await create(env, w, fleet, project, def, { title: rule.title ?? rule.name, text: [rule.text, f.text].filter(Boolean).join("\n\n"), to: rule.to ?? null, by: f.by, key, rule: rule.name, term: null, files: f.files, stage: first?.name, round }, now);
+  // работа темы входит на свой этап тем же переходом, что ведёт её дальше: исполнителя ставит он
+  if (first) made = (await go(env, w, fleet, project, def, made, { stage: first, round }, { by: f.by, verdict: null, note: "" }, now)).s;
   await settle(env, w, fleet, project, def, null, made, "new", f.by, made.title, trace);
   return { id: idOf(project, made.n), note: false };
+}
+
+/** Симптом в открытую работу темы уже лёг заметкой. На последнем этапе у роли или совета внешний симптом отправляет работу на этап
+ *  возврата без расхода круга: «за» судьи её уже не закроет. Событие, вызванное самим исполнителем этапа, внешним не считается; на
+ *  остальных этапах и вставшей работе симптом — только заметка. */
+async function symptom(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef, n: number, f: Found, trace: string, now: number): Promise<void> {
+  const was = await db(env, fleet, project).first<Stored>(`SELECT ${WITH} WHERE t.n = ? AND t.state IN ('ready', 'work', 'wait') AND k.n IS NOT NULL`, n);
+  const at = was ? stageOf(def, was) : null;
+  if (!was || !at || "why" in at || at.i === 0 || at.i !== at.cycle.stages.length - 1 || at.stage.check !== undefined) return;
+  const by = postOf(def.posts, f.cause ?? f.by)?.name;
+  if (by !== undefined && stagePosts(at.stage).includes(by)) return;
+  const to = backOf(at);
+  const note = `внешний симптом на этапе ${at.stage.name}: работа возвращена на этап ${to.name}, круг тот же`;
+  const { s, word } = await go(env, w, fleet, project, def, was, { stage: to, round: was.round! }, { by: FACTORY, verdict: "back", note }, now);
+  await settle(env, w, fleet, project, def, was, s, word, FACTORY, note, trace);
 }
 
 type Asked = { project: string; to?: string; title: string; text?: string; key?: string; for?: string; in?: string; after?: string[]; first?: boolean; files?: FileIn[]; by: string };
@@ -1251,13 +1332,15 @@ export const factory: Module = {
         return at;
       };
       // работа без исполнителя ждёт меру своего этапа: её ожидания и пробуждение — дело службы
-      if (was.stage && was.state === "wait" && !was.dest && (i.resume || i.after !== undefined || i.in)) throw new Refusal("bad_state", `работа ${i.ticket} стоит на этапе-проверке ${was.stage}: её будит мера этапа, а не resume, in или after`);
+      if (was.stage && was.state === "wait" && !was.dest && (i.resume || i.after !== undefined || i.in)) throw new Refusal("bad_state", `работа ${i.ticket} стоит на этапе ${was.stage} без исполнителя: её двигает мера этапа или голоса совета, а не resume, in или after`);
       /** Кто поставил тикет в «стоп»: предел кругов — служба, а не слово сессии: такой «стоп» идёт надзирателю. */
       let mover_ = by;
       // тикет проверки — тикет правила с событием работы: его «сдал» несёт замечания автору
       const rule = def?.on.find((r) => r.name === was.rule && r.when);
-      if (i.problems && !(rule && i.verdict === "done")) throw new Refusal("bad_input", "problems — замечания проверяющего: их несёт только «сдал» тикета проверки");
-      const note = [i.note, i.problems && problemsText(rule!.name, i.problems)].filter(Boolean).join("\n");
+      // тикет-голос совета — тот же договор: «сдал» без замечаний — «за», с замечаниями — «против»
+      const vote = !!(await d.first("SELECT 1 FROM votes WHERE n = ?", n));
+      if (i.problems && !((rule || vote) && i.verdict === "done")) throw new Refusal("bad_input", "problems — замечания проверяющего: их несёт только «сдал» тикета проверки или голоса совета");
+      const note = [i.note, i.problems && problemsText(rule?.name ?? "совет", i.problems)].filter(Boolean).join("\n");
       const { move, planned } = mover(ctx.env, ctx.fleet, project, def, was, by, now);
       /** Отказ, если пришедшему это с тикетом нельзя. */
       const no = (act: TicketAct) => {
@@ -1279,13 +1362,13 @@ export const factory: Module = {
           }
         }
         // «сдал» сессии поста, который сдаёт работу PR: каждый PR, названный в заметке сдачи, слит — иначе тикет сдан, а работа в main не попала
-        const repo = i.verdict === "done" && kindOf(by) === "session" && !rule ? def && postOf(def.posts, by)?.post.pr : undefined;
+        const repo = i.verdict === "done" && kindOf(by) === "session" && !rule && !vote ? def && postOf(def.posts, by)?.post.pr : undefined;
         if (repo) for (const pr of new Set([...note.matchAll(PR)].map((m) => Number(m[1] ?? m[2])))) {
           if (!(await merged(ctx, repo, pr))) throw new Refusal("not_merged", `PR #${pr} не слит — усыпи тикет до слияния`);
         }
         // «сдал» сессии ждёт проверяющих её работы: сначала проверки события «сдал», потом — есть ли у тикета проверки без итога.
         // Проверка встала — тикет встаёт следом; идут — спит с отложенным «сдал»; тикет самой проверки никто не проверяет
-        const held = i.verdict === "done" && kindOf(by) === "session" && !rule ? await checking(ctx.env, w, ctx.fleet, project, def, was, by, note, ctx.trace) : null;
+        const held = i.verdict === "done" && kindOf(by) === "session" && !rule && !vote ? await checking(ctx.env, w, ctx.fleet, project, def, was, by, note, ctx.trace) : null;
         if (held?.stuck) ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: "stop", note: `проверка ${held.stuck} встала`, by }, now));
         else if (held) {
           s = await move("state = 'wait', target = ?, session = NULL, until = NULL, start = NULL", [by], "done", note, (moved) => [[`INSERT OR REPLACE INTO held (n, by, text) SELECT ?, ?, ? WHERE ${moved}`, n, by, note]]);
@@ -1297,8 +1380,13 @@ export const factory: Module = {
         // работа темы: «сдал» — следующий этап, «вернул» роли — этап возврата и следующий круг. Возврат от машины остаётся внутри этапа
         else if (was.stage && (i.verdict === "done" || (i.verdict === "back" && kindOf(by) !== "machine"))) {
           const at = staged();
-          ({ s, word } = await go(ctx.env, ctx.fleet, project, def, was, i.verdict === "done" ? ahead(at, was.round!) : behind(at, was.round!, i.stage), { verdict: i.verdict, note, by }, now));
+          ({ s, word } = await go(ctx.env, w, ctx.fleet, project, def, was, i.verdict === "done" ? ahead(at, was.round!) : behind(at, was.round!, i.stage), { verdict: i.verdict, note, by }, now));
           if (word === "stop") mover_ = FACTORY;
+        }
+        // голос совета: слово записано той же пачкой, что закрывает тикет, — счёт совета читает его по итогу голоса
+        else if (vote && i.verdict === "done") {
+          s = await move("state = 'done', until = NULL, why = NULL, target = NULL", [], "done", note, (moved) => [[`UPDATE votes SET say = ? WHERE n = ? AND ${moved}`, i.problems ? "no" : "yes", n]]);
+          word = "done";
         }
         // возврат от машины сессии — проверка поста не прошла: тикет остаётся у той же сессии
         else ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: i.verdict, note, by, same: kindOf(by) === "machine" }, now));
@@ -1315,7 +1403,7 @@ export const factory: Module = {
         // спящий просыпается к своей цели; вставший встаёт в очередь заново
         // вставшая работа темы входит на свой этап заново — круг тот же: исполнителя этапа называет определение
         if (was.state === "wait") s = await move("state = 'ready', start = NULL", [], null, note || "разбужен");
-        else if (was.stage) s = (await go(ctx.env, ctx.fleet, project, def, was, { stage: staged().stage, round: was.round! }, { by, verdict: null, note: note || "возвращён в очередь" }, now)).s;
+        else if (was.stage) s = (await go(ctx.env, w, ctx.fleet, project, def, was, { stage: staged().stage, round: was.round! }, { by, verdict: null, note: note || "возвращён в очередь" }, now)).s;
         else s = await planned(", returns = 0", [], null, note || "возвращён в очередь");
         word = "resume";
       } else if (i.drop) {
@@ -1426,7 +1514,7 @@ export const factory: Module = {
         const at = stageOf(def, t);
         if ("why" in at) await stop(ctx.env, w, ctx.fleet, i.project, t.n, t.state, at.why, FACTORY, def, now);
         else if (t.state !== "work" && (t.dest ?? undefined) !== at.stage.post) {
-          const { s, word } = await go(ctx.env, ctx.fleet, i.project, def, t, { stage: at.stage, round: t.round! }, { by: FACTORY, verdict: null, note: `исполнитель этапа ${at.stage.name} в определении сменился` }, now);
+          const { s, word } = await go(ctx.env, w, ctx.fleet, i.project, def, t, { stage: at.stage, round: t.round! }, { by: FACTORY, verdict: null, note: `исполнитель этапа ${at.stage.name} в определении сменился` }, now);
           await settle(ctx.env, w, ctx.fleet, i.project, def, t, s, word, FACTORY, "", ctx.trace);
         }
       }
