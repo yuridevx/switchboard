@@ -1,6 +1,6 @@
 // Мок флота: провод договора в памяти страницы. Живой: занятые сессии пишут события, ответ на вопрос меняет состояние, записи видны сразу.
 import {
-  type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogRow, type MachineRow,
+  type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
   CLAUDE, GEMINI, GEMINI_CHANNELS, KIND_CHANNELS, KINDS, WINDOWS, channelOf, isAccount, type AccountKind, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
@@ -410,11 +410,13 @@ export function createMock(o: MockOptions = {}) {
   }
   const journal = (machine: string) => {
     const parts = ["host", "host", "keeper", "holder", "host"];
-    const msgs: Array<[string, "info" | "warn" | "error"]> = [
+    const msgs: Array<[string, "info" | "warn" | "error", Partial<LogLine>?]> = [
       ["запрос message принят", "info"], ["сессия site: ход начат", "info"], ["план получен: сборка 412", "info"], ["процесс claude запущен, pid 18420", "info"], ["сессия site: ход окончен за 53 с", "info"],
       ["аккаунт work@example.com: вход устарел", "warn"], ["сессия hotfix: процесс вышел с кодом 1", "error"], ["сессия hotfix: второй сбой до готовности — failed", "error"], ["точка p6 сохранена: 4 блока, 212 КБ", "info"], ["правила прокси перечитаны: 3", "info"],
+      // отказ запросу — строка формы запроса, как её пишет Host
+      ["request", "warn", { type: "profile.view", from: MY_ADDR, ms: 12, ok: false, word: "no_profile", why: "base: такой папки нет" }],
     ];
-    return Array.from({ length: 40 }, (_, i) => ({ t: T - i * 83_000, part: parts[i % parts.length], level: msgs[i % msgs.length][1], msg: msgs[i % msgs.length][0], machine, trace: "t" + (0x9c41 + i * 977).toString(36) }));
+    return Array.from({ length: 40 }, (_, i) => ({ t: T - i * 83_000, part: parts[i % parts.length], level: msgs[i % msgs.length][1], msg: msgs[i % msgs.length][0], ...msgs[i % msgs.length][2], machine, trace: "t" + (0x9c41 + i * 977).toString(36) }));
   };
   let analyticsDown = false;
 
