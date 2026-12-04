@@ -1,6 +1,6 @@
 // Стенд служб: подделка платформы по её договору и короткий вызов входа. Каждый тест берёт свой флот — записи не пересекаются.
 import { createExecutionContext, env as base, waitOnExecutionContext } from "cloudflare:test";
-import { type Frame, machineOf, type MachineRow, newId, ok, type Reply, type SessionRow, type Who } from "@sb/protocol";
+import { fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Reply, type SessionRow, type Who } from "@sb/protocol";
 import type { Deps, Env, Outside, Platform, Tick } from "../src/env.ts";
 import { fire as due, work } from "../src/modules/clock/clock.ts";
 import { serve } from "../src/index.ts";
@@ -52,6 +52,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     /** ответ машины на доставленный кадр */
     answer: (f: Frame): Reply | null => (f.id ? { ...ok(f.id, { got: f.type }), spans: [{ part: "host", ms: 3 }] } : null),
     broadcastFails: false,
+    /** список флотов платформы не отвечает: её вопросы «флот есть?», «кто пришёл?» и приём приглашения падают, как у настоящей */
+    listFails: false,
     /** ответ сети: по умолчанию 201 */
     net: (_url: string, _init?: RequestInit): Response | Promise<Response> => new Response(null, { status: 201 }),
   };
@@ -63,8 +65,12 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     { name: "oleg-mac", owner: "~oleg@example.com", online: false, since: Date.now() },
   ];
   const platform: Platform = {
-    exists: async (f) => f === fleet,
+    async exists(f) {
+      if (state.listFails) throw new Error("timeout: список флотов молчит");
+      return f === fleet;
+    },
     async who(k, as) {
+      await platform.exists(fleet);
       const w = whos.get(k);
       if (!w) return { error: "bad_key", why: "пропуска нет" };
       if (!as) return w;
@@ -73,6 +79,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       return { ...w, addr: as };
     },
     async fleetCall(f, who, frame) {
+      // неопознанный называет флот приглашением: платформа сверяет имя со списком
+      if (!who && !(await platform.exists(f || parsePass(frame.invite)?.fleet || ""))) return fail(frame.id!, "bad_invite", "приглашения нет или оно уже принято");
       seen.fleetCalls.push({ fleet: f, who, frame });
       return state.fleetAnswer ? state.fleetAnswer(frame, who) : ok(frame.id!, { called: frame.type });
     },

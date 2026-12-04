@@ -26,6 +26,14 @@ await check(async (t) => {
     if (/immutable/.test(main) || !/must-revalidate|no-cache/.test(main)) throw new Failed(`главная: cache-control «${main}» — ждали «перепроверять всегда»`);
     return `${asset} · ${hashed} · главная · ${main}`;
   });
+  // дизайн «вход флота»: имя флота из адреса без входа не заводит записей, пока список платформы не сказал «да» — флота нет, ответ 404
+  await t.step("адреса без входа: флота с таким именем нет — 404", async () => {
+    const ghost = "ghost" + Date.now().toString(36);
+    const paths = [`/telegram/${ghost}`, `/h/${ghost}/${"a".repeat(43)}`, `/github/${ghost}`];
+    const got = await Promise.all(paths.map(async (p) => (await t.fetch(t.base + p, { method: "POST", body: "{}" })).status));
+    if (got.some((s) => s !== 404)) throw new Failed(`флот ${ghost} не заведён, а адреса ответили ${got.join(", ")} — ждали 404 × 3`);
+    return `${ghost}: ${got.join(", ")}`;
+  });
   // картину проверке уже отдало соединение страницы — его держит обвязка; чьё: код — снимок картины называет, кому он пришёл
   await t.step("картина", async () => {
     const p = t.picture;
