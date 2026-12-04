@@ -184,6 +184,37 @@
     },
     "os": "linux",
     "parts": []
+   },
+   {
+    "build": 105,
+    "host": {
+     "build": 104,
+     "state": "running",
+     "since": 1796300000000,
+     "pid": 4101
+    },
+    "os": "linux",
+    "plan": 105,
+    "pid": 900,
+    "parts": [
+     {
+      "name": "keeper",
+      "state": "ready",
+      "build": 105,
+      "print": "k1f0",
+      "since": 1796300000000,
+      "pid": 900
+     },
+     {
+      "name": "host",
+      "state": "ready",
+      "build": 104,
+      "print": "h9a2",
+      "since": 1796300000000,
+      "pid": 4101
+     }
+    ],
+    "rev": 7
    }
   ],
   "Ready": [

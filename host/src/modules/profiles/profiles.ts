@@ -11,8 +11,6 @@ import { FILE_MAX, insideFile, viewOf } from "./view.ts";
 export type { Git, RepoState };
 
 const SYNC_MS = 60_000;
-/** Вид кадра «изменилось» о списке репозиториев флота. */
-const REPOS = "repos";
 /** Шаг состояния клона, чей репозиторий убран из списка флота, а работа в клоне не отправлена. */
 const LEFT = "убран из списка";
 
@@ -340,8 +338,8 @@ export function make(o: { git?: Git } = {}): Module {
       linked() {
         void tick(true);
       },
-      changed(what) {
-        if (what === REPOS) void tick(true);
+      changed(c) {
+        if (c.kind === "repos") void tick(true);
       },
     },
     async stop() {

@@ -4,7 +4,7 @@
 // Идёт одна: бот — общий для флота. Человек проверки не должен быть на связи страницей — иначе вопрос в чат не уходит:
 // список запускает её с SB2_AWAY=1 — обвязка не открывает соединение картины и читает строки запросом.
 // Группа с темами, посторонний и второй человек — в ручной проверке с живыми аккаунтами: tools/telegram/live.mjs.
-import { check } from "./harness.mjs";
+import { answerOf, check } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
 await check(async (t) => {
@@ -38,7 +38,7 @@ await check(async (t) => {
     s = await t.session({ name: "tg" });
     const before = await mark();
     // ход встаёт на вопросе: его итог придёт после ответа человека — здесь ждём не итог, а сообщение бота
-    uuid = await s.send(turn(tool("AskUserQuestion", { questions: [{ question: "Какой цвет?", header: "Цвет", multiSelect: false, options: [{ label: "Красный", description: "красный цвет" }, { label: "Синий", description: "синий цвет" }] }] }), say("выбрано: {итог 1}")));
+    uuid = await s.send(turn(tool("AskUserQuestion", { questions: [{ question: "Какой цвет?", header: "Цвет", multiSelect: false, options: [{ label: "Красный", description: "красный цвет" }, { label: "Синий", description: "синий цвет" }] }] }), say("выбрано")));
     asked = await t.wait("сообщение бота с кнопками", async () => (await botDid(before)).find((c) => c.method === "sendMessage" && c.body.reply_markup?.inline_keyboard?.length));
     const labels = asked.body.reply_markup.inline_keyboard.flat().map((b) => b.text);
     if (labels.join() !== "Красный,Синий") throw new Error("кнопки: " + labels.join());
@@ -50,24 +50,26 @@ await check(async (t) => {
     await human("/human/press", { chat: CHAT, from: CHAT, message: asked.message, label: "Синий" });
     // итог именно того хода, который стоял на вопросе
     const reply = await s.ended(uuid);
-    if (!reply.text.includes("Синий")) throw new Error(`ход кончился без выбранного варианта: ${reply.text.slice(0, 80)}`);
+    // что выбрал человек, вернул инструмент вопроса: запись его результата в ленте
+    const picked = answerOf(reply.records, "AskUserQuestion");
+    if (picked.refused || !picked.text.includes("Синий")) throw new Error(`вопрос вернул не выбранный вариант: ${picked.text.slice(0, 80)}`);
     let did = [];
     await t.wait("бот подтвердил нажатие и снял кнопки", async () => {
       did = (await botDid(before)).map((c) => c.method);
       return did.includes("answerCallbackQuery") && did.includes("editMessageReplyMarkup");
     }, () => `бот сделал: ${did.join(", ") || "ничего"}`);
-    return `итог хода: ${reply.text.slice(0, 40)}`;
+    return `ответ на вопрос: ${picked.text.replace(/\s+/g, " ").slice(0, 60)}`;
   });
 
   await t.step("итог хода приходит в чат; ответ текстом на него уходит сессии", async () => {
     const done = await t.wait("сообщение бота об итоге", async () => (await botDid()).find((c) => c.method === "sendMessage" && String(c.body.text).includes("закончила") && String(c.body.text).includes(s.callsign)));
     const before = await mark();
-    await human("/human/message", { chat: CHAT, from: CHAT, text: turn(say("получено из чата")), reply_to: done.message });
+    await human("/human/message", { chat: CHAT, from: CHAT, text: turn(say("получено из чата " + t.tag)), reply_to: done.message });
     // сообщение ушло сессии из чата, мимо обвязки: итог хода — за записью человека с этим текстом
     const reply = await s.after("получено из чата");
-    if (!reply.text.includes("получено из чата")) throw new Error(`сессия ответила не тем: ${reply.text.slice(0, 80)}`);
+    if (!reply.has()) throw new Error(`в ответе сессии нет метки проверки ${t.tag}`);
     // отметку «дошло до машины» бот ставит реакцией на сообщение человека
     const seen = await t.wait("реакция бота на сообщение человека", async () => (await botDid(before)).find((c) => c.method === "setMessageReaction"));
-    return `реакция ${seen.body.reaction?.[0]?.emoji}; итог: ${reply.text.slice(0, 40)}`;
+    return `реакция ${seen.body.reaction?.[0]?.emoji}; ход кончен на месте ${reply.end.seq}`;
   });
 });

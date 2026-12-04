@@ -14,6 +14,7 @@ import (
 type tuning struct {
 	stop, planWait, ping, pauseFirst, pauseMax, download, holderWait, ready, check time.Duration
 	self                                                                           func() (string, error)
+	group                                                                          string
 	tap                                                                            func([]byte)
 }
 
@@ -29,7 +30,7 @@ func (k *Keeper) StateJSON() []byte { b, _ := json.Marshal(k.State()); return b 
 // bootKeeper — keeper на папке home: тот же старт, что у службы.
 func bootKeeper(home string, t tuning) (keeperHandle, error) {
 	k, err := newKeeper(home, Options{Stop: t.stop, PlanWait: t.planWait, Ping: t.ping, PauseFirst: t.pauseFirst,
-		PauseMax: t.pauseMax, Download: t.download, HolderWait: t.holderWait, Ready: t.ready, Check: t.check, Self: t.self})
+		PauseMax: t.pauseMax, Download: t.download, HolderWait: t.holderWait, Ready: t.ready, Check: t.check, Self: t.self, Group: t.group})
 	if err != nil {
 		return nil, err
 	}

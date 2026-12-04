@@ -1,5 +1,5 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { obsReport, prefsGet, prefsSet, type InputOf, type OutputOf, type RequestDef, type SessionRow, type SessionState } from "@sb/protocol";
+import { callSession, obsReport, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
@@ -81,6 +81,11 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, 
 /** Чтение запросом договора с кэшем. */
 export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number } = {}): UseQueryResult<OutputOf<D>> {
   return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false });
+}
+
+/** Чтение действия над живой сессией с кэшем: тип ответа — по методу; to: null — не спрашивать. */
+export function useSessionCall<M extends SdkMethod>(to: string | null, method: M): UseQueryResult<CallReply<M>> {
+  return useQuery({ queryKey: [sessionCall.name, { to, method }], queryFn: () => callSession(api, to!, method), enabled: to !== null, retry: false });
 }
 
 /** Правка документа сессии вступит в силу после идущего хода. */

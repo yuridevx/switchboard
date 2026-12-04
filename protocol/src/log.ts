@@ -22,8 +22,13 @@ export type LogLine = {
   ok?: boolean;
   word?: string;
   why?: string;
+  /** строка об остановке или сбое, записанная уровнем ниже error: отметку ставит тот, кто пишет строку */
+  stop?: true;
   [field: string]: unknown;
 };
+
+/** Вид строки: stop — остановки и сбои, refuse — отказы запросам, note — остальное. Отказанный запрос остаётся отказом и на уровне error. */
+export const lineKind = (l: LogLine): "stop" | "refuse" | "note" => (l.msg === "request" ? (l.ok === false ? "refuse" : "note") : l.stop === true || l.level === "error" ? "stop" : "note");
 
 export type Sink = (line: LogLine) => void;
 

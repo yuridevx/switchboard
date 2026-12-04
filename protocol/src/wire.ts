@@ -22,9 +22,10 @@ export const HelloOk = z.object({ type: z.literal("hello.ok"), addr: z.string() 
 
 /* ===== План машины =====
    Прежние поля (build, host, keeper) читает прежний Keeper: иначе ему нечем прочитать план и обновиться. Они уходят, когда во флоте
-   ноль машин с таким Keeper, — счёт ведёт агент. Новые: rev — ревизия назначения, от 1 (Keeper отбрасывает только ответ с rev строго
-   меньше виденной этим его запуском); parts — части машины по отпечатку, каждая называет программы,
-   которые ей нужны; programs — эти программы под ОС машины. В новых полях ссылок нет: ссылку Keeper просит в момент скачивания. */
+   ноль машин с таким Keeper, — счёт ведёт агент. Новые: rev — имя назначения, растёт при каждом назначении; Keeper называет исполненную;
+   parts — части машины по отпечатку, каждая называет программы, которые ей нужны; programs — эти программы под ОС машины. В новых полях
+   ссылок нет: ссылку Keeper просит в момент скачивания. Файл части host и файл программы — архив tar.gz (у программы в нём файл
+   <имя>[.exe]), файл части keeper — сам файл Keeper; sha256 — содержимого файла. */
 
 /** sha256 не пуст: Keeper сверяет им и скачанное, и метку готовой сборки на диске — план без него он не исполняет */
 export const PlanFile = z.object({ url: z.string(), sha256: z.string().min(1) });
@@ -55,7 +56,8 @@ export type Plan = z.infer<typeof Plan>;
 /* ===== Состояние Keeper и строка «готов» ===== */
 
 export const MachinePartState = z.enum(["none", "installing", "started", "ready", "stopping", "failed"]);
-export const MachinePartStatus = z.object({ name: MachinePart, state: MachinePartState, build: z.int(), why: z.string().optional(), since: z.int(), pid: z.int().optional() });
+/** print — отпечаток кода части из плана с частями, которым она поставлена; у части, поставленной планом прежних полей, его нет */
+export const MachinePartStatus = z.object({ name: MachinePart, state: MachinePartState, build: z.int(), print: z.string().optional(), why: z.string().optional(), since: z.int(), pid: z.int().optional() });
 export const KeeperState = z.object({
   build: z.int(),
   host: z.object({ build: z.int(), state: z.enum(["running", "stopped", "failed", "updating"]), why: z.string().optional(), since: z.int().optional(), pid: z.int().optional() }),
@@ -64,6 +66,9 @@ export const KeeperState = z.object({
   plan: z.int().optional(),
   pid: z.int().optional(),
   parts: z.array(MachinePartStatus).optional(),
+  /** rev последнего плана, все части которого встали при этом запуске Keeper: Host этого плана сказал «готов». После перезапуска Keeper
+   *  её нет, пока он не исполнит план снова */
+  rev: z.int().optional(),
 });
 
 /** Строка «готов»: часть машины пишет её одной строкой JSON в свой stdout, когда готова работать; до неё часть — «запущена». */

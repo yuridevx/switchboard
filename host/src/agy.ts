@@ -21,38 +21,40 @@ export const PIN = {
 /** Предел скачивания: выпуск — сотни мегабайт. */
 const FETCH_MS = 30 * 60_000;
 
-/** file — файл программы, когда он есть на машине; fetch — скачать закреплённый выпуск, если его ещё нет: итог — строкой журнала;
- *  stop — оборвать идущее скачивание: Host останавливается. */
+/** file — файл программы, когда он есть на машине; fetch — скачать закреплённый выпуск, если его ещё нет: итог — строкой журнала,
+ *  скачивание одно на запуск Host — второй вызов ждёт исхода первого; stop — оборвать идущее скачивание: Host останавливается. */
 export function agyProgram(data: string, env: Record<string, string | undefined>, log: () => Logger | undefined) {
   const dir = join(data, "agy-bin", PIN.version);
   const file = join(dir, process.platform === "win32" ? "agy.exe" : "agy");
   const stopping = new AbortController();
+  let fetching: Promise<void> | undefined;
   return {
     file: (): string | undefined => (env.SB_AGY ? env.SB_AGY : existsSync(file) ? file : undefined),
     stop: () => stopping.abort(),
-    async fetch(): Promise<void> {
-      const pin = PIN.files[`${process.platform}-${process.arch}`];
-      if (env.SB_AGY || existsSync(file)) return;
-      if (!pin) return void log()?.warn("agy.fetch", { why: `выпуска agy для ${process.platform}-${process.arch} нет: сессии на аккаунтах Antigravity на этой машине не запускаются` });
-      const t0 = Date.now(), tmp = join(dir, "download");
-      try {
-        mkdirSync(dir, { recursive: true });
-        const res = await fetch(pin.url, { signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(FETCH_MS)]) });
-        if (!res.ok || !res.body) throw new Error(`хранилище выпусков ответило ${res.status}`);
-        const hash = createHash("sha512");
-        await pipeline(Readable.fromWeb(res.body as never), async function* (chunks) { for await (const c of chunks) { hash.update(c as Buffer); yield c; } }, createWriteStream(tmp));
-        if (hash.digest("hex") !== pin.sha512) throw new Error("хэш скачанного выпуска не совпал с закреплённым");
-        if (pin.url.endsWith(".tar.gz")) {
-          await new Promise<void>((done, fail) => execFile("tar", ["-xzf", tmp, "-C", dir, "antigravity"], (e) => (e ? fail(e) : done())));
-          renameSync(join(dir, "antigravity"), file);
-          rmSync(tmp, { force: true });
-        } else renameSync(tmp, file);
-        chmodSync(file, 0o755);
-        log()?.info("agy.fetch", { version: PIN.version, ms: Date.now() - t0, why: `agy ${PIN.version} скачан за ${Math.round((Date.now() - t0) / 1000)} с` });
-      } catch (e) {
-        rmSync(tmp, { force: true });
-        if (!stopping.signal.aborted) log()?.error("agy.fetch", { version: PIN.version, word: "fetch_failed", why: `agy ${PIN.version} не скачан: ${(e as Error).message} — сессии на аккаунтах Antigravity не запустятся до перезапуска Host` });
-      }
-    },
+    fetch: (): Promise<void> => (fetching ??= download()),
   };
+  async function download(): Promise<void> {
+    const pin = PIN.files[`${process.platform}-${process.arch}`];
+    if (env.SB_AGY || existsSync(file)) return;
+    if (!pin) return void log()?.warn("agy.fetch", { why: `выпуска agy для ${process.platform}-${process.arch} нет: сессии на аккаунтах Antigravity на этой машине не запускаются` });
+    const t0 = Date.now(), tmp = join(dir, "download");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const res = await fetch(pin.url, { signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(FETCH_MS)]) });
+      if (!res.ok || !res.body) throw new Error(`хранилище выпусков ответило ${res.status}`);
+      const hash = createHash("sha512");
+      await pipeline(Readable.fromWeb(res.body as never), async function* (chunks) { for await (const c of chunks) { hash.update(c as Buffer); yield c; } }, createWriteStream(tmp));
+      if (hash.digest("hex") !== pin.sha512) throw new Error("хэш скачанного выпуска не совпал с закреплённым");
+      if (pin.url.endsWith(".tar.gz")) {
+        await new Promise<void>((done, fail) => execFile("tar", ["-xzf", tmp, "-C", dir, "antigravity"], (e) => (e ? fail(e) : done())));
+        renameSync(join(dir, "antigravity"), file);
+        rmSync(tmp, { force: true });
+      } else renameSync(tmp, file);
+      chmodSync(file, 0o755);
+      log()?.info("agy.fetch", { version: PIN.version, ms: Date.now() - t0, why: `agy ${PIN.version} скачан за ${Math.round((Date.now() - t0) / 1000)} с` });
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      if (!stopping.signal.aborted) log()?.error("agy.fetch", { version: PIN.version, word: "fetch_failed", why: `agy ${PIN.version} не скачан: ${(e as Error).message} — сессии на аккаунтах Antigravity не запустятся до перезапуска Host` });
+    }
+  }
 }

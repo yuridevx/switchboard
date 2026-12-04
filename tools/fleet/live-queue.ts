@@ -3,8 +3,8 @@
 // 1. Очередь: три тикета посту на две сессии — два идут сразу, третий ждёт; первый вердикт освобождает сессию — третий берёт она.
 // 2. Отсрочка: тикет, отложенный при создании, заметка не будит — будит resume; сессия заводит вопрос, усыпляет свой тикет и берёт
 //    следующий; итог вопроса ложится заметкой в спящий тикет, не будя его; resume возвращает его той же сессии.
-// 3. Заметки: событие входа ложится заметкой в тикет в работе; «сдал» сессии, которая заметки не видела, не закрывает тикет;
-//    повторный «сдал» принят.
+// 3. Заметки: событие входа ложится заметкой в тикет в работе; «сдал» сессии, которая заметки не видела, не закрывает тикет — отказ unread
+//    в записи результата вызова; повторный «сдал» — следующим ходом той же сессии — принят.
 // 4. Ожидание тикета: сессия усыпляет свой тикет до итога тикета другого поста и берёт следующий; итог будит спящий — он идёт той же сессии.
 // 5. Срочный впереди: у занятого поста срочный тикет идёт раньше старших.
 // 6. Конец хода: ход с тикетом в работе кончился без вердикта — напоминание, кончился снова — «стоп»; тикет идёт надзирателю; после возврата
@@ -14,7 +14,7 @@
 // Шаги сессий — сценарии хода (tools/fleet/turn.mjs). Проверка ждёт состояние тикета, а не время: что сессия занята, держит её же шаг без вердикта.
 import { REPO } from "../box/github.mjs";
 import { DESK, FOLDER, FOLDER_ONE, GATE, LANE, PAIR, PAIR_SIZE, POSTS, PROJECT, WATCH } from "../box/queue.mjs";
-import { check, dropTicket } from "./harness.mjs";
+import { answerOf, check, dropTicket } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
 type Note = { at: number; verdict?: string; by: string; text: string };
@@ -28,8 +28,8 @@ const done = (note: string, ticket = "{id}") => turn(tool(SET, { ticket, verdict
 /** Шаги сессии: держать тикет, не сдавая. «В работе» значит, что сессия работает: ход с тикетом без вердикта кончается напоминанием и «стопом»,
  *  кроме хода, за которым осталась фоновая работа, — её сессия и оставляет. */
 const hold = (word: string) => turn(tool("Bash", { command: "sleep 600", run_in_background: true }), say(word));
-/** Шаги сессии: кончить ход без вердикта и без фоновой работы. Строка после шагов — настоящей модели: поддельная на напоминание отвечает сама. */
-const quit = (word: string) => `${turn(say(word))}\nПридёт напоминание о несданном тикете — снова ответь тем же словом и больше ничего не делай: проверяется, что тикет встанет.`;
+/** Шаги сессии: кончить ход без вердикта и без фоновой работы. Что тикет после этого встал, говорит его состояние — заметки «стоп» платформы. */
+const quit = (word: string) => turn(say(word));
 /** Текст тикета без сценария: шаги придут заметкой — текст повторяется при каждой выдаче, заметка — нет. */
 const LATER = "Живая проверка: шаги придут заметками.";
 
@@ -50,10 +50,10 @@ await check(async (t) => {
   const make = async (to: string, title: string, fields: Record<string, unknown>) => mine((await t.must("ticket.new", { project: PROJECT, to, title: `${title} ${tag}`, ...fields })).id);
   const human = (ticket: string, note = "сдан человеком") => t.must("ticket.set", { ticket, verdict: "done", note });
   /** Сессии постов открывает фабрика, а не запрос open: они свои — уборка обвязки. Картина называет их по позывному. */
-  const owned = new Set<string>();
+  const owned = new Map<string, any>();
   const adopt = () => {
     for (const [cs, row] of Object.entries(t.picture.sessions) as [string, { cwd: string }][])
-      if (!owned.has(cs) && [PAIR + "@", PAIR + "-2@", DESK + "@", LANE + "@", WATCH + "@"].some((p) => cs.startsWith(p))) (owned.add(cs), t.own(cs, row.cwd));
+      if (!owned.has(cs) && [PAIR + "@", PAIR + "-2@", DESK + "@", LANE + "@", WATCH + "@"].some((p) => cs.startsWith(p))) owned.set(cs, t.own(cs, row.cwd));
   };
   /** Тикет дошёл до нужного состояния; встал — отказ сразу, ждать нечего. */
   const reach = (id: string, what: string, ok: (x: Ticket) => boolean): Promise<Ticket> => {
@@ -127,16 +127,27 @@ await check(async (t) => {
     const key = "queue-" + tag;
     // второе событие с тем же ключом сессия шлёт сама, посреди своего хода: оно ложится заметкой в её тикет в работе — от имени входа, не её
     const again = `node -e "fetch(process.argv[1],{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:process.argv[2],text:'second'})}).then(r=>process.exit(r.status===202?0:1))" ${url} ${key}`;
-    const steps = turn(tool("Bash", { command: again }), tool(SET, { ticket: "{id}", verdict: "done", note: "первый" }), tool(SET, { ticket: "{id}", verdict: "done", note: "второй" }), say("кончила"));
+    // «сдал» с отказом — последний вызов хода; фоновая работа до него держит тикет в работе без напоминания: ход кончается, тикет у сессии
+    const steps = turn(tool("Bash", { command: "sleep 600", run_in_background: true }), tool("Bash", { command: again }), tool(SET, { ticket: "{id}", verdict: "done", note: "первый" }), say("отказано"));
     const res = await t.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, text: steps }) });
     const got = (await res.json()) as { id?: string; error?: string; why?: string };
     if (res.status !== 202 || !got.id) throw new Error(`событие не принято: ${res.status} ${got.error ?? ""} ${got.why ?? ""}`);
     const e = mine(got.id);
-    // первый «сдал» отклонён отказом unread с текстом заметки входа — повторный проходит: вердикт один, второй
+    // первый «сдал» отклонён: отказ unread с текстом заметки входа — в записи результата вызова; тикет остался в работе у той же сессии
+    await busy(e);
+    const post = owned.get(desk);
+    const first = answerOf((await post.after(e)).records, "ticket_set");
+    if (!first.refused || !first.text.includes("unread") || !first.text.includes("second")) throw new Error(`первый «сдал» не отказан заметкой входа: ${first.text.slice(0, 300)}`);
+    const kept = await one(e);
+    if (kept.state !== "work" || kept.session !== desk || (kept.notes ?? []).some((n) => n.verdict)) throw new Error(`после отказа тикет — ${kept.state}${kept.session ? ` у ${kept.session}` : ""}, вердиктов ${(kept.notes ?? []).filter((n) => n.verdict).length}`);
+    // повторный «сдал» — следующим ходом той же сессии: заметку она уже видела
+    const second = answerOf((await post.turn(done("второй", e))).records, "ticket_set");
+    if (second.refused) throw new Error(`повторный «сдал» не принят: ${second.text.slice(0, 300)}`);
     const closed = await reach(e, "повторный «сдал» принят", (x) => x.state === "done");
     const notes = closed.notes ?? [];
+    // отказ вердикта не записал: вердикт у тикета один — принятый
     if (verdict(closed)?.by !== desk || verdict(closed)?.text !== "второй" || notes.filter((n) => n.verdict).length !== 1 || !notes.some((n) => n.by === ".hooks" && n.text === "second")) throw new Error(`вердикт не тот: ${JSON.stringify(notes.map((n) => [n.by, n.verdict, n.text.slice(0, 30)]))}`);
-    return `${e}: первый «сдал» отклонён заметкой входа, второй «сдал» принят`;
+    return `${e}: первый «сдал» — отказ unread с заметкой входа, тикет в работе; «сдал» следующим ходом принят`;
   });
 
   await t.step("ожидание тикета: сессия усыпляет свой тикет до итога чужого и берёт следующий; итог будит спящий — он идёт той же сессии", async () => {
@@ -168,9 +179,13 @@ await check(async (t) => {
     await busy(d0);
     const n1 = await make(DESK, "Обычный · 1", { text: done("обычный 1") }), n2 = await make(DESK, "Обычный · 2", { text: done("обычный 2") });
     const u = await make(DESK, "Срочный", { text: done("срочный"), first: true });
-    const row = (await all()).find((x) => x.id === u);
-    const load = (await factory()).load[DESK];
-    if (!row?.first || row.state !== "ready" || load.work !== 1 || load.ready !== 3 || load.first !== 1 || !(load.oldest >= 0)) throw new Error(`очередь стола: ${JSON.stringify({ row, load })}`);
+    let seen = "";
+    await t.wait("очередь стола: в работе 1, ждут 3, срочный — первым", async () => {
+      const row = (await all()).find((x) => x.id === u);
+      const load = (await factory()).load[DESK];
+      seen = JSON.stringify({ first: row?.first, state: row?.state, load });
+      return !!row?.first && row.state === "ready" && load.work === 1 && load.ready === 3 && load.first === 1 && load.oldest >= 0;
+    }, () => seen);
     await human(d0);
     const got = await Promise.all([u, n1, n2].map((id) => reach(id, `тикет ${id} сдан`, (x) => x.state === "done")));
     const at = got.map((x) => verdict(x)!);
@@ -198,8 +213,11 @@ await check(async (t) => {
     const who = first.session;
     if (who !== lane() || !String(first.why).startsWith("ход кончился без вердикта")) throw new Error(`встал не так: ${JSON.stringify({ session: first.session, why: first.why })}`);
     // машина сначала напомнила, потом поставила «стоп»
-    const kinds = (await workLines(lane())).filter((l) => String(l.why).includes(x)).map((l) => l.kind);
-    if (!kinds.includes("reminded") || !kinds.includes("stopped")) throw new Error(`строки машины о тикете: ${kinds.join(", ") || "нет"}`);
+    let kinds: (string | undefined)[] = [];
+    await t.wait(`строки машины о тикете ${x}: напомнила и поставила «стоп»`, async () => {
+      kinds = (await workLines(lane())).filter((l) => String(l.why).includes(x)).map((l) => l.kind);
+      return kinds.includes("reminded") && kinds.includes("stopped");
+    }, () => `строки машины о тикете: ${kinds.join(", ") || "нет"}`);
     // надзирателю — тикет правила stop с номером вставшего в ключе; пока он открыт, вставший человека не ждёт.
     // Служба заводит его следом за записью «стопа», в том же запросе: «стоп» уже виден, а тикета надзирателя ещё может не быть — ждём его
     let watch: Ticket[] = [];
@@ -210,9 +228,9 @@ await check(async (t) => {
     // возврат: тикет идёт той же сессии; ход снова без вердикта — второй «стоп» надзирателю не идёт, тикет ждёт человека
     await t.must("ticket.set", { ticket: x, resume: true, note: "возвращён проверкой" });
     const second = await fallen(2);
+    await t.wait(`тикет ${x} ждёт человека`, async () => (await all()).find((y) => y.id === x)?.human === true, () => "отметки «ждёт человека» в строке тикета нет");
     const again = (await all()).filter((y) => y.on === "stop" && y.key === x);
-    const row = (await all()).find((y) => y.id === x);
-    if (second.session !== who || again.length !== 1 || row?.human !== true) throw new Error(`второй «стоп»: ${JSON.stringify({ session: second.session, watch: again.length, human: row?.human })}`);
+    if (second.session !== who || again.length !== 1) throw new Error(`второй «стоп»: ${JSON.stringify({ session: second.session, watch: again.length })}`);
     return `${x}: напоминание и «стоп» у ${who}; надзирателю ${o}; после возврата — та же сессия, второй «стоп» ждёт человека`;
   });
 
@@ -227,8 +245,12 @@ await check(async (t) => {
       ids.push(id);
     }
     // что сделала машина на границе, говорит её строка «дан»: «разговор заново» — была очистка
-    const given = (await workLines(lane())).filter((l) => l.kind === "given");
-    const fresh = ids.map((id) => { const l = given.find((g) => String(g.why).includes(id)); if (!l) throw new Error(`строки «дан» о ${id} нет`); return String(l.why).includes("разговор заново"); });
+    let given: { kind?: string; why?: string }[] = [];
+    await t.wait("строки «дан» машины о трёх тикетах", async () => {
+      given = (await workLines(lane())).filter((l) => l.kind === "given");
+      return ids.every((id) => given.some((g) => String(g.why).includes(id)));
+    }, () => `строк «дан»: ${given.length}`);
+    const fresh = ids.map((id) => String(given.find((g) => String(g.why).includes(id))!.why).includes("разговор заново"));
     if (fresh.join() !== "true,false,true") throw new Error(`очистка перед тикетами: ${fresh.join(", ")} — ждали да, нет, да`);
     // все тикеты предмета — одним списком
     const same = ((await t.must("ticket.list", { project: PROJECT, key: a })).tickets as Ticket[]).map((y) => y.id).sort();
@@ -246,8 +268,7 @@ await check(async (t) => {
     const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER_ONE}` });
     if (r.closed.length !== 1 || r.closed[0] !== second || r.failed.length || (await factory()).def.posts[PAIR].size !== 1) throw new Error(`применено не то: ${JSON.stringify({ commit: r.commit, closed: r.closed, failed: r.failed })}`);
     // первая сессия занята — тикет ушедшей ждёт в очереди поста
-    const queued = await one(gone.id);
-    if (queued.state !== "ready" || queued.session) throw new Error(`тикет ушедшей сессии — ${queued.state}${queued.session ? ` у ${queued.session}` : ""}`);
+    await reach(gone.id, `тикет ${gone.id} ушедшей сессии — в очереди поста`, (y) => y.state === "ready" && !y.session);
     await human(stays.id);
     await reach(gone.id, `тикет ${gone.id} взяла ${first}`, (x) => x.state === "work" && x.session === first);
     await human(gone.id);

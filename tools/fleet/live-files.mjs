@@ -89,19 +89,17 @@ await check(async (t) => {
     const word = "слово-" + crypto.randomBytes(4).toString("hex");
     const file = path.join(tmp, "secret.txt");
     fs.writeFileSync(file, word + "\n");
-    const up = await uploadFromPage(file, script(tool("Read", { file_path: `${s.cwd}/uploads/secret.txt` }), say("в файле: {итог 1}")));
-    // что вернул инструмент — из записи его результата в ленте, а не из пересказа модели
+    const up = await uploadFromPage(file, script(tool("Read", { file_path: `${s.cwd}/uploads/secret.txt` }), say("прочитано")));
+    // что вернул инструмент — из записи его результата в ленте
     const read = answerOf((await s.ended(up.uuid)).records, "Read");
     if (read.refused || !read.text.includes(word)) throw new Error(`инструмент не вернул содержимое файла: ${read.text.slice(0, 120)}`);
     return word;
   });
 
   await t.step("сессия отправляет файл инструментом: в хранилище он целиком, в её разговоре содержимого нет", async () => {
-    await s.turn(script(
-      tool("Bash", { command: `node -e "const c=require('crypto'),f=require('fs');f.mkdirSync('out',{recursive:true});f.writeFileSync('out/data.txt',c.randomBytes(150000).toString('hex'))"` }),
-      tool("mcp__fleet__file_send", { to: s.callsign, path: "out/data.txt", title: "Данные" }),
-      say("отправлено"),
-    ));
+    // файл в папке сессии кладёт сама проверка: предмет шага — отправка, а не запись файла моделью
+    await t.node(s.machine, `import crypto from "node:crypto";fs.mkdirSync(${JSON.stringify(s.cwd + "/out")}, { recursive: true });fs.writeFileSync(${JSON.stringify(s.cwd + "/out/data.txt")}, crypto.randomBytes(150000).toString("hex"))`);
+    await s.turn(script(tool("mcp__fleet__file_send", { to: s.callsign, path: "out/data.txt", title: "Данные" }), say("отправлено")));
     const records = await s.records();
     // путь сессия называет и от своей папки, и полным; вызов, потерянный на обрыве связи машины, она повторяет — число вызовов идёт в заметку шага
     const mine = (i) => String(i.path).replaceAll("\\", "/").endsWith("out/data.txt");
@@ -128,13 +126,14 @@ await check(async (t) => {
   let siteUrl = "";
   // сайту нужен свой поддомен — в коробке его нет
   if (!t.lacks("sites")) await t.step("сессия выкладывает сайт из 3 файлов: открывается на своём адресе, файлы байт в байт, панель и база на месте, пропуск страницы ему не виден", async () => {
-    await s.turn(script(
-      tool("Write", { file_path: `${s.cwd}/out/site/index.html`, content: `<!doctype html><meta charset="utf-8"><title>ждёт</title><link rel="stylesheet" href="site.css"><h1>Отчёт ${t.tag}</h1><script src="js/site.js"></script>` }),
-      tool("Write", { file_path: `${s.cwd}/out/site/site.css`, content: "h1 { color: rgb(1, 2, 3); }" }),
-      tool("Write", { file_path: `${s.cwd}/out/site/js/site.js`, content: `document.title = "loaded-${t.tag}";` }),
-      tool("mcp__fleet__site_publish", { to: s.callsign, dir: "out/site", name: siteName, title: "Отчёт" }),
-      say("поднято"),
-    ));
+    // три файла сайта кладёт в папку сессии сама проверка: предмет шага — выкладка
+    const files = {
+      "index.html": `<!doctype html><meta charset="utf-8"><title>ждёт</title><link rel="stylesheet" href="site.css"><h1>Отчёт ${t.tag}</h1><script src="js/site.js"></script>`,
+      "site.css": "h1 { color: rgb(1, 2, 3); }",
+      "js/site.js": `document.title = "loaded-${t.tag}";`,
+    };
+    await t.node(s.machine, `const dir=${JSON.stringify(s.cwd + "/out/site")};fs.mkdirSync(dir + "/js", { recursive: true });for (const [name, text] of Object.entries(${JSON.stringify(files)})) fs.writeFileSync(dir + "/" + name, text)`);
+    await s.turn(script(tool("mcp__fleet__site_publish", { to: s.callsign, dir: "out/site", name: siteName, title: "Отчёт" }), say("поднято")));
     const site = jsonOf(await s.records(), "site_publish", (i) => String(i.dir).replace(/\\/g, "/").replace(/\/$/, "").endsWith("out/site"));
     if (!new RegExp("^https://" + siteName + "-[a-z2-7]{16}-[a-z]\\.[a-z0-9.-]+/$").test(site.url) || site.files !== 3 || "sent" in site) throw new Error(`ответ сайта не тот: ${JSON.stringify(site)}`);
     siteUrl = site.url;
@@ -168,22 +167,27 @@ await check(async (t) => {
       tool("mcp__fleet__site_db", { name: siteName, sql: "INSERT INTO live VALUES (?)", params: [t.tag] }),
       say("записано"),
     ));
-    const read = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
-    if (read.rows?.[0]?.tag !== t.tag) throw new Error(`страница не видит строку сессии: ${JSON.stringify(read)}`);
+    // запись прошла — по записи результата вызова в ленте; до адреса сайта строка доходит отдельно от итога хода — ждём её
+    const put = answerOf(await s.records(), "site_db", (i) => String(i.sql).startsWith("INSERT"));
+    if (put.refused) throw new Error(`site_db отказал: ${put.text.slice(0, 200)}`);
+    const rows = async () => (await (await t.fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json()).rows;
+    let read;
+    await t.wait("страница видит строку сессии", async () => (read = await rows())?.[0]?.tag === t.tag, () => `строк базы: ${JSON.stringify(read ?? null)}`);
     // чужие сессии — не автор сайта и не из его проекта: удаление и запрос к базе им отказаны, сайт цел.
-    // У каждого отказа своя чужая сессия и свой ход: после отказа настоящая модель следующий вызов не делает
+    // У каждого отказа своя чужая сессия и свой ход: отказ читается из записи результата вызова, конца хода проверка не ждёт
     for (const [name, input] of [["site_remove", { name: siteName }], ["site_db", { name: siteName, sql: "SELECT tag FROM live" }]]) {
       const stranger = await t.session({ name: "stranger-" + name.replace("_", "-") });
       const refusal = await stranger.refusal(tool("mcp__fleet__" + name, input));
       if (!refusal.includes("not_owner")) throw new Error(`${name} чужой сессии отказан не словом not_owner: ${refusal.slice(0, 200)}`);
     }
-    const kept = await (await fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json();
-    if (kept.rows?.[0]?.tag !== t.tag) throw new Error(`после отказа чужой сессии строка базы пропала: ${JSON.stringify(kept)}`);
+    const kept = await rows();
+    if (kept?.[0]?.tag !== t.tag) throw new Error(`после отказа чужой сессии строка базы пропала: ${JSON.stringify(kept ?? null)}`);
     await s.turn(script(tool("mcp__fleet__site_remove", { name: siteName }), say("удалено")));
     jsonOf(await s.records(), "site_remove", (i) => i.name === siteName);
-    const gone = await fetch(siteUrl);
-    if (gone.status !== 404) throw new Error(`удалённый сайт отвечает ${gone.status}`);
-    return `строка сессии прочитана страницей; чужой сессии удаление и база отказаны; после удаления ${gone.status}`;
+    // адрес сайта узнаёт об удалении отдельно от итога хода — ждём его ответ
+    let status;
+    await t.wait("адрес удалённого сайта отвечает 404", async () => (status = (await t.fetch(siteUrl)).status) === 404, () => `адрес отвечает ${status}`);
+    return `строка сессии прочитана страницей; чужой сессии удаление и база отказаны; после удаления ${status}`;
   });
 
   await t.step(`телефон: файл ${BIG_MB} МиБ в папку сессии и обратно — хэш сходится`, async () => {

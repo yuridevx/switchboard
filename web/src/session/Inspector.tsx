@@ -1,14 +1,13 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type SessionRow } from "@sb/protocol";
+import { machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { openStep } from "../shell/Page.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { act, api, sayError } from "../api.ts";
-import { CONTEXT_PARTS, STATUS_LABELS } from "../chat/words.ts";
+import { act, actSession, api, sayError } from "../api.ts";
 import type { View } from "../chat/fold.ts";
-import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall } from "../common.tsx";
+import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall, useSessionCall } from "../common.tsx";
 import { journalWord } from "../lib/journal.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
@@ -16,7 +15,6 @@ import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc, useLater } from "./doc.ts";
 
-type Any = Record<string, any>;
 
 /** Поле, которое пишется при уходе из него или по Enter. */
 function Field({ label, value, onSave, disabled, mono, placeholder, note }: { label: string; value: string; onSave(v: string): void; disabled?: boolean; mono?: boolean; placeholder?: string; note?: React.ReactNode }) {
@@ -86,36 +84,32 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
   );
 }
 
-const RULE: Record<string, string> = { allow: "можно", deny: "нельзя", ask: "спросить" };
+const RULE: Record<CallReply<"permissionRules">[number]["behavior"], string> = { allow: "можно", deny: "нельзя", ask: "спросить" };
 const PLACE: Record<string, string> = { userSettings: "настройки пользователя", projectSettings: "настройки проекта", localSettings: "локальные настройки", flagSettings: "настройки запуска", policySettings: "политика", cliArg: "запуск", command: "команда", session: "эта сессия" };
-const HIDDEN_STATUS = new Set(["Peer address"]);
-const MCP_WORD: Record<string, string> = { connected: "подключён", failed: "сбой", "needs-auth": "нужен вход", pending: "подключается", disabled: "выключен" };
+const MCP_WORD: Record<McpState, string> = { connected: "подключён", failed: "сбой", "needs-auth": "нужен вход", pending: "подключается", disabled: "выключен" };
 
 /** Раздел панели: не ответил — слово причины; пусто — раздела нет. */
-function Section({ title, q, children }: { title: string; q: { data?: unknown; error: unknown }; children(x: Any): React.ReactNode }) {
+function Section<T>({ title, q, children }: { title: string; q: { data?: T[]; error: unknown }; children(list: T[]): React.ReactNode }) {
   if (q.error) return <div className="insp-sec"><h4>{title}</h4><Text size="sm" c="red">{sayError(q.error)}</Text></div>;
-  if (q.data == null) return null;
-  const body = children(q.data as Any);
-  return body ? <div className="insp-sec"><h4>{title}</h4>{body}</div> : null;
+  return q.data?.length ? <div className="insp-sec"><h4>{title}</h4>{children(q.data)}</div> : null;
 }
 
 function Context({ s }: { s: SessionRow }) {
   const live = s.state !== "stopped" && s.state !== "failed";
-  const call = (method: "contextUsage" | "mcpStatus" | "status" | "hooks" | "permissionRules" | "agents") => useCall(sessionCall, live ? { to: s.callsign, method } : null);
-  const ctx = call("contextUsage"), mcp = call("mcpStatus"), status = call("status"), hooks = call("hooks"), rules = call("permissionRules"), agents = call("agents");
+  const to = live ? s.callsign : null;
+  const ctx = useSessionCall(to, "contextUsage"), mcp = useSessionCall(to, "mcpStatus"), status = useSessionCall(to, "status"), hooks = useSessionCall(to, "hooks"), rules = useSessionCall(to, "permissionRules"), agents = useSessionCall(to, "agents");
   const qc = useQueryClient();
   const again = () => qc.invalidateQueries({ queryKey: ["session.call"] });
   if (!live) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
-  const u = ctx.data as Any | undefined;
-  const pct = Math.round(Number(u?.percentage ?? 0));
-  const servers = (Array.isArray(mcp.data) ? mcp.data : ((mcp.data as Any | undefined)?.servers ?? [])) as Any[];
+  const u = ctx.data;
+  const pct = u?.max ? Math.round((100 * u.used) / u.max) : 0;
   return (
     <Stack gap="md" p="md">
       {ctx.error ? <Failed error={ctx.error} retry={ctx.refetch} /> : u && (
         <div className="insp-sec">
-          <Group justify="space-between" mb={4}><h4>Контекст</h4><Text size="sm">{kilo(u.totalTokens ?? 0)} из {kilo(u.maxTokens ?? 0)} · {pct}%</Text></Group>
+          <Group justify="space-between" mb={4}><h4>Контекст</h4><Text size="sm">{kilo(u.used)} из {kilo(u.max)} · {pct}%</Text></Group>
           <Progress value={Math.min(100, pct)} color={pct >= 80 ? "red" : "ink"} aria-label="Занятость контекста" />
-          <dl className="kv" style={{ marginTop: 8 }}>{((u.categories ?? []) as Any[]).filter((c) => c.tokens > 0).map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{CONTEXT_PARTS[c.name] ?? c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
+          <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
             <Button size="xs" variant="default" disabled={!!s.compacting} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
             <Button size="xs" variant="default" onClick={async () => (await act(sessionCall, { to: s.callsign, method: "reload" }, "Инструменты перечитаны")) !== undefined && again()}>Перечитать инструменты</Button>
@@ -124,15 +118,14 @@ function Context({ s }: { s: SessionRow }) {
       )}
       <div className="insp-sec">
         <h4>Серверы MCP</h4>
-        {mcp.error ? <Text size="sm" c="red">{sayError(mcp.error)}</Text> : servers.map((m) => {
-          const tools = Array.isArray(m.tools) ? m.tools.length : Number(m.tools ?? 0);
+        {mcp.error ? <Text size="sm" c="red">{sayError(mcp.error)}</Text> : (mcp.data ?? []).map((m) => {
           const run = (method: "mcpToggle" | "mcpReconnect", args: unknown[], said: string) => act(sessionCall, { to: s.callsign, method, args }, said).then((r) => void (r !== undefined && mcp.refetch()));
           return (
             <Group key={m.name} justify="space-between" wrap="nowrap" gap={6}>
               <span className="mono trunc" title={m.error}>{m.name}</span>
               <Group gap={6} wrap="nowrap">
-                <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(tools, "инструмент", "инструмента", "инструментов") : (MCP_WORD[m.status] ?? m.status)}</Badge>
-                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" onClick={async () => { const r = (await act(sessionCall, { to: s.callsign, method: "mcpAuthenticate", args: [m.name] })) as { authUrl?: string } | undefined; if (r?.authUrl) window.open(r.authUrl, "_blank", "noopener"); }}>Войти</Button>}
+                <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(m.tools ?? 0, "инструмент", "инструмента", "инструментов") : MCP_WORD[m.status]}</Badge>
+                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
                 {m.status === "failed" && <Button size="compact-xs" variant="default" onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
                 <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
               </Group>
@@ -141,28 +134,16 @@ function Context({ s }: { s: SessionRow }) {
         })}
       </div>
       <Section title="Разрешения" q={rules}>
-        {(x) => {
-          const list = (x.state?.rules ?? x.rules ?? []) as Any[];
-          return list.length ? list.map((r, i) => <div key={i} className="rule"><b>{RULE[r.behavior] ?? r.behavior}</b><span><span className="mono">{r.rule}</span> <span className="muted">· {PLACE[r.source] ?? r.source}</span></span></div>) : null;
-        }}
+        {(list) => list.map((r, i) => <div key={i} className="rule"><b>{RULE[r.behavior]}</b><span><span className="mono">{r.rule}</span> <span className="muted">· {PLACE[r.source] ?? r.source}</span></span></div>)}
       </Section>
       <Section title="Хуки" q={hooks}>
-        {(x) => {
-          const list = (x.hooks ?? []) as Any[];
-          return list.length ? list.map((h, i) => <div key={i} className="rule"><b>{h.event}</b><span><span className="mono">{h.matcher}</span> {h.displayText && <span className="muted">· {h.displayText}</span>}</span></div>) : null;
-        }}
+        {(list) => list.map((h, i) => <div key={i} className="rule"><b>{h.event}</b><span><span className="mono">{h.matcher}</span> <span className="muted">· {h.text}</span></span></div>)}
       </Section>
       <Section title="Субагенты" q={agents}>
-        {(x) => {
-          const list = (Array.isArray(x) ? x : (x.agents ?? [])) as Any[];
-          return list.length ? <dl className="kv" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>{list.map((a) => <span key={a.name} style={{ display: "contents" }}><dt className="mono">{a.name}</dt><dd style={{ textAlign: "left" }}>{a.description}</dd></span>)}</dl> : null;
-        }}
+        {(list) => <dl className="kv" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>{list.map((a) => <span key={a.name} style={{ display: "contents" }}><dt className="mono">{a.name}</dt><dd style={{ textAlign: "left" }}>{a.about}</dd></span>)}</dl>}
       </Section>
-      <Section title="Claude" q={status}>
-        {(x) => {
-          const rows = ((x.sections ?? []) as Any[]).flatMap((sec) => (sec.rows ?? []) as Any[]).filter((r) => !HIDDEN_STATUS.has(r.label));
-          return rows.length ? <dl className="kv">{rows.map((r, i) => <span key={i} style={{ display: "contents" }}><dt>{STATUS_LABELS[r.label] ?? r.label}</dt><dd>{String(r.value).replace("connected", "подключено")}</dd></span>)}</dl> : null;
-        }}
+      <Section title="Claude" q={{ data: status.data?.rows, error: status.error }}>
+        {(rows) => <dl className="kv">{rows.map((r, i) => <span key={i} style={{ display: "contents" }}><dt>{r.label}</dt><dd>{r.value}</dd></span>)}</dl>}
       </Section>
     </Stack>
   );

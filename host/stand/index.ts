@@ -13,14 +13,14 @@ import { AGY_BIN, type AgyUsage } from "./agy.ts";
 import { FakeClock } from "./clock.ts";
 import { FakeAgy, FakeHolders, serialOf, type FakeProc, type PointAnswer } from "./holders.ts";
 import { PINNED } from "./pinned.ts";
-import { FakeSdk, memoryDir, type FakeQuery } from "./sdk.ts";
+import { FakeSdk, memoryDir, SDK_REPLIES, type FakeQuery } from "./sdk.ts";
 import { marks, signal, unmet, until } from "./signal.ts";
 export { probe, type Says } from "./probe.ts";
 
 /** Секрет, с которым прокси стенда пускает вызов с таким номером разговора: сессии — секрет её позывного, разовому запуску — секрет его номера. */
 export const secretOf = (st: Stand, sid: string): string => st.kernel.secret([...st.kernel.sessions.values()].find((s) => s.rec.sessionId === sid)?.callsign ?? sid);
 
-export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, PINNED, StartError, signal, until };
+export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, SDK_REPLIES, PINNED, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 
 /** Конец вызова модели, как его шлёт процесс событием потока: итоговый счёт токенов — у последней записи ответа. */
@@ -162,6 +162,8 @@ export type StandOptions = {
   sdkVersion?: string;
   /** файл agy на машине; по умолчанию — файл стенда */
   agy?: () => string | undefined;
+  /** исход скачивания файла agy; по умолчанию ждать нечего */
+  agyFetched?: () => Promise<void>;
   config?: Record<string, unknown>;
   /** стартовать сразу; по умолчанию да */
   start?: boolean;
@@ -272,7 +274,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), holders: api, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), agyFetched: o.agyFetched, holders: api, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;

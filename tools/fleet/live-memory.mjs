@@ -1,9 +1,9 @@
 // Живая проверка «Память флота»: node tools/fleet/live-memory.mjs [флот] [устройство] [машина]
-// Память проекта — папка memory кусочка профиля. Сессия на модели вне списка пишущих получает отказ записи и файла не оставляет, читает как все;
+// Память проекта — папка memory кусочка профиля. Сессии на модели вне списка пишущих запись закрыта: отказ записан, файла нет; читает она как все;
 // сессия на модели из списка пишет; смена модели закрывает запись со следующего вызова; дочерняя берёт кусочки родителя;
 // чтение, запись и отказ видны строками следа в журнале машины и в истории флота.
 // Модели — аккаунты Claude: SB2_WEAK и SB2_STRONG (по умолчанию claude-haiku-5-5 и claude-opus-5-5). Свои сессии и файлы памяти убирает обвязка.
-import { callsOf, check, resultOf } from "./harness.mjs";
+import { check } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 const WEAK = process.env.SB2_WEAK ?? "claude-haiku-5-5", STRONG = process.env.SB2_STRONG ?? "claude-opus-5-5";
@@ -38,13 +38,13 @@ await check(async (t) => {
 
   await t.step("модель вне списка пишущих: запись в память кусочка — отказ с причиной, файла нет, строка следа «отказ»", async () => {
     weak = await open("mem-weak", WEAK);
-    const reply = await weak.turn(script(write(fresh), say("готово")));
-    if (await exists(fresh)) throw new Error(`файл записан: ${fresh}`);
+    // причина дошла до модели ответом инструмента: отказ — запись результата вызова
+    const refusal = await weak.refusal(write(fresh));
+    if (!refusal.includes("Память только для чтения")) throw new Error(`причины отказа нет в результате записи: ${refusal.slice(0, 160)}`);
     const line = await traced(weak, "refused");
     if (line.model !== WEAK || line.piece !== piece.id || line.record !== `live-${t.tag}` || line.level !== "info") throw new Error(`строка следа: ${JSON.stringify(line)}`);
-    // причина дошла до модели ответом инструмента
-    const res = resultOf(reply.records, callsOf(reply.records, "Write")[0]?.id);
-    if (!res?.text.includes("Память только для чтения")) throw new Error(`причины отказа нет в результате записи: ${res?.text.slice(0, 160) ?? "результата нет"}`);
+    // гарантия флота: запись закрыта — отказанный вызов файла не оставил
+    if (await exists(fresh)) throw new Error(`отказанная запись оставила файл: ${fresh}`);
     return `${weak.callsign} · ${WEAK} · файлов 0 · причина в разговоре`;
   });
 
@@ -59,8 +59,9 @@ await check(async (t) => {
   await t.step("модель из списка пишущих пишет запись: файл появился, строка следа «запись»", async () => {
     strong = await open("mem-strong", STRONG);
     await strong.turn(script(write(fresh), say("готово")));
-    if (!(await exists(fresh))) throw new Error(`файла нет: ${fresh}`);
     const line = await traced(strong, "write");
+    // файл глазами машины — отдельное чтение её диска: ждём его, а не читаем один раз за итогом хода
+    await t.wait(`файл ${fresh} на диске машины`, () => exists(fresh));
     if (line.model !== STRONG || line.record !== `live-${t.tag}`) throw new Error(`строка следа: ${JSON.stringify(line)}`);
     return `${strong.callsign} · ${STRONG} · файлов 1`;
   });
@@ -79,9 +80,10 @@ await check(async (t) => {
     const changed = await t.must("session.update", { to: strong.callsign, patch: { key: "claude", model: WEAK } });
     // картина флота догоняет ответ запроса не сразу: ход — когда в документе сессии встала новая модель
     await t.wait(`модель ${WEAK} в документе ${strong.callsign}`, async () => (await strong.row())?.spec.model === WEAK);
-    await strong.turn(script(write(second), say("готово")));
-    if (await exists(second)) throw new Error(`файл записан после смены модели: ${second}`);
+    await strong.refusal(write(second));
     const line = await traced(strong, "refused", WEAK);
+    // гарантия флота: запись закрыта — отказанный вызов файла не оставил
+    if (await exists(second)) throw new Error(`отказанная запись после смены модели оставила файл: ${second}`);
     return `${STRONG} → ${WEAK} · запись ${line.record}: отказ · с новым процессом: ${changed.later.join(", ") || "ничего"}`;
   });
 

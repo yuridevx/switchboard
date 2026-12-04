@@ -485,6 +485,24 @@ describe("отказы Claude", () => {
     expect(journal("call")).toMatchObject([{ status: 429, kind: "throttle" }, { status: 200 }]);
   });
 
+  // чьё: карточка hosta-proxy-12 — имя модели маршрута уходит на каждом проходе вызова
+  it("вызов с чужим именем модели: после короткой паузы повтор на том же аккаунте несёт имя модели маршрута", async () => {
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } }, (_hit, n) => (n === 1 ? { status: 429, headers: { "retry-after": "20" } } : {}));
+    const { s } = await st!.open("site", claude());
+    const answer = call(s.rec.sessionId, "gpt-чужая");
+    await until(() => st!.clock.pending().includes(20_000), "прокси ждёт 20 с по часам");
+    st!.clock.advance(20_000);
+    expect((await answer).status).toBe(200);
+    expect(api.hits.map((h) => [h.account, h.model])).toEqual([[A, FABLE], [A, FABLE]]);
+  });
+
+  it("вызов с чужим именем модели: после отказа токена вызов на следующем аккаунте несёт имя модели маршрута", async () => {
+    const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } }, (hit) => (hit.account === A ? { status: 401 } : {}));
+    const { s } = await st!.open("site", claude());
+    expect((await call(s.rec.sessionId, "gpt-чужая")).status).toBe(200);
+    expect(api.hits.map((h) => [h.account, h.model])).toEqual([[A, FABLE], [B, FABLE]]);
+  });
+
   // чьё: факт документации — негодный токен; происшествие — событие правилу входа «account» в проекте сессии (дизайн «Фабрика»)
   it("Claude ответил, что токен не годен — аккаунт выбыл из выбора с причиной, сессия перешла на следующий, происшествие", async () => {
     const api = await fleet({ [A]: { week: 0.2, hours: 20 }, [B]: { week: 0.4, hours: 90 } }, (hit) => (hit.account === A ? { status: 401 } : {}));

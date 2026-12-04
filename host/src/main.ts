@@ -50,6 +50,7 @@ function options() {
     home: data, journal: join(home, "journal"), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(), config,
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
     agy: agy.file,
+    agyFetched: agy.fetch,
     // держатель берёт папку флота только из SB_HOME: файлы procs/ лежат в ней
     holders: realHolders(home, env.SB_HOLDER, env.SB_BOOT, realClock),
     // часы одни на Host: ядро, команда claude и держатели
@@ -70,9 +71,9 @@ async function main(): Promise<void> {
   process.stdin.on("end", () => stop("ввод закрыт"));
   process.stdin.on("error", () => stop("ввод закрыт"));
   process.stdin.resume();
-  await kernel.start();
-  // выпуск agy качается рядом с работой Host: сессии Claude Code его не ждут
+  // выпуск agy качается рядом с работой Host с самого старта: его исхода ждёт только запуск сессии agy, сессии Claude Code — нет
   void agy?.fetch();
+  await kernel.start();
 }
 
 if (process.argv.includes("--check")) {

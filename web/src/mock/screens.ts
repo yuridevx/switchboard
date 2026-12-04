@@ -1,7 +1,7 @@
 // Мок флота — запросы экранов (кроме разговора): пропуска и люди, аккаунты, профили, архив, инциденты, правила прокси, связь с людьми, наблюдение.
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
-  type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type LogRow, type MachineRow, type ObsRow, type PassRow,
+  type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
   type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, type AccountKind, type Channel } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
@@ -12,7 +12,7 @@ export type MockCtx = {
   keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<"me" | "fleet", Record<string, unknown>>; ledger: LedgerEvent[]; obs: ObsRow[];
-  archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => Array<{ t: number; part: string; level: "info" | "warn" | "error"; msg: string; machine: string; trace: string }>;
+  archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
   /** разговор сессии записями и запись в него: место записи ставит мок флота */
   talk: (c: string) => TalkRecord[]; /** разговор флота, который ведёт сессия */ talkOf: (c: string) => string; emit: (c: string, items: readonly Ev[]) => unknown;
   need: <T>(v: T | undefined, why: string) => T; mach: (f: Frame) => string; sess: (f: Frame) => { c: string; s: SessionRow };
@@ -284,9 +284,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
 
     /* журналы */
     "machine.journal": (f) => {
-      const kindOf = (l: { level: string; msg: string }) => (/сбой|вышел|failed/.test(l.msg) ? "stop" : /отказ|устарел/.test(l.msg) ? "refuse" : "note");
       const name = f.session ? String(f.session).split("@")[0] : "";
-      const all = c.journal(c.mach(f)).filter((l) => (!f.level || l.level === f.level) && (!f.part || l.part === f.part) && (!f.of || l.trace === f.of) && (!f.kind || kindOf(l) === f.kind) && (!f.since || l.t >= f.since) && (!name || l.msg.includes("сессия " + name)));
+      const all = c.journal(c.mach(f)).filter((l) => (!f.level || l.level === f.level) && (!f.part || l.part === f.part) && (!f.of || l.trace === f.of) && (!f.kind || lineKind(l) === f.kind) && (!f.since || l.t >= f.since) && (!name || l.msg.includes("сессия " + name)));
       const rest = f.before ? all.filter((l) => l.t < f.before) : all;
       return { lines: rest.slice(0, f.limit ?? 40), more: rest.length > (f.limit ?? 40) };
     },

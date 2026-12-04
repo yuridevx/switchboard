@@ -21,6 +21,8 @@ await check(async (t) => {
   const rowNow = async () => (await list()).docs.find((d) => d.id === doc);
   const partNow = async () => (await list()).parts.find((p) => p.id === part);
   let author, second, ticket;
+  /** Файл страницы в папке автора: он не предмет проверки — его кладёт она сама. */
+  const write = (text) => t.node(author.machine, `fs.mkdirSync(${JSON.stringify(`${author.cwd}/docs`)}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${author.cwd}/${file}`)}, ${JSON.stringify(html(text))})`);
 
   // документ и его части — в записях проекта коробки: убрать при любом исходе
   t.defer(`документ ${doc}`, async (go) => {
@@ -38,13 +40,10 @@ await check(async (t) => {
     return `коммит ${r.commit.slice(0, 7)}: вид ${KIND}, место ${PLACE}`;
   });
 
-  await t.step("сессия проекта пишет файл страницы и кладёт документ с диска: предложение ждёт слова, рабочий текст — в тексте для агента", async () => {
+  await t.step("сессия проекта кладёт документ файлом страницы с диска: предложение ждёт слова, рабочий текст — в тексте для агента", async () => {
     author = await t.session({ name: "docs-author", project: PROJECT });
-    const reply = await author.turn(script(
-      tool("Write", { file_path: `${author.cwd}/${file}`, content: html(rule) }),
-      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия", words }),
-      say("положено"),
-    ));
+    await write(rule);
+    const reply = await author.turn(script(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия", words }), say("положено")));
     const put = answerOf(reply.records, "doc_put");
     if (put.refused || JSON.parse(put.text).rev !== 1 || JSON.parse(put.text).doc !== doc) throw new Error(`документ не положен: ${put.text.slice(0, 300)}`);
     const got = await list(), row = got.docs.find((d) => d.id === doc), p = got.parts.find((x) => x.id === part);
@@ -102,26 +101,23 @@ await check(async (t) => {
   });
 
   await t.step("замок секции: без пометки «по слову» версию с изменённым текстом закреплённой секции служба не принимает", async () => {
-    const reply = await author.turn(script(
-      tool("Write", { file_path: `${author.cwd}/${file}`, content: html(rule2) }),
-      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "уточнил правило" }),
-      say("готово"),
-    ));
-    const put = answerOf(reply.records, "doc_put");
-    if (!put.refused || !put.text.includes("fixed_changed")) throw new Error(`версия с изменённым закреплённым принята или отказ не тот: ${put.text.slice(0, 300)}`);
+    await write(rule2);
+    const refused = await author.refusal(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "уточнил правило" }));
+    if (!refused.includes("fixed_changed")) throw new Error(`отказ версии с изменённым закреплённым не тот: ${refused.slice(0, 300)}`);
     const row = await rowNow(), p = await partNow();
     if (row?.rev !== 2 || !p?.text.includes(rule) || p.state !== "none") throw new Error(`документ изменился: ${JSON.stringify({ row, p })}`);
     return "отказ fixed_changed · версия 2 · текст секции прежний";
   });
 
-  await t.step("новая сессия с тегом документа: закреплённая секция — в её системном промпте дословно, строка документа — в индексе; у сессии без тега секции нет", async () => {
+  // что стоит в контексте сессии, говорит только дословная строка контекста: её называет двойник модели — на настоящей модели шаг не идёт
+  if (t.lacks("mind")) await t.step("новая сессия с тегом документа: закреплённая секция — в её системном промпте дословно, строка документа — в индексе; у сессии без тега секции нет", async () => {
     const fresh = await t.session({ name: "docs-reader", project: PROJECT, tags: [TAG] });
-    const reply = await fresh.turn(script(say(`{в контексте ### ${head}} · {в контексте ${rule}} · {в контексте (page/${doc})}`)));
-    if (!reply.text.includes(`### ${head} (документ ${doc}, часть ${part}, тег «${TAG}»)`) || !reply.text.includes(rule) || !reply.text.includes(`](page/${doc}) — `)) throw new Error(`закреплённого или строки индекса нет в контексте сессии с тегом: ${reply.text.slice(0, 400)}`);
+    const seen = (await fresh.turn(script(say(`{в контексте ### ${head}} · {в контексте ${rule}} · {в контексте (page/${doc})}`)))).scripted;
+    if (!seen.includes(`### ${head} (документ ${doc}, часть ${part}, тег «${TAG}»)`) || !seen.includes(rule) || !seen.includes(`](page/${doc}) — `)) throw new Error(`закреплённого или строки индекса нет в контексте сессии с тегом: ${seen.slice(0, 400)}`);
     const bare = await t.session({ name: "docs-bare", project: PROJECT });
-    const none = await bare.turn(script(say(`{в контексте ### ${head}}`)));
-    if (none.text.includes(head)) throw new Error(`секция тега пришла сессии без тега: ${none.text.slice(0, 300)}`);
-    return reply.text.slice(0, 160);
+    const none = (await bare.turn(script(say(`{в контексте ### ${head}}`)))).scripted;
+    if (none.includes(head)) throw new Error(`секция тега пришла сессии без тега: ${none.slice(0, 300)}`);
+    return seen.slice(0, 160);
   });
 
   await t.step("по слову: тот же файл с пометкой «по слову» в ходе, начатом сообщением человека, принят — слова заменены, источник — его сообщение", async () => {
@@ -136,14 +132,14 @@ await check(async (t) => {
     return `версия 3 · слова заменены · слово ${p.src.who}`;
   });
 
-  await t.step("живая сверка: сессия с тегом документа узнаёт об изменённом закреплённом заметкой в начале своего следующего хода", async () => {
-    const reply = await second.turn(script(say(`{в контексте Документы проекта изменились} · {в контексте Закреплённое изменено}`)));
-    if (!reply.text.includes("Документы проекта изменились") || !reply.text.includes(`Закреплённое изменено (тег «${TAG}», документ ${doc}): ${head}`)) throw new Error(`заметки сверки нет в контексте сессии с тегом: ${reply.text.slice(0, 400)}`);
-    return reply.text.slice(0, 120);
+  if (t.lacks("mind")) await t.step("живая сверка: сессия с тегом документа узнаёт об изменённом закреплённом заметкой в начале своего следующего хода", async () => {
+    const seen = (await second.turn(script(say(`{в контексте Документы проекта изменились} · {в контексте Закреплённое изменено}`)))).scripted;
+    if (!seen.includes("Документы проекта изменились") || !seen.includes(`Закреплённое изменено (тег «${TAG}», документ ${doc}): ${head}`)) throw new Error(`заметки сверки нет в контексте сессии с тегом: ${seen.slice(0, 400)}`);
+    return seen.slice(0, 120);
   });
 
   // дизайн «Проверки вместо просьб»: расхождение закреплённой секции с жизнью сессия сообщает к самой секции, и его видят все
-  await t.step("расхождение — к секции: сессия сообщила «нарушена» с заметкой — посту правила fixed работа, новая сессия видит заметку в промпте; файл прежней версии берётся по номеру", async () => {
+  await t.step("расхождение — к секции: сессия сообщила «нарушена» с заметкой — посту правила fixed работа; файл прежней версии берётся по номеру; за двойником модели — новая сессия видит заметку в промпте", async () => {
     const note = `ядро зовёт край ${tag}`;
     const reply = await second.turn(script(
       tool("mcp__fleet__doc_check", { part, state: "bad", note }),
@@ -163,9 +159,10 @@ await check(async (t) => {
     // прежняя версия — её файл: встал рядом под своим номером, хэш у службы не тот, что у последней
     const taken = JSON.parse(take.text), first = (await t.must("doc.get", { project: PROJECT, doc, rev: 1, lines: 1 })).doc;
     if (taken.path !== `old/${doc}.1.html` || taken.rev !== 1 || first.hash === row.hash) throw new Error(`прежняя версия не та: ${JSON.stringify({ taken, first: first.hash, last: row.hash })}`);
+    if (!t.lacks("mind")) return `часть нарушена · тикет ${broken} посту правила · ${taken.path}`;
     const fresh = await t.session({ name: "docs-broken", project: PROJECT, tags: [TAG] });
-    const seen = await fresh.turn(script(say("{в контексте Сообщено, что секция нарушена}")));
-    if (!seen.text.includes(`Сообщено, что секция нарушена: ${note}`)) throw new Error(`заметки нарушения нет в промпте новой сессии: ${seen.text.slice(0, 300)}`);
+    const seen = (await fresh.turn(script(say("{в контексте Сообщено, что секция нарушена}")))).scripted;
+    if (!seen.includes(`Сообщено, что секция нарушена: ${note}`)) throw new Error(`заметки нарушения нет в промпте новой сессии: ${seen.slice(0, 300)}`);
     return `часть нарушена · тикет ${broken} посту правила · ${taken.path} · новая сессия видит заметку`;
   });
 

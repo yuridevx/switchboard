@@ -52,7 +52,7 @@ async function replay(name: Scenario): Promise<void> {
         });
       },
       functions: {},
-    });
+    }, "0.0.0");
     const wire = engine.start({
       callsign: "site@laptop", id: "00000000-0000-4000-8000-000000000002", cwd: process.cwd(), start: q === 1 ? "spawn" : "attach",
       env: {}, servers: {}, free: false, options: { permissionMode: "default" }, points: {}, input: input.stream(), hold: player.hold as never, sent: () => false, now: () => 0,

@@ -27,7 +27,10 @@ const (
 // partState — что Keeper помнит о запущенной части в parts.json: сборка, процесс и его держатель по ОС, курсор — последний обработанный
 // кусок вывода, сказала ли часть «готов». Курсор и «готова» пишутся до подтверждения: после своего перезапуска Keeper знает, что уже обработал.
 type partState struct {
-	Build int    `json:"build"`
+	Build int `json:"build"`
+	// Print и Needs — отпечаток кода и программы, с которыми часть запущена планом с частями: по ним Keeper видит, нужна ли смена.
+	Print string `json:"print,omitempty"`
+	Needs []need `json:"needs,omitempty"`
 	Pid   int64  `json:"pid"`
 	Start int64  `json:"start"`
 	Boot  string `json:"boot"`

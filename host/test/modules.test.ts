@@ -394,7 +394,7 @@ describe("profiles", () => {
     await k.next(() => k.s.link.deliver({ type: "changed", what: "repos" }));
     expect(k.asked("repos.get")).toBe(2);
     // кадр о чужой записи список не перечитывает
-    k.s.link.deliver({ type: "changed", what: "names" });
+    k.s.link.deliver({ type: "changed", what: "pref/names" });
     await k.minute();
     expect(k.asked("repos.get")).toBe(2);
     await k.next(() => (k.s.link.drop(), k.s.link.open()));
