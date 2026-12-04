@@ -2,7 +2,6 @@
 import { invite, passes, revoke, type PassRow } from "@sb/protocol";
 import { Badge, Button, Group, SegmentedControl, Stack, Table, TextInput } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
-import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
@@ -15,19 +14,17 @@ const nameOf = (p: PassRow) => (p.addr.startsWith("@") ? p.addr.slice(1) : p.add
 export const byWord = (by?: string) => (!by ? "" : by.includes("~") ? personWord(by.slice(by.indexOf("~"))) : by);
 
 export function Passes() {
-  const qc = useQueryClient();
-  const list = useCall(passes, {}, { refetch: 20_000 });
+  const list = useCall(passes, {});
   const me = useFleet((f) => f.you);
   const [kind, setKind] = useState("phone");
   const [name, setName] = useState("phone");
   const [made, setMade] = useState<{ invite: string; program: boolean } | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["passes"] });
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
   const all = list.data?.passes ?? [];
   const drop = (p: PassRow) => confirmDanger({
     title: p.addr === me?.addr ? "Отозвать пропуск этого устройства?" : p.wait ? `Отозвать приглашение ${nameOf(p)}?` : p.addr.startsWith("@") ? `Отозвать пропуск машины ${nameOf(p)}?` : `Отозвать пропуск «${nameOf(p)}» — ${personWord(p.person)}?`,
     body: p.addr === me?.addr ? "Эта страница сразу выйдет из флота. Вернуться можно только новым приглашением с другого устройства." : p.wait ? "Ссылка перестанет приниматься." :p.addr.startsWith("@") ? "Машина уйдёт из флота: её Host и Keeper отключатся, сессии пропадут из картины. Вернуть — новым приглашением и установкой." : "Устройство сразу потеряет доступ, его соединения закроются. Вернуть — новой ссылкой.",
-    confirm: p.addr === me?.addr ? "Отозвать это устройство" : "Отозвать", onConfirm: async () => (await act(revoke, { kid: p.kid }, `Отозвано: ${nameOf(p)}`)) && refresh(),
+    confirm: p.addr === me?.addr ? "Отозвать это устройство" : "Отозвать", onConfirm: async () => (await act(revoke, { kid: p.kid }, `Отозвано: ${nameOf(p)}`)),
   });
   const group = (title: string, rows: PassRow[]) => rows.length > 0 && (
     <div>
@@ -58,7 +55,7 @@ export function Passes() {
       <Group align="end" gap="sm">
         <SegmentedControl value={kind} onChange={pick} data={[{ value: "phone", label: "Телефон" }, { value: "pult", label: "Пульт" }, { value: "program", label: "Программа" }]} aria-label="Что подключаем" />
         <TextInput label="Имя устройства" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} w={170} />
-        <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(name)} onClick={async () => { const r = await act(invite, { addr: name + (me?.person ?? "") }); if (r) { await refresh(); setMade({ invite: r.invite, program: kind === "program" }); } }}>Выдать приглашение</Button>
+        <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(name)} onClick={async () => { const r = await act(invite, { addr: name + (me?.person ?? "") }); if (r) { setMade({ invite: r.invite, program: kind === "program" }); } }}>Выдать приглашение</Button>
       </Group>
       {group("Устройства людей", all.filter((p) => !p.addr.startsWith("@")))}
       {group("Машины", all.filter((p) => p.addr.startsWith("@")))}
