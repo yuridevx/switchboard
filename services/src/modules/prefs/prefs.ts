@@ -1,5 +1,6 @@
 // Настройки: свои записи человека. В колонке scope — человек.
-import type { Env, Module } from "../../env.ts";
+import { prefsGet, prefsSet } from "@sb/protocol";
+import { type Env, type Module, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "prefs";
@@ -8,21 +9,21 @@ const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 export const prefs: Module = {
   name: NAME,
-  handlers: {
-    async "prefs.get"(i: { prefix?: string }, ctx) {
+  handlers: [
+    handle(prefsGet, async (i, ctx) => {
       const p = i.prefix ?? "";
       const rows = await db(ctx.env, ctx.fleet).all<{ name: string; value: string }>(
         "SELECT name, value FROM prefs WHERE scope = ? AND substr(name, 1, length(?)) = ?",
         ctx.who.person, p, p,
       );
       return { values: Object.fromEntries(rows.map((r) => [r.name, JSON.parse(r.value)])) };
-    },
+    }),
 
-    async "prefs.set"(i: { name: string; value?: unknown }, ctx) {
+    handle(prefsSet, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (i.value === null) await d.run("DELETE FROM prefs WHERE scope = ? AND name = ?", ctx.who.person, i.name);
       else await d.run("INSERT OR REPLACE INTO prefs (scope, name, value) VALUES (?, ?, ?)", ctx.who.person, i.name, JSON.stringify(i.value));
       return {};
-    },
-  },
+    }),
+  ],
 };

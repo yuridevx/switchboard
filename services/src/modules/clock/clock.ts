@@ -137,4 +137,4 @@ export async function list(env: Env, fleet: string, prefix = ""): Promise<TimerR
 }
 
 /** Своих запросов у часов нет: правила ставят соседи, расписание проекта отдаёт его определение. */
-export const clock: Module = { name: NAME, handlers: {} };
+export const clock: Module = { name: NAME, handlers: [] };

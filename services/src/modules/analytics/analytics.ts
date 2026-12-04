@@ -1,7 +1,7 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { canReach, hiddenBy, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { type Env, type Module, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
 const NAME = "analytics";
@@ -200,18 +200,18 @@ const tokens = (field: string) => `sum(JSONExtractUInt(data, 'usage', '${field}'
 
 export const analytics: Module = {
   name: NAME,
-  handlers: {
-    async "prices.get"(_i: unknown, ctx: Ctx) {
+  handlers: [
+    handle(pricesGet, async (_i, ctx) => {
       return { prices: await prices(ctx.env, ctx.fleet) };
-    },
+    }),
 
     /** Запись заменяет цены целиком. */
-    async "prices.set"(i: { prices: Prices }, ctx: Ctx) {
+    handle(pricesSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO prices (one, value) VALUES (1, ?)", JSON.stringify(i.prices));
       return {};
-    },
+    }),
 
-    async "analytics.query"(i: { by: string; since: string; until: string; machine?: string }, ctx: Ctx) {
+    handle(analyticsQuery, async (i, ctx) => {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const machines = i.machine ? [i.machine] : ctx.who.machines;
@@ -246,10 +246,10 @@ export const analytics: Module = {
       }
       // по людям строки сложены из машин: порядок — по ключу, как у остальных разрезов
       return { rows: owners ? [...rows.values()].sort((x, y) => x.key.localeCompare(y.key)) : [...rows.values()] };
-    },
+    }),
 
     /** Состояние: один запрос в ClickHouse — сколько записей разговоров принято от каждой машины и когда последняя. */
-    async "analytics.state"(_i: unknown, ctx: Ctx) {
+    handle(analyticsState, async (_i, ctx) => {
       if (!ctx.env.CH_URL) return { on: false, ok: false, machines: [] };
       const started = Date.now();
       let data: Array<{ machine: string; rows: string | number; last: string | number }>;
@@ -267,10 +267,10 @@ export const analytics: Module = {
         return { machine, rows: Number(row?.rows ?? 0), ...(last ? { last } : {}) };
       });
       return { on: true, ok: true, ms, machines };
-    },
+    }),
 
     /** Пачка строк журнала машины — в ClickHouse внутри запроса: ответ после записи. Не принял — отказ словом, машина пришлёт пачку снова с того же места. */
-    async "log.write"(i: { file: string; pos: number; lines: string[] }, ctx: Ctx) {
+    handle(logWrite, async (i, ctx) => {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       const machine = machineOf(ctx.who.addr)!;
       // файл разговора — записи истории разговоров; остальные файлы — строки журнала
@@ -285,10 +285,10 @@ export const analytics: Module = {
         throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
       }
       return {};
-    },
+    }),
 
     /** Разговор сессии записями — из истории: машина сессии для чтения не нужна. Человек читает разговоры машин, до которых достаёт. */
-    async "session.history"(i: { to?: string; talk?: string; before?: number; after?: number; limit?: number; people?: boolean }, ctx: Ctx) {
+    handle(sessionHistory, async (i, ctx) => {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (!i.to && !i.talk) throw new Refusal("bad_input", "session.history: назовите to — позывной сессии — или talk — номер разговора");
       const reach = (machine: string | null) => {
@@ -305,10 +305,10 @@ export const analytics: Module = {
         if (e instanceof Refusal) throw e;
         throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
       }
-    },
+    }),
 
     /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей; у найденного разговора — первая запись со словом. */
-    async "talk.find"(i: { q?: string; session?: string; project?: string; limit?: number }, ctx: Ctx) {
+    handle(talkFind, async (i, ctx) => {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       const limit = Math.min(i.limit ?? 50, 200);
       const params: Record<string, string> = { fleet: ctx.fleet, machines: `[${ctx.who.machines.map((m) => `'${m}'`).join(",")}]`, limit: String(limit) };
@@ -342,10 +342,10 @@ export const analytics: Module = {
         ...(r.title ? { title: String(r.title).slice(0, TITLE) } : {}), ...(q ? { hit: { seq: Number(r.hit), text: around(String(r.hitText)) } } : {}),
       }));
       return { talks };
-    },
+    }),
 
     /** История флота: строки журналов машин, до которых человек достаёт, и строки служб о них, новые первыми. Строку службы без машины видит админ. */
-    async "log.query"(i: { msg?: string; machine?: string; session?: string; account?: string; level?: string; since?: number; before?: number; limit?: number }, ctx: Ctx) {
+    handle(logQuery, async (i, ctx) => {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const limit = Math.min(i.limit ?? 100, 1000);
@@ -380,6 +380,6 @@ export const analytics: Module = {
         ...(r.kind ? { kind: String(r.kind) } : {}), ...(r.text ? { text: String(r.text) } : {}), ...(r.data ? { data: JSON.parse(String(r.data)) as unknown } : {}),
       }));
       return { lines, more: data.length > limit };
-    },
-  },
+    }),
+  ],
 };

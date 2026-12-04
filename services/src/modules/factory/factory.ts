@@ -20,10 +20,10 @@
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
-  CALL_MS, canReach, checkOutcome, checkRun, errFields, FACTORY, FACTORY_FILE, FactoryDef, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
-  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, termMs, type Ticket, type TicketAct, type TicketNote, type TicketState, type Verdict, within,
+  CALL_MS, canReach, checkOutcome, checkRun, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
+  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
 } from "@sb/protocol";
-import type { Ctx, Env, Module, Outside } from "../../env.ts";
+import { type Ctx, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, next, on, set } from "../clock/contract.ts";
@@ -932,8 +932,8 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
 
 export const factory: Module = {
   name: NAME,
-  handlers: {
-    async "ticket.new"(i: { project?: string; to?: string; title?: string; text?: string; key?: string; for?: string; in?: string; after?: string[]; first?: boolean; on?: string; files?: FileIn[] }, ctx) {
+  handlers: [
+    handle(ticketNew, async (i, ctx) => {
       const project = await projectOf(ctx, i.project);
       if (i.on !== undefined) {
         // событие правила входа: исполнитель, название и срок — у правила
@@ -950,9 +950,9 @@ export const factory: Module = {
       }
       ctx.after(settle(ctx.env, outside(ctx), ctx.fleet, project, def, null, made, "new", ctx.who.addr, i.title, ctx.trace));
       return { id: idOf(project, made.n) };
-    },
+    }),
 
-    async "ticket.list"(i: { project?: string; ticket?: string; to?: string; state?: TicketState; session?: string; key?: string }, ctx) {
+    handle(ticketList, async (i, ctx) => {
       const d = (project: string) => db(ctx.env, ctx.fleet, project);
       if (i.ticket) {
         const { project, n } = parse(i.ticket);
@@ -980,9 +980,9 @@ export const factory: Module = {
       const def = (await applied(ctx.env, ctx.fleet, project))?.def ?? null;
       const busy = rows.some((s) => s.state === "stop") ? await watched(d(project)) : new Set<string>();
       return { tickets: rows.map((s) => ticket(project, s, def, busy)) };
-    },
+    }),
 
-    async "ticket.set"(i: { ticket: string; verdict?: Verdict; note?: string; problems?: Problem[]; to?: string; key?: string; for?: string; resume?: boolean; drop?: boolean; in?: string; after?: string[]; first?: boolean }, ctx) {
+    handle(ticketSet, async (i, ctx) => {
       const { project, n } = parse(i.ticket);
       await member(ctx, project);
       const d = db(ctx.env, ctx.fleet, project);
@@ -1109,9 +1109,9 @@ export const factory: Module = {
       }
       ctx.after(settle(ctx.env, w, ctx.fleet, project, def, was, s, word, by, note, ctx.trace, !!i.problems).then(() => (i.problems && holds(rule) ? told(ctx.env, w, ctx.fleet, project, def!, was, note, ctx.trace) : undefined)));
       return { id: i.ticket, state: s.state };
-    },
+    }),
 
-    async "factory.apply"(i: { project: string; repo: string }, ctx) {
+    handle(factoryApply, async (i, ctx) => {
       await member(ctx, i.project);
       const w = outside(ctx);
       const refused = (e: Refusal) => history(ctx.env, w, ctx.fleet, { msg: "factory", kind: "refused", who: ctx.who.addr, text: `${e.word}: ${e.why ?? ""}`, data: { project: i.project, repo: i.repo, by: ctx.who.addr } });
@@ -1181,9 +1181,9 @@ export const factory: Module = {
         }
       ctx.after(history(ctx.env, w, ctx.fleet, { msg: "factory", kind: "applied", who: ctx.who.addr, text: commit, data: { project: i.project, repo: i.repo, commit, by: ctx.who.addr } }).then(() => run(ctx.env, w, ctx.fleet, i.project, ctx.trace)));
       return { commit, posts: Object.keys(def.posts).length, rules: def.on.length, opened, closed, failed };
-    },
+    }),
 
-    async "factory.get"(i: { project?: string }, ctx) {
+    handle(factoryGet, async (i, ctx) => {
       if (!i.project && kindOf(ctx.who.addr) !== "session") {
         // человеку без названного проекта — его проекты, у которых определение применено
         const mine = (await projects(ctx)).filter((p) => ctx.who.admin || p.members.includes(ctx.who.person));
@@ -1234,9 +1234,9 @@ export const factory: Module = {
       const due = Object.fromEntries((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t.at]));
       const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
       return { factory: state };
-    },
+    }),
 
-    async "factory.pause"(i: { project?: string; on: boolean }, ctx) {
+    handle(factoryPause, async (i, ctx) => {
       const project = await projectOf(ctx, i.project);
       const got = await db(ctx.env, ctx.fleet, project).all("UPDATE def SET paused = ? WHERE one = 1 RETURNING one", i.on ? 1 : 0);
       if (!got.length) throw new Refusal("no_factory", `у проекта ${project} определения нет: его применяет factory_apply`);
@@ -1244,6 +1244,6 @@ export const factory: Module = {
       // пауза снята — очередь идёт дальше
       ctx.after(history(ctx.env, w, ctx.fleet, { msg: "factory", kind: i.on ? "paused" : "resumed", who: ctx.who.addr, data: { project, by: ctx.who.addr } }).then(() => (i.on ? undefined : run(ctx.env, w, ctx.fleet, project, ctx.trace))));
       return { paused: i.on };
-    },
-  },
+    }),
+  ],
 };
