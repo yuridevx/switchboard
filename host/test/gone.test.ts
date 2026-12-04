@@ -72,15 +72,17 @@ describe("память ушедшей сессии", () => {
     expect(files.filter(existsSync)).toEqual([]);
   });
 
-  it("копия со своей памятью исходную не держит: исходная убрана — её памяти нет, память копии цела", async () => {
+  it("копия со своей памятью: исходная убрана — её память остаётся, пока копия её называет; ушла копия — памяти обеих нет", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     const { s } = await st.open("site");
     const files = memory(st, s.rec.sessionId);
     expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
     const own = memory(st, st.kernel.sessions.get("copy@laptop")!.rec.sessionId);
     expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
-    expect(files.filter(existsSync)).toEqual([]);
+    expect(files.filter(existsSync)).toEqual(files);
     expect(own.filter(existsSync)).toEqual(own);
+    expect(await st.request("session.remove", { to: "copy@laptop" }, PULT)).toMatchObject({ ok: true });
+    expect([...files, ...own].filter(existsSync)).toEqual([]);
   });
 
   it("эталон «прерванное удаление» · желаемое «убрать» записано, Host исчез — старт снимает процесс, убирает память и строки", async () => {
@@ -100,6 +102,22 @@ describe("память ушедшей сессии", () => {
     // порядок: процесс снят раньше, чем убрана запись
     const order = next.journal().map((l) => l.msg).filter((m) => m === "orphan_kill" || m === "remove");
     expect(order).toEqual(["orphan_kill", "remove"]);
+  });
+
+  it("эталон «память не убралась на старте» · довод удаления бросил — Host готов, запись с «убрать» на месте, строка журнала с причиной", async () => {
+    const st = keep(await stand({ modules: [chat()] }));
+    const { s } = await st.open("site");
+    const { serial } = s.rec;
+    // память без номера движок не убирает — бросает: так же бросает удаление файла, который держит чужой процесс
+    s.rec.sessionId = "";
+    s.rec.remove = PULT;
+    s.save();
+    const next = keep(await crashed(st, { modules: [chat()] }));
+    await until(() => logged(next, "ready").length > 0, "Host готов");
+    expect(next.kernel.sessions.has(CS)).toBe(false);
+    expect(rows(next, serial)).toBeGreaterThan(0);
+    expect(next.kernel.disk.records().find((r) => r.serial === serial)?.remove).toBe(PULT);
+    expect(logged(next, "remove")).toMatchObject([{ word: "memory_kept", callsign: CS }]);
   });
 
   it("эталон «дерево не снято» · держатель назвал оставшиеся процессы — сбой, удаление стоит: память и строки на месте", async () => {

@@ -533,7 +533,14 @@ export class Kernel {
     ];
     await Promise.race([Promise.all(work), stopped]);
     if (this.shutting) return;
-    for (const rec of leaving) this.erase(rec, "удаление, начатое прежним Host, доведено");
+    // память не убралась (файл держит чужой процесс) — Host стартует: запись с желаемым «убрать» остаётся, доведёт следующий старт
+    for (const rec of leaving) {
+      try {
+        this.erase(rec, "удаление, начатое прежним Host, доведено");
+      } catch (e) {
+        this.log.error("remove", { callsign: rec.callsign, word: "memory_kept", why: `память разговора не убрана: ${errFields(e).why} — запись сессии остаётся, удаление доведёт следующий старт` });
+      }
+    }
     this.log.info("ready", { build: this.o.build });
   }
 
@@ -816,14 +823,14 @@ export class Kernel {
   }
 
   /** Процесса у сессии нет — уходит её память у харнеса, строки базы последними: упавший посередине Host оставит желаемое «убрать», и старт
-   *  доведёт. Память остаётся, пока её называет другая сессия: ведёт тот же разговор или она копия без своей памяти — такая до первого
+   *  доведёт. Память остаётся, пока её называет другая сессия: ведёт тот же разговор или она его копия — копия до первого
    *  хода запускается из памяти исходной. С сессией уходит и память её источника, если исходной уже нет и больше его никто не называет.
-   *  Кто кого называет, читается из базы: там и сессии, которые этот Host не поднял. */
+   *  Кто кого называет, читается из базы: там и сессии, которые этот Host не поднял; раскладку памяти на диске ядро не читает. */
   private erase(rec: CoreRecord, why?: string): void {
     const others = this.disk.records().filter((x) => x.serial !== rec.serial);
     const kept: string[] = [];
     for (const id of new Set([rec.sessionId, ...(rec.fork ? [rec.fork] : [])])) {
-      const named = others.find((x) => x.sessionId === id || (x.fork === id && !this.engine(x.spec).memory.files(x.sessionId, x.cwd).files.length));
+      const named = others.find((x) => x.sessionId === id || x.fork === id);
       if (named) kept.push(`память разговора ${id} оставлена: её называет ${named.callsign}`);
       else this.engine(rec.spec).memory.drop(id);
     }
