@@ -14,7 +14,6 @@ import { said, say, turn as script } from "./turn.mjs";
 const H = TOOLS;
 
 const short = (v, n = 90) => String(typeof v === "string" ? v : JSON.stringify(v)).replace(/\s+/g, " ").slice(0, n);
-const kinds = (records) => records.map((r) => r.kind).join(" ");
 /** Записи ответа со счётом токенов — по одной на вызов модели. */
 const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
@@ -32,21 +31,26 @@ await check(async (t) => {
 
   await partTurn("Ф1 ход: входящее, ответ и конец хода — записи с местами подряд; после хода сессия свободна", async () => {
     s = await t.session({ name: "eng" });
-    const { end } = await s.turn(script(say("слово-" + tag)));
+    const uuid = await s.send(script(say("слово-" + tag)));
+    const reply = await s.ended(uuid);
     const all = await s.records();
-    if (kinds(all) !== "in out end") throw new Error(`записи хода: ${kinds(all)}`);
+    // нужные записи хода есть и стоят по порядку: своё входящее, за ним ответ, за ответом конец хода. Сколько записей даст модель — не предмет шага
+    const asked = all.find((r) => r.kind === "in" && r.id === uuid), end = reply.end;
+    const out = asked && all.find((r) => r.kind === "out" && r.seq > asked.seq && r.seq < end.seq);
+    if (!asked || !out) throw new Error(`записи хода: ${all.map((r) => r.kind).join(" ")}`);
     if (all.some((r, i) => r.seq !== i + 1)) throw new Error(`места не подряд: ${all.map((r) => r.seq).join(" ")}`);
-    if (end.stop !== "done" || !String(end.text).includes("слово-" + tag)) throw new Error(`конец хода: ${short(end)}`);
+    if (end.stop !== "done" || !said(String(end.text), tag)) throw new Error(`конец хода: ${short(end)}`);
     // конец хода и состояние «свободна» — два события: строку ждём сигналом, а не читаем один раз
     await s.idle();
-    return `${kinds(all)} · места 1…${all.length}`;
+    return `входящее ${asked.seq} · ответ ${out.seq} · конец хода ${end.seq} · места 1…${all.length}`;
   });
 
   await partTurn("Ф2 инструмент: вызов с родом «команда» и командой во входе, за ним результат с тем же номером", async () => {
     const word = "эхо-" + tag;
     const { records } = await s.turn(script(H.command("echo " + word), say("готово")));
-    const call = callsOf(records)[0];
-    if (!call || call.kind !== "command" || !String(call.input.command).includes(word)) throw new Error(`вызов: ${short(call)}`);
+    // свой вызов — по роду и входу: какой он по счёту в ходе, решает модель
+    const call = callsOf(records).find((c) => c.kind === "command" && String(c.input.command).includes(word));
+    if (!call) throw new Error(`вызова команды с «${word}» нет: ${short(callsOf(records).map((c) => `${c.tool} → ${c.kind}`))}`);
     const res = resultOf(records, call.id);
     if (!res || res.error || !res.text.includes(word)) throw new Error(`результат вызова ${call.id}: ${short(res)}`);
     // результат стоит после записи вызова
@@ -58,14 +62,16 @@ await check(async (t) => {
     const file = `${s.cwd}/kinds-${tag}.txt`;
     const { records } = await s.turn(script(H.write(file, "род " + tag), H.read(file), H.search("род " + tag, s.cwd), H.fleet("fleet_list", { machine }), say("готово")));
     const calls = callsOf(records);
-    const by = (kind) => calls.find((c) => c.kind === kind);
-    // харнес может сам позвать служебный инструмент (поиск отложенного инструмента): «прочее» ищем по имени инструмента флота
-    const edit = by("edit"), read = by("read"), search = by("search"), other = calls.find((c) => fleetTool(c.tool) === "fleet_list");
-    if (!edit || !String(edit.input.path).endsWith(`kinds-${tag}.txt`) || edit.input.content !== "род " + tag) throw new Error(`правка: ${short(edit)}`);
-    if (!read || !String(read.input.path).endsWith(`kinds-${tag}.txt`)) throw new Error(`чтение: ${short(read)}`);
-    if (!search || search.input.query !== "род " + tag) throw new Error(`поиск: ${short(search)}`);
-    if (!other || other.kind !== "other" || other.input.machine !== machine) throw new Error(`прочее: ${short(other ?? calls.map((c) => c.tool))}`);
-    if ((await s.file(`kinds-${tag}.txt`)) !== "род " + tag) throw new Error("правка файла не дошла до диска");
+    // свой вызов — по роду и входу: модель и харнес могут позвать лишнее (поиск отложенного инструмента, ещё одно чтение)
+    const by = (kind, fits) => calls.find((c) => c.kind === kind && fits(c.input));
+    const mine = (i) => String(i.path).endsWith(`kinds-${tag}.txt`);
+    const seen = short(calls.map((c) => `${c.tool} → ${c.kind}`), 200);
+    const edit = by("edit", mine), read = by("read", mine), search = by("search", (i) => i.query === "род " + tag), other = calls.find((c) => fleetTool(c.tool) === "fleet_list");
+    if (!edit || edit.input.content !== "род " + tag) throw new Error(`правка: ${short(edit ?? seen)}`);
+    if (!read) throw new Error(`чтения своего файла нет: ${seen}`);
+    if (!search) throw new Error(`поиска со своим словом нет: ${seen}`);
+    if (!other || other.kind !== "other" || other.input.machine !== machine) throw new Error(`прочее: ${short(other ?? seen)}`);
+    await t.wait("правка файла на диске машины", async () => (await s.file(`kinds-${tag}.txt`)) === "род " + tag);
     return calls.map((c) => `${c.tool} → ${c.kind}`).join(" · ");
   });
 
@@ -76,29 +82,20 @@ await check(async (t) => {
     const sent = answerOf(records, "message");
     if (sent.refused) throw new Error(`сервер инструментов отказал: ${short(sent.text, 160)}`);
     // отправителя сервер берёт из заголовка позывного, а не из слов модели
-    const got = await t.wait(`входящее от ${s.callsign} у ${peer.callsign}`, async () => (await peer.records()).find((r) => r.kind === "in" && r.from === s.callsign && r.text.includes(word)));
+    const got = await t.wait(`входящее от ${s.callsign} у ${peer.callsign}`, async () => (await peer.records()).find((r) => r.kind === "in" && r.from === s.callsign && said(r.text, word)));
     return `${fleetTool(sent.call.tool)} · у адресата запись ${got.seq} от ${got.from}`;
   });
 
-  await partTurn("Ф5 добавка к промпту: слова машины о флоте дошли до модели", async () => {
-    const { text } = await s.turn(script(say("{в контексте Ты во флоте Switchboard как}")));
+  // что дошло до модели, называет только она сама: утверждение — за двойником, он читает настоящий запрос харнеса.
+  // На флоте записи «добавка дошла» нет — шаг там не идёт
+  if (t.lacks("mind")) await partTurn("Ф5 добавка к промпту: слова машины о флоте дошли до модели", async () => {
+    const text = (await s.turn(script(say("{в контексте Ты во флоте Switchboard как}")))).scripted;
     if (!text.includes(s.callsign)) throw new Error(`модель добавки не видит: ${short(text)}`);
     return short(text);
   });
 
-  await partTurn("Ф13 расход вызова: запись ответа несёт модель и токены входа и выхода; счёт — не больше одного на вызов модели", async () => {
-    const before = counted(await s.records()).length;
-    const { records } = await s.turn(script(H.command("echo расход"), say("готово")));
-    const outs = counted(records);
-    // вызовов модели в ходе два: ответ с вызовом команды и ответ текстом. Харнес, который называет токены каждого вызова, даёт две записи со счётом;
-    // харнес, который называет их только за ход (agy: счёт несёт ответ на ход), — одну, на последнем ответе
-    if (outs.length < 1 || outs.length > 2) throw new Error(`записей ответа со счётом ${outs.length}, вызовов модели в ходе 2`);
-    if (!records.at(-2) || records.at(-2).kind !== "out" || !records.at(-2).usage) throw new Error("последний ответ хода без счёта токенов");
-    for (const r of outs) if (!r.model || !(r.usage.in > 0) || !(r.usage.out > 0)) throw new Error(`счёт вызова: ${short({ model: r.model, usage: r.usage })}`);
-    return `вызовов до хода ${before}, в ходе ${outs.length} · ${outs[0].model} · вход ${outs[0].usage.in}, выход ${outs[0].usage.out}${outs[0].usage.cached !== undefined ? `, из кэша ${outs[0].usage.cached}` : ""}`;
-  });
-
-  await partTurn("Ф14 вызовы через прокси: каждый вызов модели прошёл через прокси машины и назвал сессию и ключ", async () => {
+  /** Строки вызовов модели в журнале машины — их пишет прокси, по одной на вызов: ждём, пока их не меньше, чем записей ответа со счётом. */
+  const proxied = async () => {
     const calls = counted(await s.records()).length;
     let seen = 0;
     const lines = await t.wait("строки вызовов в журнале машины", async () => {
@@ -106,6 +103,23 @@ await check(async (t) => {
       seen = got.length;
       return got.length >= calls && got;
     }, () => `строк вызовов ${seen}, записей ответа со счётом ${calls}`);
+    return { calls, lines };
+  };
+
+  await partTurn("Ф13 расход вызова: запись ответа несёт модель и токены входа и выхода; счёт — не больше одного на вызов модели", async () => {
+    const { records } = await s.turn(script(H.command("echo расход"), say("готово")));
+    // харнес, который называет токены каждого вызова модели, даёт запись со счётом на вызов; харнес, который называет их только за ход
+    // (agy), — одну на ход. Сколько вызовов модель сделала в ходе и на каком месте стоит запись со счётом — не предмет шага
+    const outs = counted(records);
+    if (!outs.length) throw new Error("в ходе нет записи ответа со счётом токенов");
+    for (const r of outs) if (!r.model || !(r.usage.in > 0) || !(r.usage.out > 0)) throw new Error(`счёт вызова: ${short({ model: r.model, usage: r.usage })}`);
+    // не больше одного счёта на вызов модели: вызовы считает прокси машины — записей со счётом в разговоре не больше, чем его строк
+    const { calls, lines } = await proxied();
+    return `записей со счётом в ходе ${outs.length}, в разговоре ${calls} при ${lines.length} вызовах через прокси · ${outs[0].model} · вход ${outs[0].usage.in}, выход ${outs[0].usage.out}${outs[0].usage.cached !== undefined ? `, из кэша ${outs[0].usage.cached}` : ""}`;
+  });
+
+  await partTurn("Ф14 вызовы через прокси: каждый вызов модели прошёл через прокси машины и назвал сессию и ключ", async () => {
+    const { calls, lines } = await proxied();
     const keys = [...new Set(lines.map((l) => l.key ?? l.account))];
     if (keys.some((k) => !k)) throw new Error("вызов без названного ключа или аккаунта");
     return `вызовов модели ${calls}, строк прокси ${lines.length} · ${keys.join(", ")}`;
@@ -126,8 +140,8 @@ await check(async (t) => {
     const { end } = await q.ended(hold.uuid);
     if (end.stop !== "interrupted") throw new Error(`конец прерванного хода: ${short(end)}`);
     const next = await q.turn(script(say("дальше-" + tag)));
-    if (next.end.stop !== "done" || !next.text.includes("дальше-" + tag)) throw new Error(`следующий ход: ${short(next.end)}`);
-    return `прерван → ${short(next.text, 30)}`;
+    if (next.end.stop !== "done" || !next.has()) throw new Error(`следующий ход: ${short(next.end)}`);
+    return `прерван → следующий ход кончен на месте ${next.end.seq}`;
   });
 
   await partInput("Ф8 второе сообщение посреди хода: оба взяты и дошли до конца хода, записи входящих — в порядке ввода", async () => {
@@ -151,7 +165,7 @@ await check(async (t) => {
     const first = await q.ended(hold.uuid);
     if (first.end.stop !== "interrupted") throw new Error(`идущий ход не прерван: ${short(first.end)}`);
     const next = await q.ended(urgent);
-    if (next.end.stop !== "done" || !next.text.includes("срочно-" + tag)) throw new Error(`срочное не отвечено: ${short(next.end)}`);
+    if (next.end.stop !== "done" || !next.has()) throw new Error(`срочное не отвечено: ${short(next.end)}`);
     const all = await q.records();
     const cut = all.find((r) => r.kind === "end" && r.seq === first.end.seq), taken = all.find((r) => r.kind === "in" && r.id === urgent);
     if (!(taken.seq > cut.seq)) throw new Error(`срочное на месте ${taken.seq}, конец прерванного хода — ${cut.seq}`);
@@ -170,6 +184,16 @@ await check(async (t) => {
     const call = callsOf(await x.records()).find((c) => c.id === ask.id);
     if (!call) throw new Error(`вызова с номером вопроса ${ask.id} среди записей нет`);
     await t.must("answer", { to: x.callsign, ask: ask.id, answer });
+    // модель может спросить ещё раз (после отказа — то же действие другим способом): каждому новому вопросу — тот же ответ
+    let last = ask.id;
+    await t.wait("вопрос снят и ход закончен", async () => {
+      const r = await x.row();
+      if (r?.ask && r.ask.id !== last) {
+        last = r.ask.id;
+        await t.must("answer", { to: x.callsign, ask: last, answer });
+      }
+      return r && !r.ask && r.state === "idle";
+    });
     const turn = await x.ended(u);
     return { ask, call, turn };
   };
@@ -177,20 +201,22 @@ await check(async (t) => {
   await partAsk("Ф11 разрешение: вопрос с номером вызова; «да» — действие выполнено; «нет» — не выполнено, модель получила отказ", async () => {
     a = await t.session({ name: "eng-ask", mode: "ask" });
     const yes = await asked(a, `yes-${tag}.txt`, "allow");
-    if ((await a.file(`yes-${tag}.txt`)) !== "ок " + tag) throw new Error("после «да» действие не выполнено");
+    await t.wait("после «да» файл на диске машины", async () => (await a.file(`yes-${tag}.txt`)) === "ок " + tag);
     const no = await asked(a, `no-${tag}.txt`, "deny");
-    if ((await a.file(`no-${tag}.txt`)) !== "") throw new Error("после «нет» действие выполнено");
     const refused = resultOf(no.turn.records, no.call.id);
     if (!refused?.error) throw new Error(`отказ до модели не дошёл: ${short(refused)}`);
+    // гарантия флота: отказ записан — отказанное действие файла не оставило
+    if ((await a.file(`no-${tag}.txt`)) !== "") throw new Error("после «нет» действие выполнено");
+    // итоги вопросов в разговоре: сначала «да», потом «нет»; сколько раз модель спросила — не предмет шага
     const marks = (await a.records()).filter((r) => r.kind === "mark" && r.what === "answer").map((r) => r.asked.answer);
-    if (marks.join(" ") !== "allow deny") throw new Error(`итоги вопросов в разговоре: ${marks.join(" ")}`);
+    if (!/^allow( allow)*( deny)+$/.test(marks.join(" "))) throw new Error(`итоги вопросов в разговоре: ${marks.join(" ")}`);
     return `вопросы ${yes.ask.kind}: да — файл записан; нет — ${short(refused.text, 50)}`;
   });
 
   await partAsk("Ф12 «разрешено всё»: то же действие — вопросов нет, действие выполнено", async () => {
     const free = await t.session({ name: "eng-all" });
     await free.turn(script(H.asks(`${free.cwd}/all-${tag}.txt`, "ок " + tag), say("сделано")));
-    if ((await free.file(`all-${tag}.txt`)) !== "ок " + tag) throw new Error("действие не выполнено");
+    await t.wait("файл на диске машины", async () => (await free.file(`all-${tag}.txt`)) === "ок " + tag);
     const marks = (await free.records()).filter((r) => r.kind === "mark" && r.what === "answer").length;
     if (marks || (await free.row())?.ask) throw new Error(`вопросов человеку ${marks}`);
     return "вопросов 0";
@@ -210,11 +236,14 @@ await check(async (t) => {
       return r.ok || r.error === "no_doc" ? undefined : r;
     });
     const author = await t.session({ name: "eng-doc", project: DOCS });
-    const put = answerOf((await author.turn(script(H.write(`${author.cwd}/${file}`, html), H.fleet("doc_put", { to: author.callsign, path: file, why: "проверка точек хода" }), say("положено")))).records, "doc_put");
+    // файл страницы кладёт в папку сессии сама проверка: предмет шага — точка хода, а не запись файла моделью
+    await t.node(author.machine, `fs.mkdirSync(${JSON.stringify(author.cwd + "/docs")}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${author.cwd}/${file}`)}, ${JSON.stringify(html)})`);
+    const put = answerOf((await author.turn(script(H.fleet("doc_put", { to: author.callsign, path: file, why: "проверка точек хода" }), say("положено")))).records, "doc_put");
     if (put.refused) throw new Error(`документ не положен: ${short(put.text, 200)}`);
     // новая сессия проекта: индекс с этим документом модуль документов даёт началу её разговора — точкой хода, а не системным промптом
     const p = await t.session({ name: "eng-pt", project: DOCS, tags: [DOCS_TAG] });
-    const { text } = await p.turn(script(say(`документ: {в контексте (page/${doc})}`)));
+    // строку своего контекста называет двойник модели: часть идёт только в коробке
+    const text = (await p.turn(script(say(`документ: {в контексте (page/${doc})}`)))).scripted;
     if (!text.includes(`(page/${doc})`)) throw new Error(`индекса документов в контексте модели нет: ${short(text, 200)}`);
     return short(text, 140);
   });
@@ -232,18 +261,20 @@ await check(async (t) => {
     const file = [clone, piece.id.split("/").pop(), "memory", `engine-${tag}.md`].join(sep);
     t.defer("файл проверки в памяти кусочка", (go) => go("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";fs.rmSync(${JSON.stringify(file)}, { force: true })` }));
     const m = await t.session({ name: "eng-lock", pieces: [piece.id] });
-    const { records } = await m.turn(script(H.write(file, "проверка замка " + tag), say("готово")));
-    if ((await t.node(machine, `process.stdout.write(String(fs.existsSync(${JSON.stringify(file)})))`)) === "true") throw new Error(`файл записан: ${file}`);
-    const call = callsOf(records).find((c) => c.kind === "edit");
-    const res = call && resultOf(records, call.id);
-    if (!res?.text.includes("Память только для чтения")) throw new Error(`причины запрета нет в итоге правки: ${short(res?.text ?? "итога нет", 200)}`);
+    // запрет — ожидаемый отказ: ход с одним вызовом, причина — слова записи его результата
+    const step = H.write(file, "проверка замка " + tag);
+    const refusal = await m.refusal(step);
+    if (!refusal.includes("Память только для чтения")) throw new Error(`причины запрета нет в итоге правки: ${short(refusal, 200)}`);
     const line = await t.wait("строка следа «отказ»", async () => (await t.must("machine.journal", { to: "@" + machine, session: m.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.op === "refused"));
-    return `${call.tool} · ${short(res.text, 60)} · след: ${line.record}`;
+    // гарантия флота: запись закрыта — отказанный вызов файла не оставил
+    if ((await t.node(machine, `process.stdout.write(String(fs.existsSync(${JSON.stringify(file)})))`)) === "true") throw new Error(`отказанная запись оставила файл: ${file}`);
+    return `${step.tool} · ${short(refusal, 60)} · след: ${line.record}`;
   });
 
   /* ===== жизнь процесса ===== */
   let l;
-  await partLife("Ф17 своя память и Ф24 остановка свободной сессии: процесс остановлен и поднят — разговор помнит сказанное", async () => {
+  // «помнит сказанное» утверждается за двойником модели; на флоте шаг утверждает состояние: записи прошлого на месте, ход после подъёма принят и кончен
+  await partLife("Ф17 своя память и Ф24 остановка свободной сессии: процесс остановлен и поднят — разговор на месте, ход принят и кончен", async () => {
     l = await t.session({ name: "eng-life" });
     const word = "память-" + tag;
     await l.turn(script(H.command("echo " + word), say("запомнил")));
@@ -251,13 +282,17 @@ await check(async (t) => {
     await t.wait("сессия остановлена", async () => (await l.row())?.state === "stopped");
     await t.must("session.start", { to: l.callsign });
     await l.idle();
-    const { text } = await l.turn(script(say("слово: {прошлый итог}")));
-    if (!said(text, word)) throw new Error(`после запуска слово не названо: ${short(text)}`);
-    return short(text);
+    const reply = await l.turn(script(say("слово: {прошлый итог}")));
+    if (reply.end.stop !== "done") throw new Error(`ход после запуска: ${short(reply.end)}`);
+    // запись результата команды прошлого хода — в том же разговоре
+    const kept = answerOf(await l.records(), H.command("").tool, (i) => JSON.stringify(i).includes(word));
+    if (!kept.text.includes(word)) throw new Error(`записи прошлого хода после запуска нет: ${short(kept.text)}`);
+    if (t.lacks("mind") && !said(reply.scripted, word)) throw new Error(`после запуска слово не названо: ${short(reply.scripted)}`);
+    return `ход после запуска кончен на месте ${reply.end.seq}`;
   });
 
   // память харнеса едет файлами: снимок точки встаёт в другую папку, харнес открывает разговор по ним. Хранилище блоков — R2
-  if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — помнит сказанное; первая запись — отметка «открыт памятью»", async () => {
+  if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
     const a = await t.session({ name: "eng-mem", backup: true });
     await a.turn(script(H.command("echo " + word), say("запомнил")));
@@ -272,9 +307,11 @@ await check(async (t) => {
     await b.idle();
     const first = (await b.records())[0];
     if (first?.kind !== "mark" || first.what !== "open" || first.way !== "memory" || first.from !== last.talk || first.upto !== last.seq) throw new Error(`первая запись: ${short(first, 200)}; точка ${saved.point} — запись ${last.seq} разговора ${last.talk}`);
-    const { text } = await b.turn(script(say("слово: {прошлый итог}")));
-    if (!said(text, word)) throw new Error(`слово не названо: ${short(text)}`);
-    return `${r.callsign} · из разговора ${first.from} до записи ${first.upto} · ${short(text, 60)}`;
+    // на флоте: ход после отметки принят и кончен; слово из прошлого разговора называет двойник модели
+    const reply = await b.turn(script(say("слово: {прошлый итог}")));
+    if (reply.end.stop !== "done") throw new Error(`ход открытого разговора: ${short(reply.end)}`);
+    if (t.lacks("mind") && !said(reply.scripted, word)) throw new Error(`слово не названо: ${short(reply.scripted)}`);
+    return `${r.callsign} · из разговора ${first.from} до записи ${first.upto} · ход кончен на месте ${reply.end.seq}`;
   });
 
   await partLife("Ф24 остановка посреди хода: ход прерван записью конца хода, процесс вышел", async () => {

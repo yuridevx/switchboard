@@ -1,7 +1,8 @@
 package main
 
 // Служба Linux — единственная установка на Linux: юнит systemd --user этого флота, Restart=always поднимает keeper после любого выхода; linger — служба живёт без входа пользователя. KillMode=process — при остановке и перезапуске
-// службы держатели и их процессы живут. Установка поверх своего юнита — перезапуск с новым юнитом и файлом.
+// службы держатели и их процессы живут. Delegate=yes — группа ОС службы отдана ей: под ней держатель ведёт группы удерживаемых программ,
+// systemd в поддерево не вмешивается. Установка поверх своего юнита — перезапуск с новым юнитом и файлом.
 import (
 	"bufio"
 	"fmt"
@@ -41,7 +42,7 @@ func register(dst string, _ *bufio.Reader) error {
 	if err != nil {
 		return err
 	}
-	unit := fmt.Sprintf("[Unit]\nDescription=Switchboard keeper\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=%q %s\nRestart=always\nRestartSec=1\nKillMode=process\n\n[Install]\nWantedBy=default.target\n",
+	unit := fmt.Sprintf("[Unit]\nDescription=Switchboard keeper\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=%q %s\nRestart=always\nRestartSec=1\nKillMode=process\nDelegate=yes\n\n[Install]\nWantedBy=default.target\n",
 		dst, strings.Join(runArgs(), " "))
 	if err := files.Write(path, []byte(unit)); err != nil {
 		return err

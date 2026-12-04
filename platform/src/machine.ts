@@ -215,9 +215,10 @@ export class MachineObject extends DurableObject<Env> {
       }
     }
     ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
+    // hello.ok — первым кадром принятого соединения: с карточкой роли сокет уже находят запросы и кадры, а Keeper до hello.ok их не ждёт
+    send(ws, { type: "hello.ok", addr: who.addr });
     await this.arm();
     if (role === "keeper") await this.rows(fleetStub(this.env, c.fleet), c.machine, { kind: "keeper", on: true });
-    send(ws, { type: "hello.ok", addr: who.addr });
     log.info("соединение принято", { fleet: c.fleet, machine: c.machine, from: who.addr, role });
   }
 

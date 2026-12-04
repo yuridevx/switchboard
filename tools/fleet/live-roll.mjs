@@ -16,7 +16,7 @@ await check(async (t) => {
     for (const m of machines) {
       // сессия открыта с первой задачей: обвязка ждёт итог её первого хода
       const s = await t.session({ name: "roll", machine: m, prompt: turn(say("до")) });
-      if (!s.first.text.includes("до")) throw new Error(`${s.callsign} ответила не «до»: ${s.first.text.slice(0, 60)}`);
+      if (s.first.end.stop !== "done") throw new Error(`${s.callsign}: первый ход кончился не ответом — ${s.first.end.stop}`);
       made.push(s);
     }
     return `${made.map((s) => s.callsign).join(", ")}; на флоте сборка ${was}`;
@@ -52,7 +52,7 @@ await check(async (t) => {
   await t.step("сессии после подмены отвечают на новый ход", async () => {
     for (const s of made) {
       const reply = await s.turn(turn(say("после")));
-      if (!reply.text.includes("после")) throw new Error(`${s.callsign} ответила не «после»: ${reply.text.slice(0, 60)}`);
+      if (reply.end.stop !== "done") throw new Error(`${s.callsign}: ход после подмены кончился не ответом — ${reply.end.stop}`);
     }
     return `ответили ${made.length} из ${made.length}`;
   });

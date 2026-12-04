@@ -30,7 +30,7 @@ await check(async (t) => {
   let s;
   await t.step("сессия открыта, процесс claude жив", async () => {
     s = await t.session({ name: "sdk", prompt: script(say("готово")) });
-    return short(s.first.text);
+    return s.callsign;
   });
 
   for (const [method, sdkName, args] of CALLS) await t.step(`${sdkName} у claude`, async () => {

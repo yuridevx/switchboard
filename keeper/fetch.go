@@ -255,6 +255,9 @@ func (k *Keeper) hostEnv(build int, progs map[string]string) []string {
 			env = append(env, p[1]+"="+path)
 		}
 	}
+	if k.o.Group != "" { // группа ОС Keeper: в ней держатель ведёт группы удерживаемых программ
+		env = append(env, "SB_CGROUP="+k.o.Group)
+	}
 	return env
 }
 

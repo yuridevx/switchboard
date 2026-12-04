@@ -29,8 +29,10 @@ await check(async (t) => {
     await box.fill(turn(say(word)));
     await box.press("Enter");
     await page.getByText("Ответь текстом: " + word).first().waitFor();
-    // ответ модели повторяет слово проверки: оно должно появиться в ленте вне своего сообщения
-    await page.waitForFunction((w) => [...document.querySelectorAll("p, li, span, div")].filter((e) => e.children.length === 0 && e.textContent.includes(w) && !e.textContent.includes("Ответь текстом")).length > 0, word);
+    // ход за этим сообщением принят и кончен — по записи конца хода
+    await s.after("Ответь текстом: " + word);
+    // ответ модели — блок ответа ленты со своей меткой проверки: метка ищется без учёта регистра и окружающих слов
+    await page.locator(".reply").filter({ hasText: word }).first().waitFor();
     await shot("3-answered");
   });
   await t.step("родитель сворачивает дочернюю в свою строку; после перезагрузки страницы она свёрнута", async () => {
