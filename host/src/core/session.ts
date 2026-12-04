@@ -116,6 +116,8 @@ export class Session {
   answered = false;
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
+  /** Откат ждёт запуска на обрезанном разговоре: обрезка, что была до него, — её вернёт записи несостоявшийся запуск. */
+  private uncut: { upto: string | undefined } | null = null;
   /** сколько ходов кончилось: по счёту прерывание узнаёт конец своего хода */
   private turns = 0;
   private sent = "";
@@ -656,6 +658,12 @@ export class Session {
   private crashed(x: Exit, ready: boolean): void {
     const { k, callsign } = this;
     if (!ready) this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
+    // запуск на обрезанном откатом разговоре не состоялся: записи — прежняя обрезка, сессия остаётся со своим разговором
+    if (!ready && this.uncut) {
+      this.rec.upto = this.uncut.upto;
+      this.uncut = null;
+      this.save();
+    }
     if (x.os_stop) {
       // желаемое остаётся «работает»: после перезагрузки машины сессия поднимется сама; до следующего старта Host запуск не начинается
       k.log.info("session_os_stop", { callsign, stop: true, why: `остановка ОС: процесс ${this.harness} вышел, ${words(x)}` });
@@ -1039,11 +1047,12 @@ export class Session {
    *  Ход уже прерван halt(): итог хода пришёл, а состояние idle может прийти следующим сообщением — второго прерывания нет. */
   rewind(at: string): Promise<void> {
     return this.renew(() => {
+      this.uncut = { upto: this.rec.upto };
       this.rec.upto = at;
       // ждавшие сообщения были к разговору, которого больше нет
       this.drop([...this.waiting.keys()]);
       this.paused = false;
-    });
+    }).finally(() => (this.uncut = null));
   }
 
   /** Сообщение очереди ввода живым куском: зритель видит его, пока ход его не взял. */
