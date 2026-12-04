@@ -187,25 +187,27 @@ describe("выпуски: части и программы", () => {
     expect(await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
   });
 
-  it("переход: вопрос без поля parts получает план новейшей сборки без частей, как она записана; закрепление на сборке без частей — её план при любом вопросе", async () => {
+  it("переход: вопрос без поля parts получает мост — ту же сборку прежними полями под номером сборки её файла Keeper; закрепление на сборке без частей — её план при любом вопросе", async () => {
     const s = stand();
     await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
-    await s.ask("builds.deploy", { build: 500 });
-    // сборки без частей нет: другую каталог не подставляет
-    expect(await s.ask("builds.plan", { os: "linux" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
-    await s.ask("builds.upload", { build: 411, files: FILES });
-    await s.ask("builds.upload", { build: 412, files: FILES });
-    const old = (await s.ask("builds.plan", { os: "linux" }, "klaptop")).result as PlanView;
-    expect([old.build, old.rev, old.parts, old.programs]).toEqual([412, undefined, undefined, undefined]);
-    expect(old.host.url).toContain(`/builds/${s.fleet}/412/host.tgz?`);
-    expect((await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result).toMatchObject({ build: 500, parts: [{ name: "keeper" }, { name: "host" }] });
+    // сборка 501: Host новый, файл Keeper прежний — собран в сборке 500
+    await put(s, { build: 501, files: parts({ print: "h2", build: 501, c: "8" }, { print: "k1", build: 500, c: "2" }) });
+    await s.ask("builds.deploy", { build: 501 });
+    const bridge = (await s.ask("builds.plan", { os: "linux" }, "klaptop")).result as PlanView & { keeper: { url: string; sha256: string } };
+    // номер — тот, что назовёт сам файл Keeper: им прежний Keeper сверяет подмену себя; Host — назначенной сборки; новых полей нет
+    expect([bridge.build, bridge.host.sha256, bridge.keeper.sha256, bridge.rev, bridge.parts, bridge.programs]).toEqual([500, sha("8"), sha("2"), undefined, undefined, undefined]);
+    expect(bridge.host.url).toContain(`/builds/${s.fleet}/sha256/${sha("8")}?`);
+    expect(bridge.keeper.url).toContain(`/builds/${s.fleet}/sha256/${sha("2")}?`);
+    expect((await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).result).toMatchObject({ build: 501, rev: 1, parts: [{ name: "keeper", build: 500 }, { name: "host", build: 501 }] });
     // след перехода — в журнале флота: по строке на вопрос без поля, вопрос с полем следа не оставляет
     const trail = ((await s.ask("ledger.read", { what: "builds.plan" })).result as { events: LedgerEvent[] }).events;
-    expect(trail).toMatchObject([{ machine: "laptop", text: "Keeper машины не читает части: вместо сборки 500 отдан план сборки 412", data: { build: 500, given: 412 } }]);
+    expect(trail).toMatchObject([{ machine: "laptop", text: "Keeper машины не читает части: по сборке 501 отдан мост на Keeper сборки 500", data: { build: 501, keeper: 500 } }]);
+    await s.ask("builds.upload", { build: 411, files: FILES });
     await s.ask("builds.deploy", { build: 411, machine: "laptop" });
     for (const q of [{}, { parts: true }]) {
       const pinned = (await s.ask("builds.plan", { os: "linux", ...q }, "klaptop")).result as PlanView;
       expect([pinned.build, pinned.parts]).toEqual([411, undefined]);
+      expect(pinned.host.url).toContain(`/builds/${s.fleet}/411/host.tgz?`);
     }
   });
 

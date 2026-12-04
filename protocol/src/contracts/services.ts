@@ -42,8 +42,8 @@ export const buildsDeploy = request("builds.deploy", {
   output: z.object({ told: z.array(Name), rev: z.number() }),
 });
 /** План машины: спрашивает Keeper своим пропуском. Ссылки прежних полей живут час. Форма и правило перехода — в договоре машины (wire.ts).
- *  parts — Keeper читает план с частями: признак живой, в самом вопросе. С ним — план назначенной сборки с частями; без него — план
- *  новейшей сборки без частей, как она записана: её Keeper поле уже шлёт. Поле и ветка «без него» уходят вместе с прежними полями плана. */
+ *  parts — Keeper читает план с частями: признак живой, в самом вопросе. С ним — план назначенной сборки с частями; без него — мост:
+ *  та же сборка только прежними полями, build — номер сборки, где собран её файл Keeper. Поле и мост уходят вместе с прежними полями плана. */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
   input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional(), parts: z.boolean().optional() }),

@@ -48,7 +48,7 @@ export function behind(state, row, want) {
   if (!state) return "служба машины не отвечает";
   const part = (name) => state.parts?.find((p) => p.name === name);
   const keeper = part("keeper"), host = part("host");
-  // Keeper прежнего вида частей не называет: машина на переходе — сначала встаёт на новейшую сборку без частей
+  // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
   if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
   if (!(state.rev >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;

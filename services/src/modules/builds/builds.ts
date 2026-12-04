@@ -124,25 +124,24 @@ export const builds: Module = {
       const row = fleet![0] as unknown as FleetRow;
       const build = (JSON.parse(row.pins) as Record<string, number>)[machine] ?? row.stable;
       if (build == null) return null;
-      let b = await d.first<Stored>("SELECT * FROM builds WHERE build = ?", build);
+      const b = await d.first<Stored>("SELECT * FROM builds WHERE build = ?", build);
       if (!b) throw new Refusal("not_found", `сборки ${build} нет в каталоге`);
-      if (parted(filesOf(b)) && !i.parts) {
-        // Keeper частей не читает: ему — новейшая сборка без частей, как она записана; её Keeper спросит уже с частями
-        b = await d.first<Stored>("SELECT * FROM builds WHERE NOT EXISTS (SELECT 1 FROM json_each(builds.files) WHERE json_extract(value, '$.print') IS NOT NULL) ORDER BY build DESC LIMIT 1");
-        if (!b) throw new Refusal("not_found", `сборка ${build} — с частями, Keeper машины их не читает, а сборки без частей в каталоге нет`);
-        // след перехода в журнале флота: машина, которая после этой сборки снова спрашивает без поля, видна повтором строки
-        await record(ctx.env, ctx.fleet, { what: "builds.plan", who: ctx.who.addr, machine, text: `Keeper машины не читает части: вместо сборки ${build} отдан план сборки ${b.build}`, data: { build, given: b.build }, trace: ctx.trace });
-      }
       const files = filesOf(b);
       const file = (name: string) => {
         const f = files.find((x) => x.name === name);
-        if (!f) throw new Refusal("not_found", `в сборке ${b!.build} нет файла ${name}`);
+        if (!f) throw new Refusal("not_found", `в сборке ${b.build} нет файла ${name}`);
         return f;
       };
       const host = file(HOST_FILE), keeper = file(keeperFile(i.os, i.arch));
-      const old = async (f: BuildFile) => ({ url: await getLink(ctx, b!.build, f), sha256: f.sha256 });
+      const old = async (f: BuildFile) => ({ url: await getLink(ctx, b.build, f), sha256: f.sha256 });
+      if (!parted(files)) return { build: b.build, host: await old(host), keeper: await old(keeper) };
+      if (!i.parts) {
+        // мост: Keeper частей не читает — ему та же сборка прежними полями. Номер — сборки, где собран файл Keeper: его называет сам
+        // файл, и прежний Keeper сверяет им подмену себя. Новый Keeper спросит уже с частями
+        await record(ctx.env, ctx.fleet, { what: "builds.plan", who: ctx.who.addr, machine, text: `Keeper машины не читает части: по сборке ${b.build} отдан мост на Keeper сборки ${keeper.build}`, data: { build: b.build, keeper: keeper.build }, trace: ctx.trace });
+        return { build: keeper.build!, host: await old(host), keeper: await old(keeper) };
+      }
       const plan: Plan = { build: b.build, host: await old(host), keeper: await old(keeper) };
-      if (!parted(files)) return plan;
       const arch = i.arch ?? "amd64";
       const known = await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs WHERE os = ? AND arch = ?", i.os, arch);
       const needs = host.needs ?? [];
