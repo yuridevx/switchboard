@@ -1,7 +1,6 @@
 // «Настройки»: GitHub, имена сессий и машин, это устройство.
 import { githubApp, githubSetup, parsePass, whoami } from "@sb/protocol";
 import { Badge, Button, Group, Stack, Text, TextInput } from "@mantine/core";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, isMock, keyStore } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
@@ -30,7 +29,6 @@ function submitForm(form: { action: string; manifest: unknown }) {
 }
 
 export function GitHub() {
-  const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
   const app = useCall(githubApp, {});
   const [org, setOrg] = useState("");
@@ -44,7 +42,7 @@ export function GitHub() {
     q.delete("code");
     q.delete("state");
     history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
-    void act(githubSetup, { code }, "Приложение GitHub сохранено").then(() => qc.invalidateQueries({ queryKey: ["github.app"] }));
+    void act(githubSetup, { code }, "Приложение GitHub сохранено");
   }, []);
   if (app.error) return <Failed error={app.error} retry={app.refetch} />;
   const create = async (replace: boolean) => {

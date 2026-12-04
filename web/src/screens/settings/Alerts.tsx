@@ -3,7 +3,6 @@ import { parsePass, reachBot, reachDevices, reachRemove, reachTelegram, type Dev
 import { ActionIcon, Badge, Button, CopyButton, Group, PasswordInput, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { IconTrash } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { act, keyStore } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
@@ -17,17 +16,14 @@ export const myPushDevices = (devices: DeviceRow[], kid: string) => devices.filt
 
 /** Пуши на этом устройстве: состояние словами и одна кнопка. */
 export function ThisDevicePush() {
-  const qc = useQueryClient();
   const list = useCall(reachDevices, {});
   const [state, setState] = useState<PushState | null>(null);
   useEffect(() => void pushState().then(setState), []);
   const kid = parsePass(keyStore.get())?.kid ?? "";
-  const refresh = () => qc.invalidateQueries({ queryKey: ["reach.devices"] });
   const off = async () => {
     await disablePush();
     for (const d of myPushDevices(list.data?.devices ?? [], kid)) await act(reachRemove, { device: d.id });
     setState(await pushState());
-    await refresh();
   };
   return (
     <div className="card">
@@ -36,7 +32,7 @@ export function ThisDevicePush() {
           <Text fw={600}>Это устройство</Text>
           <Text size="sm" c={state === "denied" ? "red" : undefined}>{state ? PUSH_WORD[state] : "Проверяю…"}</Text>
         </div>
-        {state === "off" && <Button onClick={async () => { setState(await turnOnPush()); await refresh(); }}>Включить уведомления</Button>}
+        {state === "off" && <Button onClick={async () => setState(await turnOnPush())}>Включить уведомления</Button>}
         {state === "on" && <Button variant="default" onClick={() => void off()}>Выключить</Button>}
       </Group>
     </div>
@@ -44,12 +40,10 @@ export function ThisDevicePush() {
 }
 
 function Telegram() {
-  const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
   const bot = useCall(reachBot, admin ? {} : null);
   const [token, setToken] = useState("");
   const [tg, setTg] = useState<{ code: string; bot: string } | null>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["reach.bot"] });
   return (
     <div className="card">
       <Group justify="space-between" wrap="wrap">
@@ -62,11 +56,11 @@ function Telegram() {
       {admin && !bot.data?.on && (
         <Group align="end" gap="xs">
           <PasswordInput label="Токен бота от BotFather" value={token} onChange={(e) => setToken(e.currentTarget.value)} style={{ flex: "1 1 240px" }} />
-          <Button disabled={!/^\d+:[\w-]{20,}$/.test(token.trim())} onClick={async () => { if (await act(reachBot, { token: token.trim() }, "Бот подключён")) { setToken(""); await refresh(); } }}>Подключить бота</Button>
+          <Button disabled={!/^\d+:[\w-]{20,}$/.test(token.trim())} onClick={async () => { if (await act(reachBot, { token: token.trim() }, "Бот подключён")) setToken(""); }}>Подключить бота</Button>
         </Group>
       )}
       {admin && bot.data?.on && (
-        <Button size="compact-xs" variant="subtle" color="red" w="fit-content" onClick={() => confirmDanger({ title: `Отключить бота @${bot.data?.bot}?`, body: "Чаты людей перестанут получать вопросы сессий, ответы из Telegram перестанут доходить.", confirm: "Отключить", onConfirm: async () => (await act(reachBot, { token: null }, "Бот отключён")) && refresh() })}>Отключить бота</Button>
+        <Button size="compact-xs" variant="subtle" color="red" w="fit-content" onClick={() => confirmDanger({ title: `Отключить бота @${bot.data?.bot}?`, body: "Чаты людей перестанут получать вопросы сессий, ответы из Telegram перестанут доходить.", confirm: "Отключить", onConfirm: async () => (await act(reachBot, { token: null }, "Бот отключён")) })}>Отключить бота</Button>
       )}
       <Page name="telegram" opened={!!tg} onClose={() => setTg(null)} title="Привязать чат Telegram">
         {tg && (
@@ -81,10 +75,8 @@ function Telegram() {
 }
 
 export function Alerts() {
-  const qc = useQueryClient();
   const list = useCall(reachDevices, {});
   const kid = parsePass(keyStore.get())?.kid ?? "";
-  const refresh = () => qc.invalidateQueries({ queryKey: ["reach.devices"] });
   return (
     <Stack>
       <ThisDevicePush />
@@ -98,7 +90,7 @@ export function Alerts() {
               <Group gap={6}><Text size="sm">{d.label ?? (d.kind === "webpush" ? "Браузер" : "Чат Telegram")}</Text>{d.kind === "webpush" && d.kid === kid && <Badge color="teal">это устройство</Badge>}</Group>
               <Text size="xs" className="muted">{d.kind === "webpush" ? "пуш" : "Telegram"} · {ago(d.at)}</Text>
             </div>
-            <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={async () => (await act(reachRemove, { device: d.id }, "Убрано")) && refresh()}><IconTrash size={15} /></ActionIcon>
+            <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={async () => (await act(reachRemove, { device: d.id }, "Убрано"))}><IconTrash size={15} /></ActionIcon>
           </div>
         ))}
         {list.data && !list.data.devices.length && <Text size="sm" className="muted">Пока никуда: включите уведомления здесь или привяжите чат</Text>}

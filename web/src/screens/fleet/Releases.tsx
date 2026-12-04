@@ -80,7 +80,6 @@ export function Releases() {
     if (names) {
       for (const machine of names) if (!(await act(buildsDeploy, { build, machine }))) break;
     } else if (!(await act(buildsDeploy, { build }))) return;
-    await qc.invalidateQueries({ queryKey: ["builds.list"] });
     const target = build ?? stable;
     if (target !== null) setRoll({ build: target, ...(names ? { machines: names } : {}) });
     setPicked([]);
