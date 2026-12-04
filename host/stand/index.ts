@@ -162,7 +162,6 @@ export type StandOptions = {
   sdkVersion?: string;
   /** файл agy на машине; по умолчанию — файл стенда */
   agy?: () => string | undefined;
-  config?: Record<string, unknown>;
   /** стартовать сразу; по умолчанию да */
   start?: boolean;
 };
@@ -220,7 +219,7 @@ const crashing = new WeakMap<Stand, Array<() => void>>();
 /** Рычаг «обрыв Host»: Host исчез — сейчас, либо как только when станет истинным сразу после очередной записи разговора (обрыв посреди
  *  обработки единицы вывода). В этот момент держатели перестают его слышать и снимается копия папки данных; на копии у тех же держателей
  *  поднимается новый Host — он и возвращается. Прежнее ядро остаётся на своей папке и новому не мешает. Модули новому — в o. */
-export async function crashed(st: Stand, o: Pick<StandOptions, "modules" | "config" | "sdkVersion" | "start"> & { when?: () => boolean } = {}): Promise<Stand> {
+export async function crashed(st: Stand, o: Pick<StandOptions, "modules" | "sdkVersion" | "start"> & { when?: () => boolean } = {}): Promise<Stand> {
   const { when, ...rest } = o;
   const home = await new Promise<string>((resolve, reject) => {
     const crash = (): boolean => {
@@ -272,7 +271,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: "home:k00001:0123456789abcdef0123", build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), holders: api, config: o.config, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;

@@ -113,6 +113,8 @@ async function nextBatch(dir: string, sent: Record<string, number>, limit: numbe
 
 export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_MS, batch = BATCH }: { home?: string; metricsMs?: number; shipMs?: number; batch?: number } = {}): Module {
   let host: HostApi;
+  /** закрыть окно счётчиков Host: даёт ядро перед start */
+  let take: () => Window;
   /** окно счётчиков, отданное последним */
   let last: Window = { counts: {}, times: {} };
   let timer: unknown;
@@ -134,7 +136,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   };
   /** Такт: закрыть окно и отдать числа службе; служба не ответила — строка журнала, следующее окно уйдёт своим тактом. */
   const tick = async () => {
-    last = host.meter.take();
+    last = take();
     await host.call(obsMetrics, numbers(last)).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
   };
   let stopped = false;
@@ -230,6 +232,9 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   };
   return {
     name: "host-machine",
+    window(t) {
+      take = t;
+    },
     start(h) {
       host = h;
       timer = host.clock.setInterval(() => void tick(), metricsMs);

@@ -8,6 +8,9 @@ export interface Meter {
   count(name: string, n?: number): void;
   /** длилось ms */
   time(name: string, ms: number): void;
+}
+/** Счётчики у ядра: окно закрывает один — хозяин окна. */
+export interface WindowMeter extends Meter {
   /** отдать окно и начать новое */
   take(): Window;
 }
@@ -17,7 +20,7 @@ const KEEP = 5000;
 
 const at = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]!;
 
-export function meter(): Meter {
+export function meter(): WindowMeter {
   let counts = new Map<string, number>();
   let times = new Map<string, { n: number; ms: number[] }>();
   return {
