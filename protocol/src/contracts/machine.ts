@@ -1,6 +1,6 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState } from "../wire.ts";
+import { KeeperState, MachinePart } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -189,10 +189,11 @@ export const keeperState = request("keeper.state", {
   output: KeeperState,
 });
 
-/** Перезапустить Host той же сборки: остановить и запустить; упавший — поднять. Сессии живут в держателях. Только владелец машины или админ. */
-export const hostRestart = request("host.restart", {
-  owner: "keeper", target: "keeper", ownerOnly: true, tool: "Перезапустить Host машины: to — keeper вида .keeper@laptop. Сессии не останавливаются.", example: {"to":".keeper@laptop"},
-  input: z.object({ to: KeeperAddr }), output: Done,
+/** Перезапустить часть машины той же сборки: остановить и запустить; упавшую — поднять. Сессии живут в держателях. Себя Keeper так не
+ *  перезапускает: его ведёт служба ОС. Части нет в плане машины — not_found. Только владелец машины или админ. */
+export const partRestart = request("part.restart", {
+  owner: "keeper", target: "keeper", ownerOnly: true, tool: "Перезапустить часть машины: to — keeper вида .keeper@laptop, part — host или proxy. Упавшую часть (failed) поднимает. Сессии не останавливаются.", example: {"to":".keeper@laptop","part":"host"},
+  input: z.object({ to: KeeperAddr, part: MachinePart.exclude(["keeper"]) }), output: Done,
 });
 
 /** «Спроси план»: служба выпусков → Keeper, без данных. */

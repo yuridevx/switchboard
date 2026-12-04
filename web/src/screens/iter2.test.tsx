@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
 // архив (сессии без архива, ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
-import { accountList, buildsKeeper, CLAUDE, createApi, hostRestart, keeperState, lineKind, machineJournal, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
+import { accountList, buildsKeeper, CLAUDE, createApi, keeperState, lineKind, machineJournal, partRestart, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -47,9 +47,9 @@ describe("выпуски: пачкой и по машинам", () => {
     const before = await api.call(keeperState, { to: ".keeper@laptop" });
     expect(before.host.state).toBe("running");
     expect(before).toMatchObject({ host: { pid: expect.any(Number) }, plan: before.build, pid: expect.any(Number) });
-    await api.call(hostRestart, { to: ".keeper@laptop" });
+    await api.call(partRestart, { to: ".keeper@laptop", part: "host" });
     expect((await api.call(keeperState, { to: ".keeper@laptop" })).host.state).toBe("updating");
-    await expect(api.call(hostRestart, { to: ".keeper@base2" })).rejects.toMatchObject({ word: "offline" });
+    await expect(api.call(partRestart, { to: ".keeper@base2", part: "host" })).rejects.toMatchObject({ word: "offline" });
   });
   // дизайн «Договор: три формы», блок 1 — вид строки считает одна функция договора, своего правила у мока нет
   it("мок: журнал машины по виду — тем же правилом договора: отказы — строки запроса с отказом, остановки — уровень error", async () => {

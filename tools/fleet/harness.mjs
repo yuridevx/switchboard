@@ -102,7 +102,7 @@ export const QUIET = "тихая", NOISY = "шумная", ALONE = "одна";
 /** Запросы, которые задевают общее. fleet — общее для флота: такой проверке нужна дорожка «одна»; machine — программу машины: «шумная» или «одна». */
 const SHAKES = {
   "project.set": "fleet", "project.remove": "fleet", "people.set": "fleet", "people.remove": "fleet", "keys.set": "fleet", "keys.remove": "fleet", "strategy.set": "fleet", "strategy.bill": "fleet",
-  "github.setup": "fleet", "reach.bot": "fleet", "builds.deploy": "fleet", "host.restart": "machine",
+  "github.setup": "fleet", "reach.bot": "fleet", "builds.deploy": "fleet", "part.restart": "machine",
 };
 
 /** Отказ флота: слово и причина — как в ответе. */

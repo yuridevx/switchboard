@@ -122,7 +122,7 @@ func TestEvictedKeeperDoesNotStartSecondHost(t *testing.T) {
 	if p := hostPart(k); p.State != "failed" || !strings.Contains(p.Why, "выход Host не подтверждён") || !alive(h.Pid) || s.n("host_start") != 1 {
 		t.Fatalf("после вытеснения: %+v, запусков %d", stateOf(k), s.n("host_start"))
 	}
-	s.f.ask(map[string]any{"type": "host.restart", "id": "q1"})
+	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"})
 	s.until("запрос перезапуска отказал", func() bool { return s.n("host_failed") == 2 })
 	now, _ := heldOf(s.home, "host")
 	if p := hostPart(k); p.State != "failed" || !strings.Contains(p.Why, "выход Host не подтверждён") || now.Pid != h.Pid || !alive(h.Pid) || s.n("host_start") != 1 {
@@ -189,7 +189,7 @@ func TestLeavingHolderIsAwaitedNotFailed(t *testing.T) {
 	k := s.start()
 	s.until("Host сборки 1 готов", partIs(k, "ready"))
 	old, _ := heldOf(s.home, "host")
-	s.f.ask(map[string]any{"type": "host.restart", "id": "q1"})
+	s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"})
 	s.until("держатель прежнего Host уходит", func() bool { return s.f.saidWith("leave") })
 	gone(t, "прежний Host", old.Pid)
 	if now, _ := heldOf(s.home, "host"); now.Holder != old.Holder || hostPart(k).State != "stopping" || s.n("host_start") != 1 {
@@ -249,7 +249,7 @@ func TestExitFrameConfirmsExitWithoutAskingOS(t *testing.T) {
 		old, _ := heldOf(s.home, "host")
 		silent(old.Pid)
 		release := s.f.gate("leave")
-		s.f.ask(map[string]any{"type": "host.restart", "id": fmt.Sprintf("q%d", i)})
+		s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": fmt.Sprintf("q%d", i)})
 		s.until("держатель прежнего Host отдал выход и стоит перед уборкой записи", func() bool { return leaving() == i })
 		if now, _ := heldOf(s.home, "host"); now.Holder != old.Holder {
 			t.Fatalf("круг %d: записи уходящего держателя нет на диске: %+v", i, now)
