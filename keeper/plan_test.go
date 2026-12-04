@@ -60,7 +60,7 @@ func TestFailedInstallKeepsHostBuildAndRestartRaisesIt(t *testing.T) {
 }
 
 // План без частей — сборка прежнего вида: её исполняет её же Keeper. Этот Keeper подменяет себя файлом Keeper такого плана и выходит;
-// Host не ставит. Файл Keeper в плане тот же, что стоит, — план не исполнен, причина названа.
+// Host не ставит. Файл Keeper в плане тот же, что стоит, — это переход с прежнего Keeper, не отказ; другой файл не встал — причина названа.
 func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 	s := newStand(t)
 	was := []byte("прежний файл")
@@ -73,9 +73,20 @@ func TestPlanWithoutPartsOnlySwapsKeeper(t *testing.T) {
 		return map[string]any{"build": 5, "host": map[string]any{"url": s.f.srv.URL + "/files/host-old", "sha256": sha(s.f.files["host-old"])},
 			"keeper": map[string]any{"url": s.f.srv.URL + "/files/keeper-old", "sha256": sha(keeper)}}
 	}
+	// файл Keeper плана тот же, что стоит: этим планом прежний Keeper поставил этот — переход исполнен, сбоя в журнале флота нет
 	s.f.setPlan(old(was))
 	k := s.startWith(tn)
+	s.until("переход назван", func() bool { return s.line("plan_bridge", "жду план с частями") })
+	// файл Keeper плана другой и не встал (отпечаток не сошёлся) — план не исполнен, причина названа
+	bad := old([]byte("файл не того отпечатка"))
+	bad["keeper"].(map[string]any)["sha256"] = sha([]byte("другой"))
+	s.f.setPlan(bad)
+	s.f.push(map[string]any{"type": "plan.changed"})
 	s.until("план без частей назван", func() bool { return s.line("plan_old", "только планы с частями") })
+	s.until("отказ в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "план без частей") })
+	if s.n("plan_old") != 1 {
+		t.Fatal("переход записан сбоем: " + journalText(s.home))
+	}
 	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || s.f.got("host-old") != 0 {
 		t.Fatal("план без частей исполнен: " + journalText(s.home))
 	}

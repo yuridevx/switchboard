@@ -390,6 +390,12 @@ func (k *Keeper) run(p plan) bool {
 		if k.selfUpdate(p.Build, p.Keeper, func() error { return k.savePlan(p) }) {
 			return true
 		}
+		if p.Keeper.Sha256 != "" && p.Keeper.Sha256 == k.selfSha {
+			// переход: прежний Keeper исполнил этот план и подменил себя этим файлом — план исполнен, отказа нет.
+			// Части поставит план с частями: его этот Keeper спрашивает у флота сам
+			k.note("plan_bridge", "build", p.Build, "why", "план без частей принёс этот файл Keeper — жду план с частями")
+			return false
+		}
 		why := "план без частей: Keeper этой сборки исполняет только планы с частями — части машины не тронуты"
 		k.locked(func() {
 			if k.selfWhy != "" && !k.selfWaits {
