@@ -15,7 +15,7 @@ import os from "node:os";
 import { lacks, local, MACHINES, newTag } from "./harness.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
-import { appendSteps, causes, readSteps, stamp } from "./steps.mjs";
+import { appendSteps, causes, readSteps, sealed, stamp } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -47,7 +47,7 @@ if (only && !LIST.length) throw new Error(`в списке нет проверк
 
 // журнал шагов: строка общей формы на каждый шаг — в файл SB2_STEPS; работа CI сохраняет его при прогоне, читает tools/test/history.mjs
 const STEPS = process.env.SB2_STEPS;
-const journal = { place: place === BOX ? `коробка ${process.platform === "win32" ? "windows" : "linux"}` : `флот ${fleet}`, commit: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_ID) || undefined, bare: prod };
+const journal = { place: place === BOX ? `коробка ${process.platform === "win32" ? "windows" : "linux"}` : `флот ${fleet}`, commit: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_ID) || undefined };
 
 const t00 = Date.now();
 const table = [];
@@ -74,9 +74,9 @@ async function check([title, file, args, env, , laneOf]) {
   const sec = (r.ms / 1000).toFixed(0);
   const why = r.status === 0 ? "" : r.status === null ? " · предел проверки вышел" : " · код " + r.status;
   const block = [`\n== ${title}: ${ok} из ${ok + bad} · ${sec} с${why}`];
-  // журнал прогона открыт всем: на проде в него идут только названия шагов и числа
-  for (const l of lines) block.push(prod ? l.split(" · ")[0] : l.slice(0, 260));
-  if (r.status !== 0 && !prod && (!lines.length || !lines.some((l) => l.startsWith("✗")))) block.push(out.split("\n").slice(-8).join("\n"));
+  // журнал прогона открыт всем: строки идут как есть на любом флоте, секрет пропуска срезан
+  for (const l of lines) block.push(sealed(l).slice(0, 260));
+  if (r.status !== 0 && (!lines.length || !lines.some((l) => l.startsWith("✗")))) block.push(sealed(out.split("\n").slice(-8).join("\n")));
   // процесс снят жёстко — своё проверка убрать не успела: агент находит остатки по метке
   if (r.status === null) block.push(`проверка снята по пределу: её сессии и папки с меткой ${tag} могли остаться на флоте`);
   console.log(block.join("\n"));
