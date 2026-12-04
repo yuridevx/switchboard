@@ -2,9 +2,9 @@
 import { alertsGet, alertsSet, peopleList, pricesGet, pricesSet, type AlertPrefs, type Prices } from "@sb/protocol";
 import { ActionIcon, Button, Group, MultiSelect, NumberInput, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { IconTrash } from "@tabler/icons-react";
-import { useEffect, useState } from "react";
 import { act } from "../../api.ts";
 import { Failed, personWord, useCall } from "../../common.tsx";
+import { Moved, useDraft } from "../../lib/draft.tsx";
 import { useFleet } from "../../store/fleet.ts";
 
 type PriceRow = { model: string; input: number | ""; output: number | ""; cacheRead: number | ""; cacheWrite: number | "" };
@@ -31,21 +31,19 @@ export function Fleetwide() {
   const got = useCall(alertsGet, {});
   const priced = useCall(pricesGet, {});
   const people = useCall(peopleList, {});
-  const [alerts, setAlerts] = useState<AlertPrefs | null>(null);
-  const [prices, setPrices] = useState<PriceRow[] | null>(null);
-  useEffect(() => {
-    if (got.data && !alerts) setAlerts(got.data.set);
-  }, [got.data]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (priced.data && !prices) setPrices(rowsOfPrices(priced.data.prices));
-  }, [priced.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // формы показывают ответ флота из кэша чтений; в черновике — только правки человека
+  const alerts = useDraft<AlertPrefs>(got.data?.set);
+  const prices = useDraft<PriceRow[]>(priced.data && rowsOfPrices(priced.data.prices));
   if (got.error) return <Failed error={got.error} retry={got.refetch} />;
   if (priced.error) return <Failed error={priced.error} retry={priced.refetch} />;
   // значения службы для незаданного: числа знает она, страница своих не держит
   const defaults = got.data?.defaults;
   if (!defaults) return null;
-  const a = alerts ?? {};
-  const rows = prices ?? [];
+  const a = alerts.value ?? {};
+  const rows = prices.value ?? [];
+  const setAlerts = alerts.edit, setPrices = prices.edit;
+  const saveAlerts = async () => { if (await act(alertsSet, alertsToSave(a, defaults), "Оповещения сохранены")) alerts.sent(); };
+  const savePrices = async () => { if (await act(pricesSet, { prices: pricesOfRows(rows) }, "Цены сохранены")) prices.sent(); };
   const setRow = (i: number, p: Partial<PriceRow>) => setPrices(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const admins = (people.data?.people ?? []).filter((p) => p.admin).map((p) => p.name ?? personWord(p.person));
   return (
@@ -60,7 +58,7 @@ export function Fleetwide() {
           <Switch label="Сессия со сбоем" checked={a.failed !== false} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, failed: e.currentTarget.checked ? undefined : false })} />
         </Group>
         <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : `админов: ${admins.join(", ")}`} disabled={!admin || a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
-        {admin && <Button w="fit-content" size="xs" onClick={async () => (await act(alertsSet, alertsToSave(a, defaults), "Оповещения сохранены"))}>Сохранить</Button>}
+        {admin && (alerts.moved ? <Moved take={alerts.drop} keep={() => void saveAlerts()} /> : <Button w="fit-content" size="xs" onClick={() => void saveAlerts()}>Сохранить</Button>)}
       </div>
       <div className="card">
         <Text fw={600}>Цены моделей, $ за миллион токенов</Text>
@@ -82,7 +80,7 @@ export function Fleetwide() {
         {admin && (
           <Group>
             <Button size="xs" variant="default" onClick={() => setPrices([...rows, { model: "", input: "", output: "", cacheRead: "", cacheWrite: "" }])}>Добавить модель</Button>
-            <Button size="xs" onClick={async () => (await act(pricesSet, { prices: pricesOfRows(rows) }, "Цены сохранены"))}>Сохранить</Button>
+            {prices.moved ? <Moved take={prices.drop} keep={() => void savePrices()} /> : <Button size="xs" onClick={() => void savePrices()}>Сохранить</Button>}
           </Group>
         )}
       </div>
