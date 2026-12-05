@@ -1,8 +1,9 @@
 // Worker служб v2: без состояния. Вход /call, сервер MCP и вход OAuth для внешних клиентов, проход сокетов в платформу,
 // вебхук Telegram флота (/telegram/<флот>), адреса с секретом для событий снаружи (/h/<флот>/<секрет>), события приложения GitHub флота (/github/<флот>), сайты флота (свои поддомены: запрос на адрес сайта разбирает модуль сайтов),
 // файлы страницы; получатели очередей — аналитики и сроков часов.
+import { env as bound, waitUntil } from "cloudflare:workers";
 import { errFields, type LogLine, READ_MS, within } from "@sb/protocol";
-import { log, outbound } from "./env.ts";
+import { log, logTo, outbound } from "./env.ts";
 import type { Deps, Env, Module } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
 import { analytics, journal, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, rewrite, site, sites, strategy, telegram } from "./modules/index.ts";
@@ -13,6 +14,14 @@ export { Records } from "./records.ts";
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
 export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs, strategy, rewrite];
 const handlers = handlersOf(MODULES);
+
+// Строки warn и error журнала служб с именем флота — ещё и в историю флота: там их находит запрос журнала. Пишет хозяин истории — аналитика,
+// рядом, без очереди. Строка без флота остаётся в консоли: в истории у неё нет читателя. Запись не держит ответ; не легла — строка в консоли
+// мимо журнала служб (иначе отказ записи писал бы сам себя), повторов нет.
+logTo((l) => {
+  if (l.level === "info" || !l.fleet) return;
+  waitUntil(journal(bound as unknown as Env, outbound, [l]).catch((e: unknown) => console.warn(JSON.stringify({ t: Date.now(), level: "warn", part: "services", msg: "строка журнала служб не легла в историю", ...errFields(e) }))));
+});
 
 const CALL_PREFLIGHT = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "authorization, content-type, x-sb-as", "access-control-max-age": "86400" };
 

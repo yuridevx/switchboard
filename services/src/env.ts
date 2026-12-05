@@ -1,4 +1,4 @@
-import { errFields, logger } from "@sb/protocol";
+import { consoleSink, errFields, logger, type Sink } from "@sb/protocol";
 // Окружение Worker'а служб и то, что получает обработчик модуля.
 import type { PlatformApi } from "@sb/platform";
 import type { Logger, RequestDef, Who } from "@sb/protocol";
@@ -110,5 +110,11 @@ export async function changed(c: { platform: Platform; fleet: string; trace?: st
 /** Исходящий запрос наружу. Сам fetch нельзя хранить полем объекта: рабочая среда отвергает вызов не от глобального объекта. */
 export const outbound: typeof fetch = (input, init) => fetch(input, init);
 
-/** Журнал служб: один на вход и модули. */
-export const log = logger("services");
+/** Журнал служб: один на вход и модули. Каждая строка идёт в консоль Cloudflare; куда ещё — называет сборка Worker'а (logTo): хозяин истории
+ *  флота — модуль аналитики, а окружение модулей о модулях не знает. */
+let also: Sink | undefined;
+export const logTo = (sink: Sink): void => void (also = sink);
+export const log = logger("services", (l) => {
+  consoleSink(l);
+  also?.(l);
+});
