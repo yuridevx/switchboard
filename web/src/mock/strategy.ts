@@ -35,7 +35,8 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   const planOf = (name: string, kind: AccountKind, from?: number, to?: number): PlanAccount => {
     const k = keys.find((x) => x.name === name), end = k?.paid, t = now(), weeks = weeksOf(kind), lead = resets(name, weeks[0]!);
     let pay: number | undefined;
-    if (end && lead) { let reset = next(lead, end + BURN - 1); while (reset <= t) reset += WEEK; pay = reset - BURN; }
+    // кенсел — только у Claude: у остальных видов подписка продлевается сама, «оплачено до» — день продления, окна идут без разрыва
+    if (end && lead && kind === CLAUDE) { let reset = next(lead, end + BURN - 1); while (reset <= t) reset += WEEK; pay = reset - BURN; }
     const far = Math.max(t + 40 * DAY, to ?? 0);
     const lane = (r?: number): PlanWindow[] => {
       if (!r) return [];

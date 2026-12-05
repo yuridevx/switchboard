@@ -4,7 +4,7 @@
 // стоит во времени: потрачено 40 % — залито 40 % длины окна от его начала. Заливка левее линии «сейчас» — недобор, правее — опережение.
 // Переключателя «в плане» нет: на календаре все ресурсы всегда. У ресурса любого вида с записанным платежом на ленте — «кенсел» (час, до которого оплачено), дни без подписки и «платёж». Нажатие на блок — пояснение под календарём.
 // Окна считает служба плана из часа сброса, который называет провайдер; темп — служба ключей: страница их только рисует.
-import { type PlanAccount } from "@sb/protocol";
+import { CLAUDE, type PlanAccount } from "@sb/protocol";
 import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
@@ -30,13 +30,14 @@ const tipWord = (what: string, from: number, to: number, more = "") => `${what}$
 const dayWord = (ms: number) => new Date(ms).toLocaleDateString("ru", { day: "numeric", month: "short" });
 const TELL = "Конец блока — сброс: счётчик обнуляется, непотраченное сгорает. Заливка левее линии «сейчас» — ресурс недобирает, и флот берёт его раньше; залито до конца — сессии ждут сброса.";
 const TELL_CANCEL = "До этого часа подписка оплачена. Кенсел нажат сразу после платежа, поэтому здесь она кончается: последнюю неделю лимита надо выжечь к этому часу.";
+const TELL_RENEW = "Подписка продлевается сама в этот день: ресурс работает дальше без перерыва. День называет последний счёт.";
 const TELL_DARK = "Подписки нет: ресурс не берёт ни одна сессия. Эти дни не оплачиваются.";
 const TELL_PAY = "Оплатить $200 и сразу нажать кенсел. Час стоит за 36 часов до сброса недели: первая неделя нового месяца успевает сгореть целиком, и за месяц выходит шесть недель лимита.";
 const TELL_PAID = "Срок называет счёт из биллинга Claude — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
 const money = (amount: number, currency: string) => (currency === "USD" ? `$${amount}` : `${amount} ${currency}`);
 const TIER = { "5x": "Max 5x", "10x": "Max 20x" };
 
-type Kind = "week" | "cancel" | "dark" | "pay" | "paid";
+type Kind = "week" | "cancel" | "dark" | "pay" | "paid" | "renew";
 type Sel = { account: string; kind: Kind; from: number; to: number; word?: string };
 /** rank — место ресурса в очереди траты своего вида: первого берёт новая сессия. */
 type Row = { c: Column; p?: PlanAccount; rank?: number };
@@ -65,11 +66,11 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
   const seen = now >= from && now < to;
   /** Окна одной полосы на отрезке. */
   const lane = (c: Column, p: PlanAccount | undefined, b: Bar, i: number, rank?: number) => {
-    const who = short(c.name), on = true, used = b.row?.used ?? 0, pace = b.row?.pace;
+    const who = short(c.name), used = b.row?.used ?? 0, pace = b.row?.pace;
     return (p?.lanes?.find((l) => l.name === b.name)?.windows ?? []).filter((w) => w.to > from && w.from < to).map((w) => {
       const a = Math.max(w.from, from), z = Math.min(w.to, to), len = w.to - w.from, wide = z - a;
       // подписка кончилась — идущего окна нет: окна после платежа — прогноз
-      const live = w.from <= now && w.to > now && !(on && p?.paid !== undefined && p.paid <= now);
+      const live = w.from <= now && w.to > now && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
       const wait = live && used >= 1;
       // заливка и черта темпа стоят во времени окна; видна их часть внутри отрезка
       const cut = (t: number) => (Math.max(a, Math.min(z, t)) - a) / wide;
@@ -99,14 +100,14 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           </span>
         </div>
         {rows.map(({ c, p, rank }) => {
-          const who = short(c.name), on = true, bars = barsOf(c);
+          const who = short(c.name), on = true, bars = barsOf(c), cancel = c.kind === CLAUDE;
           return (
             <div key={c.name} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind} >
               <span className="cal-name">
                 <span className="cal-who">
                   <b className="trunc" title={c.name}>{who}</b>
-                  {on && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${p?.paid ? (p.paid <= now ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
-                    onClick={() => pick({ account: c.name, kind: "paid", from: 0, to: p?.paid ?? 0 })}>{p?.paid ? (p.paid <= now ? "кончилась " : "до ") + dayWord(p.paid) : "нужен срок"}</i>}
+                  {on && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${p?.paid ? (cancel && p.paid <= now ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
+                    onClick={() => pick({ account: c.name, kind: "paid", from: 0, to: p?.paid ?? 0 })}>{p?.paid ? (cancel ? (p.paid <= now ? "кончилась " : "до ") : "продление ") + dayWord(p.paid) : "нужен срок"}</i>}
                 </span>
                 <span className="cal-words">{bars.map((b) => <i key={b.name} data-ch={b.ch}>{b.word}</i>)}</span>
               </span>
@@ -118,7 +119,12 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                   return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-span="dark" className={`gl-dark${picked(c.name, p.paid, "dark") ? " sel" : ""}`} style={{ left: pct(x(a)), width: pct(x(z) - x(a)) }}
                     onClick={() => pick({ account: c.name, kind: "dark", from: p.paid!, to: p.pay! })} />;
                 })()}
-                {on && p?.paid !== undefined && p.paid > from && p.paid < to && (() => {
+                {on && !cancel && p?.paid !== undefined && p.paid > from && p.paid < to && (() => {
+                  const word = `${who} · продление подписки\n${whenWord(p.paid)}`;
+                  return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="renew" className={`gl-mark pay${picked(c.name, p.paid, "renew") ? " sel" : ""}`} style={{ left: pct(x(p.paid)) }}
+                    onClick={() => pick({ account: c.name, kind: "renew", from: p.paid!, to: p.paid! })}><b>$</b></i>;
+                })()}
+                {on && cancel && p?.paid !== undefined && p.paid > from && p.paid < to && (() => {
                   const word = `${who} · кенсел: оплачено до ${whenWord(p.paid)}`;
                   return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="cancel" className={`gl-mark cancel${picked(c.name, p.paid, "cancel") ? " sel" : ""}`} style={{ left: pct(x(p.paid)) }}
                     onClick={() => pick({ account: c.name, kind: "cancel", from: p.paid!, to: p.paid! })}><b>✕</b></i>;
@@ -145,6 +151,8 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           </>
         ) : sel?.kind === "cancel" ? (
           <><b>{short(sel.account)} · кенсел</b><span className="cal-info-when">оплачено до {whenWord(sel.to)}{sel.to > now ? ` · через ${leftWord(sel.to, now)}` : ""}</span><span>{TELL_CANCEL}</span></>
+        ) : sel?.kind === "renew" ? (
+          <><b>{short(sel.account)} · продление подписки</b><span className="cal-info-when">{whenWord(sel.to)}{sel.to > now ? ` · через ${leftWord(sel.to, now)}` : ""}</span><span>{TELL_RENEW}</span></>
         ) : sel?.kind === "dark" ? (
           <><b>{short(sel.account)} · нет подписки</b><span className="cal-info-when">{whenWord(sel.from)} — {whenWord(sel.to)} · {spanWord(sel.from, sel.to)}</span><span>{TELL_DARK}</span></>
         ) : sel?.kind === "pay" ? (
