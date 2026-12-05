@@ -124,17 +124,17 @@ describe("ядро Host", () => {
 
   it("ошибка обработчика — module_failed и строка журнала", async () => {
     const m: Module = {
-      name: "host-shell",
+      name: "host-machine",
       requests: {
-        "shell.info"() {
+        "machine.dirs"() {
           throw new Error("сломалось");
         },
       },
     };
     st = await stand({ modules: [m] });
-    const bad = await st.request("shell.info", { to: "@laptop" });
+    const bad = await st.request("machine.dirs", { to: "@laptop" });
     expect(bad).toMatchObject({ ok: false, error: "module_failed" });
-    expect(st.journal().some((l) => l.level === "error" && l.word === "module_failed" && l.module === "host-shell")).toBe(true);
+    expect(st.journal().some((l) => l.level === "error" && l.word === "module_failed" && l.module === "host-machine")).toBe(true);
   });
 
   it("запрос неизвестного имени — unknown_request; негодный ввод — bad_input; чужая сессия — not_found", async () => {
