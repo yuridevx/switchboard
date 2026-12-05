@@ -54,7 +54,7 @@ export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { nam
 
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
   /** к каким аккаунтам подключены проекты: «Исследования» — к аккаунту work, остальные берут любой */
-  const routes: Array<{ project: string; accounts: string[]; strategy?: boolean }> = [{ project: "research", accounts: ["work@example.com"] }];
+  const routes: Array<{ project: string; accounts: string[]; strategy?: boolean }> = [{ project: "research", accounts: ["work@example.com", "yuri.o@example.com"] }, { project: "site", accounts: ["yuri@example.com", "night@example.com", "anya@example.com", "work@example.com", "yuri.g@example.com"] }, { project: "sb", accounts: ["yuri@example.com", "ops@example.com", "lab@example.com", "yuri.o@example.com", "team.o@example.com", "yuri.g@example.com", "lab.g@example.com"] }];
   const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
@@ -128,7 +128,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
 
     /* аккаунты и ключи */
     "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}) }),
-    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.strategy) routes.push({ project: f.project, accounts: [], strategy: true }); else if (f.accounts.length) routes.push(f); return {}; },
+    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.accounts.length) routes.push({ project: f.project, accounts: f.accounts }); return {}; },
     "keys.order": (f) => ((c.spend.order = f.names), {}),
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
@@ -155,7 +155,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         else keys.push(next);
         const live = Object.values(sessions).filter((s) => s.spec.key === kind && s.account && s.state !== "stopped" && s.state !== "failed");
         const chOf = (s: (typeof live)[number]) => channelOf(s.spec.model, kind);
-        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return x?.protocol === kind && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!r || (r.strategy ? !!x.strategy : r.accounts.includes(name))); };
+        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return x?.protocol === kind && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!r || !r.accounts.some((n) => keys.find((y) => y.name === n)?.protocol === kind) || r.accounts.includes(name)); };
         const word = CHANNEL_WORD;
         for (const ch of chans) {
           const set = f.channels?.[ch];

@@ -1,6 +1,6 @@
 // Аккаунты на экране флота: аккаунт — ключ флота вида claude или gemini (подписка, которую флот делит между сессиями);
 // его числа — общие для флота, их отдаёт машина, которую спросил экран. Каналы вида и окна канала — таблицы договора.
-import { isAccount, KIND_CHANNELS, WINDOWS, type Account, type AccountKind, type Channel, type ChannelUse, type KeyRow } from "@sb/protocol";
+import { CHANNEL_WORD, isAccount, KIND_CHANNELS, WINDOWS, type Account, type AccountKind, type Channel, type ChannelUse, type KeyRow } from "@sb/protocol";
 
 export type LimitRow = Account["limits"][number];
 /** Столбец аккаунта: один на флот. */
@@ -40,13 +40,27 @@ export function metersOf(c: Pick<Column, "kind" | "limits">): Meter[] {
   });
 }
 
+/** Полоса ресурса — одно окно, которое тратится, у любого вида: имя для людей, числа окна (у недели — срок и черта темпа), пять часов этой полосы
+ *  и канал, чьи сессии её тратят: его рычаг стоит в строке полосы. Полосы вида — из таблиц договора: свой потолок канала (окно Fable) — своя полоса,
+ *  неделя — своя; у вида, где у канала своя неделя (Antigravity), полоса на канал. */
+export type Bar = { name: string; word: string; row?: LimitRow; five?: LimitRow; ch: Channel };
+export function barsOf(c: Pick<Column, "kind" | "limits">): Bar[] {
+  const find = (name: string) => c.limits.find((l) => l.name === name);
+  const chans = KIND_CHANNELS[c.kind], weeks = [...new Set(chans.map((ch) => WINDOWS[ch].week))];
+  const caps = chans.filter((ch) => WINDOWS[ch].cap).map((ch): Bar => ({ name: WINDOWS[ch].cap!.name, word: CHANNEL_WORD[ch], row: find(WINDOWS[ch].cap!.name), ch }));
+  return [...caps, ...weeks.map((name): Bar => {
+    const mine = chans.filter((ch) => WINDOWS[ch].week === name), ch = mine.find((x) => !WINDOWS[x].cap) ?? mine[0]!;
+    return { name, word: weeks.length === 1 ? "Неделя" : CHANNEL_WORD[ch], row: find(name), five: find(WINDOWS[ch].five), ch };
+  })];
+}
+
 export const WARN = 0.7, BAD = 0.9;
 export const limitTone = (used: number): "teal" | "orange" | "red" => (used > BAD ? "red" : used > WARN ? "orange" : "teal");
 
 /** Вид аккаунта словом — заголовок его секции. */
-export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", gemini: "Gemini" };
+export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
 /** Вход не принят, а причины служба не назвала. */
-const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", gemini: "Google не принял вход" };
+const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", chatgpt: "ChatGPT не принял вход", gemini: "Google не принял вход" };
 
 /** Строки экрана аккаунтов: по ключу флота на аккаунт любого вида; числа, годность и порядок — от службы ключей; негодный вход — в конце. */
 export function columns(keys: KeyRow[], accounts: Account[]): Column[] {

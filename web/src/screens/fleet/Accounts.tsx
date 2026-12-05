@@ -12,9 +12,9 @@ import { useState } from "react";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { columns, type Column } from "../../lib/accounts.ts";
-import { ClaudePools, useIcon, type Patch } from "./ClaudePools.tsx";
+import { Resources, useIcon, type Patch } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
-import { PlanPage } from "./PlanPage.tsx";
+import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
@@ -175,7 +175,12 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   // числа аккаунта — общие для флота: их отдаёт служба ключей
   const list = useCall(accountList, {});
   const people = useCall(peopleList, {});
-  const strategy = useCall(strategyGet, part === "plan" ? {} : null);
+  // отрезок плана: масштаб и сдвиг от сегодня; окна на отрезок считает служба плана
+  const [view, setView] = useState<{ scale: Scale; shift: number }>({ scale: "week", shift: 0 });
+  const strategy = useCall(strategyGet, part === "plan" ? spanOf(view.scale, view.shift) : null);
+  // при листании строки остаются на месте: пока идёт запрос отрезка, календарь рисует прежний ответ
+  const [plans, setPlans] = useState(strategy.data?.accounts ?? []);
+  if (strategy.data && strategy.data.accounts !== plans) setPlans(strategy.data.accounts);
   const failed = keys.error ?? list.error ?? strategy.error;
   // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от службы: ручной либо по лестнице выбора
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
@@ -220,7 +225,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       {failed ? <Failed error={failed} retry={() => void Promise.all([keys.refetch(), list.refetch(), strategy.refetch()])} /> : null}
       {part === "history" && <div className="card" data-card="history"><Moves /></div>}
       {part === "accounts" && <>
-        <ClaudePools cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} manual={manual} onSave={(c, patch) => void save(c, patch)}
+        <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} manual={manual} onSave={(c, patch) => void save(c, patch)}
           actions={<>
             <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
             {admin && <Tooltip label="Добавить аккаунт Claude"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
@@ -232,7 +237,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
         {keys.data && !cols.length && <Text size="sm" className="muted">Аккаунтов нет</Text>}
         <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.email ? `Токен ${form.email}` : "Новый аккаунт Claude"}>{form && <TokenForm email={form.email} onDone={() => (setForm(null), void refresh())} />}</Page>
       </>}
-      {part === "plan" && <PlanPage cols={cols.filter((c) => c.kind === CLAUDE)} plans={strategy.data?.accounts ?? []} admin={admin}
+      {part === "plan" && <PlanPage cols={cols} plans={plans} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
         onPlan={async (c, on) => (await act(strategySet, { account: c.name, on })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))}
         onBill={(file) => void bill(file)}
         onPaid={async (c, since) => (await act(strategySet, { account: c.name, on: true, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}

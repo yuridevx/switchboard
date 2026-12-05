@@ -3,7 +3,7 @@ import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
   type CallReply,
-  CLAUDE, GEMINI, GEMINI_CHANNELS, KIND_CHANNELS, KINDS, WINDOWS, channelOf, isAccount, type AccountKind, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KIND_CHANNELS, KINDS, WINDOWS, channelOf, isAccount, type AccountKind, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -302,7 +302,13 @@ export function createMock(o: MockOptions = {}) {
     { name: "lab.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.07, 2.1, 0.12, 210], "3p": [0.63, 2.1, 1, 48] }) },
     { name: "ops.g@example.com", kind: GEMINI, ok: false, why: "Google отозвал вход: invalid_grant", limits: [] },
   ];
-  for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })));
+  /** Аккаунты ChatGPT: один канал — модели GPT; неделя и пять часов, как их называют заголовки ответа бэкенда подписки. */
+  const cLim = (week: number, days: number, five: number, min: number): Account["limits"] => [{ name: WINDOWS.codex.week, used: week, resets: T + days * DAY, at: T - 4 * MIN }, { name: WINDOWS.codex.five, used: five, resets: T + min * MIN, at: T - 4 * MIN }];
+  const cAccounts: Account[] = [
+    { name: "yuri.o@example.com", kind: CHATGPT, ok: true, limits: cLim(0.58, 2.6, 0.34, 170) },
+    { name: "team.o@example.com", kind: CHATGPT, ok: true, limits: cLim(0.12, 5.1, 1, 64) },
+  ];
+  for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })), ...cAccounts.map((a) => ({ ...a })));
   /** Каталоги провайдеров: служба ключей спрашивает провайдера на каждый запрос списка и копии не держит. */
   const W = (id: string, window: number) => ({ id, window });
   const catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }> = {
@@ -340,6 +346,7 @@ export function createMock(o: MockOptions = {}) {
   // сессии на провайдере: аккаунта Claude у них нет
   for (const [c, model] of [["audit@server", "glm-5.3"], ["crawler@base2", "deepseek-v4"]] as const) if (sessions[c]) { sessions[c]!.spec = { ...sessions[c]!.spec, key: "orca", model }; delete sessions[c]!.account; }
   // сессии на Antigravity: аккаунт выбирает машина, как у Claude; канал — по модели: две на моделях Gemini, одна на модели Claude
+  for (const [c, account] of [["wing@laptop", "yuri.o@example.com"]] as const) if (sessions[c]) Object.assign(sessions[c]!, { spec: { ...sessions[c]!.spec, key: CHATGPT, model: "gpt-6.2-astra" }, account });
   for (const [c, model, account] of [["shots-diff@laptop", "gemini-4-neon-high", "yuri.g@example.com"], ["ingest-check@server", "gemini-4-hydrogen", "yuri.g@example.com"], ["header-css@laptop", "claude-sonnet-5-5-high", "lab.g@example.com"]] as const) if (sessions[c]) Object.assign(sessions[c]!, { spec: { ...sessions[c]!.spec, key: GEMINI, model }, account });
   // каталоги собраны: занятое в контексте — доля окна модели каждой сессии
   windowOf = (spec) => catalogs[spec.key ?? CLAUDE]?.models.find((m) => m.id === (spec.model ?? ""))?.window ?? WINDOW;
@@ -397,6 +404,7 @@ export function createMock(o: MockOptions = {}) {
   const keys: KeyRow[] = [
     claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3), claudeKey("anya@example.com", 200), ...MORE.map((n, k) => claudeKey(`${n}@example.com`, 5 + k * 9)),
     ...gAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: GEMINI, at: T - (4 + i * 3) * DAY, tail: "…" + a.name.slice(0, 2) + "Gx", channels: { gemini: { mode: i === 0 ? "first" : "auto" }, "3p": { mode: "auto" } } })),
+    ...cAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: CHATGPT, at: T - (9 + i * 5) * DAY, tail: "…" + a.name.slice(0, 2) + "Ox", channels: { codex: { mode: "auto" } } })),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
     { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
@@ -913,7 +921,7 @@ export function createMock(o: MockOptions = {}) {
     "account.list": () => {
       const all = Object.values(accounts).flat();
       /** канал, по которому мок ставит строки вида в порядок траты */
-      const LEAD: Record<AccountKind, Channel> = { claude: "other", gemini: "gemini" };
+      const LEAD: Record<AccountKind, Channel> = { claude: "other", chatgpt: "codex", gemini: "gemini" };
       return {
         accounts: keys.filter((k) => isAccount(k.protocol) && all.some((a) => a.name === k.name)).map((k) => {
           const kind = k.protocol as AccountKind;

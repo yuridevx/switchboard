@@ -48,8 +48,8 @@ export function Find() {
       ...Object.values(picture.machines).map((m) => ({ id: "m:" + m.name, label: `Машина ${m.name}`, about: m.online ? `на связи · сборка ${m.build ?? "—"}` : "без связи", words: [m.name], run: to(`/machine/${m.name}`) })),
       ...[...NAV, ...REST].map(([path, word]) => ({ id: "n:" + path, label: word, about: "Раздел", words: [], run: to(path) })),
       { id: "a:deploy", label: "Выпуски: назначить или откатить сборку", words: [], run: to("/fleet/releases") },
-      { id: "a:accounts", label: "Аккаунты: режимы каналов и порядок траты", words: [], run: to("/fleet/accounts") },
-      { id: "a:plan", label: "План подписок Claude: счета и шаги", words: [], run: to("/fleet/plan") },
+      { id: "a:accounts", label: "Ресурсы: полосы, режимы каналов и проекты", words: [], run: to("/fleet/accounts") },
+      { id: "a:plan", label: "План ресурсов: неделя, сбросы и платежи", words: [], run: to("/fleet/plan") },
       { id: "a:people", label: "Люди и проекты: дать доступ", words: [], run: to("/settings/people") },
       { id: "a:passes", label: "Пропуска: отозвать устройство", words: [], run: to("/settings/passes") },
       { id: "a:alerts", label: "Уведомления на этом устройстве", words: [], run: to("/settings/alerts") },
@@ -88,7 +88,7 @@ export function More() {
   const lamp = LAMP[picture.link] ?? "failed";
   return (
     <RoutePage title="Ещё">
-      {NAV.filter(([to]) => to !== "/work" && to !== "/docs").map(([to, word, I]) => <NavLink key={to} to={to} className="row morerow"><I size={20} stroke={1.6} /><span>{word}</span></NavLink>)}
+      {NAV.filter(([to]) => to !== "/work" && to !== "/docs" && to !== "/fleet").map(([to, word, I]) => <NavLink key={to} to={to} className="row morerow"><I size={20} stroke={1.6} /><span>{word}</span></NavLink>)}
       <NavLink to="/find" className="row morerow"><IconSearch size={20} stroke={1.6} /><span>Найти</span></NavLink>
       <button type="button" className="row morerow" onClick={() => setColorScheme(colorScheme === "dark" ? "light" : "dark")}>{colorScheme === "dark" ? <IconSun size={20} stroke={1.6} /> : <IconMoon size={20} stroke={1.6} />}<span>{colorScheme === "dark" ? "Светлая тема" : "Тёмная тема"}</span></button>
       <div className="row morerow" style={{ cursor: "default" }}><span className={`lamp ${lamp}`} style={{ marginTop: 0, justifySelf: "center" }} /><span>{personWord(picture.you?.person ?? "")} · {linkWord(picture.link)}</span></div>

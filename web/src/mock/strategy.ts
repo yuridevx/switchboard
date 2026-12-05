@@ -1,6 +1,6 @@
 // Мок плана подписок: аккаунты Claude по договору strategy.*. Как у службы: в плане — отметка в записи ключа и час, до которого оплачена подписка;
 // окна — недели лимита от часа сброса, который у аккаунта называет машина; последнюю режет конец оплаты, за ним — дни без подписки и час платежа.
-import { CLAUDE, Refusal, type Bill, type LogRow, type PlanAccount, type PlanWindow } from "@sb/protocol";
+import { CLAUDE, isAccount, KIND_CHANNELS, WINDOWS, Refusal, type AccountKind, type PlanLane, type Bill, type LogRow, type PlanAccount, type PlanWindow } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
@@ -18,7 +18,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     if (k) k.strategy = true;
   }
   /** Час сброса недели аккаунта — самый свежий из названных машинами. */
-  const resets = (name: string) => Object.values(accounts).flat().filter((a) => a.name === name).flatMap((a) => a.limits).filter((l) => l.name === "seven_day" && l.resets)
+  const resets = (name: string, win = "seven_day") => Object.values(accounts).flat().filter((a) => a.name === name).flatMap((a) => a.limits).filter((l) => l.name === win && l.resets)
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]?.resets;
   /** до какого часа оплачено — в записи ключа, как у службы: у каждого своя фаза цикла; у lab платёж не записан; у ops подписка кончилась давно */
   LED.forEach((n, i) => {
@@ -31,14 +31,26 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   const bills = new Map<string, Bill>();
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
   keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: 200, currency: "USD", issued: day(k.paid - 31 * DAY) }); });
-  const planOf = (name: string): PlanAccount => ({ ...layout(name), ...(bills.get(name) ? { bill: bills.get(name)! } : {}) });
-  const layout = (name: string): PlanAccount => {
+  /** Полосы ресурса на отрезке: окна — недели от часа сброса полосы; у аккаунта в плане неделю режет конец оплаты, за ним — дни без подписки до платежа. */
+  const planOf = (name: string, kind: AccountKind, from?: number, to?: number): PlanAccount => {
+    const base = layout(name, from, to), cut = (ws: PlanWindow[]) => ws;
+    const names = kind === CLAUDE ? [WINDOWS.fable.cap!.name, WINDOWS.fable.week] : [...new Set(KIND_CHANNELS[kind].map((ch) => WINDOWS[ch].week))];
+    const lanes: PlanLane[] = names.map((n) => ({ name: n, windows: kind === CLAUDE ? cut(base.windows) : grid(resets(name, n), from, to) }));
+    return { ...base, kind, lanes, ...(bills.get(name) ? { bill: bills.get(name)! } : {}) };
+  };
+  const grid = (r: number | undefined, from = now() - WEEK, to = now() + 5 * WEEK): PlanWindow[] => {
+    if (!r) return [];
+    const out: PlanWindow[] = [];
+    for (let a = r + Math.floor((from - r) / WEEK) * WEEK; a < to; a += WEEK) out.push({ from: a, to: a + WEEK });
+    return out;
+  };
+  const layout = (name: string, from?: number, to?: number): PlanAccount => {
     const k = keys.find((x) => x.name === name), on = !!k?.strategy, r = resets(name), end = on ? k?.paid : undefined, t = now();
     if (!r) return { account: name, on, windows: [], ...(end ? { paid: end } : {}) };
     const next = (at: number) => r + (Math.floor((at - r) / WEEK) + 1) * WEEK;
     const lay = (from: number, to: number) => { const out: PlanWindow[] = []; for (let a = from; a < to; ) { const b = Math.min(next(a), to); out.push({ from: a, to: b }); a = b; } return out; };
-    const far = t + 40 * DAY, back = next(t) - 2 * WEEK;
-    if (!end) return { account: name, on, windows: lay(back, back + 7 * WEEK) };
+    const far = Math.max(t + 40 * DAY, to ?? 0), back = Math.min(next(t) - 2 * WEEK, from === undefined ? Infinity : next(from) - WEEK);
+    if (!end) return { account: name, on, windows: lay(back, far) };
     // платёж — за BURN до первого сброса недели после конца оплаты, который ещё не прошёл
     let reset = next(end + BURN - 1);
     while (reset <= t) reset += WEEK;
@@ -47,7 +59,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   };
 
   return {
-    "strategy.get": () => ({ accounts: keys.filter((k) => k.protocol === CLAUDE).map((k) => planOf(k.name)) }),
+    "strategy.get": (f) => ({ accounts: keys.filter((k) => isAccount(k.protocol)).map((k) => planOf(k.name, k.protocol as AccountKind, f?.from, f?.to)) }),
     "strategy.set": (f) => {
       const who = String(f.account).split("@")[0];
       const k = keys.find((x) => x.name === f.account && x.protocol === CLAUDE);
