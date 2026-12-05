@@ -93,10 +93,11 @@ async function teardown() {
   for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
   model?.close();
   githubApi?.close();
+  if (shared) github.share(shared, false);
   telegramApi?.close();
 }
 
-let model, githubApi, telegramApi, human;
+let model, githubApi, telegramApi, human, shared;
 async function up() {
   buildPage(root);
   say("страница собрана");
@@ -152,6 +153,8 @@ async function up() {
   // в том же репозитории — определения фабрик двух проектов коробки: в корне — его применяет проверка «правила входа», в папке кусочка — «очередь поста»
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
   const gitconfig = github.seed(state, { "factory.json": JSON.stringify(definition(defs), null, 2), [`${queue.FOLDER}/factory.json`]: JSON.stringify(queue.definition(defs), null, 2), [`${queue.FOLDER_ONE}/factory.json`]: JSON.stringify(queue.definition(defs, 1), null, 2), [`${docs.FOLDER}/factory.json`]: JSON.stringify(docs.definition(defs), null, 2), [`${checks.FOLDER}/factory.json`]: JSON.stringify(checks.definition(defs), null, 2) });
+  // машина из keeper install — служба ОС: подмену адреса она берёт из настроек git пользователя
+  if (process.env.SB2_INSTALL === "1") github.share((shared = gitconfig));
   await call("github.setup", { code: "box" }, admin);
   await call("repos.set", { repos: [github.REPO] }, admin);
   // сборка идёт в каталог флота тем же шагом, которым её доводит выкладка; машины ставит и держит служба машины из этой сборки
