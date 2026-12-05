@@ -9,7 +9,7 @@
 | `protocol/` | `@sb/protocol`: конверт кадра, адреса, пропуск `флот:номер:секрет`, договор-код (`request`, `frame`, схемы zod), журнал одной формы, общий клиент (`createApi`, `httpTransport`, `socketLink`) | `cd protocol && npx vitest run` |
 | `platform/` | Worker `sb2-platform`: объект флота (люди, пропуска, проекты, картина, сокеты страниц) и объект машины (сокеты Host, Keeper, зрителей; доставка кадров). Вход привязки для служб — `platform/src/contract.ts` | vitest в пуле Workers |
 | `services/` | Worker `sb2-services` без состояния: вход `POST /call`, сервер MCP `/mcp`, файлы страницы, проход сокетов `/f/*` и `/m/*` в платформу; модули `src/modules/<имя>/`; записи модуля — объект `Records` на модуль и флот (архив — на машину); файлы — R2 | vitest в пуле Workers |
-| `host/` | Node + Claude Agent SDK: ядро (сессии, документ, связь, хранилище) и модули chat, files, accounts, profiles, points, proxy, shell, work, docs, machine | vitest со стендом (поддельные SDK, связь, держатели) |
+| `host/` | Node + Claude Agent SDK: ядро (сессии, документ, связь, хранилище) и модули chat, files, accounts, profiles, points, proxy, work, docs, machine | vitest со стендом (поддельные SDK, связь, держатели) |
 | `keeper/` | Go: служба ОС, держит Host и себя, держатели процессов | `go test` |
 | `web/` | React 19 + Mantine 9 + Vite: одна страница, две раскладки; мок флота для прототипа | vitest + снимки `npm run shots` |
 | `tools/` | гейт импортов, раннер проверки частей, выкладка одной командой, живая проверка флота одним списком | `node tools/test/run.mjs tools` |

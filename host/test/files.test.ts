@@ -1,14 +1,12 @@
 // Эталоны машины (дизайн «Файлы сессии», 5–14, 23, 24): номер эталона — номер теста. Хранилище — локальный сервер, служба файлов — подделка стенда.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as files } from "../src/modules/files/files.ts";
-import { make as shell } from "../src/modules/shell/shell.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { signal, stand, until, type Stand } from "../stand/index.ts";
 
@@ -93,28 +91,6 @@ describe("файлы: сессия отправляет файл", () => {
     expect(journal("file_send")).toMatchObject([{ callsign: CS, name: "a.svg", hash: sha(svg), size: svg.length, title: "График" }]);
     // путь — и полный: тот же файл, то же содержимое
     expect((await st.request("file.send", { to: CS, path: join(st.dir, "out", "a.svg") }, CS)).result).toMatchObject({ hash: sha(svg) });
-  });
-
-  it("путь «~/x» в file.send и в shell.run — одна папка: правило домашней папки у обоих одно, от ядра", async () => {
-    st = await stand({ modules: [chat(), files(), shell({ root: mkdtempSync(join(tmpdir(), "sb2-shell-")) })] });
-    const store = await storage(st);
-    await st.open("site");
-    // домашняя папка на время теста — своя: os.homedir читает её из окружения при каждом вызове
-    const key = process.platform === "win32" ? "USERPROFILE" : "HOME";
-    const was = process.env[key];
-    process.env[key] = join(st.dir, "home");
-    try {
-      write(st.dir, "home/x/a.txt", "из домашней");
-      // в папке сессии лежит своя x/a.txt: «~/x» — не она
-      write(st.dir, "x/a.txt", "из папки сессии");
-      expect((await st.request("file.send", { to: CS, path: "~/x/a.txt" }, CS)).result).toMatchObject({ hash: sha("из домашней") });
-      expect(store.blobs.has(sha("из папки сессии"))).toBe(false);
-      const run = await st.request("shell.run", { to: "@laptop", shell: "node", script: 'import("node:fs").then((fs) => console.log(fs.readFileSync("a.txt", "utf8")))', cwd: "~/x", wait: 20 });
-      expect(run.result).toMatchObject({ state: "done", out: expect.stringContaining("из домашней") });
-    } finally {
-      if (was === undefined) delete process.env[key];
-      else process.env[key] = was;
-    }
   });
 
   it("эталон 6 · то же содержимое второй раз — загрузки нет", async () => {

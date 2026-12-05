@@ -5,12 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
-import { make as shell } from "../src/modules/shell/shell.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -21,7 +19,6 @@ afterEach(async () => {
 
 const CS = "site@laptop";
 const row = (cs: string) => st!.link.rows(cs).at(-1)!.row as any;
-const shellRoot = () => mkdtempSync(join(tmpdir(), "sb2-shell-"));
 
 describe("план v2: машина", () => {
   it("machine.dirs: путь не от ~ и не полный — отказ bad_dir", async () => {
@@ -43,41 +40,6 @@ describe("план v2: машина", () => {
     expect(two.lines).toHaveLength(2);
     expect(two.lines.every((l) => l.t < one.lines.at(-1)!.t)).toBe(true);
   });
-});
-
-describe("план v2: запуски оболочки", () => {
-  it("shell.kill: запуска с таким номером нет — отказ no_run", async () => {
-    st = await stand({ modules: [shell({ root: shellRoot() })] });
-    expect(await st.request("shell.kill", { to: "@laptop", run: "нет" })).toMatchObject({ ok: false, error: "no_run" });
-  });
-
-  it("shell.run: оболочки нет на машине — no_shell; папки нет — bad_dir; запуск не начат", async () => {
-    st = await stand({ modules: [shell({ root: shellRoot() })] });
-    expect(await st.request("shell.run", { to: "@laptop", shell: "zsh-нет", script: "echo 1" })).toMatchObject({ ok: false });
-    expect(await st.request("shell.run", { to: "@laptop", shell: "node", script: "1", cwd: join(st.dir, "нет-такой") })).toMatchObject({ ok: false, error: "bad_dir" });
-  });
-
-  // устав: graceful shutdown — «доводит или отдаёт текущее»
-  it("остановка Host: идущий запуск снят, ждущий его получает снимок killed", async () => {
-    st = await stand({ modules: [shell({ root: shellRoot() })] });
-    const started = (await st.request("shell.run", { to: "@laptop", shell: "node", script: "setTimeout(() => {}, 60000)" })).result as { run: string };
-    // запрос ждёт с того же шага: обработчик вызван сразу
-    const waiting = st.request("shell.wait", { to: "@laptop", run: started.run, wait: 60 });
-    void st.kernel.shutdown("SIGTERM");
-    expect((await waiting).result).toMatchObject({ state: "killed" });
-  }, 40_000);
-
-  // чьё: код — замысел в shell.ts: «сессия пустила запуск и не дождалась — конец придёт ей сообщением».
-  // Находка (fails.md): флаг «дождалась» ставится после конца запуска, и сообщение уходит и дождавшейся сессии. После починки снять .fails.
-  it("сессия дождалась конца своего запуска — сообщение «Запуск кончился» ей не уходит", async () => {
-    st = await stand({ modules: [chat(), shell({ root: shellRoot() })] });
-    await st.open("site");
-    const started = (await st.request("shell.run", { to: "@laptop", shell: "node", script: "setTimeout(() => {}, 300)" }, CS)).result as { run: string };
-    expect((await st.request("shell.wait", { to: "@laptop", run: started.run, wait: 20 }, CS)).result).toMatchObject({ state: "done" });
-    // весть о конце запуска решается в конце запуска и встаёт во ввод сессии в том же шаге: метка ввода пришла — вести нет
-    await st.settle(CS);
-    expect(st.proc(CS).inputs.some((i) => String(i.message.content).includes("кончился"))).toBe(false);
-  }, 40_000);
 });
 
 describe("план v2: кусочки", () => {
