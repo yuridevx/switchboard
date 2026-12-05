@@ -211,7 +211,7 @@ describe("фабрика: правила входа", () => {
     const opened = sent(s, "session.open").length;
     expect((await dues(s)).counters! - Date.now()).toBeGreaterThan(9.9 * 60_000);
     for (let i = 0; i < 6; i++) await ring(s, "counters");
-    expect(sent(s, "shell.run").map((f) => [f.to, f.from, f.shell, f.script, f.timeout])).toEqual(Array(6).fill(["@laptop", ".factory", "bash", "node checks/counters.mjs", 60]));
+    expect(sent(s, "shell.run").map((f) => [f.to, f.from, f.shell, f.script, f.timeout])).toEqual(Array(6).fill([".keeper@laptop", ".factory", "bash", "node checks/counters.mjs", 60]));
     expect(await tickets(s)).toEqual([]);
     expect(gives(s)).toHaveLength(0);
     expect(sent(s, "session.open")).toHaveLength(opened);

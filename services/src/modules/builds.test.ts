@@ -177,15 +177,35 @@ describe("выпуски: части и программы", () => {
     expect(plan.programs!.map((p) => p.name)).toEqual(["node", "claude"]);
   });
 
-  it("macOS: файл Keeper — под Apple Silicon; в плане один Keeper, программ нет", async () => {
+  // источник: дизайн «Машина для скриптов», слово владельца 5 дек. — вид машины хранит флот, каталог спрашивает его при каждом вопросе о плане
+  it("машина для скриптов: в плане один Keeper её системы, программ нет — на любой ОС; вид снят у флота — следующий план несёт все части", async () => {
     const s = stand();
     const mac = { name: "keeper-darwin-arm64", sha256: sha("d"), size: 25, print: "k1", build: 500 };
     await put(s, { build: 500, files: [...parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), mac], programs: PROGRAMS });
     await s.ask("builds.deploy", { build: 500 });
     expect((await s.ask("builds.keeper", { os: "darwin" }, "kanya1")).result).toMatchObject({ build: 500, file: "keeper-darwin-arm64", sha256: sha("d") });
-    const plan = (await s.ask("builds.plan", { os: "darwin", arch: "arm64", parts: true }, "klaptop")).result as PlanView;
-    expect(plan.parts!.map((p) => [p.name, p.sha256])).toEqual([["keeper", sha("d")]]);
-    expect(plan.programs).toEqual([]);
+    const laptop = s.machines.find((m) => m.name === "laptop")!;
+    laptop.kind = "scripts";
+    const plan = async (os: string, arch: string) => (await s.ask("builds.plan", { os, arch, parts: true }, "klaptop")).result as PlanView;
+    const darwin = await plan("darwin", "arm64");
+    expect(darwin.parts!.map((p) => [p.name, p.sha256])).toEqual([["keeper", sha("d")]]);
+    expect(darwin.programs).toEqual([]);
+    const linux = await plan("linux", "amd64");
+    expect(linux.parts!.map((p) => [p.name, p.sha256])).toEqual([["keeper", sha("2")]]);
+    expect(linux.programs).toEqual([]);
+    // Keeper, который частей не читает, получил бы план прежних полей — с Host: машине для скриптов он не отдаётся
+    expect(await s.ask("builds.plan", { os: "linux" }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
+    // вида у флота больше нет: копии каталог не держит — тот же вопрос получает части обычной машины
+    delete laptop.kind;
+    expect((await plan("linux", "amd64")).parts!.map((p) => p.name)).toEqual(["keeper", "host"]);
+  });
+
+  it("обычная машина на macOS: программ Host под неё нет — отказ словом, а не план без Host", async () => {
+    const s = stand();
+    const mac = { name: "keeper-darwin-arm64", sha256: sha("d"), size: 25, print: "k1", build: 500 };
+    await put(s, { build: 500, files: [...parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), mac], programs: PROGRAMS });
+    await s.ask("builds.deploy", { build: 500 });
+    expect(await s.ask("builds.plan", { os: "darwin", arch: "arm64", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("под darwin arm64 нет в каталоге") });
   });
 
   it("план Keeper, который читает части: части по отпечатку, программы под его ОС, ревизия растёт с каждым назначением", async () => {

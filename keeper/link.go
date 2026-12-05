@@ -98,7 +98,8 @@ func (k *Keeper) session(url string) (alive bool, why string) {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(wire.WireFrameMax)
-	hello, _ := json.Marshal(wire.WireHello{Type: wire.WireHelloType, Proto: wire.WireProto, Key: k.key, Role: "keeper"})
+	// систему компьютера называет hello: у машины для скриптов картина флота берёт её отсюда
+	hello, _ := json.Marshal(wire.WireHello{Type: wire.WireHelloType, Proto: wire.WireProto, Key: k.key, Role: "keeper", Os: runtime.GOOS})
 	if err := c.Write(dctx, websocket.MessageText, hello); err != nil {
 		return false, "hello: " + err.Error()
 	}

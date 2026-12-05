@@ -1,10 +1,17 @@
 // Договор — это код: запрос описан один раз, со схемой ввода и ответа. Им пользуются страница, Host, службы, сервер MCP и скрипты.
 import { z } from "zod";
-import { type AddrKind, kindOf, NAME } from "./frame.ts";
+import { type AddrKind, keeperAddr, kindOf, machineOf, NAME } from "./frame.ts";
 
 /** Куда идёт запрос: сессии, машине (Host), keeper машины, службе, объекту флота или посреднику машины — proxy: такой запрос шлёт только Host
  *  по местному каналу, через вход служб он не ходит. */
 export type Target = "session" | "machine" | "keeper" | "service" | "fleet" | "proxy";
+
+/** Адрес доставки запроса на машину по его цели: запрос Keeper идёт части `.keeper@машина`, какой бы адрес этой машины ни назвал
+ *  вызывающий (скрипты зовут машину: `@laptop`); остальное — как названо. Платформа выбирает соединение по виду адреса. */
+export function deliverTo(target: Target, to: string): string {
+  const machine = target === "keeper" ? machineOf(to) : null;
+  return machine ? keeperAddr(machine) : to;
+}
 
 export interface RequestDef<I = unknown, O = unknown> {
   kind: "request";

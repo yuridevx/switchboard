@@ -1,6 +1,6 @@
 // Стенд служб: подделка платформы по её договору и короткий вызов входа. Каждый тест берёт свой флот — записи не пересекаются.
 import { createExecutionContext, env as base, waitOnExecutionContext } from "cloudflare:test";
-import { fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Reply, type SessionRow, type Who } from "@sb/protocol";
+import { contract, fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Reply, type SessionRow, type Who } from "@sb/protocol";
 import type { Deps, Env, Outside, Platform, Tick } from "../src/env.ts";
 import { fire as due, work } from "../src/modules/clock/clock.ts";
 import { serve } from "../src/index.ts";
@@ -94,8 +94,13 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),
-    ownerOnly: async (_f, person, name, machine) =>
-      [...whos.values()].some((w) => w.person === person && w.admin) || machines.find((m) => m.name === machine)?.owner === person ? null : `${name} — только владельцу машины ${machine} или админу флота`,
+    // двойник права объекта флота: вид машины против цели запроса и пометка ownerOnly
+    gate: async (_f, person, name, machine) => {
+      const def = contract.request(name), m = machines.find((x) => x.name === machine);
+      if ((def?.target === "session" || def?.target === "machine") && m?.kind === "scripts") return { word: "scripts_only" as const, why: `машина ${machine} — для скриптов: сессий не держит` };
+      if (def?.ownerOnly && m?.owner !== person && ![...whos.values()].some((w) => w.person === person && w.admin)) return { word: "forbidden" as const, why: `${name} — только владельцу машины ${machine} или админу флота` };
+      return null;
+    },
     machines: async () => machines,
     sessions: async () => state.sessions,
     admins: async () => state.admins,

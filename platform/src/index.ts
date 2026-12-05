@@ -112,7 +112,7 @@ export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
     online: (fleet, person) => fleetStub(env, fleet).online(person),
     alive: (fleet, kids) => fleetStub(env, fleet).alive(kids),
     fetch: (request) => route(request, env),
-    ownerOnly: async (fleet, person, name, machine) => fleetStub(env, fleet).ownerOnly(person, name, machine),
+    gate: async (fleet, person, name, machine) => fleetStub(env, fleet).gate(person, name, machine),
     machines: (fleet): Promise<MachineRow[]> => fleetStub(env, fleet).machines(),
     sessions: (fleet): Promise<SessionRow[]> => fleetStub(env, fleet).sessions() as Promise<SessionRow[]>,
     admins: (fleet) => fleetStub(env, fleet).admins(),
@@ -146,8 +146,8 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   online(fleet: string, person: string) {
     return platformApi(this.env).online(fleet, person);
   }
-  ownerOnly(fleet: string, person: string, name: string, machine: string) {
-    return platformApi(this.env).ownerOnly(fleet, person, name, machine);
+  gate(fleet: string, person: string, name: string, machine: string) {
+    return platformApi(this.env).gate(fleet, person, name, machine);
   }
   machines(fleet: string) {
     return platformApi(this.env).machines(fleet);
