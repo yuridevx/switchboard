@@ -18,6 +18,26 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- Файл сборки страницы не загрузился (после выкладки файлов прежней версии уже нет) — страница один раз перечитывает себя.
+         Для какой сборки уже перечитывала, помнит вкладка: второй сбой той же сборки нового перечитывания не даёт. Стоит в разметке,
+         а не в скрипте сборки: тот мог и не загрузиться. -->
+    <script>
+      (function () {
+        function again() {
+          var entry = document.querySelector('script[type="module"][src]');
+          var build = entry ? entry.src : "";
+          var seen = (sessionStorage.getItem("sb.reloaded") || "").split("\n");
+          if (seen.indexOf(build) >= 0) return;
+          sessionStorage.setItem("sb.reloaded", seen.concat(build).join("\n"));
+          location.reload();
+        }
+        addEventListener("error", function (e) {
+          var url = e.target && (e.target.src || e.target.href);
+          if (typeof url === "string" && url.indexOf(location.origin + "/assets/") === 0) again();
+        }, true);
+        addEventListener("vite:preloadError", again);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

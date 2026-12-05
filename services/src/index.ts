@@ -84,32 +84,17 @@ async function outside(req: Request, env: Env, exec: ExecutionContext, deps: Dep
 }
 
 /** Файл страницы. Имя файла из /assets/ несёт хэш содержимого: его хранят год и не перепроверяют. Главная и служебные файлы — как отдала
- *  платформа; страница вместо ненайденного файла (ответ HTML) — тоже. Правило заголовков платформы (_headers) на ответ, взятый Worker'ом
- *  через привязку, на флоте не действует (замер 1 дек. 2026) — заголовок ставится здесь. */
+ *  платформа. Файла под /assets/ нет — платформа отдаёт вместо него главную страницу (ответ HTML): здесь это 404, иначе страница одной
+ *  версии, спросившая свой скрипт у другой, получает HTML вместо скрипта и молча остаётся пустой (выкладка 3 дек. 2026). Правило
+ *  заголовков платформы (_headers) на ответ, взятый Worker'ом через привязку, на флоте не действует (замер 1 дек. 2026) — заголовок
+ *  ставится здесь. */
 async function asset(req: Request, assets: Fetcher): Promise<Response> {
   const res = await assets.fetch(req);
-  if (!res.ok || !new URL(req.url).pathname.startsWith("/assets/") || res.headers.get("content-type")?.startsWith("text/html")) return res;
+  if (!res.ok || !new URL(req.url).pathname.startsWith("/assets/")) return res;
+  if (res.headers.get("content-type")?.startsWith("text/html")) return new Response("not found\n", { status: 404 });
   const out = new Response(res.body, res);
   out.headers.set("cache-control", "public, max-age=31536000, immutable");
   return out;
-}
-
-/** Получатель очереди журнала флота: строки журнала платформы — в историю, пишет её хозяин — аналитика. Не записалось — строка в консоли, сообщение не повторяется. */
-export async function logLines(batch: MessageBatch<LogLine>, env: Env, deps: Deps = {}): Promise<void> {
-  await journal(env, deps.fetch ?? outbound, batch.messages.map((m) => m.body)).catch((e: unknown) => log.error("строки журнала платформы не легли в историю", { n: batch.messages.length, ...errFields(e) }));
-  batch.ackAll();
-}
-
-/** Очередей две, у каждой имя теста и прода из настройки Worker'а: «срок правила» у часов и журнал флота, куда кладёт строки платформа.
- *  Получатель — по точному имени: очередь, которой здесь нет, — ошибка, а не чужая работа. */
-const QUEUES: Record<string, (batch: MessageBatch<never>, env: Env) => Promise<void>> = {
-  "sb2-clock": ticks, "sb2-clock-prod": ticks,
-  "sb2-log": logLines, "sb2-log-prod": logLines,
-};
-export function queued(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-  const to = QUEUES[batch.queue];
-  if (!to) throw new Error("у очереди " + batch.queue + " нет получателя");
-  return to(batch as MessageBatch<never>, env);
 }
 
 export default {

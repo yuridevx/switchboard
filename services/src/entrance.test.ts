@@ -218,7 +218,7 @@ describe("вход: предел ответа", () => {
 
 describe("файлы страницы", () => {
   // эталон 18 дизайна «Расход Cloudflare и список документов» — факт: треть обращений браузеров к Worker'у служб шла за файлами с хэшем в имени
-  it("18 · файл с хэшем в имени хранится год и не перепроверяется; главная и страница вместо ненайденного файла — как отдала платформа", async () => {
+  it("18 · файл с хэшем в имени хранится год и не перепроверяется; главная — как отдала платформа; файла под /assets/ нет — 404", async () => {
     const KEEP = "public, max-age=0, must-revalidate";
     const ASSETS = {
       fetch: async (req: Request) => {
@@ -231,8 +231,9 @@ describe("файлы страницы", () => {
     const cache = async (path: string) => (await s.http(path)).headers.get("cache-control");
     expect(await cache("/assets/index-abc123.js")).toBe("public, max-age=31536000, immutable");
     expect(await cache("/")).toBe(KEEP);
-    // файла нет — платформа отдаёт главную страницу: её год не хранят
-    expect(await cache("/assets/gone-000000.js")).toBe(KEEP);
+    // слово владельца 5 дек.: файла нет — платформа отдаёт главную страницу, службы отвечают 404, а не HTML вместо скрипта
+    const gone = await s.http("/assets/gone-000000.js");
+    expect([gone.status, gone.headers.get("content-type")?.startsWith("text/html") ?? false]).toEqual([404, false]);
   });
 });
 
