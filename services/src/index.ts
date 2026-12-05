@@ -93,11 +93,14 @@ async function outside(req: Request, env: Env, exec: ExecutionContext, deps: Dep
 }
 
 /** Файл страницы. Имя файла из /assets/ несёт хэш содержимого: его хранят год и не перепроверяют. Главная и служебные файлы — как отдала
- *  платформа; страница вместо ненайденного файла (ответ HTML) — тоже. Правило заголовков платформы (_headers) на ответ, взятый Worker'ом
- *  через привязку, на флоте не действует (замер 1 дек. 2026) — заголовок ставится здесь. */
+ *  платформа. Файла под /assets/ нет — платформа отдаёт вместо него главную страницу (ответ HTML): здесь это 404, иначе страница одной
+ *  версии, спросившая свой скрипт у другой, получает HTML вместо скрипта и молча остаётся пустой (выкладка 3 дек. 2026). Правило
+ *  заголовков платформы (_headers) на ответ, взятый Worker'ом через привязку, на флоте не действует (замер 1 дек. 2026) — заголовок
+ *  ставится здесь. */
 async function asset(req: Request, assets: Fetcher): Promise<Response> {
   const res = await assets.fetch(req);
-  if (!res.ok || !new URL(req.url).pathname.startsWith("/assets/") || res.headers.get("content-type")?.startsWith("text/html")) return res;
+  if (!res.ok || !new URL(req.url).pathname.startsWith("/assets/")) return res;
+  if (res.headers.get("content-type")?.startsWith("text/html")) return new Response("not found\n", { status: 404 });
   const out = new Response(res.body, res);
   out.headers.set("cache-control", "public, max-age=31536000, immutable");
   return out;
