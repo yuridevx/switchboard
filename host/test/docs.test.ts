@@ -258,7 +258,8 @@ describe("сверка на ходу", () => {
     await s.kernel.shutdown("подмена");
     const t = await fleet(byTags, { home, holders });
     await until(() => t.kernel.sessions.get(ME)?.state === "idle", "сессия после перезапуска");
-    expect(t.services.of("doc.session")).toHaveLength(1);
+    // процесс пережил подмену: вклад службу не спрашивает — один вопрос несёт первый ход
+    expect(t.services.of("doc.session")).toHaveLength(0);
     expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики"]);
     expect(t.services.of("doc.session")).toHaveLength(1);
     expect((await t.proc(ME).point("PostToolBatch", {})).texts).toEqual([]);
@@ -266,6 +267,25 @@ describe("сверка на ходу", () => {
     changed();
     expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual([]);
     expect(t.services.of("doc.session")).toHaveLength(2);
+  });
+
+  // чьё: код — процесс, переживший подмену Host, работает с прежним системным промптом: «дано» не переписывается ответом службы
+  it("за время подмены Host закреплена новая секция — первый ход после подключения несёт «Теперь действует» одним вопросом службе, дальше тихо", async () => {
+    let pinned = false;
+    const answer: Fn = () => ({ ...EMPTY, prompt: [ROOT, ...(pinned ? [UI] : [])], index: [HEAD, CHARTER] });
+    const s = await fleet(answer);
+    const { proc } = await s.open("coder", { project: "site" });
+    await proc.point("UserPromptSubmit", prompt);
+    const { home, holders } = s;
+    await s.kernel.shutdown("подмена");
+    pinned = true;
+    const t = await fleet(answer, { home, holders });
+    await until(() => t.kernel.sessions.get(ME)?.state === "idle", "сессия после перезапуска");
+    expect(holders.ops.at(-1)).toMatchObject({ op: "attach" });
+    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики", "Документы проекта изменились:\n- Теперь действует (тег «ui», документ d-ui): Кнопки\n  Кнопка — одно действие"]);
+    expect(t.services.of("doc.session")).toHaveLength(1);
+    expect((await t.proc(ME).point("UserPromptSubmit", prompt)).texts).toEqual([]);
+    expect(t.services.of("doc.session")).toHaveLength(1);
   });
 
   // эталон 14 — чьё: слово пользователя 30 нояб. («в следующий ход, строкой»); 1 дек. — закреплённое приходит по тегам сессии
