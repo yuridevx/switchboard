@@ -47,7 +47,8 @@ export async function s256(text: string): Promise<string> {
 export const log = logger("platform", (l) => {
   consoleSink(l);
   if (l.level === "info" || !l.fleet) return;
-  waitUntil((bound as unknown as Env).LOG.send(l).catch((e: unknown) => console.warn(JSON.stringify({ t: Date.now(), level: "warn", part: "platform", msg: "строка журнала не ушла в очередь", why: e instanceof Error ? e.message : String(e) }))));
+  // send зовётся внутри обещания: и его синхронный отказ (очередь не привязана) — строка в консоли, а не падение того, кто писал в журнал
+  waitUntil(Promise.resolve().then(() => (bound as unknown as Env).LOG.send(l)).catch((e: unknown) => console.warn(JSON.stringify({ t: Date.now(), level: "warn", part: "platform", msg: "строка журнала не ушла в очередь", why: e instanceof Error ? e.message : String(e) }))));
 });
 
 export const fleetStub = (env: Env, fleet: string) => env.FLEET.get(env.FLEET.idFromName(fleet));

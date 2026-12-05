@@ -3,7 +3,7 @@
 // файлы страницы; получатели очередей — аналитики и сроков часов.
 import { errFields, type LogLine, READ_MS, within } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
-import type { Deps, Env, Module, Tick } from "./env.ts";
+import type { Deps, Env, Module } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
 import { analytics, journal, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, rewrite, site, sites, strategy, telegram } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
@@ -100,8 +100,19 @@ export async function logLines(batch: MessageBatch<LogLine>, env: Env, deps: Dep
   batch.ackAll();
 }
 
+/** Очередей две, у каждой имя теста и прода из настройки Worker'а: «срок правила» у часов и журнал флота, куда кладёт строки платформа.
+ *  Получатель — по точному имени: очередь, которой здесь нет, — ошибка, а не чужая работа. */
+const QUEUES: Record<string, (batch: MessageBatch<never>, env: Env) => Promise<void>> = {
+  "sb2-clock": ticks, "sb2-clock-prod": ticks,
+  "sb2-log": logLines, "sb2-log-prod": logLines,
+};
+export function queued(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+  const to = QUEUES[batch.queue];
+  if (!to) throw new Error("у очереди " + batch.queue + " нет получателя");
+  return to(batch as MessageBatch<never>, env);
+}
+
 export default {
   fetch: (req, env, exec) => serve(req, env, exec),
-  // очередей две, имя — из настройки Worker'а: «срок правила» у часов и журнал флота, куда кладёт строки платформа
-  queue: (batch, env) => (batch.queue.startsWith("sb2-log") ? logLines(batch as MessageBatch<LogLine>, env) : ticks(batch as MessageBatch<Tick>, env)),
+  queue: (batch, env) => queued(batch, env),
 } satisfies ExportedHandler<Env>;
