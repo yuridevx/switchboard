@@ -227,7 +227,8 @@ describe("план v2: стоп и старт сессии", () => {
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     await until(() => s.state === "busy", "busy");
     expect(await st.request("session.stop", { to: CS }, PULT)).toMatchObject({ ok: true });
-    expect(proc.interrupts).toBe(1);
+    // второе прерывание — перед закрытием ввода: оно снимает фоновую работу хода, иначе процесс не выходит
+    expect(proc.interrupts).toBe(2);
     const ops = st.holders.ops.filter((o) => o.id === CS).map((o) => o.op);
     expect([ops.at(-1), ops.includes("kill")]).toEqual(["close_input", false]);
     expect(s.state).toBe("stopped");

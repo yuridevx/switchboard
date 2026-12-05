@@ -414,7 +414,12 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),
         interrupt: () => q.interrupt(),
-        close: () => q.close(),
+        // процесс с живой фоновой командой хода по закрытию ввода не выходит: ждёт её конца. Прерывание её снимает — отдельной
+        // кнопки остановки задач Host не объявляет (perTaskStopAffordance), а без неё прерывание снимает и фоновую работу
+        close: () => {
+          void q.interrupt().catch(() => {});
+          q.close();
+        },
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
           // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт

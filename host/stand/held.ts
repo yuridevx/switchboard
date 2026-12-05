@@ -154,7 +154,12 @@ export abstract class FakeHeld {
   closeInput(): void {
     this.holders.ops.push({ op: "close_input", id: this.id });
     signal();
-    if (!this.noClose) this.exit(0);
+    if (!this.noClose && !this.held()) this.exit(0);
+  }
+
+  /** Держит ли процесс своя работа: с ней он по закрытию ввода не выходит. */
+  protected held(): boolean {
+    return false;
   }
 
   kill(): void {

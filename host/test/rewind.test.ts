@@ -134,7 +134,8 @@ describe("откат разговора", () => {
     proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
     await until(() => s.state === "busy", "ход");
     expect((await st.request("session.rewind", { to: CS, upto: "h3" }, PULT)).ok).toBe(true);
-    expect(proc.interrupts).toBe(1);
+    // второе прерывание — перед закрытием ввода: оно снимает фоновую работу хода, иначе процесс не выходит
+    expect(proc.interrupts).toBe(2);
     expect(st.sdk.last(CS)!.options).toMatchObject({ resumeSessionAt: "a2" });
   });
 
