@@ -71,6 +71,19 @@ describe("очередь сессии: остановка и запуск", () =
     expect(logged(st, "stop_late")).toEqual([]);
   });
 
+  // чьё: факт — тот же опыт с процессом claude 2.1.332; перезапуск (смена модели, откат, перевод) снимает процесс тем же закрытием движка,
+  // что и остановка: число — перезапуск такой сессии 30 с по часам ядра и kill → 0, без stop_late
+  it("перезапуск с живой фоновой командой хода: прежний процесс выходит сам по закрытию ввода, новый поднят — без ожидания ступени, без kill и stop_late", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    proc.background = true;
+    const t0 = st.clock.now();
+    await s.restart();
+    expect([s.state, proc.alive, st.proc(CS) !== proc, st.proc(CS).alive, st.clock.now() - t0]).toEqual(["idle", false, true, true, 0]);
+    expect(st.holders.ops.map((o) => o.op)).toEqual(["spawn", "attach", "close_input", "spawn", "attach"]);
+    expect(logged(st, "stop_late")).toEqual([]);
+  });
+
   // hostcore-session-8
   it("стоп во время перезапуска: процесс снят, новый не поднят, сессия остановлена", async () => {
     const st = keep(await stand());
