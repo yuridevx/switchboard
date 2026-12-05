@@ -125,7 +125,10 @@ export class FleetObject extends DurableObject<Env> {
       if (kindOf(rec.addr) !== "machine" || kindOf(as) !== "session" || machineOf(as) !== machineOf(rec.addr)) return { error: "forbidden", why: "позывной не этой машины" };
       addr = as;
     }
-    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines: [...this.reach(rec.person)] };
+    const machines = [...this.reach(rec.person)];
+    // вид машин — тем же ответом: вход служб спрашивает право запроса (gate) только там, где оно может отказать
+    const scripts = this.q<{ name: string }>("SELECT name FROM kinds WHERE kind = 'scripts'").map((r) => r.name).filter((n) => machines.includes(n));
+    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines, ...(scripts.length ? { scripts } : {}) };
   }
 
   /* ===== Запросы объекту флота ===== */

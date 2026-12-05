@@ -171,6 +171,18 @@ describe("вход: только владелец машины", () => {
     expect((await s.ask("session.open", { to: "@laptop", spec: { name: "site", cwd: "~/p" } }, "kyura1")).ok).toBe(true);
     expect(s.seen.delivered.at(-1)).toMatchObject({ type: "session.open", to: "@laptop" });
   });
+
+  // чьё: слово приёмки PR (5 дек.) — обычный запрос сессии и машине не платит вторым обращением к объекту флота
+  it("право запроса спрашивается у объекта флота только там, где он может отказать: машина для скриптов или запрос «только владельцу»", async () => {
+    const s = stand();
+    s.machines.find((m) => m.name === "server")!.kind = "scripts";
+    expect((await s.ask("message", { to: "site@laptop", text: "привет" }, "kyura1")).ok).toBe(true);
+    expect((await s.ask("machine.metrics", { to: "@laptop" }, "kyura1")).ok).toBe(true);
+    expect(s.seen.gates).toEqual([]);
+    await s.ask("message", { to: "site@server", text: "привет" }, "kyura1");
+    await s.ask("part.restart", { to: ".keeper@laptop", part: "host" }, "kyura1");
+    expect(s.seen.gates).toEqual([{ name: "message", machine: "server" }, { name: "part.restart", machine: "laptop" }]);
+  });
 });
 
 describe("вход: сообщение человеку", () => {
