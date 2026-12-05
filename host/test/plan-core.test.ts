@@ -318,6 +318,37 @@ describe("план v2: связь и остановка Host", () => {
     expect(proc.alive).toBe(true);
   });
 
+  // устав: «прямой запрос … не прошёл — отказ словом»; остановка модуля, ждущего ответа флота, укладывается в срок
+  it("Host вытеснен при идущем запросе модуля — запрос получает offline сразу, остановка штатная: выход 0", async () => {
+    let asked: Promise<unknown> | undefined;
+    const waits: Module = { name: "waits", stop: async () => void (await asked?.catch(() => {})) };
+    st = await stand({ modules: [waits] });
+    asked = st.kernel.call(sessionStop, { to: "docs@server" });
+    await until(() => st!.link.of("session.stop").length === 1, "запрос ушёл");
+    st.link.stop();
+    await expect(asked).rejects.toMatchObject({ word: "offline" });
+    await until(() => st!.exits.length === 1, "выход");
+    expect(st.exits).toEqual([0]);
+    expect(logged("shutdown_late")).toHaveLength(0);
+  });
+
+  it("обрыв во время остановки: ждущий запрос получает offline, выход 0; принятое заново соединение модули не будит", async () => {
+    let asked: Promise<unknown> | undefined;
+    let linked = 0;
+    const waits: Module = { name: "waits", on: { linked: () => void linked++ }, stop: async () => void (await asked?.catch(() => {})) };
+    st = await stand({ modules: [waits] });
+    asked = st.kernel.call(sessionStop, { to: "docs@server" });
+    await until(() => st!.link.of("session.stop").length === 1, "запрос ушёл");
+    const was = linked;
+    void st.kernel.shutdown("SIGTERM");
+    st.link.open();
+    expect(linked).toBe(was);
+    st.link.drop();
+    await expect(asked).rejects.toMatchObject({ word: "offline" });
+    await until(() => st!.exits.length === 1, "выход");
+    expect(st.exits).toEqual([0]);
+  });
+
   // устав: «не принимает новое → доводит или отдаёт текущее → … закрывает соединения»
   it("остановка Host: начатый запрос доведён и ответ ушёл до stop модулей; stop — в обратном порядке списка", async () => {
     const order: string[] = [];
