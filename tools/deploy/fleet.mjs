@@ -11,6 +11,7 @@ import { buildPage } from "../build/page.mjs";
 import { fleetEnv } from "../dev.mjs";
 import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standWait } from "./machines.mjs";
 import { plan } from "./plan.mjs";
+import { ensureQueues, queuesOf, wranglerConf } from "./queues.mjs";
 import { settleWait } from "./settle.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -74,6 +75,10 @@ for (const part of todo) {
     const bad = rollBad(r);
     if (bad) throw new Error(`после подмены Host: ${bad}`);
   } else {
+    // очереди, которые называет настройка части, — до её выкладки: без очереди Cloudflare выкладку не принимает
+    const queue = async (verb, name) => (await exec(process.execPath, [path.join(here, "wrangler.mjs"), part, "queues", verb, name], { cwd: root, stdio: ["ignore", "ignore", "inherit"], timeout: STEP_MS })).status === 0;
+    const made = await ensureQueues(queuesOf(wranglerConf(root, part), prod), { has: (name) => queue("info", name), create: (name) => queue("create", name) });
+    if (made.length) console.log(`очереди созданы: ${made.join(", ")}`);
     const back = await version(part);
     await node("tools/deploy/wrangler.mjs", [part, "deploy", "--var", `DIGEST:${tree[part]}`, ...(prod ? ["--env", "prod"] : [])]);
     // новую версию Cloudflare разносит секунды, запросы в это время делят обе: следующий шаг и проверки после выкладки идут по устоявшейся.
