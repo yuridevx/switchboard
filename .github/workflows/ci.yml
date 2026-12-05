@@ -50,6 +50,10 @@ jobs:
       # Windows: только зависимости своей части — распаковка большого кэша там дольше установки
       - run: npm ci --workspace ${{ matrix.part }} --workspace protocol --include-workspace-root
         if: matrix.part != 'keeper' && runner.os == 'Windows'
+      - run: go test -count=20 -run "TestRebootSkipsRecordOfPreviousBoot|TestHolderFolderStaysWhileSessionHolderRunsFromIt" .
+        if: matrix.part == 'keeper' && runner.os != 'Linux'
+        shell: bash
+        working-directory: keeper
       - run: node tools/test/run.mjs ${{ matrix.part }}
         if: matrix.part != 'keeper' || runner.os != 'Linux'
       # Keeper на Linux: держатель ведёт группы ОС программ под группой службы — тестам нужна своя группа, записываемая пользователю раннера.
