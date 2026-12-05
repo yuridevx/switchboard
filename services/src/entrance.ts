@@ -1,6 +1,6 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  CALL_MS, canReach, contract, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, READ_MS, Refusal, type Reply, type RequestDef,
+  CALL_MS, canReach, contract, deliverTo, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, READ_MS, Refusal, type Reply, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
@@ -89,9 +89,11 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     const input = parsed.data as Record<string, unknown>;
     to = def.target !== "service" && def.target !== "fleet" && typeof input.to === "string" ? input.to : undefined;
     if (who) allowed(def, who, input.to);
-    if (who && def.ownerOnly) {
-      const why = await within(platform.ownerOnly(fleet, who.person, def.name, machineOf(String(input.to))!), CALL_MS, "платформа не сверила право владельца");
-      if (why) throw new Refusal("forbidden", why);
+    // право запроса на машину сверх «достаёт» считает объект флота (gate): пометка ownerOnly договора и вид машины. Спрашиваем его только там,
+    // где он может отказать: вид машин пришёл тем же ответом «кто пришёл», и обычный запрос сессии или машине обходится без второго обращения
+    if (who && to !== undefined && (def.ownerOnly || who.scripts?.includes(machineOf(to)!))) {
+      const no = await within(platform.gate(fleet, who.person, def.name, machineOf(to)!), CALL_MS, "платформа не сверила право запроса");
+      if (no) throw new Refusal(no.word, no.why);
     }
     if (def.target === "service") {
       const h = handlers.get(def.name);
@@ -105,7 +107,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
     } else if (def.target === "fleet") {
       reply = await asked(platform.fleetCall(fleet, who, { ...input, type: def.name, id, trace }), "объект флота не ответил");
     } else {
-      const r = await within(platform.deliver(fleet, { ...input, type: def.name, id, trace, from: who!.addr }), CALL_MS, "машина не ответила");
+      // адрес части машины — по цели запроса: запрос Keeper идёт её Keeper, какой бы адрес машины ни назвал вызывающий
+      const r = await within(platform.deliver(fleet, { ...input, to: deliverTo(def.target, String(input.to)), type: def.name, id, trace, from: who!.addr }), CALL_MS, "машина не ответила");
       reply = r ?? ok(id);
     }
   } catch (e) {

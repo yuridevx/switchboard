@@ -3,9 +3,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { fail, ok } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as shell } from "../src/modules/shell/shell.ts";
 import { make as work } from "../src/modules/work/work.ts";
 import { FakeHolders, stand, until, type FakeProc, type PointAnswer, type Stand } from "../stand/index.ts";
 
@@ -275,8 +275,13 @@ describe("дать работу сессии", () => {
 
   // эталон 18 — чьё: слово пользователя («серия сессий с приёмкой»): «сдал» шагу с проверкой проходит через скрипт на машине сессии
   it("18 · проверка держит «сдал»: скрипт вернул 1 — вердикт не ушёл, тикету возврат с выводом; вернул 0 — вердикт принят", async () => {
-    st = await stand({ modules: [chat(), shell(), work()] });
+    st = await stand({ modules: [chat(), work()] });
     const { proc } = await st.open("dev");
+    // скрипт исполняет Keeper машины: запрос идёт ему через флот; двойник отвечает кодом и выводом из текста скрипта
+    st.link.answers["shell.run"] = (f) => {
+      const script = String(f.script), code = Number(/exit (\d+)/.exec(script)?.[1] ?? 0), out = /echo ([^;]+);/.exec(script)?.[1];
+      return ok(f.id!, { run: "x1", state: code ? "failed" : "done", code, ...(out ? { out: out + "\n" } : {}), started: 1, ended: 2, ms: 1 });
+    };
     let run = "echo test-7-red; exit 1";
     st.services.handlers["ticket.list"] = (f) => ({ tickets: [{ id: f.ticket, project: "site", title: "Срезы", text: "", state: "work", session: "dev@laptop", by: "~yuri@example.com", returns: 0, since: 1, moved: 1, check: { run, for: "30s" } }] });
     st.services.handlers["ticket.set"] = (f) => ({ id: f.ticket, state: "work" });
@@ -298,6 +303,7 @@ describe("дать работу сессии", () => {
     expect(denied(await done())).toHaveLength(0);
     expect(st.services.of("ticket.set")).toHaveLength(1);
     expect(lines(st).filter((l) => l.kind === "checked")).toHaveLength(2);
+    expect(st.link.of("shell.run").map((f) => [f.to, f.from])).toEqual([["@laptop", "@laptop"], ["@laptop", "@laptop"]]);
     // вердикт не «сдал» и шаг без проверки скрипт не запускают
     await proc.point("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "stop", note: "вопрос" } });
     st.services.handlers["ticket.list"] = (f) => ({ tickets: [{ id: f.ticket, project: "site", title: "Ревью", text: "", state: "work", session: "dev@laptop", by: "~yuri@example.com", returns: 0, since: 1, moved: 1 }] });
@@ -313,8 +319,9 @@ describe("дать работу сессии", () => {
 
   // чьё: факт — исключение точки ядро пишет в журнал и пускает действие: «сдал» уходил без проверки
   it("проверка не запустилась — «сдал» не ушёл: сессии названа причина, возврата тикету нет", async () => {
-    // модуля оболочки на машине нет: запуск скрипта отвечает отказом
+    // Keeper машины не на связи: запуск скрипта отвечает отказом
     st = await stand({ modules: [chat(), work()] });
+    st.link.answers["shell.run"] = (f) => fail(f.id!, "offline", "Keeper машины laptop не на связи");
     const { proc } = await st.open("dev");
     st.services.handlers["ticket.list"] = (f) => ({ tickets: [{ id: f.ticket, project: "site", title: "Срезы", text: "", state: "work", session: "dev@laptop", by: "~yuri@example.com", returns: 0, since: 1, moved: 1, check: { run: "npm test", for: "30s" } }] });
     const a = await proc.point("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "done", note: "готово" } });

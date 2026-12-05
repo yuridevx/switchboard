@@ -129,6 +129,7 @@ const SHOTS = [
   ["fleet-profiles-files", "/fleet/profiles", async (p) => void (await p.getByRole("tab", { name: "Файлы" }).click()), "wide"],
   ["fleet-profiles-repos", "/fleet/profiles", click("Репозитории")],
   ["fleet-machine-invite", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("tower"); await p.getByText("Выдать приглашение").click(); }, "wide"],
+  ["fleet-machine-invite-scripts", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("mac-mini"); await p.getByText("Для скриптов", { exact: true }).click(); await p.getByText("macOS", { exact: true }).click(); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["machine-fire", "/machine/base2", click("Поднять её сессии на другой машине")],
   ["archive-point", "/archive/talk-site@laptop", async (p) => void (await p.locator(".insp .timeline .pt").nth(2).click()), "wide"],
   ["archive-raise", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); await p.getByText("Проверить папку").click(); }],

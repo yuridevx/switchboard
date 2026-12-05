@@ -70,6 +70,9 @@
 .diff > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 
+/* строка машины в «Флот → Машины»: поля в ряд, сессии занимают остаток */
+.card.mline { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px; font-size: 13px; }
+.mline .grow { flex: 1 1 260px; min-width: 0; }
 .rows { display: flex; flex-direction: column; gap: 6px; }
 
 /* час кэша разговора и срок токена: дуга убывает к концу срока; засечка — где машина сожмёт разговор сама; холодный кэш — пустое кольцо */

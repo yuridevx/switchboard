@@ -52,6 +52,8 @@ export function behind(state, row, want) {
   // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
   if (!(state.rev >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
   if (keeper.print !== want.keeper.print) return "файл Keeper не тот, что в сборке";
+  // машина для скриптов: в её плане один Keeper — остальных частей сборки и Host на связи у неё не ждут
+  if (row?.kind === "scripts") return "";
   // части, которые служба ведёт процессом: все части назначения, кроме неё самой
   for (const name of partsOf(want).filter((n) => n !== "keeper")) {
     const p = part(name);

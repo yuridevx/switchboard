@@ -1,6 +1,6 @@
 // Стенд служб: подделка платформы по её договору и короткий вызов входа. Каждый тест берёт свой флот — записи не пересекаются.
 import { createExecutionContext, env as base, waitOnExecutionContext } from "cloudflare:test";
-import { fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Reply, type SessionRow, type Who } from "@sb/protocol";
+import { contract, fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Reply, type SessionRow, type Who } from "@sb/protocol";
 import type { Deps, Env, Outside, Platform, Tick } from "../src/env.ts";
 import { fire as due, work } from "../src/modules/clock/clock.ts";
 import { serve } from "../src/index.ts";
@@ -38,6 +38,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     delivered: [] as Frame[],
     broadcasts: [] as { frame: Frame; to: string[] }[],
     fleetCalls: [] as { who: Who | null; frame: Frame; fleet: string }[],
+    /** вопросы объекту флота о праве запроса: имя запроса и машина */
+    gates: [] as { name: string; machine: string }[],
     fetched: [] as Request[],
     net: [] as { url: string; init?: RequestInit }[],
   };
@@ -73,10 +75,13 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       await platform.exists(fleet);
       const w = whos.get(k);
       if (!w) return { error: "bad_key", why: "пропуска нет" };
-      if (!as) return w;
+      // вид машин — тем же ответом, из списка машин стенда на момент вопроса
+      const scripts = machines.filter((m) => m.kind === "scripts" && w.machines.includes(m.name)).map((m) => m.name);
+      const me = { ...w, ...(scripts.length ? { scripts } : {}) };
+      if (!as) return me;
       // машина говорит за свои сессии
       if (machineOf(as) !== machineOf(w.addr) || !w.addr.startsWith("@")) return { error: "forbidden", why: "чужой позывной" };
-      return { ...w, addr: as };
+      return { ...me, addr: as };
     },
     async fleetCall(f, who, frame) {
       // неопознанный называет флот приглашением: платформа сверяет имя со списком
@@ -94,8 +99,14 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),
-    ownerOnly: async (_f, person, name, machine) =>
-      [...whos.values()].some((w) => w.person === person && w.admin) || machines.find((m) => m.name === machine)?.owner === person ? null : `${name} — только владельцу машины ${machine} или админу флота`,
+    // двойник права объекта флота: вид машины против цели запроса и пометка ownerOnly
+    gate: async (_f, person, name, machine) => {
+      seen.gates.push({ name, machine });
+      const def = contract.request(name), m = machines.find((x) => x.name === machine);
+      if ((def?.target === "session" || def?.target === "machine") && m?.kind === "scripts") return { word: "scripts_only" as const, why: `машина ${machine} — для скриптов: сессий не держит` };
+      if (def?.ownerOnly && m?.owner !== person && ![...whos.values()].some((w) => w.person === person && w.admin)) return { word: "forbidden" as const, why: `${name} — только владельцу машины ${machine} или админу флота` };
+      return null;
+    },
     machines: async () => machines,
     sessions: async () => state.sessions,
     admins: async () => state.admins,

@@ -25,8 +25,9 @@ export interface PlatformApi {
   alive(fleet: string, kids: string[]): Promise<string[]>;
   /** Проход соединений /f/<флот> и /m/<флот>/<машина> от служб как есть. */
   fetch(request: Request): Promise<Response>;
-  /** Право запроса с пометкой ownerOnly: человек — владелец машины или админ флота. Годится — null; нет — причина отказа forbidden. */
-  ownerOnly(fleet: string, person: string, name: string, machine: string): Promise<string | null>;
+  /** Право запроса на машину сверх «достаёт»: считает объект флота по договору запроса и записи машины. Годится — null; нет — слово отказа
+   *  и причина: scripts_only — запрос сессии или Host на машину для скриптов; forbidden — запрос с пометкой ownerOnly не от владельца и не от админа. */
+  gate(fleet: string, person: string, name: string, machine: string): Promise<{ word: "scripts_only" | "forbidden"; why: string } | null>;
   /** Машины флота. */
   machines(fleet: string): Promise<MachineRow[]>;
   /** Строки сессий флота: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */

@@ -20,12 +20,18 @@ export const PassRow = z.object({
 });
 export type PassRow = z.infer<typeof PassRow>;
 
+/** Вид машины: scripts — машина для скриптов: на компьютере один Keeper, флот исполняет на ней скрипты, сессий она не держит.
+ *  Без вида — обычная машина. Вид хранит только запись машины у объекта флота: на компьютере его копии нет.
+ *  Запрос сессии или машине (Host) на машину для скриптов — отказ словом scripts_only. */
+export const MachineKind = z.enum(["scripts"]);
+export type MachineKind = z.infer<typeof MachineKind>;
+
 /** Пригласить: своё устройство или машину — любой; чужого человека — админ. Приглашение живёт сутки.
- *  fresh — ждём нового человека: человек уже во флоте — отказ `exists`. */
+ *  fresh — ждём нового человека: человек уже во флоте — отказ `exists`. kind — вид машины: приём приглашения заводит машину с ним. */
 export const invite = request("invite", {
   owner: "fleet", target: "fleet",
-  tool: "Выдать приглашение на сутки: addr — устройство вида pult~a@b.c или машина вида @laptop; owner — владелец машины (по умолчанию вы).", example: {"addr":"@laptop"},
-  input: z.object({ addr: z.string(), owner: Person.optional(), fresh: z.boolean().optional() }),
+  tool: "Выдать приглашение на сутки: addr — устройство вида pult~a@b.c или машина вида @laptop; owner — владелец машины (по умолчанию вы); kind: scripts — машина для скриптов: на ней один Keeper, сессий она не держит.", example: {"addr":"@laptop"},
+  input: z.object({ addr: z.string(), owner: Person.optional(), fresh: z.boolean().optional(), kind: MachineKind.optional() }),
   output: z.object({ kid: z.string(), invite: z.string() }),
 });
 /** Принять приглашение: без пропуска; ответ — пропуск. У приглашения согласия OAuth — ещё verifier, client и back: без них оно не принимается. */
@@ -104,6 +110,8 @@ export const MachineRow = z.object({
   sdk: z.string().optional(),
   os: z.string().optional(),
   keeper: z.boolean().optional(),
+  /** вид машины; у обычной поля нет. У машины для скриптов online — связь её Keeper: Host на ней не бывает */
+  kind: MachineKind.optional(),
 });
 export type MachineRow = z.infer<typeof MachineRow>;
 

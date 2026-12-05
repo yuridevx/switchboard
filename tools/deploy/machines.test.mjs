@@ -56,6 +56,17 @@ const want = { rev: 7, keeper: { print: "k1", build: 40 }, host: { print: "h2", 
 const state = (more = {}) => ({ rev: 7, parts: [{ name: "keeper", print: "k1", build: 40, state: "ready" }, { name: "host", print: "h2", build: 41, state: "ready" }], ...more });
 const online = { name: "m1", online: true, build: 41 };
 
+// источник: дизайн «Машина для скриптов», слово владельца 5 дек. — сборку на неё несёт та же выкладка, в плане один Keeper
+test("машина для скриптов встала, когда её Keeper — файл сборки и ревизия исполнена: Host у неё не ждут", () => {
+  const keeperOnly = state({ parts: [state().parts[0], { name: "host", state: "none", build: 0 }] });
+  const scripts = { name: "mac", online: true, keeper: true, kind: "scripts" };
+  assert.equal(behind(keeperOnly, scripts, want), "");
+  assert.match(behind({ ...keeperOnly, rev: 6 }, scripts, want), /ревизия 7 не исполнена/);
+  assert.match(behind(state({ parts: [{ name: "keeper", print: "k0", build: 39, state: "ready" }] }), scripts, want), /Keeper не тот/);
+  // та же служба без вида у строки — обычная машина: Host ждут
+  assert.match(behind(keeperOnly, { ...scripts, kind: undefined }, want), /Host/);
+});
+
 test("машина встала: ревизия исполнена, отпечатки частей те, Host готов и на связи со сборкой своей части — номер Keeper другой", () => {
   assert.equal(behind(state(), online, want), "");
 });

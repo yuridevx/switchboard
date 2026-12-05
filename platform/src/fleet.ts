@@ -1,7 +1,7 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  contract, fail, formatPass, type Frame, hello, kindOf, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
+  contract, fail, formatPass, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
@@ -10,11 +10,14 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 
 type PassRec = { kid: string; addr: string; person: string; hash: string; wait: number; at: number; seen: number | null };
-type MachineRec = { name: string; owner: string; online: number; since: number; build: number | null; sdk: string | null; os: string | null; keeper: number | null };
+type MachineRec = { name: string; owner: string; online: number; since: number; build: number | null; sdk: string | null; os: string | null; keeper: number | null; kind: MachineKind | null };
+/** Строки машин с их видом: вид лежит своей таблицей — строка есть только у машины с видом. */
+const MACHINES = "SELECT m.*, k.kind AS kind FROM machines m LEFT JOIN kinds k ON k.name = m.name";
 
 const machineRow = (m: MachineRec): MachineRow => ({
   name: m.name, owner: m.owner, online: !!m.online, since: m.since,
   ...(m.build != null ? { build: m.build } : {}), ...(m.sdk ? { sdk: m.sdk } : {}), ...(m.os ? { os: m.os } : {}), ...(m.keeper != null ? { keeper: !!m.keeper } : {}),
+  ...(m.kind ? { kind: m.kind } : {}),
 });
 
 /** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, ждущий вопрос. */
@@ -43,6 +46,7 @@ export class FleetObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS members(project TEXT NOT NULL, person TEXT NOT NULL, PRIMARY KEY(project, person));
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
       CREATE TABLE IF NOT EXISTS machines(name TEXT PRIMARY KEY, owner TEXT NOT NULL, online INTEGER NOT NULL, since INTEGER NOT NULL, build INTEGER, sdk TEXT, os TEXT, keeper INTEGER);
+      CREATE TABLE IF NOT EXISTS kinds(name TEXT PRIMARY KEY, kind TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(callsign TEXT PRIMARY KEY, machine TEXT NOT NULL, row TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_machine ON sessions(machine);
       CREATE TABLE IF NOT EXISTS invites(kid TEXT PRIMARY KEY, by TEXT, challenge TEXT, client TEXT, back TEXT);
@@ -92,12 +96,20 @@ export class FleetObject extends DurableObject<Env> {
     return this.reach(person).has(machine);
   }
 
-  /** Право «только владельцу машины или админу флота» — пометка ownerOnly запроса в договоре. Считается только здесь:
-   *  спрашивают вход служб и путь кадра между машинами. Годится — null; нет — причина отказа forbidden. */
-  ownerOnly(person: string, name: string, machine: string): string | null {
-    if (this.isAdmin(person)) return null;
-    const owner = this.q<{ owner: string }>("SELECT owner FROM machines WHERE name = ?", machine)[0]?.owner;
-    return owner === person ? null : `${name} — только владельцу машины ${machine} или админу флота`;
+  private machine(name: string): MachineRec | undefined {
+    return this.q<MachineRec>(MACHINES + " WHERE m.name = ?", name)[0];
+  }
+
+  /** Право запроса на машину сверх «достаёт» — по договору запроса и записи машины. Считается только здесь: спрашивают вход служб
+   *  и путь кадра между машинами. Годится — null; нет — слово отказа и причина:
+   *  scripts_only — запрос сессии или Host, а машина — для скриптов: на ней один Keeper;
+   *  forbidden — пометка ownerOnly: запрос только владельцу машины или админу флота. */
+  gate(person: string, name: string, machine: string): { word: "scripts_only" | "forbidden"; why: string } | null {
+    const def = contract.request(name);
+    const m = this.machine(machine);
+    if ((def?.target === "session" || def?.target === "machine") && m?.kind === "scripts") return { word: "scripts_only", why: `машина ${machine} — для скриптов: сессий не держит` };
+    if (def?.ownerOnly && m?.owner !== person && !this.isAdmin(person)) return { word: "forbidden", why: `${name} — только владельцу машины ${machine} или админу флота` };
+    return null;
   }
 
   async who(key: string, as?: string): Promise<Who | { error: "bad_key" | "forbidden"; why?: string }> {
@@ -113,7 +125,10 @@ export class FleetObject extends DurableObject<Env> {
       if (kindOf(rec.addr) !== "machine" || kindOf(as) !== "session" || machineOf(as) !== machineOf(rec.addr)) return { error: "forbidden", why: "позывной не этой машины" };
       addr = as;
     }
-    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines: [...this.reach(rec.person)] };
+    const machines = [...this.reach(rec.person)];
+    // вид машин — тем же ответом: вход служб спрашивает право запроса (gate) только там, где оно может отказать
+    const scripts = this.q<{ name: string }>("SELECT name FROM kinds WHERE kind = 'scripts'").map((r) => r.name).filter((n) => machines.includes(n));
+    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines, ...(scripts.length ? { scripts } : {}) };
   }
 
   /* ===== Запросы объекту флота ===== */
@@ -142,7 +157,7 @@ export class FleetObject extends DurableObject<Env> {
       case "redeem":
         return { result: await this.redeem(i.invite, i.verifier !== undefined || i.client !== undefined || i.back !== undefined ? { verifier: i.verifier ?? "", client: i.client ?? "", back: i.back ?? "" } : undefined) };
       case "invite":
-        return { result: await this.invite(fleet, who!, i.addr, i.owner, i.fresh) };
+        return { result: await this.invite(fleet, who!, i.addr, i.owner, i.fresh, i.kind) };
       case "consent":
         return { result: await this.consent(fleet, who!, i) };
       case "passes": {
@@ -236,11 +251,11 @@ export class FleetObject extends DurableObject<Env> {
     return { code: invite, kid, addr, client: i.doc ?? {} };
   }
 
-  private async invite(fleet: string, who: Who, addr: string, owner?: string, fresh?: boolean): Promise<{ kid: string; invite: string }> {
+  private async invite(fleet: string, who: Who, addr: string, owner?: string, fresh?: boolean, machineKind?: MachineKind): Promise<{ kid: string; invite: string }> {
     const kind = kindOf(addr);
     let person: string;
     if (kind === "device") {
-      if (owner) throw new Refusal("bad_input", "владелец бывает только у машины");
+      if (owner || machineKind) throw new Refusal("bad_input", "владелец и вид бывают только у машины");
       person = personOf(addr)!;
     } else if (kind === "machine") person = owner ?? who.person;
     else throw new Refusal("bad_input", "приглашают устройство вида pult~a@b.c или машину вида @laptop");
@@ -249,7 +264,14 @@ export class FleetObject extends DurableObject<Env> {
     // своё — любой; чужое и нового человека — админ
     if (person !== who.person && !who.admin) throw new Refusal("forbidden", "чужое приглашает админ флота");
     if (!known) this.q("INSERT INTO people(person, admin, at) VALUES(?, 0, ?)", person, Date.now());
-    return this.issue(fleet, addr, person, who.addr);
+    const out = await this.issue(fleet, addr, person, who.addr);
+    // вид называет приглашение: запись вида ждёт машину под её именем; новое приглашение на то же имя её заменяет
+    if (kind === "machine") {
+      const name = machineOf(addr)!;
+      this.q("DELETE FROM kinds WHERE name = ?", name);
+      if (machineKind) this.q("INSERT INTO kinds(name, kind) VALUES(?, ?)", name, machineKind);
+    }
+    return out;
   }
 
   private async redeem(invite: string, oauth?: { verifier: string; client: string; back: string }): Promise<{ key: string; addr: string }> {
@@ -271,8 +293,7 @@ export class FleetObject extends DurableObject<Env> {
       const name = machineOf(rec.addr)!;
       this.q("INSERT INTO machines(name, owner, online, since) VALUES(?, ?, 0, ?) ON CONFLICT(name) DO UPDATE SET owner = excluded.owner", name, rec.person, now);
       this.reachCache.clear();
-      const m = this.q<MachineRec>("SELECT * FROM machines WHERE name = ?", name)[0]!;
-      this.emit(name, { machines: [machineRow(m)] });
+      this.emit(name, { machines: [machineRow(this.machine(name)!)] });
     }
     return { key: formatPass({ fleet: p.fleet, kid: rec.kid, secret }), addr: rec.addr };
   }
@@ -283,7 +304,10 @@ export class FleetObject extends DurableObject<Env> {
     if (rec.person !== who.person && !who.admin) throw new Refusal("forbidden", "чужой пропуск отзывает админ флота");
     this.q("DELETE FROM passes WHERE kid = ?", kid);
     this.q("DELETE FROM invites WHERE kid = ?", kid);
-    if (kindOf(rec.addr) === "machine" && !rec.wait) this.removeMachine(machineOf(rec.addr)!);
+    if (kindOf(rec.addr) === "machine") {
+      if (rec.wait) this.q("DELETE FROM kinds WHERE name = ?", machineOf(rec.addr)!);
+      else this.removeMachine(machineOf(rec.addr)!);
+    }
     for (const ws of this.ctx.getWebSockets()) {
       const c = cardOf(ws);
       if (c.role === "page" && c.kid === kid) shut(ws, "revoked");
@@ -295,6 +319,7 @@ export class FleetObject extends DurableObject<Env> {
     const viewers = this.viewers(name);
     this.q("DELETE FROM sessions WHERE machine = ?", name);
     this.q("DELETE FROM machines WHERE name = ?", name);
+    this.q("DELETE FROM kinds WHERE name = ?", name);
     this.reachCache.clear();
     const rev = this.nextRev();
     for (const ws of viewers) send(ws, { type: "roster.delta", rev, gone: [name] });
@@ -425,10 +450,13 @@ export class FleetObject extends DurableObject<Env> {
     this.tell({ type: "changed", from: ".fleet" }, except);
   }
 
-  /** Изменение от объекта машины. Снимок заменяет строки машины; изменение строки сливается; обрыв — «нет связи», строки остаются. */
+  /** Изменение от объекта машины. Снимок заменяет строки машины; изменение строки сливается; обрыв — «нет связи», строки остаются.
+   *  У машины для скриптов Host не бывает: её «на связи» и систему ведёт связь Keeper, вести о Host в её строку не идут. */
   rows(machine: string, change: RowsChange): void {
-    const m = this.q<MachineRec>("SELECT * FROM machines WHERE name = ?", machine)[0];
+    const m = this.machine(machine);
     if (!m) return; // машины во флоте нет: её пропуск отозван
+    const scripts = m.kind === "scripts";
+    if (scripts && change.kind !== "keeper") return;
     const now = Date.now();
     if (change.kind === "snapshot") {
       const was = new Set(this.q<{ callsign: string }>("SELECT callsign FROM sessions WHERE machine = ?", machine).map((r) => r.callsign));
@@ -438,8 +466,7 @@ export class FleetObject extends DurableObject<Env> {
         was.delete(s.callsign);
       }
       this.q("UPDATE machines SET online = 1, since = ?, build = ?, sdk = ?, os = ? WHERE name = ?", m.online ? m.since : now, change.build ?? null, change.sdk ?? null, change.os ?? null, machine);
-      const row = machineRow(this.q<MachineRec>("SELECT * FROM machines WHERE name = ?", machine)[0]!);
-      this.emit(machine, { machines: [row], sessions: [...change.sessions.map((s) => ({ callsign: s.callsign, row: s })), ...[...was].map((callsign) => ({ callsign, row: null }))] });
+      this.emit(machine, { machines: [machineRow(this.machine(machine)!)], sessions: [...change.sessions.map((s) => ({ callsign: s.callsign, row: s })), ...[...was].map((callsign) => ({ callsign, row: null }))] });
       if (!m.online) this.changed();
       return;
     }
@@ -457,9 +484,12 @@ export class FleetObject extends DurableObject<Env> {
       this.changed();
     } else {
       if (!!m.keeper === change.on) return;
-      this.q("UPDATE machines SET keeper = ? WHERE name = ?", change.on ? 1 : 0, machine);
+      if (scripts) {
+        this.q("UPDATE machines SET keeper = ?1, online = ?1, since = ?2, os = ?3 WHERE name = ?4", change.on ? 1 : 0, now, change.os ?? m.os, machine);
+        this.changed();
+      } else this.q("UPDATE machines SET keeper = ? WHERE name = ?", change.on ? 1 : 0, machine);
     }
-    this.emit(machine, { machines: [machineRow(this.q<MachineRec>("SELECT * FROM machines WHERE name = ?", machine)[0]!)] });
+    this.emit(machine, { machines: [machineRow(this.machine(machine)!)] });
   }
 
   /** Живые из названных номеров пропусков: отозванных в ответе нет. */
@@ -477,7 +507,7 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   machines(): MachineRow[] {
-    return this.q<MachineRec>("SELECT * FROM machines ORDER BY name").map(machineRow);
+    return this.q<MachineRec>(MACHINES + " ORDER BY m.name").map(machineRow);
   }
 
   /** Строки сессий флота — службам: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */

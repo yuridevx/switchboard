@@ -48,7 +48,7 @@ export type RowsChange =
   | { kind: "snapshot"; build?: number; sdk?: string; os?: string; sessions: SessionRow[] }
   | { kind: "delta"; callsign: string; row: SessionRow | null }
   | { kind: "offline" }
-  | { kind: "keeper"; on: boolean };
+  | { kind: "keeper"; on: boolean; /** система компьютера из hello Keeper */ os?: string };
 
 /** Кого отключить после отзыва пропуска или смены доступа. */
 export type Drop = { kids?: string[]; persons?: string[] };

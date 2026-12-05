@@ -143,6 +143,46 @@ describe("вход: только владелец машины", () => {
     // своя машина — можно и не админу
     expect((await s.ask("part.restart", { to: ".keeper@oleg-mac", part: "host" }, "koleg1")).ok).toBe(true);
   });
+
+  // источник: дизайн «Машина для скриптов», слово владельца 5 дек. — скрипты на любой машине исполняет Keeper; запускает тот, кто достаёт
+  it("скрипт: вызывающий называет машину, вход ставит адрес её Keeper — на обычной машине и на машине для скриптов; без общего проекта — forbidden", async () => {
+    const s = stand();
+    s.machines.find((m) => m.name === "server")!.kind = "scripts";
+    // Аня достаёт до машин Юры через общий проект: пометки «только владельцу» у скриптов нет
+    expect((await s.ask("shell.run", { to: "@laptop", script: "date" }, "kanya1")).ok).toBe(true);
+    expect((await s.ask("shell.run", { to: "@server", script: "date" }, "kanya1")).ok).toBe(true);
+    expect((await s.ask("shell.info", { to: "@server" }, "klaptop", "site@laptop")).ok).toBe(true);
+    expect(s.seen.delivered.map((f) => [f.type, f.to, f.from])).toEqual([
+      ["shell.run", ".keeper@laptop", "pult~anya@example.com"], ["shell.run", ".keeper@server", "pult~anya@example.com"], ["shell.info", ".keeper@server", "site@laptop"],
+    ]);
+    // Олег с Юрой проектов не делит
+    expect(await s.ask("shell.run", { to: "@server", script: "date" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden", why: "до машины server вы не достаёте" });
+    expect(s.seen.delivered).toHaveLength(3);
+  });
+
+  it("машина для скриптов: запрос сессии и запрос Host — scripts_only, кадр не доставлен; на обычной машине те же запросы доставлены", async () => {
+    const s = stand();
+    s.machines.find((m) => m.name === "server")!.kind = "scripts";
+    const no = { ok: false, error: "scripts_only", why: "машина server — для скриптов: сессий не держит" };
+    expect(await s.ask("session.open", { to: "@server", spec: { name: "site", cwd: "~/p" } }, "kyura1")).toMatchObject(no);
+    expect(await s.ask("message", { to: "site@server", text: "привет" }, "kyura1")).toMatchObject(no);
+    expect(await s.ask("profile.list", { to: "@server" }, "kyura1")).toMatchObject(no);
+    expect(s.seen.delivered).toHaveLength(0);
+    expect((await s.ask("session.open", { to: "@laptop", spec: { name: "site", cwd: "~/p" } }, "kyura1")).ok).toBe(true);
+    expect(s.seen.delivered.at(-1)).toMatchObject({ type: "session.open", to: "@laptop" });
+  });
+
+  // чьё: слово приёмки PR (5 дек.) — обычный запрос сессии и машине не платит вторым обращением к объекту флота
+  it("право запроса спрашивается у объекта флота только там, где он может отказать: машина для скриптов или запрос «только владельцу»", async () => {
+    const s = stand();
+    s.machines.find((m) => m.name === "server")!.kind = "scripts";
+    expect((await s.ask("message", { to: "site@laptop", text: "привет" }, "kyura1")).ok).toBe(true);
+    expect((await s.ask("machine.metrics", { to: "@laptop" }, "kyura1")).ok).toBe(true);
+    expect(s.seen.gates).toEqual([]);
+    await s.ask("message", { to: "site@server", text: "привет" }, "kyura1");
+    await s.ask("part.restart", { to: ".keeper@laptop", part: "host" }, "kyura1");
+    expect(s.seen.gates).toEqual([{ name: "message", machine: "server" }, { name: "part.restart", machine: "laptop" }]);
+  });
 });
 
 describe("вход: сообщение человеку", () => {

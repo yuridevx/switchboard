@@ -24,7 +24,7 @@
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
-  CALL_MS, canReach, checkOutcome, checkRun, cycleEntry, type CycleDef, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
+  CALL_MS, canReach, checkOutcome, checkRun, contract, cycleEntry, type CycleDef, deliverTo, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
   RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -199,10 +199,11 @@ async function call(env: Env, w: Outside, fleet: string, def: FactoryDef | null,
     await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title, text, kind: "ask", force: true }).catch((e: unknown) => w.log.warn("человек не позван", { module: NAME, fleet, to, ...errFields(e) }));
 }
 
-/** Запрос машине от имени службы: ответ или слова отказа. */
+/** Запрос машине от имени службы: ответ или слова отказа. Мимо входа служб — адрес части машины по цели запроса ставится здесь тем же правилом. */
 async function toMachine(w: Outside, fleet: string, trace: string, frame: Record<string, unknown> & { type: string; to: string }): Promise<{ ok: true; result?: unknown } | { ok: false; why: string }> {
   try {
-    const r = await within(w.platform.deliver(fleet, { ...frame, id: newId("r"), trace, from: FACTORY }), CALL_MS, "машина не ответила");
+    const to = deliverTo(contract.request(frame.type)?.target ?? "machine", frame.to);
+    const r = await within(w.platform.deliver(fleet, { ...frame, to, id: newId("r"), trace, from: FACTORY }), CALL_MS, "машина не ответила");
     return r && !r.ok ? { ok: false, why: `${r.error}${r.why ? `: ${r.why}` : ""}` } : { ok: true, result: r?.result };
   } catch (e) {
     return { ok: false, why: e instanceof Refusal ? `${e.word}${e.why ? `: ${e.why}` : ""}` : errFields(e).why ?? String(e) };

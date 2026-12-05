@@ -82,24 +82,25 @@ export const pointsSave = request("points.save", {
    *  с них продолжает машина, на которую сессию переносят */
   output: z.object({ point: z.string(), same: z.boolean().optional(), talk: z.string().optional(), seq: z.number().optional() }),
 });
-/* ===== Скрипты (host-shell) ===== */
+/* ===== Скрипты (keeper) =====
+   Исполняет Keeper машины — обычной и машины для скриптов. Вызывающий называет машину (@laptop): адрес её Keeper по цели запроса ставит вход. */
 
 export const shellRun = request("shell.run", {
-  owner: "host-shell", target: "machine",
+  owner: "keeper", target: "keeper",
   tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out.", example: {"to":"@server","script":"df -h","wait":30},
   input: z.object({ to: MachineAddr, ...ShellRunIn.shape }),
   output: Run,
 });
 export const shellWait = request("shell.wait", {
-  owner: "host-shell", target: "machine", tool: "Дождаться конца запуска скрипта: run — номер запуска из shell_run, wait — сколько секунд ждать. Ответ — как у shell_run.", example: {"to":"@server","run":"r3k1"}, reads: true,
+  owner: "keeper", target: "keeper", tool: "Дождаться конца запуска скрипта: run — номер запуска из shell_run, wait — сколько секунд ждать. Ответ — как у shell_run.", example: {"to":"@server","run":"r3k1"}, reads: true,
   input: z.object({ to: MachineAddr, ...ShellRunRef.shape }), output: Run,
 });
 export const shellKill = request("shell.kill", {
-  owner: "host-shell", target: "machine", tool: "Снять запуск скрипта: run — номер запуска из shell_run.", example: {"to":"@server","run":"r3k1"},
+  owner: "keeper", target: "keeper", tool: "Снять запуск скрипта: run — номер запуска из shell_run.", example: {"to":"@server","run":"r3k1"},
   input: z.object({ to: MachineAddr, run: z.string() }), output: Run,
 });
 export const shellInfo = request("shell.info", {
-  owner: "host-shell", target: "machine", tool: "Что это за машина: ОС, оболочки, папка пользователя.", example: {"to":"@laptop"}, reads: true,
+  owner: "keeper", target: "keeper", tool: "Что это за машина: ОС, оболочки, папка пользователя.", example: {"to":"@laptop"}, reads: true,
   input: toMachine,
   output: ShellInfo,
 });

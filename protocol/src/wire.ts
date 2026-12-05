@@ -17,7 +17,8 @@ export const newSerial = (): string => "s-" + crypto.randomUUID();
    Клиент первым шлёт hello; объект машины отвечает hello.ok — только после него соединение принято. Ответа нет за READ_MS — соединение
    закрыто, новое после паузы. Закрытие словом из STOP_WORDS — не переподключаться. Такт: текст "ping" раз в PING_MS, ответ "pong". */
 
-export const Hello = z.object({ type: z.literal("hello"), proto: z.int(), key: z.string(), role: z.enum(["page", "host", "keeper", "watch"]) });
+/** os — система компьютера: её называет Keeper; у машины для скриптов картина флота берёт её отсюда — Host там не бывает. */
+export const Hello = z.object({ type: z.literal("hello"), proto: z.int(), key: z.string(), role: z.enum(["page", "host", "keeper", "watch"]), os: z.string().optional() });
 export const HelloOk = z.object({ type: z.literal("hello.ok"), addr: z.string() });
 
 /* ===== План машины =====

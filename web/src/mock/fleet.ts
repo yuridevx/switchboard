@@ -74,6 +74,8 @@ export function createMock(o: MockOptions = {}) {
     server: { name: "server", owner: ME, online: true, since: T - 6 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
     "anya-pc": { name: "anya-pc", owner: ANYA, online: true, since: T - 2 * HOUR, build: 411, sdk: "0.3.321", os: "Windows 11", keeper: true },
     hub: { name: "hub", owner: ME, online: true, since: T - 9 * DAY, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true },
+    // машина для скриптов: один Keeper, Host на ней нет — сборки Host и SDK у строки нет
+    mac: { name: "mac", owner: ME, online: true, since: T - 4 * HOUR, os: "darwin", keeper: true, kind: "scripts" },
     base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "Ubuntu 22.04", keeper: false },
   };
 

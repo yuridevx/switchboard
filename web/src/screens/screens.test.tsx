@@ -502,9 +502,9 @@ describe("настройки", () => {
     const { people } = await ask(m).call(peopleList, {});
     const machines = Object.values(m.state.machines);
     const of = (name: string) => reachOf(people.find((p) => p.name === name)!, people, machines).sort();
-    expect(of("Аня")).toEqual(["anya-pc", "base2", "hub", "laptop", "server"]);
-    expect(of("Олег")).toEqual(["base2", "hub", "laptop", "server"]);
-    expect(of("Юра").length).toBe(5);
+    expect(of("Аня")).toEqual(["anya-pc", "base2", "hub", "laptop", "mac", "server"]);
+    expect(of("Олег")).toEqual(["base2", "hub", "laptop", "mac", "server"]);
+    expect(of("Юра").length).toBe(6);
   });
   it("люди: устройства с «на связи» и «ждёт входа»; приглашение уже известного человека — отказ exists", async () => {
     const api = ask(quiet());
@@ -569,7 +569,7 @@ describe("наблюдение и журнал", () => {
   it("сводка здоровья одним ответом; ошибка страницы видна в сводке и строкой отказов", async () => {
     const api = ask(quiet());
     const h = await api.call(obsHealth, {});
-    expect(h.machines).toMatchObject({ total: 5, online: 4, offline: [{ name: "base2" }] });
+    expect(h.machines).toMatchObject({ total: 6, online: 5, offline: [{ name: "base2" }] });
     expect(h.sessions.failed).toEqual(["hotfix@laptop"]);
     expect(h.refused).toBe(8);
     await api.call(obsReport, { part: "web", level: "error", msg: "Работа: Cannot read properties of undefined" });

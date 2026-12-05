@@ -130,6 +130,8 @@ export const builds: Module = {
       const row = fleet![0] as unknown as FleetRow;
       const build = (JSON.parse(row.pins) as Record<string, number>)[machine] ?? row.stable;
       if (build == null) return null;
+      // вид машины — у объекта флота: спрашивается при каждом вопросе о плане, своей копии каталог не держит
+      const scripts = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === machine)?.kind === "scripts";
       const b = await d.first<Stored>("SELECT * FROM builds WHERE build = ?", build);
       if (!b) throw new Refusal("not_found", `сборки ${build} нет в каталоге`);
       const files = filesOf(b);
@@ -140,6 +142,8 @@ export const builds: Module = {
       };
       const host = file(HOST_FILE), keeper = file(keeperFile(i.os, i.arch));
       const old = async (f: BuildFile) => ({ url: await getLink(ctx, b.build, f), sha256: f.sha256 });
+      // план прежних полей всегда несёт Host: машине для скриптов его не отдаём
+      if (scripts && !(parted(files) && i.parts)) throw new Refusal("bad_input", `машина ${machine} — для скриптов: ей нужен план с частями, а сборка ${b.build} или её Keeper частей не знает`);
       if (!parted(files)) return { build: b.build, host: await old(host), keeper: await old(keeper) };
       if (!i.parts) {
         // мост: Keeper частей не читает — ему та же сборка прежними полями. Номер — сборки, где собран файл Keeper: его называет сам
@@ -151,8 +155,8 @@ export const builds: Module = {
       const arch = i.arch ?? "amd64";
       const known = await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs WHERE os = ? AND arch = ?", i.os, arch);
       // части плана — всё, что собрал сборщик: Keeper этой системы и каждый архив части; списка имён частей здесь нет
-      // macOS — машина для скриптов: Host и его программ под неё нет, в плане один Keeper
-      const led = i.os === "darwin" ? [] : files.filter((f) => f.name.endsWith(".tgz") && partOf(f));
+      // машина для скриптов: в плане один Keeper — Host, прокси и их программы на неё не идут
+      const led = scripts ? [] : files.filter((f) => f.name.endsWith(".tgz") && partOf(f));
       const needs = [...new Map(led.flatMap((f) => f.needs ?? []).map((n) => [n.name + " " + n.version, n])).values()];
       const programs = needs.map((n) => {
         const p = known.find((x) => x.name === n.name && x.version === n.version);

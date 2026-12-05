@@ -87,7 +87,7 @@ export async function tick(stub: DurableObjectStub, ms: number): Promise<void> {
   });
 }
 
-export async function connect(path: string, key: string, role: "page" | "host" | "keeper" | "watch", onAsk?: (f: Frame, c: Conn) => void): Promise<Conn> {
+export async function connect(path: string, key: string, role: "page" | "host" | "keeper" | "watch", onAsk?: (f: Frame, c: Conn) => void, os?: string): Promise<Conn> {
   const ws = await socket(path);
   const frames: Frame[] = [];
   const waiters: Array<() => void> = [];
@@ -129,7 +129,7 @@ export async function connect(path: string, key: string, role: "page" | "host" |
     else frames.push(f);
     for (const w of waiters.splice(0)) w();
   });
-  c.send({ type: "hello", proto: PROTO, key, role });
+  c.send({ type: "hello", proto: PROTO, key, role, ...(os ? { os } : {}) });
   // объект машины подтверждает вход; отказ — закрытие, его ждёт сам тест
   if (role !== "page") await Promise.race([c.next((f) => f.type === "hello.ok"), c.closed]);
   return c;

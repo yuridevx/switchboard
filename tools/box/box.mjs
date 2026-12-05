@@ -4,10 +4,12 @@
 // Что поднимается: платформа и службы (wrangler dev на этом компьютере, свои порты и своя папка данных), страница из web/dist,
 // хранилище — локальный R2 служб и вход в него по подписанным ссылкам (tools/box/storage),
 // машины m1 и m2: сборка уходит в каталог флота шагом «машины» выкладки, ставит и держит Host служба машины из этой же сборки;
+// машина для скриптов s1: та же служба машины, в её плане она одна — Host на ней нет;
 // программы — Node, claude, agy — настоящие и приходят машинам тем же планом, под систему этого компьютера, из кэша сборщика
 // (tools/build/programs.mjs); поддельная модель — ключ провайдера «box». У машин включён порт обращений служб компьютера.
 // Снаружи коробка читает одно: описание клиента Claude Code по его публичному адресу https — на шаге «вход внешнего клиента».
-// Команда получает: SB2_DEV — папка настроек (адрес флота, пропуск устройства cli), SB2_KEY, SB2_MODEL, SB2_SWITCH — ключ и модели коробки.
+// Команда получает: SB2_DEV — папка настроек (адрес флота, пропуск устройства cli), SB2_KEY, SB2_MODEL, SB2_SWITCH — ключ и модели коробки,
+// SB2_SCRIPTS — имя машины для скриптов.
 // Сбой подъёма или красная команда — хвосты журналов частей. Папка коробки dist/box/<номер процесса> после зелёной команды убирается.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -26,7 +28,7 @@ import * as telegram from "./telegram.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const command = process.argv.slice(2);
-const FLEET = "box", DEVICE = "cli", MACHINES = ["m1", "m2"], KEY = "box";
+const FLEET = "box", DEVICE = "cli", MACHINES = ["m1", "m2"], SCRIPTS = "s1", KEY = "box";
 // чего в коробке нет: проверки и шаги, которым это нужно, на ней не идут (tools/fleet/harness.mjs, lacks)
 // история флота — настоящий ClickHouse: коробка его не запускает, а получает адрес в SB2_BOX_CH (http://пользователь:пароль@хост:порт);
 // на раннере это служба работы, у себя — `docker run -p 127.0.0.1:18123:8123 -e CLICKHOUSE_PASSWORD=box clickhouse/clickhouse-server`
@@ -89,7 +91,7 @@ async function teardown() {
   down = true;
   // сначала службы машин и Worker'ы: живая служба подняла бы снятый Host снова
   for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
-  for (const m of MACHINES) killHolders(path.join(state, m));
+  for (const m of [...MACHINES, SCRIPTS]) killHolders(path.join(state, m));
   for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
   model?.close();
   githubApi?.close();
@@ -163,10 +165,11 @@ async function up() {
   if (rolled !== 0) throw new Error(`сборка не дошла до каталога флота: код ${rolled}`);
   const build = (await call("builds.list", {}, admin)).stable;
   say(`сборка ${build} в каталоге флота`);
-  for (const m of MACHINES) {
+  for (const m of [...MACHINES, SCRIPTS]) {
     const home = path.join(state, m);
     fs.mkdirSync(home, { recursive: true });
-    fs.writeFileSync(path.join(home, "machine.key"), (await call("redeem", { invite: (await call("invite", { addr: "@" + m }, admin)).invite })).key + "\n");
+    // вид машины называет приглашение: служба и её настройки у машины для скриптов те же
+    fs.writeFileSync(path.join(home, "machine.key"), (await call("redeem", { invite: (await call("invite", { addr: "@" + m, ...(m === SCRIPTS ? { kind: "scripts" } : {}) }, admin)).invite })).key + "\n");
     fs.writeFileSync(path.join(home, "keeper.json"), JSON.stringify({ base, machine: m }));
     // у каждой машины свой файл службы: обновляя себя, она подменяет именно его
     const bin = path.join(home, win ? "keeper.exe" : "keeper");
@@ -174,7 +177,8 @@ async function up() {
     if (!win) fs.chmodSync(bin, 0o755);
     keep(m, bin, home, gitconfig);
   }
-  await until("машины на связи", async () => (await call("fleet.list", {}, admin)).machines.filter((m) => m.online && m.build === build).length === MACHINES.length, MACHINES_MS);
+  // обычная машина на связи — её Host сборки; машина для скриптов — её служба
+  await until("машины на связи", async () => (await call("fleet.list", {}, admin)).machines.filter((m) => m.online && (m.kind === "scripts" || m.build === build)).length === MACHINES.length + 1, MACHINES_MS);
   await call("keys.set", { name: KEY, protocol: "anthropic", base: `http://127.0.0.1:${pModel}`, value: "box-key-0000" }, admin);
   // ключи двух других языков провайдеров: тот же двойник, запрос и поток между языками переводит Host
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
@@ -186,14 +190,14 @@ async function up() {
   await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: checks.PROJECT, name: "Проверяющие", members: ["~owner@fleet.test"] }, admin);
-  say(`флот ${FLEET}: машины ${MACHINES.join(", ")}, ключ ${KEY}, модели ${MODELS.map((m) => m.id).join(", ")}`);
+  say(`флот ${FLEET}: машины ${MACHINES.join(", ")}, для скриптов ${SCRIPTS}, ключ ${KEY}, модели ${MODELS.map((m) => m.id).join(", ")}`);
 
   return { base, dev, admin, call };
 }
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0] };
+  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0] };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));

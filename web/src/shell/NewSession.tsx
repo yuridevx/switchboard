@@ -79,7 +79,8 @@ export function NewForm() {
   const me = useFleet((f) => f.you?.person);
   const prefs = useMyPrefs();
   const places = (prefs.values.places as Place[] | undefined) ?? [];
-  const machines = useMemo(() => sortMachines(Object.values(machineRows), me), [machineRows, me]);
+  // машина для скриптов сессий не держит: в выборе её нет
+  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => m.kind !== "scripts"), me), [machineRows, me]);
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
   const [machine, setMachine] = useState(preset?.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "");
   const [cwd, setCwdRaw] = useState(preset?.cwd ?? (!preset?.machine && firstPlace ? firstPlace.cwd : ""));
