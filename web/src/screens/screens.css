@@ -1006,3 +1006,10 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .rs-free { opacity: .72; }
 .cal-row { grid-template-columns: 220px minmax(0, 1fr); }
 @media (max-width: 860px) { .cal-row { grid-template-columns: 64px minmax(0, 1fr); } }
+/* план по проектам: строка-заголовок группы */
+.cal-row.cal-group { min-height: 30px; align-items: center; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.cal-row.cal-group > b { padding-left: 8px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* действия строки ресурса — кнопками */
+.rs-res { grid-template-columns: 26px 92px minmax(0, 1fr) auto; }
+.rs-acts { display: inline-flex; align-items: center; gap: 2px; }
+@media (max-width: 860px) { .rs-res { grid-template-columns: 26px minmax(0, 1fr) auto; } }

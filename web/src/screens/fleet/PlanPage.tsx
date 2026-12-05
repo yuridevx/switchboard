@@ -4,7 +4,7 @@
 // стоит во времени: потрачено 40 % — залито 40 % длины окна от его начала. Заливка левее линии «сейчас» — недобор, правее — опережение.
 // Переключателя «в плане» нет: на календаре все ресурсы всегда. У ресурса любого вида с записанным платежом на ленте — «кенсел» (час, до которого оплачено), дни без подписки и «платёж». Нажатие на блок — пояснение под календарём.
 // Окна считает служба плана из часа сброса, который называет провайдер; темп — служба ключей: страница их только рисует.
-import { CLAUDE, type PlanAccount } from "@sb/protocol";
+import { CLAUDE, type PlanAccount, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
@@ -41,9 +41,11 @@ type Kind = "week" | "cancel" | "dark" | "pay" | "paid" | "renew";
 type Sel = { account: string; kind: Kind; from: number; to: number; word?: string };
 /** rank — место ресурса в очереди траты своего вида: первого берёт новая сессия. */
 type Row = { c: Column; p?: PlanAccount; rank?: number };
+/** Группа строк календаря: проект и его ресурсы, «вне проектов» — или все ресурсы одной группой без заголовка. */
+type Group = { id: string; title?: string; rows: Row[] };
 
-function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin: boolean; from: number; to: number; scale: Scale; onPaid: (c: Column, since: number) => void }) {
-  const now = Date.now(), n = SCALES[scale].days;
+function Calendar({ groups, admin, from, to, scale, onPaid }: { groups: Group[]; admin: boolean; from: number; to: number; scale: Scale; onPaid: (c: Column, since: number) => void }) {
+  const now = Date.now(), n = SCALES[scale].days, rows = groups.flatMap((g) => g.rows);
   const x = (t: number) => (t - from) / (to - from);
   const days = Array.from({ length: n }, (_, i) => from + i * DAY);
   const today = new Date(now).setHours(0, 0, 0, 0);
@@ -99,10 +101,10 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
             {seen && <i className={`cal-nowword${x(now) < 0.08 ? " edge" : ""}`} style={{ left: pct(x(now)) }}>сейчас</i>}
           </span>
         </div>
-        {rows.map(({ c, p, rank }) => {
+        {groups.flatMap((g) => [g.title !== undefined ? <div key={`g-${g.id}`} className="cal-row cal-group" data-group={g.id}><b>{g.title}</b><span /></div> : null, ...g.rows.map(({ c, p, rank }) => {
           const who = short(c.name), on = true, bars = barsOf(c), cancel = c.kind === CLAUDE;
           return (
-            <div key={c.name} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind} >
+            <div key={`${g.id}-${c.name}`} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind} >
               <span className="cal-name">
                 <span className="cal-who">
                   <b className="trunc" title={c.name}>{who}</b>
@@ -139,7 +141,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
               </span>
             </div>
           );
-        })}
+        })])}
       </div>
       {hover !== null && at && <i className={`cal-tip${at.x > window.innerWidth - 260 ? " left" : ""}`} data-cross style={{ left: at.x, top: at.y }}>{over ?? whenWord(hover)}</i>}
       <div className="cal-info" data-card="info">
@@ -181,16 +183,21 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
   );
 }
 
-export function PlanPage({ cols, plans, admin, scale, shift, onView, onPaid, onBill }: {
-  cols: Column[]; plans: PlanAccount[]; admin: boolean;
+export function PlanPage({ cols, plans, projects, routes, admin, scale, shift, onView, onPaid, onBill }: {
+  cols: Column[]; plans: PlanAccount[]; projects: Project[]; routes: ProjectRoute[]; admin: boolean;
   /** масштаб и сдвиг отрезка от сегодня, в длинах масштаба */ scale: Scale; shift: number; onView: (scale: Scale, shift: number) => void;
   onPaid: (c: Column, since: number) => void; onBill: (file: File) => void;
 }) {
   const { from, to } = spanOf(scale, shift);
   // очередь траты — порядок службы внутри вида: столбцы уже стоят в нём
   const rows = cols.filter((c) => c.ok).map((c) => ({ c, p: plans.find((p) => p.account === c.name), rank: cols.filter((x) => x.ok && x.kind === c.kind).indexOf(c) + 1 }));
+  /** вид: проекты, под каждым его ресурсы, внизу — вне проектов; или все ресурсы подряд */
+  const [view, setView] = useState<"projects" | "all">("projects");
+  const names = (id: string) => routes.find((r) => r.project === id)?.accounts ?? [];
+  const free = rows.filter((r) => !routes.some((x) => x.accounts.includes(r.c.name)));
+  const groups: Group[] = view === "all" ? [{ id: "all", rows }] : [...projects.map((p) => ({ id: p.id, title: p.name, rows: rows.filter((r) => names(p.id).includes(r.c.name)) })), ...(free.length ? [{ id: "", title: "Вне проектов", rows: free }] : [])];
   return (
-    <div className="card planpage" data-card="plan">
+    <div className="card planpage" data-card="plan" data-view={view}>
       <div className="cp-head">
         <span className="cal-nav">
           <ActionIcon variant="default" size="sm" aria-label="Раньше" onClick={() => onView(scale, shift - 1)}><IconChevronLeft size={15} /></ActionIcon>
@@ -199,13 +206,17 @@ export function PlanPage({ cols, plans, admin, scale, shift, onView, onPaid, onB
           {shift !== 0 && <Button variant="default" size="compact-xs" data-act="today" onClick={() => onView(scale, 0)}>Сегодня</Button>}
         </span>
         <span className="cp-acts">
+          <span className="uselever order" role="radiogroup" aria-label="Вид">
+            <button type="button" role="radio" aria-checked={view === "projects"} onClick={() => setView("projects")}>По проектам</button>
+            <button type="button" role="radio" aria-checked={view === "all"} onClick={() => setView("all")}>Все ресурсы</button>
+          </span>
           <span className="uselever order" role="radiogroup" aria-label="Масштаб">
             {(Object.keys(SCALES) as Scale[]).map((s) => <button key={s} type="button" role="radio" aria-checked={s === scale} onClick={() => s !== scale && onView(s, 0)}>{SCALES[s].word}</button>)}
           </span>
           {admin && <FileButton accept="application/pdf" onChange={(file) => file && onBill(file)}>{(props) => <Tooltip label="Загрузить счёт"><ActionIcon variant="default" size="sm" aria-label="Загрузить счёт" {...props}><IconFileInvoice size={15} /></ActionIcon></Tooltip>}</FileButton>}
         </span>
       </div>
-      {rows.length > 0 && <Calendar rows={rows} admin={admin} from={from} to={to} scale={scale} onPaid={onPaid} />}
+      {rows.length > 0 && <Calendar groups={groups} admin={admin} from={from} to={to} scale={scale} onPaid={onPaid} />}
     </div>
   );
 }

@@ -7,7 +7,7 @@
 import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, type Channel, type ChannelMode, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
 import { useState } from "react";
-import { IconArrowMerge, IconArrowUp, IconBoxMultiple, IconCalendarWeek, IconChevronsUp, IconDiamond, IconDots, IconKeyOff, IconPower, IconScale, IconSparkles, IconBrandOpenai, IconPlus } from "@tabler/icons-react";
+import { IconArrowMerge, IconBoxMultiple, IconCalendarWeek, IconChevronsUp, IconDiamond, IconKeyOff, IconPower, IconScale, IconSparkles, IconBrandOpenai, IconPlus, IconFolderMinus, IconKey, IconTrash } from "@tabler/icons-react";
 import { barsOf, KIND_WORD, limitTone, type Bar, type Column } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -79,7 +79,7 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
   onToken: (c: Column) => void; onRemove: (c: Column) => void;
 }) {
   /** вид экрана: все ресурсы списком по видам — или проекты, под каждым его ресурсы */
-  const [view, setView] = useState<"all" | "projects">("all");
+  const [view, setView] = useState<"all" | "projects">("projects");
   const sessions = useFleet((f) => f.sessions);
   const live = Object.values(sessions).filter((s) => s.account && s.state !== "stopped" && s.state !== "failed");
   const now = Date.now();
@@ -93,29 +93,24 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
   const free = cols.filter((c) => !routes.some((r) => r.accounts.includes(c.name)));
   const row = (c: Column, i: number, list: Column[], p?: Project) => (
     <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
-      {p ? <span className="chan-icon rs-kindicon" data-ch={barsOf(c).at(-1)!.ch} title={KIND_WORD[c.kind]}>{CHANNEL_ICON[barsOf(c).at(-1)!.ch]}</span> : <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !list[i - 1]?.ok} onClick={() => onUp(c, list[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>}
+      <span className="chan-icon rs-kindicon" data-ch={barsOf(c).at(-1)!.ch} title={KIND_WORD[c.kind]}>{CHANNEL_ICON[barsOf(c).at(-1)!.ch]}</span>
       <b className="cp-name trunc" title={c.name}>{short(c.name)}</b>
       {c.ok
         ? <div className="rs-bars">{barsOf(c).map((b) => <BarLine key={b.name} c={c} b={b} now={now} lever={<ChannelLever c={c} ch={b.ch} n={count(c, b.ch)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.ch]: { mode } } })} onPull={() => onSave(c, { channels: { [b.ch]: { pull: true } } })} />} />)}</div>
         : <span className="cp-bad">{typed(c) ? <Tooltip label="Заменить токен"><ActionIcon variant="light" color="red" size="sm" aria-label="Заменить токен" disabled={!admin} onClick={() => onToken(c)}><IconKeyOff size={15} /></ActionIcon></Tooltip> : <IconKeyOff size={15} aria-hidden />}{c.why}</span>}
-      {admin ? (
-        <Menu withinPortal position="bottom-end">
-          <Menu.Target><ActionIcon variant="subtle" size="sm" aria-label={`Действия: ${c.name}`}><IconDots size={16} /></ActionIcon></Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Label>{c.name}{c.expires !== undefined ? ` · токен до ${new Date(c.expires).toLocaleDateString("ru")}` : ""}</Menu.Label>
-            {p && p.id && <Menu.Item onClick={() => onRoute({ project: p.id, accounts: listOf(p).filter((x) => x !== c.name) })}>Убрать из проекта «{p.name}»</Menu.Item>}
-            {typed(c) && <Menu.Item onClick={() => onToken(c)}>Заменить токен</Menu.Item>}
-            <Menu.Item color="red" onClick={() => onRemove(c)}>Удалить…</Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
-      ) : <span />}
+      {/* действия строки — кнопками, меню нет */}
+      <span className="rs-acts">
+        {admin && p && p.id && <Tooltip label={`Убрать из проекта «${p.name}»`}><ActionIcon variant="subtle" color="gray" size="sm" aria-label={`${short(c.name)}: убрать из проекта ${p.name}`} onClick={() => onRoute({ project: p.id, accounts: listOf(p).filter((x) => x !== c.name) })}><IconFolderMinus size={16} /></ActionIcon></Tooltip>}
+        {admin && typed(c) && <Tooltip label={`Заменить токен${c.expires !== undefined ? ` · действует до ${new Date(c.expires).toLocaleDateString("ru")}` : ""}`}><ActionIcon variant="subtle" color="gray" size="sm" aria-label={`${short(c.name)}: заменить токен`} onClick={() => onToken(c)}><IconKey size={16} /></ActionIcon></Tooltip>}
+        {admin && <Tooltip label="Удалить ресурс"><ActionIcon variant="subtle" color="gray" size="sm" aria-label={`${short(c.name)}: удалить`} onClick={() => onRemove(c)}><IconTrash size={16} /></ActionIcon></Tooltip>}
+      </span>
     </div>
   );
   return (
     <div className="cp" data-card="resources" data-view={view}>
       <span className="uselever order rs-view" role="radiogroup" aria-label="Вид">
-        <button type="button" role="radio" aria-checked={view === "all"} onClick={() => setView("all")}>Все ресурсы</button>
         <button type="button" role="radio" aria-checked={view === "projects"} onClick={() => setView("projects")}>По проектам</button>
+        <button type="button" role="radio" aria-checked={view === "all"} onClick={() => setView("all")}>Все ресурсы</button>
       </span>
       {view === "all" && <>
       {kinds.map((kind) => (
@@ -124,10 +119,6 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
             <b>{KIND_WORD[kind]}</b>
             {kind === CLAUDE && (
               <span className="cp-acts">
-                <span className="uselever order" role="radiogroup" aria-label="Порядок траты">
-                  <button type="button" role="radio" aria-checked={!manual} disabled={!admin} onClick={() => manual && onOrder(false)}>Авто</button>
-                  <button type="button" role="radio" aria-checked={manual} disabled={!admin} onClick={() => !manual && onOrder(true)}>Ручной</button>
-                </span>
                 {actions}
               </span>
             )}
