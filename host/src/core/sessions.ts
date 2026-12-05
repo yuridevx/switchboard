@@ -91,7 +91,6 @@ export function coreModule(k: Kernel): CoreModule {
       const { wing: _wing, ...rest } = lead.rec.spec;
       lead.rec.spec = rest;
     });
-    ledger("session.removed", s.callsign, `${s.callsign} убрана`);
   }
 
   /** Контекст разговора входит в окно модели нового харнеса: окно называет хозяин пары в запуске сессии. Новый документ идёт сборке запуска

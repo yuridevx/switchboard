@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, GEMINI, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, GEMINI, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
@@ -951,6 +951,9 @@ export class Kernel {
     }
     this.disk.dropSession(rec.serial);
     this.log.info("remove", { callsign: rec.callsign, ...(kept.length || why ? { why: [why, ...kept].filter(Boolean).join("; ") } : {}) });
+    // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
+    // отличает убранную сессию от пропавшей
+    quiet(this.call(ledgerAdd, { what: "session.removed", machine: this.machine, callsign: rec.callsign, text: `${rec.callsign} убрана` }).catch((e: unknown) => this.log.warn("ledger", { callsign: rec.callsign, what: "session.removed", why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
   }
 
   /** Кто называет память разговора: сессия, которая его ведёт, или его копия. Читается из базы: там и сессии, которые этот Host не поднял. */

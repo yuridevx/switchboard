@@ -113,7 +113,9 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   const call = fleetMust(fleet, device), ask = fleetCall(fleet, device);
   const catalog = await call("builds.list");
   const build = nextBuild(catalog.builds);
-  // сессии до подмены Host: после неё каждая должна быть на месте, новых сбоев — 0
+  // сессии до подмены Host: после неё каждая должна быть на месте, новых сбоев — 0. Время последнего события журнала флота берётся до
+  // картины: всё, что убрано по запросу после него, журнал назовёт событием «убрана»
+  const since = (await call("ledger.read", { limit: 1 })).events[0]?.at ?? 0;
   const was = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
   // флот в коробке получает сборку только под систему своего компьютера
   const args = [String(build), "--upload", fleet, device, ...(local() ? ["--own"] : []), ...remake.flatMap((p) => ["--remake", p])];
@@ -138,15 +140,27 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
       return behind(s.ok ? s.result : null, row, want);
     },
   });
-  let lost = [], failed = [];
-  for (const end = Date.now() + BACK_MS; ; await sleep(2000)) {
-    const now = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
-    lost = [...was.keys()].filter((c) => !now.has(c));
-    failed = [...was.keys()].filter((c) => now.get(c) === "failed" && was.get(c) !== "failed");
-    if (!lost.length || Date.now() > end) break;
-  }
-  return { build, back: catalog.stable, on, skipped, rev, parts, was: was.size, lost, failed };
+  const back = await backWait(call, was, since);
+  return { build, back: catalog.stable, on, skipped, rev, parts, was: was.size, ...back };
 }
+
+/** Ждать, пока сессии вернутся после подмены Host. was — позывной → состояние до подмены, since — время журнала флота до той картины.
+ *  Пропала — была и нет, и журнал флота не назвал её убранной: сессию, которую убрали по запросу, пока шла подмена, не ждут — её
+ *  событие «убрана» пишет Host, который довёл удаление. Упала — стала failed, а не была.
+ *  Итог: lost и failed — позывные. Пропавших ждут до предела: Host поднимает сессии не разом. */
+export async function backWait(call, was, since, { wait = sleep, limit = BACK_MS } = {}) {
+  for (const end = Date.now() + limit; ; await wait(2000)) {
+    const now = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
+    const gone = [...was.keys()].filter((c) => !now.has(c));
+    const removed = gone.length ? new Set((await call("ledger.read", { what: "session.removed", after: since, limit: 500 })).events.map((e) => e.callsign)) : new Set();
+    const lost = gone.filter((c) => !removed.has(c));
+    const failed = [...was.keys()].filter((c) => now.get(c) === "failed" && was.get(c) !== "failed");
+    if (!lost.length || Date.now() > end) return { lost, failed };
+  }
+}
+
+/** Сессии после подмены Host не на месте — словами, с позывными: пусто — все на месте. Одна строка для выкладки и для этого шага. */
+export const rollBad = (r) => [r.lost.length ? `пропали ${r.lost.join(", ")}` : "", r.failed.length ? `упали ${r.failed.join(", ")}` : ""].filter(Boolean).join("; ");
 
 /** Ждать, пока машины на связи встанут на сборку, назначенную флоту, — когда прогон сборку не несёт: её назначили раньше, а
  *  машина могла её ещё не исполнить (закрепление только что снято). Ревизия — последнего назначения в журнале флота, части — сборки из
@@ -180,6 +194,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [fleet, device] = process.argv.slice(2);
   if (!fleet) throw new Error("нужно: <флот> [устройство]");
   const r = await rollMachines(fleet, device);
-  console.log((r.lost.length || r.failed.length ? "✗ " : "✓ ") + rollLine(r));
-  process.exit(r.lost.length || r.failed.length ? 1 : 0);
+  const bad = rollBad(r);
+  console.log((bad ? "✗ " : "✓ ") + rollLine(r) + (bad ? ` — ${bad}` : ""));
+  process.exit(bad ? 1 : 0);
 }

@@ -102,6 +102,9 @@ describe("память ушедшей сессии", () => {
     // порядок: процесс снят раньше, чем убрана запись
     const order = next.journal().map((l) => l.msg).filter((m) => m === "orphan_kill" || m === "remove");
     expect(order).toEqual(["orphan_kill", "remove"]);
+    // событие флота «убрана» пишет и довод старта: по нему выкладка отличает убранную сессию от пропавшей (тикет pmx6r0757-485)
+    await until(() => next.services.calls.some((f) => f.type === "ledger.add" && f.what === "session.removed"), "событие «убрана»");
+    expect(next.services.calls.filter((f) => f.what === "session.removed")).toMatchObject([{ machine: "laptop", callsign: CS }]);
   });
 
   it("эталон «память не убралась на старте» · довод удаления бросил — Host готов, запись с «убрать» на месте, строка журнала с причиной", async () => {

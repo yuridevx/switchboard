@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { digests } from "../build/digest.mjs";
 import { buildPage } from "../build/page.mjs";
 import { fleetEnv } from "../dev.mjs";
-import { exec, fleetCall, fleetMust, pinnedAway, rollLine, rollMachines, standWait } from "./machines.mjs";
+import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standWait } from "./machines.mjs";
 import { plan } from "./plan.mjs";
 import { settleWait } from "./settle.mjs";
 
@@ -71,7 +71,8 @@ for (const part of todo) {
   if (part === "machines") {
     const r = await rollMachines(fleet, device);
     done.push(rollLine(r));
-    if (r.lost.length || r.failed.length) throw new Error(`после подмены Host: пропало сессий ${r.lost.length}, новых сбоев ${r.failed.length}`);
+    const bad = rollBad(r);
+    if (bad) throw new Error(`после подмены Host: ${bad}`);
   } else {
     const back = await version(part);
     await node("tools/deploy/wrangler.mjs", [part, "deploy", "--var", `DIGEST:${tree[part]}`, ...(prod ? ["--env", "prod"] : [])]);

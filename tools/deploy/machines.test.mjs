@@ -1,7 +1,7 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { behind, buildParts, fell, pinnedAway, rollLine, rollWait, standWait } from "./machines.mjs";
+import { backWait, behind, buildParts, fell, pinnedAway, rollBad, rollLine, rollWait, standWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
@@ -142,4 +142,42 @@ test("прогон без сборки: машина со службой на с
   // служба не на связи, прежний Host на связи — машину ждут, а не пропускают
   const hostOnly = async (type) => (type === "fleet.list" ? { machines: [{ name: "h", online: true, keeper: false, build: 39 }] } : call(type));
   await assert.rejects(standWait(hostOnly, async () => ({ ok: false }), { wait: async () => {}, limit: -1 }), /служба машины не отвечает.*: h$/);
+});
+
+/** Флот после подмены Host: картина сессий по шагам ожидания и события «убрана» журнала флота; запрос журнала запоминается. */
+const after = (steps, removed = []) => {
+  let i = 0;
+  const asked = [];
+  return {
+    asked,
+    wait: async () => void i++,
+    call: async (type, fields) => {
+      if (type === "fleet.list") return { sessions: steps[Math.min(i, steps.length - 1)].map((callsign) => ({ callsign, state: "idle" })) };
+      asked.push(fields);
+      return { events: removed.map((callsign) => ({ what: "session.removed", callsign })), cut: false };
+    },
+  };
+};
+const WAS = new Map([["a@m", "idle"], ["b@m", "idle"]]);
+
+// чьё: тикет pmx6r0757-485 — выкладка прода 5 дек. назвала пропавшей сессию, которую убрали по запросу, пока шла подмена Host
+test("сессия убрана по запросу во время подмены — не пропала: журнал флота назвал её убранной с времени до картины", async () => {
+  const f = after([["a@m"]], ["b@m"]);
+  assert.deepEqual(await backWait(f.call, WAS, 77, { wait: f.wait }), { lost: [], failed: [] });
+  assert.deepEqual(f.asked, [{ what: "session.removed", after: 77, limit: 500 }]);
+});
+
+test("сессия пропала без события «убрана» — названа позывным после предела; убранная рядом с ней в пропавшие не идёт", async () => {
+  const f = after([[]], ["b@m"]);
+  const r = await backWait(f.call, WAS, 77, { wait: f.wait, limit: 0 });
+  assert.deepEqual(r, { lost: ["a@m"], failed: [] });
+  assert.equal(rollBad({ lost: ["a@m"], failed: ["c@m"] }), "пропали a@m; упали c@m");
+  assert.equal(rollBad(r), "пропали a@m");
+});
+
+test("сессия вернулась не сразу — её ждут; все на месте — журнал не читается, отказа нет", async () => {
+  const f = after([["a@m"], ["a@m", "b@m"]]);
+  assert.deepEqual(await backWait(f.call, WAS, 77, { wait: f.wait }), { lost: [], failed: [] });
+  assert.equal(f.asked.length, 1);
+  assert.equal(rollBad({ lost: [], failed: [] }), "");
 });
