@@ -24,7 +24,8 @@ describe("предел входа", () => {
   it("соединение, которое не представилось, закрывается словом hello_timeout — у объекта флота и у объекта машины", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const fleet = newFleet();
-    await boot(fleet);
+    // машина флоту известна: соединение с выдуманной вход не принимает
+    await pass(fleet, await boot(fleet), "@laptop");
     const f = await silent("/f/" + fleet);
     await tick(fleetStub(E, fleet), HELLO_MS);
     expect((await f.closed).reason).toBe("hello_timeout");
