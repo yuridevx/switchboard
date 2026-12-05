@@ -113,8 +113,12 @@ await check(async (t: any) => {
   const keysNow: Array<{ name: string; protocol: string; base?: string }> = (await t.must("keys.list", {})).keys;
   const twin = KIND === GEMINI ? keysNow.find((k) => k.protocol === GEMINI && tame(k.name, [k]))?.base : undefined;
   if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {
-    await t.must("keys.set", { name: BOGUS, protocol: KIND, ...(twin ? { base: twin } : {}), value: value(`${t.tag}-not-a-token`) });
-    t.defer(`аккаунт ${BOGUS}`, (go: any) => go("keys.remove", { name: BOGUS }));
+    // посредник машины прочитал лестницу с новым аккаунтом — значит, его канал с Host открыт: слово «обновить лимиты», пришедшее Host до
+    // открытия канала, посреднику не уходит (шаг первым идёт на только что поднятом флоте), и пробовать аккаунт было бы некому
+    await reread(async () => {
+      await t.must("keys.set", { name: BOGUS, protocol: KIND, ...(twin ? { base: twin } : {}), value: value(`${t.tag}-not-a-token`) });
+      t.defer(`аккаунт ${BOGUS}`, (go: any) => go("keys.remove", { name: BOGUS }));
+    });
     // «обновить лимиты»: посредник машины пробует аккаунты, которых флот не слышал, — негодный выбывает с причиной
     await t.must("account.list", { fresh: true });
     let seen = "аккаунта в списке нет";
