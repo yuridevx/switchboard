@@ -1,8 +1,9 @@
 // Живая проверка «выкладка сборки»: node tools/fleet/live-roll.mjs [флот] [устройство] [машина] [вторая машина]
 // Тем же шагом, которым выкладывает CI (tools/deploy/machines.mjs): новая сборка уходит в каталог флота, служба каждой машины
-// скачивает её часть, сверяет, ставит и подменяет Host — сессии на месте. В сборке новый только Host (--remake host): код службы
-// машины не менялся — сборка называет её прежний файл, и служба себя не подменяет.
-// Идёт только на флоте в коробке и одна: подменяет Host на всех машинах флота. На живой флот сборку доводит CI, проверка её туда не несёт.
+// скачивает её части, сверяет, ставит и подменяет посредника, потом Host — сессии на месте, упавших нет. В сборке новые Host и посредник
+// (--remake host, proxy): Host поднимает сессии и берёт их секреты у посредника — подмена обеих частей одним планом проверяет их порядок.
+// Код службы машины не менялся — сборка называет её прежний файл, и служба себя не подменяет.
+// Идёт только на флоте в коробке и одна: подменяет Host и посредника на всех машинах флота. На живой флот сборку доводит CI, проверка её туда не несёт.
 import { rollLine, rollMachines } from "../deploy/machines.mjs";
 import { check, Failed, local } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
@@ -26,8 +27,8 @@ await check(async (t) => {
   });
 
   let build = 0;
-  await t.step("новая сборка дошла до машин шагом выкладки: Host подменён, сессии на месте", async () => {
-    const r = await rollMachines(t.fleet, t.device, { remake: ["host"] });
+  await t.step("новая сборка дошла до машин шагом выкладки: Host и посредник подменены, сессии на месте", async () => {
+    const r = await rollMachines(t.fleet, t.device, { remake: ["host", "proxy"] });
     build = r.build;
     if (r.build <= was) throw new Failed(`номер сборки не вырос: ${was} → ${r.build}`);
     if (r.lost.length || r.failed.length) throw new Failed(`пропало: ${r.lost.join(", ") || "—"}; упало: ${r.failed.join(", ") || "—"}`);
@@ -36,7 +37,7 @@ await check(async (t) => {
     return rollLine(r);
   });
 
-  await t.step("сменился только Host: служба машины — тот же процесс прежней сборки, держит Host новой", async () => {
+  await t.step("сменились Host и посредник: служба машины — тот же процесс прежней сборки, держит обе части новой", async () => {
     const seen = [];
     for (const m of machines) {
       const before = keepers.get(m);
@@ -44,7 +45,9 @@ await check(async (t) => {
       const x = await t.must("keeper.state", { to: `.keeper@${m}` });
       if (x.pid !== before.pid || x.build !== before.build) throw new Failed(`${m}: служба машины подменена, хотя её код не менялся: сборка ${before.build} → ${x.build}, процесс ${before.pid} → ${x.pid}`);
       if (x.host.build !== build || x.host.state !== "running" || x.host.pid === before.host.pid) throw new Failed(`${m}: Host сборки ${x.host.build} (${x.host.state}), ждали новый процесс сборки ${build}`);
-      seen.push(`${m}: служба ${x.build}, Host ${before.host.build} → ${x.host.build}`);
+      const proxy = (s) => s.parts?.find((p) => p.name === "proxy");
+      if (proxy(x)?.build !== build || proxy(x).state !== "ready" || proxy(x).pid === proxy(before)?.pid) throw new Failed(`${m}: посредник сборки ${proxy(x)?.build} (${proxy(x)?.state}), ждали новый готовый процесс сборки ${build}`);
+      seen.push(`${m}: служба ${x.build}, Host ${before.host.build} → ${x.host.build}, посредник ${proxy(before)?.build} → ${proxy(x).build}`);
     }
     return seen.join("; ");
   });

@@ -80,9 +80,11 @@ const packedPart = (name, title, bundle) => () => {
   fs.rmSync(stage, { recursive: true, force: true });
   return path.join(out, name + ".tgz");
 };
-part("host.tgz", print.host, { needs }, packedPart("host", "Host", hostBundle(root)));
+// порядок файлов — порядок частей плана: служба машины меняет части по одной в этом порядке и ждёт «готов» каждой. Посредник — раньше
+// Host: новый Host поднимает сессии и берёт их секреты у посредника — к его запуску посредник уже подменён и готов
 // посредник работает на том же Node, что Host, под тем же держателем: других программ ему не нужно
 part("proxy.tgz", print.proxy, { needs: needs.filter((n) => ["node", "holder"].includes(n.name)) }, packedPart("proxy", "Посредник", proxyBundle(root)));
+part("host.tgz", print.host, { needs }, packedPart("host", "Host", hostBundle(root)));
 for (const platform of Object.keys(KEEPERS).filter(own)) {
   part(keeperName(platform), print.keeper, {}, () => {
     const file = path.join(out, keeperName(platform));
