@@ -364,6 +364,29 @@ describe("документы: замок и слово человека", () => 
     expect((await partOf(s, "p2"))?.state).toBe("ask");
   });
 
+  // находка живых проверок — чьё: факт (poe2: 11 сообщений о 7 незакреплённых частях получили голый no_part, имена повторяли 4 раза)
+  it("doc.check: отказ no_part называет, что стало с частью: предложение, ушедшее в рабочий текст, — документ и версии; имени нет — похожие закреплённые", async () => {
+    const s = await fleet();
+    await fixedPlan(s);
+    const why = async (part: string) => {
+      const r = await s.ask("doc.check", { part, state: "bad", note: "расходится" }, "klaptop", CS);
+      expect(r).toMatchObject({ ok: false, error: "no_part" });
+      return JSON.stringify(r);
+    };
+    // предложение ждёт слова: документ и его версия
+    result(await put(s, "plan", page([el("p1", P1), el("arch-device", P2)]), { why: "вторая" }));
+    expect(await why("arch-device")).toMatch(/arch-device не закреплена: это предложение в документе plan \(версия 2\)/);
+    // предложение ушло со страницы: последнее событие журнала, его версия и нынешняя версия документа
+    result(await put(s, "plan", page([el("p1", P1), "<p>Неуязвимость — рабочий текст.</p>"]), { why: "третья" }));
+    const gone = await why("arch-device");
+    expect(gone).toMatch(/была предложением в версии 2 документа plan/);
+    expect(gone).toMatch(/в версии 3 документа plan такой части нет/);
+    expect(gone).toContain("правится в документе, а не сообщением");
+    // имени не было нигде: близкое имя закреплённой части названо, далёкое — нет
+    expect(await why("p2")).toMatch(/Похожие закреплённые части: p1 \(документ plan\)/);
+    expect(await why("flow-release-no-review")).not.toContain("Похожие");
+  });
+
   // дизайн «Документы» — чьё: слово пользователя («предложения тоже должны закрепляться в документ»: документ несёт предложения целиком)
   it("предложение, которое ждёт слова, приходит с новыми словами — слова обновлены; предложения, которого на странице нет, — снято", async () => {
     const s = await fleet();

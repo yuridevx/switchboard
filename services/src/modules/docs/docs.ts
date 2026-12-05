@@ -169,6 +169,38 @@ async function open(ctx: Ctx, named?: string) {
   return { project, def, kinds: def?.kinds ?? [], places: def?.places ?? [], d: db(ctx.env, ctx.fleet, project.id) };
 }
 
+/** Расстояние правки между именами: сколько знаков вставить, убрать или заменить. */
+const distance = (a: string, b: string) => {
+  let row = Array.from({ length: b.length + 1 }, (_, n) => n);
+  for (let x = 1; x <= a.length; x++) {
+    const next = [x];
+    for (let y = 1; y <= b.length; y++) next[y] = Math.min(row[y]! + 1, next[y - 1]! + 1, row[y - 1]! + (a[x - 1] === b[y - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]!;
+};
+
+/** Почему сообщить исход части нельзя — словами отказа no_part: сессия из отказа узнаёт, что стало с частью и что делать вместо
+ *  повтора. Предложение и часть из журнала документа — документ, последнее событие и версия; имени нет нигде — похожие имена
+ *  закреплённых частей (не дальше половины имени: далёкое имя — не подсказка, а чужая секция). */
+async function whyNoPart(d: Db, id: string, p: PartRow | null): Promise<string> {
+  const WORK = "Расхождение рабочего текста правится в документе, а не сообщением";
+  const revOf = async (doc: string) => (await d.first<{ rev: number }>("SELECT rev FROM doc WHERE id = ?", doc))?.rev;
+  if (p) return `часть ${id} не закреплена: это предложение в документе ${p.doc} (версия ${await revOf(p.doc)}), оно ждёт слова человека. Расхождение предложения правится в документе, а не сообщением`;
+  const e = await d.first<{ doc: string; what: LogWhat; rev: number | null }>("SELECT doc, what, rev FROM log WHERE part = ? ORDER BY n DESC LIMIT 1", id);
+  if (e) {
+    const now = await revOf(e.doc), at = e.rev === null ? "" : ` в версии ${e.rev}`;
+    const here = now === undefined ? `документ ${e.doc} убран` : `в версии ${now} документа ${e.doc} такой части нет`;
+    if (e.what === "offer") return `часть ${id} не закреплена: была предложением${at} документа ${e.doc}, слова человека не получила; ${here} — её текст стал рабочим или убран. ${WORK}`;
+    if (e.what === "drop") return `часть ${id} не закреплена: снята словом человека${at} документа ${e.doc}; ${here}. ${WORK}`;
+    return `закреплённой части ${id} нет: последнее событие в журнале — ${e.what}${at} документа ${e.doc}; ${here}. ${WORK}`;
+  }
+  const near = (await d.all<PartRow>("SELECT * FROM parts WHERE whole = 0")).filter(fixed)
+    .map((x) => ({ x, far: distance(id, x.id) })).filter(({ x, far }) => far * 2 <= Math.max(id.length, x.id.length))
+    .sort((a, b) => a.far - b.far).slice(0, 3);
+  return `закреплённой части ${id} нет, и в журналах документов такого имени не было${near.length ? `. Похожие закреплённые части: ${near.map(({ x }) => `${x.id} (документ ${x.doc})`).join(", ")}` : ": имена закреплённых частей — в doc_list"}`;
+}
+
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 /** Сигнал компьютерам сессий и страницам: в документах проекта есть новое. Данных не несёт — что именно, компьютеры узнают сверкой (doc.session);
  *  страницам имя проекта не идёт. */
@@ -559,7 +591,7 @@ export const docs: Module = {
     handle(docCheck, async (i, ctx) => {
       const { project, d } = await open(ctx, i.project);
       const p = await d.first<PartRow>("SELECT * FROM parts WHERE id = ?", i.part);
-      if (!p || !fixed(p)) throw new Refusal("no_part", `закреплённой части ${i.part} нет`);
+      if (!p || !fixed(p)) throw new Refusal("no_part", await whyNoPart(d, i.part, p));
       const now = Date.now();
       await d.batch([
         ["UPDATE parts SET state = ?, note = ? WHERE id = ?", i.state, i.note ?? null, p.id],
