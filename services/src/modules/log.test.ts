@@ -1,7 +1,9 @@
 // Эталоны истории флота: журнал машин в ClickHouse — приём пачки, повтор пачки, чтение с отбором.
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse».
-import { describe, expect, it } from "vitest";
+import { env as bound } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
 import type { LogRow } from "@sb/protocol";
+import { log } from "../env.ts";
 import { logLines, queued } from "../index.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
@@ -131,6 +133,36 @@ describe("история флота: журнал машин в ClickHouse", () 
     acked = false;
     await logLines({ queue: "sb2-log", messages: [{ body: bad }], ackAll: () => void (acked = true) } as unknown as MessageBatch<typeof bad>, s.env, s.deps);
     expect(acked).toBe(true);
+  });
+
+  // источник: тикет «warn и error общего журнала служб видны в запросе журнала флота» (находка code-host 5 дек.: хозяин записи рядом — без очереди)
+  it("журнал служб: отказ запросу (warn) с именем флота ложится в историю строкой части services; info и строка без флота — нет", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    const env = bound as unknown as Record<string, unknown>;
+    env.CH_URL = CH.CH_URL;
+    const rows: Row[] = [];
+    let landed!: () => void;
+    const refusal = new Promise<void>((r) => (landed = r));
+    const net = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if ((new URL(String(url)).searchParams.get("query") ?? "").startsWith("INSERT INTO sb2_log")) {
+        rows.push(...String(init?.body).split("\n").map((l) => JSON.parse(l) as Row));
+        landed();
+      }
+      return new Response("");
+    });
+    try {
+      // удачный запрос — строка info; строка без флота; отказ — строка warn с флотом: в историю идёт только она
+      expect((await s.ask("log.query", {}, "kyura1")).ok).toBe(true);
+      log.warn("строка без флота");
+      expect(await write(s, [line(T, "call")], 0, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
+      await refusal;
+      expect(rows).toMatchObject([{ fleet: s.fleet, machine: "", file: "services", part: "services", level: "warn", msg: "отказ" }]);
+      expect(JSON.parse(String(rows[0]!.data))).toMatchObject({ type: "log.write", word: "forbidden", ok: false });
+    } finally {
+      net.mockRestore();
+      delete env.CH_URL;
+    }
   });
 
   // источник: замечание совета о выкладке журнала платформы (5 дек.): получатель очереди — по точному имени
