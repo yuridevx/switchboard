@@ -76,6 +76,9 @@ describe("машины", () => {
     expect(win).toContain('"home:k1:secret`n$([Net.NetworkCredential]::new(\'\', $p).Password)" | .\\keeper-windows-amd64.exe install --base https://fleet.example');
     expect(win).not.toContain("--logon");
     expect(win).not.toContain("--invite");
+    // macOS: файл под Apple Silicon, приглашение — в stdin; пароль sudo установка спрашивает сама
+    expect(installCommand("darwin", "https://fleet.example", "home:k1:secret", { url: "https://f.example/k", file: "keeper-darwin-arm64" }).split("\n")).toEqual(["curl -L -o keeper-darwin-arm64 'https://f.example/k'", "chmod +x keeper-darwin-arm64 && echo 'home:k1:secret' | ./keeper-darwin-arm64 install --base https://fleet.example"]);
+    expect(installCommand("darwin", "https://fleet.example", "i")).toBe("chmod +x keeper-darwin-arm64 && echo 'i' | ./keeper-darwin-arm64 install --base https://fleet.example");
     // без ссылки — как раньше: файл кладут руками
     expect(installCommand("linux", "https://fleet.example", "i")).toBe("chmod +x keeper-linux-amd64 && echo 'i' | ./keeper-linux-amd64 install --base https://fleet.example");
     expect(installCommand("windows", "https://fleet.example", "i")).toBe('$p = Read-Host "Пароль $env:USERNAME" -AsSecureString\n"i`n$([Net.NetworkCredential]::new(\'\', $p).Password)" | .\\keeper-windows-amd64.exe install --base https://fleet.example');

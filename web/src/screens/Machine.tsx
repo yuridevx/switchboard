@@ -12,7 +12,7 @@ import { HostNumbers, HostSeries } from "../lib/metrics.tsx";
 import { ago, day, hhmm, nSessions } from "../lib/time.ts";
 import { byUrgency, machineOfCall, useFleet } from "../store/fleet.ts";
 import { Fire } from "./archive/Fire.tsx";
-import { fireCount, HOST_WORD } from "./fleet/Machines.tsx";
+import { fireCount, HOST_WORD, KIND_WORD } from "./fleet/Machines.tsx";
 import { journalWord } from "../lib/journal.ts";
 
 export function Machine() {
@@ -24,9 +24,11 @@ export function Machine() {
   const [fire, setFire] = useState(false);
   const keeper = useCall(keeperState, m?.online ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
   const events = useCall(ledgerRead, { machine: name, limit: 20 });
-  const journal = useCall(machineJournal, m?.online ? { to: "@" + name, limit: 30 } : null);
+  // машина для скриптов: Host на ней нет — его журнал, числа и сессии не спрашиваются и не показываются
+  const scripts = m?.kind === "scripts";
+  const journal = useCall(machineJournal, m?.online && !scripts ? { to: "@" + name, limit: 30 } : null);
   // числа Host: последнее окно — у самой машины; машина на старой сборке запроса не знает — блока нет
-  const metrics = useCall(machineMetrics, m?.online ? { to: "@" + name } : null, { refetch: 60_000 });
+  const metrics = useCall(machineMetrics, m?.online && !scripts ? { to: "@" + name } : null, { refetch: 60_000 });
   if (!m) return <div className="hole">Такой машины нет: <span className="mono">&nbsp;{name}</span></div>;
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency);
   const k = keeper.data;
@@ -38,9 +40,10 @@ export function Machine() {
           <ActionIcon variant="subtle" aria-label="К машинам" onClick={() => go("/fleet/machines")}><IconArrowLeft size={18} /></ActionIcon>
           <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
           <h1 style={{ fontSize: 20, margin: 0 }}>{m.name}</h1>
+          {m.kind && <Badge variant="light" color="gray">{KIND_WORD[m.kind]}</Badge>}
           <Text c={m.online ? undefined : "red"}>{m.online ? `на связи ${ago(m.since) === "сейчас" ? "только что" : ago(m.since)}` : `без связи с ${day(m.since)}, ${hhmm(m.since)}`}</Text>
           <div style={{ flex: 1 }} />
-          {m.online && <Button size="xs" onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
+          {m.online && !scripts && <Button size="xs" onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
           {burning > 0 && <Badge color="red" variant="light">пожар: {nSessions(burning)} ждут на точках архива</Badge>}
           {!m.online && here.length > 0 && others && <Button size="xs" color="red" variant="light" onClick={() => setFire(true)}>Поднять её сессии на другой машине</Button>}
         </Group>
@@ -49,11 +52,11 @@ export function Machine() {
             <Text fw={600}>{m.online ? "Сейчас" : "Последнее известное"}</Text>
             <dl className="kv">
               <dt>Владелец</dt><dd>{personWord(m.owner)}</dd>
-              <dt>Host</dt><dd>{m.online && k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}${k.host.since ? ` · с ${hhmm(k.host.since)}` : ""}` : `сборка ${m.build ?? "—"}`}</dd>
+              {!scripts && <><dt>Host</dt><dd>{m.online && k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}${k.host.since ? ` · с ${hhmm(k.host.since)}` : ""}` : `сборка ${m.build ?? "—"}`}</dd></>}
               <dt>Keeper</dt><dd>{!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</dd>
-              {m.online && k?.host.pid !== undefined && <><dt>Процесс Host</dt><dd className="mono">pid {k.host.pid}</dd></>}
+              {m.online && !scripts && k?.host.pid !== undefined && <><dt>Процесс Host</dt><dd className="mono">pid {k.host.pid}</dd></>}
               {m.online && k?.pid !== undefined && <><dt>Процесс Keeper</dt><dd className="mono">pid {k.pid}</dd></>}
-              {m.online && k?.plan !== undefined && <><dt>План</dt><dd>сборка {k.plan}{k.plan !== k.host.build ? " — ещё не исполнен" : ""}</dd></>}
+              {m.online && k?.plan !== undefined && <><dt>План</dt><dd>сборка {k.plan}{!scripts && k.plan !== k.host.build ? " — ещё не исполнен" : ""}</dd></>}
               <dt>Система</dt><dd>{k?.os ?? m.os ?? "—"}</dd>
               {m.sdk && <><dt>SDK</dt><dd className="mono">{m.sdk}</dd></>}
             </dl>
@@ -65,11 +68,11 @@ export function Machine() {
               <HostNumbers m={metrics.data} />
             </div>
           )}
-          <div className="card" style={{ padding: "14px 0 6px" }}>
+          {!scripts && <div className="card" style={{ padding: "14px 0 6px" }}>
             <Text fw={600} px={14}>{m.online ? "Сессии" : "Что на ней стояло"}</Text>
             {here.map((s) => <SessionLine key={s.callsign} s={s} onPick={() => go(`/work/${s.callsign}`)} />)}
             {!here.length && <Text size="sm" className="muted" px={14} pb={8}>Сессий нет</Text>}
-          </div>
+          </div>}
           <div className="card">
             <Text fw={600}>События флота</Text>
             <Stack gap={6}>
@@ -82,8 +85,8 @@ export function Machine() {
               {events.data && !events.data.events.length && <Text size="sm" className="muted">Событий нет</Text>}
             </Stack>
           </div>
-          <div style={{ gridColumn: "1 / -1" }}><HostSeries machine={m.name} /></div>
-          {m.online && (
+          {!scripts && <div style={{ gridColumn: "1 / -1" }}><HostSeries machine={m.name} /></div>}
+          {m.online && !scripts && (
             <div className="card" style={{ gridColumn: "1 / -1" }}>
               <Group justify="space-between"><Text fw={600}>Журнал машины</Text><Button size="compact-xs" variant="subtle" onClick={() => go(`/observe/machine?m=${m.name}`)}>Весь журнал</Button></Group>
               <div>
@@ -93,7 +96,7 @@ export function Machine() {
               </div>
             </div>
           )}
-          {!m.online && <div className="card off"><Badge color="red" w="fit-content">нет связи</Badge><Text size="sm">Журнал машины и управление её сессиями вернутся вместе со связью. Разговоры сессий есть в архиве до последней сохранённой точки.</Text><Button size="xs" variant="default" w="fit-content" onClick={() => go("/archive")}>Открыть архив</Button></div>}
+          {!m.online && !scripts && <div className="card off"><Badge color="red" w="fit-content">нет связи</Badge><Text size="sm">Журнал машины и управление её сессиями вернутся вместе со связью. Разговоры сессий есть в архиве до последней сохранённой точки.</Text><Button size="xs" variant="default" w="fit-content" onClick={() => go("/archive")}>Открыть архив</Button></div>}
         </div>
       </div>
       <Page opened={fire} onClose={() => setFire(false)} title={`Поднять сессии ${m.name} на другой машине`} name="raise"><Fire machine={m.name} onClose={() => setFire(false)} /></Page>

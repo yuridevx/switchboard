@@ -25,15 +25,15 @@ export function iter2Handlers(c: MockCtx, base: H): H {
       const until = restarting.get(m) ?? 0;
       const up = until > now();
       return {
-        build: row.build, os: row.os,
-        host: { build: row.build, state: up ? "updating" : "running", since: up ? now() : until || row.since, pid: 4000 + (m.length * 137) % 900 },
-        plan: row.build, pid: 900 + (m.length * 53) % 700,
+        build: row.build ?? 412, os: row.os,
+        host: { build: row.build ?? 0, state: up ? "updating" : "running", since: up ? now() : until || row.since, pid: 4000 + (m.length * 137) % 900 },
+        plan: row.build ?? 412, pid: 900 + (m.length * 53) % 700,
       };
     },
     "builds.keeper": (f) => {
       const stable = (base["builds.list"]!({}) as { stable: number | null }).stable;
       if (stable === null) throw new Refusal("not_found", "сборка флоту не назначена");
-      const file = f.os === "windows" ? "keeper-windows-amd64.exe" : "keeper-linux-amd64";
+      const file = f.os === "windows" ? "keeper-windows-amd64.exe" : f.os === "darwin" ? "keeper-darwin-arm64" : "keeper-linux-amd64";
       return { build: stable, file, url: `https://files.example.com/builds/${stable}/${file}?sig=mock`, sha256: "9f2c".padEnd(64, "0") };
     },
     // у каждой третьей сессии архива — ветка: точка, поднятая не с последней
