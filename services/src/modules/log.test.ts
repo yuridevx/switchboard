@@ -2,7 +2,7 @@
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse».
 import { describe, expect, it } from "vitest";
 import type { LogRow } from "@sb/protocol";
-import { logLines } from "../index.ts";
+import { logLines, queued } from "../index.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 const CH = { CH_URL: "https://ch.test:8443/", CH_USER: "sb", CH_PASSWORD: "pw" };
@@ -131,5 +131,10 @@ describe("история флота: журнал машин в ClickHouse", () 
     acked = false;
     await logLines({ queue: "sb2-log", messages: [{ body: bad }], ackAll: () => void (acked = true) } as unknown as MessageBatch<typeof bad>, s.env, s.deps);
     expect(acked).toBe(true);
+  });
+
+  // источник: замечание совета о выкладке журнала платформы (5 дек.): получатель очереди — по точному имени
+  it("очередь с похожим именем получателю журнала не достаётся: ошибка с именем очереди", () => {
+    expect(() => queued({ queue: "sb2-logs", messages: [], ackAll: () => {} } as unknown as MessageBatch<unknown>, {} as never)).toThrow("sb2-logs");
   });
 });

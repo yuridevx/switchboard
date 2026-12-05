@@ -279,6 +279,17 @@ describe("кто пришёл и что может", () => {
     expect((await (await watcher(t.fleet, "laptop", t.anya)).closed).reason).toBe("forbidden");
   });
 
+  // источник: замечание совета о выкладке журнала платформы (5 дек.): журнал не роняет того, кто в него пишет
+  it("очередь журнала отказала сразу, не обещанием: отказ во входе всё равно закрывает соединение своим словом, в консоли — строка об очереди", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet, ANYA);
+    await pass(fleet, yuri, "@laptop");
+    const warn = vi.spyOn(console, "warn"), queued = vi.spyOn(E.LOG, "send").mockImplementation(() => { throw new Error("очередь не привязана"); });
+    expect((await (await host(fleet, "laptop", yuri)).closed).reason).toBe("forbidden");
+    expect(warn.mock.calls.map((c) => JSON.parse(c[0] as string))).toContainEqual(expect.objectContaining({ msg: "строка журнала не ушла в очередь", why: "очередь не привязана" }));
+    warn.mockRestore();
+    queued.mockRestore();
+  });
+
   it("два флота не видят друг друга", async () => {
     const a = newFleet(), b = newFleet();
     const ka = await boot(a), kb = await boot(b, ANYA);
@@ -287,8 +298,11 @@ describe("кто пришёл и что может", () => {
     await pass(a, ka, "@server");
     const hb = await host(b, "laptop", kb);
     expect((await hb.closed).reason).toBe("forbidden");
-    // пропуск одного флота в другом не принят
+    // пропуск одного флота в другом не принят; отказ во входе страницы идёт в журнал флота, в который она стучалась
+    const queued = vi.spyOn(E.LOG, "send");
     expect((await (await page(b, ka)).closed).reason).toBe("bad_key");
+    expect(queued.mock.calls.map((c) => c[0])).toContainEqual(expect.objectContaining({ part: "platform", level: "warn", msg: "страница не вошла", fleet: b, word: "bad_key" }));
+    queued.mockRestore();
     expect(names(await (await page(a, ka)).next((f) => f.type === "roster"))).toEqual(["laptop", "server"]);
     expect(names(await (await page(b, kb)).next((f) => f.type === "roster"))).toEqual(["laptop"]);
     expect((await api.machines(b)).map((m) => m.owner)).toEqual([ANYA]);

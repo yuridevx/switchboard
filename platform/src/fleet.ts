@@ -526,20 +526,22 @@ export class FleetObject extends DurableObject<Env> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("нужен WebSocket", { status: 426 });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
-    pair[1].serializeAttachment({ role: "new" } satisfies Card);
+    // имя флота — из адреса входа: своего имени объект не знает, а отказ во входе пишется в журнал этого флота
+    pair[1].serializeAttachment({ role: "new", fleet: new URL(request.url).pathname.split("/")[2] } satisfies Card);
     helloLimit(pair[1], this.env);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    if (cardOf(ws).role !== "new") return; // страница после входа только слушает
+    const c = cardOf(ws);
+    if (c.role !== "new") return; // страница после входа только слушает
     const f = typeof data === "string" ? parseFrame(data) : null;
     const h = hello.payload.safeParse(f);
     if (!h.success || h.data.role !== "page") return shut(ws, "bad_frame");
     if (h.data.proto !== PROTO) return shut(ws, "proto");
     const who = await this.who(h.data.key);
     if ("error" in who) {
-      log.warn("страница не вошла", { word: who.error, why: who.why });
+      log.warn("страница не вошла", { fleet: c.fleet, word: who.error, why: who.why });
       return shut(ws, who.error);
     }
     if (kindOf(who.addr) !== "device") return shut(ws, "forbidden");
