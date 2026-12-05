@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,4 +189,39 @@ func TestProxyThatCannotStartIsFailedWithItsOwnWords(t *testing.T) {
 		t.Fatalf("чужой слушатель на порту посредника тронут: %v", err)
 	}
 	c.Close()
+}
+
+// План меняет и посредника, и Host: посредник подменяется первым и говорит «готов» раньше, чем Keeper останавливает прежний Host. Чьё:
+// тикет pmx6r0757-471, слово ведущей потока 4 (code-host-secret, 5 дек.: «посредник готов → Host запущен»; на проде новый Host поднял
+// сессии со старым посредником, Keeper остановил посредника посреди перезапуска сессии — секрет сессии: no_proxy). Порядок частей — порядок
+// плана: его задаёт сборка, Keeper ведёт части по одной. Пока новый посредник не сказал «готов»: Host — прежний процесс, готов, запусков
+// Host не прибавилось. После «готов»: Host — новый процесс сборки 2, посредник — тот же процесс, что сказал «готов», запущен один раз.
+func TestProxyReadyBeforeHostChange(t *testing.T) {
+	s, k, port := proxyStand(t)
+	proxy, host := partOf(k, wire.WireMachinePartProxy), hostPart(k)
+	release := s.f.gate("proxy ")
+	hosts := s.f.saidN("env")
+	// план сборки: посредник раньше Host
+	p := proxyPlan(s.f, 2, 2, port)
+	parts := p["parts"].([]any)
+	at := slices.IndexFunc(parts, func(x any) bool { return x.(map[string]any)["name"] == "host" })
+	p["parts"] = append(slices.Delete(slices.Clone(parts), at, at+1), parts[at])
+	s.f.setPlan(p)
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("новый посредник запущен и ещё не «готов»", func() bool {
+		now := partOf(k, wire.WireMachinePartProxy)
+		return s.f.saidN("proxy ") == 2 && now.Pid != 0 && now.Pid != proxy.Pid && now.State == "started"
+	})
+	if h := hostPart(k); h.Pid != host.Pid || h.State != "ready" || h.Build != 1 || !alive(host.Pid) || s.f.saidN("env") != hosts || s.n("host_stop") != 0 {
+		t.Fatalf("посредник ещё не «готов», а Host уже тронут: был pid %d, стал %+v, запусков прибавилось %d, остановок %d", host.Pid, h, s.f.saidN("env")-hosts, s.n("host_stop"))
+	}
+	started := partOf(k, wire.WireMachinePartProxy)
+	release()
+	s.until("Host сборки 2 готов", func() bool {
+		h := hostPart(k)
+		return h.Build == 2 && h.State == "ready" && h.Pid != host.Pid
+	})
+	if now := partOf(k, wire.WireMachinePartProxy); now.Pid != started.Pid || now.Build != 2 || now.State != "ready" || s.f.saidN("proxy ") != 2 {
+		t.Fatalf("после смены обеих частей посредник: %+v, ждали готовый процесс %d сборки 2; запусков посредника %d", now, started.Pid, s.f.saidN("proxy "))
+	}
 }
