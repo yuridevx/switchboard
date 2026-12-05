@@ -1,6 +1,6 @@
 // «Флот → Выпуски»: два вида — «По машинам» (что где стоит, выбор галочками и закрепление пачкой, перезапуск Host) и «Сборки»
 // (назначить или откатить флот, закрепить машину); ход раскатки по машинам.
-import { buildsDeploy, buildsList, keeperState, partRestart, type MachineRow, type OutputOf } from "@sb/protocol";
+import { buildsDeploy, buildsList, keeperState, partOf, partRestart, type BuildFile, type MachineRow, type OutputOf } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
@@ -15,9 +15,17 @@ import { useFleet } from "../../store/fleet.ts";
 type Keeper = OutputOf<typeof keeperState>;
 export type RollState = { lamp: "idle" | "busy" | "failed" | "off"; word: string; done: boolean };
 
-/** Состояние машины в раскатке: по её строке картины и ответу Keeper. */
-export function rollState(m: Pick<MachineRow, "online" | "build">, target: number, keeper?: Keeper): RollState {
+/** Состояние машины в раскатке: по её строке картины и ответу Keeper. files — файлы частей сборки target из каталога.
+ *  У машины для скриптов Host нет, в её плане один Keeper: она на сборке, когда отпечаток кода её Keeper — тот, что у файла Keeper этой сборки
+ *  (номер сборки Keeper не сверяется: сборка с прежним кодом Keeper называет прежний файл и его номер). */
+export function rollState(m: Pick<MachineRow, "online" | "build" | "kind">, target: number, keeper?: Keeper, files?: BuildFile[]): RollState {
   if (!m.online) return { lamp: "off", word: "без связи — обновится, когда вернётся", done: false };
+  if (m.kind === "scripts") {
+    const me = keeper?.parts?.find((p) => p.name === "keeper");
+    if (me?.why) return { lamp: "failed", word: `сбой: ${me.why} · стоит Keeper сборки ${me.build}`, done: false };
+    if (me?.print && files?.some((f) => partOf(f) === "keeper" && f.print === me.print)) return { lamp: "idle", word: `на сборке ${target}`, done: true };
+    return { lamp: "busy", word: `Keeper сборки ${keeper?.build ?? "—"}, ждёт план ${target}`, done: false };
+  }
   if (keeper?.host.state === "failed") return { lamp: "failed", word: `сбой: ${keeper.host.why ?? "Host не запустился"} · Keeper на связи, стоит сборка ${keeper.host.build}`, done: false };
   if ((keeper?.host.build ?? m.build) === target && keeper?.host.state !== "updating") return { lamp: "idle", word: `на сборке ${target}`, done: true };
   if (keeper?.host.state === "updating") return { lamp: "busy", word: `обновляется: Keeper ставит ${target}`, done: false };
@@ -39,9 +47,9 @@ function useKeepers(machines: MachineRow[], fast: boolean) {
   return Object.fromEntries(machines.map((m, i) => [m.name, states[i]?.data])) as Record<string, Keeper | undefined>;
 }
 
-function Rollout({ build, machines, onHide }: { build: number; machines: MachineRow[]; onHide: () => void }) {
+function Rollout({ build, files, machines, onHide }: { build: number; files?: BuildFile[]; machines: MachineRow[]; onHide: () => void }) {
   const keepers = useKeepers(machines, true);
-  const rows = machines.map((m) => ({ m, s: rollState(m, build, keepers[m.name]) }));
+  const rows = machines.map((m) => ({ m, s: rollState(m, build, keepers[m.name], files) }));
   const left = rows.filter((r) => !r.s.done && r.m.online).length;
   const failed = rows.filter((r) => r.s.lamp === "failed").length;
   return (
@@ -76,6 +84,7 @@ export function Releases() {
   const stable = b.data?.stable ?? null;
   const pins = b.data?.pins ?? {};
   const builds = b.data?.builds ?? [];
+  const filesOf = (build: number) => builds.find((x) => x.build === build)?.parts;
   const send = async (build: number | null, names?: string[]) => {
     if (names) {
       for (const machine of names) if (!(await act(buildsDeploy, { build, machine }))) break;
@@ -133,7 +142,7 @@ export function Releases() {
         <Text size="xl" fw={700}>Сборка {stable ?? "—"}</Text>
         <SegmentedControl size="xs" value={view} onChange={(v) => setView(v as "machines" | "builds")} data={[{ value: "machines", label: "По машинам" }, { value: "builds", label: "Сборки" }]} aria-label="Вид выпусков" />
       </Group>
-      {roll && <Rollout build={roll.build} machines={rolling} onHide={() => setRoll(null)} />}
+      {roll && <Rollout build={roll.build} files={filesOf(roll.build)} machines={rolling} onHide={() => setRoll(null)} />}
       {view === "machines" ? (
         <>
           <Group gap="xs" wrap="wrap">
@@ -159,17 +168,17 @@ export function Releases() {
                 {shown.map((m) => {
                   const k = keepers[m.name];
                   const target = pins[m.name] ?? stable;
-                  const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : "без связи", done: true } as RollState : rollState(m, target, k);
+                  const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(target));
                   return (
                     <Table.Tr key={m.name}>
                       <Table.Td>{admin && <Checkbox aria-label={`Выбрать ${m.name}`} checked={picked.includes(m.name)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.name] : picked.filter((x) => x !== m.name))} />}</Table.Td>
                       <Table.Td data-l="Машина"><Text span fw={600} component="button" type="button" className="linklike" onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text></Table.Td>
-                      <Table.Td data-l="Host">{k?.host.build ?? m.build ?? "—"}{pins[m.name] !== undefined && <Badge ml={6} size="xs" variant="light" color="orange">закреплена на {pins[m.name]}</Badge>}</Table.Td>
+                      <Table.Td data-l="Host">{m.kind === "scripts" ? "—" : k?.host.build ?? m.build ?? "—"}{pins[m.name] !== undefined && <Badge ml={6} size="xs" variant="light" color="orange">закреплена на {pins[m.name]}</Badge>}</Table.Td>
                       <Table.Td data-l="Keeper">{k?.build ?? "—"}</Table.Td>
                       <Table.Td data-l="Состояние"><Group gap={6} wrap="nowrap" align="start" justify="flex-end" style={{ justifyContent: "inherit" }}><span className={`lamp ${s.lamp}`} /><Text size="sm" c={s.lamp === "failed" ? "red" : undefined} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{s.word}</Text></Group></Table.Td>
                       <Table.Td ta="right">
                         <Group gap={6} justify="flex-end" wrap="wrap">
-                          {m.online && mine(m) && <Button size="compact-xs" variant={k?.host.state === "failed" ? "filled" : "subtle"} onClick={() => restart(m)}>Перезапустить Host</Button>}
+                          {m.online && m.kind !== "scripts" && mine(m) && <Button size="compact-xs" variant={k?.host.state === "failed" ? "filled" : "subtle"} onClick={() => restart(m)}>Перезапустить Host</Button>}
                           {admin && pins[m.name] !== undefined && <Button size="compact-xs" variant="default" onClick={() => deploy(null, m.name)}>Снять закрепление</Button>}
                         </Group>
                       </Table.Td>

@@ -363,6 +363,17 @@ describe("выпуски и машины", () => {
     expect(rollState({ online: true, build: 412 }, 412, keeper("running", 412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
     expect(rollState({ online: true, build: 411 }, 412, keeper("failed", 411, "Host дважды не запустился"))).toMatchObject({ lamp: "failed", done: false, word: expect.stringContaining("Host дважды не запустился") });
   });
+  it("ход раскатки, машина для скриптов: Host нет — сверяется отпечаток её Keeper с файлом Keeper сборки", () => {
+    // ответ Keeper машины без Host: host.build 0 и «stopped», у строки картины сборки нет
+    const alone = (print: string, why?: string) => ({ build: 409, os: "darwin", host: { build: 0, state: "stopped" as const }, parts: [{ name: "keeper" as const, state: "ready" as const, build: 409, print, since: 0, ...(why ? { why } : {}) }, { name: "host" as const, state: "none" as const, build: 0, since: 0 }] });
+    const files = [{ name: "host.tgz", sha256: "a".repeat(64), size: 1, print: "h412", build: 412, needs: [] }, { name: "keeper-darwin-arm64", sha256: "b".repeat(64), size: 1, print: "k409", build: 409 }];
+    const mac = { online: true, kind: "scripts" as const };
+    // код Keeper с 409-й не менялся: сборка 412 называет прежний файл — план исполнен
+    expect(rollState(mac, 412, alone("k409"), files)).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
+    expect(rollState(mac, 412, alone("k408"), files)).toEqual({ lamp: "busy", word: "Keeper сборки 409, ждёт план 412", done: false });
+    expect(rollState(mac, 412, alone("k408", "файл Keeper не скачался"), files)).toMatchObject({ lamp: "failed", done: false, word: expect.stringContaining("файл Keeper не скачался") });
+    expect(rollState({ ...mac, online: false }, 412, undefined, files)).toMatchObject({ lamp: "off", done: false });
+  });
 });
 
 describe("архив", () => {
