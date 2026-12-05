@@ -64,6 +64,9 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 	if !ok || len(sess.Programs) == 0 || sess.Programs[0].Path != file("1") {
 		t.Fatalf("держатель сессии запущен не программой holder плана: %+v", sess)
 	}
+	// чистка первого исполнения плана могла застать старт держателя сессии — замок взят, записи ещё нет — и остановиться целиком: это её
+	// правило. Счёт — от барьера, за которым запись держателя сессии уже есть.
+	held := s.n("cleanup_held")
 	s.f.setPlan(plan("2"))
 	s.done()
 	host, _ := heldOf(s.home, "host")
@@ -76,7 +79,7 @@ func TestHolderFolderStaysWhileSessionHolderRunsFromIt(t *testing.T) {
 	if host, _ = heldOf(s.home, "host"); hostPart(k).State != "ready" || len(host.Programs) == 0 || host.Programs[0].Path != file("3") {
 		t.Fatalf("Host не встал под держателем версии 3: %+v: %s", host, journalText(s.home))
 	}
-	if s.n("cleanup_held") != 0 {
+	if s.n("cleanup_held") != held {
 		t.Fatal("чистка остановлена целиком, а не удержала одну папку: " + journalText(s.home))
 	}
 	if !fileExists(file("1")) || !alive(sess.Pid) {

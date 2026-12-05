@@ -1076,16 +1076,22 @@ func (x *stranger) alive() bool {
 }
 
 // reboot — рычаг «перезагрузка машины»: Keeper снят без остановки, держатели и их процессы — без прощания; записи procs/ остаются
-// такими, какими их оставила прежняя загрузка: метка загрузки в каждой — прежняя (prevBoot). На порту записи Host слушает чужой процесс.
+// такими, какими их оставила прежняя загрузка: метка загрузки в каждой — прежняя (prevBoot). На порту записи Host слушает чужой процесс:
+// чужой слушатель берёт свободный порт у ОС, и запись Host называет его — прежний порт держателя после его снятия ОС могла отдать другому.
 func (s *stand) reboot(k *ranKeeper) *stranger {
 	s.t.Helper()
 	k.cmd.Process.Kill()
 	waitChan(s.t, "Keeper снят", k.exited)
 	killHolders(s.home)
-	h, ok := heldOf(s.home, "host")
-	if !ok {
+	if _, ok := heldOf(s.home, "host"); !ok {
 		s.t.Fatal("перезагрузка: запись procs/host.json не осталась")
 	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		s.t.Fatalf("перезагрузка: чужой слушатель не встал: %v", err)
+	}
+	s.t.Cleanup(func() { ln.Close() })
+	port := int64(ln.Addr().(*net.TCPAddr).Port)
 	names, _ := filepath.Glob(filepath.Join(s.home, "procs", "*.json"))
 	for _, name := range names {
 		var rec map[string]any
@@ -1094,14 +1100,12 @@ func (s *stand) reboot(k *ranKeeper) *stranger {
 			s.t.Fatalf("перезагрузка: запись %s не разобрана", name)
 		}
 		rec["boot"] = prevBoot
+		if rec["id"] == "host" {
+			rec["port"] = port
+		}
 		b, _ = json.Marshal(rec)
 		os.WriteFile(name, b, 0o600)
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", h.Port))
-	if err != nil {
-		s.t.Fatalf("перезагрузка: порт записи Host не занять: %v", err)
-	}
-	s.t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -1111,7 +1115,7 @@ func (s *stand) reboot(k *ranKeeper) *stranger {
 			c.Close()
 		}
 	}()
-	return &stranger{ln: ln, port: h.Port}
+	return &stranger{ln: ln, port: port}
 }
 
 // fakeRecord — рычаг «запись-заготовка»: файл procs/<name>, написанный тестом, а не держателем. Номера процессов в ней — не процессы
