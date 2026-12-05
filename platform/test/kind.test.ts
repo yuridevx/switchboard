@@ -67,6 +67,9 @@ describe("машина для скриптов", () => {
     const t = await trio();
     await scripts(t.fleet, t.anya, "mac");
     const no = { word: "scripts_only", why: "машина mac — для скриптов: сессий не держит" };
+    // вид машин приходит ответом «кто пришёл»: вход служб спрашивает право только о таких машинах
+    expect(await api.who(t.anya)).toMatchObject({ scripts: ["mac"] });
+    expect(await api.who(t.oleg)).not.toHaveProperty("scripts");
     expect(await api.gate(t.fleet, ANYA, "session.open", "mac")).toEqual(no);
     expect(await api.gate(t.fleet, ANYA, "message", "mac")).toEqual(no);
     expect(await api.gate(t.fleet, ANYA, "profile.list", "mac")).toEqual(no);

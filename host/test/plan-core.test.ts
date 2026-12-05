@@ -2,7 +2,7 @@
 // Источник свойств — закрытый список веток восстановления и «система ловит» из устава; «чьё: код» помечено у теста.
 import { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Ready, Refusal, sessionStop, shellInfo } from "@sb/protocol";
+import { Ready, Refusal, machineDirs, sessionStop } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { FakeHolders, serialOf, stand, until, type Stand } from "../stand/index.ts";
@@ -239,20 +239,20 @@ describe("план v2: стоп и старт сессии", () => {
     let release = () => {};
     let host: Parameters<NonNullable<Module["start"]>>[0] | undefined;
     const slow: Module = {
-      name: "host-shell",
-      requests: { "shell.info": () => new Promise((r) => (release = () => (order.push("ответ"), r({ os: "linux", shells: [], home: "/" })))) },
-      stop: () => void order.push("stop host-shell"),
+      name: "host-machine",
+      requests: { "machine.dirs": () => new Promise((r) => (release = () => (order.push("ответ"), r({ path: "/", dirs: [] })))) },
+      stop: () => void order.push("stop host-machine"),
     };
     const asker: Module = { name: "asker", start: (h) => void (host = h), stop: () => void order.push("stop asker") };
     st = await stand({ modules: [slow, asker] });
-    const asking = host!.call(shellInfo, { to: "@laptop" });
+    const asking = host!.call(machineDirs, { to: "@laptop" });
     const down = st.kernel.shutdown("SIGTERM");
     await until(() => st!.clock.pending().includes(30_000), "остановка ждёт начатое");
     expect(order).toEqual([]);
     release();
-    expect(await asking).toMatchObject({ os: "linux" });
+    expect(await asking).toMatchObject({ path: "/" });
     await down;
-    expect(order).toEqual(["ответ", "stop asker", "stop host-shell"]);
+    expect(order).toEqual(["ответ", "stop asker", "stop host-machine"]);
     expect(st.exits).toEqual([0]);
   });
 
@@ -354,21 +354,21 @@ describe("план v2: связь и остановка Host", () => {
     const order: string[] = [];
     let release = () => {};
     const slow: Module = {
-      name: "host-shell",
-      requests: { "shell.info": () => new Promise((r) => (release = () => (order.push("ответ"), r({ os: "linux", shells: [], home: "/" })))) },
-      stop: () => void order.push("stop host-shell"),
+      name: "host-machine",
+      requests: { "machine.dirs": () => new Promise((r) => (release = () => (order.push("ответ"), r({ path: "/", dirs: [] })))) },
+      stop: () => void order.push("stop host-machine"),
     };
     const other: Module = { name: "other", stop: () => void order.push("stop other") };
     st = await stand({ modules: [slow, other] });
     // запрос дошёл до хозяина сразу: обработчик вызван в том же шаге
-    const asking = st.request("shell.info", { to: "@laptop" });
+    const asking = st.request("machine.dirs", { to: "@laptop" });
     const down = st.kernel.shutdown("SIGTERM");
     await until(() => st!.clock.pending().includes(30_000), "остановка ждёт начатое");
     expect(order).toEqual([]);
     release();
-    expect(await asking).toMatchObject({ ok: true, result: { os: "linux" } });
+    expect(await asking).toMatchObject({ ok: true, result: { path: "/" } });
     await down;
-    expect(order).toEqual(["ответ", "stop other", "stop host-shell"]);
+    expect(order).toEqual(["ответ", "stop other", "stop host-machine"]);
     expect(st.exits).toEqual([0]);
   });
 
